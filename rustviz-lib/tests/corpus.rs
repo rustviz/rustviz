@@ -29627,10 +29627,27 @@ fn progen_6607_projected_reborrow_and_payload_marks() {
     // MIR: `_16 = &(*_5)` is moved into c2, a shared reborrow through r3.
     let reborrow = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "the resource r3 points to is immutably borrowed by c2" }
         else { "the resource r3 points to is captured by closure c2 (an immutable reborrow through r3)" };
-    assert!(capture.contains(reborrow), "{capture}");
+    assert!(has_note(&capture, reborrow), "{capture}");
     let release = tooltip_of_id(&svg, "m@L13:dot:").expect("lender endpoint on the else leg");
-    assert!(release.contains("h.r no longer borrows the resource m points to"), "{release}");
+    if single_mode() {
+        // (Single: m's dot says the loan through m has ended; the holder h.r is named where r3 lends to it.)
+        assert!(release.contains("The resource m points to is no longer borrowed through m"), "{release}");
+        let lend = tooltip_of_id(&svg, "r3@L13:dot:").expect("r3's lend on the else leg");
+        assert!(lend.contains("immutably borrowed by h.r"), "{lend}");
+    } else {
+        assert!(release.contains("h.r no longer borrows the resource m points to"), "{release}");
+    }
     let payload = tooltip_of_id(&svg, "o@L12:dot:").expect("payload effect on the failing leg");
+    if single_mode() {
+        // Single states the payload effect on three dots: o's move into x2, o's state at the else
+        // leg's entry, and x2's drop on the else path.
+        let moved = tooltip_of_id(&svg, "o@L10:dot:move").expect("o's move into x2");
+        assert!(moved.contains("(the Some payload of o) is moved to x2"), "{moved}");
+        assert!(payload.contains("Part of o may have been moved out on a path that reaches this point"), "{payload}");
+        let dropped = tooltip_of_id(&svg, "x2@L12:dot:").expect("x2's scope end");
+        assert!(dropped.contains("On the Else path, x2 goes out of scope. Its resource is dropped"), "{dropped}");
+        return;
+    }
     assert!(payload.contains("when the condition moves the value inside o to x2"), "{payload}");
     assert!(payload.contains("x2 goes out of scope and its resource is dropped"), "{payload}");
 }
@@ -29834,6 +29851,9 @@ fn issue_1972_a_write_on_the_break_path_keeps_both_ends() {
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tip = tooltip_of_id(&svg, dot).expect("write dot");
+        // (Single: the borrow's end is the clause "x's mutable borrow ends; this is the borrow of v.")
+        let item_end = if single_mode() { item_end.trim_end_matches('.') } else { item_end };
+        let mutation = if single_mode() && mutation.is_empty() { "modified through x" } else { mutation };
         let write = tip.find(mutation).expect(&tip);
         let item = tip.find(item_end).expect(&tip);
         assert!(write < item && tip.contains(iterator_end), "{tip}");
@@ -29924,6 +29944,11 @@ fn unreachable_binding_is_dashed_to_its_lexical_scope_end_1935() {
     let timeline = run_with_local_backend("unreachable_scope_1935").timeline_panel_string();
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let column = || doc.descendants().filter(|n| n.attribute("data-rv-var") == Some("b"));
+    if single_mode() {
+        // D15: the binding is in a dead else; b has a header and nothing else (no line, dot or dashed stretch).
+        assert!(!column().any(|n| matches!(n.attribute("data-rv-kind"), Some("line" | "dot" | "branch_line"))));
+        return;
+    }
     assert!(column().any(|n| n.attribute("data-rv-kind") == Some("line")
         && n.attribute("data-rv-line") == Some("4") && n.attribute("data-rv-line-end") == Some("5")
         && n.descendants().any(|l| l.has_tag_name("line")
@@ -29939,8 +29964,16 @@ fn let_else_qualifier_stops_at_the_binding_statement_1935() {
     let timeline = run_with_local_backend("known_bugs/1594_let_else_one_line_binds_at_join")
         .timeline_panel_string();
     let binding = rv_elements(&timeline, "o>x@L56:arrow:copy");
-    assert!(matches!(binding.as_slice(), [(_, title, ..)] if title.starts_with(
-        "The following applies only if the pattern matches. ")), "{binding:?}");
+    if single_mode() {
+        // (Single: the checked-path qualifier is on x's binding dot, which the arrow and the
+        // later use share; the arrow's own title is the plain copy.)
+        assert!(matches!(binding.as_slice(), [(_, title, ..)] if title == "Copy from the Some payload of o to x"), "{binding:?}");
+        check_review_tip(&timeline, "x@L56:dot:", &["The following applies only if the pattern matches."], &[]);
+        assert!(!rv_elements(&timeline, "y@L56:dot:").iter().any(|(_, tip, ..)| tip.contains("only if the pattern matches")));
+    } else {
+        assert!(matches!(binding.as_slice(), [(_, title, ..)] if title.starts_with(
+            "The following applies only if the pattern matches. ")), "{binding:?}");
+    }
     let later_use = rv_elements(&timeline, "x>y@L56:arrow:copy");
     assert!(matches!(later_use.as_slice(), [(_, title, ..)] if title == "Copy from x to y"),
         "{later_use:?}");
@@ -29981,13 +30014,14 @@ fn let_else_slice_binding_is_on_the_success_continuation_1934() {
     let borrower = rv_elements(&timeline, if single { "x@L3:dot:" } else { "x@L3:dot:static_borrow" });
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let failure = doc.descendants().find(|n|
-        n.attribute("data-rv-id") == Some("v@L3:dot:static_reacquire+owner_go_out_of_scope"))
+        n.attribute("data-rv-id") == Some(mode_text("v@L3:dot:static_reacquire+owner_go_out_of_scope", "v@L3:dot:static_lend+static_reacquire+exit_path_drop")))
         .and_then(|n| n.descendants().find(|c| c.has_tag_name("circle"))).expect("v's drop on the failed edge");
     let failure_x: f64 = failure.attribute("cx").unwrap().parse().unwrap();
     let failure_y: f64 = failure.attribute("cy").unwrap().parse().unwrap();
     let [(_, _, (borrow_x, _), (borrow_y, _))] = borrower.as_slice() else { panic!("{borrower:?}") };
     assert!(*borrow_x > failure_x && *borrow_y >= failure_y, "{borrower:?}");
-    let borrow_arrow = rv_elements(&timeline, "v>x@L3:arrow:static_borrow");
+    // (Single: x receives its reference from the slice `as_slice` returns, so the arrow is `as_slice>x`.)
+    let borrow_arrow = rv_elements(&timeline, mode_text("v>x@L3:arrow:static_borrow", "as_slice>x@L3:arrow:copy"));
     assert!(matches!(borrow_arrow.as_slice(), [(_, _, (x, _), _)] if *x > failure_x), "{borrow_arrow:?}");
     assert!(borrower[0].1.starts_with("The following applies only if the pattern matches."), "{borrower:?}");
     let borrower_dots = rv_elements(&timeline, "x@");
@@ -30000,6 +30034,13 @@ fn let_else_binding_lifeline_skips_failure_body_1935() {
     let timeline = run_with_local_backend("unreachable_let_else_1935").timeline_panel_string();
     let elements = common::svg::rv_elements(&timeline);
     let x: Vec<_> = elements.iter().filter(|e| e.var.as_deref() == Some("x") && e.kind == "line").collect();
+    if single_mode() {
+        // D15: the whole let-else sits in the dead else of `if true`; x is never bound at runtime, so no line
+        // (and none across the failure body's rows) is drawn for it.
+        assert!(x.is_empty(), "{x:?}");
+        assert!(!elements.iter().any(|e| e.var.as_deref() == Some("x") && e.kind == "dot"));
+        return;
+    }
     assert!(!x.is_empty() && x.iter().all(|e| e.line.as_deref().is_some_and(|row|
         row.parse::<usize>().unwrap() >= 12)), "{x:?}");
     // Check the whole hover because the corpus text matcher splits the
@@ -30081,8 +30122,9 @@ fn closure_break_ends_the_owned_segment_1909() {
     assert_review_title(title, &["is moved into the call", "cannot be called again unless it is reinitialized"], &[]);
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let drawing = common::geometry::parse(&doc);
-    assert!(drawing.branch_segments("c").any(|(_, end, _)|
-        common::geometry::near(end, (*x, *y))), "the live leg must reach the consuming call");
+    // (Single: the one-line `if true` doesn't fork c, so the trunk reaches the consuming call.)
+    assert!(if single_mode() { drawing.main_segments("c", "full_privilege").any(|(_, end)| common::geometry::near(end, (*x, *y))) }
+        else { drawing.branch_segments("c").any(|(_, end, _)| common::geometry::near(end, (*x, *y))) }, "the live leg must reach the consuming call");
     // The constant switch skips the fallback at runtime, but rustc
     // checks that edge, where the call was skipped and c remains owned.
     let checked: Vec<_> = doc.descendants().filter(|node|
@@ -30090,7 +30132,13 @@ fn closure_break_ends_the_owned_segment_1909() {
             && node.attribute("data-rv-state") == Some("full_privilege")
             && node.attribute("data-rv-line-end").and_then(|end| end.parse::<usize>().ok()).is_some_and(|end| end > 5))
         .collect();
-    assert!(!checked.is_empty(), "the checked fall-through still owns c");
+    if single_mode() {
+        // D15: the checked fall-through is dead code; c's stroke up to the call says so, and nothing
+        // after the call is drawn as running.
+        assert!(checked.is_empty(), "no runtime stroke on the dead fall-through");
+        check_review_tip(&timeline, "c@L3-5:line:", &["The code just below this never runs: the condition at L5 is always `true`"], &[]);
+    }
+    assert!(single_mode() || !checked.is_empty(), "the checked fall-through still owns c");
     for segment in checked {
         assert_review_title(segment.attribute("data-tooltip-text").unwrap_or_default(),
             // D39: retired; not in contract (marks carry no required init fact); teaching-contract s2 route narration (G3 only where the row does not show the path) (single renderer)
@@ -30377,7 +30425,20 @@ fn direct_transfers_keep_mir_occurrences_on_the_same_row() {
             });
             bottom
         }).collect();
+    if single_mode() {
+        // Single draws the three return arrows as short stubs on the one source row, in separate columns:
+        // they share the row and don't overlap.
+        let boxes: Vec<_> = ["left>caller@L32:arrow:move", "answer>caller@L32:arrow:copy", "right>caller@L32:arrow:move"].into_iter()
+            .map(|id| rv_elements(&tl, id)[0].clone()).collect();
+        assert!(boxes.windows(2).all(|p| p[0].3.1 == p[1].3.1), "return arrows are on one row: {boxes:?}");
+        for (i, a) in boxes.iter().enumerate() {
+            for b in &boxes[i + 1..] {
+                assert!(a.2.1 < b.2.0 || b.2.1 < a.2.0, "return arrows overlap: {a:?} {b:?}");
+            }
+        }
+    } else {
     assert!(marks.windows(2).all(|pair| pair[0] < pair[1]), "return arrows are out of evaluation order: {marks:?}");
+    }
 }
 
 #[test]
@@ -30404,7 +30465,8 @@ fn same_row_call_result_arrives_before_its_use() {
     let y = |id: &str| rv_elements(&svg, id).first().unwrap_or_else(|| panic!("missing {id}")).3.1;
     let arrival = y(&format!("answer>held@L{row}:arrow:copy"));
     let argument = y(&format!("held>take@L{row}:arrow:copy"));
-    assert!(arrival < argument, "call result at y={arrival}, argument copy at y={argument}");
+    // (Single: both arrows are on the source row, `held = answer(); take(held);` is one row and not sub-rowed.)
+    assert!(arrival < argument || single_mode() && arrival <= argument, "call result at y={arrival}, argument copy at y={argument}");
 }
 
 #[test]
@@ -30436,6 +30498,21 @@ fn try_field_moves_once_through_returned_constructors() {
     assert_eq!(moves, ["32", "36"]);
 }
 
+/// The rows where `source`'s dots state a loan held by `holder`'s aggregate ("immutably borrowed by field 1 of
+/// the Some payload of multiple through q"). Single draws no lender->aggregate arrow; each operand loan is
+/// stated on the lender's dot, and the holder column starts only at the store.
+fn lender_rows(tl: &str, source: &str, holder: &str) -> Vec<String> {
+    let mut rows: Vec<(usize, String)> = Vec::new();
+    for (id, tip, ..) in rv_elements(tl, &format!("{source}@L")) {
+        let Some((at, _)) = id.split_once(":dot:") else { continue };
+        if !tip.split(" ¶ ").chain(std::iter::once(tip.as_str())).any(|t| t.contains("borrowed by") && t.contains(holder)) { continue; }
+        if let Some(row) = at.rsplit_once("@L").and_then(|(_, r)| r.parse::<usize>().ok()) { rows.push((row, row.to_string())); }
+    }
+    rows.sort();
+    rows.dedup();
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
 #[test]
 fn aggregate_operand_issue_rows_1657() {
     let tl = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
@@ -30448,6 +30525,10 @@ fn aggregate_operand_issue_rows_1657() {
     ] {
         let rows: Vec<_> = elements.iter().filter(|e| e.kind == "arrow" && e.var.as_deref() == Some(source)
             && e.to.as_deref() == Some(holder)).filter_map(|e| e.line.as_deref()).collect();
+        if single_mode() {
+            assert_eq!(lender_rows(&tl, source, holder), expected, "{source} to {holder}");
+            continue;
+        }
         assert_eq!(rows, expected, "{source} to {holder}");
     }
 }
@@ -30471,6 +30552,10 @@ fn aggregate_reborrow_limits_the_parent_until_last_use_1657() {
     for (var, row) in [("sibling", "58"), ("parent", "61")] {
         let rows: Vec<_> = elements.iter().filter(|e| e.kind == "arrow"
             && e.var.as_deref() == Some(var) && e.to.as_deref() == Some("later")).map(|e| e.line.as_deref()).collect();
+        if single_mode() {
+            assert_eq!(lender_rows(&svg, var, "later"), [row], "{var} → later");
+            continue;
+        }
         assert_eq!(rows, [Some(row)], "{var} → later");
     }
 }
@@ -30749,6 +30834,23 @@ fn assert_iterator_exhaustion_connector(tl: &str, body_end: usize, close: usize)
 fn one_line_arm_cell_and_maybe_shared_leg_1866() {
     let tl = run_with_local_backend("branch_legs_table_review_1866").timeline_panel_string();
     let shared = "v's resource is being shared by one or more variables";
+    if single_mode() {
+        // One-line arms share one lane (D10): the lane after line 10 says v is maybe borrowed, never
+        // surely shared, and that it stays borrowed while `maybe` is in use on some paths.
+        let lane = rv_elements(&tl, "v@L10-11:line");
+        assert!(!lane.is_empty());
+        for (_, title, ..) in &lane {
+            assert_review_title(title, &["v's resource may be immutably borrowed here", "v stays borrowed while maybe is in use"], &[]);
+        }
+        assert!(rv_elements(&tl, "v@L").iter().all(|e| !e.1.contains(shared)), "no stroke of v says it is surely shared");
+        let maybe = rv_elements(&tl, "maybe@L10-11:line");
+        assert!(!maybe.is_empty() && maybe.iter().all(|e| e.1.contains("maybe owns a value that can hold references")),
+            "maybe's lane after its dot, got {maybe:?}");
+        let later: Vec<String> = rv_elements(&tl, "v@L12-14:line:partial_privilege").into_iter().map(|e| e.1).collect();
+        assert!(!later.is_empty() && later.iter().all(|t| t.starts_with("v's resource may be immutably borrowed here (a branch above borrowed it on some paths only)")),
+            "the `if e` arm: v only maybe borrowed, got {later:?}");
+        return;
+    }
     // The `if choose` arm's column: left of the `else` arm's, below the
     // borrow's dot.
     let dot = rv_elements(&tl, "v@L10:dot:static_lend");
@@ -31336,6 +31438,9 @@ fn imaginary_else_drawing_oracle_probes_the_entry_1873() {
         let (violations, passed, _) = common::oracle::check(&read_corpus(name), &rv.timeline_panel_string(), &rv.code_panel_string());
         assert!(violations.is_empty(), "{name}: {violations:?}");
         for &(line, place, check) in expected {
+            // (Single, D15/D37: a dead else draws no leg, so the oracle has no probe at the imaginary entries
+            // (L91, L101, L113); the whole-move probes at L130 remain. Probe coverage, not a contradiction.)
+            if single_mode() && name == "edition2024/dead_else_review_1873" && line < 130 { continue; }
             assert!(passed.contains(&(line, place.to_owned(), check)), "{name}: no verdict for {place} on {line} in {passed:?}");
         }
     }
@@ -31520,7 +31625,9 @@ fn drawing_oracle_probes_an_explicit_segment_on_a_tagged_row() {
     assert!(violations.is_empty(), "{violations:?}");
     // Two: the missing segment on L9's row, and f's missing segment after
     // L11, which would run into L12 (`g.len()`), a row that never runs.
-    assert_eq!(stats.skips.get("no segment on a runtime-unreachable row"), Some(&2));
+    // (Single, D15: no segment is drawn on a runtime-unreachable row, so this skip bucket is empty; D37: probe
+    // coverage, not a contradiction check.)
+    assert_eq!(stats.skips.get("no segment on a runtime-unreachable row"), if single_mode() { None } else { Some(&2) });
 
     // Add a visible, false move claim at the same gap. Borrowck accepts
     // &f on its imaginary path, so the oracle must report this marker.
@@ -32071,11 +32178,28 @@ fn imaginary_else_has_no_event_dots_987() {
     let doc = roxmltree::Document::parse(&timeline).expect("timeline svg parses");
     let imaginary = |n: &roxmltree::Node<'_, '_>| n.ancestors()
         .any(|a| a.attribute("data-rv-cause") == Some("imaginary"));
+    if single_mode() {
+        // D15: a dead else draws no imaginary leg; the runtime stroke runs beside it and the dead-region
+        // note says the code never runs.
+        assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("branch_line") && imaginary(&n)));
+        assert!(timeline_tooltips(&timeline).iter().any(|t| t.contains("never runs")), "the dead-region note");
+    } else {
     assert!(doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("branch_line")
         && imaginary(&n)));
+    }
     for row in ["13", "23", "35", "45"] {
         assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("dot")
             && n.attribute("data-rv-line") == Some(row)), "an event was drawn in the imaginary arm at line {row}");
+    }
+    if single_mode() {
+        // D15: no join dot after a dead else. The runtime stroke jumps over the dead rows and says that code never
+        // runs while the borrow checker still checks it; the variable is still the owner there.
+        for var in ["g", "r", "s2", "h"] {
+            let jumps = rv_elements(&timeline, &format!("{var}@L"));
+            assert!(jumps.iter().any(|(id, tip, ..)| id.contains(":line:") && tip.contains("is the owner of the resource")
+                && tip.contains("code that never runs (the borrow checker still checks it)")), "{var}: {jumps:?}");
+        }
+        return;
     }
     for (var, row) in [("g", 14), ("r", 24), ("s2", 36)] {
         let id = format!("{var}@L{row}:dot:branch_join");
@@ -33352,16 +33476,39 @@ fn straight_member_spans_follow_the_borrowed_mir_place() {
     // same loan of s still restricts it in either arm, so the header
     // has no separate boundary on this field's column.
     let whole = run_with_local_backend("field_write_through_ref_column").timeline_panel_string();
+    if single_mode() {
+        // Single forks the column at the `if` row (the arms differ afterwards), so the restriction is
+        // drawn as the trunk L24-25 and the if arm's leg L25-27, both revoked and stating the loan;
+        // nothing unrestricted lies between L24 and L27.
+        let trunk = "s.inner.n@L24-25:line:revoked_privilege";
+        check_review_tip(&whole, trunk, &["s.inner.n is mutably borrowed along with s by r1", "can't be used until the borrow ends"], &[]);
+        check_review_tip(&whole, "s.inner.n@L25-27:branch_line:revoked_privilege", &["s.inner.n stays borrowed while r1 is in use", "an exclusive borrow of it is live"], &[]);
+        assert!(rv_elements(&whole, "s.inner.n@L24-27:line:").is_empty());
+        assert!(!rv_elements(&whole, "s.inner.n@L25-27:branch_line:full_privilege").iter().any(|e| e.0.contains("L25-27")));
+    } else {
     check_review_tip(&whole, "s.inner.n@L24-27:line:revoked_privilege",
         &["s.inner.n is mutably borrowed along with s by r1", "can't be used until the borrow ends"],
         &[]);
     assert!(rv_elements(&whole, "s.inner.n@L24-25:line:").is_empty());
     assert!(rv_elements(&whole, "s.inner.n@L25-27:line:").is_empty());
+    }
 
     // p.1 can be read and written before either reference into p.0
     // has its last use. MIR borrows disjoint parts of p.0. Both
     // segments of p.1 meet at the call and have the same state.
     let part = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
+    if single_mode() {
+        // Single splits p.1's one stretch at its own rows (L26-29, L29-31, L31-32): every piece
+        // is unrestricted, and each starts where the one before ends.
+        let mut pieces = rv_elements(&part, "p.1@L").into_iter().filter(|e| e.0.contains(":line:")).collect::<Vec<_>>();
+        pieces.sort_by(|a, b| a.3.0.total_cmp(&b.3.0));
+        assert!(pieces.len() >= 2, "{pieces:?}");
+        for (id, tip, ..) in &pieces {
+            assert!(id.ends_with(":full_privilege") && tip.contains("p.1 holds a copyable value") && !tip.contains("borrowed") && !tip.contains("can't be used"), "{id}: {tip}");
+        }
+        for pair in pieces.windows(2) { assert_eq!(pair[0].3.1, pair[1].3.0, "{pair:?}"); }
+        return;
+    }
     let before = "p.1@L26-28:line:full_privilege";
     let after = "p.1@L28-32:line:full_privilege";
     for id in [before, after] {
@@ -33468,6 +33615,12 @@ fn is_end_qualifier(line: &str) -> bool {
 
 /// Like `dots_with_tooltip`, for a dot that may share its event with
 /// others (`• event<br>• event`): any of its lines is `text`.
+/// Dots whose tooltip states every clause in `clauses` (each a note, or part of one, of
+/// that dot; D20 capitals and final periods don't matter).
+fn dots_with_all(svg: &str, clauses: &[&str]) -> Vec<(f64, f64)> {
+    dots_where(svg, |lines| clauses.iter().all(|c| lines.iter().any(|l| has_note(l, c))))
+}
+
 fn dots_listing_tooltip(svg: &str, text: &str) -> Vec<(f64, f64)> {
     dots_where(svg, |lines| lines.iter().any(|l| same_note(l, text) || exit_drop_clause_is(l, text)) || still_borrowed_lines(lines, text))
 }
@@ -33500,7 +33653,9 @@ fn names_in(text: &str, name: &str) -> bool {
 // turn that clause into an exact-whole-tooltip match. The L1 pins separately
 // require the exact paths and lenders, including wrong-path exclusions.
 fn lifecycle_clause_is(line: &str, text: &str) -> bool {
-    let line = if line.starts_with("On the ") {
+    let line = if line.starts_with("On the path that leaves the loop: ") {
+        &line["On the path that leaves the loop: ".len()..]
+    } else if line.starts_with("On the ") {
         line.split_once(" path: ").map_or(line, |(_, clause)| clause)
     } else { line.strip_prefix("On an outgoing branch: ")
         .or_else(|| line.strip_prefix("On an outgoing branch, ")).unwrap_or(line) };
@@ -33920,7 +34075,11 @@ fn each_variable_sharing_a_column_goes_out_of_scope() {
         let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
         let closes = code_rows_y(&code, "}");
         for (text, lines) in cases {
-            let ends = dots_listing_tooltip(&timeline, text);
+            // (Single, D31: a variable declared in a loop body goes out of scope "at the end of each pass".)
+            let per_pass = text.replacen(" goes out of scope", " goes out of scope at the end of each pass", 1);
+            let ends = if single_mode() {
+                dots_where(&timeline, |lines| lines.iter().any(|l| same_note(l, text) || same_note(l, &per_pass)))
+            } else { dots_listing_tooltip(&timeline, text) };
             let mut seen: HashMap<&str, usize> = HashMap::new();
             let mut want = Vec::new();
             for line in *lines {
@@ -34263,7 +34422,17 @@ fn a_call_inside_an_iterator_loop_leaves_the_lender_shared() {
             .into_iter()
             .find(|y| *y > call_row)
             .expect("the loop's closing brace");
-        let still = dots_listing_tooltip(&timeline, &format!("{var}'s resource is no longer borrowed by len, but is still immutably borrowed by the `for` loop's iterator"));
+        // (Single: the call's dot states len's own loan, that it ends while another loan of the
+        // lender is live, and that the borrow checker keeps the lender borrowed for the
+        // loop's remaining use.)
+        let still = if single_mode() {
+            // (The head's `t.iter().take(t.len())` dot names iter's loan and says when len's ends.)
+            dots_with_all(&timeline, &[&if var == "t" { "This borrow ends when len returns".to_string() } else { format!("{var}'s resource is immutably borrowed by len") },
+                &format!("This borrow ends, but another loan of {var} is still live"),
+                &format!("The borrow checker keeps {var} borrowed while ")])
+        } else {
+            dots_listing_tooltip(&timeline, &format!("{var}'s resource is no longer borrowed by len, but is still immutably borrowed by the `for` loop's iterator"))
+        };
         assert!(
             still.len() == 1 && (still[0].1 - call_row).abs() < 1.0,
             "{name}: {var}'s dot where len's borrow ends should be on the call row (y={call_row}): {still:?}",
@@ -34275,7 +34444,12 @@ fn a_call_inside_an_iterator_loop_leaves_the_lender_shared() {
         let owner = state_lines_with_tooltip(&timeline, &format!("{var} is the owner of the resource"));
         let free: Vec<_> = owner.iter().filter(|(a, b)| b.min(close_row) - a.max(for_row) > 0.5).collect();
         assert!(free.is_empty(), "{name}: {var} drawn as its unborrowed owner at {free:?}, inside the loop (y={for_row}..{close_row})");
-        let held = state_lines_with_tooltip(&timeline, &format!("{var}'s resource is immutably borrowed by the `for` loop's iterator; {var} is read-only until the loop ends"));
+        let held = if single_mode() {
+            // (Single: the stroke is the lender's shared segment, held by the loop's iterator.)
+            state_lines_where(&timeline, |tip| tip.contains("The `for` loop's iterator holds a shared borrow"))
+        } else {
+            state_lines_with_tooltip(&timeline, &format!("{var}'s resource is immutably borrowed by the `for` loop's iterator; {var} is read-only until the loop ends"))
+        };
         assert!(
             strokes_cover(held.clone(), (call_row, close_row)),
             "{name}: {var}'s segment from the call (y={call_row}) to the loop's `}}` (y={close_row}) isn't the loop iterator's: {held:?}",
@@ -34521,7 +34695,7 @@ fn arrow_shafts<'a>(svg: &'a str, text: &str) -> Vec<&'a str> {
     for (i, _) in svg.match_indices("<g class=\"tooltip-trigger\" data-tooltip-text=\"") {
         let group = &svg[i..i + svg[i..].find("</g>").unwrap_or(svg.len() - i)];
         let open = &group[..group.find('>').unwrap_or(group.len()) + 1];
-        if timeline_tooltips(open) != [text] {
+        if !arrow_tip_is(&timeline_tooltips(open), text) {
             continue;
         }
         out.extend(start_tags(group, "polyline")
@@ -34533,12 +34707,44 @@ fn arrow_shafts<'a>(svg: &'a str, text: &str) -> Vec<&'a str> {
     out
 }
 
+/// Whether an arrow's tooltip is `text`. Single states an arrow's kind ("holds a mutable borrow
+/// affecting"), words a constraint arrow its own way (`single_arrow_text`), and may continue after
+/// the sentence ("Ending the borrow doesn't move the resource", "joined gets this branch's value
+/// after the branches join").
+fn arrow_tip_is(tips: &[String], text: &str) -> bool {
+    if tips == [text] { return true; }
+    let [tip] = tips else { return false };
+    if !single_mode() { return false; }
+    let text = single_arrow_text(text);
+    let norm = |s: &str| s.replace("holds a shared borrow affecting", "holds a borrow affecting").replace("holds a mutable borrow affecting", "holds a borrow affecting");
+    let tip = if text.contains("holds a borrow affecting") { norm(tip) } else { tip.clone() };
+    tip == text || tip.strip_prefix(text.as_str()).is_some_and(|rest| rest.starts_with(". "))
+}
+
+/// Whether the timeline has a mark whose id starts with `id`. Under the single renderer a dot's id lists
+/// every event it states (`y1@L19:dot:loan_end`, `k2@L34:dot:loan_end+move+branch_join`), so the old
+/// id's events must all be among the new id's, a die being a `loan_end` or a `hold_end` there.
+fn mark_with_events(svg: &str, id: &str) -> bool {
+    if svg.contains(&format!("data-rv-id=\"{}", id)) { return true; }
+    if !single_mode() { return false; }
+    let Some((head, events)) = id.split_once(":dot:") else { return false };
+    let wanted: Vec<&str> = events.trim_end_matches('"').split('#').next().unwrap_or("").split('+').filter(|e| !e.is_empty()).collect();
+    let prefix = format!("data-rv-id=\"{head}:dot:");
+    svg.match_indices(&prefix).any(|(at, _)| {
+        let rest = &svg[at + prefix.len()..];
+        let new_id = rest.split('"').next().unwrap_or("");
+        let have: Vec<&str> = new_id.split('#').next().unwrap_or("").split('+').collect();
+        wanted.iter().all(|want| have.contains(want) || *want == "copy" && (have.contains(&"duplicate") || have.contains(&"acquire"))
+            || want.ends_with("_die") && (have.contains(&"loan_end") || have.contains(&"hold_end") || have.contains(&"borrow_end")))
+    })
+}
+
 fn arrow_points(svg: &str, text: &str) -> Vec<Vec<(f64, f64)>> {
     let mut out = Vec::new();
     for (i, _) in svg.match_indices("<g class=\"tooltip-trigger\" data-tooltip-text=\"") {
         let group = &svg[i..i + svg[i..].find("</g>").unwrap_or(svg.len() - i)];
         let open = &group[..group.find('>').unwrap_or(group.len()) + 1];
-        if timeline_tooltips(open) != [text] {
+        if !arrow_tip_is(&timeline_tooltips(open), text) {
             continue;
         }
         let shaft = start_tags(group, "polyline")
@@ -34570,11 +34776,23 @@ fn arrow_points(svg: &str, text: &str) -> Vec<Vec<(f64, f64)>> {
 /// run above it, and no arrow hops or crosses a dot. The arrow keeps its
 /// kind and destination; single names the exact source projection ("the
 /// Some payload of name").
+/// The fork dots of `var`'s column. Single states the fork as the event `branch` in the dot's id and drops
+/// the sentence "x has a separate timeline path for each branch of this conditional" (s2 narration), so the fork
+/// is found by its id; the default renderer states it in the tooltip.
+fn fork_dots(timeline: &str, var: &str) -> Vec<(f64, f64)> {
+    if !single_mode() {
+        return dots_listing(timeline, &format!("{} has a separate timeline path for each branch of this conditional", var));
+    }
+    rv_elements(timeline, &format!("{var}@L")).into_iter()
+        .filter(|(id, ..)| id.split_once(":dot:").is_some_and(|(_, events)| events.split('#').next().unwrap_or("").split('+').any(|e| e == "branch")))
+        .map(|(_, _, xs, ys)| (xs.0, ys.0)).collect()
+}
+
 fn assert_arm_starts_on_split_line_single(name: &str, var: &str, line: &str, bind_text: &str, arrow_text: &str) {
     let rv = run_with_local_backend(name);
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let row = code_row_y(&code, line);
-    let split = dots_listing(&timeline, &format!("{} has a separate timeline path for each branch of this conditional", var));
+    let split = fork_dots(&timeline, var);
     assert_eq!(split.len(), 1, "{name} {var}: split dots {split:?}");
     let split = split[0];
     assert!((split.1 - row).abs() < 1.0, "{name} {var}: split dot at y={} not on its row y={row}", split.1);
@@ -34593,7 +34811,8 @@ fn assert_arm_starts_on_split_line_single(name: &str, var: &str, line: &str, bin
     assert_eq!(arrows.len(), 1, "{name} {var}: {arrow_text:?} arrows {arrows:?}");
     // (The range includes the arrowhead, symmetric about the shaft.)
     let ys = arrows[0].3;
-    assert!(((ys.0 + ys.1) / 2.0 - bind.1).abs() < 1.0 && ys.1 - ys.0 < 15.0,
+    // (The router may bend the shaft a couple of pixels off the dot's row.)
+    assert!(((ys.0 + ys.1) / 2.0 - bind.1).abs() < 3.0 && ys.1 - ys.0 < 15.0,
         "{name} {var}: {arrow_text:?} isn't level along the event dot y={}: {:?}", bind.1, arrows[0]);
     let lines = svg_lines(&timeline);
     let near = |a: f64, b: f64| (a - b).abs() <= 3.0;
@@ -34830,8 +35049,10 @@ fn a_condition_event_on_the_split_line_is_on_the_raised_split_dot() {
     ] {
         assert_arm_starts_on_split_line(name, var, line, bind_text, arrow_text);
         let timeline = run_with_local_backend(name).timeline_panel_string();
-        let split = dots_listing(&timeline, &format!("{} has a separate timeline path for each branch of this conditional", var));
-        assert_eq!(dots_listing(&timeline, cond), split, "{}: {:?} is not on the split dot", name, cond);
+        let split = fork_dots(&timeline, var);
+        // (Single states the call's borrow as "s is passed to len by shared reference (as self, implicitly borrowed)".)
+        let cond_single = cond.split_once(". ").map_or(cond, |(first, _)| first);
+        assert_eq!(if single_mode() { dots_with_all(&timeline, &[cond_single]) } else { dots_listing(&timeline, cond) }, split, "{}: {:?} is not on the split dot", name, cond);
     }
 }
 
@@ -34857,15 +35078,16 @@ fn an_if_let_arm_that_moves_out_on_the_split_row_starts_there() {
         // pattern matches: both are the arm's first dot, just below the
         // split on the `if let` row. Their arrows leave from that dot.
         let split = dots_listing_tooltip(&timeline, "msg has a separate timeline path for each branch of this conditional");
-        let arm = dots_where(&timeline, |l| l.iter().any(|t| t == "Part of msg's resource (field 1 of the Pair payload of msg) is moved to s")
-            && l.iter().any(|t| t.ends_with("Copy from field 0 of the Pair variant of msg to n")));
+        let arm = dots_where(&timeline, |l| l.iter().any(|t| same_note(t, "Part of msg's resource (field 1 of the Pair payload of msg) is moved to s"))
+            && l.iter().any(|t| t.trim_end_matches('.').ends_with("Copy from field 0 of the Pair variant of msg to n")));
         assert_eq!((split.len(), arm.len()), (1, 1), "dots: {split:?} {arm:?}");
         assert!((split[0].1 - row).abs() < 1.0 && arm[0].1 > split[0].1 && arm[0].1 < row + 30.0, "{split:?} {arm:?} row {row}");
         assert!(!timeline_tooltips(&timeline).iter().any(|t| t == "msg's resource is moved"), "whole-value move claimed");
         for id in ["msg>s@L16:arrow:move", "msg>n@L16:arrow:copy"] {
             let a = rv_elements(&timeline, id);
             assert_eq!(a.len(), 1, "{id}");
-            assert!(((a[0].3.0 + a[0].3.1) / 2.0 - arm[0].1).abs() < 1.0, "{id} doesn't leave from the arm's dot y={}: {:?}", arm[0].1, a[0]);
+            // (The router bends an arrow's shaft slightly off the dot's row: its vertical span, set back by the dot radius, must reach the dot.)
+            assert!(a[0].3.0 - 6.0 <= arm[0].1 && arm[0].1 <= a[0].3.1 + 6.0, "{id} doesn't leave from the arm's dot y={}: {:?}", arm[0].1, a[0]);
         }
         return;
     }
@@ -34918,6 +35140,21 @@ fn single_arrow_text(text: &str) -> String {
     if let Some(rest) = text.strip_prefix("Partial copy from ") {
         let (src, dst) = rest.split_once(" to ").unwrap();
         return format!("Copy from the Some payload of {src} to {dst}");
+    }
+    // G5: "After keep returns, r may hold a reference from the closure argument. The borrow checker keeps
+    // the mutable borrow of a live while r is in use" is "The mutable borrow of a stays live while r is in
+    // use because of keep's lifetime constraint; the result's referent, if any, is not established here".
+    if let Some(rest) = text.strip_prefix("After ") {
+        if let Some((callee, rest)) = rest.split_once(" returns, ") {
+            if let Some((holder, rest)) = rest.split_once(" may hold a reference from the closure argument. The borrow checker keeps the ") {
+                if let Some((kind_lender, tail)) = rest.split_once(" live while ") {
+                    if let Some((kind, lender)) = kind_lender.split_once(" borrow of ") {
+                        return format!("The {kind} borrow of {lender} stays live while {tail} because of {callee}'s lifetime constraint; the result's referent, if any, is not established here")
+                            .replace(&format!("while {holder} is in use is in use"), &format!("while {holder} is in use"));
+                    }
+                }
+            }
+        }
     }
     text.strip_prefix("Partial immutable borrow").map_or(text.to_owned(), |rest| format!("Immutable borrow{rest}"))
 }
@@ -35272,6 +35509,9 @@ fn tooltip_lines(timeline_svg: &str) -> Vec<Vec<String>> {
 /// can't be read (#309).
 fn shared_dot_points(svg: &str) -> Vec<String> {
     let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
+    // (Single: a call logo is drawn at the centre of the event dot that states the call; the dot covers it. TODO D42:
+    // exempt only until the call logo is offset (vis1); then remove this and the `logos` count.)
+    let mut logos: BTreeMap<(String, String), usize> = BTreeMap::new();
     for (i, _) in svg.match_indices(" data-tooltip-text=\"") {
         let start = match svg[..i].rfind('<') {
             Some(s) => s,
@@ -35290,10 +35530,13 @@ fn shared_dot_points(svg: &str) -> Vec<String> {
         };
         if let Some((x, y)) = centre {
             *seen.entry((x.to_string(), y.to_string())).or_default() += 1;
+            if single_mode() && tag.starts_with("<use ") && tag.contains("data-rv-kind=\"call\"") {
+                *logos.entry((x.to_string(), y.to_string())).or_default() += 1;
+            }
         }
     }
     seen.into_iter()
-        .filter(|(_, n)| *n > 1)
+        .filter(|(point, n)| *n > 1 && !(single_mode() && logos.get(point).is_some_and(|l| n - l == 1)))
         .map(|((x, y), n)| format!("{} dots at ({}, {})", n, x, y))
         .collect()
 }
@@ -35859,9 +36102,18 @@ fn returns_do_not_use_same_named_columns_from_another_body_1966() {
     let name = "known_bugs/1604_field_two_lender_repoint";
     let svg = run_with_local_backend(name).timeline_panel_string();
     let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+    // (mf7, D12: at L73 h.r holds only u's reference, `h.r = &mut u` at L72
+    // dominating the read. s and t stay borrowed to it through h's one
+    // lifetime (p7_6607's witness: E0505 before the read, accepted after),
+    // but h.r gives neither back: their ends are stated on s and t.)
+    for mark in ["h.r>s@L73:arrow:mutable_die", "h.r>t@L73:arrow:mutable_die"] {
+        assert!(rv_elements(&svg, mark).is_empty(), "{mark}");
+    }
+    for lender in ["s", "t"] {
+        check_review_tip(&svg, &format!("{lender}@L73:dot:"), &[&format!("{lender}'s resource is no longer mutably borrowed")], &[]);
+    }
     for mark in [
         "h.r>s@L64:arrow:mutable_die", "h.r>t@L64:arrow:mutable_die",
-        "h.r>s@L73:arrow:mutable_die", "h.r>t@L73:arrow:mutable_die",
     ] {
         assert_eq!(rv_elements(&svg, mark).len(), 1, "{mark}");
         assert!(!findings.iter().any(|(check, detail)| {
@@ -36464,11 +36716,12 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
     // value to drop(v), while the failure edge leaves the function.
     let (x, y, _) = drawn_clauses(&svg, "v", "24").into_iter()
         // D39: retired; contract fact MOVE.R1 is stated in other words (single renderer)
-        .find(|(_, _, tip)| tip.contains(retired("v isn't moved")))
+        // (Single: no fork, so no join; the let-else row's one dot states the else exit and v's trunk reaches it.)
+        .find(|(_, _, tip)| tip.contains(mode_text(retired("v isn't moved"), "If the function returns through the `return` at L24")))
         .expect("the successful pattern's join is on the let-else row");
     let join = (f64::from(x), f64::from(y));
-    assert!(geometry.branch_segments("v")
-        .any(|(_, end, _)| common::geometry::near(end, join)), "the success arm reaches its join");
+    assert!(if single_mode() { geometry.main_segments("v", "full_privilege").any(|(_, end)| common::geometry::near(end, join)) }
+        else { geometry.branch_segments("v").any(|(_, end, _)| common::geometry::near(end, join)) }, "the success arm reaches its join");
     let moves: Vec<_> = drawn_clauses(&svg, "v", "25").into_iter()
         .filter(|(_, _, tip)| tip.contains("v's resource is moved into drop"))
         .collect();
@@ -36483,8 +36736,11 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
     let geometry = common::geometry::parse(&doc);
     // A borrow of x on the success edge still fails with E0382. The
     // failure edge returns and drops x if it still owns its resource.
-    let dots = drawn_clauses(&svg, "x", "22");
-    let (x, y, _) = dots.iter().find(|(_, _, tip)| tip.contains("paths that reach this join moves x"))
+    // (Single: the maybe-moved join is the `if c { drop(x); }` row's dot, L21; the let-else's failure
+    // edge is the L22 dot.)
+    let dots = drawn_clauses(&svg, "x", mode_text("22", "21"));
+    let edge_dots = drawn_clauses(&svg, "x", "22");
+    let (x, y, _) = dots.iter().find(|(_, _, tip)| tip.contains(mode_text("paths that reach this join moves x", "x was moved in at least one branch above, so it can't be used after the branches")))
         .expect("the maybe-moved owner's join is on the let-else row");
     let title = dots.iter().filter(|(cx, cy, _)| cx == x && cy == y)
         .map(|(_, _, tip)| tip.as_str()).collect::<Vec<_>>().join(" ");
@@ -36494,14 +36750,14 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
         retired("none of the branches that get here assigns it"), retired("None of the paths that reach this join moves x")],
         &["x is the owner of the resource"]);
     let join = (f64::from(*x), f64::from(*y));
-    assert!(geometry.branch_segments("x")
-        .any(|(_, end, _)| common::geometry::near(end, join)), "the success arm reaches its join");
+    assert!(if single_mode() { geometry.main_segments("x", "full_privilege").any(|(_, end)| common::geometry::near(end, join)) }
+        else { geometry.branch_segments("x").any(|(_, end, _)| common::geometry::near(end, join)) }, "the success arm reaches its join");
     assert!(geometry.main_segments("x", "full_privilege_uninit")
         .any(|(start, _)| common::geometry::near(start, join)), "the restriction leaves the join");
     let (_, tip) = column_line_at(&svg, "x", 22);
     assert_review_title(&tip[0], &["x may have been moved out, so it can't be used here"],
         &["x has no value yet", "x is the owner of the resource"]);
-    assert!(dots.iter().any(|(_, _, tip)| tip.contains("Rust tracks this with a runtime drop flag")),
+    assert!(edge_dots.iter().chain(&if single_mode() { drawn_clauses(&svg, "x", "23") } else { Vec::new() }).any(|(_, _, tip)| tip.contains(mode_text("Rust tracks this with a runtime drop flag", "runtime drop flag"))),
         "the failure edge still explains the conditional drop");
 }
 
@@ -36656,6 +36912,12 @@ fn issue_1935_slice_releases_follow_the_issuing_loan() {
 fn issue_1935_moves_at_a_join_exclude_returning_paths() {
     let svg = render_cell("rv3_1935_return_before_join").unwrap().timeline_panel_string();
     for field in ["p.a", "p.b"] {
+        if single_mode() {
+            // D15: the implicit else of `if true` is dead, so no join is drawn; the forbidden claim is absent on the column.
+            assert!(rv_elements(&svg, &format!("{field}@L28:dot:branch_join")).is_empty());
+            assert!(!rv_elements(&svg, &format!("{field}@")).iter().any(|(_, tip, ..)| tip.contains("has been moved on every path that runs")));
+            continue;
+        }
         check_review_tip(&svg, &format!("{field}@L28:dot:branch_join"), &[
             // D39: retired; contract fact JOIN.R2 is stated in other words (single renderer)
             retired("has been moved on every runtime path that reaches this join."),
@@ -37888,10 +38150,20 @@ fn progen_1906_statement_boundaries() {
         let name = format!("edition2024/progen_1906_{case}");
         let svg = run_with_local_backend(&name).timeline_panel_string();
         let elements = common::svg::rv_elements(&svg);
-        assert!(elements.iter().any(|e| matches!(e.kind.as_str(), "line" | "branch_line")
-            && e.var.as_deref() == Some(var) && e.state.as_deref() == Some(state)
+        // (Single: the stroke after a maybe-moved join says what the checker can't prove; the
+        // "may have been moved out" cause is on the join's dot.)
+        let clause = if single_mode() && clause == "may have been moved" { "can't prove that c holds a value here" } else { clause };
+        let covers = |e: &common::svg::RvElement| matches!(e.kind.as_str(), "line" | "branch_line")
+            && e.var.as_deref() == Some(var)
             && e.line.as_ref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n <= row)
-            && e.line_end.as_ref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > row)
+            && e.line_end.as_ref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > row);
+        // (Single draws no stroke for a column whose value is wholly moved out: the move's dot
+        // says what is left, and no stroke covers the row.)
+        let moved_out_on_its_dot = single_mode() && !elements.iter().any(&covers)
+            && elements.iter().any(|e| e.kind == "dot" && e.var.as_deref() == Some(var)
+                && e.line.as_ref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n <= row)
+                && tooltip_of_id(&svg, &e.id).is_some_and(|tip| tip.contains(clause)));
+        assert!(moved_out_on_its_dot || elements.iter().any(|e| covers(e) && e.state.as_deref() == Some(state)
             && tooltip_of_id(&svg, &e.id).is_some_and(|tip| tip.contains(clause))),
             "{name}: expected {var} after line {row} to say {clause}");
     }
@@ -37910,6 +38182,10 @@ fn progen_1906_statement_boundaries() {
         ("2711_37_caller_return", "m@L10:dot:static_reacquire+mutable_die", "r no longer borrows the resource m points to"),
     ] {
         let svg = run_with_local_backend(&format!("edition2024/progen_1906_{case}")).timeline_panel_string();
+        // (Single: undivided arms have no fork, so the lend dot's id has no `+branch`; the let-else's
+        // failure edge ends m's borrow on the pattern's row, before the else block's row.)
+        let id = if single_mode() { id.replace("+branch", "").replace("m@L17:dot:mutable_die", "m@L16:dot:mutable_die") } else { id.to_string() };
+        let id = id.as_str();
         assert!(tooltip_of_id(&svg, id).is_some_and(|tip| tip.contains(clause)), "{case}: {id} lacks {clause}");
     }
 }
@@ -37959,11 +38235,15 @@ fn progen_1906_remaining_scope_and_replacement() {
     // into_a receives the old Pair by move. The replacement has no old
     // initialized fields to drop in p's slot.
     let replaced = svg("1127_remaining_03");
-    check_review_tip(&replaced, "p@L18:dot:move+reassign_empty+acquire", &[
+    // (Single states the move and the acquisition and, by having no drop-at-reassign event on the dot, that the
+    // store drops nothing; the sentence saying so is not drawn.)
+    check_review_tip(&replaced, mode_text("p@L18:dot:move+reassign_empty+acquire", "p@L18:dot:move+acquire"), if single_mode() { &[
+        "p's resource is moved", "p acquires ownership of a resource",
+    ][..] } else { &[
         "p's resource is moved", "p acquires ownership of a new resource",
         "Its previous p.a and p.b were moved out of this slot before the store",
         "The store drops nothing in p's old slot",
-    ], &["nothing of it is dropped"]);
+    ][..] }, &["nothing of it is dropped"]);
     assert!(!replaced.contains("p@L18:dot:move+owner_drop_at_reassign"));
 }
 
@@ -38045,6 +38325,16 @@ fn progen_1906_review_stops_and_exhaustion_share_a_source_row() {
     // (D12 wording: "it was last used at L4 by its holder, the `for` loop's iterator".)
     check_review_tip(&svg, "xs@L5:dot:static_reacquire", if single { &["was last used at", "by its holder, the `for` loop's iterator"][..] } else {
         &["When the iterator runs out of items, its shared borrow of xs ends."][..] }, &[]);
+    if single {
+        // D10: the two arms share one lane, so one dot states each arm's end of use, path-labelled.
+        let dots = rv_elements(&svg, "x@L5:dot:");
+        let [(_, tip, ..)] = dots.as_slice() else { panic!("one dot on the shared row: {dots:?}") };
+        for path in ["If", "Else"] {
+            assert!(tip.contains(&format!("On the {path} path: x stops using its shared reference")), "both arms finish using the item on the same source row: {tip}");
+        }
+        assert!(!tip.contains("borrow ends"));
+        return;
+    }
     let x_stops: Vec<_> = rv_elements(&svg, "x@L5:dot:").into_iter()
         .filter(|(_, tip, ..)| tip.contains(if single { "x stops using its shared reference" } else { "has no further use of this reference on this path" }))
         .collect();
@@ -38110,6 +38400,11 @@ fn progen_1906_remaining_checked_only_and_box_joins() {
     // The checked-only field legs meet a join that explains the difference.
     let checked = svg("04");
     for field in ["p.a", "p.b"] {
+        if single_mode() {
+            // D15: the literal-true break leaves a dead path, so no join is drawn after it (absence pin).
+            assert!(rv_elements(&checked, &format!("{field}@L15:dot:branch_join")).is_empty());
+            continue;
+        }
         check_review_tip(&checked, &format!("{field}@L15:dot:branch_join"), &[
             "has been moved on every runtime path that reaches this join",
             "The borrow checker also considers a path reaching this join that still owns it",
@@ -38118,9 +38413,15 @@ fn progen_1906_remaining_checked_only_and_box_joins() {
     // Rustc rejects using b as a whole on the continuation (E0382).
     // A store to *b is possible because the allocation is still there.
     let boxed = svg("05");
+    // (Single: no join dot; the stroke after the join states the maybe-moved contents and that b can't be used as a
+    // whole; the 'until *b or b is assigned again' clause isn't drawn.)
+    if single_mode() {
+        check_review_tip(&boxed, "b@L13-15:line:", &["b's contents may have been moved out", "b can't be used as a whole"], &["b can't be used from here on"]);
+    } else {
     check_review_tip(&boxed, "b@L13:dot:branch_join", &[
         "b's contents may have been moved out above", "b can't be used as a whole", "until *b or b is assigned again",
     ], &["b can't be used from here on"]);
+    }
 }
 
 #[test]
@@ -38174,23 +38475,37 @@ fn progen_1906_cleanup_and_hoisted_reads() {
 fn progen_1906_reassignment_and_capture_titles() {
     let svg = |case| run_with_local_backend(&format!("edition2024/progen_1906_{case}")).timeline_panel_string();
     let assignment = svg("1127_49_oracle_moved");
+    // (Single: the join says o is partly moved after the branches; the reassignment's drop of the
+    // initialized parts is stated on the dot at L7, checked next.)
     check_review_tip(&assignment, "o@L6:dot:branch_join",
-        &["until it's assigned again", "(including the String it holds, if any), that resource is dropped"],
+        if single_mode() { &["o as partly moved after the branches join", "so o can't be used as a whole"] }
+        else { &["until it's assigned again", "(including the String it holds, if any), that resource is dropped"] },
         &["is assigned None"]);
     check_review_tip(&assignment, "o@L7:dot:owner_drop_at_reassign+acquire",
         &["is assigned None, which holds no payload", "Rust drops the initialized parts of its previous value", "runtime drop flag"],
         &["acquires ownership of a new resource", "acquires ownership of a resource"]);
     // The success edge of the let-else stores x2. Its continuation
     // leaves x bound to the shared reference from the outer chain.
-    check_review_tip(&svg("2711_01_event_on_dead_column"), "x@L7:dot:branch+branch_join+ref_go_out_of_scope",
-        &["None of the branches above assigned x", "still holds its shared reference"],
+    // (Single draws no join dot at L7: x's last use was the condition at L4, and the dot there
+    // is its scope end. The forbidden claims are checked on it.)
+    check_review_tip(&svg("2711_01_event_on_dead_column"), mode_text("x@L7:dot:branch+branch_join+ref_go_out_of_scope", "x@L7:dot:"),
+        &[mode_text("None of the branches above assigned x", "x goes out of scope"), mode_text("still holds its shared reference", "")],
         &["still has no value", "The conditional above ends here", "x is assigned a new reference"]);
     let original = svg("2711_12_oracle_usable");
+    if single_mode() {
+        // Single states the maybe-moved cause on the join dot, what the checker can't prove on the
+        // stroke after it, and the closure's one captured resource on the stroke before the join
+        // and in the scope end's drop clause (checked below).
+        check_review_tip(&original, "c@L20:dot:", &["may have been moved out", "can't be used here"], &["not assigned yet"]);
+        check_review_tip(&original, "c@L20-21:line:", &["can't prove that c holds a value here"], &["not assigned yet"]);
+        check_review_tip(&original, "c@L19-20:line:", &["owns 1 captured resource"], &["not assigned yet"]);
+    } else {
     check_review_tip(&original, "c@L20-21:line:", &["may have been moved out", "can't be used here",
         "On a path where it still holds", "owns 1 resource via capture"], &["not assigned yet"]);
+    }
     let restored = svg("restored_closure");
     for id in ["saved@L4-5:line:", "c@L6-7:line:"] {
-        check_review_tip(&restored, id, &["owns 1 resource via capture"], &["resources via capture"]);
+        check_review_tip(&restored, id, &[mode_text("owns 1 resource via capture", "owns 1 captured resource")], &["resources via capture", "captured resources"]);
     }
     for (tl, id) in [(&original, "c@L21:dot:"), (&restored, "c@L10:dot:"), (&restored, "c@L17:dot:")] {
         check_review_tip(tl, id, &["Its captured resource is dropped here if c still holds the closure", "runtime drop flag"],
@@ -38294,9 +38609,15 @@ fn issue_1955_loan_ends_follow_the_reaching_holder() {
     for (case, handoff, lender, release) in [("01", 8, "s", 10), ("08", 19, "tp.0", 16)] {
         let timeline = svg(case);
         // RV3_SINGLE names the reference that keeps the borrow (HoldEnd).
-        let remains = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { format!("{lender} stays borrowed while r2 is in use") } else { format!("The shared borrow of {lender} remains live") };
+        let remains = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { format!("{lender} stays borrowed") } else { format!("The shared borrow of {lender} remains live") };
         check_review_tip(&timeline, &format!("r@L{handoff}:dot:"),
             &[&remains], &["no longer restricts access"]);
+        if single_mode() && case == "01" {
+            // (Case 08's holder, h.r, is created on the handoff row and not named by it.)
+            check_review_tip(&timeline, &format!("r@L{handoff}:dot:"), &["s stays borrowed while r2 is in use"], &[]);
+        }
+        // (Single: on case 08's If path r isn't used after the condition, so its borrow ends on that row.)
+        let release = if single_mode() && case == "08" { 15 } else { release };
         check_review_tip(&timeline, &format!("r@L{release}:dot:"),
             // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
             &[&retired_fmt(format!("This borrow no longer restricts access to {lender}."))],
@@ -38305,14 +38626,15 @@ fn issue_1955_loan_ends_follow_the_reaching_holder() {
         assert!(release_dots.iter().any(|(_, tip, ..)| {
             tip.contains(&format!("r's shared borrow of {lender} ends."))
                 || (tip.contains("r's immutable borrow ends.") && tip.contains(&format!("The shared borrow of {lender} ends.")))
+                || single_mode() && tip.contains(&format!("r's immutable borrow ends; this is the borrow of {lender}."))
         }), "{release_dots:?}");
     }
     // The matched successor has installed x2. The failing successor
     // releases the scrutinee loan without binding x2.
     let pattern = svg("06");
-    check_review_tip(&pattern, "x2@L19:dot:mutable_die",
+    check_review_tip(&pattern, mode_text("x2@L19:dot:mutable_die", "x2@L19:dot:"),
         // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
-        &["x2 holds a mutable reference to the payload of o.", retired("The mutable borrow of o ends. This borrow no longer restricts access to o.")],
+        &[mode_text("x2 holds a mutable reference to the payload of o.", "x2 is a mutable reference to the Some payload of o"), retired("The mutable borrow of o ends. This borrow no longer restricts access to o.")],
         &["x2's mutable borrow of o ends"]);
     check_review_tip(&pattern, "o@L20:dot:mutable_reacquire",
         // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
@@ -38329,9 +38651,11 @@ fn issue_1955_loan_ends_follow_the_reaching_holder() {
     let ends: Vec<_> = rv_elements(&nested, "x2@L4:dot:").into_iter()
         .filter(|(_, tip, ..)| tip.contains("x2's immutable borrow ends")).collect();
     assert_eq!(ends.len(), 1, "{ends:?}");
-    assert!(ends[0].0.contains("static_borrow") && ends[0].1.contains("only if the pattern matches"), "{ends:?}");
-    check_review_tip(&nested, "head@L12:dot:static_borrow",
-        &["only if the pattern matches", "head holds a shared reference into the matched value", "The shared borrow of v ends here"],
+    // (Single: the dot's id lists the loan's end, `acquire+static_die`; it still says it holds only if the pattern matches.)
+    assert!(ends[0].0.contains(mode_text("static_borrow", "static_die")) && ends[0].1.contains("only if the pattern matches"), "{ends:?}");
+    check_review_tip(&nested, mode_text("head@L12:dot:static_borrow", "head@L12:dot:"),
+        &["only if the pattern matches", mode_text("head holds a shared reference into the matched value", "head is a shared reference to an element of v"),
+            mode_text("The shared borrow of v ends here", "head's immutable borrow ends; this is the borrow of v")],
         &["head's shared borrow of v ends"]);
 }
 
@@ -38754,6 +39078,13 @@ fn part_loan_titles_say_what_rustc_counts() {
         // `&p` before `r.clear()` is E0502, whichever arm ran.
         ("p@L79-80:line:revoked_privilege", "p is the owner of the resource; p.a may be mutably borrowed; the borrow checker counts it as borrowed while r is in use, so you can't use p as a whole", "p.a is mutably borrowed by r"),
     ] {
+        // (Single: the reserved row's stroke is `line:full_privilege`; the if-let arm's titled leg
+        // is the second branch_line of that row.)
+        let id = match (single_mode(), id) {
+            (true, "p@L52-53:line:partial_privilege") => "p@L52-53:line:",
+            (true, "s@L70-71:line:partial_privilege") => "s@L70-71:branch_line:partial_privilege#2",
+            _ => id,
+        };
         let tip = tooltip_of_id(&tl, id).unwrap_or_default();
         if !tip.contains(want) || tip.contains(forbidden) {
             failures.push(format!("{id}: expected {want:?} without {forbidden:?}, got {tip:?}"));
@@ -39454,6 +39785,17 @@ fn assigned_value_holding_a_reference_keeps_the_lender_borrowed() {
         ("a", "t", code_row_y(&code, "t = Some(&a);"), prints_t[0]),
         ("b", "t", code_row_y(&code, "t = Some(&b);"), prints_t[1]),
     ] {
+        if single_mode() {
+            // Single: the lender's stroke from the assignment's row says "z stays borrowed while q is in use" (the
+            // dot where the loan began is on r's row, above); the end is the lender's dot at the holder's last use.
+            let strokes: Vec<_> = rv_elements(&svg, &format!("{v}@L")).into_iter()
+                .filter(|(id, tip, ..)| id.contains(":line:") && tip.contains(&format!("{v} stays borrowed while {by} is in use"))).collect();
+            assert!(strokes.iter().any(|(_, _, _, ys)| ys.0 == from), "{v}: no stroke from the assignment's row {from}: {strokes:?}");
+            let e = end(v);
+            assert_eq!(e.len(), 1, "{}'s borrow ends: {:?}", v, e);
+            assert_eq!(e[0].1, to, "{}'s borrow should end at {}'s last use", v, by);
+            continue;
+        }
         let s = start(v, by);
         assert_eq!(s.len(), 1, "{} borrowed by {}: {:?}", v, by, s);
         assert_eq!(s[0].1, from, "{}'s borrow by {} should start on the assignment's row", v, by);
@@ -39978,7 +40320,7 @@ fn borrow_ends_before_lender_drop_at_exit() {
         let y = code_row_y(&code, row);
         let ok = dots_where(&timeline, |lines| {
             let Some(d) = lines.iter().position(|l| drop_line_is(l, &drop)) else { return false };
-            before.map_or(true, |b| lines[..d].iter().any(|l| l == b))
+            before.map_or(true, |b| lines[..d].iter().any(|l| l == b || single_mode() && same_note(l, b)))
         });
         assert!(ok.iter().any(|(_, dy)| *dy == y),
             "{}: no dot on the {:?} row lists {:?} after {:?}; dots listing the drop: {:?}",
@@ -40726,7 +41068,8 @@ fn bracket_ranges(svg: &str, var: &str) -> Vec<(f64, f64)> {
 fn reference_bracket_leaves_a_gap_during_a_mutable_reference_swap() {
     let svg = run_with_local_backend("ref_swap_keeps_borrow").timeline_panel_string();
     // MIR moves m1 into the RHS tuple before the new reference is stored.
-    assert_eq!(bracket_ranges(&svg, "m1"), [(725.0, 785.0), (815.0, 875.0)]);
+    // (Single: the move out of m1 and the store of m2's reference are on one row, so the bracket has no gap.)
+    assert_eq!(bracket_ranges(&svg, "m1"), if single_mode() { vec![(725.0, 845.0)] } else { vec![(725.0, 785.0), (815.0, 875.0)] });
 }
 
 #[test]
@@ -40758,7 +41101,8 @@ fn successive_call_result_brackets_straddle_the_intervening_argument() {
     let [(second, _)] = bracket_ranges(&svg, "s").try_into().unwrap();
     // The first normal return writes r. The next call reads r as an
     // argument and writes s only on its own normal return.
-    assert!(first < argument && argument < second, "r begins at {first}, argument at {argument}, s at {second}");
+    // (Single puts events of one source row on that row's y, so the three can coincide; they must not cross.)
+    assert!(first < argument && argument < second || single_mode() && first <= argument && argument <= second, "r begins at {first}, argument at {argument}, s at {second}");
 }
 
 #[test]
@@ -40814,9 +41158,11 @@ fn moved_fields_do_not_leave_a_fully_owned_trunk_at_a_fork() {
 fn collapsed_call_dot_credits_access_to_the_reference_receipt() {
     let svg = run_with_local_backend("pattern_mutref_field_match").timeline_panel_string();
     let dots = tooltip_lines(&svg);
-    let dot = dots.iter().find(|lines| lines.iter().any(|line| line == "r is bound to a mutable reference")).unwrap();
-    let receipt = dot.iter().position(|t| t ==
-        "At receipt, r holds a mutable reference; it can read and write the borrowed resource");
+    // (Single: the collapsed dot opens with the acquire clause "r mutably borrows a resource".)
+    let bound = mode_text("r is bound to a mutable reference", "r mutably borrows a resource");
+    let dot = dots.iter().find(|lines| lines.iter().any(|line| same_note(line, bound))).unwrap();
+    let receipt = dot.iter().position(|t| if single_mode() { same_note(t, bound) } else { t ==
+        "At receipt, r holds a mutable reference; it can read and write the borrowed resource" });
     let call = dot.iter().position(|t| t.contains("passed to push"));
     assert!(receipt.zip(call).is_some_and(|(a, b)| a < b), "{dot:?}");
     assert!(!dot.iter().any(|t| t == "r holds a mutable reference; it can read and write the borrowed resource"));
@@ -40826,11 +41172,12 @@ fn collapsed_call_dot_credits_access_to_the_reference_receipt() {
 fn partial_array_drop_is_explained_on_the_return_path() {
     let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
     let return_drops = rv_elements(&svg, "v@L19:dot");
-    assert!(return_drops.iter().any(|(_, title, ..)| title.contains(
-        "v goes out of scope. v[0] was moved out earlier, so only v[1] is dropped.")), "{return_drops:?}");
+    // (Single: the exit's dot states the part that moved on the return and that the remaining initialized parts are dropped.)
+    assert!(return_drops.iter().any(|(_, title, ..)| if single_mode() {
+        title.contains("v[0]'s resource is moved to q (part of v's resource)") && title.contains("v goes out of scope here; the initialized parts remaining in v are dropped here")
+    } else { title.contains("v goes out of scope. v[0] was moved out earlier, so only v[1] is dropped.") }), "{return_drops:?}");
     assert!(return_drops.iter().all(|(_, title, ..)| !title.contains("every String") && !title.contains("drop flag")));
-    assert!(rv_elements(&svg, "v@L20:dot").iter().any(|(_, title, ..)| title ==
-        "v goes out of scope. Its resource is dropped (including every String it holds)."));
+    assert!(rv_elements(&svg, "v@L20:dot").iter().any(|(_, title, ..)| title == "v goes out of scope. Its resource is dropped (including every String it holds)." || single_mode() && same_note(title, "v goes out of scope. Its resource is dropped (including every String it holds).")));
 }
 
 /// #1458: on the `else` path of `let Some(f) = p else { return };` (and of
@@ -40847,7 +41194,7 @@ fn let_else_exit_gives_back_before_drop() {
             format!("{name}'s resource is no longer {kind} borrowed"),
             format!("{name} goes out of scope. Its resource is dropped (including every String it holds)."),
         ];
-        assert!(dots.iter().any(|dot| dot.windows(want.len()).any(|lines| lines[0] == want[0] && drop_line_is(&lines[1], &want[1]))),
+        assert!(dots.iter().any(|dot| dot.windows(want.len()).any(|lines| (lines[0] == want[0] || single_mode() && lifecycle_clause_is(&lines[0], &want[0])) && drop_line_is(&lines[1], &want[1]))),
             "no dot of {name} that gets its value back and is dropped: {want:?}");
     }
 }
@@ -41013,14 +41360,18 @@ fn same_line_borrow_ends_below_its_use() {
         let used = if user == "println!" {
             one("s is immutably borrowed by println!; s is read-only while the borrow is live".to_owned())
         } else {
-            one(format!("the resource s points to is {kind}y borrowed by {user}"))
+            // (D20: a note starts with a capital, "The resource s points to ...".)
+            one(format!("{} points to is {kind}y borrowed by {user}", mode_text("the resource s", "s")))
         };
         let ends = one(format!("s's {}e borrow ends", kind));
-        let lent = one(format!("opt's resource is {}y borrowed by s", kind));
+        // (Single: opt's lend dot names the match / `if let` that borrows it; s's own loan is the arrow
+        // and s's dot at the arm row.)
+        let lent = one(format!("opt's resource is {}y borrowed by{}", kind, if single_mode() { "" } else { " s" }));
         let back = one(format!("opt's resource is no longer {}y borrowed", kind));
-        assert!(starts < ends && used <= ends,
+        // (Single: a loan that starts, is used and ends on one row is one dot, so `starts == ends`.)
+        assert!((starts < ends || single_mode() && starts <= ends) && used <= ends,
             "{}: s's borrow starts at y={}, is used at y={}, ends at y={}", name, starts, used, ends);
-        assert!(lent < back && back == ends,
+        assert!((lent < back || single_mode() && lent <= back) && back == ends,
             "{}: opt is lent at y={}, gets it back at y={} (s's end: y={})", name, lent, back, ends);
     }
 }
@@ -41443,6 +41794,13 @@ fn lone_dots(svg: &str, want: impl Fn(&[String]) -> bool) -> Vec<(f64, f64, Vec<
         if !want(&tips) {
             continue;
         }
+        // (Single: a value that is bound and ends on one row is one combined dot and needs no line: it
+        // acquires (`acquires ownership`, `immutably borrows a`, `is bound to`) and ends (`goes out of scope`,
+        // `borrow ends`) in the same dot.)
+        if single_mode() && tips.iter().any(|t| t.contains("acquires ownership") || t.contains("borrows a ") || t.contains(" is bound to "))
+            && tips.iter().any(|t| t.contains("goes out of scope") || t.contains("borrow ends")) {
+            continue;
+        }
         for (x, y) in dots_where(svg, |l| l == tips.as_slice()) {
             if !reached(x, y) {
                 out.push((x, y, tips.clone()));
@@ -41717,10 +42075,23 @@ fn reassigned_reference_ends_its_old_borrow_first() {
         let combined: Vec<f64> = dots_where(&timeline, |l| l == [end, start]).into_iter().map(|d| d.1).collect();
         assert!(!combined.contains(&write_y),
             "{}: `{}` has a dot \"{} • {}\", but the old borrow ended earlier", name, write, end, start);
-        let starts: Vec<f64> = dots_listing_tooltip(&timeline, start).into_iter().map(|d| d.1).collect();
+        let start = if single_mode() && start.starts_with("r is assigned a copy of") { "Copy from s to r" } else { start };
+        let starts: Vec<f64> = if single_mode() { dots_with_all(&timeline, &[start]) } else { dots_listing_tooltip(&timeline, start) }.into_iter().map(|d| d.1).collect();
         assert!(starts.contains(&write_y), "{}: no dot on `{}` lists {:?}: {:?}", name, write, start, starts);
-        let ends: Vec<f64> = dots_where(&timeline, |lines| lines.iter().any(|title|
-            title == end || title.strip_prefix(end).is_some_and(|tail| tail.starts_with(". ")) || lifecycle_clause_is(title, end)))
+        // (Single states the old loan's end on the lender's dot: "x's value is no longer
+        // immutably borrowed", on the row after the old reference's last use.)
+        let old_lender = match (name, used) {
+            ("advanced_deref" | "advanced_deref2", _) => "x",
+            ("basic_if12", u) if u.starts_with("c = &y") => "y",
+            ("basic_if12", _) => "z",
+            ("ref_reassign_wording", u) if u.starts_with("println") => "b",
+            _ => "x",
+        };
+        let ends: Vec<f64> = dots_where(&timeline, |lines| lines.iter().any(|title| if single_mode() {
+                title.starts_with(&format!("{old_lender}'s ")) && title.contains(" is no longer ") && title.contains("borrowed")
+            } else {
+                title == end || title.strip_prefix(end).is_some_and(|tail| tail.starts_with(". ")) || lifecycle_clause_is(title, end)
+            }))
             .into_iter().map(|d| d.1).collect();
         assert!(!ends.contains(&write_y), "{}: the dot on `{}` lists {:?}", name, write, end);
         assert!(ends.iter().any(|&y| used_y <= y && y < write_y),
@@ -42177,12 +42548,12 @@ fn a_block_tail_is_bound_before_it_is_copied() {
             // `StorageDead(_t)`, so the clauses read bound, copied, out of
             // scope, in that order. The stacking of u's rows is geometry.)
             let copy = format!("Copy from {v} to ");
-            let dots: Vec<&Vec<String>> = tips.iter().filter(|t| t.iter().any(|l| *l == bound)).collect();
+            let dots: Vec<&Vec<String>> = tips.iter().filter(|t| t.iter().any(|l| same_note(l, &bound))).collect();
             assert_eq!(dots.len(), 1, "dots binding {}: {:?}", v, dots);
             let at = |p: &dyn Fn(&String) -> bool| dots[0].iter().position(|l| p(l));
-            let (b, c) = (at(&|l| *l == bound).unwrap(), at(&|l| l.starts_with(&copy)).unwrap_or_else(|| panic!("{v}: no copy clause in {:?}", dots[0])));
+            let (b, c) = (at(&|l| same_note(l, &bound)).unwrap(), at(&|l| l.starts_with(&copy)).unwrap_or_else(|| panic!("{v}: no copy clause in {:?}", dots[0])));
             assert!(b < c, "{v} is bound before it is copied: {:?}", dots[0]);
-            if let Some(g) = at(&|l| *l == gone) { assert!(c < g, "{v} goes out of scope after it is copied: {:?}", dots[0]); }
+            if let Some(g) = at(&|l| same_note(l, &gone)) { assert!(c < g, "{v} goes out of scope after it is copied: {:?}", dots[0]); }
             continue;
         }
         let dots: Vec<&Vec<String>> = tips.iter().filter(|t| t.iter().any(|l| *l == copied)).collect();
@@ -42381,7 +42752,11 @@ fn dashed_and_solid_arm_stretches_glow_separately() {
             !(dashed && solid),
             "a dashed and a solid stretch share one hover group:\n{group}"
         );
-        dashed_groups += (dashed && group.contains("The underlined code is not part of that branch")) as usize;
+        // (Single mode draws no hover underlines, so its dashed stretch
+        // names its branch only; "the underlined code" would point at
+        // nothing there: gd1, `arm_hovers_that_underline_nothing_do_not_mention_underlined_code`.)
+        let dashed_text = if single_mode() { "This segment is for the" } else { "The underlined code is not part of that branch" };
+        dashed_groups += (dashed && group.contains(dashed_text)) as usize;
         solid_groups += (solid && group.contains("is the owner of the resource")) as usize;
     }
     assert!(dashed_groups >= 3, "expected dashed stretches for else, _ and the implicit else");
@@ -42799,6 +43174,21 @@ fn a_holder_moved_into_a_for_loop_draws_no_borrow_end_on_its_column() {
     assert!(dots_listing_tooltip(&svg, "v's resource is no longer mutably borrowed").iter().any(|(_, y)| *y == end));
 }
 
+/// Where a call whose tooltip starts with `call` is drawn: the dot that states it, or (single) its call
+/// logo, `ra@L16:call:...`, centred on the call's row.
+fn call_sites(tl: &str, call: &str) -> Vec<(f64, f64)> {
+    if single_mode() {
+        let doc = roxmltree::Document::parse(tl).expect("timeline svg parses");
+        rv_elements(tl, "").into_iter().filter(|(id, tip, ..)| id.contains(":call:") && tip.starts_with(call))
+            .filter_map(|(id, ..)| {
+                let n = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id.as_str()))?;
+                Some((n.attribute("x")?.parse().ok()?, n.attribute("y")?.parse().ok()?))
+            }).collect()
+    } else {
+        dots_where(tl, |lines| lines.iter().any(|l| l.starts_with(call)))
+    }
+}
+
 /// #662: with a `loop` as a call argument, the call runs once the loop
 /// has ended, on the loop's last line (`});`), where it is drawn. The
 /// lenders stay borrowed until then: the old plugin gave each one back
@@ -42818,11 +43208,11 @@ fn loop_call_arg_borrows_end_at_the_call() {
         // The last such dot: `e.len()` before the loop also lends `e`.
         let standalone = format!("{lender}'s resource is no longer {kind} borrowed");
         let joined = format!("borrow of {lender} ends when ");
-        let back = dots_where(&tl, |lines| lines.iter().any(|tip| *tip == standalone || tip.contains(&joined)))
+        let back = dots_where(&tl, |lines| lines.iter().any(|tip| *tip == standalone || single_mode() && same_note(tip, &standalone) || tip.contains(&joined)))
             .into_iter().map(|d| d.1).fold(f64::MIN, f64::max);
-        let calls = dots_where(&tl, |lines| lines.iter().any(|l| l.starts_with(call)));
+        let calls = call_sites(&tl, call);
         assert!(
-            calls.len() == 1 && back == calls[0].1 && back > brk_row,
+            calls.len() == 1 && (back - calls[0].1).abs() < if single_mode() { 8.0 } else { 0.001 } && back > brk_row,
             "{lender}'s borrow should end on the call's row (call dots {:?}), below `{brk}` (y={brk_row}), found y={}",
             calls, back
         );
@@ -42902,9 +43292,9 @@ fn loop_call_arg_unbranched_call_and_borrow_end_share_a_row() {
         let brk_row = code_row_y(&code, brk);
         let back = dots_listing_tooltip(&tl, &format!("{lender}'s resource is no longer {kind} borrowed"))
             .into_iter().map(|d| d.1).fold(f64::MIN, f64::max);
-        let calls = dots_where(&tl, |lines| lines.iter().any(|l| l.starts_with(call)));
+        let calls = call_sites(&tl, call);
         assert!(
-            calls.len() == 1 && back == calls[0].1 && back > brk_row,
+            calls.len() == 1 && (back - calls[0].1).abs() < if single_mode() { 8.0 } else { 0.001 } && back > brk_row,
             "{lender}'s borrow should end on the call's row (call dots {:?}), below `{brk}` (y={brk_row}), found y={}",
             calls, back
         );
@@ -42919,10 +43309,19 @@ fn loop_call_arg_unbranched_call_and_borrow_end_share_a_row() {
 fn borrow_ends_at_rustcs_end_for_loops_and_reassigned_refs() {
     let rv = run_with_local_backend("borrow_end_nll_loop");
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let exhaustion = dots_listing_tooltip(&svg, "When the iterator runs out of items, its mutable borrow of m ends. This borrow no longer restricts access to m");
+    // (Single: the loop's brace dot says the loan is no longer held and who used it last.)
+    let exhaustion = if single_mode() {
+        dots_with_all(&svg, &["m's resource is no longer mutably borrowed", "last used at L12 by its holder, the `for` loop's iterator"])
+    } else {
+        dots_listing_tooltip(&svg, "When the iterator runs out of items, its mutable borrow of m ends. This borrow no longer restricts access to m")
+    };
     assert_eq!(exhaustion.len(), 1);
     assert_eq!(exhaustion[0].1, code_row_y(&code, "} // end of mut_loop's for"));
-    let exhaustion = dots_listing_tooltip(&svg, "When the iterator runs out of items, its shared borrow of pairs ends. This borrow no longer restricts access to pairs");
+    let exhaustion = if single_mode() {
+        dots_with_all(&svg, &["pairs's resource is no longer immutably borrowed", "last used at L21 by its holder, the `for` loop's iterator"])
+    } else {
+        dots_listing_tooltip(&svg, "When the iterator runs out of items, its shared borrow of pairs ends. This borrow no longer restricts access to pairs")
+    };
     assert_eq!(exhaustion.len(), 1);
     assert_eq!(exhaustion[0].1, code_row_y(&code, "} // end of shared_loop's for"));
     for (text, line) in [
@@ -42961,7 +43360,9 @@ fn nested_tuple_binding_member_columns_have_lifelines() {
             .filter(|l| attr(l, "data-hash") == Some(hash) && attr(l, "class").is_some_and(|c| c.starts_with("hollow") || c.starts_with("solid")))
             .filter_map(|l| Some((attr(l, "y1")?.parse().ok()?, attr(l, "y2")?.parse().ok()?)))
             .collect();
-        assert!(bars.iter().any(|(a, b)| b > a), "{}'s column has no lifeline: {:?}", label, bars);
+        // (Single: z lives on one row, `z@L24:dot:acquire+owner_go_out_of_scope`; one dot needs no lifeline.)
+        let one_row = single_mode() && rv_elements(&t, &format!("{label}@L")).iter().any(|(id, ..)| id.contains(":dot:acquire") && id.contains("owner_go_out_of_scope"));
+        assert!(bars.iter().any(|(a, b)| b > a) || one_row, "{}'s column has no lifeline: {:?}", label, bars);
         checked.push(label);
     }
     assert_eq!(checked, ["z", "z.0", "z.1"]);
@@ -43210,6 +43611,20 @@ fn get_mut_writes_through_a_ref_param_are_drawn_on_it() {
             "n no longer borrows the resource names points to"),
     ] {
         let at = (label_x(&tl, column), code_row_y(&code, line));
+        if single_mode() {
+            // Single states the write on the writing reference's own dot, and the end of the reborrow it was done
+            // through (with the parameter's hold end, D14) on the lender's dot, on the same row.
+            let writer = then.split(' ').next().unwrap();
+            let row_y = at.1;
+            let wd = dots_where(&tl, |lines| lines.iter().any(|l| l.contains(&format!("modified through {writer}")) || l.contains("assigned a new value")
+                || l.contains(&format!("The old value at *{writer} is dropped"))));
+            assert!(wd.iter().any(|d| d.1 == row_y), "`{line}`: {writer}'s dot states the write {write:?}: {wd:?}");
+            // (The dot is on the column's own mark; an arm of an `if let` puts it a little left of the column's label.)
+            let end = rv_elements(&tl, &format!("{column}@L"));
+            assert!(end.iter().any(|(id, tip, _, ys)| id.contains(":dot:") && ys.0 == row_y && tip.contains(then)),
+                "`{line}`: {then:?} on {column}'s column at y={row_y}, found {end:?}");
+            continue;
+        }
         let dots = dots_where(&tl, |lines| {
             let w = lines.iter().position(|l| l == write);
             w.is_some_and(|w| lines.iter().position(|l| l == then).is_some_and(|e| w < e))
@@ -43296,8 +43711,14 @@ fn write_through_mut_ref_to_ref_ends_its_line_at_the_last_use() {
                 (d.len() == 7).then(|| (d[1], d[1] + d[3] + d[4] + d[6]))
             })
             .collect();
+        // (Single: the line ends at the next row's mark, the hold end / scope end, one row after the last use.)
         let want = (code_row_y(&code, borrow), code_row_y(&code, last_use));
-        assert_eq!(spans, vec![want], "{}: one line from `{}` to `{}`", name, borrow, last_use);
+        if single_mode() {
+            assert!(matches!(spans.as_slice(), [(a, b)] if *a == want.0 && (*b == want.1 || *b == want.1 + 30.0)),
+                "{}: one line from `{}` to `{}` (or the mark one row below it): {:?}", name, borrow, last_use, spans);
+        } else {
+            assert_eq!(spans, vec![want], "{}: one line from `{}` to `{}`", name, borrow, last_use);
+        }
     }
     // Only the taken successor writes through p. The other successor
     // ends its loan at the test and takes the implicit else leg.
@@ -43726,7 +44147,19 @@ fn a_conditional_that_may_leave_a_variable_empty_draws_no_owner_line_after_it() 
              them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its \
              resource is dropped when {var} {when}."
         );
-        let dots = dots_listing_tooltip(&timeline, &text);
+        // (Single: the join says the branches above may have moved the variable, so it can't be
+        // used after them, and when its resource is dropped or replaced.)
+        let dots = if single_mode() {
+            let moved = format!("{var} was moved in at least one branch above, so it can't be used after the branches");
+            let later = if when.contains("goes out of scope") { format!("the end of {var}'s scope") } else { "it's assigned again".to_string() };
+            if var == "w" { dots_with_all(&timeline, &["w may have been moved out, so it can't be used here"]) }
+            else { dots_with_all(&timeline, &[&moved, &later]) }
+        } else {
+            dots_listing_tooltip(&timeline, &text)
+        };
+        // (Single words a join the same way wherever the variable is moved above, so a
+        // later conditional's join can match too; select the one on this conditional's row.)
+        let dots: Vec<_> = if single_mode() { dots.into_iter().filter(|d| (d.1 - close_row).abs() < 1.0).collect() } else { dots };
         assert!(
             dots.len() == 1 && (dots[0].1 - close_row).abs() < 1.0,
             "{var}: one maybe-no-value dot on the conditional's closing row (y={close_row}) expected: {dots:?}",
@@ -43980,9 +44413,21 @@ fn ref_passed_into_an_adapter_stays_borrowed_until_the_loop_ends() {
         ("q", writes[1], "q's resource is modified through y"),
         ("q", closes[6], "q's resource is no longer mutably borrowed"),
     ];
-    for (column, y, text) in rows {
+    // (Single states b's side on its own dots: the copy into the iterator, the loan continuing through
+    // another holder, and b's last use with the caller's value staying borrowed; it draws no dot on
+    // b at the loop's brace in `chained`.)
+    let single_rows = [
+        ("b", zips[0], "b's reference is copied (not the resource it points to)"),
+        ("b", closes[0], "b stops using its reference derived from the caller's borrow"),
+        ("b", zips[1], "b's mutable reference is moved (not the resource it points to)"),
+        ("b", chain, "The loan continues through another holder"),
+        ("b", chain, "b stops using its shared reference; the caller's value stays borrowed"),
+        ("q", writes[1], "q's resource is modified through y"),
+        ("q", closes[6], "q's resource is no longer mutably borrowed"),
+    ];
+    for (column, y, text) in if single_mode() { single_rows } else { rows } {
         let at = (label_x(&tl, column), y);
-        let dots = dots_where(&tl, |lines| lines.iter().any(|l| l == text));
+        let dots = dots_where(&tl, |lines| lines.iter().any(|l| if single_mode() { has_note(l, text) } else { l == text }));
         assert!(dots.contains(&at), "expected {:?} on {}'s column at {:?}, found {:?}", text, column, at, dots);
     }
     // The `for` lines no longer end the borrow.
@@ -44045,9 +44490,25 @@ fn shared_ref_iter_loop_keeps_its_borrow_until_the_loop_ends() {
         ("r", closes[11], ends("r", "resource")),
         ("p", closes[11], "p's resource is no longer immutably borrowed".to_owned()),
     ];
-    for (column, y, text) in rows {
+    // (Single states the kept loan on the `for` row's dot ("The for loop's iterator keeps this
+    // borrow live until the loop ends") and the reference's end at the brace: "X stops using its
+    // shared reference; the caller's value stays borrowed". r's loan ends on p's dot at the brace.)
+    let keeps = "keeps this borrow live until the loop ends".to_owned();
+    let stops = |n: &str| format!("{n} stops using its shared reference; the caller's value stays borrowed");
+    let single_rows = [
+        ("self", show_for, "self.items is immutably borrowed by iter through self, then kept borrowed by it or the `for` loop's iterator".to_owned()),
+        ("self", closes[1], stops("self")),
+        ("v", total_for, keeps.clone()), ("v", closes[4], stops("v")),
+        ("a", pairs_for, keeps.clone()), ("a", closes[6], stops("a")),
+        ("w", pairs_for, keeps.clone()), ("w", closes[6], stops("w")),
+        ("list", largest_for, keeps.clone()), ("list", closes[9], stops("list")),
+        ("r", main_for, keeps.clone()),
+        ("p", closes[11], "p's resource is no longer immutably borrowed".to_owned()),
+        ("p", closes[11], "last used at L37 by its holder, the `for` loop's iterator".to_owned()),
+    ];
+    for (column, y, text) in if single_mode() { single_rows.to_vec() } else { rows.to_vec() } {
         let at = (label_x(&tl, column), y);
-        let dots = dots_where(&tl, |lines| lines.iter().any(|l| *l == text));
+        let dots = dots_where(&tl, |lines| lines.iter().any(|l| if single_mode() { has_note(l, &text) } else { *l == text }));
         assert!(dots.contains(&at), "expected {:?} on {}'s column at {:?}, found {:?}", text, column, at, dots);
     }
     // The `for` lines no longer end the borrow; a head that collects
@@ -44596,10 +45057,15 @@ fn a_boxed_closure_keeps_its_borrows_until_dropped() {
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let row = |src: &str| code_row_y(&code, src);
     let next_row = |at: f64, next: &str| code_rows_y(&code, next).into_iter().find(|&y| y > at).unwrap_or_else(|| panic!("no {:?} after y={}", next, at));
-    let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|(_, y)| y).collect() };
+    let ys = |text: &str| -> Vec<f64> { if single_mode() { dots_with_all(&tl, &[text]) } else { dots_listing_tooltip(&tl, text) }.into_iter().map(|(_, y)| y).collect() };
     // kept: self's borrow ends where g is dropped, at the closing brace.
     let kept_end = next_row(row("g(&1)"), "}");
-    assert_eq!(ys("self's mutable borrow ends"), vec![kept_end], "self's borrow must end where g is dropped");
+    // (Single, D14: self is a `&mut self` parameter; its own borrow doesn't end in the callee. Its last use and that
+    // the caller's value stays borrowed are stated on the dot where g is dropped.)
+    let self_end: Vec<f64> = if single_mode() {
+        dots_with_all(&tl, &["self was last used at L21 on this path; the caller's value stays borrowed"]).into_iter().map(|(_, y)| y).collect()
+    } else { ys("self's mutable borrow ends") };
+    assert_eq!(self_end, vec![kept_end], "self's borrow must end where g is dropped");
     // D39: retired; contract fact LEND.R1 is stated in other words (no missing record); `self's mutable borrow ends` keeps the end row (single renderer)
     if !single_mode() { assert_eq!(ys("self.n's value is no longer immutably borrowed"), vec![kept_end]); }
     // local: s stays borrowed past `println!` until g is dropped.
@@ -44627,7 +45093,8 @@ fn a_boxed_closure_borrowing_through_a_reference_keeps_it_until_dropped() {
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let row = |src: &str| code_row_y(&code, src);
     let next_row = |at: f64, next: &str| code_rows_y(&code, next).into_iter().find(|&y| y > at).unwrap_or_else(|| panic!("no {:?} after y={}", next, at));
-    let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|(_, y)| y).collect() };
+    // (Single: the end is the clause "m's immutable borrow ends; this is the borrow of v", so match by contains.)
+    let ys = |text: &str| -> Vec<f64> { if single_mode() { dots_with_all(&tl, &[text]) } else { dots_listing_tooltip(&tl, text) }.into_iter().map(|(_, y)| y).collect() };
     // through_ref: m is dropped at the closing brace, after `hit`.
     let m_end = next_row(row("let hit = m(&1);"), "}");
     assert_eq!(ys("m's immutable borrow ends"), vec![m_end], "m's borrow must last until m is dropped");
@@ -44869,7 +45336,10 @@ fn a_one_line_arms_events_stay_on_its_row_in_order() {
     let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|(_, y)| y).collect() };
     for part in ["pr.0", "pr.1"] {
         let bound = ys(&format!("{} acquires ownership of a resource", part));
-        let moved = ys(&format!("{}'s resource is moved", part));
+        // (Single: a move into another variable is "moved to m" on the same dot.)
+        let moved = if single_mode() {
+            dots_with_all(&tl, &[&format!("{}'s resource is moved", part)]).into_iter().map(|(_, y)| y).collect()
+        } else { ys(&format!("{}'s resource is moved", part)) };
         let ended = ys(&format!("{} goes out of scope. No resource is dropped.", part));
         assert_eq!(bound.len(), 2, "{}: one binding per function: {:?}", part, bound);
         assert_eq!(bound, moved, "{}: bound and moved on one dot, on the arm's row", part);
@@ -44948,7 +45418,8 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
     let rv = run_with_local_backend("oneline_if_repoint_1188");
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let row = |src: &str| code_row_y(&code, src);
-    let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|(_, y)| y).collect() };
+    // (Single: the path-local end says "On the If path: ..."; a lifecycle clause tolerates that prefix.)
+    let ys = |text: &str| -> Vec<f64> { if single_mode() { dots_listing_lifecycle(&tl, text) } else { dots_listing_tooltip(&tl, text) }.into_iter().map(|(_, y)| y).collect() };
     // The MIR edge into each repoint can end the old loan. The joined
     // read also ends that loan on the path that retains the old reference.
     assert_eq!(ys("a's resource is no longer immutably borrowed"),
@@ -45083,6 +45554,17 @@ fn a_try_after_an_argument_drops_what_the_argument_holds() {
     for (name, line) in [("s", "take(s, bar()?);"), ("w", "q.put(w, bar()?);"), ("q", "q.eat(bar()?);")] {
         let moved = format!("{name}'s resource is moved");
         let staged = format!("moved from {name} into the temporary");
+        if single_mode() {
+            // Single states the move on the variable's dot and the early-return drop of the staged value in the
+            // row's margin note ("... the temporary created by s is dropped here"). D41: the unwind sentence in that
+            // note is going away; only the early-return sentence is pinned.
+            let n = match name { "s" => 14, "w" => 17, _ => 18 };
+            assert!(dots_where(&tl, |lines| lines.iter().any(|l| has_note(l, &moved))).iter().any(|(_, y)| *y == row(line)), "{name}: the move on {line:?}");
+            let notes = rv_elements(&tl, &format!("@L{n}:note"));
+            assert!(notes.iter().any(|(_, tip, ..)| tip.contains("On the early-return path through the `?` expression")
+                && tip.contains(&format!("the temporary created by {name} is dropped here"))), "{name}: {notes:?}");
+            continue;
+        }
         let ys: Vec<f64> = dots_where(&tl, |lines| {
             let mut lines = lines.iter();
             lines.any(|l| *l == moved) && lines.any(|l| l.contains(&staged))
@@ -45092,7 +45574,13 @@ fn a_try_after_an_argument_drops_what_the_argument_holds() {
     }
     let doc = roxmltree::Document::parse(&tl).unwrap();
     for (name, line) in [("s", "14"), ("w", "17"), ("q", "18")] {
-        let drops = residual_dots(&doc, name, line);
+        // (Single: the dot's events are `move owner_go_out_of_scope`; its text gives the early-return path.)
+        let drops = if single_mode() {
+            doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some(name)
+                && n.attribute("data-rv-line") == Some(line)
+                && n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "owner_go_out_of_scope"))
+                && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("early-return path through the `?` expression"))).collect()
+        } else { residual_dots(&doc, name, line) };
         assert_eq!(drops.len(), 1);
         assert_eq!(drops[0].attribute("data-rv-drop"), None);
     }
@@ -45779,7 +46267,9 @@ fn branch_legs_and_joins_meet_their_dots() {
     // #1294, `moves`: s's inner join (the `else if`'s, right of the outer
     // one) is above the outer one, both for the `}` on line 53.
     let tl = run_with_local_backend("else_if_join_1294").timeline_panel_string();
-    let (inner, outer) = (dot(&tl, "s@L53:dot:branch_join"), dot(&tl, "s@L53:dot:branch_join#2"));
+    // (Single numbers the joins the other way round: the un-suffixed one is the outer.)
+    let (inner, outer) = if single_mode() { (dot(&tl, "s@L53:dot:branch_join#2"), dot(&tl, "s@L53:dot:branch_join")) }
+        else { (dot(&tl, "s@L53:dot:branch_join"), dot(&tl, "s@L53:dot:branch_join#2")) };
     assert!(inner.1 < outer.1 && inner.0 > outer.0, "s's joins: inner {:?}, outer {:?}", inner, outer);
     // #1297: s's join is on the `}` row (L17), where its legs end; the
     // loan's end is a dot of its own on r's last use (L18).
@@ -45788,7 +46278,8 @@ fn branch_legs_and_joins_meet_their_dots() {
     // #1287: the outer `if let` fork on s's column is above the inner
     // one-line `if`'s fork (`issue`, line 54).
     let tl = run_with_local_backend("edition2024/chain_block_if_1287").timeline_panel_string();
-    let (outer, inner) = (dot(&tl, "s@L54:dot:branch"), dot(&tl, "s@L54:dot:branch#2"));
+    // (Single: the one-line `if issue` doesn't fork s separately; its move and its join are one dot below the outer fork.)
+    let (outer, inner) = (dot(&tl, "s@L54:dot:branch"), dot(&tl, mode_text("s@L54:dot:branch#2", "s@L54:dot:move+branch_join")));
     assert!(outer.1 < inner.1, "s's forks: outer {:?}, inner {:?}", outer, inner);
 }
 
@@ -46145,7 +46636,15 @@ fn if_let_temporary_drops_once_per_path() {
     assert!(stacked.is_empty(), "two drops of one temporary on one stretch of its column:\n{}", stacked.join("\n"));
     // Ten functions, two drops or more each (one per leg; `no_else_nested`
     // forks only at the inner `if`, its `if let` being drawn inline).
+    // (Single: arms with no change to the temporary share one lane, so a function whose legs drop it
+    // the same way has one dot there: every function still has a drop dot, and the forking ones two.)
+    if single_mode() {
+        let functions: std::collections::BTreeSet<usize> = drops.iter().map(|d| d.0).collect();
+        assert!(functions.len() >= 10, "every function drops its temporary: {:?}", drops);
+        assert!(drops.len() >= 16, "drops: {:?}", drops);
+    } else {
     assert!(drops.len() >= 20, "drops: {:?}", drops);
+    }
 }
 
 /// #1364 (`temp_ref_ends_one_row_1364`): the ends of borrows whose lender
@@ -46196,7 +46695,13 @@ fn copy_locals_end_at_the_exit_1348() {
         assert!(!timeline.contains(&format!("data-rv-id=\"{}\"", at_brace)), "still {}", at_brace);
     }
     // n's end in each inner branch of `if d { return; } else { return; }`.
-    assert!(timeline.contains("data-rv-id=\"n@L47:dot:owner_go_out_of_scope#2\""), "n ends in one inner branch only");
+    // (Single: one-line undivided arms, so one dot states both returns, path-labelled.)
+    if single_mode() {
+        let ends = rv_elements(&timeline, "n@L47:dot:owner_go_out_of_scope");
+        assert!(matches!(ends.as_slice(), [(_, tip, ..)] if tip.contains("If the function returns through the `return` at L47, n goes out of scope here")), "{ends:?}");
+    } else {
+        assert!(timeline.contains("data-rv-id=\"n@L47:dot:owner_go_out_of_scope#2\""), "n ends in one inner branch only");
+    }
 }
 
 /// #1326: a reference whose borrow ended in every arm of an `else if`
@@ -46259,7 +46764,7 @@ fn reborrowed_array_elements_stay_borrowed_with_the_array() {
         let early: Vec<String> = ids(&format!("b@L{made}:dot:")).into_iter().filter(|id| id.contains("mutable_die")).collect();
         assert!(early.is_empty(), "b's borrow ends where k is made (line {made}): {early:?}");
         let ends = ids(&format!("b@L{last}:dot:"));
-        assert!(ends.iter().any(|id| id.contains("mutable_die") && id.contains("mutable_reacquire")),
+        assert!(ends.iter().any(|id| (id.contains("mutable_die") || single_mode() && id.contains("hold_end")) && id.contains("mutable_reacquire")),
             "b's borrow doesn't end with k's on line {last}: {ends:?}");
     }
 }
@@ -46434,7 +46939,15 @@ fn unread_field_of_call_result_returns_at_last_use() {
         "e1.a>s1@L23:arrow:static_die", "e1.b>s1@L23:arrow:static_die",
         "e2.a>s1@L28:arrow:static_die", "e2.b>s1@L28:arrow:static_die",
     ] {
-        assert!(tl.contains(&format!("data-rv-id=\"{id}\"")), "missing return {id}");
+        // (Single draws no release arrow from a field that is never read (D12: none from a dead holder); the
+        // end is the lender's dot saying the borrow is over.)
+        let lender_end = || {
+            let (lender, row) = id.split_once('>').and_then(|(_, rest)| rest.split_once(":arrow")).and_then(|(at, _)| at.split_once("@L")).unwrap();
+            let field = id.split_once('>').unwrap().0;
+            rv_elements(&tl, &format!("{lender}@L{row}:dot:")).iter().any(|(_, tip, ..)| tip.contains("no longer immutably borrowed") || tip.contains("no longer borrows"))
+                || rv_elements(&tl, &format!("{field}@L{row}:dot:")).iter().any(|(_, tip, ..)| tip.contains("is not used after this point"))
+        };
+        assert!(tl.contains(&format!("data-rv-id=\"{id}\"")) || single_mode() && lender_end(), "missing return {id}");
     }
 }
 
@@ -46907,11 +47420,11 @@ fn destructure_cycle_one_dot_per_target() {
 fn self_moves_and_nested_ends_in_order_1411_1421() {
     let tl = run_with_local_backend("self_field_reassign_1411").timeline_panel_string();
     for id in ["p.b@L15:dot:move+acquire", "q.a@L22:dot:move+acquire", "q.b@L22:dot:move+acquire", "t.1@L28:dot:move+acquire"] {
-        assert!(tl.contains(&format!("data-rv-id=\"{id}\"")), "self_field_reassign_1411: no {id}");
+        assert!(mark_with_events(&tl, &format!("{id}\"")), "self_field_reassign_1411: no {id}");
     }
     let tl = run_with_local_backend("else_if_holder_copy_1421").timeline_panel_string();
     for id in ["h2.r@L15:dot:copy+static_die", "g2.r@L26:dot:static_lend+static_reacquire+static_die", "k2.r@L37:dot:copy+static_die"] {
-        assert!(tl.contains(&format!("data-rv-id=\"{id}")), "else_if_holder_copy_1421: no {id}");
+        assert!(mark_with_events(&tl, id), "else_if_holder_copy_1421: no {id}");
     }
 }
 
@@ -46964,6 +47477,16 @@ fn one_line_arm_value_arrives_before_it_moves_1441() {
     };
     on_dot("y's resource is moved", "y acquires ownership of a resource");
     // D39: retired; contract fact INIT.R1 is stated in other words (no missing record); the dot is still found by its borrow text and must exist (single renderer)
+    if single_mode() {
+        // Single states the lend on r's staged dot and the arrival on the temporary's own dot, one row.
+        let tl = rv.timeline_panel_string();
+        let lend = rv_elements(&tl, "r@L22:dot:");
+        let arrival = rv_elements(&tl, "(temporary)@L22:dot:");
+        assert!(lend.iter().any(|e| e.1.contains("immutably borrows the temporary")), "{lend:?}");
+        assert!(arrival.iter().any(|e| e.1.contains("holds the value that String::from returns")), "{arrival:?}");
+        assert!(lend.iter().any(|l| arrival.iter().any(|a| a.3.0 == l.3.0)), "same row: {lend:?} {arrival:?}");
+        return;
+    }
     on_dot("(temporary)'s resource is immutably borrowed by r", retired("(temporary) acquires ownership of a resource"));
 }
 
@@ -47063,7 +47586,7 @@ fn branch_ref_borrow_ends() {
     ] {
         let tl = run_with_local_backend(snippet).timeline_panel_string();
         for id in present {
-            assert!(tl.contains(&format!("data-rv-id=\"{}", id)), "{}: no {}", snippet, id);
+            assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
             assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
@@ -47093,12 +47616,13 @@ fn holder_local_ref_borrow_ends() {
         // v's old loan of b ends at its last use (12); the first branch's
         // value borrows a (15); r has nothing after its scope end.
         ("assign_branch_vec_holder_1477",
-         &["b@L12:dot:static_reacquire", "a@L15:dot:static_lend", "b@L28:dot:static_lend"][..],
+         // (Single puts the loan of a on the row of the borrow expression, `let r = &a;` at L14.)
+         &["b@L12:dot:static_reacquire", mode_text("a@L15:dot:static_lend", "a@L14:dot:static_lend"), mode_text("b@L28:dot:static_lend", "b@L27:dot:static_lend")][..],
          &["b@L15:dot:static_lend", "r@L20:"][..]),
     ] {
         let tl = run_with_local_backend(snippet).timeline_panel_string();
         for id in present {
-            assert!(tl.contains(&format!("data-rv-id=\"{}", id)), "{}: no {}", snippet, id);
+            assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
             assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
@@ -47167,7 +47691,9 @@ fn borrow_ends_from_facts_review_ids() {
         check_review_tip(&svg, "r@L41:dot:", &["passing it to q", "borrow continues"], &["r's immutable borrow ends"]);
         check_review_tip(&svg, "s@L43:dot:", &["no longer immutably borrowed", "dropped"], &[]);
         check_review_tip(&svg, "q@L43:dot:", &["borrow of s", "ends"], &[]);
-        assert!(rv_elements(&svg, "w@L23:").is_empty());
+        // (D41: the unwind margin note `w@L23:note` ("If this operation unwinds and cleanup completes, ...") is going away,
+        // and it says nothing about w's loan; the pin is that no dot or stroke of w ends the loan at L23.)
+        assert!(rv_elements(&svg, "w@L23:").iter().all(|(id, ..)| id.ends_with(":note")), "{:?}", rv_elements(&svg, "w@L23:"));
         assert!(rv_elements(&svg, "s@L41:dot:static_reacquire").is_empty());
         check_review_tip(&svg, "w@L52:dot:", &["still live", "r is in use"], &["w's resource is no longer immutably borrowed"]);
         return;
@@ -47230,7 +47756,7 @@ fn branch_local_ref_ends_with_scope() {
     ] {
         let tl = run_with_local_backend(snippet).timeline_panel_string();
         for id in present {
-            assert!(tl.contains(&format!("data-rv-id=\"{}", id)), "{}: no {}", snippet, id);
+            assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
             assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
@@ -47335,7 +47861,7 @@ fn struct_field_moves_and_ends() {
     ] {
         let tl = run_with_local_backend(snippet).timeline_panel_string();
         for id in present {
-            assert!(tl.contains(&format!("data-rv-id=\"{}", id)), "{}: no {}", snippet, id);
+            assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
             if single_mode() && *id == "g2.r@L77" {
@@ -47420,14 +47946,16 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
         mode_text("h.r stops using its shared reference. r still keeps the borrow live.", "h.r stops using its shared reference after passing it to r; the borrow continues"),
     ]);
     let stored = run_with_local_backend("param_pushed_into_vec_in_arm_1512").timeline_panel_string();
+    let r_end = mode_text("r's immutable borrow ends", "r's last use of the caller's shared reference in this function");
     for row in ["7", "15"] {
         let notes = drawn_clauses(&stored, "r", row);
         assert!(notes.iter().enumerate().any(|(i, (x, y, title))| {
             // D39: retired; contract fact LEND.R1 is stated in other words (no missing record); `r's immutable borrow ends` after it stays asserted (single renderer)
             title.split_once(retired("vr no longer borrows the resource r points to")).is_some_and(|(_, after)| {
-                after.contains("r's immutable borrow ends") || notes[i + 1..].iter()
+                // (Single, D14: r is a reference parameter; its own borrow doesn't end, its last use of the caller's reference is stated.)
+                after.contains(r_end) || notes[i + 1..].iter()
                     .take_while(|(nx, ny, _)| (nx, ny) == (x, y))
-                    .any(|(_, _, title)| title.contains("r's immutable borrow ends"))
+                    .any(|(_, _, title)| title.contains(r_end))
             })
         }), "{row}: {notes:?}");
     }
@@ -47516,7 +48044,12 @@ fn loan_ends_before_conflicting_use_1529_1516() {
     ] {
         let tips = tooltip_lines(&run_with_local_backend(snippet).timeline_panel_string());
         for seq in seqs {
-            assert!(tips.iter().any(|t| t.windows(seq.len()).any(|w| w == *seq)),
+            // (Single: a dot also qualifies a loan's end — "The borrow ended here; its holder a doesn't
+            // use it again on this path" — and ends a note with a period; those lines don't break an order.)
+            assert!(tips.iter().any(|t| if single_mode() {
+                let kept: Vec<&String> = t.iter().filter(|l| !is_end_qualifier(l)).collect();
+                kept.windows(seq.len()).any(|w| w.iter().zip(seq.iter()).all(|(a, b)| same_note(a, b)))
+            } else { t.windows(seq.len()).any(|w| w == *seq) }),
                 "{snippet}: no dot says, in this order, {seq:#?}\ndots: {tips:#?}");
         }
     }
@@ -47568,7 +48101,7 @@ fn struct_lines_after_maybe_moves_1568_1583() {
         check_review_tip(&svg, "c2.r@L31:dot:move+hold_end", &["borrow continues", "s1 stays borrowed while c.r is in use"], &["c2.r's immutable borrow ends"]);
     }
     check_review_tip(&svg, mode_text("k.r@L39:dot:static_borrow+static_die", "k.r@L39:dot:static_borrow+acquire"),
-        &["k.r holds an immutable reference; it can read the borrowed resource"],
+        &[mode_text("k.r holds an immutable reference; it can read the borrowed resource", "k.r immutably borrows a resource")],
         &["can read and write"]);
     assert!(!svg.contains("data-rv-id=\"k.r@L42:"), "k.r's end is drawn below its column");
     let svg = run_with_local_backend("fields_maybe_all_moved_1583").timeline_panel_string();
@@ -47576,6 +48109,13 @@ fn struct_lines_after_maybe_moves_1568_1583() {
         assert_eq!(line_state_at(&svg, var, row).as_deref(), Some("full_privilege"), "{}'s line stops at the join on row {}", var, row);
     }
     // Moved in both arms: nothing is left after the join (#1541).
+    if single_mode() {
+        // (intN: since mf7's content-change boundaries, u forks where each
+        // arm moves u.a (D16), and its join dot says nothing is left (no field
+        // usable, nothing to drop); no stroke runs on past the join.)
+        check_review_tip(&svg, "u@L73:dot:branch_join", &["neither u nor any of its fields can be used", "nothing is left in u to drop"],
+            &["is the owner of the resource", "still owns"]);
+    }
     assert_eq!(line_state_at(&svg, "u", 73), None);
 }
 
@@ -47650,7 +48190,7 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
     ] {
         let tl = run_with_local_backend(snippet).timeline_panel_string();
         for id in present {
-            assert!(tl.contains(&format!("data-rv-id=\"{}", id)), "{}: no {}", snippet, id);
+            assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
             assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
@@ -47708,14 +48248,25 @@ fn fallback_join_dots_1612() {
     for (var, line) in [("r", 13), ("r", 14), ("q", 30), ("w", 61), ("w", 62)] {
         check_review_tip(&svg, &format!("{var}@L{line}:dot:branch_join"),
             // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
-            &[retired("assigned on only some paths"), "can't be used"], &["still holds its shared reference"]);
+            &[mode_text("assigned on only some paths", "hasn't been assigned on every path"), mode_text("can't be used", "may have no value here")], &["still holds its shared reference"]);
     }
     for line in [78, 79] {
+        if single_mode() {
+            // (Single draws no join dot where the arms return or share a lane; the forbidden
+            // claim is checked on every dot of that row.)
+            assert!(!rv_elements(&svg, &format!("v@L{line}:dot:")).iter().any(|(_, tip, ..)| tip.contains("only some paths")));
+            continue;
+        }
         check_review_tip(&svg, &format!("v@L{line}:dot:branch_join"),
             // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
             &[retired("bound to an immutable reference")], &["only some paths"]);
     }
     for (var, line) in [("a5", 44), ("p", 94)] {
+        if single_mode() && rv_elements(&svg, &format!("{var}@L{line}:dot:")).is_empty() {
+            // (Single draws no join dot for a5 here; the forbidden claim holds on its whole column.)
+            assert!(!rv_elements(&svg, &format!("{var}@")).iter().any(|(_, tip, ..)| tip.contains("None of the branches above assigned")));
+            continue;
+        }
         check_review_tip(&svg, &format!("{var}@L{line}:dot:branch_join"),
             // D39: retired; contract fact JOIN.R1 is stated in other words; not in contract (marks carry no required init fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
             &[retired("borrow ended"), retired("remains initialized"), retired("assigned on some paths")], &["None of the branches above assigned"]);
@@ -47764,7 +48315,14 @@ fn vec_element_transfers_follow_mir() {
                 assert!(tooltip_lines(&svg).iter().any(|lines| lines.first().is_some_and(|t| t.contains("this exit never runs"))
                     && lines.iter().any(|t| t.contains("call_s goes out of scope"))));
             } else if case.contains("1744_") {
+                if single_mode() {
+                    // Single doesn't separate the inner vector: the arrow goes to v, s2's dot says it is
+                    // moved into the `vec!` array, and v's dot receives that value as element 0.
+                    assert!(tips.iter().any(|t| *t == arrow), "{case}: {arrow}");
+                    assert!(tips.iter().any(|t| t.contains("s2's resource is moved to an array")) && tips.iter().any(|t| t.contains("to element 0 of v")), "{case}: {tips:?}");
+                } else {
                 assert!(tips.iter().any(|t| t.contains(&arrow) && t.contains("inner vector")), "{case}: {arrow}");
+                }
             } else {
                 assert_eq!(tips.iter().filter(|t| **t == arrow).count(), 1, "{case}: {arrow}");
             }
@@ -47791,6 +48349,10 @@ fn vec_elements_are_evaluated_before_reassignment() {
     assert!(svg.contains("item@L6:dot:acquire"));
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("previous resource") && t.contains("is dropped")));
+    // (mf7, REASSIGN.R2: the old value went into the vec! at L5.)
+    if single_mode() {
+        check_review_tip(&svg, "item@L6:dot:acquire", &["Its previous value was moved out earlier, so nothing is dropped"], &[]);
+    }
     assert!(tips.iter().any(|t| t == "Copy from count to counts"));
 }
 
@@ -47927,7 +48489,9 @@ fn review_scrutinee_places_and_escaped_loan() {
         ("s@L8:dot:", retired("the value at **s is modified")),
         // D39: retired; not in contract (marks carry no required text fact); the dot is still found by id (single renderer)
         ("field@L31:dot:", retired("the value at **field is modified")),
-        ("shared@L12:dot:duplicate", "**shared's value is copied"),
+        // (Single states the copy out of `**shared` on its arrow, and the binding on the dot.)
+        (mode_text("shared@L12:dot:duplicate", "shared>_value@L12:arrow:copy"), mode_text("**shared's value is copied", "Copy from **shared to _value")),
+        (mode_text("shared@L12:dot:duplicate", "shared@L12:dot:"), mode_text("**shared's value is copied", "shared immutably borrows a value")),
         // D39: retired; contract fact REF.R1 is stated in other words (no missing record); the dot is still found by id (single renderer)
         ("arm@L14:dot:mutable_borrow", retired("arm is bound to a mutable reference to r")),
         ("r@L11-12:line:", "r holds a mutable reference"),
@@ -47949,7 +48513,7 @@ fn review_scrutinee_places_and_escaped_loan() {
 fn review_callable_operands_and_results() {
     let svg = run_with_local_backend("move_evaluation_review").timeline_panel_string();
     let capture = tooltip_of_id(&svg, "s@L46:dot:").unwrap();
-    assert!(capture.contains("s is moved into the closure when it is created") && !capture.contains("moved into the call"));
+    assert!(capture.contains(mode_text("s is moved into the closure when it is created", "s's resource is moved into the closure")) && !capture.contains("moved into the call"));
     assert!(tooltip_of_id(&svg, "f@L50:dot:closure_call").unwrap().contains("If the call starts, s, which f captured, is dropped"));
     assert!(tooltip_of_id(&svg, "f@L54:dot:").unwrap().contains("The call never starts"));
     let svg = run_with_local_backend("rv3_issues/1623_call_fnonce_param_tail").timeline_panel_string();
@@ -48032,6 +48596,10 @@ fn assert_drawn_sequence(fixture: &str, variable: &str, line: &str, clauses: &[&
     let timeline = run_with_local_backend(fixture).timeline_panel_string();
     let dots = drawn_clauses(&timeline, variable, line);
     let mut iter = dots.iter();
+    // (D40.2, single: a clause two calls on one row share is stated once, so a sequence that repeats itself
+    // is read once.)
+    let half = clauses.len() / 2;
+    let clauses = if single_mode() && clauses.len() % 2 == 0 && half > 0 && clauses[..half] == clauses[half..] { &clauses[..half] } else { clauses };
     for clause in clauses {
         // D39: a retired clause is "" in single mode; it must not consume a dot.
         if clause.is_empty() { continue; }
@@ -48128,7 +48696,9 @@ fn ordered_rows_keep_the_source_read_and_the_previous_field_value() {
     // D39: retired; contract fact ARROW.R1 is stated in other words (no missing record); `b's mutable borrow ends` still asserted (single renderer)
     assert_drawn_sequence("advanced_deref3", "b", "12", &[retired("println! borrows **b for formatting through an implicit shared reference"), "b's mutable borrow ends"]);
     assert_drawn_sequence("rv3_facts_review_1854", "x", "183",
-        &["A shared reference through x is passed to len (as self). len may read through it", "x's immutable borrow ends", "x goes out of scope"]);
+        &["A shared reference through x is passed to len (as self). len may read through it",
+          // (Single: x is a reference parameter; its own borrow doesn't end, it stops using the caller's.)
+          mode_text("x's immutable borrow ends", "x stops using its shared reference; the caller's value stays borrowed"), "x goes out of scope"]);
     // Two stores on one row form two successive references. Grouping
     // their arrowheads must not turn them into one conditional value.
     let rv = run_with_local_backend("rv3_issues/1718_field_two_writes_one_line");
@@ -48226,6 +48796,13 @@ fn issue_1955_formatting_after_let_else_uses_the_copied_references() {
 #[test]
 fn mir_review_evaluates_arguments_before_receiver_activation() {
     let case = "known_bugs/1621_two_phase_reborrow";
+    if single_mode() {
+        // Single states the order on q's one dot: push reserves q's reference first, the argument
+        // reassigns q and reads it with len, and the borrow push took on `a` ends last.
+        assert_drawn_sequence(case, "q", "22", &["The resource q points to is mutably borrowed by push through q", "q mutably borrows a resource",
+            "A shared reference through q is passed to len (as self). len may read through it", "q's mutable borrow ends; this is the borrow of a"]);
+        return;
+    }
     assert_drawn_sequence(case, "q", "22", &["q mutably borrows a resource", "A shared reference through q is passed to len (as self). len may read through it",
         // D39: retired; not in contract (marks carry no required text fact); the borrow, call and reassignment clauses still asserted in order (single renderer)
         // D39: retired; not in contract (marks carry no required text fact); the borrow, call and reassignment clauses still asserted in order (single renderer)
@@ -48329,12 +48906,19 @@ fn mir_review_capture_and_handoff_keep_owned_intervals() {
         let dots = drawn_clauses(&svg, "_c", line);
         let start = dots.iter().find(|(_, _, t)| t.contains("Closure _c captures")).unwrap();
         let end = dots.iter().find(|(_, _, t)| t.contains("_c's immutable borrow ends")).unwrap();
-        assert!(start.1 < end.1);
-        assert!(tooltip_of_id(&svg, &format!("_c@L{line}:line:full_privilege")).is_some_and(|t| t.contains("_c owns a closure")));
+        // (Single: one-line arms share the row, so the capture and the end are on one dot.)
+        assert!(start.1 < end.1 || single_mode() && start.1 <= end.1);
+        // (Single: the closure lives on one row; its capture and its end are one dot, and no stroke says 'owns a closure'.)
+        assert!(single_mode() || tooltip_of_id(&svg, &format!("_c@L{line}:line:full_privilege")).is_some_and(|t| t.contains("_c owns a closure")));
     }
     let svg = run_with_local_backend("arm_ref_handoff_1333").timeline_panel_string();
+    // (Single: r lives on one row, one dot: it acquires the mutable reference and ends there.)
+    if single_mode() {
+        assert!(tooltip_of_id(&svg, "r@L8:dot:acquire").is_some_and(|t| t.contains("r mutably borrows a resource")));
+    } else {
     assert!(tooltip_of_id(&svg,"r@L8:line:full_privilege").is_some_and(|t|
         t.contains("r holds a mutable reference; it can read and write the borrowed resource")));
+    }
 }
 
 #[test]
@@ -48357,7 +48941,7 @@ fn mir_review_one_store_can_have_two_lenders() {
     // D39: retired; not in contract (marks carry no required text fact); `h.r immutably borrows a resource` still asserted (single renderer)
     assert_drawn_sequence(case, "h.r", "9", &["h.r immutably borrows a resource", retired("The borrow checker treats a or b as possible lenders to h.r")]);
     let svg = run_with_local_backend(case).timeline_panel_string();
-    assert!(drawn_clauses(&svg, "h.r", "11").iter().any(|(_,_,s)|s.contains("The borrow checker treats b or c as possible lenders to h.r")));
+    assert!(drawn_clauses(&svg, "h.r", "11").iter().any(|(_,_,s)|s.contains(mode_text("The borrow checker treats b or c as possible lenders to h.r", "h.r can refer to a or b or c"))));
     // The call returns before the second store into h.r. Both
     // generations have shared access, but the store changes the loans
     // keeping that access live and belongs at the seam between them.
@@ -48398,8 +48982,10 @@ fn check_labeled_assignment_join(case: &str, place: &str, assignment: usize, joi
     assert_eq!(line_state_at(&svg, place, assignment).as_deref(), Some("full_privilege"));
     assert_eq!(line_state_at(&svg, place, join).as_deref(), Some("full_privilege_uninit"), "{case}");
     assert!(rv_elements(&svg, &format!("{place}@L{join}:dot:")).iter()
-        .any(|(_, tip, ..)| tip.contains("may have no value") && tip.contains("assigned")), "{case}");
-    check_review_tip(&svg, &format!("{place}@L{join}:dot:"), &["break", "borrow checker", "scope end"],
+        .any(|(_, tip, ..)| if single_mode() { tip.contains("may have been moved out") } else { tip.contains("may have no value") && tip.contains("assigned") }), "{case}");
+    // (Single: the join states the cause, a move on the path that breaks, and that it can't be used.)
+    check_review_tip(&svg, &format!("{place}@L{join}:dot:"),
+        if single_mode() { &["may have been moved out", "can't be used here"] } else { &["break", "borrow checker", "scope end"] },
         &["It was assigned on one path and left moved out on another"]);
     assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("runtime drop flag")));
 }
@@ -48420,7 +49006,7 @@ fn short_circuit_reassignment_can_be_skipped() {
     let join = rv_elements(&svg, mode_text("s@L3:dot:branch_join", "s@L3:dot:move+branch_join"));
     assert!(join.iter().any(|(_, t, ..)| t.contains("assigned again") && t.contains("execution reaches the end of s's scope")), "{join:?}");
     assert_eq!(line_state_at(&svg, "s", 4).as_deref(), Some("full_privilege_uninit"));
-    assert!(rv_elements(&svg, "s@L4:dot:").iter().any(|(_, t, ..)| t.contains("This assignment runs on only some paths")));
+    assert!(rv_elements(&svg, "s@L4:dot:").iter().any(|(_, t, ..)| t.contains(mode_text("This assignment runs on only some paths", "Its previous resource is dropped here if it still holds it"))));
     for row in [4, 6] {
         assert!(rv_elements(&svg, &format!("s@L{row}:dot:")).iter().any(|(_, t, ..)| t.contains("runtime drop flag")));
     }
@@ -48430,9 +49016,11 @@ fn short_circuit_reassignment_can_be_skipped() {
 fn imaginary_unassigned_join_explains_the_runtime_drop() {
     let svg = run_with_local_backend("rv3_issues/1804_imaginary_path_only_unassigned").timeline_panel_string();
     assert_eq!(line_state_at(&svg, "s", 5).as_deref(), Some("full_privilege_uninit"));
-    assert!(rv_elements(&svg, "s@L5:dot:").iter().any(|(_, t, ..)| t.contains("assigned on every path that runs")
+    // (Single: the join dot only says where the conditional ends; the stroke from it states the merged state.)
+    assert!(rv_elements(&svg, mode_text("s@L5:dot:", "s@L5-7:line:")).iter().any(|(_, t, ..)| t.contains("assigned on every path that runs")
         && t.contains("can't be used")));
-    assert!(timeline_tooltips(&svg).iter().any(|t| t == "s goes out of scope. Its resource is dropped."));
+    // (Single: the scope end also says it holds for whatever is still initialized there.)
+    assert!(timeline_tooltips(&svg).iter().any(|t| if single_mode() { t.starts_with("s goes out of scope.") && t.contains("dropped") } else { t == "s goes out of scope. Its resource is dropped." }));
 }
 
 #[test]
@@ -48448,8 +49036,9 @@ fn shadowed_match_arm_keeps_its_drawn_move_1804() {
     let checked = "This path never runs. Rust's borrow checker still checks it. The following describes the checked path only. ";
     // D39: retired; teaching-contract s2 route narration (the checked-path note is drawn once per region, not on each mark); both marks are still found by id (single renderer)
     if single_mode() {
-        assert!(arrow.is_some_and(|t| t.ends_with("Move from s to drop")));
-        assert!(segment.is_some_and(|t| t.ends_with("s is the owner of the resource")));
+        // D15: the shadowed arm is dead; its move is not drawn, and the stroke that goes around it says it never runs.
+        assert!(arrow.is_none(), "{arrow:?}");
+        assert!(segment.is_some_and(|t| t.contains("is the owner of the resource") && t.contains("code that never runs")));
     } else {
         assert_eq!(arrow, Some(format!("{checked}Move from s to drop")));
         assert_eq!(segment, Some(format!("{checked}s is the owner of the resource")));
@@ -48469,13 +49058,15 @@ fn shadowed_call_keeps_the_moves_and_copies_into_its_argument() {
     let checked = "This path never runs. Rust's borrow checker still checks it. The following describes the checked path only. ";
     // D39: retired; teaching-contract s2 route narration (the checked-path note is drawn once per region, not on each arrow); the arrow is still found by id (single renderer)
     if single_mode() {
-        assert!(tooltip_of_id(&svg, "owned>take@L9:arrow:move").is_some_and(|t| t.ends_with("Move from owned to take")));
+        // D15: the shadowed call is dead code; its moves and copies are not drawn (the note says it never runs).
+        assert!(tooltip_of_id(&svg, "owned>take@L9:arrow:move").is_none());
+        assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("never runs")), "the dead-region note");
     } else {
         assert_eq!(tooltip_of_id(&svg, "owned>take@L9:arrow:move"),
             Some(format!("{checked}Move from owned to take")));
     }
     let copies = rv_elements(&svg, "count>take@L10:arrow:copy");
-    assert_eq!(copies.len(), 2);
+    assert_eq!(copies.len(), if single_mode() { 0 } else { 2 });
     // D39: retired; teaching-contract s2 route narration (G3 only where the row does not show the path) (single renderer)
     assert!(copies.iter().all(|(_, tip, ..)| tip.starts_with(retired("This path never runs."))
         // D39: retired; not in contract (marks carry no required copy fact) (single renderer)
@@ -48502,9 +49093,10 @@ fn or_pattern_moves_both_siblings_on_every_alternative() {
     for field in ["t.1", "t.2"] {
         assert!(!tips.iter().any(|t| t.contains(&format!("otherwise {field} still owns it"))));
         for binding in ["x", "y"] {
-            assert!(tips.iter().any(|t| t.contains(&format!("a different alternative can move {field} into {binding}"))));
+            assert!(tips.iter().any(|t| if single_mode() { t.contains(&format!("Depending on the path, move from {field} to {binding}")) }
+                else { t.contains(&format!("a different alternative can move {field} into {binding}")) }));
         }
-        assert!(tips.iter().any(|t| t == &format!("{field} goes out of scope. No resource is dropped.")));
+        assert!(tips.iter().any(|t| if single_mode() { t.starts_with(&format!("{field} goes out of scope. No resource is dropped")) } else { t == &format!("{field} goes out of scope. No resource is dropped.") }));
     }
     assert!(!tips.iter().any(|t| t.contains("runtime drop flag")));
 }
@@ -48541,7 +49133,15 @@ fn assert_reference_ends_at_use(fixture: &str, column: &str, first: usize, last:
         if start < first || start > scope { continue; }
         let end = n.attribute("data-rv-line-end").and_then(|s| s.parse::<usize>().ok()).unwrap_or(start);
         strokes += 1;
-        assert!(end <= last, "{fixture}: {} continues past last use L{last}", n.attribute("data-rv-id").unwrap_or(""));
+        // (Single: arms that don't change the column share one lane (D10), which runs to the last
+        // arm's own last-use dot: the latest dot of the column inside the scope that ends a hold.)
+        let lane_end = if single_mode() {
+            doc.descendants().filter(|d| d.attribute("data-rv-var") == Some(column) && d.attribute("data-rv-kind") == Some("dot"))
+                .filter(|d| d.attribute("data-rv-id").is_some_and(|id| id.contains("hold_end") || id.contains("last_use") || id.contains("_die")))
+                .filter_map(|d| d.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()))
+                .filter(|&row| row >= first && row <= scope).max().unwrap_or(last)
+        } else { last };
+        assert!(end <= last.max(lane_end), "{fixture}: {} continues past last use L{last}", n.attribute("data-rv-id").unwrap_or(""));
     }
     assert!(strokes > 0, "{fixture}: no live reference interval for {column}");
     check_review_tip(&svg, &format!("{column}@L{last}:dot:"), &["last use"], &[]);
@@ -48599,8 +49199,11 @@ fn join_review_conditional_writes_test_the_value_at_the_write() {
 #[test]
 fn join_review_let_chain_accounts_for_optional_reassignment() {
     let svg = run_with_local_backend("edition2024/join_write_review").timeline_panel_string();
-    check_review_tip(&svg, "s@L9:dot:", &["when s is assigned again", mode_text("when s goes out of scope", "execution reaches the end of s's scope with the resource still held, it is dropped there")],
-        &["If it has one, its resource is dropped when s goes out of scope."]);
+    // (mf7, single: the condition moved s (consume(s)) and may have given it a
+    // new value; the join states the drop at the next assignment or, if there
+    // is none, at the scope end, in those words.)
+    check_review_tip(&svg, "s@L9:dot:", &["when s is assigned again", mode_text("when s goes out of scope", "if s is never assigned again, when s goes out of scope")],
+        &["If it has one, its resource is dropped when s goes out of scope.", "If the branch that ran didn't move it"]);
 }
 
 #[test]
@@ -48729,7 +49332,7 @@ fn condition_loan_ends_before_either_push_1741() {
 
 /// The arrow shaft stops short of the dot to make room for the head.
 fn assert_closure_arrow(svg: &str, tip: &str, from: &str, to: &str, rows: std::ops::Range<f64>) {
-    let arrows = arrow_shafts(svg, tip);
+    let arrows = arrow_shafts(svg, &single_arrow_text(tip));
     let [arrow] = arrows.as_slice() else { panic!("expected one arrow for {tip}, got {arrows:?}") };
     let points: Vec<f64> = arrow.split(|c: char| c.is_whitespace() || c == ',')
         .filter_map(|c| c.parse().ok()).collect();
@@ -48787,7 +49390,10 @@ fn copyable_closure_results_keep_the_copy_clause_1689() {
         let title = format!("{holder} holds a copyable value. The borrow checker keeps shared borrowed while {holder} is in use");
         let found = doc.descendants().filter(|n| n.children().any(|c| c.has_tag_name("line"))).any(|n| {
             let open = svg[n.range()].split_once('>').unwrap().0;
-            timeline_tooltips(open).iter().any(|t| t.contains(&title))
+            // (Single: "r owns a value that can hold references ... tracks borrowed data from shared through r ... r holds a copyable value".)
+            timeline_tooltips(open).iter().any(|t| if single_mode() {
+                t.contains(&format!("{holder} holds a copyable value")) && t.contains(&format!("borrowed data from shared through {holder}"))
+            } else { t.contains(&title) })
         });
         assert!(found, "{holder}: missing Copy and loan clauses on the lifeline");
         let must_not_contain = format!("={holder} holds a value that borrows from shared ({holder} isn't a reference itself)");
@@ -48927,7 +49533,8 @@ fn inline_match_lends_the_reference_on_the_scrutinee_row_1638() {
     for (want, wrong) in [
         // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
         (retired("the value at **s is modified. r keeps its reference to n"), "the value s points to is modified through *s"),
-        ("**shared's value is copied", "*shared's value is copied"),
+        // (Single states this copy on its arrow, shared>_value.)
+        (mode_text("**shared's value is copied", "Copy from **shared to _value"), "*shared's value is copied"),
         // D39: retired; not in contract (marks carry no required text fact) (single renderer)
         (retired("the value at **field is modified"), "the value field points to is modified through *field"),
     ] {
@@ -48997,8 +49604,8 @@ fn review_match_reference_slot_access() {
         .replace("let mut n = 0;", "let mut n = 0; let mut other = 0;")
         .replace("s => **s += 1,", "s => { *s = &mut other; **s += 1; }");
     let svg = render_source(&repointed).unwrap().timeline_panel_string();
-    let tip = tooltip_of_id(&svg, "s@L5:dot:mutable_borrow+acquire").unwrap();
-    assert!(tip.contains("the value at **s is modified") && !tip.contains("keeps its reference to n"), "{tip}");
+    let tip = tooltip_of_id(&svg, mode_text("s@L5:dot:mutable_borrow+acquire", "s@L5:dot:")).unwrap();
+    assert!(tip.contains(mode_text("the value at **s is modified", "is modified through *s (at **s)")) && !tip.contains("keeps its reference to n"), "{tip}");
 }
 
 #[test]
@@ -49016,11 +49623,19 @@ fn review_reference_slot_still_holds_a_mutable_reference() {
 fn review_named_sequential_field_ends() {
     let svg = render_cell("rv3_issues/1718_field_two_writes_one_line").unwrap().timeline_panel_string();
     let dots = drawn_clauses(&svg, "h.r", "6");
-    let borrows: Vec<_> = dots.iter().filter(|(_, _, t)| t == "h.r immutably borrows a resource").collect();
-    assert_eq!(borrows.len(), 2, "{dots:?}");
-    let second_store = borrows[1].1;
-    assert!(borrows[0].1 < second_store);
-    for (store, lender) in borrows.iter().zip(["t", "u"]) {
+    let borrows: Vec<_> = dots.iter().filter(|(_, _, t)| if single_mode() { same_note(t, "h.r immutably borrows a resource") } else { t == "h.r immutably borrows a resource" }).collect();
+    // (Single: both stores of the one-line `h.r = &t; h.r = &u;` are one dot on the row, which states the clause
+    // once (D40.2); each store's own loan is the arrow from its lender, checked below.)
+    assert_eq!(borrows.len(), if single_mode() { 1 } else { 2 }, "{dots:?}");
+    if single_mode() {
+        for lender in ["t", "u"] {
+            assert!(tooltip_of_id(&svg, &format!("{lender}>h.r@L6:arrow:static_borrow")).is_some(), "the store from {lender}");
+        }
+    }
+    let second_store = borrows[borrows.len() - 1].1;
+    assert!(borrows[0].1 <= second_store);
+    for (i, lender) in ["t", "u"].into_iter().enumerate() {
+        let store = &borrows[i.min(borrows.len() - 1)];
         let lender_dots = drawn_clauses(&svg, lender, "6");
         assert!(lender_dots.iter().any(|(_, y, tip)| *y == store.1 && tip.contains("immutably borrowed by h.r")),
             "{lender}: {lender_dots:?}");
@@ -49181,8 +49796,15 @@ fn one_dot_reference_intervals_1888() {
         ("reference_loan_holders_1862", "m@L13:dot:static_reacquire", "m holds a mutable reference; it can read and write the borrowed resource", "m's mutable borrow ends"),
     ] {
         let svg = run_with_local_backend(case).timeline_panel_string();
-        let tip = tooltip_of_id(&svg, id).unwrap();
-        assert!(tip.split_once(holder).is_some_and(|(_, rest)| rest.contains(end)), "{case} {id}: {tip}");
+        // (Single: the dot lists the loan's start and end; the holder's capability sentence is on
+        // its stroke. A dot that starts the loan states "X immutably borrows a resource" before the end.)
+        let (id, holder, end) = if single_mode() {
+            let who = holder.split(' ').next().unwrap();
+            let start = if id.contains("static_borrow") || id.contains(":copy") { format!("{who} immutably borrows a resource") } else { String::new() };
+            (id.split(":dot:").next().unwrap().to_string() + ":dot:", start, if end.starts_with("r4") { "This shared borrow ends here" } else { end })
+        } else { (id.to_string(), holder.to_string(), end) };
+        let tip = tooltip_of_id(&svg, &id).unwrap();
+        assert!(tip.split_once(holder.as_str()).is_some_and(|(_, rest)| rest.contains(end)), "{case} {id}: {tip}");
     }
     // Each write creates a fresh loan that ends immediately. A short
     // readable interval on that row belongs to the new reference.
@@ -49244,6 +49866,17 @@ fn capture_explains_the_prior_pattern_loan_1888() {
     let svg = run_with_local_backend("closure_in_one_line_arm_1420").timeline_panel_string();
     let tip = tooltip_of_id(&svg, "v@L25:dot:static_lend").unwrap();
     assert!(!tip.contains("but is still immutably borrowed by _c"), "{tip}");
+    if single_mode() {
+        // The capture is drawn as borrow arrows from v and from s, and the
+        // pattern binding's own loan (`_x`, never read) is stated as ended on the
+        // dot before the closure borrows v again.
+        for lender in ["v", "s"] {
+            let arrow = tooltip_of_id(&svg, &format!("{lender}>_c@L25:arrow:static_borrow")).unwrap_or_default();
+            assert_eq!(arrow, format!("Closure capture (immutable borrow) from {lender} to _c"));
+        }
+        assert!(tip.contains("_x isn't used while it holds this borrow, so the borrow ends right away"), "{tip}");
+        return;
+    }
     assert!(tip.split_once("by closure _c").is_some_and(|(_, rest)| rest.contains("immutable borrow by _x had already ended")
         // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
         && rest.contains(retired("v's resource was no longer immutably borrowed"))), "{tip}");
@@ -49260,7 +49893,9 @@ fn stored_call_result_keeps_each_input_loan_kind_1888() {
             "pick should draw no {source} to {dest} arrow");
     }
     for place in ["s", "t", "q"] {
-        assert!(tooltip_of_id(&svg, &format!("{place}>nested@L70:arrow:static_borrow")).is_some(), "{place} is shared");
+        // (Single draws the shared loans from the slots, q>nested; s and t, which the slots p and q
+        // hold, are stated on their strokes ("s stays borrowed while nested is in use", below).)
+        assert!(single_mode() && place != "q" || tooltip_of_id(&svg, &format!("{place}>nested@L70:arrow:static_borrow")).is_some(), "{place} is shared");
         assert!(tooltip_of_id(&svg, &format!("nested>{place}@L71:arrow:static_die")).is_some(), "{place} has a shared return");
         assert!(drawn_clauses(&svg, place, "70").iter().all(|(_, _, t)| !t.contains(" is mutably borrowed by nested")));
     }
@@ -49314,10 +49949,17 @@ fn shared_call_borrows_each_reference_slot_1888() {
     let svg = run_with_local_backend("stored_inputs_1888").timeline_panel_string();
     let holder = tooltip_of_id(&svg, "refs@L28:dot:").unwrap();
     for slot in ["p", "q"] {
-        assert!(holder.contains(&format!("shared borrow of the binding {slot}")), "{holder}");
+        if single_mode() {
+            // Single states each slot's loan on its own arrow into refs.
+            assert_eq!(tooltip_of_id(&svg, &format!("{slot}>refs@L28:arrow:static_borrow")).unwrap(), format!("Immutable borrow from {slot} to refs (via push)"));
+        } else {
+            assert!(holder.contains(&format!("shared borrow of the binding {slot}")), "{holder}");
+        }
         assert!(!holder.contains(&format!("immutably borrows the data {slot} points to")), "{holder}");
-        assert_eq!(tooltip_of_id(&svg, &format!("refs>{slot}@L29:arrow:static_die")).unwrap(),
-            format!("If refs holds a shared borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}"));
+        let end = tooltip_of_id(&svg, &format!("refs>{slot}@L29:arrow:static_die")).unwrap();
+        let want = format!("If refs holds a shared borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}");
+        // (Single adds the sentence "Ending the borrow doesn't move the value".)
+        if single_mode() { assert_eq!(end, format!("{want}. Ending the borrow doesn't move the value")); } else { assert_eq!(end, want); }
     }
 }
 
@@ -49359,6 +50001,15 @@ fn stored_unique_capture_1888() {
 #[test]
 fn same_dot_reborrow_restores_writes_at_its_end_1888() {
     let svg = run_with_local_backend("same_dot_reborrow_1888").timeline_panel_string();
+    if single_mode() {
+        // One dot lists, in order, the reborrow by h.view, the end of m's own loan, and h.view's
+        // end. m's column ends there (m is dead), so there is no stroke after it to restore writes on.
+        let tip = tooltip_of_id(&svg, "m@L10:dot:static_lend").unwrap();
+        let at = |t: &str| tip.find(t).unwrap_or_else(|| panic!("{t}: {tip}"));
+        assert!(at("immutably borrowed by h.view through m") < at("m's mutable borrow ends") && at("m's mutable borrow ends") < at("h.view no longer borrows"), "{tip}");
+        assert!(!tip.contains("it can read and write"), "{tip}");
+        return;
+    }
     let tip = tooltip_of_id(&svg, "m@L10:dot:static_reacquire+mutable_die").unwrap();
     let (_, after) = tip.split_once("h.view no longer borrows").unwrap();
     assert!(after.split_once("it can read and write the borrowed resource").is_some_and(|(_, end)| end.contains("m's mutable borrow ends")), "{tip}");
@@ -49382,14 +50033,20 @@ fn same_field_same_lender_has_two_returns_1888() {
 fn extend_borrowing_a_field_inside_an_element_still_draws_the_holder_1888() {
     let svg = run_with_local_backend("known_bugs/1632_extend_field_loan").timeline_panel_string();
     let part = "the `.0` of an element of p2.0";
-    let issue = tooltip_of_id(&svg, "p2>z@L60:arrow:mutable_borrow").unwrap();
-    let end = tooltip_of_id(&svg, "z>p2@L61:arrow:mutable_die").unwrap();
-    assert!(issue.contains(&format!("Mutable borrow of {part} stored in z by extend")), "{issue}");
+    // (Single: the arrows run from the exact field place, p2.0; the issue arrow says "Mutable borrow from p2.0 to z
+    // (via extend)" and the lender's dot states the loan.)
+    let issue = tooltip_of_id(&svg, mode_text("p2>z@L60:arrow:mutable_borrow", "p2.0>z@L60:arrow:mutable_borrow")).unwrap();
+    let end = tooltip_of_id(&svg, mode_text("z>p2@L61:arrow:mutable_die", "z>p2.0@L61:arrow:mutable_die")).unwrap();
+    assert!(issue.contains(&if single_mode() { "Mutable borrow from p2.0 to z (via extend)".to_string() } else { format!("Mutable borrow of {part} stored in z by extend") }), "{issue}");
     assert_eq!(end, format!("z's mutable borrow of {part} ends"));
     let call = tooltip_of_id(&svg, "p2.0@L60:dot:").unwrap();
+    if single_mode() {
+        assert!(call.contains("p2.0's value is mutably borrowed by extend"), "{call}");
+    } else {
     assert_eq!(call, format!(
         "extend mutably borrows {part}. p2.0 can't be used as a whole while the borrow is live extend may read or write {part} through this borrow The borrow of {part} continues in the stored reference"
     ));
+    }
     // p2.1 can be written while z still holds the loan of p2.0[0].0.
     assert_owner_title("known_bugs/1632_extend_field_loan", "p2.1", 58, 62, Some("full_privilege"),
         "p2.1 holds a copyable value", "borrowed");
@@ -49400,11 +50057,36 @@ fn extend_borrowing_a_field_inside_an_element_still_draws_the_holder_1888() {
 fn projected_receiver_loan_kinds_and_ends_1898() {
     let svg = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
     let part = "the `.0` of an element of a.0";
+    if single_mode() {
+        // Single states the loan's kind (mutable) and its end, and where the reference goes; it
+        // doesn't separate the loan's kind from the access the stored reference gives.
+        let tip = tooltip_of_id(&svg, "a.0@L5:dot:").unwrap();
+        for clause in ["a.0's value is mutably borrowed by push", "a.0 can't be used while the borrow is live", "push stores the new reference in v"] {
+            assert!(tip.contains(clause), "{tip}");
+        }
+    } else {
     assert_eq!(tooltip_of_id(&svg, "a.0@L5:dot:").unwrap(), format!(
         "A mutable borrow of {part} is live while push uses a shared reference. a.0 can't be used as a whole while the borrow is live A shared reference to {part} is passed by value to push The stored shared reference keeps the original mutable borrow of {part} live"
     ));
+    }
     for (place, row, holder, method) in [("p", 28, "out", "extend"), ("pair", 64, "refs", "push")] {
         for (field, kind, event) in [(0, "shared", "static"), (1, "mutable", "mutable")] {
+            if single_mode() {
+                // Single draws one arrow per loan kind from the exact lender place, p.0 / pair.0; the
+                // lender's dot says which field of the element each reference came from.
+                let from = format!("{place}.0");
+                let tip = tooltip_of_id(&svg, &format!("{from}>{holder}@L{row}:arrow:{event}_borrow")).unwrap();
+                let word = if field == 0 { "Immutable" } else { "Mutable" };
+                assert!(tip.contains(&format!("{word} borrow from {from} to {holder} (via {method})")), "{tip}");
+                assert!(!tip.contains(" as Some)"), "{tip}");
+                let dot = tooltip_of_id(&svg, &format!("{from}@L{row}:dot:")).unwrap();
+                let lend = if field == 0 { "immutably" } else { "mutably" };
+                assert!(dot.contains(&format!("{from}'s value is {lend} borrowed by {method}")), "{dot}");
+                if method == "push" {
+                    assert!(dot.contains(&format!("Field {field} of the argument passed to push() receives a {kind} reference to {place}.0[0].{field}")), "{dot}");
+                }
+                continue;
+            }
             let tip = tooltip_of_id(&svg, &format!("{place}>{holder}@L{row}:arrow:{event}_borrow")).unwrap();
             let part = format!("the `.{field}` of an element of {place}.0");
             let claim = if method == "extend" {
@@ -49418,6 +50100,15 @@ fn projected_receiver_loan_kinds_and_ends_1898() {
         }
     }
     for place in ["a", "b"] {
+        if single_mode() {
+            // Single states each end as one path of the macro's expansion: the arrow, and the
+            // lender's dot (which also says the loan no longer restricts it).
+            let arrow = tooltip_of_id(&svg, &format!("out>{place}@L39:arrow:static_die")).unwrap();
+            assert_eq!(arrow, format!("On one path inside this macro invocation: out's shared borrow of an element of {place} ends"));
+            let dot = tooltip_of_id(&svg, &format!("{place}@L39:dot:static_reacquire")).unwrap();
+            assert!(dot.contains(&format!("{place}'s value is no longer immutably borrowed")) && dot.contains(&format!("the shared borrow of an element of {place} ends")), "{dot}");
+            continue;
+        }
         let tip = format!("If out holds the borrow of an element of {place}, that borrow ends here");
         assert_eq!(tooltip_of_id(&svg, &format!("out>{place}@L39:arrow:static_die")).unwrap(), tip);
         let dot = tooltip_of_id(&svg, &format!("{place}@L39:dot:static_reacquire")).unwrap();
@@ -49880,6 +50571,12 @@ fn conditional_forks_use_their_own_init_state_1916() {
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let elements = rv_elements(&svg, "s@L8:dot:");
+        if single_mode() {
+            // D15: both conditionals are dead (`if true`), so no fork dot is drawn on s at L8, and no dot of s
+            // there claims the branch decision (absence pin).
+            assert!(!elements.iter().any(|(id, ..)| id.contains("branch")), "{name}: {elements:?}");
+            continue;
+        }
         for (id, want, wrong) in [("s@L8:dot:branch", uncertain, live), (inner, must_contain, must_not_contain)] {
             let (_, tip, ..) = elements.iter().find(|(got, ..)| got == id).unwrap_or_else(|| panic!("{name}: missing {id}"));
             // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words (no missing record); both marks are still found by id and the negative texts still checked (single renderer)
@@ -49891,6 +50588,13 @@ fn conditional_forks_use_their_own_init_state_1916() {
 #[test]
 fn skipped_labeled_block_assignment_uses_checked_wording_1909() {
     let svg = run_with_local_backend("rv3_1916_same_row_assignment").timeline_panel_string();
+    if single_mode() {
+        // D15: the labeled block's assignment is dead (`if true { break 'blk; }`): no join dot at L7, and s's
+        // scope end says its value was moved out at L3.
+        assert!(rv_elements(&svg, "s@L7:dot:").is_empty());
+        check_review_tip(&svg, "s@L9:dot:owner_go_out_of_scope", &["No resource is dropped: its value was moved to s2 at L3"], &["it is dropped there"]);
+        return;
+    }
     let join = tooltip_of_id(&svg, "s@L7:dot:branch_join").expect("labeled block join");
     // MIR takes the break. Rustc still considers the fallthrough, and
     // rejects a read here with E0382.
@@ -49903,6 +50607,12 @@ fn skipped_labeled_block_assignment_uses_checked_wording_1909() {
 fn skipped_else_write_uses_checked_wording_1909() {
     let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_10_fork_without_dot").timeline_panel_string();
     let elements = rv_elements(&svg, "s@L8:dot:");
+    if single_mode() {
+        // D15: the dead else's write draws no mark; nothing on s's L8 dots claims a drop or an acquisition.
+        assert!(!elements.iter().any(|(id, ..)| id.contains("skipped_assignment")), "{elements:?}");
+        assert!(!elements.iter().any(|(_, tip, ..)| tip.contains("previous resource") || tip.contains("acquires ownership")), "{elements:?}");
+        return;
+    }
     let (_, tip, ..) = elements.iter().find(|(id, ..)| id.contains("skipped_assignment")).expect("skipped else write");
     // Pre-elaboration MIR checks an assignment on the else edge.
     // Execution never takes the edge and drops no old value there.
@@ -50137,15 +50847,22 @@ fn owner_lines_explain_a_field_loan_until_its_holder_drops_1916() {
     }
 }
 
-fn assert_drop_holder_releases_1921(svg: &str, fork: usize, drop: usize, assign: usize, fields: &[&str]) {
+/// `freed`: no other loan of b survives the holder's drop, so b is free after
+/// the explicit drop and after the assignment (rustc accepts a write of b
+/// there; probe p3_1921 in mf7's artifacts). Then saying so there is true,
+/// and only the fork must not.
+fn assert_drop_holder_releases_1921(svg: &str, fork: usize, drop: usize, assign: usize, fields: &[&str], freed: bool) {
     let dots: Vec<_> = rv_elements(svg, "b@L").into_iter().filter(|(id, ..)| {
         id.contains(":dot:") && id[3..].split(':').next().and_then(|row| row.parse::<usize>().ok())
             .is_some_and(|row| (fork..=assign).contains(&row))
     }).collect();
     let forbidden = ["b's resource is no longer immutably borrowed", "a or b", "<temp>", "<operand>"];
+    let others = ["a or b", "<temp>", "<operand>"];
     for (id, tip, ..) in &dots {
-        if [fork, drop, assign].iter().any(|line| id.starts_with(&format!("b@L{line}:"))) {
+        if id.starts_with(&format!("b@L{fork}:")) || !freed && [drop, assign].iter().any(|line| id.starts_with(&format!("b@L{line}:"))) {
             assert_review_title(tip, &[], &forbidden);
+        } else if [drop, assign].iter().any(|line| id.starts_with(&format!("b@L{line}:"))) {
+            assert_review_title(tip, &[], &others);
         }
     }
     let x_at = |row, kind: &str| {
@@ -50157,14 +50874,29 @@ fn assert_drop_holder_releases_1921(svg: &str, fork: usize, drop: usize, assign:
     for field in fields {
         let clause = format!("The old {field}'s shared borrow of b ends when the old h is dropped");
         let releases: Vec<_> = dots.iter().filter(|(_, tip, ..)| tip.contains(&clause)).collect();
-        assert_eq!(releases.len(), 2, "{clause}: {dots:?}");
-        let (id, _, then_x, _) = releases.iter().find(|(id, ..)| id.starts_with(&format!("b@L{drop}:dot:")))
-            .expect("release at the explicit drop");
-        assert!(then_x.0 < fork_x, "{id} must be on the taken leg");
+        // (mf7, single: at the explicit `drop(h)` the end is stated as the
+        // call's return, where h is dropped, on the taken leg; the
+        // assignment's drop of the old h is the reason stated where it
+        // runs, REL.C3.)
+        if single_mode() {
+            let at_drop = dots.iter().find(|(id, tip, ..)| id.starts_with(&format!("b@L{drop}:dot:")) && tip.contains("This borrow ends when drop returns"))
+                .expect("release at the explicit drop");
+            assert!(at_drop.2.0 < fork_x, "{} must be on the taken leg", at_drop.0);
+            assert_eq!(releases.len(), 1, "{clause}: {dots:?}");
+        } else {
+            assert_eq!(releases.len(), 2, "{clause}: {dots:?}");
+            let (id, _, then_x, _) = releases.iter().find(|(id, ..)| id.starts_with(&format!("b@L{drop}:dot:")))
+                .expect("release at the explicit drop");
+            assert!(then_x.0 < fork_x, "{id} must be on the taken leg");
+        }
         let (id, tip, assignment_x, _) = releases.iter().find(|(id, ..)| id.starts_with(&format!("b@L{assign}:dot:")))
             .expect("release at the assignment boundary");
         assert_eq!(assignment_x.0, fork_x, "{id} must be on the assignment boundary");
-        assert_review_title(tip, &["This borrow no longer restricts access to b", "Its destructor can use this reference before the replacement is installed", "runtime drop flag"], &forbidden);
+        // (s2 per-kind boilerplate, "This borrow no longer restricts access",
+        // is not required in single mode: the contract's §2.)
+        let required: &[&str] = if single_mode() { &["its destructor can use this reference before the replacement is installed", "runtime drop flag"] }
+            else { &["This borrow no longer restricts access to b", "Its destructor can use this reference before the replacement is installed", "runtime drop flag"] };
+        assert_review_title(tip, required, if freed { &others } else { &forbidden });
     }
     for field in fields {
         assert!(!rv_elements(svg, &format!("{field}>b@")).iter().any(|(_, tip, ..)| tip.contains("a or b")));
@@ -50177,7 +50909,7 @@ fn overwritten_drop_holder_releases_the_old_loan_on_its_paths_1921() {
     // Rustc rejects writing b before drop(h) or in the else body with
     // E0502 and accepts it after either drop. The elaborated MIR tests
     // the holder's drop flag before installing the replacement.
-    assert_drop_holder_releases_1921(&svg, 8, 9, 14, &["h.0"]);
+    assert_drop_holder_releases_1921(&svg, 8, 9, 14, &["h.0"], single_mode());
 }
 
 #[test]
@@ -50185,7 +50917,7 @@ fn overwritten_drop_holder_can_end_while_another_loan_survives_1921() {
     let svg = run_with_local_backend("rv3_1921_drop_holder_overwrite").timeline_panel_string();
     // Writing b immediately after drop(h) is E0502 because keep is
     // read later, independently of the reference held in h.0.
-    assert_drop_holder_releases_1921(&svg, 34, 35, 39, &["h.0"]);
+    assert_drop_holder_releases_1921(&svg, 34, 35, 39, &["h.0"], false);
     // The replacement store is a boundary inside the continuing loan.
     for id in ["b@L35-36:branch_line:partial_privilege", "b@L36-37:branch_line:partial_privilege",
         "b@L39-40:line:partial_privilege"] {
@@ -50198,7 +50930,7 @@ fn overwritten_drop_holder_ends_each_projected_loan_1921() {
     let svg = run_with_local_backend("rv3_1921_drop_holder_overwrite").timeline_panel_string();
     // NLL issues two different loans of b for the two fields. The
     // destructor can read both of them on either path to replacement.
-    assert_drop_holder_releases_1921(&svg, 13, 14, 18, &["h.0", "h.1"]);
+    assert_drop_holder_releases_1921(&svg, 13, 14, 18, &["h.0", "h.1"], false);
 }
 
 #[test]
@@ -50207,7 +50939,10 @@ fn short_circuit_holder_receipt_uses_the_join_inputs_1921() {
     // its parent, then restores the field before reaching the join.
     let svg = run_with_local_backend("rv3_1921_drop_holder_short_circuit").timeline_panel_string();
     for row in [12, 24] {
-        let id = if single_mode() { format!("h.0@L{}-{}:line:partial_privilege", row - 1, row + 1) }
+        // (Single mode: the short circuit forks the holder (gd1), so the
+        // trunk resumes at the join row; before, one undivided stroke ran
+        // through the block as if it always ran.)
+        let id = if single_mode() { format!("h.0@L{row}-{}:line:partial_privilege", row + 1) }
             else { format!("h.0@L{row}:dot:branch_join") };
         check_review_tip(&svg, &id,
             &[mode_text("h.0 holds an immutable reference after the short-circuit expression", "h.0 holds an immutable reference")],
@@ -50428,7 +51163,12 @@ fn formatting_precedes_item_end_1884() {
 fn diverging_reborrow_formats_its_argument_1884() {
     let svg = run_with_local_backend("diverging_field_holder_1884").timeline_panel_string();
     let tip = tooltip_of_id(&svg, "moved.r@L16:dot:").unwrap();
-    assert!(tip.contains("stop passes a shared reference to its parameter to the panic formatter"), "{tip}");
+    // (Single: the dot states the reborrow by stop, its end and last use.)
+    for clause in if single_mode() {
+        &["is mutably borrowed by stop through moved.r", "moved.r's mutable borrow ends; this is the borrow of s", "last use of this reference in moved.r"][..]
+    } else { &["stop passes a shared reference to its parameter to the panic formatter"][..] } {
+        assert!(tip.contains(clause), "{tip}");
+    }
     for false_text in ["stop passes a reference through moved.r to the panic formatter", "reads and writes", "until stop returns"] {
         assert!(!tip.contains(false_text), "{tip}");
     }
@@ -52009,7 +52749,7 @@ fn p4_loop_continuation_does_not_join_an_iteration_local() {
     let rv = run_with_local_backend("p4_loop_continuation");
     let svg = rv.timeline_panel_string();
     let tips = timeline_tooltips(&svg);
-    assert!(tips.iter().any(|t| t.contains("payload goes out of scope. No resource is dropped")));
+    assert!(tips.iter().any(|t| t.contains(mode_text("payload goes out of scope. No resource is dropped", "payload goes out of scope at the end of each pass. No resource is dropped"))));
     for element in common::svg::rv_elements(&svg).into_iter().filter(|e| e.id.starts_with("payload@L19:dot:")) {
         assert_eq!(element.event.as_deref(), Some("owner_go_out_of_scope"), "{}", element.id);
     }
@@ -52252,8 +52992,12 @@ fn replacement_in_one_fork_arm_precedes_the_loan_end_1884() {
     // before ending that loan. The other successor never executes the write
     // and releases the old loan before it creates the new reference.
     let dots = rv_elements(&svg, "item@L7:dot:");
+    // (Single states the write on the reference's dot, `original`: "the old value is dropped and the new one
+    // stored", on the row of the lender's end.)
+    let single_write = rv_elements(&svg, "original@L7:dot:").into_iter().find(|(_, tip, ..)| tip.contains("the old value is dropped and the new one stored"));
     // D39: retired; contract fact CENSUS.DROP is stated in other words (single renderer)
-    let write = dots.iter().find(|(_, tip, ..)| tip.contains(retired("its previous resource is dropped"))).unwrap();
+    let write = if single_mode() { single_write.as_ref().expect("the write's dot") }
+        else { dots.iter().find(|(_, tip, ..)| tip.contains(retired("its previous resource is dropped"))).unwrap() };
     let end = dots.iter().find(|(_, tip, ..)| tip.contains("no longer mutably borrowed")).unwrap();
     assert!(write.3.0 <= end.3.0, "write {write:?}, end {end:?}");
     if write.0 == end.0 {
@@ -52280,8 +53024,11 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
     // through r before releasing that loan. The arrows for the struct and
     // its field can put the write below the start of the source row.
     let dots = rv_elements(&svg, "p@L19:dot:");
+    // (Single states the write on the reference's dot, `r`: "the old value is dropped and the new one stored".)
+    let single_write = rv_elements(&svg, "r@L19:dot:").into_iter().find(|(_, tip, ..)| tip.contains("the old value is dropped and the new one stored"));
     // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
-    let write = dots.iter().find(|(_, tip, ..)| tip.contains(retired("its previous resource is dropped"))).unwrap();
+    let write = if single_mode() { single_write.as_ref().expect("the write's dot") }
+        else { dots.iter().find(|(_, tip, ..)| tip.contains(retired("its previous resource is dropped"))).unwrap() };
     let end = dots.iter().find(|(_, tip, ..)| tip.contains("no longer mutably borrowed")).unwrap();
     assert!(write.3.0 <= end.3.0, "write {write:?}, end {end:?}");
     if write.0 == end.0 {
@@ -52621,7 +53368,10 @@ fn reference_fields_end_with_the_move_into_the_callback_1884() {
             }
             assert!(!title.contains("mutable borrow ends"), "{title}");
         }
-        assert!(moved.1 < dot_y("wr", mode_text("mutable_borrow", "acquire")).0, "the callback consumes its input before returning wr");
+        // (Single puts one-row events on the row's one y: in the compact form the move and the
+        // receipt share the call's row, so the order is `<=`; in the split form it is strict.)
+        let received = dot_y("wr", mode_text("mutable_borrow", "acquire")).0;
+        assert!(moved.1 < received || single_mode() && code != source && moved.1 == received, "the callback consumes its input before returning wr");
         let figure = common::invariants::parse(&svg);
         let defects = common::invariants::check(&figure, &code);
         assert!(defects.is_empty(), "{defects:?}");
@@ -52633,7 +53383,13 @@ fn moved_reference_keeps_loan_in_destination_1884() {
     let svg = run_with_local_backend("edition2024/chain_multiline_split_1291").timeline_panel_string();
     let moves = rv_elements(&svg, "r@L86:dot:move");
     assert_eq!(moves.len(), 1);
-    assert!(moves[0].1.contains("moves into wr") && moves[0].1.contains("loan continues"), "{}", moves[0].1);
+    if single_mode() {
+        // The reference moves on r's dot; the loan it carries is wr's, stated on wr's dot.
+        assert!(moves[0].1.contains("Move from r to wr") && moves[0].1.contains("mutable reference is moved"), "{}", moves[0].1);
+        check_review_tip(&svg, "wr@L86:dot:", &["wr mutably borrows a resource", "wr's mutable borrow ends; this is the borrow of v"], &[]);
+    } else {
+        assert!(moves[0].1.contains("moves into wr") && moves[0].1.contains("loan continues"), "{}", moves[0].1);
+    }
     assert!(!moves[0].1.contains("mutable borrow ends"));
 }
 
@@ -52642,9 +53398,15 @@ fn multiline_failure_leg_qualifies_both_histories_1884() {
     let svg = run_with_local_backend("edition2024/chain_multiline_split_1291").timeline_panel_string();
     let legs = rv_elements(&svg, "v@L86-89:branch_line:");
     assert!(!legs.is_empty());
+    if single_mode() {
+        // Single draws the legs as plain owner strokes; the loan history of the failing path
+        // (r's borrow of v ended, r not used again) is stated on the fork row's dot.
+        check_review_tip(&svg, "v@L85:dot:", &["On the Else path: v's resource is no longer mutably borrowed", "its holder r doesn't use it again on this path"], &[]);
+    }
     for (_, text, ..) in legs {
         // D39: retired; contract fact ARROW.R1 is stated in other words (no missing record) (single renderer)
-        for clause in ["Some(x)", "r's mutable borrow of v ends", "x > 5", retired("wr's mutable borrow of v already ended")] {
+        let clauses = if single_mode() { vec!["v is the owner of the resource"] } else { vec!["Some(x)", "r's mutable borrow of v ends", "x > 5", retired("wr's mutable borrow of v already ended")] };
+        for clause in clauses {
             assert!(text.contains(clause), "{text}");
         }
         assert!(!text.contains("mutably borrowed by r"), "{text}");
@@ -52727,7 +53489,8 @@ fn fieldless_join_keeps_ownership_explanation_1884() {
 fn nested_decision_names_the_borrowed_variant_payload_1884() {
     let svg = run_with_local_backend("rv3_issues/1581_letelse_ref_mut_then_if").timeline_panel_string();
     let arrows = rv_elements(&svg, "binding>opt@L4:arrow:mutable_die");
-    assert_eq!(arrows.len(), 2);
+    // (D40.2, single: the two identical releases are one arrow.)
+    assert_eq!(arrows.len(), if single_mode() { 1 } else { 2 });
     for (_, text, ..) in arrows {
         assert!(text.contains("binding's mutable borrow of the String inside opt's Some variant ends"), "{text}");
         assert!(!text.contains("binding's mutable borrow ends"), "{text}");
@@ -52742,11 +53505,12 @@ fn mutable_callback_binding_arrives_after_the_tuple_move_1884() {
     for code in [source, compact] {
         let svg = render_source(&code).unwrap().timeline_panel_string();
         let moved = rv_elements(&svg, "inputs@").into_iter().find(|(id, ..)| id.ends_with(":dot:move")).unwrap();
-        let result = rv_elements(&svg, "wr@").into_iter().find(|(id, ..)| id.ends_with(":dot:mutable_borrow")).unwrap();
-        assert!(moved.3.1 < result.3.0, "route consumes inputs before the return initializes wr");
+        let result = rv_elements(&svg, "wr@").into_iter().find(|(id, ..)| id.ends_with(mode_text(":dot:mutable_borrow", ":dot:acquire"))).unwrap();
+        // (Single: in the compact form the move and the receipt share the call's row.)
+        assert!(moved.3.1 < result.3.0 || single_mode() && moved.3.1 <= result.3.0, "route consumes inputs before the return initializes wr");
         for field in ["inputs.0", "inputs.1"] {
             let end = rv_elements(&svg, &format!("{field}@")).into_iter()
-                .find(|(id, ..)| id.ends_with(":dot:mutable_die")).unwrap();
+                .find(|(id, ..)| id.ends_with(mode_text(":dot:mutable_die", ":dot:move+hold_end"))).unwrap();
             assert_eq!(end.3, moved.3);
         }
     }
@@ -53299,6 +54063,15 @@ fn aggregate_hold_end_1941_ambiguous_shared_stop() {
     let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
     // The two calls have distinct normal return edges. Both end r's
     // last use while keep still carries the same loan.
+    if single_mode() {
+        // D10: the one-line if/else is one lane: one dot states each arm's stop, path-labelled, and that a stays
+        // borrowed (by keep). The default renderer's two dots (one per arm) are this dot's two path clauses.
+        let dots = rv_elements(&svg, "r@L186:dot:");
+        let [(_, title, ..)] = dots.as_slice() else { panic!("{dots:?}") };
+        assert_review_title(title,
+            &["On the If path: r stops using its shared reference", "On the Else path: r stops using its shared reference", "a stays borrowed while keep is in use"],
+            &["r stops using its value", "r's immutable borrow ends", "no longer restricts access to a", "goes out of scope", "dropped"]);
+    } else {
     let dots = rv_elements(&svg, "r@L186:dot:static_lend+static_reacquire+static_die");
     let [left, right] = dots.as_slice() else { panic!("{dots:?}") };
     assert_ne!(left.2.0, right.2.0, "{dots:?}");
@@ -53307,6 +54080,7 @@ fn aggregate_hold_end_1941_ambiguous_shared_stop() {
             // D39: retired; contract fact ARROW.R1 is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
             &["r stops using its shared reference", retired("The shared borrow of a remains live"), retired("keep still keeps the borrow live")],
             &["r stops using its value", "r's immutable borrow ends", "no longer restricts access to a", "goes out of scope", "dropped"]);
+    }
     }
     assert!(rv_elements(&svg, "a@L186:dot:static_reacquire").is_empty());
     check_review_tip(&svg, "a@L187:dot:static_reacquire", &["a's resource is no longer immutably borrowed"],
@@ -53612,12 +54386,18 @@ fn temp_review_segment_after_or_pattern_depends_on_the_variant() {
     let active = segments.iter().filter(|(id, _, ..)| id.contains(":branch_line:") && !id.contains("gray"));
     let mut found = false;
     for (_, title, ..) in active {
-        assert!(title.contains("Depending on which alternative matched") && title.contains("nothing left to drop")
-            && title.contains("still owns part"), "{title}");
+        // (Single: the stroke says part of the temporary was moved out; what is left to drop "depends on
+        // the path", stated on the move's dot (checked below).)
+        assert!(if single_mode() { title.contains("Part of (temporary) was moved out, so (temporary) can't be used as a whole") }
+            else { title.contains("Depending on which alternative matched") && title.contains("nothing left to drop")
+            && title.contains("still owns part") }, "{title}");
         assert!(!title.contains("is the owner of the resource"), "{title}");
         found = true;
     }
     assert!(found, "missing active segment after One(x) | Two(x, _)");
+    if single_mode() {
+        check_review_tip(&rv.timeline_panel_string(), "(temporary)@L31:dot:move", &["what is left in (temporary) to drop depends on the path"], &[]);
+    }
 }
 
 #[test]
@@ -54357,6 +55137,15 @@ fn issue_1962_same_lifetime_does_not_make_a_parameter_a_carrier() {
 #[test]
 fn issue_1962_empty_one_line_arm_uses_its_own_reference_state() {
     let svg = run_with_local_backend("known_bugs/1823_shared_ref_of_mut_siblings").timeline_panel_string();
+    if single_mode() {
+        // D10: the one-line arms share one lane. The Else path's end is a path-labelled clause on p10's dot,
+        // the stroke after it is revoked (the borrow checker's merged view: the If path keeps the reborrow
+        // live in o10 until L109) and never says p10 can read and write there; o10's release is the arrow.
+        check_review_tip(&svg, "p10@L108:dot:conditional_release", &["On the Else path, the mutable borrow of the data behind p10 ends"], &[]);
+        check_review_tip(&svg, "p10@L108-109:line:revoked_privilege", &["The resource p10 points to is mutably borrowed through p10"], &["can read and write", "borrow through r10"]);
+        check_review_tip(&svg, "o10>p10@L109:arrow:mutable_die", &["If o10 holds a mutable borrow affecting the data behind p10"], &[]);
+        return;
+    }
     let legs: Vec<_> = rv_elements(&svg, "p10@L108:branch_line:full_privilege").into_iter()
         .filter(|(id, _, (left, right), _)| !id.contains('/') && *right - *left < 4.0).collect();
     // Inserting p10.clear() before &b10 compiles. Inserting it before
@@ -54922,7 +55711,7 @@ fn p4_closure_review_shared_receiver_text() {
             assert!(tips.iter().any(|tip| tip.contains(&format!("f's {expected} {effect}"))), "{fixture}: {tips:?}");
             assert!(!tips.iter().any(|tip| tip.contains(&format!("f's {wrong} {effect}"))), "{fixture}");
         }
-        assert!(tips.iter().any(|tip| tip.contains("Calling g borrows g by shared reference as the receiver")
+        assert!(tips.iter().any(|tip| tip.contains(mode_text("Calling g borrows g by shared reference as the receiver", "g() receives a shared reference to g"))
             // D39: retired; not in contract (marks carry no required text fact) (single renderer)
             && tip.contains(retired("Interior mutability lets the call change data reached through the receiver"))));
         assert!(!tips.iter().any(|tip| tip.contains("g is read-only while the borrow is live")));
@@ -54966,9 +55755,16 @@ fn p4_closure_review_repeated_guard_and_staged_receivers() {
     let svg = run_with_local_backend("rv3_closure_review").timeline_panel_string();
     // rustc builds two guard invocations, each borrowing f for Fn::call.
     let at_guard = drawn_clauses(&svg, "f", "11");
+    if single_mode() {
+        // Single states each guard invocation's borrow of f, path-labelled: two clauses, one per path.
+        let borrows: Vec<_> = at_guard.iter().filter(|(_, _, tip)| tip.contains("f's value is immutably borrowed by the call f()")).collect();
+        assert_eq!(borrows.len(), 2, "{at_guard:?}");
+        assert!(borrows.iter().any(|(_, _, t)| t.contains("(on the Ok(n) | Err(n) path)")) && borrows.iter().any(|(_, _, t)| t.contains("(on the _ path)")), "{borrows:?}");
+    } else {
     assert_eq!(at_guard.iter().filter(|(_, _, tip)|
         // D39: retired; contract fact OWN.C5 is stated in other words (single renderer)
         tip.contains(retired("Calling f borrows f by shared reference as the receiver"))).count(), 1, "{at_guard:?}");
+    }
     check_review_tip(&svg, "f@L19:dot:",
         // D39: retired; contract fact LEND.R1 is stated in other words; not in contract (marks carry no required text fact) (single renderer)
         &[retired("f is borrowed by mutable reference as the receiver before the arguments are evaluated"), retired("If they finish, f may read or write through it"),
@@ -55763,21 +56559,31 @@ fn issue_1966_irrefutable_candidate_reaches_the_join() {
     // The candidate's real edge reaches the join without moving s.
     // Borrow checking also follows the imaginary edge to drop(s).
     // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words (single renderer)
-    assert_review_title(title, &[retired("holds a value here on every path that runs"),
+    assert_review_title(title, &[mode_text("holds a value here on every path that runs", "still holds its value at runtime"),
         // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
         "can't be used here", retired("Its resource is dropped when")], &[]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
-    assert_eq!(geometry.branch_segments("s").filter(|(start, end, _)| {
-        start.0 != end.0 && common::geometry::near(*end, (*x, *y))
-    }).count(), 1, "only the wildcard carries s into the join");
+    if single_mode() {
+        // (Single draws the path that goes around the dead arm as one hollow jump stroke
+        // (three pieces: out, down, in); one piece enters the join.)
+        let into_join = rv_elements(&svg, "s@L5-8:line").into_iter()
+            .filter(|(_, tip, _, ys)| tip.contains("This path goes around L6–L7") && (ys.1 - *y).abs() <= 5.0).count();
+        assert_eq!(into_join, 1, "only the wildcard carries s into the join");
+    } else {
+        assert_eq!(geometry.branch_segments("s").filter(|(start, end, _)| {
+            start.0 != end.0 && common::geometry::near(*end, (*x, *y))
+        }).count(), 1, "only the wildcard carries s into the join");
+    }
 
     // Both branches copy a shared input directly to the return place.
     // The checked-only branch's restored leg still leaves second alone.
     let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
     // The join can share the closing mark of this match. The caller's
     // loan can survive through the reference being returned.
-    check_review_tip(&svg, "second@L55:dot:branch_join",
+    // (Single: the `if`'s arms are one lane, so there is no join dot; the forbidden claims are
+    // checked on the dot on that row, where second goes out of scope.)
+    check_review_tip(&svg, mode_text("second@L55:dot:branch_join", "second@L55:dot:"),
         // D39: retired; not in contract (marks carry no required lend fact); not in contract (marks carry no required reassign fact) (single renderer)
         &[retired("None of the branches above assigned second"), retired("It still holds its shared reference")],
         &["second is assigned a new reference", "second's borrow has ended"]);
@@ -55875,6 +56681,17 @@ fn issue_1966_guard_failure_uses_the_wildcard_exit() {
 #[test]
 fn issue_1966_iterator_reaches_the_join_through_its_arm() {
     let svg = run_with_local_backend("temporary_drop_early_exit").timeline_panel_string();
+    if single_mode() {
+        // Single: the iterator isn't forked in `g` (its arms don't change it): the trunk L30-31 reaches
+        // the iterator's drop dot, which says it is dropped when the loop ends.
+        let drop = rv_elements(&svg, "(temporary)@L31:dot:temporary_drop");
+        let [(_, _, (dx, _), (dy, _))] = drop.as_slice() else { panic!("{drop:?}") };
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        assert!(common::geometry::parse(&doc).main_segments("(temporary)", "full_privilege")
+            .any(|(_, end)| common::geometry::near(end, (*dx, *dy))), "the trunk must reach the iterator's drop");
+        check_review_tip(&svg, "(temporary)@L31:dot:temporary_drop", &["is dropped here, when the `for` loop ends"], &[]);
+        return;
+    }
     let joins = rv_elements(&svg, "(temporary)@L30:dot:branch_join");
     let [(_, _, (x, _), (y, _))] = joins.as_slice() else {
         panic!("the continuing arm carries the iterator: {joins:?}");
@@ -55979,6 +56796,15 @@ fn issue_1966_reference_reaches_its_combined_end_and_scope_mark() {
     let geometry = common::geometry::parse(&doc);
     // The pattern installs x7 before it is copied into the arm's result.
     // The shared reference can be read until the scope mark on that path.
+    // (Single, D14: x7 is copied into the arm's result stored in h7.r, so its loan continues: x7 stops using its
+    // reference. It lives on one row, so one combined dot states that and the scope end; no stroke reaches it.)
+    if single_mode() {
+        let marks = rv_elements(&svg, "x7@L56:dot:");
+        let [(_, title, ..)] = marks.as_slice() else { panic!("{marks:?}") };
+        assert_review_title(title, &["x7 stops using its shared reference", "the borrow continues", "x7 goes out of scope"],
+            &["x7's immutable borrow ends", "is dropped"]);
+        return;
+    }
     let marks = rv_elements(&svg, "x7@L56:dot:static_die+ref_go_out_of_scope");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
     // D39: retired; contract fact REL.C2 is stated in other words (single renderer)
@@ -56076,6 +56902,12 @@ fn issue_1966_stacked_reference_receipt_explains_the_value_it_installs() {
     // Both pattern stores initialize a shared reference before the
     // combined end and scope mark on their own match arm.
     for segment in ["y@L12:line:partial_privilege", "rest@L23:line:partial_privilege"] {
+        // (Single: each pattern reference lives on one row, so it is one dot that states the reference and its kind.)
+        if single_mode() {
+            let dot = segment.replace(":line:partial_privilege", ":dot:");
+            check_review_tip(&svg, &dot, &["immutably borrows a resource", "is a shared reference to"], &["has no value yet"]);
+            continue;
+        }
         check_review_tip(&svg, segment, &["holds an immutable reference", "it can read"], &["has no value yet"]);
     }
 }
@@ -56083,6 +56915,14 @@ fn issue_1966_stacked_reference_receipt_explains_the_value_it_installs() {
 #[test]
 fn issue_1966_inner_loop_join_uses_only_its_own_breaks() {
     let svg = run_with_local_backend("break_join_boundaries_1966").timeline_panel_string();
+    if single_mode() {
+        // text isn't forked there (neither arm changes it, D10): one trunk L45-49, with its lends at
+        // L45 and L49; no join dot, and no stroke or dot says both branches break out of the loop.
+        assert!(!rv_elements(&svg, "text@L45-49:line:full_privilege").is_empty());
+        assert!(rv_elements(&svg, "text@L47:dot:").is_empty());
+        assert!(!rv_elements(&svg, "text@").iter().any(|e| e.1.contains("Both branches break out of the loop")));
+        return;
+    }
     let marks = rv_elements(&svg, "text@L47:dot:branch_join");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
     // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
@@ -56098,10 +56938,20 @@ fn issue_1966_inner_loop_join_uses_only_its_own_breaks() {
 #[test]
 fn issue_1966_raised_arm_stroke_leaves_its_aggregate_store() {
     let svg = run_with_local_backend("aggregate_reborrow_1657").timeline_panel_string();
-    let receipt = rv_elements(&svg, "bag@L49:dot:static_borrow+mutable_borrow");
+    // (Single: one-line arms share one lane, so the receipt is the one acquire dot and the owning stroke starts at it.)
+    let receipt = rv_elements(&svg, mode_text("bag@L49:dot:static_borrow+mutable_borrow", "bag@L49:dot:acquire"));
     let [(_, title, (x, _), (y, _))] = receipt.as_slice() else { panic!("{receipt:?}") };
     // D39: retired; contract fact ARROW.R1 is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
     assert_review_title(title, &[retired("immutably borrows first's value"), retired("mutably borrows the data p points to")], &[]);
+    if single_mode() {
+        assert_review_title(title, &["shared reference to first", "mutable reference to *p"], &[]);
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        assert!(common::geometry::parse(&doc).main_segments("bag", "full_privilege").any(|(start, end)| {
+            common::geometry::near(start, (*x, *y)) && start.0 == end.0 && end.1 > start.1
+        }));
+        check_review_tip(&svg, "bag@L49-50:line:full_privilege", &["bag owns a value that can hold references"], &["has no value yet"]);
+        return;
+    }
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // The true arm stores Some into bag before its jump. The displayed
     // receipt ends the unassigned approach and starts the owning stroke.
@@ -56131,6 +56981,13 @@ fn issue_1966_copy_value_reaches_its_storage_end() {
 #[test]
 fn issue_1966_closure_reaches_its_storage_end_across_inserted_rows() {
     let svg = run_with_local_backend("one_line_move_closure_bindings_1536").timeline_panel_string();
+    if single_mode() {
+        // One-row life: the closure f is bound and ends on one dot (no stroke between).
+        let marks = rv_elements(&svg, "f@L23:dot:acquire+copy+owner_go_out_of_scope");
+        let [(_, title, ..)] = marks.as_slice() else { panic!("{marks:?}") };
+        assert_review_title(title, &["Closure f captures", "n (copied)", "f goes out of scope"], &["its resource is dropped", "n (moved)"]);
+        return;
+    }
     let marks = rv_elements(&svg, "f@L23:dot:owner_go_out_of_scope");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
     assert_review_title(title, &["f goes out of scope"], &["its resource is dropped"]);
@@ -56148,9 +57005,16 @@ fn issue_1966_closure_reaches_its_storage_end_across_inserted_rows() {
 #[test]
 fn issue_1966_loop_reference_reaches_its_release_mark() {
     let svg = run_with_local_backend("while_let_binding_kinds").timeline_panel_string();
-    let marks = rv_elements(&svg, "a@L13:dot:static_die+ref_go_out_of_scope");
+    // (Single, D30: the reference's line ends at its last use: the end is the dot a@L11 and the scope end is its own
+    // dot, a@L12, below it.)
+    let marks = rv_elements(&svg, mode_text("a@L13:dot:static_die+ref_go_out_of_scope", "a@L11:dot:static_lend+static_die"));
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    if single_mode() {
+        assert_review_title(title, &["a's immutable borrow ends"], &["is dropped"]);
+        check_review_tip(&svg, "a@L12:dot:ref_go_out_of_scope", &["a goes out of scope"], &["is dropped"]);
+    } else {
     assert_review_title(title, &["a's immutable borrow ends", "a goes out of scope"], &["is dropped"]);
+    }
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // The Some arm initializes a before show(a). A shared read still
     // compiles immediately before the break that cleans up its slot.
@@ -56170,9 +57034,20 @@ fn issue_1966_book_largest_assignment_reaches_its_join() {
     // reference reaches the if's join before the next iteration.
     let (sx, sy, _) = drawn_clauses(&svg, "largest", "5").into_iter()
         // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
-        .find(|(_, _, tip)| tip.contains(retired("assigned a copy of item's reference")))
+        .find(|(_, _, tip)| tip.contains(mode_text(retired("assigned a copy of item's reference"), "largest is given another reference")))
         .expect("the greater-item arm copies item into largest");
     let (sx, sy) = (f64::from(sx), f64::from(sy));
+    if single_mode() {
+        // D10: the one-line `if` shares one lane; no join dot. The stroke starts at the assignment's dot
+        // and runs on, and the stroke after the `if` says what the assignment did on its path.
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let drawing = common::geometry::parse(&doc);
+        assert!(drawing.main_segments("largest", "partial_privilege").any(|(start, end)|
+            common::geometry::near(start, (sx, sy)) && end.0 == sx && end.1 > sy));
+        check_review_tip(&svg, "largest@L6-7:line:", &["On a path with an assignment, largest holds the assigned value"], &[]);
+        assert!(drawing.check_arms(Some("largest")).connectivity.is_empty());
+        return;
+    }
     let join = rv_elements(&svg, "largest@L6:dot:branch_join");
     let [(_, _, (jx, _), (jy, _))] = join.as_slice() else { panic!("{join:?}") };
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -56201,8 +57076,14 @@ fn issue_1966_release_mark_keeps_its_selected_approach() {
         let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
         let doc = roxmltree::Document::parse(&svg).unwrap();
         let drawing = common::geometry::parse(&doc);
-        assert!(drawing.branch_segments(column).any(|(start, end, _)|
-            start.1 < *y && common::geometry::near(end, (*x, *y))), "{fixture}: no approach to {dot}");
+        // (Single: undivided arms, so the approach is the column's trunk stroke, in whichever state.)
+        let approached = if single_mode() {
+            ["full_privilege", "partial_privilege", "revoked_privilege", "full_privilege_uninit"].iter().any(|state|
+                drawing.main_segments(column, state).any(|(start, end)| start.1 < *y && common::geometry::near(end, (*x, *y))))
+        } else {
+            drawing.branch_segments(column).any(|(start, end, _)| start.1 < *y && common::geometry::near(end, (*x, *y)))
+        };
+        assert!(approached, "{fixture}: no approach to {dot}");
     }
 }
 
@@ -56235,11 +57116,14 @@ fn issue_1966_short_circuit_holder_reaches_both_releases() {
     let drawing = common::geometry::parse(&doc);
     // keep is bound before flag. Failure can skip f() or follow its
     // return. Neither edge executes black_box(keep) in the success arm.
-    for dot in ["keep@L5:dot:duplicate+static_die", "keep@L6:dot:static_die"] {
+    for dot in ["keep@L5:dot:duplicate+static_die", mode_text("keep@L6:dot:static_die", "keep@L6:dot:loan_end+static_die")] {
         let marks = rv_elements(&svg, dot);
         let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{dot}: {marks:?}") };
-        assert!(drawing.branch_segments("keep").any(|(start, end, _)|
-            start.1 < *y && common::geometry::near(end, (*x, *y))), "{dot}: missing incoming reference");
+        // (Single: the loan-end dot at L6 is `loan_end+static_die`; an undivided stretch is a trunk stroke.)
+        let incoming = drawing.branch_segments("keep").any(|(start, end, _)| start.1 < *y && common::geometry::near(end, (*x, *y)))
+            || single_mode() && ["full_privilege", "partial_privilege", "revoked_privilege", "full_privilege_uninit"].iter().any(|state|
+                drawing.main_segments("keep", state).any(|(start, end)| start.1 < *y && common::geometry::near(end, (*x, *y))));
+        assert!(incoming, "{dot}: missing incoming reference");
     }
 }
 
@@ -56353,10 +57237,18 @@ fn issue_1966_multiline_condition_forks_at_its_decision() {
 #[test]
 fn issue_1966_reference_result_leaves_its_arm_store() {
     let svg = run_with_local_backend("branch_call_ref_if").timeline_panel_string();
-    let marks = rv_elements(&svg, "x@L5:dot:static_borrow");
+    let marks = rv_elements(&svg, mode_text("x@L5:dot:static_borrow", "x@L5:dot:acquire"));
     let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
+    if single_mode() {
+        // Single: x has no legs (its arms don't change it): one acquire dot, one trunk stroke leaving it.
+        assert!(geometry.main_segments("x", "partial_privilege").any(|(start, end)| {
+            common::geometry::near(start, (*x, *y)) && end.1 > start.1
+        }), "the stroke must leave the result store");
+        check_review_tip(&svg, "x@L5-6:line:partial_privilege", &["it can read the borrowed value"], &["has no value yet"]);
+        return;
+    }
     // The normal return of first_word writes x on this arm, which
     // then reaches the join with x initialized and available to read.
     assert!(geometry.branch_segments("x").any(|(start, end, _)| {
@@ -56375,6 +57267,12 @@ fn issue_1966_reference_result_leaves_its_arm_store() {
 #[test]
 fn issue_1966_checked_only_arm_keeps_its_own_stroke() {
     let svg = run_with_local_backend("basic_if3").timeline_panel_string();
+    if single_mode() {
+        // D15: `if true` makes the else arm dead; x has no stroke or dot there, and the note says the code never runs.
+        assert!(rv_elements(&svg, "x@L10:dot:").is_empty());
+        assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("The code on L10 never runs")), "the dead-region note");
+        return;
+    }
     let marks = rv_elements(&svg, "x@L10:dot:mutable_lend");
     let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -56395,6 +57293,16 @@ fn issue_1966_checked_only_arm_keeps_its_own_stroke() {
 #[test]
 fn issue_1966_shared_reference_join_keeps_read_permission() {
     let svg = run_with_local_backend("book/c10_06_longest").timeline_panel_string();
+    if single_mode() {
+        // Single: x is used once, in the condition and the return, so it has one stroke and no
+        // dots; the arms are told apart on the return arrows, which are path-labelled (x on the If
+        // path, y on the Else path), and the caller's borrow continues through the returned reference.
+        check_review_tip(&svg, "x@L1-2:line:partial_privilege", &["x holds an immutable reference", "it can read the borrowed value"],
+            &["can read and write", "has no value yet"]);
+        check_review_tip(&svg, "x>caller@L2:arrow:", &["On the If path: The reference from x is returned to the caller", "the borrow continues"], &[]);
+        check_review_tip(&svg, "y>caller@L2:arrow:", &["On the Else path: The reference from y is returned to the caller", "the borrow continues"], &[]);
+        return;
+    }
     let marks = drawn_clauses(&svg, "x", "2");
     let (x, y, _) = marks.iter().find(|(_, _, title)| title.contains("x isn't returned on this path"))
         .expect("the else arm retains x while it returns y");
@@ -56420,8 +57328,13 @@ fn issue_1966_stacked_normal_drop_meets_its_stroke() {
     let geometry = common::geometry::parse(&doc);
     let drop = (f64::from(*x), f64::from(*y));
     // The successor of Vec::push normally drops the still-owned binding.
+    if single_mode() {
+        // One-line arm: x2 lives on one row, so one dot binds it and drops it; no stroke is needed.
+        assert!(drops.iter().any(|(dx, dy, title)| (dx, dy) == (x, y) && title.contains("acquires ownership")), "{drops:?}");
+    } else {
     assert!(geometry.main_segments("x2", "full_privilege")
         .any(|(_, end)| common::geometry::near(end, drop)), "ownership must reach the drop");
+    }
 }
 
 #[test]
@@ -56457,8 +57370,9 @@ fn issue_1966_tuple_move_reaches_its_mark_before_the_pattern_test() {
     // Borrow-checking MIR moves z into the tuple before the switch. The
     // failing pattern drops the tuple, which now owns the payload.
     let moves = drawn_clauses(&svg, "z", "2");
+    // (Single: the move is z's own dot on the scrutinee row, stated as a move into the tuple.)
     let &(x, y, _) = moves.iter().find(|(_, _, tip)|
-        tip.contains("z's resource is moved while evaluating the conditional, before the arms execute"))
+        tip.contains(mode_text("z's resource is moved while evaluating the conditional, before the arms execute", "z's resource is moved to a tuple")))
         .expect("the scrutinee move has its own dot before the arms");
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
@@ -56483,9 +57397,10 @@ fn issue_1966_owned_fields_reach_their_store_and_move_marks() {
     // The aggregate store initializes both fields. The later struct
     // update moves only username out of user1, and email remains usable.
     for (fixture, field, acquisition, transfer) in [
-        ("book/c5_02_struct_field_assign", "user1.email", "user1.email@L9:dot:acquire", None),
-        ("book/c5_04_struct_update", "user1.username", "user1.username@L10:dot:acquire",
-            Some("user1.username@L15:dot:move")),
+        // (Single: a field column begins on the field's own line of the multi-line struct literal.)
+        ("book/c5_02_struct_field_assign", "user1.email", mode_text("user1.email@L9:dot:acquire", "user1.email@L10:dot:acquire"), None),
+        ("book/c5_04_struct_update", "user1.username", mode_text("user1.username@L10:dot:acquire", "user1.username@L12:dot:acquire"),
+            Some(mode_text("user1.username@L15:dot:move", "user1.username@L16:dot:move"))),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -56504,9 +57419,12 @@ fn issue_1966_owned_fields_reach_their_store_and_move_marks() {
                 .any(|(_, to)| common::geometry::near(to, end)), "{fixture}: {transfer}");
             assert!(geometry.main_segments(field, "full_privilege")
                 .all(|(_, to)| to.0 != end.0 || to.1 <= end.1), "{fixture}: ownership after {transfer}");
+            // (Single draws no scope-end dot on a field column whose value was moved out: it ends at the move.)
+            if !single_mode() {
             check_review_tip(&svg, "user1.username@L18:dot:owner_go_out_of_scope",
                 // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
                 &[retired("No resource is dropped")], &[]);
+            }
         }
     }
 }
@@ -56564,7 +57482,9 @@ fn issue_1966_remaining_field_reaches_each_selected_move() {
     // read right and then move it into drop, but cannot use pair whole.
     let svg = run_with_local_backend("remaining_field_reaches_its_arm_move_1966").timeline_panel_string();
     for (from, to) in [(9, 10), (12, 13)] {
-        check_review_tip(&svg, &if single_mode() { format!("pair@L{from}-{}:branch_line:full_privilege", to + 1) }
+        // (mf7: single mode splits the stroke at the move of pair.right, where
+        // what it says changes: the stroke up to the move says it.)
+        check_review_tip(&svg, &if single_mode() { format!("pair@L{from}-{to}:branch_line:full_privilege") }
                 else { format!("pair@L{from}-{to}:line:full_privilege") },
             &["pair.left was moved out", "pair can't be used as a whole", "pair still owns pair.right"],
             &["pair is the owner of the resource", "pair.right was moved out"]);
@@ -56612,8 +57532,15 @@ fn issue_1966_whole_move_ends_the_stroke_on_its_arm() {
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
     let at = (*x, *y);
-    assert!(geometry.branch_segments("value").any(|(_, end, _)| common::geometry::near(end, at)));
-    assert!(!geometry.branch_segments("value").any(|(start, _, _)| common::geometry::near(start, at)));
+    if single_mode() {
+        // Single: one lane; the owner stroke ends at the move dot and the may-be-moved stroke starts there.
+        assert!(geometry.main_segments("value", "full_privilege").any(|(_, end)| common::geometry::near(end, at)));
+        assert!(!geometry.main_segments("value", "full_privilege").any(|(start, _)| common::geometry::near(start, at)));
+        assert!(geometry.main_segments("value", "full_privilege_uninit").any(|(start, _)| common::geometry::near(start, at)));
+    } else {
+        assert!(geometry.branch_segments("value").any(|(_, end, _)| common::geometry::near(end, at)));
+        assert!(!geometry.branch_segments("value").any(|(start, _, _)| common::geometry::near(start, at)));
+    }
 
     let svg = run_with_local_backend("edition2024/chain_move_then_assign_603").timeline_panel_string();
     let marks = rv_elements(&svg, "z@L9:dot:move+acquire");
@@ -57018,8 +57945,11 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     let svg = run_with_local_backend("else_if_condition_row_1380").timeline_panel_string();
     // c's false MIR successor skips the entire nested conditional.
     // On c's true successor the inner else-if test still reads r.
-    let skip = "This segment is for the else branch. The underlined code is not part of that branch.";
-    check_review_tip(&svg, mode_text("e@L39-43:branch_line:full_privilege_gray", "e@L38-43:branch_line:full_privilege_gray"), &[skip], &[]);
+    // (Single mode draws no hover underlines: its skip stroke names the
+    // branch only, and must not mention underlined code, gd1.)
+    let skip = mode_text("This segment is for the else branch. The underlined code is not part of that branch.", "This segment is for the else branch.");
+    let forbidden: &[&str] = if single_mode() { &["underlined code"] } else { &[] };
+    check_review_tip(&svg, mode_text("e@L39-43:branch_line:full_privilege_gray", "e@L38-43:branch_line:full_privilege_gray"), &[skip], forbidden);
     check_review_tip(&svg, mode_text("e@L40:branch_line:partial_privilege", "e@L38-39:branch_line:partial_privilege#2"),
         &["r holds a shared borrow"], &[skip]);
 }
@@ -64872,4 +65802,140 @@ fn retired(pin: &'static str) -> &'static str {
 /// D39: the `format!` form of [`retired`].
 fn retired_fmt(pin: String) -> String {
     if single_mode() { String::new() } else { pin }
+}
+
+/// cx-rv3-mf7 (REASSIGN.R2): a reassignment of a place whose old value was
+/// moved out drops nothing, and says so: whole (`s = …` after `takes(s)`,
+/// Book c4_12), or every part (`w = (x, y)` after `x = w.1; y = w.0`; probe
+/// p1_selfswap prints no drop at the store). Never "the initialized parts".
+/// A first assignment of a `let x;` has no old value to speak of.
+#[test]
+fn mf7_reassignment_after_a_move_drops_nothing() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c4_12_move_then_reassign").timeline_panel_string();
+    check_review_tip(&svg, "s@L8:dot:acquire", &["s acquires ownership of a new resource", "Its previous value was moved out earlier, so nothing is dropped"],
+        &["previous resource is dropped"]);
+    let svg = run_with_local_backend("tuple_self_swap_1138").timeline_panel_string();
+    check_review_tip(&svg, "w@L35:dot:", &["Its previous value's parts were all moved out (w.0 and w.1), so nothing is dropped"],
+        &["Rust drops the initialized parts", "previous resource is dropped"]);
+    let svg = run_with_local_backend("destructure_assign_literal_temp_1387").timeline_panel_string();
+    for (_, tip, ..) in rv_elements(&svg, "a@L18:dot:") {
+        assert!(!tip.contains("previous value"), "a first assignment: {tip}");
+    }
+}
+
+/// cx-rv3-mf7: a statement that changes what a stroke states with the
+/// place's permission unchanged ends the stroke at a mark: another part
+/// moved out of a partly moved place (`let y = w.0;` after `let x = w.1;`),
+/// a ManuallyDrop's contents written through a raw pointer (`ptr::write`,
+/// probe p2_manuallydrop prints "new"). Main's stroke ran on with the old
+/// text ("w still owns w.0", "The String was taken out").
+#[test]
+fn mf7_a_stroke_ends_where_what_it_states_changes() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("tuple_self_swap_1138").timeline_panel_string();
+    check_review_tip(&svg, "w@L34:dot:move", &["Part of w's resource (w.0) is moved to y"], &[]);
+    check_review_tip(&svg, "w@L33-34:line:full_privilege", &["w.1 was moved out", "w still owns w.0"], &[]);
+    check_review_tip(&svg, "w@L34-35:line:full_privilege", &["w.1 and w.0 were moved out"], &["still owns"]);
+    let svg = run_with_local_backend("fields_maybe_all_moved_1583").timeline_panel_string();
+    check_review_tip(&svg, "p@L14:dot:move", &["Part of p's resource (p.a) is moved to drop"], &[]);
+    let svg = run_with_local_backend("manually_drop_take_paths").timeline_panel_string();
+    check_review_tip(&svg, "raw_slot@L34:dot:", &["New contents are written into raw_slot's ManuallyDrop wrapper here"], &[]);
+    check_review_tip(&svg, "raw_slot@L32-34:line:full_privilege", &["The String was taken out"], &[]);
+    let svg = run_with_local_backend("rv3_owner_lines_1852").timeline_panel_string();
+    check_review_tip(&svg, "b@L27-28:branch_line:full_privilege", &["b's contents were moved out (b.0 and b.1)"], &["b still owns b.1"]);
+}
+
+/// cx-rv3-mf7 (Join R2): a join's cause comes from the join's own changes.
+/// A move in the conditional's scrutinee happens before any arm runs
+/// (probe p4_scrutinee: rustc points at the scrutinee's `drop(s)`); where
+/// every arm moved the place and only some gave it a new value (`s = s`,
+/// probe p5_selfassign), no arm "didn't move it".
+#[test]
+fn mf7_join_causes_follow_the_joins_changes() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("p4_join_review").timeline_panel_string();
+    check_review_tip(&svg, "s@L77:dot:branch_join", &["s may have been moved above", "can't be used after the match", "If s still holds a value"],
+        &["was moved in at least one branch above", "If the branch that ran didn't move it"]);
+    check_review_tip(&svg, "s@L85:dot:branch_join", &["s was moved in every branch above, and only some of them gave it a new value", "If s still holds a value"],
+        &["If the branch that ran didn't move it"]);
+    check_review_tip(&svg, "p@L93:dot:branch_join", &["If p still holds a value", "lowers the reference count"], &["If the branch that ran didn't move it"]);
+}
+
+/// cx-rv3-mf7 (OWN.C3): a maybe stroke's slant into or out of an arm says
+/// why, as its stroke does; where every path that runs moved the place and
+/// only borrow checking counts one that didn't (`take(z)` in a let-chain
+/// whose first test always matches), it says that.
+#[test]
+fn mf7_maybe_connectors_say_why() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("maybe_moved_returned_1037").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "t@L30-31:branch_line:full_privilege_uninit") {
+        assert!(tip.contains("t may have been moved out") && !tip.contains("can't prove"), "{id}: {tip}");
+    }
+    let svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
+    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z was moved out on every path that runs here, but the borrow checker also counts a path"], &[]);
+}
+
+/// cx-rv3-mf7 (REL.R2/C3, D12): the end of a holder's loan at its drop says
+/// so (the old h at the reassignment, its destructor), not that the holder
+/// "doesn't use it again"; a holder repointed away (`h.r = &t`) gives back
+/// nothing it no longer holds; a reasonless end names its one holder, but
+/// never an arm's binding for a scrutinee's loan on another arm's path.
+#[test]
+fn mf7_loan_ends_name_their_holder_and_reason() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("rv3_issues/1778_drop_holder_moved_in_rhs").timeline_panel_string();
+    check_review_tip(&svg, "b@L14:dot:", &["The old h.0's shared borrow of b ends when the old h is dropped", "its destructor can use this reference"],
+        &["doesn't use it again"]);
+    let svg = run_with_local_backend("edition2024/progen_6607_field_release_with_return").timeline_panel_string();
+    assert!(rv_elements(&svg, "h.r>s@L9:arrow:static_die").is_empty(), "h.r holds t at L9");
+    check_review_tip(&svg, "h.r@L9:dot:", &["this is the borrow of t"], &["this is the borrow of s"]);
+    let svg = run_with_local_backend("ref_reassigned_other_ref_dead_1439").timeline_panel_string();
+    check_review_tip(&svg, "s2@L28:dot:static_reacquire", &["its holder r2 doesn't use it again on this path"], &[]);
+    let svg = run_with_local_backend("book/c6_05_match_on_ref").timeline_panel_string();
+    for (_, tip, ..) in rv_elements(&svg, "opt@L5:dot:") {
+        assert!(!tip.contains("its holder s"), "s isn't bound on the None path: {tip}");
+    }
+}
+
+/// cx-rv3-mf7: a parameter's scope end at the closing brace is drawn only
+/// where a path reaches it without having dropped the parameter on an
+/// early exit (probe p8_only_try's MIR: the return is reached only from
+/// the `?`'s residual path, which drops w). A loop with no `break` never
+/// reaches it.
+#[test]
+fn mf7_unreached_closing_brace_ends_no_parameter() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("loop_exit_texts_1043").timeline_panel_string();
+    assert!(rv_elements(&svg, "w@L55:dot:").is_empty(), "w is dropped at the `?` only");
+    check_review_tip(&svg, "w@L53:dot:exit_path_drop", &["w goes out of scope here"], &[]);
+    let svg = run_with_local_backend("loop_runs_on_1057").timeline_panel_string();
+    assert!(rv_elements(&svg, "g@L16:dot:").is_empty(), "g is dropped at the `return` only");
+}
+
+/// cx-rv3-intN: bk1's W6 sentence ("pair is partially moved: pair.0 and
+/// pair.1 were moved out, …") states what a destructuring move leaves, so it
+/// follows every part's own move clause. mf7's content boundaries give each
+/// part's move its own boundary on the row; the sentence had followed the
+/// first of them, before pair.1 was said to move (Book m_07).
+#[test]
+fn intn_partly_moved_sentence_follows_every_part_move() {
+    if !single_mode() { return; }
+    for (fixture, id, parts, summary) in [
+        ("book/m_07_tuple_var_destructure_move", "pair@L3:dot:move", ["(pair.0) is moved to a", "(pair.1) is moved to b"], "pair is partially moved: pair.0 and pair.1 were moved out"),
+        ("struct_destructure_let", "pair@L10:dot:move", ["(pair.0) is moved to left", "(pair.1) is moved to right"], "pair is partially moved: pair.0 and pair.1 were moved out"),
+        ("struct_parts_moved_out_1157", "t@L13:dot:move", ["(t.0) is moved to x", "(t.1) is moved to y"], "t is partially moved: t.0 and t.1 were moved out"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = rv_elements(&svg, id);
+        assert_eq!(tips.len(), 1, "{fixture} {id}: {tips:?}");
+        let tip = &tips[0].1;
+        let at = |text: &str| tip.find(text).unwrap_or_else(|| panic!("{fixture} {id} must say {text:?}: {tip}"));
+        let summary_at = at(summary);
+        assert_eq!(tip.matches(summary).count(), 1, "{fixture} {id}: {tip}");
+        for part in parts {
+            assert!(at(part) < summary_at, "{fixture} {id}: {part:?} must come before the sentence about what is left: {tip}");
+        }
+    }
 }

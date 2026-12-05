@@ -548,7 +548,10 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                 let clause = lc[..i].rsplit(['.', '|']).next().unwrap_or_default();
                 // A mixed join can have both a moved predecessor and an
                 // unassigned predecessor. This is not a whole-binding claim.
-                (!clause.contains("some paths")).then(|| (*phrase).to_owned())
+                // (Nor "if s is never assigned again": a later write that may
+                // not happen, not a binding that never had a value, mf7.)
+                let again = lc[i + phrase.len()..].starts_with(" again");
+                (!clause.contains("some paths") && !again).then(|| (*phrase).to_owned())
             })
         }),
         // A constant's synthetic record is no loan: no clause names it as
@@ -955,6 +958,10 @@ fn mixed_join_never_assigned_is_scoped_to_its_paths() {
         "Some paths the borrow checker considers never assigned it. Other paths moved x.").is_none());
     assert!(claims("never_assigned", &args,
         "Some paths moved x. x was never assigned a value.").is_some());
+    // (mf7: a later write that may not run is no claim about the past.)
+    assert!(claims("never_assigned", &args,
+        "If x still holds a value, it is dropped when x is assigned again (or, if x is never assigned again, when x goes out of scope).").is_none());
+    assert!(claims("never_assigned", &args, "x was never assigned again").is_none());
 }
 
 #[test]

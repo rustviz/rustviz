@@ -33,6 +33,9 @@ pub(crate) struct EndHolder {
     /// v.iter()`: the iterator it points to holds v's loan), not as the
     /// reference the loan made or one derived from it.
     pub through_referent: bool,
+    /// mf7: a store every path to the end runs gave the holder another
+    /// reference (`Fact::Repoint`), and no fact proves it holds this loan.
+    pub repointed_away: bool,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -65,6 +68,11 @@ pub(crate) enum EndWhy {
     /// A holder the facts prove held the loan isn't used again, with no
     /// single earlier read reaching the end.
     Dead(EndPlace),
+    /// mf7: the end is the drop of the holder, or of the value it is part
+    /// of (`h` for `h.0`): the destructor's use of the reference is the
+    /// loan's last. The dropped place's name, whether the drop is of the old
+    /// value at a reassignment, and whether a runtime drop flag decides it.
+    Dropped(EndPlace, String, bool, bool),
     /// The call the loan is passed to returns; for an operator the student
     /// wrote, its words (D19: `the comparison `a == b``).
     CallReturns(String, Option<String>),
@@ -496,10 +504,25 @@ pub(super) fn resolve<'tcx>(
             });
         let proven = ev.wording_end_places.contains(&place) || proofs.iter().any(|p| !p.retains && p.input == at)
             || same_lender;
-        let last_at = last.filter(|_| !read_after);
+        // (mf7, D12: a holder no fact proves holds this loan here, repointed
+        // away from it, `h.r = &t` after `h.r = &s`, by a store every path to
+        // the end runs (MIR dominance), doesn't hold it: it neither ends it
+        // nor is its last use. The loan still ends here, where borrowck's
+        // region for it does.)
+        // (Only where the holder is read after that store: the read is of its
+        // new reference. A holder overwritten unread ends the loan itself.)
+        let dominators = body.basic_blocks.dominators();
+        let before_loc = |a: Location, b: Location| a.block == b.block && a.statement_index < b.statement_index
+            || a.block != b.block && dominators.dominates(a.block, b.block);
+        let repointed_away = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != "caller" && last.is_some_and(|read| facts.rows.iter().flat_map(|r| &r.facts)
+            .any(|e| matches!(&e.fact, Fact::Repoint { holder, old, new, .. }
+                if *holder == place.name && old.contains(&loan) && !new.contains(&loan))
+                && before_loc(e.occurrence.at, read) && before_loc(e.occurrence.at, at)));
+        let last_at = last.filter(|_| !read_after && !repointed_away);
         let last_use = last_at.map(|at| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
+        let available = available && !repointed_away;
         EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here,
-            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false }
+            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
     // (Nor where D2's region holder explains the end: one variable's single
@@ -584,8 +607,30 @@ pub(super) fn resolve<'tcx>(
                     .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.contains('\n') && s.len() <= 40),
                 _ => None,
             }));
-    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), written_call.as_deref().or(call_return.as_deref()), operator,
+    let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), written_call.as_deref().or(call_return.as_deref()), operator,
         borrowed_place(tcx, body, bwf, info));
+    // (mf7: an end at a MIR `Drop` of a holder, or of the value a holder is
+    // part of: the drop is why, not the holder's last read. Its drop fact
+    // says whether it drops an old value at a reassignment, and whether a
+    // drop flag decides it.)
+    if let TerminatorKind::Drop { place: dropped, .. } = &body[at.block].terminator().kind {
+        // (Not a reborrow of the data behind a reference: the loan it is
+        // made through goes on, D14.)
+        let of_local = borrowed_place(tcx, body, bwf, info).is_some_and(|p| !p.projection.iter().any(|e| matches!(e, rustc_middle::mir::ProjectionElem::Deref)));
+        if at == body.terminator_loc(at.block) && reason == EndReason::LoanEnds && info.source != "caller" && of_local {
+            let drop_fact = facts.rows.iter().flat_map(|r| &r.facts).find_map(|e| match &e.fact {
+                Fact::Drop { at_reassign, how, .. } if e.occurrence.at == at && e.occurrence.exit.is_none() => Some((*at_reassign, *how == "drops_if_init")),
+                _ => None,
+            });
+            let name = facts.bindings.locals.get(&dropped.local).filter(|_| dropped.projection.is_empty()).cloned();
+            if let (Some((reassign, flag)), Some(name)) = (drop_fact, name) {
+                for h in holders.iter().filter(|h| h.place.local == dropped.local.index() && (h.live || h.proven)) {
+                    why.retain(|w| !matches!(w, EndWhy::Dead(p) | EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) if *p == h.place));
+                    why.push(EndWhy::Dropped(h.place.clone(), name.clone(), reassign, flag));
+                }
+            }
+        }
+    }
     // (An arm this row shares with a sibling names the path already; the
     // chain part's words are for an end nothing else qualifies.)
     let qualify_path = facts.legs.samples.iter().any(|other| other.row == row

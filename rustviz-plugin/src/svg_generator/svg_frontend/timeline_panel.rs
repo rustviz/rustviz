@@ -1722,7 +1722,7 @@ fn render_branch_dots(
                     &is.extract_rap().map_or(String::new(), |r| r.drop_note()))
             } else if join.is_some_and(|j| j.change.replaces_moved) {
                 hover_messages::event_dot_branch_merge_replaced_or_moved(
-                    rap.name(), rap.drops_nothing(), rap.is_mut(), reassigned, by_cond, &rap.drop_note(),
+                    rap.name(), rap.drops_nothing(), rap.is_mut(), reassigned, by_cond, false, &rap.drop_note(),
                 )
             } else if mixed_box_paths(rap, &history.iter()
                 .take_while(|(_, e)| !std::ptr::eq(e, event)).cloned()
@@ -5881,6 +5881,10 @@ thread_local! {
     /// event's wording would name the column for the part it passes
     /// (`b.name` of `grow(&mut b.name)` drawn on `b`).
     static ARROW_CALL_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// gd1: a given call's effect on its reference argument (`mem::swap`,
+    /// `replace`, `take`) and where the old value goes, from the walk
+    /// event it was matched to (`RowLayout::reference_arguments`).
+    static ARROW_REFERENCE_ARGUMENTS: std::cell::RefCell<BTreeMap<usize, (ReferenceArgument, Option<String>)>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Loan id(s) of each given release arrow (`Arrow::Release`), read beside
     /// `state_table.end_loans` in `render_arrow`.
     static ARROW_LOANS: std::cell::RefCell<BTreeMap<usize, Vec<usize>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -5920,6 +5924,11 @@ pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
 /// tr3: the call icon titles of the next `render_given_arrows`.
 pub(super) fn set_given_call_titles(titles: BTreeMap<usize, String>) {
     ARROW_CALL_TITLES.with(|t| *t.borrow_mut() = titles);
+}
+
+/// gd1: the given calls' effects on their reference arguments.
+pub(super) fn set_given_reference_arguments(effects: BTreeMap<usize, (ReferenceArgument, Option<String>)>) {
+    ARROW_REFERENCE_ARGUMENTS.with(|t| *t.borrow_mut() = effects);
 }
 
 fn given_arrow(id: usize) -> bool {
@@ -6038,6 +6047,7 @@ pub(super) fn render_given_arrows(
     ARROW_ENDS.with(|e| e.set(None));
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_CALL_TITLES.with(|t| t.borrow_mut().clear());
+    ARROW_REFERENCE_ARGUMENTS.with(|t| t.borrow_mut().clear());
     ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
     ARROW_PATHS.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
@@ -8177,7 +8187,8 @@ fn render_generic_arrow(
             let from_timeline = fetch_timeline(from_variable.hash(), visualization_data, resource_owners_layout, external_event.get_id());
 
             let receiver = layout.closure_receivers.get(&id);
-            let effect = layout.reference_arguments.get(&id).copied();
+            let given_effect = given_arrow(id).then(|| ARROW_REFERENCE_ARGUMENTS.with(|t| t.borrow().get(&id).cloned())).flatten();
+            let effect = layout.reference_arguments.get(&id).copied().or(given_effect.as_ref().map(|(e, _)| *e));
             let given = given_arrow(id).then(|| ARROW_CALL_TITLES.with(|t| t.borrow().get(&id).cloned())).flatten();
             let mut title = if let Some(given) = given {
                 given
@@ -8209,7 +8220,8 @@ fn render_generic_arrow(
             if let Some(effect) = effect.filter(|e| !matches!(e, ReferenceArgument::ByValue { .. })) {
                 if !title.ends_with('.') { title.push('.'); }
                 title.push(' ');
-                let destination = layout.mem_transfers.get(&id).map(String::as_str);
+                let destination = layout.mem_transfers.get(&id).map(String::as_str)
+                    .or_else(|| given_effect.as_ref().and_then(|(_, d)| d.as_deref()));
                 title.push_str(hover_messages::mem_transfer(effect, destination));
                 if let Some(destination) = destination {
                     title.push_str(&styled_name_html(destination));

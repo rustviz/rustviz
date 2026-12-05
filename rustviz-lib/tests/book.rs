@@ -2005,6 +2005,32 @@ fn check_book_paths(id: &str, timeline: &str) {
             // its payload through self. Quit prints without using self again.
             let doc = roxmltree::Document::parse(timeline).unwrap();
             let geo = parse(&doc);
+            if std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+                // D10 (single): the two one-line arms don't change self, so there is no fork and no per-arm leg: one
+                // lane L7-10. Quit's end is the hold-end dot on L9 (self was last used at L8); Write's lend, hold
+                // end and give-back are one dot on L10 with s's borrow and its end; the borrow arrow and the return
+                // arrow are drawn between them.
+                assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some("self")
+                    && n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "branch"))), "{id}: no fork dot for self");
+                assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("branch_line") && n.attribute("data-rv-var") == Some("self")),
+                    "{id}: no per-arm leg for self");
+                let (quit_end, _) = timeline_dot(&doc, "self", "9", "hold_end");
+                let (write_lend, give_back_dot) = timeline_dot(&doc, "self", "10", "static_lend");
+                let (give_back, _) = timeline_dot(&doc, "self", "10", "static_reacquire");
+                assert!(near(write_lend, give_back), "{id}: Write's lend and give-back share one dot");
+                assert!(tooltip(give_back_dot).contains("A projected place of self is immutably borrowed by s"), "{id}");
+                let (payload_borrow, _) = timeline_dot(&doc, "s", "10", "static_borrow");
+                let (payload_end, _) = timeline_dot(&doc, "s", "10", "static_die");
+                assert!(near(payload_borrow, payload_end) && payload_borrow.0 != write_lend.0, "{id}: s's borrow and its end are one dot beside self's");
+                let lane = |to: (f64, f64)| geo.main_segments("self", "partial_privilege").any(|(_, end)| near(end, to));
+                assert!(lane(quit_end) && lane(write_lend), "{id}: one self lane reaches Quit's end and Write's lend");
+                assert!(geo.arrow_connects("self", "s", "10", (write_lend, payload_borrow), |tip| {
+                    clean_tooltip(tip) == "Immutable borrow from the Write payload of *self to s"
+                }), "{id}: the borrow arrow connects self's dot to the s borrow dot");
+                assert!(geo.arrow_connects("s", "self", "10", (payload_end, give_back), |tip| {
+                    clean_tooltip(tip).contains("s's shared borrow of the data behind self ends")
+                }), "{id}: the payload borrow returns from s to self");
+            } else {
             let (fork, _) = timeline_dot(&doc, "self", "8", "branch");
             let (quit_end, _) = timeline_dot(&doc, "self", "9", "static_die");
             let (write_lend, _) = timeline_dot(&doc, "self", "10", "static_lend");
@@ -2074,6 +2100,7 @@ fn check_book_paths(id: &str, timeline: &str) {
                     && arm(write_rows).any(|(from, to, _)| near(from, write_lend) && near(to, write_end)),
                 "{id}: Write's self borrow must last through the payload give-back"
             );
+            }
         }
         "m_08_early_return_string" => {
             // MIR moves the parameter into the return place on the true

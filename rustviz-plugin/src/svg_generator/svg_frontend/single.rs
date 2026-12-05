@@ -74,6 +74,9 @@ pub(crate) struct SingleBody {
     /// that holds the loan wherever an arm's binding doesn't yet, before the
     /// arms and on an arm that binds nothing of it.
     pub scrutinee_loans: BTreeMap<usize, &'static str>,
+    /// mf7: each source conditional's keyword as the student wrote it
+    /// (`if`, `match`), by its branch.
+    pub branch_keywords: std::collections::HashMap<rustc_hir::HirId, &'static str>,
     /// The `match` arms whose pattern is a unit variant (`None`), by branch
     /// key and arm: that path's value has no payload to move.
     pub fieldless_arms: BTreeSet<(String, usize)>,
@@ -146,9 +149,6 @@ pub(crate) struct SingleBody {
     pub storage_starts: BTreeMap<rustc_middle::mir::Local, BTreeSet<rustc_middle::mir::Location>>,
     /// Whether a `Return` runs: the body can return to its caller.
     pub returns: bool,
-    /// The parameters' locals: their scope ends at every `Return`, which
-    /// all of the body's paths share.
-    pub params: BTreeSet<rustc_middle::mir::Local>,
     /// The blocks that run, with their runtime successors (`running_successors`).
     pub running: BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>,
     /// The callees of the calls the desugaring makes (D13), by name.
@@ -776,6 +776,12 @@ pub(crate) fn single_body<'tcx>(
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
         scrutinee_loans: scrutinee_loans(tcx, body, facts),
+        branch_keywords: facts.switches.iter().filter_map(|s| s.branch).filter_map(|branch| match tcx.hir_node(branch) {
+            rustc_hir::Node::Expr(e) if e.span.from_expansion() => None,
+            rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal), .. }) => Some((branch, "match")),
+            rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::If(..), .. }) => Some((branch, "if")),
+            _ => None,
+        }).collect(),
         fieldless_arms: fieldless_arms(tcx, facts),
         loop_heads: model.loop_heads.clone(),
         exits: exit_rows(tcx, def_id),
@@ -847,7 +853,6 @@ pub(crate) fn single_body<'tcx>(
             starts
         },
         returns: running.keys().any(|&bb| matches!(body.basic_blocks[bb].terminator().kind, rustc_middle::mir::TerminatorKind::Return)),
-        params: body.args_iter().collect(),
         running,
         array_copies: array_copies(tcx, body, facts),
         temp_sources: facts.temps.iter().map(|t| (t.local, crate::facts::draw_model::temporary_source_words(&t.what))).collect(),
@@ -1629,6 +1634,19 @@ fn end_why_line(why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw
         EndWhy::Dead(h) if going_on || h.name == column => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
+        // (mf7: the holder's own drop, or its container's, is its last use.)
+        EndWhy::Dropped(h, dropped, reassign, flag) => {
+            let (h_name, d) = (styled_name_html(&h.name), styled_name_html(dropped));
+            let old = if *reassign { "the old " } else { "" };
+            let kind = if end.kind.exclusive() { "mutable" } else { "shared" };
+            let of = match &end.lender { Some(Lender::Column(l)) => format!(" of {}", styled_name_html(l)), _ => String::new() };
+            let mut text = format!("{}{h_name}'s {kind} borrow{of} ends when {old}{d} is dropped", if *reassign { "The old " } else { "" });
+            if *reassign { text.push_str(": its destructor can use this reference before the replacement is installed"); }
+            if *flag { text.push_str(&format!(". Rust tracks whether {d} still holds the old value with a runtime drop flag")); }
+            if going_on { text.push_str(&format!("; {continues}")); }
+            text.push('.');
+            text
+        }
         // (Where the loan goes on, a call's return ends nothing.)
         EndWhy::CallReturns(..) if going_on => return None,
         // (D19: an operator is evaluated, its expression as written; it has no
@@ -2027,6 +2045,7 @@ fn model_arrow_events(
     let mut end_ys: BTreeMap<(usize, u64), i64> = BTreeMap::new();
     let mut identities: BTreeMap<usize, String> = BTreeMap::new();
     let mut call_titles: BTreeMap<usize, String> = BTreeMap::new();
+    let mut reference_arguments = BTreeMap::new();
     // (Task E: the ends no painted dot stands for, for the census.)
     let mut unbound: Vec<String> = Vec::new();
     let mut next_id = GIVEN_ARROW_IDS;
@@ -2478,6 +2497,14 @@ fn model_arrow_events(
                             Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), row: rr, .. }
                             if *rr > row && l == &from_name));
                         let ends_at_call = !result_keeps_borrow && !released_later;
+                        // (`mem::swap` / `replace` / `take`: what the call does
+                        // to the borrowed place, as the walk found it.)
+                        if let Some(effect) = anns.iter().find_map(|a| vd.row_layout.reference_arguments.get(&a.event).copied()
+                            .filter(|e| !matches!(e, crate::facts::call_wording::ReferenceArgument::ByValue { .. }))
+                            .map(|e| (e, vd.row_layout.mem_transfers.get(&a.event).cloned())))
+                        {
+                            reference_arguments.insert(id, effect);
+                        }
                         ExternalEvent::PassByMutableReference {
                             manually_takes: has_flag(&anns, "manually_takes"),
                             terminal: None, from, to, is_reborrow, ends_at_call,
@@ -2958,6 +2985,7 @@ fn model_arrow_events(
         }
     }
     super::set_given_call_titles(call_titles);
+    super::set_given_reference_arguments(reference_arguments);
     if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
         for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
     }
@@ -3199,21 +3227,24 @@ fn stroke_cell<'a>(
     //    `LaneSpan::leg`): its latest observation at or before `row`. (Not
     //    the span's first cell, `CoverSpan::origin`: one drawn state can
     //    span cells that differ in what the place holds.)
+    // 1. A branch joining at `row` on this leg.
+    let joined = body.branches.iter().filter(|(key, (_, join))| *join == Some(row) && !leg_arms(leg).iter().any(|(b, _)| b == *key))
+        .filter_map(|(key, _)| body.branch_hirs.get(key))
+        .find_map(|&branch| table.row_plan_join(body.function, col, branch).filter(|&o| matches_state(o)));
     if let Some(source) = source {
         let own = place.cell_after.iter().filter(|((l, r), _)| l == source && *r <= row).max_by_key(|((_, r), _)| *r)
             .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o));
+        // (A loan of part of a reference's referent made in an arm keeps
+        // the reference's style, so the cell before the join matches it
+        // too: the joined cell states what may be lent from here, #1073.)
+        let part_loan_joins = |own: ObservedCell<'_>, joined: ObservedCell<'_>| {
+            let (Ok(own), Ok(joined)) = (own.cell, joined.cell) else { return false };
+            joined.lent.iter().any(|l| l.referent_part && !own.lent.iter().any(|o| o.loan == l.loan))
+        };
+        if let (Some(o), Some(j)) = (own, joined) { if part_loan_joins(o, j) { return joined; } }
         if own.is_some() { return own; }
     }
-    // 1. A branch joining at `row` on this leg.
-    for (key, (_, join)) in &body.branches {
-        if *join == Some(row) && !leg_arms(leg).iter().any(|(b, _)| b == key) {
-            if let Some(&branch) = body.branch_hirs.get(key) {
-                if let Some(obs) = table.row_plan_join(body.function, col, branch).filter(|&o| matches_state(o)) {
-                    return Some(obs);
-                }
-            }
-        }
-    }
+    if joined.is_some() { return joined; }
     // 2. Observations on legs mapped to `leg` at or before `row`, preferring
     //    exact row and exact leg.
     let mut best: Option<((bool, bool, usize), ObservedCell<'a>)> = None;
@@ -3520,18 +3551,29 @@ fn part_borrower(body: &SingleBody, table: &StateTable, row: usize, holder: &str
         if words != "an implicit dereference" { return styled_name_html(words); }
     }
     let callee = holder.trim_end_matches("()");
+    // (D23: the places that keep the reference the operation made.)
+    let keepers = || -> Vec<String> {
+        loans.iter().filter_map(|&l| table.loan(body.function, l))
+            .flat_map(|info| info.direct_holders.iter().chain(&info.via_call)
+                .find(|h| !h.ends_with("()") && !h.starts_with('<') && !h.starts_with("closure ")).cloned())
+            .filter_map(|h| body.model.payload_holders.get(&h).cloned().or_else(|| shown(&h))).collect()
+    };
+    let joined = |names: Vec<String>| names.iter().map(|k| styled_name_html(k)).collect::<Vec<_>>().join(" or ");
     match protocol(body, row, holder) {
         Some(Protocol::ForLoop) => return "the `for` loop's iterator".to_owned(),
         Some(Protocol::Try) => return "the `?` operator".to_owned(),
-        Some(Protocol::Index) => return format!("the indexing ({})", styled_name_html(callee)),
+        // (D23: `let x = &mut v[0];`: x keeps the reference the indexing
+        // made; with no place keeping it, the indexing is named.)
+        Some(Protocol::Index) => {
+            let names = keepers();
+            return if names.is_empty() { format!("the indexing ({})", styled_name_html(callee)) } else { joined(names) };
+        }
         _ => {}
     }
     if let Some(call) = callee.strip_prefix("closure ") { return format!("the closure passed to {}", styled_name_html(call)); }
     if protocol(body, row, holder) == Some(Protocol::Deref) || !operator.is_empty() && holder.ends_with("()") && operator.iter().all(|w| w == "an implicit dereference") {
-        let keepers: Vec<String> = loans.iter().filter_map(|&l| table.loan(body.function, l))
-            .flat_map(|info| info.direct_holders.iter().chain(&info.via_call).find(|h| !h.ends_with("()") && !h.starts_with('<')).cloned())
-            .filter_map(|h| body.model.payload_holders.get(&h).cloned().or_else(|| shown(&h))).collect();
-        return if keepers.is_empty() { String::new() } else { keepers.iter().map(|k| styled_name_html(k)).collect::<Vec<_>>().join(" or ") };
+        let names = keepers();
+        return if names.is_empty() { String::new() } else { joined(names) };
     }
     if holder.ends_with("()") { return styled_name_html(callee); }
     let names = current_holders(table, body.function, holder, loans);
@@ -3945,9 +3987,31 @@ fn stroke_title(
                 .flatten()
         })
         .unwrap_or_else(|| fallback_permission_title(rap, state))
+    } else if state.init == "maybe" && !rap.is_ref() {
+        // (OWN.C3, mf7: a stroke with no cell of its own, a connector into
+        // or out of an arm, says why the place may hold nothing, from the
+        // first cell its leg observes over its rows.)
+        let col = place_column(body, place, rap);
+        let cause = rows.clone().find_map(|r| place.cell_after.get(&(leg.to_owned(), r))
+            .and_then(|cref| resolve_cell(table, body.function, col, *cref)))
+            .and_then(|o| o.cell.ok()).filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause);
+        crate::svg_generator::hover_messages::state_maybe(rap.name(), cause)
     } else {
         fallback_permission_title(rap, state)
     };
+    // (OWN.C3, mf7: a maybe stroke over rows whose leg's cells say every
+    // path that runs moved the place, only borrow checking counting one
+    // that didn't, says so.)
+    if state.init == "maybe" && !rap.is_ref() && !title.contains("borrow checker") {
+        let col = place_column(body, place, rap);
+        let checked = (row..=through.max(row)).find_map(|r| place.cell_after.get(&(leg.to_owned(), r))
+            .and_then(|cref| resolve_cell(table, body.function, col, *cref)))
+            .and_then(|o| o.cell.ok()).is_some_and(|c| c.borrowck_maybe && matches!(c.init, crate::facts::table::Init::Maybe | crate::facts::table::Init::Moved) && c.cause != Some("unassigned"));
+        if checked {
+            let n = styled_name_html(rap.name());
+            title = format!("{n} was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so {n} can't be used here");
+        }
+    }
     for branch in place.join_cells.iter().filter(|((l, r), _)| *r == row && lane_of(l, row) == leg).flat_map(|(_, branches)| branches) {
         if let Some(jc) = table.join_cell(body.function.body, *branch, rap) {
             if jc.runtime_init == Some(crate::facts::table::Init::Own) && !titles::has_partial_move(&jc.cell) {
@@ -4545,8 +4609,16 @@ impl<'a> Ctx<'a> {
         if !b.effects.is_empty() || b.attachment != Some(crate::facts::draw_model::Attachment::Place) || !b.changed { return Vec::new(); }
         let Some(ivs) = self.place.legs.get(&b.leg) else { return Vec::new() };
         let Some(before) = ivs.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from) else { return Vec::new() };
-        let Some(after) = ivs.iter().filter(|iv| iv.from == b.row).last() else { return Vec::new() };
-        if before.state.init != "own" || before.state.partial || !after.state.partial || !has_value(&after.state) { return Vec::new(); }
+        // (mf7: or a partly moved place that loses another part here, its
+        // cells' moved parts growing with its permission unchanged: its
+        // interval goes on over the row.)
+        let moved_parts = |o: Option<ObservedCell<'_>>| o.and_then(|o| o.cell.ok()).and_then(|c| c.parts.as_ref()).map(|p| p.moved.clone()).unwrap_or_default();
+        let further = before.state.partial && {
+            let (was, now) = (moved_parts(self.cell_before_at(&b.leg, b.row)), moved_parts(self.cell_after_at(&b.leg, b.row)));
+            now.len() > was.len() && was.iter().all(|p| now.contains(p))
+        };
+        let Some(after) = ivs.iter().filter(|iv| iv.from == b.row).last().or_else(|| further.then_some(before).filter(|iv| iv.to > b.row)) else { return Vec::new() };
+        if !(before.state.init == "own" && !before.state.partial || further) || !after.state.partial || !has_value(&after.state) { return Vec::new(); }
         let at = b.at.map(|at| format!("{at:?}"));
         // (PART.R3: the other parts the same statements move, `let (a, b) =
         // pair;`: the projected moves of this place later in the boundary's
@@ -4878,7 +4950,20 @@ impl<'a> Ctx<'a> {
                 && before.is_some_and(has_value)
                 && !self.place.legs.values().flatten().any(|iv| iv.from == row && iv.to > row && iv.state.init == "own")
             {
-                hm::event_dot_branch_merge_move(name, self.rap.holds_value(), self.rap.is_mut(), &self.rap.drop_note(), None, Some(cell))
+                // (mf7, Join R2: why the paths differ, from the join's own
+                // changes. A move in the conditional's test or scrutinee
+                // happens before any arm is chosen, never "in a branch"; a
+                // path that moved the old value and gave a new one leaves no
+                // arm that "didn't move it".)
+                let change = &jc.change;
+                let by_cond = change.test_moved.then(|| branch.and_then(|b| self.body.branch_keywords.get(&b).copied())).flatten();
+                if change.test_moved || change.replaces_moved {
+                    let reassigned = cell.reassigned;
+                    hm::event_dot_branch_merge_replaced_or_moved(name, self.rap.holds_value(), self.rap.is_mut(), reassigned, by_cond,
+                        change.moves_on_all_paths && !change.test_moved, &self.rap.drop_note())
+                } else {
+                    hm::event_dot_branch_merge_move(name, self.rap.holds_value(), self.rap.is_mut(), &self.rap.drop_note(), None, Some(cell))
+                }
             } else if cell.init == Init::Maybe {
                 // `state_maybe_init` distinguishes moved, unassigned,
                 // and imaginary paths from the cell's cause.
@@ -5062,9 +5147,12 @@ impl<'a> Ctx<'a> {
                 _ => None,
             }
         }));
-        let generic_drop = self.body.drops.generic(drop_local);
         let local = after_cell.or(before_cell).and_then(|c| c.local)
             .or_else(|| (self.place.locals.len() == 1).then(|| *self.place.locals.first().unwrap()));
+        // (A field whose own type provably owns a resource, `z: String` of
+        // a generic `P<F>`, needs no "if its concrete type needs drop".)
+        let generic_drop = self.body.drops.generic(drop_local)
+            && !(name.contains('.') && self.value_type(name, local).is_some_and(|t| t.resource));
         let destination_copy = self.value_type(name, local).is_some_and(|t| t.copy);
 
         match b.structure {
@@ -6597,7 +6685,9 @@ impl<'a> Ctx<'a> {
                                     format!("{n} was last used at L{last} on this path; the caller's value stays borrowed.")
                                 } else { format!("{n} was last used at L{last} on this path; the borrow continues.") });
                             }
-                        } else if !lender_side && end.columns.contains(name) {
+                        } else if !lender_side && end.columns.contains(name)
+                            // (mf7: not on a holder repointed away from the loan, D12.)
+                            && !end.holders.iter().any(|h| h.repointed_away && h.place.name == *name) {
                             // The end is attached to this column (a parameter, a
                             // projected base) with no role the facts prove: state
                             // the exact loan's end or hand-off without inventing
@@ -6691,6 +6781,37 @@ impl<'a> Ctx<'a> {
                                         None => end_lines.push(text),
                                     },
                                     _ => end_lines.push(text),
+                                }
+                            }
+                            // (REL.R2, mf7: where no reason names whose borrow it
+                            // was, its holder: the end's, else the loan's one
+                            // direct holder, never a guessed one, G5.)
+                            // (Its holder acts here with no reason the facts give:
+                            // the loan's end is borrowck's, the holder's last use
+                            // of it on this path.)
+                            // (Not a loan a `match` or `if let` scrutinee makes: on
+                            // a path whose pattern doesn't bind the arm's binding,
+                            // the construct keeps it, tr3.)
+                            if end.why.iter().all(|w| matches!(w, EndWhy::CallReturns(..))) && end.reason == EndReason::LoanEnds
+                                && !self.body.scrutinee_loans.contains_key(&end.loan)
+                                && info.is_some_and(|i| i.to_call.is_none() && i.in_macro.is_none()) {
+                                // (A holder acting here: its use of the loan ends here.
+                                // Else, mf7's judging (#3): the loan's identity only,
+                                // never its cause, which another holder's lifetime
+                                // may be.)
+                                let acting = matches!(end.endpoint, EndEndpoint::Holder(_));
+                                let holder = match &end.endpoint {
+                                    EndEndpoint::Holder(p) => Some(p.name.clone()),
+                                    // (A binding as written: a field name the facts give
+                                    // an enum's payload, `y.0`, isn't one, G1.)
+                                    EndEndpoint::LenderOnly => info.and_then(|i| match i.direct_holders.as_slice() {
+                                        [one] if one.chars().all(|c| c.is_alphanumeric() || c == '_') => Some(one.clone()),
+                                        _ => None,
+                                    }),
+                                };
+                                if let Some(h) = holder.filter(|h| h != name && shown(h).is_some()) {
+                                    end_lines.push(if acting { format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h)) }
+                                        else { format!("This is the end of the borrow {} took.", styled_name_html(&h)) });
                                 }
                             }
                             // (The loan ends on this path but is lent again where
@@ -6831,6 +6952,23 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 Fx::Repoint => { events.push("acquire"); lines.push(format!("{n} is given another reference")); }
+                // REASSIGN.R2: a reassignment whose old value is already
+                // gone, moved out whole or part by part, drops nothing (the
+                // facts' `nothing_to_drop` at the store), never "the
+                // initialized parts" (mf7). (A move on this row says where the
+                // old value went.)
+                Fx::Drop if b.drops.iter().any(|d| d.at_reassign) && b.drops.iter().filter(|d| d.at_reassign).all(|d| d.how == "nothing_to_drop")
+                    && drop_reassigns && !moved_here && !deref_write_here && !events.contains(&"move")
+                    // (Its old value's parts were all moved out. A place moved
+                    // out whole has its clause on its acquiring mark, below.)
+                    && before.is_some_and(has_value) && before_cell.and_then(|c| c.parts.as_ref()).is_some_and(|p| !p.moved.is_empty())
+                    && !self.rap.is_ref() && !self.rap.holds_value() =>
+                {
+                    let parts: Vec<String> = before_cell.and_then(|c| c.parts.as_ref()).map(|p| p.moved.iter().map(|m| styled_name_html(m)).collect()).unwrap_or_default();
+                    events.push("owner_drop_at_reassign");
+                    let text = format!("{n} acquires ownership of a new resource. Its previous value's parts were all moved out ({}), so nothing is dropped", and_list(&parts));
+                    if !lines.contains(&text) { lines.push(text); }
+                }
                 Fx::Drop if !b.drops.iter().any(|d| d.at_reassign) || moved_here || deref_write_here || !before.is_some_and(has_value) || events.contains(&"move") => {}
                 Fx::Drop if self.rap.is_ref() => {}
                 Fx::Drop => {
@@ -6858,6 +6996,8 @@ impl<'a> Ctx<'a> {
                         });
                         let partly = before_cell.is_some_and(|c| c.init == Init::Partly || titles::has_partial_move(c));
                         let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial);
+                        // (Every part moved out: the facts' `nothing_to_drop`,
+                        // the REASSIGN.R2 arm above.)
                         if self.rap.holds_value() {
                             let condition = if flagged { " if initialized (a runtime drop flag decides)" } else { "" };
                             lines.push(format!("{n} gets a new value. Its previous value is dropped{condition}; any drop glue for its type runs here"));
@@ -7127,7 +7267,10 @@ impl<'a> Ctx<'a> {
                 if split.drops_resource && dropped_fact && can_draw_drop {
                     draw_drop = true;
                 }
-            } else if dropped_fact && (drop_how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe") || flag_drop) {
+            // (A place only the borrow checker sees as maybe-moved, through a
+            // path that never runs (`(x, _) | (_, x)`), whose drop needs no
+            // runtime flag: its drop is definite.)
+            } else if dropped_fact && (drop_how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe") && drop_how != Some("drops") || flag_drop) {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
                 let flag = if drop_how == Some("drops_if_init") || flag_drop { "; a runtime drop flag allows the drop only if a value remains initialized" } else { "" };
                 let note = self.drop_note_for(local);
@@ -7136,7 +7279,8 @@ impl<'a> Ctx<'a> {
                 // Only set the drop triangle when a stroke reaches this dot or the wording
                 // names a runtime drop flag (matching `drop-without-value`'s rule).
                 if can_draw_drop { draw_drop = true; }
-            } else if dropped_fact && (had_own_whole || init_here && proj_moves.is_empty()) {
+            } else if dropped_fact && (had_own_whole || init_here && proj_moves.is_empty()
+                || drop_how == Some("drops") && !flag_drop && before.is_some_and(|p| p.init == "maybe")) {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
                 // (Drop elaboration tests a runtime flag at this drop: the
                 // borrow checker also considers a path that moved it.)
@@ -7153,6 +7297,12 @@ impl<'a> Ctx<'a> {
                     lines.push("The Box's heap allocation, if it has one, is freed here".to_owned());
                 }
                 if can_draw_drop { draw_drop = true; }
+                // (Maybe-moved only on a checked path that never runs: this
+                // dot states the definite drop; its stroke stays the borrow
+                // checker's maybe, so no triangle.)
+                if drop_how == Some("drops") && !flag_drop && before.is_some_and(|p| p.init == "maybe") {
+                    if let Some(end) = &row_end { self.stated_ends.borrow_mut().push(end.clone()); }
+                }
             } else {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
                 // (a recorded move wins over the row's pre-binding Unassigned
@@ -7292,6 +7442,14 @@ impl<'a> Ctx<'a> {
                 // (A temporary's storage ends with its scope, and a
                 // value that needs a drop has a drop fact of its own: this
                 // one has nothing left in it to drop.)
+                // (mf7: a ManuallyDrop whose taken contents are written
+                // again, by a store the facts' contents analysis follows
+                // through a raw pointer, `ptr::write`.)
+                None if before_cell.is_some_and(|c| c.manually_taken.is_some()) && after_cell.is_some_and(|c| c.manually_taken.is_none() && c.init == Init::Own) => {
+                    events.push("acquire");
+                    let inner = before_cell.and_then(|c| c.manually_taken.as_ref()).map(|t| styled_name_html(&t.inner)).unwrap_or_default();
+                    lines.push(format!("New contents are written into {n}'s ManuallyDrop wrapper here, so it holds a usable {inner} again"));
+                }
                 None => match self.place.locals.iter().find_map(|l| self.body.temp_sources.get(l)).filter(|_| b.structure == "cleanup") {
                     // (geoR, geoF1: a true scope end, tagged as one.)
                     Some(what) => {
@@ -7508,6 +7666,24 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
+        // (REASSIGN.R2, mf7: a reassignment of a place whose old value was
+        // moved out earlier, by the drop the store's row runs at the
+        // reassignment (the facts' `nothing_to_drop`): nothing is dropped.
+        // Said on the acquiring mark; a first assignment of a `let x;` has
+        // no old value.)
+        if events.contains(&"acquire") && !self.rap.is_ref() && !self.rap.holds_value()
+            && before_cell.is_some_and(|c| c.init == Init::Moved)
+            && self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && !o.drops.is_empty()
+                && o.drops.iter().all(|d| d.at_reassign && d.how == "nothing_to_drop"))
+            && !lines.iter().any(|l| l.contains("nothing is dropped") || l.contains("Nothing is dropped"))
+        {
+            let text = format!("{n} acquires ownership of a new resource. Its previous value was moved out earlier, so nothing is dropped");
+            // (In place of the plain acquisition, which it says too.)
+            match lines.iter().position(|l| *l == hm::event_dot_acquire(name)) {
+                Some(i) => lines[i] = text,
+                None => lines.push(text),
+            }
+        }
         // (REASSIGN.R2: `o = None` stores a value with no payload; it isn't
         // a new resource, as the default says it.)
         if self.table.assigned_none(self.body.function, name, b.row) {
@@ -7535,7 +7711,15 @@ impl<'a> Ctx<'a> {
         // and nothing in it is usable or left to drop.)
         // (The cell is the stroke's that would start here: the one W6
         // drops in `place_marks`.)
-        if matches!(self.rap, ResourceAccessPoint::Struct(s) if !s.is_box) && events.contains(&"move") {
+        // (intN: with mf7's content boundaries, `let (a, b) = pair;` moves
+        // one part per boundary on the row; the sentence states the row's
+        // outcome, so it follows the last of them, after every part's own
+        // move clause: no later boundary of the row and leg moves a part of
+        // this place at its MIR location.)
+        let later_part_move = self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.rank > b.rank
+            && o.at.is_some_and(|at| self.body.model.effect_ids.iter().any(|(e, _)| e.occurrence.at == at && e.role == Fx::Move
+                && matches!(&e.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local)))));
+        if matches!(self.rap, ResourceAccessPoint::Struct(s) if !s.is_box) && events.contains(&"move") && !later_part_move {
             let lane_of_cell = |leg: &str, row: usize| crate::facts::draw_model::lane_of(&self.place.plan.branches, leg, row, true);
             let all_moved = self.place.plan.lanes.values().flat_map(|l| &l.spans)
                 .filter(|sp| !sp.jump && sp.from == b.row && sp.state.init == "partly")
@@ -7835,7 +8019,7 @@ fn render_with(
                 Some((place, binding)) => {
                     eprintln!("RV3_PLAN\tbinding\t{binding:?}\t{}", rap.name());
                     for (class, why, at) in crate::facts::draw_model::plan_gaps(place) { eprintln!("RV3_PLAN\t{class}\t{why}\t{}\t{at}", rap.name()); }
-                    for (key, b) in &place.plan.branches { eprintln!("RV3_PLAN\tfork\t{}\t{}\t{key}", b.why, rap.name()); }
+                    for (key, b) in &place.plan.branches { eprintln!("RV3_PLAN\tfork\t{}\t{}\t{key}\t{:?}-{:?}", b.why, rap.name(), b.fork, b.join); }
                 }
                 None => eprintln!("RV3_PLAN\tidentity\t{cause}\t{}", rap.name()),
             }
@@ -8333,7 +8517,7 @@ fn render_with(
                 }
                 // (REL.C3: whose last use or store ends it, `EndWhy`.)
                 use crate::facts::draw_model::EndWhy;
-                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_))) {
+                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Dropped(..))) {
                     let Some(text) = end_why_line(why, end, rap.name(), *row) else { continue };
                     let text = format!("{}, {}", condition, lower_first(&text));
                     entry.add_line(text, None);
@@ -8842,7 +9026,9 @@ fn render_with(
                         // owner's, who keeps it borrowed on the stroke, sk1.)
                         let title = label.as_deref().map_or_else(&seg_title, |label| {
                             let path = crate::svg_generator::hover_messages::state_arm_split(label);
-                            if staged || rap.is_ref() { return format!("{path} {}", seg_title()); }
+                            // (OWN.C3, OWN.C2, mf7: a maybe or partly moved state says
+                            // why, or which part left, as its stroke does.)
+                            if staged || rap.is_ref() || state.init == "maybe" || state.partial { return format!("{path} {}", seg_title()); }
                             with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
                                 format!("{path} {}", fallback_permission_title(rap, state)))
                         });
@@ -8883,7 +9069,8 @@ fn render_with(
                                 // (S2: not the binding's value or reference yet, before its `let` finishes:
                                 // the arm's value, as its stroke says it.)
                                 let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
-                                if staged || rap.is_ref() { format!("{path} {}", seg_title()) } else {
+                                let unnamed = out.partial && entry_join_maybe(body, &vd.state_table, place, rap, lane, p, &lane_of_cell);
+                                if staged || rap.is_ref() || out.init == "maybe" || out.partial && !unnamed { format!("{path} {}", seg_title()) } else {
                                     // (intK: after an entry join some way into which
                                     // leaves the place whole, a part may have been moved.)
                                     let held = if out.partial && entry_join_maybe(body, &vd.state_table, place, rap, lane, p, &lane_of_cell) {
@@ -9148,11 +9335,6 @@ fn render_with(
                     };
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                     if y2 <= y1 { continue; }
-                    // The other arms' code is underlined on hover where they
-                    // draw strokes in this stretch.
-                    let others = drawn_spans.iter().any(|(l, spans)| *l != lane
-                        && leg_arms(l).iter().any(|(b, _)| b == *key)
-                        && spans.iter().any(|&(a, b)| a < q && b > p));
                     if recording {
                         let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
                         let inactive = (!label.is_empty()).then_some(label.as_str());
@@ -9162,7 +9344,8 @@ fn render_with(
                         let entry_state = state_of(rap, &state);
                         stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, None, false, false, fork)
                     }
-                        else if others { crate::svg_generator::hover_messages::state_inactive_arm(&label) }
+                        // Single mode draws no hover underlines, so the
+                        // stroke never points at "the underlined code".
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
                     // Slanted in from the fork, out to the join, vertical on
                     // the arm's column between.
@@ -9824,7 +10007,10 @@ fn render_with(
                 Some("runs_no_further")
             } else if last.iter().all(|&i| pending_dots[i].events.iter().any(|e| e.starts_with("exit_path_")))
                 && !dots.iter().any(|&i| pending_dots[i].events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope")))
-                && locals.is_disjoint(&body.params) {
+                // (A parameter's scope end at the closing brace is drawn
+                // wherever a path reaches it, gd1: with none drawn, its
+                // ends are its exits'.)
+                {
                 // (A scope end the marks state, and the rest of that exit's
                 // scope end after it: its storage ending, up to the place's
                 // next lifetime.)
