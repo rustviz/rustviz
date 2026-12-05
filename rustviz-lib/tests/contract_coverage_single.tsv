@@ -135,6 +135,12 @@
 # intR1 (cx-rv3-intR1: intQ + cn2w1 + cn2w2, both cut from intQ). Regenerated: this file's totals 572 / 10 (intQ),
 # 417 / 10 (cn2w1) and 509 / 10 (cn2w2) -> 354 / 10 (Book 0 / 0), exactly intQ + (cn2w1 - intQ) + (cn2w2 - intQ). No
 # fixture-rule row rises above both branches' files; no forbidden rule rises. Per rule: cx-rv3-intR1.report.md.
+# tr1 (cx-rv3-tr1, D53: the transfer census owns its statements). Regenerated: missing 354 -> 375, forbidden 10 -> 10
+# (Book 0 / 0). Every rise is CENSUS.TRANSFER (5 -> 26): the census now types every runtime transfer (move, copy,
+# store, borrow, end, param) and owes each a statement; dest_unknown is no longer exempt. 13 fixtures rise (+21), none
+# fall. The 21 are the round's known gaps (its report; TRANSFER_UNSTATED in corpus.rs pins them by class). Unstated
+# try_value (unnamed destination), union_field and caller_hold_unmarked transfers are listed limitations (plugin
+# contract.rs TRANSFER_LIMITATIONS), reported as such and not counted here.
 advanced_deref	REF.R2	1	0
 advanced_deref3	REF.R2	1	0
 aggregate_hold_end_1941	LEND.R1	3	0
@@ -189,6 +195,7 @@ early_return_field_1141	DROP.C1	2	0
 edition2024/box_contents_moved_by_chain_940	OWN.C2	3	0
 edition2024/chain_block_if_1287	OWN.C3	4	0
 edition2024/chain_move_then_reassign_247	OWN.C3	1	0
+edition2024/dead_else_review_1873	CENSUS.TRANSFER	1	0
 edition2024/if_let_chain_box_move	OWN.C2	3	0
 edition2024/if_let_chain_else_try	DROP.R1	1	0
 edition2024/if_let_chain_else_try	DROP.R2	1	0
@@ -224,6 +231,7 @@ hide_marker_fn	CENSUS.DROP	1	0
 holder_return_clear_of_leg_1476	OWN.C4	1	0
 holder_scrutinee_1447	OWN.C4	1	0
 holder_tuple_literal_1459	OWN.C4	1	0
+holds_all_literal_arg	CENSUS.TRANSFER	2	0
 if_else_move_both	CENSUS.DROP	1	0
 if_inside_for	CENSUS.DROP	1	0
 if_let_inside_for	REL.H1	1	0
@@ -233,6 +241,7 @@ iter_mut_holder_1399	OWN.C4	1	0
 known_bugs/1152_iter_mut_through_ref	REL.R2	1	0
 known_bugs/1580_repoint_later_use	REF.R2	1	0
 known_bugs/1626_repoint_return_let_else	REF.R2	1	0
+known_bugs/1637_drop_holder_return	CENSUS.TRANSFER	1	0
 known_bugs/1662_arm_loan_kinds	OWN.C1	1	0
 known_bugs/1666_struct_last_move_in_arms	OWN.C2	1	0
 known_bugs/1682_vec_macro_element_move	DROP.R1	1	0
@@ -241,7 +250,9 @@ known_bugs/1686_move_after_loop	REL.R2	1	0
 known_bugs/1694_nested_overlapping_loans	REL.R2	3	0
 known_bugs/1711_struct_inner_moves	REASSIGN.R2	1	0
 known_bugs/1732_stored_loan_kinds	LEND.R2	2	0
+known_bugs/1736_try_call_arguments	CENSUS.TRANSFER	1	0
 known_bugs/1750_mixed_arm_holder	OWN.C4	1	0
+known_bugs/1761_try_field_and_whole_assignment	CENSUS.TRANSFER	2	0
 known_bugs/1823_shared_ref_of_mut_hedge	LEND.R2	2	0
 known_bugs/1823_shared_ref_of_mut_siblings	LEND.R2	1	0
 known_bugs/call_slot_transfers_1898	OWN.C4	1	0
@@ -261,6 +272,7 @@ loop_exhaustion_paths_1864	G3	1	0
 loop_exit_kept_1000	OWN.C3	5	0
 loop_given_round_1001	OWN.C3	1	0
 loop_runs_on_1057	NOTE.LOOP	1	0
+macro_dbg	CENSUS.TRANSFER	2	0
 manually_drop_maybe_moved_1147	DROP.R2	2	0
 match_arm_call_no_blank_row	INIT.R2	1	0
 match_as_let_rhs	INIT.R2	1	0
@@ -278,6 +290,7 @@ mut_ref_to_ref_write_end_904	REF.R2	1	0
 nested_sibling_exit_1876	NOTE.LOOP	1	0
 never_fn_call_1553	NOTE.LOOP	1	0
 one_line_arm_join_leg_1321	OWN.C4	3	0
+one_line_join_below_1392	CENSUS.TRANSFER	1	0
 one_line_join_below_1392	OWN.C4	7	0
 oneline_if_repoint_1188	REL.H1	1	0
 or_pattern_join_review	MOVE.R3	2	0
@@ -321,6 +334,7 @@ rv3_1935_46	DROP.R2	1	0
 rv3_1935_field_alternatives	REL.C2	1	0
 rv3_1954_inline_calls	CENSUS.RESULT	4	0
 rv3_1954_inline_calls	INIT.R2	1	0
+rv3_1957_shared_payload_swap	CENSUS.TRANSFER	5	0
 rv3_1957_shared_payload_swap	HOLD.R2	1	0
 rv3_1957_shared_payload_swap	REF.R2	4	0
 rv3_1957_shared_payload_swap	REL.C2	5	0
@@ -348,6 +362,7 @@ rv3_issues/1734_boxed_closure_captures_deref_of_ref	REL.H1	1	0
 rv3_issues/1735_deref_deref_write	REASSIGN.F1	0	1
 rv3_issues/1750_if_arms_mixed_kinds	OWN.C4	1	0
 rv3_issues/1760_try_in_push_str_arg	CENSUS.TRANSFER	2	0
+rv3_issues/1761_field_assign_then_whole_then_try	CENSUS.TRANSFER	1	0
 rv3_issues/1771_labeled_break_value_skips_assign	REASSIGN.R1	1	0
 rv3_issues/1779_vec_macro_loop_and_closure_elements	DROP.R1	1	0
 rv3_issues/1779_vec_macro_loop_and_closure_elements	OWN.R1	2	0
@@ -360,6 +375,7 @@ rv3_part_loan_titles	LEND.R2	1	0
 rv3_review_value_arguments	G3	1	0
 rv3_review_value_results	CENSUS.RESULT	1	0
 rv3_temporary_review	NOTE.LOOP	1	0
+rv3_v2_iterator_contents	CENSUS.TRANSFER	1	0
 rv3_v2_iterator_contents	MOVE.C1	1	0
 same_dot_reborrow_1888	ARROW.F1	0	1
 skip_field_move_fresh_loop_1869	REASSIGN.R1	1	0
@@ -369,11 +385,14 @@ skip_marker_let	CENSUS.RESULT	1	0
 skipped_var_uncoloured_1313	CENSUS.RESULT	1	0
 static_mut_ref_assign_1162	NOTE.LOOP	1	0
 stored_inputs_1888	LEND.R2	1	0
+straight_display_windows_1966	CENSUS.TRANSFER	2	0
 struct_refilled_partial_drop_1577	G3	1	0
+struct_update_unbound	CENSUS.TRANSFER	1	0
 temporary_drop_early_exit	LANE.R1	1	0
 temporary_drop_if_while_for	JOIN.R1	1	0
 try_after_fnonce_call_1136	ARROW.R1	1	0
 try_block_drops_1656	INIT.R2	1	0
+try_no_drop_glue_1137	CENSUS.TRANSFER	1	0
 try_partial_move_1184	DROP.R2	1	0
 try_reassign_1151	REASSIGN.R1	3	0
 tuple_scrutinee_nested	MOVE.R3	1	0

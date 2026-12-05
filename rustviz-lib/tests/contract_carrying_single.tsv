@@ -45,6 +45,7 @@
 # comparison reads). No fixture-rule row rises; no forbidden rule rises. Per step: cx-rv3-cn2w1.report.md.
 # cn2w2: regenerated with the coverage baseline (no fixture loses a carrying mark; the new fixture edition2024/cn2w2_producers_batch_b is added).
 # intR1 (cx-rv3-intR1: intQ + cn2w1 + cn2w2): regenerated from the merged drawing.
+# tr1 (cx-rv3-tr1, D53): regenerated; carrying marks unchanged (187,204).
 adapter_loops_on_mut_1066	157	379
 advanced_deref	44	105
 advanced_deref2	25	63

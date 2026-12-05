@@ -42,6 +42,11 @@ pub(crate) struct EndHolder {
     /// mf7: a store every path to the end runs gave the holder another
     /// reference (`Fact::Repoint`), and no fact proves it holds this loan.
     pub repointed_away: bool,
+    /// D53 (intR1 T082): the holder was given the loan's reference earlier
+    /// in the end's own block (`[x1, rest @ ..] => {}`), and nothing reads it
+    /// after that store: it never keeps the loan live, so its borrow ends at
+    /// once, with the loan's.
+    pub unused_store: bool,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -506,6 +511,25 @@ pub(super) fn resolve<'tcx>(
             }
         }
     }
+    // D53: a binding of the same pattern or statement given this loan's
+    // reference earlier in the end's block and never read after (`x1` of
+    // `[x1, rest @ ..] => {}`, beside `rest`, whose store the end follows):
+    // a holder too, whose borrow ends here unused.
+    let unused_coholders: Vec<EndPlace> = if matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != "caller"
+        && ev.occurrence.successor == Some(at.successor_within_block()) {
+        info.holders.iter().filter_map(|name| {
+            let [local] = facts.bindings.locals.iter().filter(|(_, n)| *n == name).map(|(l, _)| *l).collect::<Vec<_>>()[..] else { return None };
+            if candidates.iter().any(|c| c.local == local.index()) { return None; }
+            let stored = body[at.block].statements[..at.statement_index.min(body[at.block].statements.len())].iter()
+                .any(|st| matches!(&st.kind, StatementKind::Assign(a) if a.0 == Place::from(local)));
+            let carried = info.issue.is_some_and(|issue| flow.flow.carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents)
+                || flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
+            let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone() };
+            let unread = last_read(tcx, body, &place, at, runs).is_none()
+                && !ev.occurrence.successor.is_some_and(|to| live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
+            (stored && carried && unread).then_some(place)
+        }).collect()
+    } else { Vec::new() };
     // A MIR location sampled on the end's own mark: its row, on a leg
     // that isn't a sibling arm of the end's.
     let samples = &facts.legs.samples;
@@ -611,9 +635,10 @@ pub(super) fn resolve<'tcx>(
             _ => true,
         });
         EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
-            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away }
+            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away, unused_store: false }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
+    holders.extend(unused_coholders.into_iter().map(|place| EndHolder { unused_store: true, ..holder(place) }));
     // (Nor where D2's region holder explains the end: one variable's single
     // lifetime keeps the loan, whoever holds its reference.)
     if info.region_holder.is_none() && !holders.iter().any(|h| h.live || h.proven || h.last_use.is_some()) {
@@ -756,8 +781,9 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
     let at = ev.occurrence.at;
     let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
     why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned(), operator)));
-    for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some()) {
+    for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some() || h.unused_store) {
         match h.last_use {
+            None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
             Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
             Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),

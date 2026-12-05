@@ -31,6 +31,9 @@ mod edge_truth;
 #[path = "release_ends.rs"]
 mod release_ends;
 
+#[path = "transfer_census.rs"]
+pub(crate) mod transfer_census;
+
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
 use sites::{EffectIx, FlowRole, Phase, PlaceId, PlaceIx, SiteArena, SiteId, SiteOrigin};
@@ -4253,8 +4256,12 @@ pub(crate) struct ReleaseNote {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum ReleaseCondition { MatchGuardFails, Alternative, MacroAlternative }
 
-/// One `Move`, `Copy` or `Borrow` fact: its row, endpoints as the facts
-/// name them, loan kind, effect identity, and whether its block runs.
+/// One runtime transfer the census inventories (D53): a `Move`, `Copy`,
+/// `Borrow` or `BorrowEnd` fact, or a parameter's part arriving from the
+/// caller. Its row, endpoints as the facts name them, how (`move`, `copy`,
+/// `borrow`, `end`, `param`), loan kind, effect identity, and whether its
+/// block runs; for a value given to a compiler temporary, where the MIR
+/// takes it (`consumer`).
 #[derive(Debug, Serialize)]
 pub(crate) struct InventoryTransfer {
     pub row: usize,
@@ -4264,6 +4271,7 @@ pub(crate) struct InventoryTransfer {
     pub loan_kind: Option<super::semantics::LoanKind>,
     pub id: EffectId,
     pub runs: bool,
+    pub consumer: Option<transfer_census::Consumer>,
 }
 
 #[derive(Debug, Serialize)]
@@ -4317,6 +4325,16 @@ pub(crate) struct BodyModel {
     pub transfer_exemptions: Vec<(Occurrence, &'static str)>,
     /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
     pub transfer_inventory: Vec<InventoryTransfer>,
+    /// D53: the parts of parameters the body's patterns bind, from the
+    /// caller (`transfer_census::param_arrivals`).
+    #[serde(skip)]
+    pub param_arrivals: Vec<transfer_census::ParamArrival>,
+    /// D53: the parameters the body never reads (`transfer_census::unused_args`).
+    #[serde(skip)]
+    pub unused_args: BTreeSet<Local>,
+    /// D53: the statements that read out of a union's field (`transfer_census::union_reads`).
+    #[serde(skip)]
+    pub union_reads: BTreeSet<rustc_middle::mir::Location>,
     /// The blocks that run (`running_blocks`, no cleanup): a transport
     /// elsewhere is in code that never runs (D46.2).
     #[serde(skip)]
@@ -9311,20 +9329,36 @@ impl BodyModel {
         }
         let effect_ids: Vec<(EffectId, EdgeKind)> = ctx.ids.iter().map(|(id, edge, _)| (id.clone(), *edge)).collect();
         let rows = facts.rows.iter().map(|row| row.line);
-        let transfer_inventory: Vec<_> = facts.rows.iter().flat_map(|row| row.facts.iter()
-            .filter(|ev| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. } | Fact::Borrow { .. }))
+        // D53: every runtime transfer, typed; a compiler temporary's
+        // destination by where the MIR takes the value.
+        let param_arrivals = transfer_census::param_arrivals(tcx, body, facts);
+        let loan_kind_of = |loan: usize| facts.loans.iter().find(|info| info.loan == loan).map(|info| super::semantics::LoanKind::from_fact(info.kind));
+        let mut transfer_inventory: Vec<_> = facts.rows.iter().flat_map(|row| row.facts.iter()
+            .filter(|ev| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. } | Fact::Borrow { .. } | Fact::BorrowEnd { .. }))
             .filter_map(|ev| {
                 let (from, to, how, loan_kind) = match &ev.fact {
                     Fact::Move { path, to, .. } => (path.clone(), to.clone(), "move", None),
                     Fact::Copy { path, to, .. } => (path.clone(), to.clone(), "copy", None),
                     Fact::Borrow { lender, holder, kind, .. } => (lender.clone(), holder.clone(), "borrow", Some(super::semantics::LoanKind::from_fact(kind))),
+                    Fact::BorrowEnd { loan, lender, holder, .. } => (lender.clone(), holder.clone(), "end", loan_kind_of(*loan)),
                     _ => return None,
                 };
+                let consumer = (how != "end").then(|| transfer_census::consumer(tcx, body, &statics, ev.occurrence.at)).flatten();
                 Some(InventoryTransfer { row: row.line, from, to, how, loan_kind, id: EffectId {
                     body: body_name.clone(), occurrence: ev.occurrence,
                     slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: EffectKind::of(&ev.fact),
-                }, runs: runs.contains(&ev.occurrence.at.block) && !body[ev.occurrence.at.block].is_cleanup })
+                }, runs: runs.contains(&ev.occurrence.at.block) && !body[ev.occurrence.at.block].is_cleanup, consumer })
             })).collect();
+        // (A part of a parameter a pattern binds: its Init, from the caller.)
+        for row in &facts.rows {
+            for ev in row.facts.iter().filter(|ev| matches!(ev.fact, Fact::Init { .. })) {
+                let Fact::Init { path, .. } = &ev.fact else { continue };
+                if !param_arrivals.iter().any(|a| a.at == ev.occurrence.at) { continue; }
+                transfer_inventory.push(InventoryTransfer { row: row.line, from: "the caller".to_owned(), to: path.clone(), how: "param", loan_kind: None,
+                    id: EffectId { body: body_name.clone(), occurrence: ev.occurrence, slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: EffectKind::Init },
+                    runs: true, consumer: None });
+            }
+        }
         for transfer in transfers.iter_mut().filter(|t| t.source_side) {
             transfer.proof.effects = transfer_inventory.iter().filter(|InventoryTransfer { id, .. }| id.occurrence.at == transfer.at
                 && match &id.slot {
@@ -9352,7 +9386,7 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
-            transfers, constructions, transfer_exemptions, transfer_inventory,
+            transfers, constructions, transfer_exemptions, transfer_inventory, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };

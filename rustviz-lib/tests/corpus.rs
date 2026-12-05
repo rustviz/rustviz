@@ -35968,6 +35968,12 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
     }).collect()
 }
 
+/// D53 (cx-rv3-tr1): the transfer census's unstated runtime transfers outside
+/// its listed limitations, by class, as this round left them; each class may
+/// only go down. The items are the report's: `try_value`, `union_field` and
+/// `caller_hold_unmarked` transfers are listed limitations, not counted here.
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 12), ("copy", 9), ("end", 4), ("move", 1)];
+
 /// The teaching contract's coverage of the single-source renderer
 /// (`RV3_SINGLE=1` only; the contract is the maintainer's of 12-02). For
 /// every mark drawn, the plugin lists the facts the contract requires and
@@ -36021,10 +36027,19 @@ fn corpus_teaching_contract_coverage() {
     }
     let table = tally.table();
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    // D53: the transfer census fails on an unstated transfer outside its
+    // listed limitations, by class: each class may only go down from
+    // `TRANSFER_UNSTATED` (the round's known gaps, named in its report).
+    let unstated: Vec<(String, usize)> = tally.transfer_classes.iter().filter(|((_, o), _)| o == "unstated").map(|((c, _), n)| (c.clone(), *n)).collect();
+    let risen: Vec<String> = unstated.iter().filter(|(c, n)| *n > TRANSFER_UNSTATED.iter().find(|(k, _)| k == c).map_or(0, |(_, m)| *m))
+        .map(|(c, n)| format!("{c}: {n} unstated (allowed {})", TRANSFER_UNSTATED.iter().find(|(k, _)| k == c).map_or(0, |(_, m)| *m))).collect();
     fs::write(out.join("contract-coverage.jsonl"), &report).unwrap();
     fs::write(out.join("contract-coverage-summary.txt"), &table).unwrap();
     eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
     assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
+    assert!(risen.is_empty() || env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1"),
+        "transfer census: unstated transfers rose, by class (D53; the items: census:transfer rows with `missing` in {}): {risen:?}",
+        out.join("contract-coverage.jsonl").display());
     let checked: BTreeSet<&String> = names.iter().collect();
     let mut baseline = read_contract_baseline();
     if env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1") {
@@ -67455,4 +67470,102 @@ fn lf1_parts_moved_with_their_whole_by_a_break_end_with_it() {
     assert!(rv_elements_by_id(&svg, "p@L54:dot").is_empty(), "p's scope end at the `break` is stated twice");
     let svg = run_with_local_backend("let_tuple_branch_value_1007").timeline_panel_string();
     check_review_tip(&svg, "t.1@L10:dot:move", &["t.1's resource is moved with t into this branch's value"], &["moved to a with t"]);
+}
+
+/// cx-rv3-tr1 (D53, intR1 T071/T117/T138/T204): a parameter the pattern
+/// takes apart (`fn name_len(P { name, .. }: P)`, `W(w0, ..)`, `[first,
+/// ..]`, `&(x, y)`) gets its part of the caller's argument, said on the
+/// binding's first dot (rustc: E0382 on the caller's `p` after the call;
+/// `probes/p1_param_parts.rs` runs the copies and the shared references
+/// through the caller's reference, `ptr::eq` true).
+#[test]
+fn tr1_a_destructured_parameter_states_the_callers_argument() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("param_patterns").timeline_panel_string();
+    check_review_tip(&svg, "name@L15:dot:", &["name takes ownership of field name of the argument the caller passes to name_len"], &[]);
+    check_review_tip(&svg, "b@L3:dot:", &["b is given a copy of field 1 of the argument the caller passes to first"], &[]);
+    check_review_tip(&svg, "s@L7:dot:", &["s is a shared reference to field 0 of the value the caller's reference points to"], &[]);
+    check_review_tip(&svg, "x@L11:dot:", &["x is given a copy of field 0 of the value the caller's reference points to"], &[]);
+    let svg = run_with_local_backend("pattern_fixes_1169_1181_1177").timeline_panel_string();
+    check_review_tip(&svg, "w0@L37:dot:", &["w0 takes ownership of field 0 of the argument the caller passes to tuple_struct"], &[]);
+    let svg = run_with_local_backend("slice_elem_moves_1285").timeline_panel_string();
+    check_review_tip(&svg, "first@L43:dot:", &["first takes ownership of element 0 of the argument the caller passes to param_rest"], &[]);
+}
+
+/// cx-rv3-tr1 (D53, intR1 T279): a `ref` binding in a parameter pattern
+/// (`fn field(P { ref name, age }: P)`) borrows a field of the argument,
+/// which the function owns: rustc's E0515 on returning it is "cannot
+/// return value referencing function parameter" (`probes/p2_*`). No
+/// temporary is created by the pattern.
+#[test]
+fn tr1_a_ref_binding_in_a_parameter_pattern_borrows_the_argument() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("param_ref_binding_own").timeline_panel_string();
+    check_review_tip(&svg, "name@L16:dot:", &[
+        "The caller passes the argument for this parameter to field by value, so field owns it while name borrows field name of it",
+        "name immutably borrows field name of the argument passed in for this parameter",
+    ], &["the temporary created by P { ref name, age }", "temporary created by"]);
+    check_review_tip(&svg, "name@L17:dot:", &["name's immutable borrow of field name of the argument passed in for this parameter ends"],
+        &["the temporary created by P { ref name, age }", "borrow of a temporary"]);
+    check_review_tip(&svg, "a@L7:dot:", &["a immutably borrows field 0 of the argument passed in for this parameter"], &["the temporary created by (ref a, b)"]);
+    check_review_tip(&svg, "s@L4:dot:", &["s's immutable borrow of the argument passed in for this parameter ends"], &["borrow of a temporary"]);
+}
+
+/// cx-rv3-tr1 (D53, intR1 T116/T155): a store into a `static mut` names the
+/// static as the destination (rustc: E0382 on `v` after `LOG = v`;
+/// `probes/p3_*`: the copied `&str` is the same data, `ptr::eq`).
+#[test]
+fn tr1_a_store_into_a_static_names_the_static() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("static_mut_write").timeline_panel_string();
+    check_review_tip(&svg, "v@L20:dot:", &["v's resource is moved into the static LOG"], &[]);
+    let svg = run_with_local_backend("static_mut_ref_assign_1162").timeline_panel_string();
+    check_review_tip(&svg, "v@L10:dot:", &["v's reference is copied into the static NAME (not the value it points to)"], &[]);
+}
+
+/// cx-rv3-tr1 (D53, intR1 T082/T175): an unused slice-pattern binding
+/// beside `rest @ ..` holds the scrutinee's loan without keeping it live: its
+/// borrow ends at once with the loan (rustc: `v.push(4)` inside the arm
+/// compiles; with `x1` used after it, E0502; `probes/p4_*`).
+#[test]
+fn tr1_an_unused_slice_binding_borrow_ends_at_once() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_19_arrow_along_leg").timeline_panel_string();
+    check_review_tip(&svg, "v@L24:dot:", &["x1 isn't used while it holds this borrow, so the borrow ends right away", "rest isn't used while it holds this borrow, so the borrow ends right away"], &[]);
+    let svg = run_with_local_backend("known_bugs/1566_arm_ref_copy_end").timeline_panel_string();
+    check_review_tip(&svg, "v@L17:dot:", &["x isn't used while it holds this borrow, so the borrow ends right away"], &[]);
+}
+
+/// cx-rv3-tr1 (D53, D14): a loan's end no mark stood for is stated where
+/// D46 homes it: a reference parameter the body never uses keeps the
+/// caller's borrow until the call returns, and a reborrow a call (or an
+/// operator) takes ends when it returns (`probes/p5_*`, `p6_*`).
+#[test]
+fn tr1_an_unmarked_loan_end_is_stated_on_its_row() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("match_three_arms_nested_middle").timeline_panel_string();
+    check_review_tip(&svg, "_s@L4:dot:", &["_s isn't used in this function; the caller's borrow continues at least until the call returns"], &["_s's immutable borrow ends"]);
+    let svg = run_with_local_backend("field_write_through_ref").timeline_panel_string();
+    check_review_tip(&svg, "p@L37:dot:", &["The mutable borrow of p.name that the compound assignment p.name += ", " took ends once it has been evaluated"], &[]);
+}
+
+/// cx-rv3-tr1 (D53): the transfer census types every runtime transfer by
+/// class, and a parameter's destructured part, a static store, a loan's
+/// end and an unused co-holder's end each owe a statement: these census
+/// items are stated (the coverage check credits the marks that carry each
+/// effect, `data-rv-effect`).
+#[test]
+fn tr1_the_transfer_census_types_each_class() {
+    if !single_mode() { return; }
+    use common::contract::check;
+    for (fixture, class, var) in [("param_patterns", "param", "name"), ("static_mut_write", "store", "v"),
+        ("geometry_1907/rv3_1907_2711_19_arrow_along_leg", "end", "x1"), ("match_three_arms_nested_middle", "end", "_s")] {
+        let rv = run_with_local_backend(fixture);
+        let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
+        let judged = check(fixture, &rv.timeline_panel_string(), contract);
+        let items: Vec<_> = judged.iter().filter(|j| j.elem == "census" && j.kinds.iter().any(|k| k == "census:transfer")
+            && j.text.starts_with(&format!("{class} ")) && j.var == var).collect();
+        assert!(!items.is_empty(), "{fixture}: no {class} census item for {var}");
+        assert!(items.iter().all(|j| j.missing.is_empty()), "{fixture}: {class} transfer of {var} unstated: {items:#?}");
+    }
 }

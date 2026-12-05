@@ -3737,6 +3737,17 @@ pub(super) fn bound_on_path(body: &SingleBody, place: &str, leg: &str) -> bool {
     inits.is_empty() || inits.iter().any(|b| !leg_arms(&b.leg).iter().any(|(branch, arm)| arms.iter().any(|(br, a)| br == branch && a != arm)))
 }
 
+/// D53 (intR1 T279): what a loan of a parameter's argument borrows, where
+/// the parameter's pattern binds by reference (`fn field(P { ref name, age
+/// }: P)`): "field name of the argument passed in for this parameter",
+/// never a temporary (the pattern creates none). By the loan's own store
+/// (`ParamArrival`, at its issue), never by the lender's spelling.
+pub(super) fn argument_lender_words(body: &SingleBody, info: &crate::facts::schema::LoanInfo) -> Option<String> {
+    let issue = info.issue?;
+    let arrival = body.model.param_arrivals.iter().find(|a| a.at == issue && !a.through_reference && matches!(a.how, "shared" | "mut"))?;
+    Some(arrival.part.iter().fold("the argument passed in for this parameter".to_owned(), |words, p| format!("{p} of {words}")))
+}
+
 /// D28: a temporary a loan borrows, in words, from its loan's lender
 /// (`(String::from("x"))`, `((i, j)).1`): "the temporary created by
 /// `String::from("x")`", "field 1 of the temporary created by `(i, j)`".
@@ -3744,9 +3755,6 @@ pub(super) fn temporary_lender_words(lender: &str) -> Option<String> {
     let mut depth = 0usize;
     let close = lender.char_indices().find(|&(_, c)| { match c { '(' => depth += 1, ')' => depth -= 1, _ => {} } depth == 0 })?.0;
     let (inner, rest) = (lender.get(1..close)?, &lender[close + 1..]);
-    // (A `ref` parameter's binding borrows the argument's own slot, which
-    // no expression creates.)
-    if inner.starts_with("ref ") { return rest.is_empty().then(|| "the argument passed in for this parameter".to_owned()); }
     let mut words = format!("the temporary created by {}", styled_name_html(inner));
     for field in rest.split('.').skip(1) {
         if field.is_empty() || !field.chars().all(|c| c.is_alphanumeric() || c == '_') { return Some(format!("part of {words}")); }
@@ -4485,7 +4493,7 @@ fn stroke_loan_lines(
                     Some(format!("the data behind {}", styled_name_html(info.lender.trim_start_matches('*')))),
                 _ => titles::display_loan_sources(table, body.function, rap.name(), &BTreeSet::from([info.loan]), columns)
                     .into_iter().next().flatten()
-                    .or_else(|| (info.source == "temporary").then(|| "a temporary".to_owned())),
+                    .or_else(|| (info.source == "temporary").then(|| argument_lender_words(body, info).unwrap_or_else(|| "a temporary".to_owned()))),
             };
             let Some(shown) = shown else { continue };
             let lender = info.lender.trim_start_matches('*');
@@ -5078,6 +5086,30 @@ impl<'a> Ctx<'a> {
     /// borrowed place of every borrow into the place on `row`, and when the
     /// binding gets it. The one producer for the store's dot and the
     /// borrow's, so a dot that merges both says it once.
+    /// D53: the statement that a binding of a parameter's pattern gets
+    /// its part of the caller's argument, at the binding's store there:
+    /// "name takes ownership of field name of the argument the caller
+    /// passes to name_len"; for a `ref` binding (`fn grow(ref mut v:
+    /// Vec<i32>)`), that the function owns the argument and the binding
+    /// borrows it.
+    fn param_arrival_line(&self, b: &ModelBoundary) -> Option<String> {
+        let arrival = self.body.model.param_arrivals.iter().find(|a| self.place.locals.contains(&a.local)
+            && (b.at == Some(a.at) || b.occurrences.iter().any(|o| o.id.role == Fx::Init && o.id.occurrence.at == a.at)))?;
+        let n = styled_name_html(self.rap.name());
+        let f = if arrival.closure { "the closure".to_owned() } else { styled_name_html(fn_name(self.body)) };
+        let part = crate::facts::draw_model::transfer_census::argument_part_words(arrival, &f);
+        Some(match (arrival.how, arrival.through_reference) {
+            ("move", _) => format!("{n} takes ownership of {part}"),
+            ("copy", _) => format!("{n} is given a copy of {part}"),
+            (how, true) => format!("{n} is a {} reference to {part}", if how == "mut" { "mutable" } else { "shared" }),
+            (_, false) => {
+                let borrowed = if arrival.part.is_empty() { "it".to_owned() }
+                    else { arrival.part.iter().fold("it".to_owned(), |words, p| format!("{p} of {words}")) };
+                format!("The caller passes the argument for this parameter to {f} by value, so {f} owns it while {n} borrows {borrowed}")
+            }
+        })
+    }
+
     fn staged_ref_line(&self, row: usize, sb: crate::facts::draw_model::StagedBinding) -> Option<String> {
         use crate::svg_generator::hover_messages as hm;
         let name = self.rap.name();
@@ -5353,6 +5385,33 @@ impl<'a> Ctx<'a> {
             && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local)));
         moves().find(|i| i.from == *name)
             .or_else(|| moves().filter(|i| name.starts_with(&format!("{}.", i.from))).max_by_key(|i| i.from.len()))
+    }
+
+    /// D53: where this boundary's move or copy (`role`) of the column takes
+    /// the value when the fact layer names no destination (a compiler
+    /// temporary's): the MIR consumer the census types it by, in words, a
+    /// static ("the static `LOG`") or an aggregate ("a tuple"). `None` for
+    /// any other: say less.
+    fn consumer_words(&self, b: &ModelBoundary, role: Fx) -> Option<String> {
+        use crate::facts::draw_model::transfer_census::Consumer;
+        let occurrences: Vec<_> = b.occurrences.iter().filter(|o| o.id.role == role).map(|o| o.id.occurrence).collect();
+        let item = self.body.model.transfer_inventory.iter().find(|i| i.id.role == role && occurrences.contains(&i.id.occurrence)
+            && match &i.id.slot {
+                crate::facts::draw_model::EffectSlot::Place(p) => self.place.locals.contains(&p.local),
+                crate::facts::draw_model::EffectSlot::Loan(_) => true,
+                _ => false,
+            })?;
+        // (A macro the student wrote takes it, `dbg!(x)`: that macro.)
+        if let Some(name) = Some(item.to.trim_end_matches("()")).filter(|m| m.ends_with('!')) { return Some(styled_name_html(name)); }
+        match item.consumer.as_ref()? {
+            Consumer::Static(name) => Some(format!("the static {}", styled_name_html(name))),
+            Consumer::Aggregate(built) => Some(match built.as_str() {
+                "tuple" => "a tuple".to_owned(),
+                "array" => "an array".to_owned(),
+                name => format!("{} {} value", crate::facts::draw_model::transfers::article(name), styled_name_html(name)),
+            }),
+            _ => None,
+        }
     }
 
     /// INIT.R2: where a field column's value comes from when its whole
@@ -6269,6 +6328,9 @@ impl<'a> Ctx<'a> {
                 b.occurrences.iter().find(|o| o.id.role == *effect).map(|o| key_at(o.id.occurrence.at, 0)).or(own_key)
             };
             checkpoints.push((lines.len(), effect_key));
+            // D53: a part of a parameter the pattern binds comes from the
+            // caller (`ParamArrival`).
+            if *effect == Fx::Init { lines.extend(self.param_arrival_line(b)); }
             match effect {
                 // TEMP: a compiler temporary's own place, from its MIR facts:
                 // its creation, the moves out of it, its destructor.
@@ -6421,13 +6483,6 @@ impl<'a> Ctx<'a> {
                     events.push("acquire");
                     if b.reassigned_value && before.is_some_and(has_value) {
                         lines.push(format!("{n} is assigned a new reference"));
-                    }
-                    // (A `ref` parameter, `fn grow(ref mut v: Vec<i32>)`: the
-                    // argument it borrows came from the caller, by value.)
-                    if b.loans.iter().filter_map(|&l| self.table.loan(self.body.function, l))
-                        .any(|info| info.source == "temporary" && info.lender.starts_with("(ref ") && info.lender.ends_with(')')) {
-                        let f = styled_name_html(fn_name(self.body));
-                        lines.push(format!("The caller passes the argument for this parameter to {f} by value, so {f} owns it while {n} borrows it"));
                     }
                     if !b.effects.contains(&Fx::Borrow) && (!reassigned_val || !before.is_some_and(has_value)) {
                         let pointee_value = self.value_type(name, local).and_then(|t| t.referent_resource).map(|r| !r);
@@ -6775,6 +6830,12 @@ impl<'a> Ctx<'a> {
                             // (No arrow record: the move fact's destination.)
                             (Some(t), None) if fact_move.is_some_and(|i| i.from == *name && self.fact_destination(&i.to).as_deref() == Some(t)) =>
                                 format!("{n}'s {res} is moved to {}", styled_name_html(t)),
+                            // (D53: into a static or an aggregate, by the MIR use
+                            // of the temporary the fact layer names.)
+                            _ if self.consumer_words(b, Fx::Move).is_some() => {
+                                let into = self.consumer_words(b, Fx::Move).unwrap_or_default();
+                                if self.rap.is_ref() { format!("{n}'s {reference} is moved into {into} {}", pointee()) } else { format!("{n}'s {res} is moved into {into}") }
+                            }
                             _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                         });
                         // (G3: a move on one alternative of an or-pattern, `(true,
@@ -6865,6 +6926,12 @@ impl<'a> Ctx<'a> {
                             lines.push(if copied.iter().all(|p| p.projection.len() == 1) {
                                 format!("{}'s value is copied", styled_name_html(&format!("*{name}")))
                             } else { format!("A value {n} points to is copied") });
+                        } else if let Some(into) = self.consumer_words(b, Fx::Copy).filter(|_| !to_caller) {
+                            // (D53: into a static or an aggregate, by the MIR use
+                            // of the temporary the fact layer names.)
+                            lines.push(if self.rap.is_ref() {
+                                format!("{n}'s reference is copied into {into} (not the {} it points to)", if self.rap.points_to_copy() { "value" } else { "resource" })
+                            } else { format!("{n}'s value is copied into {into}") });
                         } else if self.rap.is_ref() {
                             lines.push(hm::event_dot_ref_copied(name, self.rap.points_to_copy()));
                         } else if to_caller {
@@ -7039,7 +7106,7 @@ impl<'a> Ctx<'a> {
                         kinds.push(*kind);
                         let temporary = self.body.model.arrow_records.iter().filter(|r| r.arrow == *a).filter_map(|r| r.loan)
                             .filter_map(|l| self.table.loan(self.body.function, l)).find(|info| info.source == "temporary")
-                            .and_then(|info| temporary_lender_words(&info.lender));
+                            .and_then(|info| argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)));
                         holds.push((*kind, staged_value(a).map(|_| staged.clone()).or_else(|| b.staged.map(|_| Vec::new())),
                             arrow_borrow_facts(self.body, self.table, a, None, lender).1, arrow_key(a), temporary));
                     }
@@ -7207,7 +7274,11 @@ impl<'a> Ctx<'a> {
                             })
                             .or_else(|| (calls.len() == 1).then(|| operator_by.clone().map(|(_, words)| words)
                                 .unwrap_or_else(|| format!("the call {}()", calls.first().unwrap().trim_end_matches("()")))))
-                            .or_else(|| self.holder_text(&holder, &lend_loans)).unwrap_or_else(|| "a reference".to_owned());
+                            .or_else(|| self.holder_text(&holder, &lend_loans))
+                            // (D53: a reference the program puts into an
+                            // aggregate, `let _ = (&e, &f)`: that aggregate.)
+                            .or_else(|| self.consumer_words(b, Fx::Borrow).map(|into| format!("a reference in {into}")))
+                            .unwrap_or_else(|| "a reference".to_owned());
                         // (D23: a reference an implicit dereference made and a place
                         // keeps is borrowed by that place, `d.a`; the dereference is
                         // named only where nothing keeps its reference.)
@@ -7620,7 +7691,7 @@ impl<'a> Ctx<'a> {
                                         && matches!(&rec.arrow, Arrow::Release { lender: Some(Lender::Column(_) | Lender::Deref(_)), .. }));
                                     let lender = info.filter(|_| !arrow && holder.proven)
                                         .and_then(|info| match info.source {
-                                            "temporary" => Some("a temporary".to_owned()),
+                                            "temporary" => Some(argument_lender_words(self.body, info).unwrap_or_else(|| "a temporary".to_owned())),
                                             "borrow" | "untracked" => Some(info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                                 Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
                                                 Some(Lender::Column(l)) if info.part_of.contains(l) => format!("part of {}", styled_name_html(l)),
@@ -7986,7 +8057,7 @@ impl<'a> Ctx<'a> {
                             if let Some(lender) = info.map(|info| info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                 Some(Lender::Column(l)) => styled_name_html(l),
                                 Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
-                                _ if info.source == "temporary" => temporary_lender_words(&info.lender).unwrap_or_default(),
+                                _ if info.source == "temporary" => argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_default(),
                                 _ => String::new(),
                             })).filter(|l| !l.is_empty()) {
                                 for text in &mut end_lines {
@@ -10961,6 +11032,8 @@ fn render_with(
         // (D44: the drop records each note statement states, so their
         // census targets follow the statement to the mark it goes on.)
         let mut note_drops: BTreeMap<(usize, String, String), Vec<crate::facts::draw_model::EffectId>> = BTreeMap::new();
+        // (D53: the transfers each statement note states.)
+        let mut d53_statements: BTreeMap<(usize, String, String), Vec<crate::facts::draw_model::EffectId>> = BTreeMap::new();
         // (tr3: the transfers a `?`'s statement states, by row and text.)
         let mut try_transports: BTreeMap<(usize, String), Vec<crate::facts::draw_model::transfers::Transfer>> = BTreeMap::new();
         // (Task A: each margin note's effects.)
@@ -11357,6 +11430,20 @@ fn render_with(
             margin.entry(cd.row).or_default().push(("(closure)".to_owned(), vec![text.clone()], None, identity));
             note_drops.entry((cd.row, "(closure)".to_owned(), text)).or_default().push(cd.effect.clone());
         }
+        // D53: a loan's end no mark stands for (no dot's or arrow's effect
+        // identity carries it) is stated where D46's homes put a statement
+        // on its row, of the column it is about first.
+        let carried: BTreeSet<&String> = pending_dots.iter().filter(|d| d.body == body.function.body.index).flat_map(|d| &d.identity.effects).collect();
+        for item in body.model.transfer_inventory.iter().filter(|i| i.how == "end" && i.runs) {
+            let token = effect_token(&item.id);
+            if carried.contains(&token) || arrows.identities.values().any(|attrs| attrs.split(['"', ' ']).any(|t| t == token)) { continue; }
+            let Some((column, text)) = d53_end_statement(body, &vd.state_table, item) else { continue };
+            let mut identity = MarkIdentity::default();
+            identity.effect(token);
+            margin.entry(item.row).or_default().push((column.clone(), vec![text.clone()], None, identity));
+            margin_kinds.insert(text.clone(), "note:transfer_end");
+            d53_statements.entry((item.row, column, text)).or_default().push(item.id.clone());
+        }
         // D46: a call's result passed straight into another call whose
         // mark isn't on its row (D43) takes the same homes as any other
         // statement on that row.
@@ -11567,6 +11654,9 @@ fn render_with(
                                 _ => contract::drop_home(id, homed.clone()),
                             }
                         }
+                        for id in d53_statements.get(&(row, name.clone(), text.clone())).into_iter().flatten() {
+                            contract::transfer_home(id, homed.clone());
+                        }
                         for arrow in result_texts.get(&(row, text.clone())).into_iter().flatten() {
                             result_homes.insert((ix, arrow.clone()), homed.clone());
                         }
@@ -11711,6 +11801,48 @@ fn render_with(
 /// for `<Pending as FromResidual<..>>::from_residual`).
 fn fn_name(body: &SingleBody) -> &str {
     body.model.function.rsplit("::").next().unwrap_or(&body.model.function)
+}
+
+/// D53: the statement of a loan's end (a `BorrowEnd` fact) that no mark
+/// stands for, and the column it is about, where the end's own facts make
+/// it true on its row: a caller's loan that the parameter holding it never
+/// uses (D14: the caller's borrow goes on), and one a call took, which ends
+/// when the call returns (D52: a desugared one named by its construct).
+/// `None` otherwise: an end on a loop's exit edge, or where no column of
+/// the program takes part, is not said this way.
+fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts::draw_model::InventoryTransfer) -> Option<(String, String)> {
+    let crate::facts::draw_model::EffectSlot::Loan(loan) = &item.id.slot else { return None };
+    let info = table.loan(body.function, loan.loan)?;
+    let end = body.model.ends.iter().find(|e| e.occurrence == item.id.occurrence && e.loan == loan.loan);
+    let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!("{k} "));
+    let holder = shown(&item.to).filter(|_| !item.to.ends_with("()") && !item.to.ends_with('!'));
+    if info.source == "caller" {
+        let h = holder?;
+        let unused = body.model.places.get(&h).is_some_and(|p| p.locals.iter().any(|l| body.model.unused_args.contains(l)));
+        let n = styled_name_html(&h);
+        return unused.then(|| (h, format!("{n} isn't used in this function; the caller's borrow continues at least until the call returns")));
+    }
+    let lender_column = match end.and_then(|e| e.lender.as_ref()) {
+        Some(Lender::Column(c) | Lender::Deref(c)) => Some(c.clone()),
+        _ => shown(&item.from),
+    };
+    let lender = info.projected.as_ref().map(crate::svg_generator::hover_messages::projected_place_html).or_else(|| match end.and_then(|e| e.lender.as_ref()) {
+        Some(Lender::Column(c)) => Some(styled_name_html(c)),
+        Some(Lender::Deref(c)) => Some(format!("the data behind {}", styled_name_html(c))),
+        _ => None,
+    }).or_else(|| lender_column.as_deref().map(styled_name_html))?;
+    let call = end.and_then(|e| e.call_return.as_deref())?;
+    // (D19: an operator is named by its expression and is evaluated; D52: a
+    // desugared call by its construct.)
+    let operator = end.and_then(|e| e.why.iter().find_map(|w| match w {
+        crate::facts::draw_model::EndWhy::CallReturns(_, Some(operator)) => Some(operator.clone()),
+        _ => None,
+    }));
+    let text = match (protocol_construct(body, loan.loan).or(operator), call) {
+        (Some(construct), _) => format!("The {kind}borrow of {lender} that {0} took ends once it has been evaluated", with_code_spans(&construct)),
+        (None, call) => format!("The {kind}borrow of {lender} that {0} took ends when {0} returns", styled_name_html(call.rsplit("::").next().unwrap_or(call))),
+    };
+    Some((lender_column?, text))
 }
 
 /// D46: each function's header in the timeline, on the row above its
