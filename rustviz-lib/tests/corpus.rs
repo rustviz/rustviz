@@ -67675,3 +67675,116 @@ fn geo6b1_a_deref_coercion_lends_to_the_call_its_result_goes_into() {
     let tips = rv_elements_by_id(&svg, "self@L39:call:");
     assert!(!tips.is_empty() && tips.iter().all(|(_, tip, ..)| tip.matches("is passed to pick").count() == 2), "{tips:?}");
 }
+
+/// geo6: `RV3_ROUTE_DUMP`'s lines for `fixture` under the single renderer,
+/// the drawing model's exits (`ExitPoint`), routed observations and rows.rs's
+/// rule-4 exit paths, one function's section after its `RV3_ROUTE fn` line.
+fn route_dump(fixture: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(dir.path().join("Cargo.toml"),
+        "[package]\nname = \"user-code\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::copy(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml"),
+        dir.path().join("rust-toolchain.toml")).unwrap();
+    fs::write(src.join("lib.rs"), read_corpus(fixture)).unwrap();
+    plugin_env();
+    let out = Command::new("cargo").arg("rv-plugin").env("RV3_SINGLE", "1").env("RV3_ROUTE_DUMP", "1").env_remove("CARGO_TARGET_DIR")
+        .current_dir(dir.path()).output().unwrap();
+    assert!(out.status.success(), "{fixture}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.starts_with("RV3_")).map(str::to_owned).collect()
+}
+
+/// The dump's lines for one function (`RV3_ROUTE fn <name> …` up to the next).
+fn route_dump_fn(dump: &[String], function: &str) -> Vec<String> {
+    let start = format!("RV3_ROUTE fn {function} ");
+    dump.iter().skip_while(|l| !l.starts_with(&start)).enumerate()
+        .take_while(|(i, l)| *i == 0 || !l.starts_with("RV3_ROUTE fn ")).map(|(_, l)| l.clone()).collect()
+}
+
+/// One routed observation's `(route, exit, drawn row)` from its `RV3_OBS` line.
+fn routed_observations(lines: &[String], sample: usize) -> Vec<(String, String, usize)> {
+    let head = format!("RV3_OBS {sample} ");
+    lines.iter().filter(|l| l.starts_with(&head)).map(|l| {
+        let field = |key: &str| l.split(&format!(" {key} ")).nth(1).unwrap_or_default().to_owned();
+        let route = field("route").trim_start_matches('[').split(']').next().unwrap_or_default().to_owned();
+        let exit = field("exit").split(' ').next().unwrap_or_default().to_owned();
+        let drawn = field("drawn").split(' ').next().unwrap_or_default().parse().unwrap_or(0);
+        (route, exit, drawn)
+    }).collect()
+}
+
+/// cx-rv3-geo6a (A1): every exit written in a program, a `continue` with no
+/// MIR of its own included, departs somewhere (`ExitPoint::departure`): the
+/// dump lists no `RV3_EXIT_UNMAPPED`. (The full corpus reads 0; these
+/// cover every exit kind, `?` in a `try` block and in a `while let`, and
+/// calls that never return.)
+#[test]
+fn geo6_a1_every_exit_departs() {
+    for fixture in ["exit_continue_in_match", "loop_break_reassign_drop", "for_break_drops", "p4_loop_review", "loop_value_returned_1171",
+        "edition2024/progen_1906_2711_42_oracle_borrowed", "labeled_block_value_1134", "try_block_drops_1656",
+        "or_pattern_while_let_different_places", "scope_drop_review", "loop_break_join_1296", "vec_closure_cleanup_1779"] {
+        let dump = route_dump(fixture);
+        assert!(dump.iter().any(|l| l.starts_with("RV3_EXIT ")), "{fixture}: no exit dumped");
+        let unmapped: Vec<&String> = dump.iter().filter(|l| l.starts_with("RV3_EXIT_UNMAPPED")).collect();
+        assert!(unmapped.is_empty(), "{fixture}: {unmapped:?}");
+    }
+}
+
+/// cx-rv3-geo6a (A1): an exit's own code and its tail hold every location
+/// rows.rs's rule 4 puts on a `return`'s or `?`'s path, and on a `break`'s
+/// where no path without an exit runs it. (Past a `break`'s target, where
+/// the loop's or block's other paths meet it, its path is the code after
+/// the loop's, drawn once: a `for` loop's iterator is dropped there on
+/// every path, `for_break_drops`.)
+#[test]
+fn geo6_a1_exit_tails_hold_rule_4s_exit_paths() {
+    for fixture in ["for_break_drops", "exit_continue_in_match", "edition2024/progen_1906_2711_42_oracle_borrowed", "try_block_drops_1656",
+        "loop_break_join_1296", "labeled_block_value_1134", "drop_exit_sites_1904"] {
+        let dump = route_dump(fixture);
+        let mut checked = 0;
+        for line in dump.iter().filter(|l| l.starts_with("RV3_ROWEXIT ")) {
+            let words: Vec<&str> = line.split(' ').collect();
+            let (kind, shared, covered) = (words[4], words[6], words[8]);
+            if kind == "Return" || kind == "Try" || kind == "Break" && shared == "own" {
+                assert_eq!(covered, "true", "{fixture}: {line}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0 || fixture == "exit_continue_in_match", "{fixture}: no exit path checked");
+    }
+}
+
+/// cx-rv3-geo6a (A1, K23): `Err(_) => continue` has no MIR of its own; its
+/// way out (drop the `parse` result, `guess` goes out of scope) runs on the
+/// `Err` arm's path, departing where the arm is entered (L20), not on the
+/// loop body's trunk at the brace row.
+#[test]
+fn geo6_a1_a_continue_tail_is_on_its_arms_route() {
+    let main = route_dump_fn(&route_dump("exit_continue_in_match"), "main");
+    for sample in [65, 66, 67] {
+        let obs = routed_observations(&main, sample);
+        assert_eq!(obs, vec![("25.1".to_owned(), "0".to_owned(), 20)], "sample {sample}: {main:#?}");
+    }
+    assert!(main.iter().any(|l| l.starts_with("RV3_EXIT 0 Continue L20:23 row 20 target LoopHead(0) route [25.1]")), "{main:#?}");
+}
+
+/// cx-rv3-geo6a (A1, K18): a `?`'s early return inside a `while let` body
+/// drops `s5` on the pass arm's path: its tail keeps every arm it departs
+/// from, the loop's pass arm (86.0) included.
+#[test]
+fn geo6_a1_a_try_tail_in_a_loop_keeps_the_pass_arm() {
+    let run = route_dump_fn(&route_dump("edition2024/progen_1906_2711_42_oracle_borrowed"), "run");
+    let obs = routed_observations(&run, 111);
+    assert_eq!(obs, vec![("50.0/86.0/97.0".to_owned(), "0".to_owned(), 28)], "{run:#?}");
+}
+
+/// cx-rv3-geo6a (A1, K46): the block after `while { drop(x); go() } { … }`
+/// carries the `while`'s span (row 3), but it runs after the loop's last
+/// pass: the row plan draws it below the body's last code row (L10).
+#[test]
+fn geo6_a1_code_after_a_loop_is_drawn_below_its_pass() {
+    let f = route_dump_fn(&route_dump("p4_loop_review"), "condition_and_break");
+    let obs = routed_observations(&f, 37);
+    assert!(!obs.is_empty() && obs.iter().all(|(_, _, row)| *row >= 10), "{obs:?}");
+}

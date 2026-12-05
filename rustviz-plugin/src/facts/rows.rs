@@ -76,6 +76,14 @@ pub struct RowModel {
     pub exits: BTreeMap<usize, Vec<Location>>,
     /// Per row: arms of one-line branches (rule 5).
     pub arms: BTreeMap<usize, Vec<ArmSpec>>,
+    /// geo6 (a): rule 1's exemptions, the locations that never raise the
+    /// row of the code after them: storage statements, a temporary's drop,
+    /// plain jumps and locations that show nothing (`is_silent`,
+    /// `is_quiet`).
+    pub floor_exempt: BTreeSet<Location>,
+    /// geo6 (a): a closure's captures, drawn on the closure's own row
+    /// whatever ran before them (rule 1's `capture`).
+    pub capture: BTreeSet<Location>,
 }
 
 pub struct Rows<'a, 'tcx> {
@@ -592,6 +600,8 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
 
         // Rule 1 and 2.
         let mut row: BTreeMap<Location, usize> = BTreeMap::new();
+        let mut floor_exempt: BTreeSet<Location> = BTreeSet::new();
+        let mut capture_at: BTreeSet<Location> = BTreeSet::new();
         // The floor each block passes on (the last row that counts in it).
         let mut floor_out: BTreeMap<BasicBlock, usize> = BTreeMap::new();
         for &bb in &rpo_v {
@@ -617,6 +627,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                     || self.inside_closure_built_later(loc).is_some();
                 let r = if capture { self.raw_row(loc) } else { self.raw_row(loc).max(floor) };
                 row.insert(loc, r);
+                if capture { capture_at.insert(loc); }
                 // A `StorageDead` / `StorageLive` does nothing a row shows
                 // and may carry a later span than the code after it (the
                 // let-else scrutinee's temporary dies at `};` before the
@@ -632,6 +643,9 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 };
                 if !storage {
                     floor = r;
+                }
+                if storage || self.is_silent(loc) || self.is_quiet(loc) || self.is_jump(loc) {
+                    floor_exempt.insert(loc);
                 }
             }
             floor_out.insert(bb, floor);
@@ -1112,7 +1126,9 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 }
             }
         }
-        RowModel { rpo, row, event_row, early_exit, exit_site, shared_exits, exit_only, col, exits, arms }
+        // (And a temporary's storage statements, `temp_quiet`.)
+        floor_exempt.extend(row.keys().copied().filter(|l| temp_quiet(*l)));
+        RowModel { rpo, row, event_row, early_exit, exit_site, shared_exits, exit_only, col, exits, arms, floor_exempt, capture: capture_at }
     }
 }
 

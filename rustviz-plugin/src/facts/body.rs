@@ -10255,6 +10255,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         dead_regions,
         run_lines,
         dead_blocks,
+        floor_exempt: cx.rows.floor_exempt.clone(),
+        capture: cx.rows.capture.clone(),
+        row_exit_paths: cx.rows.exit_site.iter().map(|(l, at)| (*l, BTreeSet::from([*at])))
+            .chain(cx.rows.shared_exits.iter().map(|(l, ats)| (*l, ats.iter().map(|(_, at)| *at).collect()))).collect(),
         normal_end_dead,
         checked_joins,
         let_else_stores,
