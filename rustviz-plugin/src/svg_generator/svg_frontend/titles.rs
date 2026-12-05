@@ -867,6 +867,10 @@ pub(crate) fn owner_loan_title(
     } else if let Some(parent) = subject
         .filter(|p| *p != name && rap.is_member())
         .and_then(|p| display_place(fn_line, name, p, columns))
+        // (t5b: a loan of something inside the column, an or-pattern
+        // alternative's `Some` payload of t.1, displays as the column
+        // itself: it is not a parent the column is borrowed along with.)
+        .filter(|parent| parent != name)
     {
         hover_messages::state_lent_with_parent(name, &parent, exact_holder, exclusive, read_only)
     } else if iterator && loans.iter().any(|l| table.iterator_restricts(fn_line, l)) {

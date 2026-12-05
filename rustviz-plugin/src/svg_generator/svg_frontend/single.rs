@@ -2057,6 +2057,17 @@ pub(super) fn told_apart(body: &SingleBody, name: &str, local: Option<rustc_midd
 }
 
 /// One sentence template for both a transfer dot and its return arrow.
+/// t5b (K02): a part that receives its value with the whole moved into its
+/// parent (`x => println!("{}", x.0)`: "(*b1).0 travels with the moved
+/// value into x.0"), stated on the part's own dot, which states nothing
+/// else giving it one: that dot is where the part gets its value.
+fn carried_receipt_gives_value(dot: &mut SingleDot, transfer: &crate::facts::draw_model::transfers::Transfer) {
+    if transfer.how == "carried" && !transfer.source_side && !transfer.staged && dot.var == transfer.column
+        && !dot.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "static_borrow" | "mutable_borrow" | "init_ref_param" | "loop_maybe_init")) {
+        dot.events.insert(0, "acquire");
+    }
+}
+
 fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &str, exit: Option<&str>) -> String {
     // (Two bindings of one name, `Some(n) => n` into `let n`: each said with
     // where it is declared. The receiving side's local is the transfer's,
@@ -3680,6 +3691,13 @@ fn stroke_cell<'a>(
         if best_join.as_ref().is_none_or(|(b, _)| j > *b) { best_join = Some((j, obs)); }
     }
     if let Some((_, obs)) = best_join { return Some(obs); }
+    // (t5b: a run that holds the state a loan only borrowck's imaginary
+    // edges make arrives with, from the leg's point before it: the cell
+    // that keeps that loan, on the next row of the leg with one.)
+    if let Some(obs) = place.checked_loan_cells.iter().filter(|((l, r), _)| *r > row && lane_of(l, *r) == leg)
+        .min_by_key(|((_, r), _)| *r).and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o)) {
+        return Some(obs);
+    }
     // 6. Any leg's cell at `row` (or nearest before `row`) matching `state`.
     let mut any: Option<((bool, usize), ObservedCell<'a>)> = None;
     for ((_, r), &cref) in &place.cell_after {
@@ -10405,6 +10423,7 @@ fn render_with(
                     let text = pending_dots[index].exit_conditions.get(&transfer.at)
                         .map_or_else(|| text.clone(), |cond| transfer_title(body, transfer, &transfer.leg, Some(cond)));
                     append_drop_note(&mut pending_dots, index, &text, &identity, Some({ let (x, y) = body.model.exec_key(transfer.at); (x, y, 0) }));
+                    carried_receipt_gives_value(&mut pending_dots[index], transfer);
                     if contract::enabled() {
                         let dot = &pending_dots[index];
                         let line = rv_attrs::line_of(dot.row, &vd.panel_lines).unwrap_or(transfer.row);
@@ -10519,6 +10538,7 @@ fn render_with(
                     if let Some(index) = home {
                         let var = pending_dots[index].var.clone();
                         append_drop_note(&mut pending_dots, index, text, identity, None);
+                        if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { carried_receipt_gives_value(&mut pending_dots[index], transfer); }
                         break 'place Some((var, line));
                     }
                     // (The stroke of the transport's place, by its MIR local.)

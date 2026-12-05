@@ -703,8 +703,13 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
                 && ev.occurrence.successor == Some(at.successor_within_block())
                 && body[at.block].statements.get(at.statement_index).is_some_and(|st|
                     matches!(&st.kind, StatementKind::Assign(a) if h.place.matches(tcx, a.0))) =>
-                why.push(if borrowed.is_some_and(|p| p.local.index() == h.place.local && h.place.projection.is_empty()
-                    && p.projection.first() == Some(&rustc_middle::mir::ProjectionElem::Deref)) {
+                // (The data behind the holder itself, `*r` or `*p.r`: its
+                // place followed by a dereference.)
+                why.push(if borrowed.is_some_and(|p| p.local.index() == h.place.local && {
+                    let projection = TransientPlace::new(tcx, p).projection;
+                    projection.len() > h.place.projection.len() && projection.starts_with(&h.place.projection)
+                        && projection[h.place.projection.len()] == crate::facts::schema::EndProjection::Deref
+                }) {
                     EndWhy::Overwritten(h.place.clone())
                 } else if h.stores_loan || !h.held_before && h.place.projection.is_empty() {
                     EndWhy::Unused(h.place.clone())

@@ -4562,11 +4562,17 @@ pub fn state_holder_tracks(name: &str, sources: &[Option<String>]) -> String {
 }
 
 pub fn state_imaginary_borrow(name: &str, exclusive: bool) -> String {
-    format!(
-        "The borrow checker treats {} as {}borrowed here, even though the alternative that takes the borrow never runs",
-        styled_name_html(name),
+    let n = styled_name_html(name);
+    let mut text = format!(
+        "The borrow checker treats {n} as {}borrowed here, even though the alternative that takes the borrow never runs",
         if exclusive { "exclusively " } else { "immutably " }
-    )
+    );
+    // (t5b, single renderer: and what that leaves the place able to do, as
+    // the borrow checker sees it, E0499/E0502 on a use there.)
+    if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
+        text.push_str(&format!(", so {n} {}", if exclusive { "can't be used here" } else { "is read-only here" }));
+    }
+    text
 }
 
 /// RustViz 3: added to the title of a column borrowed on some paths only:

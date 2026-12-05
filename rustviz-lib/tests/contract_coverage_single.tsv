@@ -85,6 +85,9 @@
 # vis3's (CENSUS.RESULT +647, CENSUS.STORE +297, CENSUS.DROP +109, G3 +8, NOTE.UNREACHABLE +8, NOTE.CHECKED +4, ARROW.R1 +3, ARROW.R2 +1, REL.H1 +1);
 # forbidden G6.F1 -2. Against vis3's file, 3 rows rise: bk1's two accepted PART.R2 rows (above) and borrow_through_aggregate_1340 G3 +1 (hv@L67's
 # release doesn't name its early-return `?` path; nothing false). Per rule: codexfix-cx-rv3-intO.md.
+# t5b (cx-rv3-t5b, on intO: geometry closure T5 part B). One row rises, accepted (D18): ref_write_through_local_mut_ref_1361
+# REF.R2 0 -> 1. hold.r's line L31-L33 is newly drawn (it stays lent to rh after its last use, until rh's at L33); rh.r = &t at L32
+# repoints it from s to t on that line, so the stroke names no referent rather than s for both rows. Nothing false; missing 2,220 -> 2,221.
 adapter_loops_on_mut_1066	CENSUS.RESULT	11	0
 advanced_deref	REF.R2	1	0
 advanced_deref3	REF.R2	1	0
@@ -854,6 +857,7 @@ ref_swap_keeps_borrow	REL.H1	1	0
 ref_to_call_temp_1209	HOLD.R2	1	0
 ref_to_call_temp_1209	REL.F2	0	1
 ref_unknown_lender_end	CENSUS.RESULT	2	0
+ref_write_through_local_mut_ref_1361	REF.R2	1	0
 reference_arm_privileges_1962	REF.R2	2	0
 reference_arm_privileges_1962	REL.C2	1	0
 reference_loan_holders_1862	ARROW.F1	0	1

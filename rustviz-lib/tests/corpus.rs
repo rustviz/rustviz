@@ -64909,13 +64909,15 @@ fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
         // (vis3: 1686's `i` is no longer keyed. vis2's rows fix puts the
         // outer pass's `StorageDead` of `i` on the outer body's `}` (L11),
         // where MIR's back edge runs it, so the column ends on that scope
-        // end, "at the end of each pass". 1637's stray end is still keyed.)
+        // end, "at the end of each pass". cx-rv3-t5b: 1637's stray "A borrow
+        // ends here" at L37 is gone (`t5b_a_loan_end_only_exits_run_is_not_a_stray_mark`):
+        // guard's columns end on each exit's drop, an end of their own, and
+        // stay untagged. The checker's own mutation control, a column that
+        // ends on an untagged non-end mark, is `invariants.rs`'s unit pin.)
         let keys = geof1_keys(name, &svg, "column-ends-without-scope-end");
+        assert_eq!(keys, Vec::<String>::new(), "{name}");
         if name.contains("1686") {
-            assert_eq!(keys, Vec::<String>::new(), "{name}");
             assert!(rv_elements(&svg, "i@L11:dot:owner_go_out_of_scope").iter().any(|(_, tip, ..)| tip.contains("at the end of each pass")), "{name}: i@L11");
-        } else {
-            assert!(!keys.is_empty(), "{name}: still keyed");
         }
     }
 }
@@ -66398,4 +66400,144 @@ fn into_write_through_a_reborrowed_field_reference_changes_the_referent_not_the_
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("h's value is modified through q")), "h only holds the reference");
     assert!(rv_elements_by_id(&svg, "q>h@L57:arrow:").is_empty(), "no release into h, which q's reborrow never took from h's own value");
+}
+
+/// cx-rv3-t5b (K04): after `if c { take(m); }` in a loop body whose earlier
+/// `if n > 3 { break m; }` leaves the loop, m may have been moved: using it
+/// is E0382 (ver11 `probes/k04`). The pass goes round from the join in the
+/// merged state; main drew the else arm's "m is the owner of the resource"
+/// to the loop's brace. The same rule draws 1034's q after `if x { q = … }`
+/// as maybe-held, where main said "q is the owner".
+#[test]
+fn t5b_a_pass_after_a_maybe_moving_join_goes_round_maybe_moved() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let name = "break_out_after_move_1156";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    check_review_tip(&svg, "m@L30-31:line:", &["m may have been moved out, so it can't be used here"], &["m is the owner of the resource"]);
+    assert_eq!(geof1_keys(name, &svg, "owner-after-maybe-moved-join"), Vec::<String>::new());
+    let svg = run_with_local_backend("maybe_held_if_1034").timeline_panel_string();
+    check_review_tip(&svg, "q@L85-89:", &["q may have been moved out, so it can't be used here"], &[]);
+    assert!(rv_elements_by_id(&svg, "q@L88-89:").iter().all(|(_, tip, ..)| !tip.contains("q is the owner of the resource")), "q@L88-89");
+}
+
+/// cx-rv3-t5b (K61, ver11 must-fix 6): `p.r = p.r;` with `p.r: &mut String`
+/// reborrows `*p.r`, and assigning p.r ends that loan (as `r = r;` does for
+/// r, L13); p.r still refers to t, used at L25. Main said "p.r isn't used
+/// while it holds this borrow", "this is the borrow of p" and drew
+/// "p.r's mutable borrow of part of p ends": the loan is of the data behind
+/// p.r, not part of p.
+#[test]
+fn t5b_a_reference_field_assigned_itself_ends_the_loan_of_its_referent() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let name = "self_assign_mut_ref_1556";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    check_review_tip(&svg, "p.r@L24:dot:", &["Assigning p.r ends this borrow of *p.r"],
+        &["p.r isn't used while it holds this borrow", "this is the borrow of p."]);
+    check_review_tip(&svg, "p.r>p.r@L24:arrow:mutable_die", &["the data behind p.r"], &[]);
+    for (id, tip, ..) in rv_elements_by_id(&svg, "p.r>") {
+        assert!(!tip.contains("part of p"), "{id}: {tip}");
+    }
+    check_review_tip(&svg, "p@L24:dot:", &[], &["p.r isn't used while it holds this borrow"]);
+    assert_eq!(geof1_keys(name, &svg, "return-without-lend"), Vec::<String>::new());
+}
+
+/// cx-rv3-t5b (K30): `if c { return } else { return }` with a holder that
+/// needs drop: rustc shares one destructor block between the two exits.
+/// Each exit's drop of guard is stated at that exit (L33, L36); main also
+/// drew three "A borrow ends here" dots at L37, below code no path reaches
+/// normally, which ended the columns with no scope end.
+#[test]
+fn t5b_a_loan_end_only_exits_run_is_not_a_stray_mark() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let name = "known_bugs/1637_drop_holder_return";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    for prefix in ["value@L37:", "guard@L37:", "guard.0@L37:"] {
+        assert!(rv_elements_by_id(&svg, prefix).is_empty(), "{prefix}");
+    }
+    check_review_tip(&svg, "guard@L33:dot:", &["guard's resource is dropped here"], &[]);
+    check_review_tip(&svg, "guard@L36:dot:", &["guard's resource is dropped here"], &[]);
+    assert_eq!(geof1_keys(name, &svg, "column-ends-without-scope-end"), Vec::<String>::new());
+}
+
+/// cx-rv3-t5b (K02, K66, K40): a column that receives its value where its
+/// one dot says so. (K02) `x => println!("{}", x.0)`: x.0 gets its value with
+/// the payload moved into x on L13 ("travels with the moved value into x.0"),
+/// so that dot is x.0's receipt. (K66) a `?` in a `try` block breaks to the
+/// block's end, where both arms meet: result's line runs from its dot at L12.
+/// (K40) a `let … else` whose pattern has alternatives: x and x.n run from
+/// the pattern to their use, while t.1, which one alternative moves from,
+/// keeps the "may" wording of its join.
+#[test]
+fn t5b_receipts_start_their_lines() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let name = "box_payload_whole_move_898";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    check_review_tip(&svg, "x.0@L13:dot:acquire", &["travels with the moved value into x.0"], &[]);
+    assert_eq!(geof1_keys(name, &svg, "event-on-dead-column"), Vec::<String>::new());
+    let name = "try_block_drops_1656";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    assert!(!rv_elements_by_id(&svg, "result@L12-13:line:").is_empty(), "result's line from its dot");
+    assert_eq!(geof1_keys(name, &svg, "line-starts-nowhere"), Vec::<String>::new());
+    let name = "or_pattern_let_else_struct_different_places";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    assert!(!rv_elements_by_id(&svg, "x.n@L4-5:line:").is_empty(), "x.n's line from the pattern");
+    check_review_tip(&svg, "t.1@L5-6:line:", &["may have been moved out"], &["Part of t.1 was moved out"]);
+    assert_eq!(geof1_keys(name, &svg, "event-on-dead-column"), Vec::<String>::new());
+}
+
+/// cx-rv3-t5b (K38, K39, K41-K44): an or-pattern binding by reference,
+/// `(ref x, _) | (_, ref x)`, borrows from either part, as the borrow checker
+/// sees it. Where the first alternative is irrefutable, the second never
+/// runs, but rustc still counts t.1 as borrowed while x is live
+/// (`t.1.push_str` there is E0502, `probes/orpat/a.rs`): t.1's line holds
+/// that borrow from the pattern to its release, saying so. Where both can
+/// run (`if let`, `let … else`), each part's line is borrowed from the
+/// pattern on. Main drew a gap there and a release dot with no line; it
+/// also said "t.1 is immutably borrowed along with t.1".
+#[test]
+fn t5b_or_pattern_alternatives_borrow_each_part_from_the_pattern() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, kind) in [("or_pattern_ref_last_use", "immutably"), ("or_pattern_ref_mut_different_places", "exclusively")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        check_review_tip(&svg, "t.1@L4-5:line:",
+            &[&format!("The borrow checker treats t.1 as {kind} borrowed here, even though the alternative that takes the borrow never runs")], &[]);
+        assert_eq!(geof1_keys(name, &svg, "event-on-dead-column"), Vec::<String>::new(), "{name}");
+        assert_eq!(geof1_keys(name, &svg, "line-ends-nowhere"), Vec::<String>::new(), "{name}");
+    }
+    for name in ["or_pattern_if_let_ref_different_places", "or_pattern_let_else_ref_different_places"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        assert!(!rv_elements_by_id(&svg, "t.0@L3-4:").is_empty(), "{name}: t.0 borrowed from the pattern");
+        assert!(timeline_tooltips(&svg).iter().all(|t| !t.contains("borrowed along with t.1")), "{name}");
+        assert_eq!(geof1_keys(name, &svg, "event-on-dead-column"), Vec::<String>::new(), "{name}");
+    }
+}
+
+/// cx-rv3-t5b (K31, K51, K54): a reference field no longer used whose place
+/// is itself borrowed (`v.extend([&s.0])`, `let H { ref s, .. } = h`) stays
+/// lent until that loan ends: its line reaches the release, which main drew
+/// after the line stopped at the reference's last use.
+#[test]
+fn t5b_a_lent_reference_field_is_drawn_to_its_release() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, line, id) in [("rv3_issues/1689_extend_ref_field", "s.0@L6-7:line:", "s.0@L7:dot:static_reacquire"),
+        ("known_bugs/1689_kept_field_loans", "s.0@L23-24:line:", "s.0@L24:dot:static_reacquire"),
+        ("rv3_issues/1762_ref_valued_field_borrows", "h.s@L3-5:line:", "h.s@L5:dot:static_reacquire")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        assert!(!rv_elements_by_id(&svg, line).is_empty(), "{name}: {line}");
+        check_review_tip(&svg, id, &["is no longer immutably borrowed"], &[]);
+        assert_eq!(geof1_keys(name, &svg, "event-on-dead-column"), Vec::<String>::new(), "{name}");
+    }
+}
+
+/// cx-rv3-t5b (K03): a staged arm value MIR moves from one temporary to
+/// another on the arm's last row (`_7 = copy _8; StorageDead(_8); _5 =
+/// &(*_7)`) doesn't vanish there: y's arm lane runs from its staged dot at
+/// L17 to the join. Main started it a row below, in mid-air.
+#[test]
+fn t5b_a_staged_arm_value_keeps_its_line_through_its_temporaries() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let name = "branch_local_ref_value_1453";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    check_review_tip(&svg, "y@L17-18:branch_line:", &["it is stored in y after the branches join"], &[]);
+    assert_eq!(geof1_keys(name, &svg, "line-starts-nowhere"), Vec::<String>::new());
 }
