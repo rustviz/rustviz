@@ -866,9 +866,37 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                     }
                 }
             }
+            // tr2: a transfer typed by effect identity and role: each role
+            // its census item lists (`roles`) is named by a sentence tagged
+            // with its effect, on a mark the SVG draws in its body with that
+            // name in its text (or by the effect's own drawn arrow). This
+            // replaces crediting a phrase on any nearby mark.
+            let roles: Vec<&serde_json::Value> = c["roles"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
+            let mut missing_roles: Vec<String> = Vec::new();
+            if !roles.is_empty() {
+                let mut by: Vec<String> = Vec::new();
+                for r in &roles {
+                    let role_name = r["role"].as_str().unwrap_or("");
+                    let verified = r["stated"].as_array().into_iter().flatten().find_map(|st| {
+                        let (elem, var, at, name) = (st[0].as_str()?, st[1].as_str()?, st[2].as_u64()? as usize, st[3].as_str()?);
+                        let ok = match elem {
+                            "arrow" => drawn,
+                            // (A code span's backticks are no part of the name.)
+                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).filter(in_body).any(|m| names(&m.text.replace('`', ""), name)),
+                            _ => home_text(&serde_json::json!({"elem": elem, "var": var, "line": at})).is_some_and(|t| names(&t.replace('`', ""), name)),
+                        };
+                        ok.then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))
+                    });
+                    match verified {
+                        Some(v) => by.push(v),
+                        None => missing_roles.push(format!("{role_name} ({})", r["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect::<Vec<_>>().join(" | "))),
+                    }
+                }
+                if missing_roles.is_empty() { stated_by = Some(format!("stated by effect and role: {}", by.join("; "))); }
+            }
             // (A transport fold names its carrying mark; one with no target
             // can't be verified.)
-            let exempt = targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow")
+            let exempt = roles.is_empty() && targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow")
                 && !status.ends_with(" folded:transport");
             // D43: a call's result passed straight into another call has no
             // arrow; the receiving call's logo or icon on the row states it
@@ -890,12 +918,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // (D53: an unstated transfer of a listed limitation is reported
             // as that limitation, not as a missing statement.)
             let limitation = c["limitation"].as_str().filter(|_| !drawn && stated_by.is_none());
-            let ok = drawn || exempt || stated_by.is_some() || limitation.is_some();
+            // (A role-typed item's drawn arrow states it only through its
+            // roles: an arrow to `*el` doesn't name refs, which keeps it.)
+            let ok = (drawn && roles.is_empty()) || exempt || stated_by.is_some() || limitation.is_some();
             let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
             let mut info: Vec<String> = if status.ends_with(" dest_unnamed") { vec!["destination not in the model: its kind is owed".to_owned()] }
                 else { c["why"].as_str().map(|w| vec![format!("why: {w}")]).unwrap_or_default() };
             info.extend(stated_by);
             info.extend(limitation.map(|l| format!("limitation:{l}")));
+            if !ok && !missing_roles.is_empty() { info.push(format!("unnamed roles: {}", missing_roles.join(", "))); }
             if !ok && !targets.is_empty() {
                 info.push(format!("targets: {}", targets.iter().map(|(v, l, ..)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
             }

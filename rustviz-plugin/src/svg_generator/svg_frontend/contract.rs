@@ -238,6 +238,40 @@ pub(crate) struct Census {
     /// belongs to, if it goes unstated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limitation: Option<&'static str>,
+    /// tr2: the roles of the effect a sentence tagged with its token must
+    /// name (`Statement`), each by the names that may stand for it. Empty:
+    /// the item is drawn, exempt or checked another way.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<RoleReq>,
+}
+
+/// tr2: one role of a transfer's effect (`source`, `destination`,
+/// `lender`, `holder`, `callee`) and the names that stand for it, and the
+/// sentences that named it (resolved when the records are taken).
+#[derive(Debug, Serialize, Clone)]
+pub(crate) struct RoleReq {
+    pub role: &'static str,
+    pub names: Vec<String>,
+    /// The sentences tagged with the effect that name the role: the mark
+    /// (`elem`, `var`, `line`) and the name it gives. An `arrow` is the
+    /// drawn arrow of the effect itself.
+    pub stated: Vec<(String, String, usize, String)>,
+}
+
+/// tr2: a sentence a producer emitted on a mark, tagged with the effects it
+/// states (their `data-rv-effect` tokens); internal metadata, never text
+/// the student sees. Its roles are each effect's roles the sentence names
+/// (`RoleReq::names`), tagged when the census resolves them.
+#[derive(Debug, Serialize, Clone)]
+pub(crate) struct Statement {
+    pub fn_line: usize,
+    pub elem: &'static str,
+    pub var: String,
+    pub line: usize,
+    pub tokens: Vec<String>,
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<(String, &'static str)>,
 }
 
 /// D46: where a statement with no mark of its own on its row went: a
@@ -295,6 +329,8 @@ pub(crate) struct Output {
     pub marks: Vec<Mark>,
     pub census: Vec<Census>,
     pub identity: Vec<Identity>,
+    /// tr2: every tagged sentence (`Statement`).
+    pub statements: Vec<Statement>,
     #[serde(skip)]
     pub drop_targets: BTreeMap<crate::facts::draw_model::EffectId, (String, usize, Option<Home>)>,
     /// D53: where a transfer's statement went when a producer homed it.
@@ -421,10 +457,41 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                 out.census.push(Census { rule: "CENSUS.DROP", fn_line: 0, var: label.clone(), lines: vec![*row],
                     required, from: None, to: None, status: None, why: Some(format!("route:{route};no selected drop record")), targets,
                     effect: Some(effect), disposition: Some(disposition),
-                    target: None, producer: None, home: None, token: None, limitation: None });
+                    target: None, producer: None, home: None, token: None, limitation: None, roles: Vec::new() });
             }
         }
     });
+    // tr2: each census item's roles, by the sentences tagged with its
+    // effect: a sentence names a role when it names one of the role's
+    // names; the sentence is tagged with that role of that effect.
+    {
+        let Output { census, statements, .. } = &mut out;
+        let mut by_token: BTreeMap<(usize, &str), Vec<usize>> = BTreeMap::new();
+        for (i, st) in statements.iter().enumerate() {
+            for t in &st.tokens { by_token.entry((st.fn_line, t.as_str())).or_default().push(i); }
+        }
+        let mut tags: Vec<(usize, String, &'static str)> = Vec::new();
+        for c in census.iter_mut() {
+            let Some(token) = c.token.as_deref() else { continue };
+            // (A loan's end and its holder's end at the same occurrence are
+            // one end: `BorrowEnd` and `HoldEnd` of one loan, the holder's
+            // marks carry the latter.)
+            let hold = token.strip_prefix("BorrowEnd@").map(|rest| format!("HoldEnd@{rest}"));
+            for r in c.roles.iter_mut() {
+                for &i in by_token.get(&(c.fn_line, token)).into_iter().flatten().chain(hold.as_deref().and_then(|h| by_token.get(&(c.fn_line, h))).into_iter().flatten()) {
+                    let st = &statements[i];
+                    if let Some(n) = r.names.iter().find(|n| names_place(&st.text, n)) {
+                        let at = (st.elem.to_owned(), st.var.clone(), st.line, n.clone());
+                        if !r.stated.contains(&at) { r.stated.push(at); }
+                        tags.push((i, token.to_owned(), r.role));
+                    }
+                }
+            }
+        }
+        for (i, token, role) in tags {
+            if !statements[i].roles.contains(&(token.clone(), role)) { statements[i].roles.push((token, role)); }
+        }
+    }
     serde_json::to_value(out).ok()
 }
 
@@ -455,8 +522,70 @@ fn push_mark(mark: Mark) {
     OUT.with(|cell| cell.borrow_mut().marks.push(mark));
 }
 
+/// tr2: a sentence a producer put on a mark (`elem`, `var`, its panel
+/// `line`), tagged with the effects it states (`effect_token`s). Its roles
+/// are tagged when the census resolves its effects' roles (`take`).
+pub(super) fn statement(fn_line: usize, elem: &'static str, var: &str, line: usize, tokens: Vec<String>, html: &str) {
+    if !enabled() || tokens.is_empty() { return; }
+    let text = plain_text(html);
+    if text.is_empty() { return; }
+    OUT.with(|cell| cell.borrow_mut().statements.push(Statement {
+        fn_line, elem, var: crate::expr_visitor_utils::display_text(var), line, tokens, text, roles: Vec::new() }));
+}
+
+/// A tooltip sentence as the student reads it: no markup, entities
+/// decoded, whitespace collapsed.
+fn plain_text(html: &str) -> String {
+    let unescape = |t: &str| t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&");
+    let html = unescape(html);
+    let mut out = String::new();
+    let mut tag = false;
+    for c in html.chars() {
+        match c { '<' => tag = true, '>' if tag => tag = false, _ if !tag => out.push(c), _ => {} }
+    }
+    let out = out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// tr2: whether a sentence names a place (or a call, a construct) as a
+/// whole name: not inside another name, not a field of another place
+/// (`p.r` doesn't name `r`). A phrase that starts a sentence is
+/// capitalized.
+pub(crate) fn names_place(text: &str, name: &str) -> bool {
+    // (Code spans lose their backticks in the text: compare without them.)
+    let text = text.replace('`', "");
+    let text = text.as_str();
+    let name = name.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() { return false; }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let hit = |n: &str| text.match_indices(n).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + n.len()..].chars().next();
+        let inside_before = before.is_some_and(|c| word(c) || c == '.' || c == ':') && n.chars().next().is_some_and(word);
+        let inside_after = after.is_some_and(word) && n.chars().next_back().is_some_and(word);
+        !inside_before && !inside_after
+    });
+    if hit(&name) { return true; }
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if name.contains(' ') && c.is_ascii_lowercase() => hit(&(c.to_ascii_uppercase().to_string() + chars.as_str())),
+        _ => false,
+    }
+}
+
+/// tr2: a role requirement, with what a drawn arrow of the effect itself
+/// already names.
+fn role(role: &'static str, names: Vec<String>) -> RoleReq {
+    // (As the student reads them: a code span's backticks aren't in the text.)
+    let mut names: Vec<String> = names.into_iter().map(|n| n.replace('`', "")).collect();
+    names.retain(|n| !n.is_empty());
+    names.sort();
+    names.dedup();
+    RoleReq { role, names, stated: Vec::new() }
+}
+
 fn push_census(mut c: Census) {
-    c.token = c.effect.as_ref().map(crate::facts::draw_model::sites::effect_token);
+    if let Some(e) = &c.effect { c.token = Some(crate::facts::draw_model::sites::effect_token(e)); }
     OUT.with(|cell| cell.borrow_mut().census.push(c));
 }
 
@@ -1719,7 +1848,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             push_census(Census {
                 rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: String::new(), lines: panel(row).into_iter().collect(), required: None,
                 from: None, to: endpoint(to), status: Some(format!("{class} exempt:temporary_source")), effect: Some(id.clone()),
-                disposition: Some("exempt:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None,
+                disposition: Some("exempt:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None, roles: Vec::new(),
                 });
             continue
         };
@@ -1788,8 +1917,16 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 }
             }
         };
-        let exempt = status.starts_with("exempt:")
-            || matches!(status.as_str(), "drawn" | "folded:self_call" | "folded:unit_return");
+        // tr2: where the reference a borrow makes is kept, when that isn't
+        // its written destination (`stored_keepers`): the holder role.
+        let loan = recs.iter().filter_map(|r| r.loan).chain(match &id.slot {
+            crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }).next();
+        let keepers: Vec<String> = if loan_kind.is_some() { stored_keepers(body, row, to, loan) } else { Vec::new() };
+        let kept_elsewhere = !keepers.is_empty() && t.as_ref().is_none_or(|t| !keepers.contains(t));
+        let exempt = (status.starts_with("exempt:")
+            || matches!(status.as_str(), "drawn" | "folded:self_call" | "folded:unit_return"))
+            && !(status == "drawn" && kept_elsewhere);
+        let (src_role, dst_role) = if loan_kind.is_some() { ("lender", "holder") } else { ("source", "destination") };
         // (tr3, D22: a `?`'s success value, the desugaring's `Continue(val)`
         // binding, is stated on the `?`'s note, which names the construct
         // and where the value goes, never the binding.)
@@ -1798,16 +1935,35 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             Some(k) => census_req("borrowed", &[if k.exclusive() { "mut" } else { "shared" }]),
             None => census_req(if transfer == "move" { "moved" } else { "copied" }, &[]),
         };
+        // tr2: a transfer owes a sentence tagged with its effect naming each
+        // of its roles (`RoleReq`), not a phrase on a nearby mark; only a
+        // transport the renderer attached to its exact carrying mark is
+        // still checked on that mark.
+        let mut roles: Vec<RoleReq> = Vec::new();
         let targets = if exempt { Vec::new() } else if let Some(transport) = transport { vec![transport] }
         else if let (true, Some(t)) = (try_payload && status == "folded:try", t.as_ref().filter(|t| to.ends_with("()") || t.starts_with('<'))) {
-            vec![FoldTarget { var: "the `?` operator".to_owned(), line: None, mark: None, home: None,
-                facts: vec![kind, Req { rule: "CENSUS.TRANSFER", kind: "census:transfer", fact: "names_any", args: vec![t.clone()] }] }]
+            // (The `?`'s own note names the construct and where the value goes.)
+            let _ = &kind;
+            roles = vec![role(src_role, vec!["`?`".to_owned(), "?".to_owned(), f.clone()]), role(dst_role, vec![t.clone()])];
+            Vec::new()
         }
         else if let Some(protocol) = written.as_ref().err().copied().filter(|p| status == format!("folded:{p}")) {
             // (A desugared protocol's call: the student wrote its source,
             // not the call. Its source's mark states it in those terms.)
-            vec![FoldTarget { var: target_var(from, &f), line: None, mark: None, home: None,
-                facts: vec![census_req("protocol_transport", &[&f, transfer, protocol])] }]
+            // (tr2: its source, and the construct that takes it.)
+            let construct: &[&str] = match protocol {
+                "for-loop" => &["`for` loop", "iterator", "each element"],
+                "try" => &["`?`", "?"],
+                "closure-call" => &["closure call", "call to", "the call"],
+                "index" => &["indexing", "index", "element"],
+                "deref" if transfer == "move" => &[],
+                "deref" => &["Deref", "DerefMut", "deref coercion", "dereferences"],
+                _ => &[],
+            };
+            let _ = census_req("protocol_transport", &[&f, transfer, protocol]);
+            roles = vec![role(src_role, vec![f.clone()])];
+            if !construct.is_empty() { roles.push(role("callee", construct.iter().map(|c| (*c).to_owned()).collect())); }
+            Vec::new()
         } else {
             // The words a dot names the other endpoint with: the place or
             // call, or the aggregate it goes into (`a tuple`). None known:
@@ -1838,23 +1994,28 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             }
             destinations.sort();
             destinations.dedup();
-            let received = census_req("received", &[transfer]);
-            let named = |names: &[String]| Req { rule: "CENSUS.TRANSFER", kind: "census:transfer", fact: "names_any", args: names.to_vec() };
-            let mut source_facts = vec![kind.clone()];
-            if !destinations.is_empty() { source_facts.push(named(&destinations)); }
-            let mut targets = vec![FoldTarget { var: target_var(from, &f), line: None, facts: source_facts.clone(), mark: None, home: None }];
-            if let Some(t) = t.as_ref().filter(|t| !t.starts_with('<') && !t.ends_with('!') && written.is_ok() && !to.ends_with("()") && !matches!(consumed, Some(Consumer::Call(_) | Consumer::Static(_)))) {
-                // (A value `?` or a `for` loop hands over comes from the
-                // written construct, not from the compiler's binding.)
-                let mut sources = vec![f.clone()];
-                if matches!(status.as_str(), "folded:try" | "folded:for-loop") {
-                    sources.extend(["`?`", "payload", "iterator", "item"].map(str::to_owned));
-                }
-                targets.push(FoldTarget { var: target_var(to, t), line: None, facts: vec![received, named(&sources)], mark: None, home: None });
+            // (tr2: its source, and where it goes: the place a borrow's
+            // reference is kept, `stored_keepers`, where that isn't the
+            // written destination. A value `?` or a `for` loop hands over
+            // comes from the written construct, not the compiler's binding.)
+            let mut sources = vec![f.clone()];
+            if matches!(status.as_str(), "folded:try" | "folded:for-loop") {
+                sources.extend(["`?`", "payload", "iterator", "item"].map(str::to_owned));
             }
-            targets.extend(home_target(id, source_facts));
-            targets
+            let _ = (&kind, &home_target);
+            roles = vec![role(src_role, sources)];
+            let destinations = if kept_elsewhere { keepers.clone() } else { destinations };
+            if !destinations.is_empty() { roles.push(role(dst_role, destinations)); }
+            Vec::new()
         };
+        // (tr2: a drawn arrow of the effect names its own two ends.)
+        if status == "drawn" {
+            let line = panel(row).unwrap_or(0);
+            for r in roles.iter_mut() {
+                let by_arrow = if r.role == src_role { Some(f.clone()) } else { t.clone() };
+                if let Some(n) = by_arrow.filter(|n| r.names.contains(n)) { r.stated.push(("arrow".to_owned(), f.clone(), line, n)); }
+            }
+        }
         // (D53: a listed limitation, by its fact: the source is the `?`
         // desugaring's binding, or the read goes through a union's field.)
         // (Only where no destination is named: a named one, a model arrow
@@ -1870,7 +2031,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(f), to: t, status: Some(format!("{class} {status}")),
             effect: Some(id.clone()), disposition: Some(if status == "drawn" { "emitted".to_owned() } else if status.starts_with("folded:") || status.starts_with("exempt:") { status } else { format!("unresolved:{status}") }),
-            why, targets, target: None, producer: None, home: None, token: None, limitation,
+            why, targets, target: None, producer: None, home: None, token: None, limitation, roles,
             });
     }
     // (D53: a parameter the drawing shows whole has its own arrow from the
@@ -1884,11 +2045,28 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         // (The arrow is recorded where the renderer makes it; the check
         // finds it drawn, else reads the parameter's first dot.)
         let status = if arrow { "drawn" } else { "folded:statement" };
-        let targets = vec![FoldTarget { var: var.clone(), line: None, facts: vec![census_req("from_caller", &[])], mark: None, home: None }];
+        // (tr2: a whole parameter's arrival has no fact effect of its own:
+        // its entry dot's sentences are tagged `param:<name>`, the
+        // `argument` origin of its identity.)
+        let _ = census_req("from_caller", &[]);
+        let targets: Vec<FoldTarget> = Vec::new();
+        let mut roles = vec![role("source", vec!["caller".to_owned()]), role("destination", vec![var.clone()])];
+        if arrow { for r in roles.iter_mut() { let n = r.names[0].clone(); r.stated.push(("arrow".to_owned(), var.clone(), line, n)); } }
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: vec![line], required: None,
-            from: Some("<caller>".to_owned()), to: Some(var), status: Some(format!("param {status}")), effect: None,
-            disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, token: None, limitation: None,
+            from: Some("<caller>".to_owned()), to: Some(var.clone()), status: Some(format!("param {status}")), effect: None,
+            disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, token: Some(format!("param:{var}")), limitation: None, roles,
+            });
+    }
+    // (tr2: a `_` parameter's argument arrives from the caller with no
+    // binding and no column: its header note, tagged `wild:<position>`.)
+    for (position, _) in &body.wild_params {
+        let roles = vec![role("source", vec!["caller".to_owned()]), role("destination", vec!["`_`".to_owned(), "_".to_owned()])];
+        push_census(Census {
+            rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: "_".to_owned(), lines: vec![body.fn_line], required: None,
+            from: Some("<caller>".to_owned()), to: Some("_".to_owned()), status: Some("param folded:statement".to_owned()), effect: None,
+            disposition: Some("folded:statement".to_owned()), why: Some("wildcard parameter".to_owned()), targets: Vec::new(), target: None, producer: None, home: None,
+            token: Some(format!("wild:{position}")), limitation: None, roles,
             });
     }
     // Call results (the model's T1 transport, with no fact of their own):
@@ -1942,7 +2120,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(status), why: None, targets, target: None, producer: None,
             // (D46: a result no receiving call's mark on its row states, where it went.)
-            home: result_homes.get(&r.arrow).map(|h| (*h).clone()), token: None, limitation: None,
+            home: result_homes.get(&r.arrow).map(|h| (*h).clone()), token: None, limitation: None, roles: Vec::new(),
             });
     }
 }
@@ -1980,31 +2158,99 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     // (D14: a caller's loan is the holder's to stop using; its lender's
     // loan doesn't end here.)
     let lenders: Vec<(String, String)> = lender.iter().filter(|_| !caller && !from.ends_with("()") && !from.ends_with('!')).map(|l| (from.to_owned(), l.clone())).collect();
-    let mut targets: Vec<FoldTarget> = Vec::new();
-    for (raw, name) in lenders.iter().chain(&holders) {
-        let var = target_var(raw, name);
-        if !targets.iter().any(|t| t.var == var) { targets.push(FoldTarget { var, line: None, facts: vec![ended.clone()], mark: None, home: None }); }
+    // tr2: an end owes a sentence tagged with it naming its lender (the
+    // caller, for a caller's loan, D14) and its holder: a place that held
+    // the loan, the call it was passed to (it ends when that returns), or
+    // the place whose use, store or drop ends it (`EndWhy`).
+    let _ = (&ended, &home_target);
+    let _ = &holders;
+    let mut holder_names: Vec<String> = ends.iter().flat_map(|&i| super::end_holder_names(body, table, &body.model.ends[i]))
+        .filter_map(|h| endpoint(&h)).collect();
+    if to.ends_with("()") || to.ends_with('!') {
+        holder_names.extend(endpoint(to));
+        // (A call as written, `(w.f)()`.)
+        holder_names.push(crate::expr_visitor_utils::display_text(to.trim_end_matches("()")));
     }
-    targets.extend(home_target(id, vec![ended.clone()]));
+    for &i in &ends {
+        use crate::facts::draw_model::EndWhy;
+        for why in &body.model.ends[i].why {
+            match why {
+                EndWhy::Region(h) => holder_names.extend(endpoint(h)),
+                EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
+                    | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) => holder_names.extend(endpoint(&h.name)),
+                EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
+            }
+        }
+        if let Some(call) = &body.model.ends[i].call_return { holder_names.extend(endpoint(call)); }
+    }
+    // (A loan a `for` loop's iterator keeps: the iterator holds it.)
+    if loan.is_some_and(|l| table.loop_long_loans(body.function).contains(&l)) {
+        holder_names.extend(["`for` loop's iterator", "iterator"].map(str::to_owned));
+    }
+    // (A desugared protocol's call by its construct, D52: `index_mut` is
+    // the indexing, `next` the `for` loop.)
+    let constructs: Vec<String> = holder_names.iter().flat_map(|h| match h.as_str() {
+        "index" | "index_mut" => &["indexing"][..],
+        "deref" | "deref_mut" => &["dereference", "deref"][..],
+        "next" | "into_iter" => &["`for` loop", "iterator"][..],
+        "branch" | "from_residual" => &["`?`"][..],
+        "call" | "call_mut" | "call_once" => &["call"][..],
+        _ => &[][..],
+    }).map(|w| (*w).to_owned()).collect();
+    holder_names.extend(constructs);
+    // (A macro's own loan: the invocation, "inside this macro invocation".)
+    if holder_names.iter().any(|h| h.ends_with('!')) { holder_names.push("macro".to_owned()); }
+    holder_names.retain(|h| !h.starts_with('<') && !h.is_empty());
+    // (The lender as its columns: a loan of `**d` borrows what d reaches,
+    // the columns the end frees, `lent_columns`.)
+    let mut lender_names: Vec<String> = lenders.iter().map(|(_, n)| n.clone()).collect();
+    if !lender_names.is_empty() {
+        lender_names.extend(ends.iter().flat_map(|&i| &body.model.ends[i].lent_columns).filter_map(|c| endpoint(c)));
+        lender_names.extend(loan.and_then(|l| table.loan(body.function, l)).into_iter().flat_map(|i| &i.columns).filter_map(|c| endpoint(c)));
+        // (A loan through a reference, `Lender::Deref`: the columns its end
+        // frees, the places that reference reaches, as the end's sample
+        // attaches them.)
+        if ends.iter().any(|&i| matches!(body.model.ends[i].lender, Some(crate::facts::draw_model::Lender::Deref(_)))) {
+            let held: BTreeSet<String> = holder_names.iter().cloned().collect();
+            lender_names.extend(ends.iter().flat_map(|&i| &body.model.ends[i].columns).filter_map(|c| endpoint(c)).filter(|c| !held.contains(c)));
+        }
+        // (A loan through a reference: what that reference points to.)
+        if let Some((_, targets)) = lenders.first().and_then(|(_, l)| super::deref_store_targets(body, &format!("*{l}"), end_row)) {
+            lender_names.extend(targets.iter().filter_map(|t| endpoint(&t.place.name)));
+        }
+    }
+    let mut roles: Vec<RoleReq> = Vec::new();
+    if caller { roles.push(role("lender", vec!["caller".to_owned()])); }
+    else if !lender_names.is_empty() { roles.push(role("lender", lender_names)); }
+    if !holder_names.is_empty() { roles.push(role("holder", holder_names)); }
+    let targets: Vec<FoldTarget> = Vec::new();
     let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if arrow { "drawn" }
-        else if targets.is_empty() { "exempt:temporaries" } else { "folded:statement" };
+        else if roles.is_empty() { "exempt:temporaries" } else { "folded:statement" };
+    // (A drawn release arrow names the holder it starts at and the lender
+    // it ends at.)
+    if arrow {
+        let line = panel(end_row).unwrap_or(0);
+        for r in roles.iter_mut() {
+            let by_arrow = if r.role == "lender" { lender.clone() } else { holder.clone() };
+            if let Some(n) = by_arrow.filter(|n| r.names.contains(n)) { r.stated.push(("arrow".to_owned(), n.clone(), line, n)); }
+        }
+    }
     // (D53's listed limitation: a caller's loan's holder end, D14, where
     // no mark on its row says it.)
     let unmarked = caller && status == "folded:statement";
-    if status.starts_with("exempt:") { targets.clear(); }
+    if status.starts_with("exempt:") { roles.clear(); }
     // (A co-holder given the loan's reference on the end's block and never
     // read, `x1` of `[x1, rest @ ..] => {}`: its borrow ends unused, here.)
     let unused: Vec<String> = ends.iter().flat_map(|&i| &body.model.ends[i].holders).filter(|h| h.unused_store)
         .map(|h| crate::expr_visitor_utils::display_text(&h.place.name)).collect();
     for h in unused.iter().filter(|_| status == "folded:statement" || status == "drawn") {
-        let fact = census_req("unused_holder", &[h]);
-        let mut targets: Vec<FoldTarget> = [lender.as_ref(), Some(h)].into_iter().flatten()
-            .map(|var| FoldTarget { var: var.clone(), line: None, facts: vec![fact.clone()], mark: None, home: None }).collect();
-        targets.extend(home_target(id, vec![fact.clone()]));
+        let _ = census_req("unused_holder", &[h]);
+        let targets: Vec<FoldTarget> = Vec::new();
+        let roles = vec![role("holder", vec![h.clone()])];
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: h.clone(), lines: panel(end_row).into_iter().collect(), required: None,
             from: Some(h.clone()), to: lender.clone(), status: Some("end folded:statement".to_owned()), effect: Some(id.clone()),
-            disposition: Some("folded:statement".to_owned()), why: Some("unused co-holder".to_owned()), targets, target: None, producer: None, home: None, token: None, limitation: None,
+            disposition: Some("folded:statement".to_owned()), why: Some("unused co-holder".to_owned()), targets, target: None, producer: None, home: None, token: None, limitation: None, roles,
         });
     }
     // (Named as its release arrow is drawn: from the holder to the lender.)
@@ -2012,7 +2258,7 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
         rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: lender.clone().or(holder.clone()).unwrap_or_default(), lines: panel(end_row).into_iter().collect(), required: None,
         from: holder.or_else(|| endpoint(to)), to: lender, status: Some(format!("end {status}")), effect: Some(id.clone()),
         disposition: Some(if status == "drawn" { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, token: None,
-        limitation: unmarked.then_some("caller_hold_unmarked"),
+        limitation: unmarked.then_some("caller_hold_unmarked"), roles,
         });
 }
 
@@ -2023,14 +2269,33 @@ fn param_arrival(body: &SingleBody, panel: &dyn Fn(usize) -> Option<usize>, row:
     id: &crate::facts::draw_model::EffectId, census_req: &dyn Fn(&'static str, &[&str]) -> Req,
     home_target: &dyn Fn(&crate::facts::draw_model::EffectId, Vec<Req>) -> Option<FoldTarget>) {
     let var = crate::expr_visitor_utils::display_text(to);
-    let caller = census_req("from_caller", &[]);
-    let mut targets = vec![FoldTarget { var: var.clone(), line: None, facts: vec![caller.clone()], mark: None, home: None }];
-    targets.extend(home_target(id, vec![caller]));
+    // (tr2: a sentence tagged with it names the binding and the caller.)
+    let _ = (census_req("from_caller", &[]), home_target);
+    let targets: Vec<FoldTarget> = Vec::new();
+    let roles = vec![role("source", vec!["caller".to_owned()]), role("destination", vec![var.clone()])];
     push_census(Census {
         rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: panel(row).into_iter().collect(), required: None,
         from: Some("<caller>".to_owned()), to: Some(var), status: Some("param folded:statement".to_owned()), effect: Some(id.clone()),
-        disposition: Some("folded:statement".to_owned()), why: None, targets, target: None, producer: None, home: None, token: None, limitation: None,
+        disposition: Some("folded:statement".to_owned()), why: None, targets, target: None, producer: None, home: None, token: None, limitation: None, roles,
         });
+}
+
+/// tr2: where the reference a borrow makes is kept when that isn't its
+/// written destination: the receiver a call stores it in, by the call's
+/// signature (`rows.push(&row)`, `w.push(first(rx))`: `rows`, `w`), or
+/// what the reference it is stored through points to (`*el = &t1`: refs;
+/// `*q = &v`: z). Empty where the destination keeps it.
+fn stored_keepers(body: &SingleBody, row: usize, to: &str, loan: Option<usize>) -> Vec<String> {
+    // (Only the call this borrow goes to on its row: a later call that
+    // stores what holds the reference, `vr.push(r)`, is that call's.)
+    if let Some((receiver, _)) = loan.filter(|_| to.ends_with("()")).and_then(|l| body.model.stored_in_receiver.get(&l)) {
+        return endpoint(receiver).into_iter().collect();
+    }
+    let Some((_, targets)) = super::deref_store_targets(body, to, row) else { return Vec::new() };
+    let mut out: Vec<String> = targets.iter().filter_map(|t| endpoint(&t.place.name)).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// D53: a transfer's statement a producer homed by D46 (no mark of its
@@ -2129,7 +2394,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             rule: "CENSUS.DROP", fn_line: body.fn_line, var: crate::expr_visitor_utils::display_text(&drop.label),
             lines: panel_lines(vec![drop.row]), required, targets,
             from: None, to: None, status: None, effect: Some(drop.id.clone()),
-            disposition: Some(disposition), why: Some(format!("route:{route};flag:{};projection:{:?}", drop.flag, drop.place.projection)), target: None, producer: None, home: None, token: None, limitation: None,
+            disposition: Some(disposition), why: Some(format!("route:{route};flag:{};projection:{:?}", drop.flag, drop.place.projection)), target: None, producer: None, home: None, token: None, limitation: None, roles: Vec::new(),
             });
     }
     // Dead regions: each connected region of checked code that never runs,
@@ -2144,7 +2409,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation: None,
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation: None, roles: Vec::new(),
             });
     }
     for (a, b) in loops {
@@ -2153,7 +2418,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation: None,
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation: None, roles: Vec::new(),
             });
     }
     for (line, names) in let_else {
@@ -2161,7 +2426,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             push_census(Census {
                 rule: "NOTE.CHECKED", fn_line: body.fn_line, var: n, lines: panel_lines(vec![line]),
                 required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["let_else"])), from: None, to: None, status: None,
-                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None,
+                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None, roles: Vec::new(),
                 });
         }
     }
@@ -2179,7 +2444,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation: None,
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation: None, roles: Vec::new(),
             });
     }
 }
@@ -2256,6 +2521,6 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
         disposition: Some(if !runs { "exempt:not_runtime" } else if target.is_some() { "verify:carrying_mark" } else { "unresolved:no_target" }.to_owned()),
         why: None, targets: Vec::new(),
         target: target.map(|(_, _, hash, events)| (if hash.is_some() { "dot" } else { "note" }, hash, events.join(" "))),
-        producer: transfer.producer.clone(), home: None, token: None, limitation: None,
+        producer: transfer.producer.clone(), home: None, token: None, limitation: None, roles: Vec::new(),
         });
 }
