@@ -64894,13 +64894,20 @@ fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
         // An irrefutable `if let t = s { return t.len(); }` in a loop body.
         ("inline_exit_nested_1013", "s@L64:dot:", "exits_only"),
         ("or_pattern_while_let_different_places", "x@L5:dot:", "exits_only"),
-        ("rv3_issues/1784_try_before_loop_assign", "i@L10:dot:", "exits_only"),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let ids: Vec<String> = rv_elements(&svg, id).into_iter().map(|(id, ..)| id).collect();
         assert!(ids.iter().any(|i| i.contains(tag)), "{name}: {id} {tag}: {ids:?}");
         assert_eq!(geof1_keys(name, &svg, "column-ends-without-scope-end"), Vec::<String>::new(), "{name}");
     }
+    // (t5a: 1784's i used to end on its `return` path's dot, `exits_only`,
+    // with its line running on to the loop's brace and stopping there with
+    // no mark. Its line now ends at the brace on the loop's runs-on mark,
+    // which states that i goes out of scope only at the exits: the column
+    // still ends on a stated end. Migrated, D39 geometry pin; the end is
+    // pinned in `t5a_merges_and_loops_end_their_lines_at_marks`.)
+    let svg = run_with_local_backend("rv3_issues/1784_try_before_loop_assign").timeline_panel_string();
+    assert_eq!(geof1_keys("rv3_issues/1784_try_before_loop_assign", &svg, "column-ends-without-scope-end"), Vec::<String>::new());
     for (name, prefix) in [("known_bugs/1686_box_shared_across_read", "i@"), ("known_bugs/1637_drop_holder_return", "guard@")] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         for (id, ..) in rv_elements(&svg, prefix) {
@@ -66398,4 +66405,57 @@ fn into_write_through_a_reborrowed_field_reference_changes_the_referent_not_the_
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("h's value is modified through q")), "h only holds the reference");
     assert!(rv_elements_by_id(&svg, "q>h@L57:arrow:").is_empty(), "no release into h, which q's reborrow never took from h's own value");
+}
+
+/// cx-rv3-t5a (geometry T5, merges and loops): pins for the merge and loop
+/// keys this round closes, each read against MIR and a rustc probe (the
+/// report's `probes/`). Each assertion fails on intO.
+#[test]
+fn t5a_merges_and_loops_end_their_lines_at_marks() {
+    if !single_mode() { return; }
+    let tip = |svg: &str, id: &str| tooltip_of_id(svg, id);
+    // A let-chain's `else` entered after a reference's last use: q's line
+    // ends at its last use (D30.2), and the lender's dot states the end
+    // (D12); no end dot floats on q's dead `else` lane.
+    let svg = run_with_local_backend("edition2024/chain_assigns_ref_no_else_603").timeline_panel_string();
+    assert!(rv_elements_by_id(&svg, "q@L22:dot:").is_empty(), "no end dot on q's dead else lane");
+    assert!(tip(&svg, "a@L22:dot:").is_some_and(|t| t.contains("last used at L20 by its holder q")));
+    let svg = run_with_local_backend("edition2024/if_let_chain").timeline_panel_string();
+    assert!(tip(&svg, "a@L14:dot:").is_some_and(|t| !t.contains("a's immutable borrow ends")), "a's line ended at L12");
+    // A guarded arm's attempt runs before its own bindings: the Some(x)
+    // lane runs on, lent, to the guard's row.
+    let svg = run_with_local_backend("edition2024/chain_multiline_split_1291").timeline_panel_string();
+    assert!(tip(&svg, "c@L95-97:branch_line:revoked_privilege").is_some(), "c's lane reaches the guard row");
+    // A nested `for` loop's iterator goes round at its own loop's brace,
+    // where it is dropped when that loop ends, never at the outer brace.
+    for (fixture, after) in [("p4_note_review", "(temporary_2)@L74-75:line"), ("scope_drop_edges", "(temporary_2)@L28-29:line")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        assert!(rv_elements_by_id(&svg, after).is_empty(), "{fixture}: no stroke past the inner loop's drop");
+    }
+    // A loop no normal path leaves: i's line ends at the loop's brace, on
+    // a mark (its scope ends only on the `return` and `?` paths).
+    let svg = run_with_local_backend("rv3_issues/1784_try_before_loop_assign").timeline_panel_string();
+    assert!(tip(&svg, "i@L12:dot:").is_some_and(|t| t.contains("still in scope while the loop keeps running")
+        && t.contains("goes out of scope only at the exits above")));
+    // Both arms leave the labelled block: the `break` that gave either a
+    // value jumps to the block's end, where the routes meet (E0382 after).
+    let svg = run_with_local_backend("rv3_issues/1755_labeled_both_arms_break").timeline_panel_string();
+    assert!(tip(&svg, "either@L7:dot:break_jump").is_some_and(|t| t.contains("still holds its resource")));
+    assert!(tip(&svg, "either@L11:dot:branch_join").is_some_and(|t| t.contains("may have been moved out")));
+    assert!(rv_elements_by_id(&svg, "either@L12-13:line").is_empty(), "no line starting after the block with no mark");
+    // A labelled block's value: the fall-through path's line reaches the
+    // block's end, where the routes meet.
+    let svg = run_with_local_backend("p4_result_loans").timeline_panel_string();
+    assert!(tip(&svg, "first@L28-31:line:full_privilege").is_some());
+    // A guard assigns z moved before the match: each arm its own lane; the
+    // next arm's entry join states the borrow checker's view.
+    let svg = run_with_local_backend("match_guard_assigns_moved_603").timeline_panel_string();
+    assert!(tip(&svg, "z@L7:dot:branch_join").is_some_and(|t| t.contains("can't prove that z holds a value here")));
+    assert!(rv_elements_by_id(&svg, "z@L6-7:line").is_empty(), "no trunk line stopping at the next arm");
+    // A nested loop's exit row: the merged state, never the bare
+    // "conditional above ends here" (D37.2).
+    let svg = run_with_local_backend("loop_struct_line_1031").timeline_panel_string();
+    let exit = tip(&svg, "s@L77:dot:branch_join").unwrap_or_default();
+    assert!(exit.contains("s may have no value after the loop: it may have none where the loop starts"), "{exit}");
+    assert!(!exit.contains("The conditional above ends here"), "{exit}");
 }

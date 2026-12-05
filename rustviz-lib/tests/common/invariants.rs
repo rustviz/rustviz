@@ -583,6 +583,10 @@ fn payload_move(d: &Dot, restricted: bool) -> bool {
             let clause = clause.strip_prefix("When ").and_then(|rest| rest.split_once(": ")).map_or(clause, |(_, c)| c);
             clause.ends_with(" is moved")
                 || clause.starts_with("Part of ") && clause.contains(" is moved")
+                // (An element's or field's move the clause itself calls a
+                // part: "arr[0]'s resource is moved to a (part of arr's
+                // resource)", after a guard's borrow on one dot.)
+                || clause.contains(" is moved") && clause.contains(&format!("(part of {}'s ", d.var))
                 || clause.starts_with("The pattern moves ")
                 || clause.starts_with("Move from the value inside ")
         })
@@ -1156,6 +1160,27 @@ mod unit {
         let scope = dot("p", 1, 155, "move owner_go_out_of_scope", false,
             "p's resource is moved / p goes out of scope");
         assert!(invs(&format!("{start}{scope}{partial}")).contains(&"line-after-column-ends"));
+    }
+
+    /// t5a: a guarded slice arm's one dot states the guard's borrow, its
+    /// end and the element's move (`[a, _] if c => …`): the move clause
+    /// calls the element part of the whole, and the line that goes on says
+    /// the whole can't be used. A whole move on such a dot is still caught.
+    #[test]
+    fn a_part_move_after_a_guard_borrow_allows_a_restricted_continuation() {
+        let start = [
+            header("p", 1), line("p", 1, 95, 155, "full_privilege"),
+            dot("p", 1, 95, "acquire", false, "init"),
+        ].concat();
+        let partial = line("p", 1, 155, 215, "full_privilege").replace("/>",
+            " data-tooltip-text=\"p is partially moved: p[0] was moved out, so p can't be used as a whole\"/>");
+        let lent = "p's resource is immutably borrowed by a reference / On the [a, _] path: p's resource is no longer immutably borrowed";
+        let part = dot("p", 1, 155, "static_lend static_reacquire move", false,
+            &format!("{lent} / p[0]'s resource is moved to a (part of p's resource)"));
+        assert!(!invs(&format!("{start}{part}{partial}")).contains(&"line-after-column-ends"));
+        // (Mutation control: the same dot moving the whole value.)
+        let whole = dot("p", 1, 155, "static_lend static_reacquire move", false, &format!("{lent} / p's resource is moved to a"));
+        assert!(invs(&format!("{start}{whole}{partial}")).contains(&"line-after-column-ends"));
     }
 
     #[test]

@@ -1077,6 +1077,21 @@ const SLANT: i64 = LINE_SPACE / 3;
 const JUMP_DX: f64 = 14.0;
 
 /// The branches dividing a place that leave `lane`, in fork order.
+/// What a forked branch's arm is entered with on its inactive stretches
+/// (its dashed lane beside another arm's code, from the fork): the fork
+/// cell, or where the model has none the state the lane the branch leaves
+/// has at the fork. Nothing for an arm entered without the value at all,
+/// past a guard that moved it, nor where the place is a reference no code
+/// past the fork reads. (A reference no longer used on the arm still
+/// holds its value.)
+fn inactive_entry(place: &crate::facts::draw_model::PlaceModel, branch: &PlaceBranch, arm: &crate::facts::draw_model::PlaceArm) -> Option<Permission> {
+    let fork = branch.fork?;
+    let parent = branch.lane.clone().unwrap_or_default();
+    branch.fork_cell.clone()
+        .or_else(|| place.plan.lanes.get(&parent).and_then(|l| l.spans.iter().filter(|s| s.from <= fork).last()).map(|s| s.state.clone()))
+        .filter(has_value).filter(|_| arm.entry.as_ref().is_none_or(Permission::has_value))
+}
+
 fn dividing<'a>(plan: &'a BTreeMap<String, PlaceBranch>, lane: &str) -> Vec<(&'a String, &'a PlaceBranch)> {
     let mut out: Vec<(&String, &PlaceBranch)> = plan.iter().filter(|(_, b)| b.forks && b.lane.as_deref() == Some(lane)).collect();
     out.sort_by_key(|(key, b)| (b.fork, b.join, (*key).clone()));
@@ -6869,6 +6884,23 @@ impl<'a> Ctx<'a> {
                         else { "borrow_end" }
                     };
                     let stated = lines.len();
+                    // (Whether the place's line is at the mark: a stroke of
+                    // the mark's lane covers its row, or the place gets its
+                    // value on it.)
+                    let covers = |lane: &str| self.place.plan.lanes.get(lane).is_some_and(|l| l.spans.iter().any(|sp| sp.from <= b.row && sp.to >= b.row));
+                    let mark_lane = crate::facts::draw_model::mark_lane(&self.place.plan.branches, b);
+                    let line_arrives = covers(&mark_lane)
+                        // (An arm's mark on its fork's own row: a slant from
+                        // the fork runs into it.)
+                        || self.place.plan.lanes.get(&mark_lane).and_then(|l| l.arm.as_ref())
+                            .and_then(|a| self.place.plan.branches.get(&a.branch)).is_some_and(|pb| pb.fork == Some(b.row))
+                        // (Or the arm's inactive stretch from its fork, which
+                        // runs to the arm's first mark.)
+                        || self.place.plan.lanes.get(&mark_lane).and_then(|l| l.arm.as_ref())
+                            .and_then(|a| self.place.plan.branches.get(&a.branch).filter(|pb| pb.forks).zip(Some(a.index)))
+                            .and_then(|(pb, index)| pb.arms.iter().find(|x| x.index == index).map(|arm| (pb, arm)))
+                            .is_some_and(|(pb, arm)| pb.fork.is_some_and(|f| f < b.row) && inactive_entry(self.place, pb, arm).is_some())
+                        || self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init));
                     for &index in &b.ends {
                         let end = &self.body.model.ends[index];
                         // (A folded end is stated by its note, on the end's own
@@ -7066,7 +7098,7 @@ impl<'a> Ctx<'a> {
                                     }
                                 }
                             }
-                        } else if let Some(holder) = holder.filter(|h| h.proven && self.live_at(h.before) != Some(false)) {
+                        } else if let Some(holder) = holder.filter(|h| h.proven && self.live_at(h.before) != Some(false) && line_arrives) {
                             // A holder the facts prove holds this loan, that no
                             // longer acts here (D12: its last read is on an
                             // earlier mark, so no release arrow starts from it).
@@ -7074,7 +7106,11 @@ impl<'a> Ctx<'a> {
                             // end still holds the value), so its dot says what
                             // ends and when it was last used, without claiming
                             // a use here. (A slot already dead there says
-                            // nothing: the lender's dot explains the end, D12.)
+                            // nothing: the lender's dot explains the end, D12.
+                            // Nor one whose line ends above the mark, on the
+                            // mark's lane: a let-chain's `else` entered after
+                            // the holder's last use has no line of it, and a dot
+                            // there would be on a dead holder.)
                             if end.reason == EndReason::LoanEnds {
                                 let (_, downgraded) = self.held_reference(holder, kind);
                                 events.push(holder_end_event(kind));
@@ -7095,7 +7131,10 @@ impl<'a> Ctx<'a> {
                             }
                         } else if !lender_side && end.columns.contains(name)
                             // (mf7: not on a holder repointed away from the loan, D12.)
-                            && !end.holders.iter().any(|h| h.repointed_away && h.place.name == *name) {
+                            && !end.holders.iter().any(|h| h.repointed_away && h.place.name == *name)
+                            // (Nor on a holder the facts prove held it, whose line
+                            // isn't at the mark, above: the lender's dot states it.)
+                            && !holder.is_some_and(|h| h.proven && !line_arrives) {
                             // The end is attached to this column (a parameter, a
                             // projected base) with no role the facts prove: state
                             // the exact loan's end or hand-off without inventing
@@ -9764,11 +9803,6 @@ fn render_with(
             let join_y = anchors.join.get(*key).copied();
             let parent = branch.lane.clone().unwrap_or_default();
             let parent_x = anchors.x_of(&parent);
-            // (What the arms are entered with: the fork cell, or where the
-            // model has none the state the lane the branch leaves has at
-            // the fork.)
-            let at_fork = branch.fork_cell.clone()
-                .or_else(|| place.plan.lanes.get(&parent).and_then(|l| l.spans.iter().filter(|s| s.from <= fork).last()).map(|s| s.state.clone()));
             let labels = body.arm_labels.get(*key).cloned().unwrap_or_default();
             for arm in &branch.arms {
                 let lane = arm_lane(&parent, key, arm.index);
@@ -9798,10 +9832,7 @@ fn render_with(
                 }
                 // Where the arm's own rows are: HIR's, else its strokes'.
                 let own = rows.or_else(|| Some((drawn.iter().map(|&(p, _)| p).min()?, drawn.iter().map(|&(_, q)| q).max()?)));
-                // (Not for an arm entered without the value at all, past a
-                // guard that moved it: what it enters with holds nothing. A
-                // reference no longer used still holds its value.)
-                let entry = at_fork.clone().filter(has_value).filter(|_| arm.entry.as_ref().is_none_or(Permission::has_value));
+                let entry = inactive_entry(place, branch, arm);
                 // (Where the table has no cell on the arm's edge into the
                 // join, the model's run along that edge says what it holds,
                 // task B2's `exit`.)
