@@ -1417,7 +1417,7 @@ pub(crate) fn attach_rule<'r>(
 pub(crate) fn operand_names<'tcx>(
     tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
     operand: &rustc_middle::mir::Operand<'tcx>, at: rustc_middle::mir::Location,
-) -> Vec<(String, &'static str, Option<rustc_middle::mir::Location>, Option<Place<'tcx>>)> {
+) -> Vec<(String, &'static str, Option<rustc_middle::mir::Location>, Option<Place<'tcx>>, Option<rustc_middle::mir::Location>)> {
     use rustc_middle::mir::Operand;
     use super::flow::Origin;
     let (place, kind) = match operand {
@@ -1426,7 +1426,7 @@ pub(crate) fn operand_names<'tcx>(
         _ => return Vec::new(),
     };
     if let Some(name) = facts.bindings.locals.get(&place.local) {
-        return vec![(name.clone(), kind, None, None)];
+        return vec![(name.clone(), kind, None, None, None)];
     }
     let provenance = flow.flow.value(place, at, flow.stop());
     let Some(all) = provenance.complete() else { return Vec::new() };
@@ -1439,20 +1439,36 @@ pub(crate) fn operand_names<'tcx>(
         Some(StatementKind::Assign(a)) if matches!(a.1, Rvalue::Ref(_, kind, _) if matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }) == mutable)));
     let name = |traced: &super::flow::Traced<'tcx>| match &traced.origin {
         Origin::Borrow { mutable, .. } if !same_kind(*mutable, &traced.through) => None,
-        Origin::Borrow { mutable, referent, .. } => match &**referent {
-            Origin::Place(p) => named(p).map(|name| (name, if *mutable { "LendMut" } else { "Lend" }, Some(*p))),
+        Origin::Borrow { mutable, referent, at: borrowed_at } => match &**referent {
+            Origin::Place(p) => named(p).map(|name| (name, if *mutable { "LendMut" } else { "Lend" }, Some(*p), None)),
+            // (A borrow of a temporary that is itself a borrow of the same
+            // kind of a named place: an operator's `&b` of a reference `b`,
+            // which MIR reborrows first, `_21 = &(*_2); _20 = &_21` for
+            // `item > largest`. The call borrows that place.)
+            Origin::Temporary(t) => {
+                let inner = flow.flow.value(*t, *borrowed_at, flow.stop());
+                let [t] = inner.complete()? else { return None };
+                match &t.origin {
+                    // (Its loan is that borrow's, where it is made.)
+                    Origin::Borrow { mutable: m, referent, at: inner } if m == mutable && same_kind(*m, &t.through) => match &**referent {
+                        Origin::Place(q) => named(q).map(|name| (name, if *mutable { "LendMut" } else { "Lend" }, Some(*q), Some(*inner))),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
             _ => None,
         },
-        Origin::Place(p) => named(p).map(|name| (name, if traced.copied { "Copy" } else { "Move" }, Some(*p))),
+        Origin::Place(p) => named(p).map(|name| (name, if traced.copied { "Copy" } else { "Move" }, Some(*p), None)),
         Origin::CallResult { call, projection } if projection.is_empty() && all.len() == 1 => match &body[call.block].terminator().kind {
-            TerminatorKind::Call { func, fn_span, .. } => callee_name(tcx, func, *fn_span).map(|name| (name, kind, None)),
+            TerminatorKind::Call { func, fn_span, .. } => callee_name(tcx, func, *fn_span).map(|name| (name, kind, None, None)),
             _ => None,
         },
         _ => None,
     };
     let names: Option<Vec<_>> = all.iter().map(|traced| {
-        let (name, how, origin) = name(traced)?;
-        Some((name, how, (all.len() > 1).then(|| traced.via.last().copied()).flatten(), origin))
+        let (name, how, origin, loan_at) = name(traced)?;
+        Some((name, how, (all.len() > 1).then(|| traced.via.last().copied()).flatten(), origin, loan_at))
     }).collect();
     names.unwrap_or_default()
 }
@@ -1769,6 +1785,52 @@ pub(crate) fn starts_panic<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Op
     let parent = tcx.parent(def_id);
     matches!(tcx.def_kind(parent), rustc_hir::def::DefKind::Mod)
         && matches!(tcx.def_path_str(parent).as_str(), "core::panicking" | "std::panicking")
+}
+
+/// Whether a never-returning call at the end of `bb` is reached only through
+/// a branch whose other way goes on along the call's own row, so that the
+/// row also goes on normally and the call's cleanup is a "might panic
+/// here" note (D41), not the row's only way on: `Some("panics")` when the
+/// branch is decided inside the same macro invocation as the call
+/// (`assert!(c)` expands to `if !c { panic(..) }`: the student wrote the
+/// check, not a panic path), `Some("runs")` when a branch the student
+/// wrote decides it on the call's row (`if d { panic!("no"); }` on one
+/// line, G3). `None`: the call is on a path of its own (a `panic!` in an
+/// arm on its own rows, c9_06), or not decided by a branch at all.
+pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rustc_middle::mir::BasicBlock) -> Option<&'static str> {
+    let outer = |mut span: rustc_span::Span| {
+        while span.from_expansion() { span = span.ctxt().outer_expn_data().call_site; }
+        span
+    };
+    let TerminatorKind::Call { fn_span, .. } = &body[bb].terminator().kind else { return None };
+    let site = outer(*fn_span);
+    let line = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.lo()).line;
+    // (Whether `bb` is reachable from `from`.)
+    let reaches = |from: rustc_middle::mir::BasicBlock| {
+        let mut seen = BTreeSet::new();
+        let mut work = vec![from];
+        while let Some(b) = work.pop() {
+            if b == bb { return true; }
+            if seen.insert(b) { work.extend(body[b].terminator().successors()); }
+        }
+        false
+    };
+    let doms = body.basic_blocks.dominators();
+    let mut block = bb;
+    while let Some(up) = doms.immediate_dominator(block) {
+        // (The branch that decides the call: one of its ways on doesn't
+        // reach it. `assert!`'s condition keeps its written span, inside
+        // the invocation.)
+        if matches!(body[up].terminator().kind, TerminatorKind::SwitchInt { .. })
+            && body[up].terminator().successors().any(|s| !reaches(s)) {
+            let decided = outer(body[up].terminator().source_info.span);
+            return if fn_span.from_expansion() && site.contains(decided) { Some("panics") }
+                else if line(decided) == line(site) { Some("runs") }
+                else { None };
+        }
+        block = up;
+    }
+    None
 }
 
 /// An overloaded operator's method as written in operator syntax
@@ -6458,7 +6520,7 @@ impl BodyModel {
                     continue;
                 }
               }
-              for (name, how, alternative, origin) in operand_names(tcx, body, facts, &flow, &arg.node, at) {
+              for (name, how, alternative, origin, loan_at) in operand_names(tcx, body, facts, &flow, &arg.node, at) {
                 // (The operand as MIR passes it: a temporary's defining
                 // borrow or move names the projected place, `*b`, `v[_]`.)
                 let passed = match &arg.node {
@@ -6480,8 +6542,10 @@ impl BodyModel {
                         _ => (Arrow::Borrow { lender: name.clone(), holder: to.clone(), kind: "shared", row }, "Lend"),
                     };
                     // (The temporary's reaching store, from the value-flow service.)
-                    let defining = passed.filter(|p| p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local))
-                        .and_then(|p| flow.value(p, at)).and_then(|t| t.via.first().copied())
+                    // (Through a temporary's own borrow, `&b` of a reborrow of
+                    // `*b`: that borrow, `operand_names`.)
+                    let defining = loan_at.or_else(|| passed.filter(|p| p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local))
+                        .and_then(|p| flow.value(p, at)).and_then(|t| t.via.first().copied()))
                         .filter(|l| l.statement_index < body[l.block].statements.len());
                     let edge = target.map(|t| format!("{at:?} -> {:?}", t.start_location()));
                     // (Its loan: the borrow its reaching store makes.)

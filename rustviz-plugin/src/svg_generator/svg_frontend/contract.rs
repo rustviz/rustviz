@@ -1779,12 +1779,20 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             crate::facts::schema::ScopeDrop::Conditional | crate::facts::schema::ScopeDrop::ByPath => "drops_if_init",
             _ => drop.how,
         });
-        let required = (!no_op).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome",
+        // D41: a drop only an unwind reaches is an optional note, off by
+        // default: required only with `RV_UNWIND_NOTES=1`, or where the
+        // unwind is the path's only way on (a panic the student wrote, not
+        // one decided inside its own macro invocation, `assert!`).
+        let written_panic = drop.id.occurrence.exit.and_then(|at| body.diverging.get(&at))
+            .is_some_and(|(_, panics, checked)| *panics && checked.is_none());
+        let optional = drop.route == crate::facts::schema::DropRoute::Unwind && !written_panic && !super::single::unwind_notes();
+        let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome",
             &[how, route, &label, if drop.frees_box { "box" } else { "" }]));
         let targets = target.as_ref().map(|(var, line)| FoldTarget {
             var: var.clone(), line: Some(*line), facts: required.iter().cloned().collect(), mark: None,
         }).into_iter().collect();
         let disposition = if no_op { "proven_no_op".to_owned() }
+            else if optional { "optional:unwind_note_off".to_owned() }
             else if let Some((var, line)) = &target { format!("emitted:{var}@L{line}") }
             else { "unresolved:no_displayed_boundary".to_owned() };
         push_census(Census {
@@ -1854,6 +1862,14 @@ pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'sta
 pub(super) fn transport(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
     target: Option<(&str, usize, Option<u64>, &[&'static str])>) {
     transport_in(body, transfer, target, None);
+}
+
+/// D44: `transport`, stated on whichever mark of `var` on `line` its
+/// statement went to (a dot, a call's icon or a stroke across the row):
+/// the census checks the marks of that column there, not one exact mark.
+pub(super) fn transport_homed(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, var: &str, line: usize) {
+    transport_in(body, transfer, Some((var, line, None, &[])), None);
+    OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() { c.target = None; });
 }
 
 /// `transport`, on the margin note whose `detail` (`statement_note`) is given.

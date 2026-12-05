@@ -5913,6 +5913,9 @@ thread_local! {
     /// event's wording would name the column for the part it passes
     /// (`b.name` of `grow(&mut b.name)` drawn on `b`).
     static ARROW_CALL_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// D43: what the logo of a given arrow out of a call says of the calls
+    /// whose results went into that call (no arrow is drawn between calls).
+    static ARROW_LOGO_NOTES: std::cell::RefCell<BTreeMap<usize, Vec<String>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Loan id(s) of each given release arrow (`Arrow::Release`), read beside
     /// `state_table.end_loans` in `render_arrow`.
     static ARROW_LOANS: std::cell::RefCell<BTreeMap<usize, Vec<usize>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -5952,6 +5955,24 @@ pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
 /// tr3: the call icon titles of the next `render_given_arrows`.
 pub(super) fn set_given_call_titles(titles: BTreeMap<usize, String>) {
     ARROW_CALL_TITLES.with(|t| *t.borrow_mut() = titles);
+}
+
+/// D43: what a call's result passed straight into another call
+/// (`Box::new(String::from(..))`) is, said where it is stated: the
+/// receiving call's logo.
+pub(super) fn call_into_call_title(from: &crate::svg_generator::data::Function, to: &crate::svg_generator::data::Function) -> String {
+    let destination = styled_name_html(&to.name);
+    if from.result_try.is_some() {
+        hover_messages::callable_result(&destination, from, None)
+    } else {
+        let value = hover_messages::function_result_value(from);
+        format!("The {} is passed to {destination}", value.trim_start_matches("the "))
+    }
+}
+
+/// D43: the logo notes of the next `render_given_arrows`.
+pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<String>>) {
+    ARROW_LOGO_NOTES.with(|t| *t.borrow_mut() = notes);
 }
 
 fn given_arrow(id: usize) -> bool {
@@ -6018,48 +6039,8 @@ pub(super) fn render_given_arrows(
     let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets,
         painted_dots: glyphs.into_iter().collect(), ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
-    // Call-into-call transfers (`String::from -> Box::new`) have no column
-    // endpoint; draw them alongside the timelines just like `render_argument_results`.
-    let mut per_row = BTreeMap::<usize, i64>::new();
-    const SPACING: i64 = 82;
-    let out = &mut output.get_mut(&-1).unwrap().0;
-    for &(row, ref event) in events {
-        let (from, to) = ResourceAccessPoint_extract(event);
-        let (ResourceTy::Value(ResourceAccessPoint::Function(from)), ResourceTy::Value(ResourceAccessPoint::Function(to))) =
-            (from, to) else { continue };
-        let slot = per_row.entry(row).or_default();
-        let x = i64::from(width) + 10 + *slot * SPACING;
-        *slot += 1;
-        let y = get_y_axis_pos(row) as i64;
-        let destination = styled_name_html(&to.name);
-        let title = if from.result_try.is_some() {
-            hover_messages::callable_result(&destination, from, None)
-        } else {
-            let value = hover_messages::function_result_value(from);
-            format!("The {} is passed to {destination}", value.trim_start_matches("the "))
-        };
-        let title = ARROW_TITLES.with(|t| t.borrow().get(&event.get_id()).cloned()).unwrap_or(title);
-        let kind = rv_attrs::external_event_name(event);
-        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row)
-            .identity(&arrow_identity(event.get_id())).attrs();
-        let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
-        let head = format!("{},{} {},{y} {},{}", x + 38, y - 5, x + 48, x + 38, y + 5);
-        out.arrows.push_str(&format!(
-            "<g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{}><polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{shaft}\" style=\"fill: none;\"/><polygon points=\"{head}\" class=\"arrow-head\"/></g>\n",
-            rv(rv_attrs::ARROW),
-        ));
-        let producer = FunctionLogoData {
-            x, y: y + 5, hash: from.hash, title: hover_messages::function_logo_title(from), rv: rv(rv_attrs::FN),
-        };
-        let consumer = FunctionLogoData {
-            x: x + 58, y: y + 5, hash: to.hash, title: hover_messages::function_logo_title(to), rv: rv(rv_attrs::FN),
-        };
-        for logo in [producer, consumer] {
-            out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
-        }
-        dots.lanes.painted_bottom = dots.lanes.painted_bottom.max((y + 7) as f64);
-    }
-    let width = width + (per_row.values().copied().max().unwrap_or(0) * SPACING) as i32;
+    // (D43: no call-into-call arrow is given, `String::from -> Box::new`:
+    // its title is on the receiving call's logo, `call_into_call_title`.)
     let painted = dots.lanes.painted_bottom;
     let t = std::time::Instant::now();
     dots.flush(output, registry);
@@ -6070,6 +6051,7 @@ pub(super) fn render_given_arrows(
     ARROW_ENDS.with(|e| e.set(None));
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_CALL_TITLES.with(|t| t.borrow_mut().clear());
+    ARROW_LOGO_NOTES.with(|t| t.borrow_mut().clear());
     ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
     ARROW_PATHS.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
@@ -8175,11 +8157,14 @@ fn render_generic_arrow(
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
     
+            // (D43: the calls whose results went into this one, stated here.)
+            let notes = given_arrow(external_event.get_id()).then(|| ARROW_LOGO_NOTES.with(|t| t.borrow().get(&external_event.get_id()).cloned())).flatten();
+            let logo = hover_messages::function_logo_title(from_function);
             let function_data = FunctionLogoData {
                 x: logo_x,
                 y: y2 + 5,
                 hash: from_function.hash.to_owned() as u64,
-                title: hover_messages::function_logo_title(from_function),
+                title: match notes { Some(notes) if !notes.is_empty() => format!("{logo}: {}", notes.join(". ")), _ => logo },
                 rv: Rv::new(rv_attrs::FN).event(rv_attrs::external_event_name(external_event))
                     .var(&from_function.name).to(&rv_attrs::party_name(to_variable)).row(*line_number)
                     .identity(&arrow_identity(external_event.get_id())).attrs(),
@@ -8246,6 +8231,14 @@ fn render_generic_arrow(
                 if let Some(destination) = destination {
                     title.push_str(&styled_name_html(destination));
                     title.push('.');
+                }
+            }
+            // (D43: what this call receives from calls with no column.)
+            if let Some(notes) = given_arrow(id).then(|| ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned())).flatten() {
+                for note in notes {
+                    if !title.ends_with('.') { title.push('.'); }
+                    title.push(' ');
+                    title.push_str(&note);
                 }
             }
             if let Some(checked) = unreachable {

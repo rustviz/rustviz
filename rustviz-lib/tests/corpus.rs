@@ -29878,7 +29878,9 @@ fn issue_1972_last_use_preserves_binding_and_permission_clauses() {
         // each pass; an earlier pin said L11, the `if`'s `}`.)
         for (var, end) in [("a", 12), ("d", 21)] {
             assert!(rv_elements(&svg, &format!("{var}@L")).iter().all(|(id, ..)| !id.contains(":dot:branch_join")), "{var}");
-            assert!(tooltip_of_id(&svg, &format!("{var}@L{end}:dot:ref_go_out_of_scope")).is_some_and(|t| t == format!("{var} goes out of scope at the end of each pass")), "{var}");
+            // (vis3: with D31's clause for a reference, as the loop-end
+            // mark had it: nothing is dropped.)
+            assert!(tooltip_of_id(&svg, &format!("{var}@L{end}:dot:ref_go_out_of_scope")).is_some_and(|t| t == format!("{var} goes out of scope at the end of each pass; nothing is dropped")), "{var}");
         }
     } else {
         for clause in ["a isn't moved in any of the branches above",
@@ -53574,8 +53576,15 @@ fn shared_iterator_still_holds_loan_on_continuing_segment_1951() {
         check_review_tip(&svg, "v@L11:branch_line:full_privilege",
             &["v is the owner of the resource"], &[iterator, sharing]);
     }
-    check_review_tip(&svg, mode_text("v@L12-13:line:full_privilege", "v@L12-14:line:full_privilege"),
-        &["v is the owner of the resource"], &[iterator, sharing]);
+    // (vis3: the single renderer's loop join is on the body's `}` (L12),
+    // where MIR's back edge ends the pass's storage (vis2's rows fix), so
+    // the stroke after the loop is drawn in two touching pieces, L12-13
+    // and L13-14, with one state. Each must say it.)
+    let after: &[&str] = if single_mode() { &["v@L12-13:line:full_privilege", "v@L13-14:line:full_privilege"] }
+        else { &["v@L12-13:line:full_privilege"] };
+    for id in after {
+        check_review_tip(&svg, id, &["v is the owner of the resource"], &[iterator, sharing]);
+    }
 }
 
 #[test]
@@ -55562,7 +55571,10 @@ fn issue_1966_copy_value_reaches_its_storage_end() {
     let svg = run_with_local_backend("for_copy_elems_1372").timeline_panel_string();
     let marks = rv_elements(&svg, "y@L18:dot:owner_go_out_of_scope");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
-    assert_review_title(title, &["y goes out of scope"], &["is dropped"]);
+    // (vis3: y is a Copy `i32`; no drop is claimed. D31's per-pass wording
+    // says so, "y goes out of scope at the end of each pass; nothing is
+    // dropped", which the bare "is dropped" matched: the false claims are.)
+    assert_review_title(title, &["y goes out of scope"], &["y is dropped", "value is dropped", "resource is dropped", "Its value", "Its resource"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // MIR copies the item into y once. Both the printing path (bb15)
     // and the bypass (bb16) enter bb17 before StorageDead of y, with y
@@ -57065,7 +57077,10 @@ fn value_origins_nested_same_function_calls() {
     // Two different MIR Call terminators have the same DefId. The inner
     // add returns i32 (Copy); identity returns String (not Copy).
     for (fixture, id, producer, consumer) in [
-        ("rv3_value_origins", "identity>identity@L30:arrow:move", "identity", "identity"),
+        // (vis3, D43: `identity(identity(..))` passes a call's result into a
+        // call: no arrow is drawn between them; the receiving call's logo,
+        // where the outer call's result goes into `nested`, states it.)
+        ("rv3_value_origins", "identity>nested@L30:fn:move", "identity", "identity"),
     ] {
         let tip = origin_tip(fixture, id);
         // (D17: the producer is named as written, `add`, not `add()`.)
@@ -57442,7 +57457,7 @@ fn contract_calibration_cal1o() {
     #[derive(Debug)]
     enum Want { NoForbidden(&'static str), Forbidden(&'static str), NoMissing(&'static str, &'static [&'static str]),
         Missing(&'static str, &'static [&'static str]), NotRequired(&'static str, &'static [&'static str]),
-        Required(&'static str, &'static [&'static str]) }
+        Required(&'static str, &'static [&'static str]), Undrawn }
     use Want::*;
     let pins: &[(&str, &str, &str, &str, usize, Want)] = &[
         // Forbidden false alarms.
@@ -57455,10 +57470,15 @@ fn contract_calibration_cal1o() {
         // loop's end, so a's shared stroke now starts at L50, not L49.)
         ("F034", "rv3_option_holder_title_1880", "line", "a", 50, NoForbidden("G6.F1")),
         ("F036", "for_break_borrow_end", "line", "w", 27, NoForbidden("G6.F1")),
-        ("F001", "p4_iterator_review", "arrow", "Box::leak", 13, NoForbidden("ARROW.F3")),
-        ("F016", "known_bugs/1715_nested_downgrade", "arrow", "id", 9, NoForbidden("ARROW.F3")),
-        ("F023", "known_bugs/1715_nested_downgrade", "arrow", "downgrade", 36, NoForbidden("ARROW.F3")),
-        ("F028", "known_bugs/1715_nested_downgrade", "arrow", "id", 18, NoForbidden("ARROW.F3")),
+        // (vis3, D43: these were call -> call arrows, `Box::leak(..)` into
+        // `std::iter::once`, `downgrade(..)` into `id`, `id(..)` into `push`
+        // and `pass`, with no column at either end. D43 draws no such arrow,
+        // so the ARROW.F3 false alarm has no mark left to judge: pin that it
+        // stays undrawn.)
+        ("F001", "p4_iterator_review", "arrow", "Box::leak", 13, Undrawn),
+        ("F016", "known_bugs/1715_nested_downgrade", "arrow", "id", 9, Undrawn),
+        ("F023", "known_bugs/1715_nested_downgrade", "arrow", "downgrade", 36, Undrawn),
+        ("F028", "known_bugs/1715_nested_downgrade", "arrow", "id", 18, Undrawn),
         ("F004", "loop_exit_kept_1000", "dot", "s", 24, NoForbidden("REASSIGN.F1")),
         ("F026", "loop_exit_kept_1000", "dot", "p", 60, NoForbidden("REASSIGN.F1")),
         ("F005", "edition2024/progen_1968_6607_nested_caller_return", "dot", "r2", 10, NoForbidden("REL.F4")),
@@ -57521,14 +57541,15 @@ fn contract_calibration_cal1o() {
         let marks: Vec<_> = judged.iter().filter(|m| m.elem == *elem && m.var == *var && m.line == *line).collect();
         let has = |v: &[(String, String, String, Vec<String>)], rule: &str, args: &[&str]| v.iter()
             .any(|q| q.0 == rule && (args.is_empty() || q.3.iter().map(String::as_str).eq(args.iter().copied())));
-        let ok = !marks.is_empty() && match want {
+        let ok = if matches!(want, Undrawn) { marks.is_empty() } else { !marks.is_empty() && match want {
             NoForbidden(rule) => !marks.iter().any(|m| m.forbidden.iter().any(|q| q.0 == *rule)),
             Forbidden(rule) => marks.iter().any(|m| m.forbidden.iter().any(|q| q.0 == *rule)),
             NoMissing(rule, args) => !marks.iter().any(|m| has(&m.missing, rule, args)),
             Missing(rule, args) => marks.iter().any(|m| has(&m.missing, rule, args)),
             NotRequired(rule, args) => !marks.iter().any(|m| has(&m.required, rule, args)),
             Required(rule, args) => marks.iter().any(|m| has(&m.required, rule, args)),
-        };
+            Undrawn => unreachable!(),
+        } };
         if !ok { failures.push(format!("{uid} {fixture} {var}@{line} {elem}: want {want:?}, got {marks:#?}")); }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -57917,9 +57938,13 @@ fn single_scope_refcell_temporary_guards_drop_on_their_statement() {
     // try_borrow_mut succeeds after each statement in the rustc probe.
     // (intT1e: ast-capture states the RefMut guard's drop on c's dot, with
     // the runtime borrow it releases; that is the same MIR drop.)
-    for (row, expr) in [(5, "The temporary RefMut guard is dropped here"), (6, "temporary created by c.borrow() is dropped here")] {
+    // (vis3, D42: the Ref has a temporary's column, whose drop mark says
+    // "(temporary 2), the temporary created by c.borrow(), is dropped at the
+    // end of this statement": the same MIR drop, after println.)
+    for (row, exprs) in [(5, &["The temporary RefMut guard is dropped here"][..]),
+        (6, &["temporary created by c.borrow() is dropped here", "the temporary created by c.borrow(), is dropped at the end of this statement"][..])] {
         let text = single_scope_row_text("book/c15_07_refcell_borrow_mut", row, None);
-        assert!(text.contains(expr), "{text}");
+        assert!(exprs.iter().any(|expr| text.contains(expr)), "{text}");
         assert!(!text.contains("c's value is dropped here") && !text.contains("c's resource is dropped"), "the guard drops, not the RefCell: {text}");
     }
 }
@@ -57931,7 +57956,11 @@ fn single_scope_owned_temporaries_drop_on_their_statement() {
     // temporaries, each destroyed on the normal statement continuation.
     for (fixture, row, expr) in [("book/c10_03_trait_impl", 18, "t.summarize()"), ("book/c13_06_iter_map_collect", 4, "vec![2, 3, 4]")] {
         let text = single_scope_row_text(fixture, row, None);
-        assert!(text.contains(&format!("temporary created by {expr} is dropped here")), "{fixture}: {text}");
+        // (vis3, D42: a temporary with its own column states its drop on its
+        // drop mark, "the temporary created by t.summarize(), is dropped at
+        // the end of this statement".)
+        assert!(text.contains(&format!("temporary created by {expr} is dropped here"))
+            || text.contains(&format!("the temporary created by {expr}, is dropped at the end of this statement")), "{fixture}: {text}");
     }
 }
 
@@ -58337,27 +58366,35 @@ fn single_call_results_keep_typed_projections() {
         ("pair>name@", "Move of field name of the value returned by pair", "Move from pair to name"),
         ("pair>count@", "Copy of field count of the value returned by pair", "count receives the value returned by pair"),
         ("pair>caller@", "Move of field name of the value returned by pair", "The caller receives the value returned by pair"),
-        ("pair>consume@", "Copy of field count of the value returned by pair", "The value returned by pair is passed to consume"),
+        // (vis3, D43: `consume(pair().count)` passes a call's result straight
+        // into a call. pass_field has no column at all, so no arrow is drawn
+        // and no mark is there to state it; the false wording stays out.)
+        ("pair>consume@", "", "The value returned by pair is passed to consume"),
         ("optional>payload@", "Some payload", "Move from optional to payload"),
         ("tuple>text@", "Move of field 0", "Move from tuple to text"),
         ("tuple>number@", "Copy of field 1", "number receives the value returned by tuple"),
     ] {
         let marks = rv_elements(&svg, prefix);
-        assert!(marks.iter().any(|(_, text, ..)| text.contains(required)), "{prefix} missing {required:?}: {marks:?}");
+        if required.is_empty() { assert!(!marks.iter().any(|(id, ..)| id.contains(":arrow:")), "{prefix}: D43, no call-to-call arrow: {marks:?}"); }
+        else { assert!(marks.iter().any(|(_, text, ..)| text.contains(required)), "{prefix} missing {required:?}: {marks:?}"); }
         assert!(!marks.iter().any(|(_, text, ..)| text.contains(forbidden)), "{prefix} false {forbidden:?}: {marks:?}");
     }
-    let forwarded = run_with_local_backend("anonymous_call").timeline_panel_string();
-    assert_eq!(rv_elements(&forwarded, "world_slice>push_str@").iter()
-        .filter(|(id, ..)| id.contains(":arrow:")).count(), 1, "one transferred reference, one arrow");
     // Coalescing keeps the true reference clause: MIR reborrows the &str
     // returned by these producers, then passes that reference to the call.
-    for (fixture, prefix) in [("anonymous_call", "world_slice>push_str@"),
-        ("book/c10_06_longest", "as_str>longest@"), ("book/m_12_method_chain_trim_len", "trim>len@")]
+    // (vis3, D43: a call's result passed into a call has no arrow; the
+    // receiving call's mark, its icon beside z (push_str) or its logo on
+    // its arrow into a column (longest, len), states it, once.)
+    for (fixture, prefix, clause) in [("anonymous_call", "world_slice>push_str@", "push_str receives a shared reference to the string slice returned by world_slice"),
+        ("book/c10_06_longest", "as_str>longest@", "longest receives a shared reference to the string slice returned by string1.as_str"),
+        ("book/m_12_method_chain_trim_len", "trim>len@", "len receives a shared reference to the string slice returned by s.trim")]
     {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
-        let arrows: Vec<_> = rv_elements(&svg, prefix).into_iter().filter(|(id, ..)| id.contains(":arrow:")).collect();
-        assert_eq!(arrows.len(), 1, "{fixture}: one transferred reference");
-        assert!(arrows[0].1.contains("receives a shared reference to the string slice"), "{fixture}: {:?}", arrows[0]);
+        assert!(rv_elements_by_id(&svg, prefix).is_empty(), "{fixture}: D43, no call-to-call arrow");
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let stating: Vec<(&str, String)> = doc.descendants().filter_map(|n| Some((n.attribute("data-rv-kind")?, common::contract::clean(n.attribute("data-tooltip-text")?))))
+            .filter(|(_, t)| t.contains(clause)).collect();
+        assert_eq!(stating.len(), 1, "{fixture}: {clause:?} once: {stating:?}");
+        assert!(matches!(stating[0].0, "call" | "fn"), "{fixture}: on the receiving call's mark: {:?}", stating[0]);
     }
     // The payload is extracted on the arm's row, but get still receives
     // &o on the call row. Its argument mark must survive that separation.
@@ -58884,9 +58921,11 @@ fn single_m0_value_identity() {
         ("if_let_temp_exit_fork_1360", "pop>s@L12:arrow:move",
             "Move of the Some payload of the value returned by make().pop to s",
             "Move from pop to s"),
-        ("book/x14_nested_string_fn", "shout>shout@L6:arrow:move",
+        // (vis3, D43: a call's result passed into a call has no arrow; the
+        // receiving call's logo, on its arrow into the column, states it.)
+        ("book/x14_nested_string_fn", "shout>s@L6:fn:move",
             "The value returned by shout is passed to shout", "Move from shout to s"),
-        ("box_contents_move", "String::from>Box::new@L4:arrow:move",
+        ("box_contents_move", "Box::new>b@L4:fn:move",
             "The value returned by String::from is moved into a P value, which is passed to Box::new || The value returned by String::from is moved into a P value passed to Box::new",
             "The value returned by String::from is passed to Box::new"),
         ("rv3_m0_value_identity", "a>take@L50:arrow:move",
@@ -59430,7 +59469,12 @@ fn single_t2_result_census_keeps_distinct_calls() {
     let closure: Vec<_> = results.iter().filter(|c| c["effect"]["body"] == "apply").collect();
     assert_eq!(closure.len(), 1, "apply returns one call result");
     assert_eq!(closure[0]["to"], "<caller>");
-    assert!(closure[0]["targets"].as_array().unwrap().iter().any(|t| t["var"] == "f"));
+    // (vis3, D40.1: the closure call's result is drawn, an arrow from f's
+    // column to the caller, "The caller receives the value returned by f";
+    // before D40.1 it was folded onto f's mark.)
+    assert!(closure[0]["status"] == "return drawn" || closure[0]["targets"].as_array().unwrap().iter().any(|t| t["var"] == "f"), "{:?}", closure[0]);
+    let svg = rv.timeline_panel_string();
+    assert!(rv_elements(&svg, "f>caller@L19:arrow:").iter().any(|(_, t, ..)| t.contains("The caller receives the value returned by f")), "D40.1: the arrow from f");
 }
 
 // T2 on the Book figures the plan2 packet names (CALL-RETURN, BOX-CONSTRUCTION,
@@ -59985,7 +60029,9 @@ fn tr1_written_multiline_call_is_not_exempt() {
 fn tr1_branch_producer_names_staged_destination_on_its_path() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("value_if_arm_reads_then_yields_1410").timeline_panel_string();
-    assert!(common::contract::svg_marks(&svg).iter().any(|m| m.line == 95
+    // (vis3, D44: no margin glyph; th has no mark before L96, so the
+    // statement is on a mark across L95, the stroke beside it.)
+    assert!(common::contract::svg_marks(&svg).iter().any(|m| m.line <= 95 && 95 <= m.line_end.unwrap_or(m.line)
         && m.text.contains("Else path") && m.text.contains("prepared for th")
         && m.text.contains("String::new")), "The call produces th's value on the else path, before the final store");
 }
@@ -60092,7 +60138,11 @@ fn single_intu5_desugared_protocol_transfers_are_folded_not_exempt() {
     let candidates: Vec<_> = contract["census"].as_array().unwrap().iter()
         .filter(|c| c["rule"] == "CENSUS.TRANSFER" && c["from"] == "slots" && c["lines"] == serde_json::json!([9])).collect();
     assert!(!candidates.is_empty());
-    assert!(candidates.iter().all(|c| c["status"] == "borrow folded:index" && !c["targets"].as_array().unwrap().is_empty()), "{candidates:?}");
+    // (vis3, D42: the indexing's `index_mut` call gets its ƒ beside slots's
+    // lend dot, so the loan is drawn, not folded; either way it is judged,
+    // never exempt.)
+    assert!(candidates.iter().all(|c| c["status"] == "borrow drawn"
+        || c["status"] == "borrow folded:index" && !c["targets"].as_array().unwrap().is_empty()), "{candidates:?}");
     let judged = common::contract::check("approx_element_ref_689", &rv.timeline_panel_string(), contract);
     assert!(judged.iter().filter(|j| j.elem == "census" && j.var == "slots" && j.line == 9).all(|j| j.missing.is_empty()));
 }
@@ -60330,17 +60380,32 @@ fn single_d2_projected_destructors() {
 #[test]
 fn single_d2_unwind_census() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // (vis3, D41: unwind notes are an option, off by default. Off, no
+    // tooltip has them and the census requires none of the drops only an
+    // unwind reaches; on (`RV_UNWIND_NOTES=1`), each is required and stated
+    // in a tooltip, as this test pinned before D41.)
     for fixture in ["book/c9_06_panic_branch", "d2_projected_drop_outcomes"] {
         let rv = run_with_local_backend(fixture);
         let facts = rv.facts().unwrap();
         let census = facts["contract"]["census"].as_array().unwrap();
-        let unwinds: Vec<_> = census.iter().filter(|c| c["rule"] == "CENSUS.DROP" && c["required"]["args"][1] == "unwind").collect();
-        assert!(!unwinds.is_empty(), "{fixture}: unwind destruction is not measured");
+        let optional = census.iter().filter(|c| c["rule"] == "CENSUS.DROP" && c["disposition"] == "optional:unwind_note_off").count();
+        assert!(optional > 0, "{fixture}: unwind-only drops are optional with the notes off");
         let svg = rv.timeline_panel_string();
         let text = timeline_tooltips(&svg).join(" | ");
+        assert!(!text.contains("If this operation unwinds"), "{fixture}: D41, no unwind note by default: {text}");
+        let judged = common::contract::check(fixture, &svg, &facts["contract"]);
+        assert!(!judged.iter().any(|j| j.missing.iter().any(|q| q.0 == "CENSUS.DROP" && q.3.get(1).is_some_and(|v| v == "unwind"))), "{fixture}: cleanup not stated");
+
+        let json = render_with_env(fixture, &[("RV_UNWIND_NOTES", "1")]);
+        let census = json["facts"]["contract"]["census"].as_array().unwrap();
+        assert!(!census.iter().any(|c| c["disposition"] == "optional:unwind_note_off"), "{fixture}: with the notes on, nothing is optional");
+        let unwinds: Vec<_> = census.iter().filter(|c| c["rule"] == "CENSUS.DROP" && c["required"]["args"][1] == "unwind").collect();
+        assert!(!unwinds.is_empty(), "{fixture}: unwind destruction is not measured");
+        let svg = json["timeline_panel"].as_str().unwrap();
+        let text = timeline_tooltips(svg).join(" | ");
         assert!(text.contains("If this operation unwinds and cleanup completes") && text.contains("Execution does not continue along the normal path"), "{text}");
         assert!(!text.contains("If this operation unwinds, "), "cleanup can stop at an earlier destructor: {text}");
-        let judged = common::contract::check(fixture, &svg, &facts["contract"]);
+        let judged = common::contract::check(fixture, svg, &json["facts"]["contract"]);
         assert!(!judged.iter().any(|j| j.missing.iter().any(|q| q.0 == "CENSUS.DROP" && q.3.get(1).is_some_and(|v| v == "unwind"))), "{fixture}: cleanup not stated");
         let q = &unwinds[0]["required"];
         let args: Vec<_> = q["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect();
@@ -60349,10 +60414,30 @@ fn single_d2_unwind_census() {
     // Independent runtime witness: Guard::First panics during cleanup,
     // aborting before Guard::Last's destructor. A cleanup edge alone does
     // not promise that every later destructor will be reached.
-    let svg = run_with_local_backend("vec_closure_cleanup_1779").timeline_panel_string();
-    let text = timeline_tooltips(&svg).join(" | ");
+    let json = render_with_env("vec_closure_cleanup_1779", &[("RV_UNWIND_NOTES", "1")]);
+    let text = timeline_tooltips(json["timeline_panel"].as_str().unwrap()).join(" | ");
     assert!(text.contains("If this operation unwinds and cleanup completes"));
     assert!(!text.contains("If this operation unwinds, "));
+}
+
+/// A fixture rendered by the installed plugin with extra environment
+/// variables for that run only (`RV_UNWIND_NOTES=1`): the plugin's JSON.
+/// (`Rustviz::new` inherits this process's environment, which every test
+/// shares, so a per-render option is set on its own `cargo rv-plugin`.)
+fn render_with_env(fixture: &str, vars: &[(&str, &str)]) -> serde_json::Value {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(dir.path().join("Cargo.toml"),
+        "[package]\nname = \"user-code\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::copy(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml"),
+        dir.path().join("rust-toolchain.toml")).unwrap();
+    fs::write(src.join("lib.rs"), read_corpus(fixture)).unwrap();
+    plugin_env();
+    let out = Command::new("cargo").arg("rv-plugin").envs(vars.iter().copied()).env_remove("CARGO_TARGET_DIR")
+        .current_dir(dir.path()).output().unwrap();
+    assert!(out.status.success(), "{fixture}: {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
 }
 
 /// A parent drop and its elaborated Some payload share an instruction but
@@ -60475,10 +60560,11 @@ fn single_n2_notes_follow_compiler_reachability() {
     // The shadowed arm: rustc's imaginary edge is its only way in.
     // (D15: k's runtime path jumps beside the shadowed arm's rows.)
     assert!(tip("k@L57-61:line:").contains("This path goes around L58\u{2013}L60, code that never runs"), "{}", tip("k@L57-61:line:"));
-    // Nothing drawn beside the dead `else`: (D44) the note is on the
-    // nearest mark, which names the row, never in the margin.
-    assert!(common::marks::marks(&svg).iter().any(|m| m.tip.contains("The code from L68 to L69 never runs: the condition at L66 is always `true`")
-        || m.tip.contains("the code from L68 to L69 never runs: the condition at L66 is always `true`")), "the dead else's note");
+    // Nothing drawn beside the dead `else` (`nothing_beside` draws no column
+    // at all): (vis3, D44) no margin glyph, and with no mark of its own row
+    // or a later one, the note isn't put on an earlier mark (G6). (Open
+    // question in cx-rv3-vis3's report: such a note has no home.)
+    assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
     assert!(common::marks::marks(&svg).iter().all(|m| m.kind != "note"), "D44: no margin glyphs");
 }
 
@@ -61294,8 +61380,9 @@ fn single_intu9_call_results_name_the_callee_as_written() {
         ("book/c4_01_clone", "s2@L3:dot:", "s2 receives the value returned by s1.clone", "clone()"),
         // A transport into a field: `content: String::from(..)`.
         ("book/c10_03_trait_impl", "t@L17:dot:", "Move from the value returned by String::from to field content of t", "from()"),
-        // Arrow titles along a method chain: `v1.iter().map(|x| x + 1).collect()`.
-        ("book/c13_06_iter_map_collect", "map>collect@L3:arrow:", "The value returned by v1.iter().map is passed to collect", "map()"),
+        // A receipt at the end of a method chain: `v1.iter().map(|x| x + 1).collect()`.
+        // (vis3, D43: the map -> collect arrow, between two calls with no
+        // column, is no longer drawn; its title is on collect's logo, below.)
         ("book/c13_06_iter_map_collect", "v2@L3:dot:", "v2 receives the value returned by v1.iter().map(|x| x + 1).collect", "collect()"),
         // A closure's call, stated on the closure's dot: `f()` returned.
         ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value returned by f", "f() returns"),
@@ -61309,6 +61396,10 @@ fn single_intu9_call_results_name_the_callee_as_written() {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         check_review_tip(&svg, id, &[clause], &[old]);
     }
+    let svg = run_with_local_backend("book/c13_06_iter_map_collect").timeline_panel_string();
+    assert!(rv_elements_by_id(&svg, "map>collect@").is_empty(), "D43: no call-to-call arrow");
+    // (Its title is on collect's logo, on collect's arrow into v2.)
+    check_review_tip(&svg, "collect>v2@L3:fn:move", &["The value returned by v1.iter().map is passed to collect"], &["map()"]);
     // No result clause in these programs still names a call by its bare
     // item with `()` ("the value returned by from()").
     for fixture in ["book/c4_01_clone", "book/c10_03_trait_impl", "book/c13_06_iter_map_collect", "book/c15_02_cons_list"] {
@@ -62887,7 +62978,9 @@ fn single_fx5_prose_is_never_in_code_font() {
     assert!(seen);
     let tips = code_marked_tips("fx5_loop_phrases");
     let has = |text: &str| tips.iter().any(|(_, t)| t.contains(text));
-    assert!(has("the temporary created by the «for» loop over «v» is dropped"), "{tips:?}");
+    // (vis3, D41: the unwind note that read "… over «v» is dropped here" is
+    // off by default; the iterator's own drop dot names it the same way.)
+    assert!(has("(the temporary created by the «for» loop over «v»), is dropped"), "{tips:?}");
     assert!(has("The value previously taken from «v» is passed to the «for» loop"), "{tips:?}");
     assert!(has("the «Some» payload of «o»"), "{tips:?}");
     assert!(!tips.iter().any(|(_, t)| t.contains("«the temporary created by") || t.contains("«the value previously")), "{tips:?}");
@@ -63198,7 +63291,17 @@ fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
         for (id, ..) in rv_elements(&svg, prefix) {
             assert!(!id.contains("runs_no_further") && !id.contains("exits_only"), "{name}: {id}");
         }
-        assert!(!geof1_keys(name, &svg, "column-ends-without-scope-end").is_empty(), "{name}: still keyed");
+        // (vis3: 1686's `i` is no longer keyed. vis2's rows fix puts the
+        // outer pass's `StorageDead` of `i` on the outer body's `}` (L11),
+        // where MIR's back edge runs it, so the column ends on that scope
+        // end, "at the end of each pass". 1637's stray end is still keyed.)
+        let keys = geof1_keys(name, &svg, "column-ends-without-scope-end");
+        if name.contains("1686") {
+            assert_eq!(keys, Vec::<String>::new(), "{name}");
+            assert!(rv_elements(&svg, "i@L11:dot:owner_go_out_of_scope").iter().any(|(_, tip, ..)| tip.contains("at the end of each pass")), "{name}: i@L11");
+        } else {
+            assert!(!keys.is_empty(), "{name}: still keyed");
+        }
     }
 }
 
@@ -63904,7 +64007,10 @@ fn single_geox_dead_regions_and_ending_arms() {
     }
     for var in ["c", "q"] {
         let at8: Vec<(String, String)> = ids(&svg, &format!("{var}@L8:dot:"));
-        check(!at8.is_empty() && at8.iter().all(|(_, t)| t.starts_with("On the path only the borrow checker checks, which never runs")),
+        // (vis3, D44: the `return` path's drops of `_old` and `b`, run at
+        // the body's end, L8, where neither has a mark, are stated on this
+        // dot too, so it is a list; its first statement is its own.)
+        check(!at8.is_empty() && at8.iter().all(|(_, t)| t.trim_start_matches(['•', ' ']).starts_with("On the path only the borrow checker checks, which never runs")),
             format!("1743: {var}'s normal scope end at L8 is the checked path's: {at8:?}"));
     }
     // return_if_value: `return if b { s } else { t };` leaves at L6.
@@ -64137,4 +64243,152 @@ fn single_intl_checked_merge_states_no_initialized_other_path() {
     }
     let svg = run_with_local_backend("basic_if12").timeline_panel_string();
     check_review_tip(&svg, "c@L17-19:line:", &["On a path with an assignment, c holds the assigned value; the other incoming paths leave it initialized"], &[]);
+}
+
+/// vis3 (D41): `assert!(c)` expands to `if !c { panic(..) }`, so its row
+/// goes on normally when the check passes. Its cleanup drop is a "might
+/// panic here" note: off by default, and never "As the panic unwinds, s goes
+/// out of scope here" on the row's fork or lend dot. On the normal path s
+/// is still in scope (it is cleared at L14 and dropped at L15), so that
+/// sentence was false where vis2's D44 placement put it (DROP.F2, 32
+/// findings). A `panic!` the student wrote in an arm (c9_06 L4) is the
+/// path's only way on and keeps its drop mark and its census requirement.
+/// Checked against rustc: assert_macro_args_817 runs to the end and
+/// c9_06_panic_branch's `if` is false, so both print normally; the panic
+/// paths are MIR's cleanup edges from `core::panicking::panic`.
+#[test]
+fn d41_assert_panic_cleanup_is_an_optional_unwind_note() {
+    if !single_mode() { return; }
+    let rv = run_with_local_backend("assert_macro_args_817");
+    let svg = rv.timeline_panel_string();
+    let marks = common::contract::svg_marks(&svg);
+    // (The fork dots of the drawn path; the panic lane's own end dots,
+    // "s goes out of scope" on that lane, are a separate mark.)
+    let forks: Vec<_> = marks.iter().filter(|m| m.var == "s" && m.elem == "dot" && m.text.contains("separate timeline path")).collect();
+    assert!(forks.iter().any(|m| m.line == 6) && forks.iter().any(|m| m.line == 9), "s's fork dots at L6 and L9");
+    for m in forks { assert!(!m.text.contains("goes out of scope"), "s@L{}: {:?}", m.line, m.text); }
+    for m in marks.iter().filter(|m| m.var == "s") {
+        assert!(!m.text.contains("As the panic unwinds"), "s@L{} {}: {:?}", m.line, m.elem, m.text);
+    }
+    let contract = &rv.facts().unwrap()["contract"];
+    let census = contract["census"].as_array().unwrap();
+    let s_unwind: Vec<_> = census.iter().filter(|c| c["rule"] == "CENSUS.DROP" && c["var"] == "s"
+        && c["why"].as_str().is_some_and(|w| w.starts_with("route:unwind"))).collect();
+    assert!(!s_unwind.is_empty(), "s's unwind drops are in the census");
+    for c in &s_unwind {
+        assert_eq!(c["disposition"], "optional:unwind_note_off", "{c}");
+        assert!(c["required"].is_null(), "{c}");
+    }
+    // (A written `panic!` arm: required and stated on v's drop mark.)
+    let fixture = "book/c9_06_panic_branch";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let v4 = common::contract::svg_marks(&svg).into_iter().find(|m| m.var == "v" && m.line == 4 && m.elem == "dot")
+        .expect("v's drop mark at L4");
+    assert!(v4.text.contains("As the panic unwinds, v goes out of scope here; v's resource is dropped here"), "{:?}", v4.text);
+    let v_census = |judged: &[common::contract::Judged]| judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:drop")
+        && j.info.iter().any(|i| i.starts_with("route:unwind")) && j.info.iter().any(|i| i.starts_with("emitted:v@L4")))
+        .map(|j| (j.required.len(), j.missing.len())).collect::<Vec<_>>();
+    let judged = common::contract::check(fixture, &svg, &contract);
+    assert_eq!(v_census(&judged), vec![(1, 0)], "v's panic drop is required and stated");
+    // Mutation controls: without its statement the written panic's drop is
+    // missing; marked optional, the reader requires nothing of it.
+    let bare = svg.replace("As the panic unwinds, ", "");
+    let bare = bare.replace("v goes out of scope here; v&#39;s resource is dropped here", "").replace("v goes out of scope here; v's resource is dropped here", "");
+    assert_eq!(v_census(&common::contract::check(fixture, &bare, &contract)), vec![(1, 1)], "a removed statement is missing");
+    let mut optional = contract.clone();
+    for c in optional["census"].as_array_mut().unwrap() {
+        if c["rule"] == "CENSUS.DROP" && c["disposition"] == "emitted:v@L4" { c["disposition"] = "optional:unwind_note_off".into(); }
+    }
+    let judged = common::contract::check(fixture, &bare, &optional);
+    assert!(judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:drop") && j.info.iter().any(|i| i == "optional:unwind_note_off"))
+        .all(|j| j.required.is_empty() && j.missing.is_empty()), "an optional drop requires nothing");
+}
+
+/// vis3 (D43): a call's result passed straight into another call
+/// (`let n = s.trim().len();`: MIR passes `trim`'s `&str` result into
+/// `str::len`) has no arrow; it is stated on the receiving call's own
+/// mark, here `len`'s logo on its arrow into n. vis1 drew no arrow and
+/// stated it nowhere. The contract reads that logo (CENSUS.RESULT); without
+/// the statement the transfer is missing (mutation control).
+#[test]
+fn d43_call_into_call_is_stated_on_the_receiving_call() {
+    if !single_mode() { return; }
+    let fixture = "book/m_12_method_chain_trim_len";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let contract = rv.facts().unwrap()["contract"].clone();
+    assert!(rv_elements_by_id(&svg, "trim>len@").is_empty(), "D43: no call-to-call arrow");
+    check_review_tip(&svg, "len>n@L3:fn:", &["len receives a shared reference to the string slice returned by s.trim"], &[]);
+    let trim_len = |judged: &[common::contract::Judged]| judged.iter()
+        .filter(|j| j.kinds.iter().any(|k| k == "census:result") && j.text.ends_with("not_drawn:call_to_call")
+            && j.required.iter().any(|q| q.3.first().is_some_and(|f| f.contains("trim"))))
+        .map(|j| j.missing.len()).collect::<Vec<_>>();
+    assert_eq!(trim_len(&common::contract::check(fixture, &svg, &contract)), vec![0], "stated on len's logo");
+    let bare = svg.replace("returned by", "made by");
+    assert_eq!(trim_len(&common::contract::check(fixture, &bare, &contract)), vec![1], "without the statement it is missing");
+}
+
+/// vis3: one move, one arrow. `drop(sl.a)` (MIR `_3 = move (_1.0)`, then
+/// `drop(move _3)`) and `return s + "?"` (`_3 = move _1`, then
+/// `Add::add(move _3, ..)`) each move one place once; the model files the
+/// statement and the call's operand as two records, and vis1's written-callee
+/// endpoint drew both (two `sl.a>drop` arrows; `s>add` beside `s>+`).
+#[test]
+fn single_one_move_into_a_call_is_one_arrow() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("known_bugs/1595_struct_arm_parts_moved").timeline_panel_string();
+    for prefix in ["sl.a>drop@L240:arrow:", "jl.a>drop@L272:arrow:"] {
+        assert_eq!(rv_elements_by_id(&svg, prefix).len(), 1, "{prefix}");
+    }
+    let svg = run_with_local_backend("operator_result_destination_1351").timeline_panel_string();
+    assert!(rv_elements_by_id(&svg, "s>add@L23:").is_empty(), "s>add beside s>+");
+    check_review_tip(&svg, "s>+@L23:arrow:", &["Move from s to"], &[]);
+    // (Control: a branch local moved into the branch result, `{ let z =
+    // String::from("z"); z }`, beside `String::from`'s record into z, whose
+    // place is its destination: two transfers, both drawn.)
+    let svg = run_with_local_backend("conditional_literal_part_1256").timeline_panel_string();
+    assert_eq!(rv_elements_by_id(&svg, "z>").iter().filter(|(id, ..)| id.contains("@L31:arrow:")).count(), 1, "z's move into the branch result");
+    // (Control: where the operand's record isn't drawn, `take(b.name)` with
+    // b's own record skipped, the statement's record is the arrow.)
+    // (And the two alternatives a block's value passes in one temporary,
+    // `take('blk: { if c { break 'blk f; } g })`: f's and g's.)
+    for (fixture, prefix) in [("box_field_move_param", "b.name>take@L4:arrow:"), ("drop_exit_sites_1904", "p.1>drop@L97:arrow:"),
+        ("labeled_block_value_1134", "g>take@L41:arrow:"), ("labeled_block_value_1134", "f>take@L41:arrow:")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        assert_eq!(rv_elements_by_id(&svg, prefix).len(), 1, "{fixture} {prefix}");
+    }
+}
+
+/// vis3 (D42): a whole copy or move carries its drawn fields along only
+/// where it holds on every path through its row. `(true, (x, _), y) |
+/// (false, y, (x, _))` moves t.1 to y only when t.0 is false (and t.1.0 to x
+/// when it is true), so an unconditioned "Move from t.1.0 to y.0, as part
+/// of t.1" is false on the other path. `let q = p;` (c4_02) keeps its
+/// field arrows.
+#[test]
+fn single_part_arrows_only_for_unconditioned_whole_transfers() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("or_pattern_join_review").timeline_panel_string();
+    assert!(!rv_elements(&svg, "").iter().any(|(id, tip, ..)| id.contains("@L10:arrow:") && tip.contains("as part of")),
+        "an or-pattern alternative's whole move has no unconditioned part arrows");
+    check_review_tip(&svg, "t.1>y@L10:arrow:", &["When t.0 is false", "Move from t.1 to y"], &[]);
+    let svg = run_with_local_backend("book/c4_02_copy_tuple").timeline_panel_string();
+    check_review_tip(&svg, "p.0>q.0@L3:arrow:", &["Copy from p.0 to q.0, as part of p"], &[]);
+}
+
+/// vis3 (D41, G3): `if d { panic!("no"); }` on one row: the row also goes on
+/// when d is false, so "As the panic unwinds, s3 goes out of scope here"
+/// on a drop mark the line doesn't reach is false for the drawn path
+/// (s3 is moved to t3 at L35). By default it is not shown; with
+/// `RV_UNWIND_NOTES=1` it is conditioned on the panic running.
+#[test]
+fn d41_written_panic_decided_on_its_own_row_is_optional() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("arm_value_after_early_exit_1501").timeline_panel_string();
+    assert!(!timeline_tooltips(&svg).iter().any(|t| t.contains("As the panic unwinds, s3")), "no unconditioned panic drop of s3");
+    let json = render_with_env("arm_value_after_early_exit_1501", &[("RV_UNWIND_NOTES", "1")]);
+    let tips = timeline_tooltips(json["timeline_panel"].as_str().unwrap());
+    assert!(tips.iter().any(|t| t.contains("If panic! runs, then as the panic unwinds, s3 goes out of scope here")), "{tips:?}");
 }

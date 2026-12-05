@@ -464,7 +464,23 @@ impl<'tcx> Labels<'_, 'tcx> {
             let (row, call, part) = match op {
                 Operand::Constant(c) if !c.span.from_expansion() => (line(c.span), None, Part::Constant(self.literal(c)?)),
                 Operand::Move(p) | Operand::Copy(p) if !self.stop.contains(&p.local) => {
-                    match &self.flow.flow.value(*p, built, crate::facts::flow::Stop::At(&self.stop)).definite()?.origin {
+                    let value = self.flow.flow.value(*p, built, crate::facts::flow::Stop::At(&self.stop));
+                    let Some(traced) = value.definite() else {
+                        // (A value whose flow isn't followed, through a macro's
+                        // tuple, `width: dbg!(30 * scale),`: the operand, a
+                        // temporary MIR assigns once, gets it on that
+                        // assignment's row; what it is isn't said.)
+                        let temp = p.projection.is_empty() && !self.facts.bindings.locals.contains_key(&p.local);
+                        let stores: Vec<rustc_span::Span> = self.body.basic_blocks.iter().flat_map(|d| &d.statements)
+                            .filter_map(|st| match &st.kind { StatementKind::Assign(a) if a.0.local == p.local => Some(st.source_info.span), _ => None })
+                            .collect();
+                        let [span] = stores.as_slice() else { return None };
+                        if !temp { return None; }
+                        let label = self.aggregate_part(kind, f.as_usize())?;
+                        let row = line(*span);
+                        return (row < store_row).then(|| FieldPrep { column, destination: component(&name, &[label]), row, call: None, part: Part::Unknown });
+                    };
+                    match &traced.origin {
                         crate::facts::flow::Origin::CallResult { call, projection } if projection.is_empty() => {
                             let callee = self.written_call(*call)?;
                             let resource = op.ty(self.body, tcx).needs_drop(tcx, self.body.typing_env(tcx));
