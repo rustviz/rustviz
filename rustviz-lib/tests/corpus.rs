@@ -67393,3 +67393,21 @@ fn lf1_a_return_with_a_loop_value_leaves_after_the_loop() {
     check_review_tip(&svg, "b@L33:dot:move", &["b's resource is moved to the caller"], &[]);
     assert!(rv_elements_by_id(&svg, "b@L32:stop_bar").is_empty(), "the `if` arm is drawn stopping at the `return` keyword, before b moves");
 }
+
+/// cx-rv3-lf1 (K45): `while let (x, _) | (_, x) = u { println!(..); break; }`:
+/// the `break` drops x, a local of the loop's body, as its path leaves
+/// (the facts' `Drop.early_exit`), so x's line ends at L5. intR1 drew the
+/// drop at L5 but kept x's stroke on to the body's `}` (L6), past its drop.
+/// (The same for `loop { let w = ..; break; }`: `loop_body_local_drop`'s w,
+/// whose drop intR1 also stated a second time on the `}` row.)
+#[test]
+fn lf1_a_break_drops_a_body_local_where_it_leaves_and_the_line_ends_there() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("or_pattern_while_let_different_places").timeline_panel_string();
+    check_review_tip(&svg, "x@L5:dot:", &["If the loop ends through the `break` at L5, x goes out of scope here; x's resource is dropped here"], &[]);
+    assert!(rv_elements_by_id(&svg, "x@L5-6").is_empty(), "x's line runs on past its drop at the `break`");
+    let svg = run_with_local_backend("loop_body_local_drop").timeline_panel_string();
+    check_review_tip(&svg, "w@L21:dot:", &["If the loop ends through the `break` at L21, w goes out of scope here; w's resource is dropped here"], &[]);
+    assert!(rv_elements_by_id(&svg, "w@L21-22").is_empty(), "w's line runs on past its drop at the `break`");
+    assert!(rv_elements_by_id(&svg, "w@L22:dot").is_empty(), "w's `break` drop is stated twice");
+}

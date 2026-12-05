@@ -8430,6 +8430,33 @@ impl BodyModel {
                 routes.exit_rows.entry(index).or_insert(row);
             }
         }
+        // (The same for a drop the facts run only on one `break`'s or
+        // `continue`'s way out (`Drop.early_exit`, its exit's row) on a leg
+        // no arm of which ends in that jump, `while let (x, _) | (_, x) = u
+        // { ..; break; }`: the value is dropped as the path leaves, so the
+        // line ends there, not at the closing brace the drop is spanned at.)
+        let early_drops: BTreeMap<rustc_middle::mir::Location, usize> = facts.rows.iter().flat_map(|r| &r.facts)
+            .filter_map(|e| match &e.fact { Fact::Drop { early_exit: Some(row), at_reassign: false, .. } => Some((e.occurrence.at, *row)), _ => None }).collect();
+        // (Only a `break`'s or `continue`'s: a `return`'s or `?`'s path
+        // leaves the function, and its rows are its own.)
+        // (And only a drop inside the loop or block the jump leaves, a
+        // local of its body: a function local the `break` passes on to the
+        // closing brace is dropped there, D47.1.)
+        let mut jump_rows: BTreeMap<usize, Vec<rustc_span::Span>> = BTreeMap::new();
+        for (x, _) in routes.exits.iter().filter(|(x, _)| matches!(x.kind, ExitKind::Break | ExitKind::Continue)) {
+            if let Some(target) = x.target { jump_rows.entry(x.at.0).or_default().push(tcx.hir_span(target)); }
+        }
+        for (index, sample) in samples.iter().enumerate() {
+            let Some(at) = point_locations(sample.output).first().copied() else { continue };
+            let span = body.source_info(at).span.source_callsite();
+            let Some(&row) = early_drops.get(&at).filter(|&&row| row < sample.row
+                && jump_rows.get(&row).is_some_and(|targets| targets.iter().any(|t| t.contains(span)))) else { continue };
+            // (Only where no other path runs the rows in between: a
+            // `continue` arm's drop on the closing brace keeps them.)
+            let others = samples.iter().any(|o| o.row > row && o.row <= sample.row
+                && point_locations(o.output).first().is_some_and(|l| !dominators.dominates(at.block, l.block)));
+            if !others { routes.exit_rows.entry(index).or_insert(row); }
+        }
         // Branch rows for the renderer (see `BodyModel::branch_rows`).
         let mut branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)> = BTreeMap::new();
         for (branch, fork) in &fork_rows {
