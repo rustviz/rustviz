@@ -3814,12 +3814,24 @@ pub(super) fn temporary_lender_words(lender: &str) -> Option<String> {
             None => styled_name_html(&place),
         }
     } else if !base.contains('{') && balanced(base) {
+        // (A field of a parenthesized temporary, `(p, q).0`: that field.)
+        let (expr, projection) = match base.strip_prefix('(').and_then(|b| {
+            let mut depth = 0i32;
+            let close = b.char_indices().find(|&(_, c)| { match c { '(' | '[' => depth += 1, ')' | ']' => depth -= 1, _ => {} } depth < 0 })?.0;
+            let tail = &b[close + 1..];
+            (tail.starts_with('.') && tail[1..].split('.').all(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))).then(|| (format!("({})", &b[..close]), tail))
+        }) {
+            Some((e, t)) => (e, t),
+            None => (base.to_owned(), ""),
+        };
+        let mut temp = format!("the temporary created by {}", styled_name_html(&expr));
+        for f in projection.split('.').skip(1) { temp = format!("field {f} of {temp}"); }
         match variant {
             Some(v) => match fields.next() {
-                Some("0") => format!("the {v} payload of the temporary created by {}", styled_name_html(base)),
+                Some("0") => format!("the {v} payload of {temp}"),
                 _ => return None,
             },
-            None => format!("the temporary created by {}", styled_name_html(base)),
+            None => temp,
         }
     } else { return None };
     for field in fields {

@@ -41619,7 +41619,7 @@ fn ref_mut_out_of_temporary_tuple_ends_without_arrow() {
     // (RV3 names the lender where no arrow does: s borrows a part of the
     // scrutinee's temporary tuple.)
     assert!(
-        timeline_tooltips(&timeline).iter().any(|t| t.contains("s's mutable borrow ends") || t.contains("s's mutable borrow of a temporary ends")),
+        timeline_tooltips(&timeline).iter().any(|t| t.contains("s's mutable borrow ends") || t.contains("s's mutable borrow of the Some payload of field 0 of the temporary created by (p, q) ends")),
         "the end dot lost its text"
     );
 }
@@ -54566,11 +54566,12 @@ fn temp_review_guarded_drop_keeps_scope_and_payload_distinct() {
 #[test]
 fn temp_review_loan_end_names_the_extended_vec() {
     if single_mode() {
-        for (fixture, holder, row, kind) in [("ref_static_lender_const", "v", 15, "immutable"),
-            ("rv3_temporary_review", "x", 21, "mutable")] {
+        // (tr2: the temporary named by the expression that creates it.)
+        for (fixture, holder, row, kind, temporary) in [("ref_static_lender_const", "v", 15, "immutable", "the temporary created by EMPTY"),
+            ("rv3_temporary_review", "x", 21, "mutable", "the temporary created by")] {
             let svg = run_with_local_backend(fixture).timeline_panel_string();
             check_review_tip(&svg, &format!("{holder}@L{row}:dot:"),
-                &[&format!("{holder}'s {kind} borrow of a temporary ends"), "last use"],
+                &[&format!("{holder}'s {kind} borrow of {temporary}"), "last use"],
                 &["If v holds a shared borrow", "moves the resource to v", "If x holds a mutable borrow"]);
         }
         return;
@@ -66276,12 +66277,13 @@ fn gd2_false_text_staged_callee_temporary_remainder_and_replaced_holder() {
 fn gd2_writes_through_unnamed_references_state_store_and_drop() {
     if !single_mode() { return; }
     let svg = run_with_local_backend("get_mut_write_861").timeline_panel_string();
-    gd2_tip(&svg, "names@L22:dot:", &["The old value at *names.get_mut(0).unwrap() is dropped and the replacement is stored there"], &[]);
+    // (tr2: the replacement named as written, `probes/q5`.)
+    gd2_tip(&svg, "names@L22:dot:", &["The old value at *names.get_mut(0).unwrap() is dropped and the value String::from returns is stored there"], &[]);
     gd2_tip(&svg, "v@L9:dot:", &["v's resource is modified through *v.get_mut(0).unwrap()"], &["dropped"]);
     gd2_tip(&svg, "m@L20:dot:", &["*m.get_mut(&quot;k&quot;).unwrap() is assigned a new value"], &["dropped"]);
     gd2_tip(&svg, "names@L24:dot:", &["the old value at *n is dropped first; this changes names's resource"], &[]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00002").timeline_panel_string();
-    gd2_tip(&svg, "v@L17:dot:", &["The old value at v[0] is dropped and the replacement is stored there, only if indexing succeeds"], &[]);
+    gd2_tip(&svg, "v@L17:dot:", &["The old value at v[0] is dropped and the value String::from returns is stored there, only if indexing succeeds"], &[]);
     let svg = run_with_local_backend("move_into_deref_one_dot_1192").timeline_panel_string();
     gd2_tip(&svg, "p@L12:dot:", &["the old value at *r is dropped first; this changes p's resource"], &[]);
     let svg = run_with_local_backend("box_deref_write_1345").timeline_panel_string();
