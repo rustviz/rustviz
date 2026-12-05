@@ -67197,3 +67197,16 @@ fn geo6e_a_loop_test_join_states_where_its_exits_meet() {
     let svg = run_with_local_backend("rv3_issues/1792_while_let_failed_pattern_temp").timeline_panel_string();
     check_review_tip(&svg, "(temporary)@L7:dot:", &["holds its resource"], &["moved out on every path"]);
 }
+
+/// cx-rv3-geo6e (step 2, dead rows across a non-dividing branch): past a
+/// nested `if true { … if true { … } … }` every path that runs has left
+/// both arms (the constant's other edge is the borrow checker's only, D15),
+/// so the code after them is the trunk's, not the inner arm's: s's shared
+/// borrow by c (L15) runs on to c's last use at L19 on the trunk instead of
+/// ending at the outer `}` with no mark.
+#[test]
+fn geo6e_a_path_past_constant_branches_has_left_their_arms() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("basic_if12").timeline_panel_string();
+    check_review_tip(&svg, "s@L17-19:line:", &["shared"], &[]);
+}

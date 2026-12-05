@@ -351,12 +351,57 @@ pub(crate) fn head_exit_arm(tcx: TyCtxt<'_>, arm: &SourceArm) -> bool {
     }
 }
 
+/// The successors of a block a path can take: all of them, except where
+/// the block switches on a constant, `if true`, whose other edges no path
+/// takes (MIR keeps them for the borrow checker, D15).
+fn live_successors(body: &Body<'_>, block: rustc_middle::mir::BasicBlock) -> Vec<rustc_middle::mir::BasicBlock> {
+    use rustc_middle::mir::{Operand, Rvalue};
+    let data = &body.basic_blocks[block];
+    let term = data.terminator();
+    if let TerminatorKind::SwitchInt { discr, targets } = &term.kind {
+        // (The constant itself, or a local this block last set to one,
+        // `_2 = const true; switchInt(move _2)`.)
+        let constant = match discr {
+            Operand::Constant(c) => Some(c.const_),
+            Operand::Copy(p) | Operand::Move(p) if p.projection.is_empty() => data.statements.iter().rev().find_map(|st| match &st.kind {
+                StatementKind::Assign(a) if a.0.local == p.local => Some(match &a.1 {
+                    Rvalue::Use(Operand::Constant(c)) if a.0.projection.is_empty() => Some(c.const_),
+                    _ => None,
+                }),
+                _ => None,
+            }).flatten(),
+            _ => None,
+        };
+        if let Some(value) = constant.filter(|c| c.ty().is_bool()).and_then(|c| c.try_to_bool()) { return vec![targets.target_for_value(u128::from(value))]; }
+    }
+    term.successors().collect()
+}
+
+/// Whether every path that runs from the body's start to `to` goes
+/// through `through` (`live_successors`).
+fn runs_through(body: &Body<'_>, through: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock) -> bool {
+    let start = rustc_middle::mir::START_BLOCK;
+    if start == through { return true; }
+    let (mut seen, mut work) = (BTreeSet::new(), vec![start]);
+    while let Some(b) = work.pop() {
+        if b == to { return false; }
+        if b == through || !seen.insert(b) { continue; }
+        work.extend(live_successors(body, b));
+    }
+    // (Not reached at all: no path runs it.)
+    seen.contains(&to) || true
+}
+
 impl Routing {
     /// Whether the path at `at` has left `arm`, and how.
     pub(crate) fn left(&self, body: &Body<'_>, arm: &SourceArm, at: Location) -> Option<LeftBy> {
         if self.head_exits.contains(arm) { return Some(LeftBy::Loop); }
         let doms = body.basic_blocks.dominators();
-        let dominates = |a: Location, b: Location| if a.block == b.block { a.statement_index <= b.statement_index } else { doms.dominates(a.block, b.block) };
+        // (geo6e: or on every path that runs: a constant condition's other
+        // edge, `if true`'s `else`, is no path; past the arm's edge out of
+        // a nested `if true { if true { … } }` the path has left both.)
+        let dominates = |a: Location, b: Location| if a.block == b.block { a.statement_index <= b.statement_index }
+            else { doms.dominates(a.block, b.block) || runs_through(body, a.block, b.block) };
         self.left_at.get(&(arm.branch.local_id, arm.index))?.iter().filter(|(l, _)| dominates(*l, at)).map(|(_, by)| *by).min()
     }
 
