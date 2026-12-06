@@ -25,6 +25,7 @@
 //! the same places. A note it doesn't recognize is left as it is.
 
 use crate::svg_generator::hover_messages::{SPAN_BEGIN, SPAN_END};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A code span's ends in the working text (`mark`).
 const O: char = '\u{1}';
@@ -419,6 +420,7 @@ pub(crate) fn consolidate(lines: Vec<String>) -> Vec<String> {
     join_element_copies(&mut notes);
     drop_repeated_sentences(&mut notes);
     merge_paths(&mut notes);
+    collapse_roles(&mut notes);
     // (One note left of several is no list.)
     if before > 1 && notes.len() == 1 && notes[0].bullet { notes[0].bullet = false; }
     let out: Vec<String> = notes.iter().map(render).collect();
@@ -674,6 +676,110 @@ fn drop_repeated_sentences(notes: &mut Vec<Note>) {
     notes.retain(|n| !n.body.trim().is_empty());
 }
 
+/// lfO (D63, the bullet collapse): a crowded mark (more than four notes)
+/// states each role of its place's once, as one note of the sentences the
+/// producers wrote: what the place is and what it refers to; the end of a
+/// lend to a call (that the place is no longer borrowed, when the call
+/// returns); the place's own last use, hand-off and scope end. The lend
+/// itself, the place's own borrow's end (its lender ends that note, as
+/// REL.F2 reads it), notes on other paths, a second note of one kind and
+/// any note it doesn't recognize stay as they are. Every sentence is kept.
+fn collapse_roles(notes: &mut Vec<Note>) {
+    if notes.len() <= 4 { return; }
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    enum Role { State, LendEnd, Hold }
+    // (A note's role, its kind within the role, the place it is about,
+    // and the call it names.)
+    struct Of { role: Role, kind: &'static str, place: String, call: Option<String> }
+    let of = |body: &str| -> Option<Of> {
+        let body = no_period(body);
+        let none = |role, kind| Some(Of { role, kind, place: String::new(), call: None });
+        if body == "The caller's borrow continues at least until the call returns" { return none(Role::Hold, "caller"); }
+        if body.starts_with("A reference here is no longer used, but the borrow goes on through another reference") { return none(Role::Hold, "handoff"); }
+        if let Some(rest) = body.strip_prefix("This is the last use of this reference in ").or_else(|| body.strip_prefix("This is the last use of this value in ")) {
+            let (x, tail) = lead_name(rest)?;
+            return (tail == " on this path").then(|| Of { role: Role::Hold, kind: "last_use", place: x.to_owned(), call: None });
+        }
+        if let Some(rest) = body.strip_prefix("This borrow ends when ") {
+            let (c, tail) = lead_name(rest)?;
+            return (tail == " returns").then(|| Of { role: Role::LendEnd, kind: "when", place: String::new(), call: Some(c.to_owned()) });
+        }
+        for kind in ["For the shared borrow of ", "For the mutable borrow of "] {
+            if let Some(rest) = body.strip_prefix(kind) {
+                let (x, tail) = lead_name(rest)?;
+                let (_, tail) = tail.split_once(": this borrow ends when ")?;
+                let (c, tail) = lead_name(tail)?;
+                return (tail == " returns").then(|| Of { role: Role::LendEnd, kind: "when", place: x.to_owned(), call: Some(c.to_owned()) });
+            }
+        }
+        for kind in ["For the caller's shared borrow: ", "For the caller's mutable borrow: "] {
+            if let Some(rest) = body.strip_prefix(kind) {
+                let (_, tail) = lead_name(rest)?;
+                return (tail == " uses this borrow for the last time here").then(|| none(Role::Hold, "caller_last")).flatten();
+            }
+        }
+        let (x, rest) = lead_name(body)?;
+        let place = x.to_owned();
+        let after = rest.strip_prefix("'s resource").or_else(|| rest.strip_prefix("'s value")).unwrap_or(rest);
+        if matches!(after, " is no longer immutably borrowed" | " is no longer mutably borrowed") {
+            return Some(Of { role: Role::LendEnd, kind: "free", place, call: None });
+        }
+        let kind = if rest.starts_with(" immutably borrows ") || rest.starts_with(" mutably borrows ") { "borrows" }
+            else if rest == " is bound to a copyable value" { "copyable" }
+            else if rest.starts_with(" is a shared reference to ") || rest.starts_with(" is a mutable reference to ") { "refers" }
+            else if rest == " goes out of scope" { return Some(Of { role: Role::Hold, kind: "scope", place, call: None }); }
+            else if rest.starts_with("'s immutable borrow ends") || rest.starts_with("'s mutable borrow ends")
+                || (rest.starts_with("'s immutable borrow of ") || rest.starts_with("'s mutable borrow of ")) && rest.ends_with(" ends") {
+                return Some(Of { role: Role::Hold, kind: "ends", place, call: None });
+            }
+            else { return None };
+        Some(Of { role: Role::State, kind, place, call: None })
+    };
+    let roles: Vec<Option<Of>> = notes.iter().map(|n| of(&n.body)).collect();
+    // (The place the mark is about: the one its notes name most.)
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for o in roles.iter().flatten() { if !o.place.is_empty() { *counts.entry(o.place.as_str()).or_default() += 1; } }
+    let Some(place) = counts.iter().max_by_key(|(_, n)| **n).map(|(x, _)| (*x).to_owned()) else { return };
+    // (The call the place is lent to, where one lend names it: its end's
+    // notes go together only with that call's.)
+    let calls: BTreeSet<String> = notes.iter().filter_map(|n| {
+        let body = n.plain_body();
+        let (x, rest) = lead_name(&body)?;
+        if x != place { return None; }
+        ["'s resource is ", "'s value is ", " is "].iter().find_map(|p| rest.strip_prefix(p))
+            .and_then(|r| ["immutably borrowed by ", "mutably borrowed by "].iter().find_map(|p| r.strip_prefix(p)))
+            .and_then(lead_name).map(|(c, _)| c.to_owned())
+    }).collect();
+    let call = (calls.len() == 1).then(|| calls.into_iter().next()).flatten();
+    // (Each group's members, by role and path, in note order.)
+    let mut groups: BTreeMap<(Role, String), Vec<usize>> = BTreeMap::new();
+    for (i, o) in roles.iter().enumerate() {
+        let Some(o) = o else { continue };
+        if !o.place.is_empty() && o.place != place { continue; }
+        if o.role == Role::LendEnd && (call.is_none() || o.call.is_some() && o.call != call) { continue; }
+        // (The place's own borrow's end stays a note of its own: the notes
+        // are read by their first clause, and its lender ends it, REL.F2.)
+        if o.kind == "ends" { continue; }
+        let members = groups.entry((o.role, notes[i].key())).or_default();
+        // (One note of a kind per group.)
+        if members.iter().any(|&m| roles[m].as_ref().is_some_and(|x| x.kind == o.kind)) { continue; }
+        members.push(i);
+    }
+    let mut gone = vec![false; notes.len()];
+    for ((role, _), mut members) in groups {
+        if members.len() < 2 { continue; }
+        // (A lend's end: the place no longer borrowed, first.)
+        if role == Role::LendEnd { members.sort_by_key(|&m| (roles[m].as_ref().is_some_and(|o| o.kind != "free"), m)); }
+        let first = *members.iter().min().expect("members");
+        let body = members.iter().map(|&m| no_period(&notes[m].body).to_owned()).enumerate()
+            .map(|(k, b)| if k == 0 { b } else { upper_first(&b) }).collect::<Vec<_>>().join(". ") + ".";
+        notes[first].body = body;
+        for &m in &members { if m != first { gone[m] = true; } }
+    }
+    let mut k = 0;
+    notes.retain(|_| { let keep = !gone[k]; k += 1; keep });
+}
+
 /// A note stated on several paths: once, naming them (D40.2); also
 /// stated with no path, it holds on every path and keeps no label.
 fn merge_paths(notes: &mut Vec<Note>) {
@@ -756,6 +862,32 @@ mod tests {
             format!("• A shared reference to {a} is passed to {p}. The reference itself is transferred; the data it points to is not copied."),
             format!("• A shared reference to {b} is passed to {p}."),
             "• Something else.".to_owned(),
+        ]);
+    }
+
+    #[test]
+    fn crowded_mark_states_each_role_once() {
+        // (lfO: c8_03's third₂@L5, ten notes, six; every sentence kept.)
+        let (t, p, v, some) = (c("third₂"), c("println!"), c("v"), c("Some(third)"));
+        let lines = vec![
+            format!("• {t} immutably borrows a value."),
+            format!("• {t} is bound to a copyable value."),
+            format!("• On the {some} path: Copy from the payload to {t}."),
+            format!("• {t} is immutably borrowed by {p}; {t} is read-only while the borrow is live."),
+            format!("• {t}'s immutable borrow ends; this is the borrow of {v}."),
+            format!("• This is the last use of this reference in {t} on this path."),
+            format!("• {t} is no longer immutably borrowed."),
+            format!("• This borrow ends when {p} returns."),
+            format!("• {t} goes out of scope."),
+            format!("• {t} is a shared reference to an element of {v}."),
+        ];
+        assert_eq!(consolidate(lines), vec![
+            format!("• {t} immutably borrows a value. {t} is bound to a copyable value. {t} is a shared reference to an element of {v}."),
+            format!("• On the {some} path: Copy from the payload to {t}."),
+            format!("• {t} is immutably borrowed by {p}; {t} is read-only while the borrow is live."),
+            format!("• {t} is no longer immutably borrowed. This borrow ends when {p} returns."),
+            format!("• {t}'s immutable borrow ends; this is the borrow of {v}."),
+            format!("• This is the last use of this reference in {t} on this path. {t} goes out of scope."),
         ]);
     }
 

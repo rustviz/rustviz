@@ -1977,6 +1977,9 @@ fn sentence(line: &str, terminate: bool) -> String {
                 text.replace_range(i..i + comma.len(), &lower);
             }
         }
+        // (lfO: a field's name is code, "field `active` of `user1`", as the
+        // producers that style it write it; also a tuple field's index.)
+        *text = code_field_names(text);
         // The note's first word.
         if k == 0 {
             for word in ["the ", "a ", "an "] {
@@ -1993,6 +1996,36 @@ fn sentence(line: &str, terminate: bool) -> String {
         if !out.is_empty() && !closed && !out.ends_with(['.', '!', '?', ':']) { out.push('.'); }
     }
     format!("{indent}{bullet}{out}")
+}
+
+/// lfO: `field NAME` in plain text ("field active of user1", "for field
+/// active, …") with `NAME` (an identifier or a tuple index) set in code
+/// font, as the producers that style it write it.
+fn code_field_names(text: &str) -> String {
+    const WORD: &str = "field ";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(WORD) {
+        let boundary = rest[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        let after = &rest[i + WORD.len()..];
+        let name_len = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len());
+        let name = &after[..name_len];
+        let named = !name.is_empty() && !matches!(name, "of" | "it" | "its" | "that" | "this" | "is" | "the" | "a" | "an" | "and" | "or" | "in"
+                | "to" | "was" | "has" | "by" | "from" | "with" | "which" | "names" | "values" | "value" | "holds" | "keeps" | "gets" | "stays")
+            && (name.chars().all(|c| c.is_ascii_digit()) || name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
+        let tail = &after[name_len..];
+        let ends = tail.is_empty() || [" of ", ",", " and ", ".", ")", ";", ":"].iter().any(|t| tail.starts_with(t));
+        if boundary && named && ends {
+            out.push_str(&rest[..i + WORD.len()]);
+            out.push_str(&styled_name_html(name));
+            rest = &after[name_len..];
+        } else {
+            out.push_str(&rest[..i + WORD.len()]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// D20: `sentences` for every tooltip in a rendered panel.

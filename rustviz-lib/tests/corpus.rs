@@ -35430,8 +35430,11 @@ fn coerced_and_pattern_borrows_end_at_last_use() {
         for (end, used, made) in cases {
             let (used_y, made_y) = (code_row_y(&code, used), code_row_y(&code, made));
             // lifecycle_clause_is: an end may name its loan ("; this is the borrow of ...").
+            // (lfO: a crowded mark states the holder's last use, scope end and
+            // borrow end as one note, the end last: any sentence of a note.)
             let ends = dots_where(&timeline, |lines| lines.iter().any(|line|
-                *line == *end || line.strip_prefix(end).is_some_and(|suffix| suffix.starts_with(". ")) || lifecycle_clause_is(line, end)));
+                *line == *end || line.strip_prefix(end).is_some_and(|suffix| suffix.starts_with(". ")) || lifecycle_clause_is(line, end)
+                    || line.split(". ").skip(1).any(|sentence| lifecycle_clause_is(sentence, end))));
             assert!(ends.iter().any(|d| (d.1 - used_y).abs() < 1.0), "{fixture}: {end:?} isn't on the row of {used:?} (y={used_y}): {ends:?}");
             assert!(!ends.iter().any(|d| (d.1 - made_y).abs() < 1.0), "{fixture}: {end:?} is on the row of {made:?} (y={made_y}): {ends:?}");
         }
@@ -50289,6 +50292,33 @@ fn stored_call_result_keeps_each_input_loan_kind_1888() {
         let tip = tooltip_of_id(&svg, &format!("nested>{slot}@L71:arrow:{event}")).unwrap();
         assert_eq!(tip, format!("If nested holds a {kind} borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}"));
     }
+}
+
+#[test]
+fn lfo_crowded_marks_state_each_role_once_and_fields_are_code() {
+    // lfO (D63 walk-through): c6_11 s@L10 had 11 notes, c8_03 third₂@L5 10,
+    // with the jargon "A holder stops keeping this loan live; the loan
+    // continues through another holder". Each role is one note now, every
+    // sentence kept.
+    for (fixture, id, most, keep) in [
+        ("book/c6_11_enum_method", "s@L10:dot:", 5, &["s is a shared reference to the caller's value", "borrow ends when println! returns",
+            "the borrow goes on through another reference", "s's immutable borrow ends; this is the borrow of the data behind self", "s goes out of scope"][..]),
+        ("book/c8_03_vec_get_match", "third₂@L5:dot:", 6, &["third₂ is a shared reference to an element of v", "third₂ is bound to a copyable value",
+            "This borrow ends when println! returns", "third₂'s immutable borrow ends; this is the borrow of v", "third₂ goes out of scope"][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, id);
+        assert_eq!(marks.len(), 1, "{fixture} {id}");
+        let tip = &marks[0].1;
+        assert!(tip.matches('•').count() <= most, "{fixture} {id}: {tip}");
+        for k in keep { assert!(tip.contains(k), "{fixture} {id}: {k}: {tip}"); }
+        assert!(!tip.contains("A holder stops keeping this loan live"), "{tip}");
+    }
+    // Field names are code, as "field `username`" was: "field `active` of
+    // `user1`", never "field active of user1".
+    let svg = run_with_local_backend("book/c5_01_struct_field_read").timeline_panel_string();
+    assert!(!svg.contains("field active") && !svg.contains("field sign_in_count"), "a field name outside code font");
+    assert!(svg.contains("field &lt;span") && svg.contains("&gt;active&lt;/span&gt; of"), "field active isn't code");
 }
 
 #[test]
