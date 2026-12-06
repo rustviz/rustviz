@@ -13183,8 +13183,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; MOVE.R1,R3; MOVEIN.R1): "Move from k to z"
             "z goes out of scope. Its resource is dropped.",
             // `(.., z3)` pairs `z3` with the last element (the old plugin
-            // drew `Move from a3 to z3`).
-            "Move from c3 to z3",
+            // drew `Move from a3 to z3`). lfI (K17): no arrow to a z3 dot on
+            // the scrutinee row, where z3 isn't bound yet; the transfer is
+            // stated on c3's dot and on z3's binding.
+            "Move from c3 to the value being prepared for z3",
+            "Move from the value previously taken from c3 to z3",
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2; MOVE.R1): "a3's resource is moved into the temporary tuple (a3, b3, c3)"
         ],
         must_not_contain: &[
@@ -18319,7 +18322,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
             "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Option<String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
-            "Move from w to v",
+            // lfI (K17): the arrow "Move from w to v" ended at a v dot on the
+            // `match Wrapper(w)` row saying "v acquires ownership" before the
+            // arm binds v; w moves into the scrutinee there, and v gets it
+            // at L56. The same transfer, stated where each happens:
+            "Move from w to the value being prepared for v",
+            "Move from the value previously taken from w to v",
             "w goes out of scope. No resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVE.R1,R3; MOVEIN.R1,R2): "Move from a to p"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary value Ok::<String, String>(a) is dropped after this arm, when the match ends, and with it a's resource"
@@ -30231,7 +30239,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (NOTE.CHECKED): "The following applies only if the pattern matches. x2 immutably borrows a resource"
         ],
         must_not_contain: &[
-            // D39/D57: F (left failing): jg1 F9: x2 is never bound on the else path (witness: jg1 probes/let_else_binding_scope.rs)
+            // lfI (K17): fixed (was D39/D57 F, jg1 F9): x2 is never bound on the else path (witness: jg1 probes/let_else_binding_scope.rs; lfI probes/k17_let_else_unbound.rs, E0425)
             "=x2 immutably borrows a resource",
         ],
     },
