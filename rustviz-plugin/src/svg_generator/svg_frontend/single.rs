@@ -2727,6 +2727,17 @@ fn model_arrow_events(
         // occurrence it reaches, `consumer`: `take(s)` and `drop(s)` on one
         // row, in two arms, are two moves.)
         let mut moved_into_call: BTreeSet<(usize, String, String, Option<String>)> = BTreeSet::new();
+        // (K9: one read out of a temporary that holds a call's result can
+        // have two records, by the MIR location and place they read: the
+        // call result's (`res` of `let Ok(v) = res()`) and the place's
+        // (`(res() as Ok).0`). One arrow is drawn: the call result's where it
+        // names the part it takes, "the Ok payload of the value returned by
+        // `res`" (D52), else the place's, "Partial move from (temporary)".)
+        let reads = |call: bool, projected: bool| body.model.arrow_records.iter()
+            .filter(move |r| r.from_call.is_some() == call && (!call || r.projected == projected) && matches!(r.arrow, Arrow::Move { .. } | Arrow::Copy { .. }))
+            .filter(|r| r.source_place.as_ref().is_some_and(|p| body.drops.is_temp(p.local)))
+            .filter_map(|r| r.at.as_ref().zip(r.place.as_ref())).collect::<BTreeSet<(&String, &String)>>();
+        let (named_parts, place_reads) = (reads(true, true), reads(false, false));
         // (The columns each such move into a call is drawn from, and the
         // call, by the same key.)
         let mut call_moves: BTreeMap<(usize, String, String, Option<String>), BTreeSet<(String, String)>> = BTreeMap::new();
@@ -2894,6 +2905,24 @@ fn model_arrow_events(
                 .map(|(_, n)| n.clone()));
             if !loop_temps.is_empty() && loop_iterator.is_none() { skip(arrow, "protocol"); continue; }
             let to = loop_iterator.clone().unwrap_or(to);
+            // (The column a temporary is drawn as, by its MIR local, K9.)
+            let temp_column = |local: rustc_middle::mir::Local| columns.keys()
+                .filter(|(b, n)| *b == body.function.body.index && n.starts_with("(temporary"))
+                .find(|(_, n)| bound(n).and_then(|(_, p)| p).is_some_and(|p| p.locals.contains(&local)))
+                .map(|(_, n)| n.clone());
+            // D42 (K9, lanerev §3.3): a value moved or copied into a value
+            // that has no column (`<temp>`: an aggregate being built, a
+            // macro's value) goes into the first temporary its MIR store goes
+            // on into that is drawn as a column (`DropFacts::temps_from`),
+            // when every record of the arrow says the same one.
+            let to = if matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. }) && to.starts_with('<') && column(&to).is_none() {
+                let into: BTreeSet<Option<String>> = recs.iter().map(|r| r.effect.as_ref()
+                    .and_then(|e| body.drops.temps_from(e.occurrence.at).into_iter().find_map(temp_column))).collect();
+                match into.into_iter().collect::<Vec<_>>().as_slice() {
+                    [Some(temp)] => temp.clone(),
+                    _ => to,
+                }
+            } else { to };
             if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, row, n).is_some()) {
                 skip(arrow, if recs.iter().any(|r| r.callable.is_some()) { "closure_call_result" } else { "protocol" });
                 continue;
@@ -2932,6 +2961,7 @@ fn model_arrow_events(
                 && (rec.is_none_or(|r| r.via.is_none())
                     || shown(l).is_some_and(|n| col_dots.contains_key(&(body.function.body.index, n, y))));
             let mut t2_projected = false;
+            let mut contract_from: Option<String> = None;
             let from = match rec.filter(|_| named.is_some()).and_then(|r| r.place_label.as_ref()) {
                 Some(l) if own_column(l) => l.clone(),
                 _ if column(&from).is_none() => match rec.filter(|r| r.from_call.is_none())
@@ -2940,7 +2970,32 @@ fn model_arrow_events(
                         t2_projected = rec.is_some_and(|r| r.projected);
                         base
                     }
-                    None => from,
+                    // D42 (K9, lanerev §3.3): a value moved or copied out of a
+                    // temporary (`(res() as Ok).0`, `pair().1`) comes from the
+                    // temporary's column, found by the MIR local the place is
+                    // rooted at, and is named as its part (D52).
+                    // (Where the temporary's column has a dot on the row.)
+                    None => match rec.filter(|_| matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. }))
+                        .and_then(|r| r.source_place.as_ref()).filter(|p| body.drops.is_temp(p.local))
+                        .and_then(|p| temp_column(p.local))
+                        .filter(|t| shown(t).is_some_and(|n| col_dots.contains_key(&(body.function.body.index, n, y)))) {
+                        Some(_) if recs.iter().all(|r| r.at.as_ref().zip(r.place.as_ref()).is_some_and(|k|
+                            if r.from_call.is_none() { named_parts.contains(&k) } else { !r.projected && place_reads.contains(&k) })) => {
+                            skip(arrow, "one_read_of_a_temporary");
+                            continue;
+                        }
+                        Some(temp) if rec.is_some_and(|r| r.from_call.is_some()) => {
+                            // (A call's result: the call is what its words
+                            // name, "the value returned by `res`".)
+                            contract_from = Some(callee(&from));
+                            temp
+                        }
+                        Some(temp) => {
+                            t2_projected = rec.and_then(|r| r.source_place.as_ref()).is_some_and(|p| !p.projection.is_empty());
+                            temp
+                        }
+                        None => from,
+                    },
                 },
                 _ => from,
             };
@@ -3878,7 +3933,7 @@ fn model_arrow_events(
                 if contract::enabled() && !call_to_call {
                     let (f, t) = ResourceAccessPoint_extract(&ev);
                     let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
-                    contract::arrow(body, arrow, rec, &f.name(), &t.name(), line, copied, &vd.state_table);
+                    contract::arrow(body, arrow, rec, contract_from.as_deref().unwrap_or(&f.name()), &t.name(), line, copied, &vd.state_table);
                     if staged_row.is_some() { for id in recs.iter().filter_map(|r| r.effect.as_ref()) { contract::drawn_line(id, line); } }
                     drawn.insert(arrow.clone());
                 }
@@ -10664,7 +10719,6 @@ fn render_with(
     let mut col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, String, i64), Vec<(i64, i64)>> = BTreeMap::new();
     let mut site_dots: SiteDots = BTreeMap::new();
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
-    let mut dot_points: Vec<(i64, i64)> = Vec::new();
     let mut pending_dots: Vec<SingleDot> = Vec::new();
     // R2, R3 (lfD): marks an early exit makes redundant, left out; their
     // statements go on the exit row's marks (`ExitFold`).
@@ -12585,8 +12639,6 @@ fn render_with(
             let y = anchors.dots.get(&(leg.clone(), row)).copied().unwrap_or_else(|| anchors.dot_port(&leg, row_y, &mark));
             bottom = bottom.max(y + 5);
             col_dots.entry((body.function.body.index, rap.name().clone(), row_y)).or_default().push((x, y));
-            dot_points.push((x, y));
-            painted.dots.push((hash, x, y));
             let exit_conditions = ctx.exit_conditions.borrow().iter().filter(|(at, _)| locations.contains(*at)).map(|(at, c)| (*at, c.clone())).collect();
             // (Task A: the scope ends the dot's clauses state, by their
             // own MIR occurrences.)
@@ -13538,6 +13590,9 @@ fn render_with(
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
+        // (Every dot painted is one the arrows keep clear of, an exit's
+        // drop dot too: what the arrow invariants read, `arrow_cost`.)
+        painted.dots.push((dot.hash, dot.x, dot.y, dot.row));
         painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
             is_member: dot.is_member, drop: dot.drop, title, rv });
     }
@@ -13547,7 +13602,7 @@ fn render_with(
     // model's arrows as the walk's event kinds, against these dots and
     // strokes.
     super::set_given_logo_notes(logo_notes);
-    painted.positions = dot_points.iter().copied().collect();
+    painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, &arrows.transfers, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width);
     (bottom.max(painted.ceil() as i64), width)

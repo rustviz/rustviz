@@ -27,24 +27,11 @@ pub const INVARIANTS: &[&str] = &[
     "fork-without-dot", "arrow-along-leg", "arrow-near-dot", "arrow-in-gutter",
 ];
 
-/// How far apart two points the drawing means to be one may be.
-const TOL: f64 = 1.0;
-/// Two arrows may share this much of a straight stretch: where a short
-/// arrow's elbow meets another at a column (a one-line function's
-/// parameter coming in and its result going out) they touch for up to
-/// 10 px. An arrow head is 12.75 px long.
-const OVERLAP_PX: f64 = 12.0;
-/// Half a shaft's stroke (5 px wide).
-const SHAFT_HALF: f64 = 2.5;
-/// An arrow's visible ends stop this close to the event dots' centres
-/// (8.2 px for a diagonal head).
-const ARROW_REACH: f64 = 10.0;
-/// At the first column allow a dot radius and half the width of its arrow shaft.
-const GUTTER_MARGIN: f64 = 8.0;
-/// An arrow's head may lie over this much of a column's slanted leg's
-/// centre line (`arrow-along-leg`): a leg ending at the dot the head
-/// points at, or crossing the head, passes under it for a few px.
-const HEAD_ON_LEG_PX: f64 = 6.0;
+// (The arrows' constants and their invariants are the renderer's,
+// `arrow_cost.rs`.)
+#[path = "../../../rustviz-plugin/src/svg_generator/svg_frontend/arrow_cost.rs"]
+mod arrow_cost;
+use arrow_cost::{ARROW_REACH, SHAFT_HALF, TOL};
 
 #[derive(Debug, Clone)]
 struct Seg {
@@ -88,6 +75,8 @@ struct Arrow {
     /// The shaft's straight pieces (a hop's arc left out).
     pieces: Vec<((f64, f64), (f64, f64))>,
     hops: Vec<Hop>,
+    /// The hops, as the arrow invariants read them (`Hop::arc`).
+    arcs: Vec<arrow_cost::Arc>,
     miters: Vec<(Pt, Pt)>,
     head: Option<(f64, f64)>,
     /// The head's triangle.
@@ -220,17 +209,15 @@ impl Hop {
         (x * scale, y * scale)
     }
 
-    fn distance_to(&self, point: Pt) -> f64 {
+    /// The arc as the arrow invariants read it (`arrow_cost::Arc`).
+    fn arc(&self) -> arrow_cost::Arc {
         let (from, to) = self.chord;
-        if self.flattened.is_empty() {
-            let above = (to.0 > from.0) == (self.sweep > 0.0);
-            if (above && point.1 <= from.1) || (!above && point.1 >= from.1) {
-                (len(point, self.center) - self.radii.0).abs()
-            } else {
-                len(point, from).min(len(point, to))
-            }
-        } else {
-            self.flattened.iter().map(|&(p, q)| off_piece(point, p, q)).fold(f64::INFINITY, f64::min)
+        arrow_cost::Arc {
+            chord: self.chord, center: self.center, radius: self.radii.0,
+            up: (to.0 > from.0) == (self.sweep > 0.0),
+            apex: self.point_at(self.start_angle + self.sweep / 2.0),
+            tangents: (self.tangent(false), self.tangent(true)),
+            flattened: self.flattened.clone(),
         }
     }
 }
@@ -286,10 +273,6 @@ fn num(n: roxmltree::Node, a: &str) -> f64 {
 
 fn ends(n: roxmltree::Node) -> ((f64, f64), (f64, f64)) {
     ((num(n, "x1"), num(n, "y1")), (num(n, "x2"), num(n, "y2")))
-}
-
-fn mid(p: (f64, f64), q: (f64, f64)) -> (f64, f64) {
-    ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0)
 }
 
 pub(super) fn is_branch_group(n: roxmltree::Node<'_, '_>) -> bool {
@@ -484,7 +467,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     } else {
                         path_parts(c.attribute("d").unwrap_or(""))
                     };
-                    miters.extend(shaft_miters(&straight, &arcs));
+                    miters.extend(arrow_cost::shaft_miters(&straight, &arcs.iter().map(Hop::arc).collect::<Vec<_>>()));
                     pieces.extend(straight);
                     hops.extend(arcs);
                 }
@@ -492,9 +475,10 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     .find(|c| c.attribute("class").is_some_and(|k| k.split(' ').any(|k| k == "arrow-head")))
                     .map(|c| points(c.attribute("points").unwrap_or(""))).unwrap_or_default();
                 let head = tri.get(1).copied();
+                let arcs = hops.iter().map(Hop::arc).collect();
                 g.arrows.push(Arrow {
                     id, var: a("data-rv-var"), to: a("data-rv-to"), line: a("data-rv-line"),
-                    event: a("data-rv-event"), tip: a("data-tooltip-text"), pieces, hops, miters, head, tri,
+                    event: a("data-rv-event"), tip: a("data-tooltip-text"), pieces, hops, arcs, miters, head, tri,
                 });
             }
             "fn" => g.logos.push(Logo {
@@ -735,21 +719,7 @@ pub fn near(p: (f64, f64), q: (f64, f64)) -> bool {
     (p.0 - q.0).abs() <= TOL && (p.1 - q.1).abs() <= TOL
 }
 
-fn len(a: (f64, f64), b: (f64, f64)) -> f64 {
-    (b.0 - a.0).hypot(b.1 - a.1)
-}
-
-/// Where `p` lies along the segment a–b, in px from a, if it's within
-/// `tol` of the segment's line.
-fn along(p: (f64, f64), a: (f64, f64), b: (f64, f64), tol: f64) -> Option<f64> {
-    let l = len(a, b);
-    if l < 1e-9 {
-        return None;
-    }
-    let (dx, dy) = ((b.0 - a.0) / l, (b.1 - a.1) / l);
-    let off = ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs();
-    (off <= tol).then(|| (p.0 - a.0) * dx + (p.1 - a.1) * dy)
-}
+use arrow_cost::{along, dist as len, mid};
 
 /// Whether the segment a–b lies within the segment c–d (a stretch drawn
 /// twice, like an arm's own row over the rest of its column, #845).
@@ -760,88 +730,10 @@ fn within(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
 
 /// How far `c` is from the segment p–q.
 pub(super) fn off_piece(c: (f64, f64), p: (f64, f64), q: (f64, f64)) -> f64 {
-    let l = len(p, q);
-    let t = if l < 1e-9 { 0.0 } else { (((c.0 - p.0) * (q.0 - p.0) + (c.1 - p.1) * (q.1 - p.1)) / (l * l)).clamp(0.0, 1.0) };
-    len(c, (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t))
-}
-
-/// Outer edges of the painted joins (SVG defaults to miter, limit 4).
-fn shaft_miters(pieces: &[(Pt, Pt)], arcs: &[Hop]) -> Vec<(Pt, Pt)> {
-    let mut edges = Vec::new();
-    let mut join = |at: Pt, incoming: Pt, outgoing: Pt| {
-        let (dx, dy) = incoming;
-        let (ex, ey) = outgoing;
-        let cross = dx * ey - dy * ex;
-        if cross.abs() < 1e-9 {
-            return;
-        }
-        let scale = SHAFT_HALF * cross.signum();
-        let (nx, ny) = (scale * dy, -scale * dx);
-        let (mx, my) = (scale * ey, -scale * ex);
-        let alignment = 1.0 + dx * ex + dy * ey;
-        let tip = ((nx + mx) / alignment, (ny + my) / alignment);
-        if tip.0.hypot(tip.1) <= 4.0 * SHAFT_HALF {
-            let (x, y) = at;
-            let corner = (x + tip.0, y + tip.1);
-            edges.extend([((x + nx, y + ny), corner), (corner, (x + mx, y + my))]);
-        }
-    };
-    let mut lines = pieces.iter().copied().filter_map(|(p, q)| {
-        let length = len(p, q);
-        (length > 1e-9).then(|| ((p, q), ((q.0 - p.0) / length, (q.1 - p.1) / length)))
-    }).peekable();
-    while let Some(((p, q), tangent)) = lines.next() {
-        if let Some(&(_, next)) = lines.peek().filter(|((start, _), _)| *start == q) {
-            join(q, tangent, next);
-        }
-        for arc in arcs {
-            if q == arc.chord.0 {
-                join(q, tangent, arc.tangent(false));
-            }
-            if p == arc.chord.1 {
-                join(p, arc.tangent(true), tangent);
-            }
-        }
-    }
-    edges
+    arrow_cost::off_piece(c, (p, q))
 }
 
 type Pt = (f64, f64);
-
-/// How long a stretch of the piece p–q has the piece r–s's centre line
-/// within `SHAFT_HALF` of its own (and alongside r–s, not past its ends):
-/// the two 5 px strokes lie at least half on each other there. Two pieces
-/// on one track share their common stretch; two crossing at an angle
-/// share 5 px / sin(angle) or less (12 px at 25 degrees).
-fn shared_stretch(a: (Pt, Pt), b: (Pt, Pt)) -> f64 {
-    stretch_within(a, b, SHAFT_HALF)
-}
-
-/// `shared_stretch` with the centre lines within `half` px.
-fn stretch_within((p, q): (Pt, Pt), (r, s): (Pt, Pt), half: f64) -> f64 {
-    let (lp, lr) = (len(p, q), len(r, s));
-    if lp < TOL || lr < TOL {
-        return 0.0;
-    }
-    // A point p + t (q - p) / lp: its signed distance off r–s's line and
-    // its place along r–s are both linear in t.
-    let (dx, dy) = ((q.0 - p.0) / lp, (q.1 - p.1) / lp);
-    let (ex, ey) = ((s.0 - r.0) / lr, (s.1 - r.1) / lr);
-    let (wx, wy) = (p.0 - r.0, p.1 - r.1);
-    let off = (wx * ey - wy * ex, dx * ey - dy * ex);
-    let at = (wx * ex + wy * ey, dx * ex + dy * ey);
-    // The t where a + b t lies in lo..=hi.
-    let between = |(a, b): (f64, f64), lo: f64, hi: f64| -> (f64, f64) {
-        if b.abs() < 1e-12 {
-            return if a >= lo && a <= hi { (f64::NEG_INFINITY, f64::INFINITY) } else { (1.0, 0.0) };
-        }
-        let (t1, t2) = ((lo - a) / b, (hi - a) / b);
-        (t1.min(t2), t1.max(t2))
-    };
-    let (o1, o2) = between(off, -half, half);
-    let (a1, a2) = between(at, 0.0, lr);
-    (o2.min(a2).min(lp) - o1.max(a1).max(0.0)).max(0.0)
-}
 
 fn is_fork_or_join(d: &Dot) -> bool {
     d.events.iter().any(|e| e == "branch" || e == "branch_join")
@@ -851,6 +743,55 @@ fn is_fork_or_join(d: &Dot) -> bool {
 /// `p.name.0`).
 fn family(a: &str, b: &str) -> bool {
     a != b && (a.strip_prefix(b).is_some_and(|r| r.starts_with('.')) || b.strip_prefix(a).is_some_and(|r| r.starts_with('.')))
+}
+
+/// The arrow invariants' violations (`arrow_cost::findings`), told by the
+/// marks' ids.
+fn arrow_findings(g: &Geo) -> Vec<(&'static str, String)> {
+    use arrow_cost::{Invariant as I, On};
+    let fmt = |p: (f64, f64)| format!("({:.1}, {:.1})", p.0, p.1);
+    let line = |l: &str| l.parse().unwrap_or(usize::MAX);
+    let between = |var: &String, to: &String| var != to && g.headers.contains(var) && g.headers.contains(to);
+    let mut marks: Vec<arrow_cost::Mark<'_, &str>> = g.arrows.iter().map(|a| arrow_cost::Mark {
+        var: &a.var, to: &a.to, line: line(&a.line), event: &a.event, tip: &a.tip,
+        from: Some(a.var.as_str()), into: Some(a.to.as_str()), between: between(&a.var, &a.to),
+        pieces: &a.pieces, arcs: &a.arcs, miters: a.miters.clone(), tri: &a.tri, logo: None,
+    }).collect();
+    marks.extend(g.logos.iter().map(|l| arrow_cost::Mark {
+        var: &l.var, to: &l.to, line: line(&l.line), event: &l.event, tip: &l.tip,
+        from: Some(l.var.as_str()), into: Some(l.to.as_str()), between: false,
+        pieces: &[], arcs: &[], miters: Vec::new(), tri: &[], logo: Some((l.x, l.y)),
+    }));
+    let scene = arrow_cost::Scene {
+        marks,
+        dots: g.dots.iter().map(|d| arrow_cost::Dot {
+            x: d.x, y: d.y, col: d.var.as_str(), line: line(&d.line), radius: d.radius, painted_radius: d.painted_radius,
+        }).collect(),
+        segs: g.segs.iter().map(|s| (s.a, s.b)).collect(),
+        stops: g.stops.iter().map(|&(_, c)| c).collect(),
+    };
+    let n = g.arrows.len();
+    let id = |m: usize| if m < n { &g.arrows[m].id } else { &g.logos[m - n].id };
+    arrow_cost::findings(&scene).into_iter().map(|f| {
+        let a = id(f.mark);
+        let text = match (f.invariant, f.on) {
+            (I::ArrowsOverlap, On::Mark(b)) => format!("{a} and {} share {:.0} px", id(b), f.px),
+            (I::MarksOnOneSpot, On::Mark(b)) => format!("{a} and {} at {}", id(b), fmt(f.at)),
+            (I::HeadsOrLogosOverlap, On::Mark(b)) if f.mark >= n && b >= n => format!("logo {a} on logo {}", id(b)),
+            (I::HeadsOrLogosOverlap, On::Mark(b)) if f.mark >= n => format!("logo {a} on {}", id(b)),
+            (I::HeadsOrLogosOverlap, On::Mark(b)) =>
+                format!("head of {a} on {} of {}", if f.head { "the head" } else { "the shaft" }, id(b)),
+            (I::ArrowAlongLeg, On::Seg(s)) if f.head => format!("head of {a} lies along {} for {} px", g.segs[s].id, f.px),
+            (I::ArrowAlongLeg, On::Seg(s)) => format!("{a} runs along {} for {:.0} px", g.segs[s].id, f.px),
+            (I::ShaftThroughMark, On::Dot(d)) => format!("{a} runs through {} at {}", g.dots[d].id, fmt(f.at)),
+            (I::ShaftThroughMark, On::Stop(s)) => format!("{a} runs along the stop bar of column {} at {}", g.stops[s].0, fmt(f.at)),
+            (I::ArrowNearDot, On::Dot(d)) => format!("{a} passes too close to {} at {}", g.dots[d].id, fmt(f.at)),
+            (I::ArrowsEndToEnd, On::Mark(b)) => format!("{} runs on from the head of {a} at {}", id(b), fmt(f.at)),
+            (I::ArrowInGutter, _) => format!("{a} at {} runs left of {:.1}", fmt(f.at), f.px),
+            (i, on) => format!("{a} on {on:?} ({})", i.name()),
+        };
+        (f.invariant.name(), text)
+    }).collect()
 }
 
 /// Every geometric violation in one timeline: (invariant, what and where).
@@ -927,49 +868,18 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
         }
     }
 
-    // Two marks with one tooltip are one arrow (an arrow and its call's
-    // logo, a call's results to the caller), except two arrows between
-    // columns on different lines: the same return drawn on two rows of an
-    // arm's lines, along one track, reads as one arrow with two heads
-    // (#1559).
-    let on_columns = |a: &Arrow| a.var != a.to && g.headers.contains(&a.var) && g.headers.contains(&a.to);
-    let one_arrow = |a: &Arrow, b: &Arrow| a.tip == b.tip && (a.line == b.line || !on_columns(a) || !on_columns(b));
-
-    // Two arrows along one stretch: the pointer reaches only the one drawn
-    // on top (#1264, #1187). On one track, or one slanting across the
-    // other's track at a shallow angle, their centre lines within half a
-    // stroke of each other (#1468: a level return and a binding arrow
-    // rising 28 px over 330 px lay on each other for 47 px; two returns
-    // leaving one dot 6 degrees apart, for 19 px).
-    for (i, a) in g.arrows.iter().enumerate() {
-        for b in &g.arrows[i + 1..] {
-            if one_arrow(a, b) {
-                continue;
-            }
-            let mut most: f64 = 0.0;
-            for &(p, q) in &a.pieces {
-                for &(r, s) in &b.pieces {
-                    most = most.max(shared_stretch((p, q), (r, s)));
-                }
-            }
-            if most > OVERLAP_PX {
-                out.push(("arrows-overlap", format!("{} and {} share {:.0} px", a.id, b.id, most)));
-            }
-        }
-    }
+    // The arrow invariants (`arrows-overlap`, `heads-or-logos-overlap`,
+    // `arrow-along-leg`, `shaft-through-mark`, `arrow-near-dot`,
+    // `arrows-end-to-end`, `arrow-in-gutter`, and two logos on one spot)
+    // are the renderer's own arrow cost (`arrow_cost.rs`): what its arrow
+    // search keeps a drawing by is what is checked here.
+    out.extend(arrow_findings(g));
 
     // Two marks on one spot with different tooltips: only one can be hovered.
     for (i, d) in g.dots.iter().enumerate() {
         for e in &g.dots[i + 1..] {
             if d.hash == e.hash && (d.x - e.x).abs() < 2.0 && (d.y - e.y).abs() < 2.0 && d.tip != e.tip {
                 out.push(("marks-on-one-spot", format!("{} and {} at {}", d.id, e.id, fmt((d.x, d.y)))));
-            }
-        }
-    }
-    for (i, f) in g.logos.iter().enumerate() {
-        for e in &g.logos[i + 1..] {
-            if (f.x - e.x).abs() < 2.0 && (f.y - e.y).abs() < 2.0 && f.tip != e.tip {
-                out.push(("marks-on-one-spot", format!("{} and {} at {}", f.id, e.id, fmt((f.x, f.y)))));
             }
         }
     }
@@ -988,229 +898,9 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
         }
     }
 
-    // An arrow's head on another arrow (its shaft or head), or a logo on
-    // an arrow other than its own or on another logo (#1307): under
-    // `OVERLAP_PX` of shared shaft, so `arrows-overlap` misses them.
-    let samples = |pieces: &[((f64, f64), (f64, f64))]| -> Vec<(f64, f64)> {
-        let mut v = Vec::new();
-        for &(p, q) in pieces {
-            let n = (len(p, q).ceil() as usize).max(1);
-            for k in 0..=n {
-                let t = k as f64 / n as f64;
-                v.push((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
-            }
-        }
-        v
-    };
-    let tri_edges = |t: &[(f64, f64)]| -> Vec<((f64, f64), (f64, f64))> {
-        if t.len() < 3 { return Vec::new() }
-        vec![(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]
-    };
-    // Signed distance of p inside triangle t (positive inside).
-    let inside = |t: &[(f64, f64)], p: (f64, f64)| -> f64 {
-        if t.len() < 3 { return f64::NEG_INFINITY }
-        let area = (t[1].0 - t[0].0) * (t[2].1 - t[0].1) - (t[2].0 - t[0].0) * (t[1].1 - t[0].1);
-        let s = area.signum();
-        tri_edges(t).iter().map(|&(a, b)| {
-            let l = len(a, b).max(1e-9);
-            s * ((b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0)) / l
-        }).fold(f64::INFINITY, f64::min)
-    };
-    // How far p is from triangle t (0 inside it).
-    let off_tri = |t: &[(f64, f64)], p: (f64, f64)| -> f64 {
-        if inside(t, p) >= 0.0 { return 0.0 }
-        tri_edges(t).iter().map(|&(a, b)| {
-            let l = len(a, b).max(1e-9);
-            let u = (((p.0 - a.0) * (b.0 - a.0) + (p.1 - a.1) * (b.1 - a.1)) / (l * l)).clamp(0.0, 1.0);
-            len(p, (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u))
-        }).fold(f64::INFINITY, f64::min)
-    };
-    // A logo's box: the italic `f` at 20px, from its text anchor.
-    let logo_box = |l: &Logo| (l.x - 1.0, l.y - 15.0, l.x + 11.0, l.y + 3.0);
-    let in_box = |b: (f64, f64, f64, f64), p: (f64, f64), m: f64| p.0 > b.0 - m && p.0 < b.2 + m && p.1 > b.1 - m && p.1 < b.3 + m;
-    let mut hl: Vec<String> = Vec::new();
-    for a in &g.arrows {
-        for b in &g.arrows {
-            // A one-line function's parameter arriving and its value
-            // returned share the stub right of its dot by design.
-            let elbow = (a.var == "caller" && b.to == "caller" && a.to == b.var)
-                || (b.var == "caller" && a.to == "caller" && b.to == a.var);
-            if std::ptr::eq(a, b) || one_arrow(a, b) || a.tri.len() < 3 || (elbow && a.line == b.line) {
-                continue;
-            }
-            // b's shaft (2.5 px either side of its centre line) or head in a's head.
-            // A shaft that starts or ends at the head's column, or hops over
-            // the dot the head points at, can't keep clear of it there: it
-            // may come up to the head. One passing by may not touch it (its
-            // edge within 1 px of the triangle, #1316's `y -> a` grazing
-            // `a -> z`'s head).
-            let related = b.var == a.to || b.to == a.to
-                || a.head.is_some_and(|h| b.hops.iter().any(|hop| len(mid(hop.chord.0, hop.chord.1), h) < 8.0));
-            let shaft = samples(&b.pieces).into_iter()
-                .any(|p| inside(&a.tri, p) > -1.5 || (!related && off_tri(&a.tri, p) < SHAFT_HALF + 1.0));
-            let head = b.tri.len() == 3 && std::ptr::addr_of!(*a) < std::ptr::addr_of!(*b)
-                && samples(&tri_edges(&b.tri)).into_iter().any(|p| inside(&a.tri, p) > 1.0);
-            if shaft || head {
-                hl.push(format!("head of {} on {} of {}", a.id, if shaft { "the shaft" } else { "the head" }, b.id));
-            }
-        }
-    }
-    for (i, l) in g.logos.iter().enumerate() {
-        let bx = logo_box(l);
-        for b in &g.arrows {
-            if b.var == l.var && b.to == l.to && b.line == l.line {
-                continue;
-            }
-            if samples(&b.pieces).into_iter().any(|p| in_box(bx, p, 1.5))
-                || samples(&tri_edges(&b.tri)).into_iter().any(|p| in_box(bx, p, -1.0)) {
-                hl.push(format!("logo {} on {}", l.id, b.id));
-            }
-        }
-        for m in &g.logos[i + 1..] {
-            let c = logo_box(m);
-            if l.tip != m.tip && bx.0.max(c.0) < bx.2.min(c.2) - 1.0 && bx.1.max(c.1) < bx.3.min(c.3) - 1.0 {
-                hl.push(format!("logo {} on logo {}", l.id, m.id));
-            }
-        }
-    }
-    out.extend(hl.into_iter().map(|w| ("heads-or-logos-overlap", w)));
-
-    // An arrow's head or shaft lying along a column's slanted leg, into
-    // or out of a conditional's arm (#1476: a return coming down into a
-    // lender's `else` drop dot at about the angle of the lender's own
-    // `else` leg hid the leg's last 10 px under its head). A head: the
-    // leg's centre line within 1 px of the triangle for more than
-    // `HEAD_ON_LEG_PX` (a leg merely ending at the dot the head points at,
-    // or crossing the head, is covered for a few px at most). A shaft:
-    // see below. A head also lying along a column's vertical stretch
-    // (#1488: a copy dipping two rows came back up into its target's
-    // first dot at about 70 degrees, its head over the column under the
-    // dot); a shaft there is other checks' business.
-    for a in &g.arrows {
-        for s in &g.segs {
-            let covered = if a.tri.len() == 3 {
-                samples(&[(s.a, s.b)]).into_iter().filter(|&p| inside(&a.tri, p) > -1.0).count()
-            } else {
-                0
-            };
-            // A column's vertical stretch: its head only (#1488).
-            if (s.a.0 - s.b.0).abs() <= TOL {
-                if covered as f64 > HEAD_ON_LEG_PX {
-                    out.push(("arrow-along-leg", format!("head of {} lies along {} for {} px", a.id, s.id, covered)));
-                }
-                continue;
-            }
-            // A shaft: centre lines within half a stroke for more than
-            // `OVERLAP_PX`, as two arrows'; or, leaving (or reaching) the
-            // dot the leg ends at less than 30 degrees off it, the 5 px
-            // stroke on the leg's (~5 px) for more than 8 px (a borrow
-            // leaving a join dot steeply beside the leg into it).
-            let sin = |(p, q): (Pt, Pt)| ((q.0 - p.0) * (s.b.1 - s.a.1) - (q.1 - p.1) * (s.b.0 - s.a.0)).abs()
-                / (len(p, q) * len(s.a, s.b)).max(1e-9);
-            let at_its_dot = |(p, q): (Pt, Pt)| [p, q].iter().any(|&e| len(e, s.a) < 8.0 || len(e, s.b) < 8.0);
-            let along = a.pieces.iter().map(|&p| shared_stretch(p, (s.a, s.b))).fold(0.0, f64::max);
-            let beside = a.pieces.iter().filter(|&&p| len(p.0, p.1) >= TOL && sin(p) < 0.5 && at_its_dot(p))
-                .map(|&p| stretch_within(p, (s.a, s.b), 4.5)).fold(0.0, f64::max);
-            if covered as f64 > HEAD_ON_LEG_PX {
-                out.push(("arrow-along-leg", format!("head of {} lies along {} for {} px", a.id, s.id, covered)));
-            } else if along > OVERLAP_PX || beside > 8.0 {
-                out.push(("arrow-along-leg", format!("{} runs along {} for {:.0} px", a.id, s.id, along.max(beside))));
-            }
-        }
-    }
-
-    // A shaft through a dot's centre (#1344) makes it read as part of the
-    // arrow and takes its hover. Even when the shaft misses the centre,
-    // an unrelated dot needs a visible gap from the painted arrow.
-    for a in &g.arrows {
-        let head_extent = a.head.map_or(0.0, |h| a.tri.iter().map(|&corner| len(h, corner)).fold(0.0, f64::max));
-        for d in &g.dots {
-            let center = (d.x, d.y);
-            let clearance = d.painted_radius + 1.0;
-            let shaft_gap = a.pieces.iter().enumerate().filter_map(|(i, &(p, q))| {
-                let distance = off_piece(center, p, q);
-                // The shaft may leave its source dot at the rim. A bend
-                // or another part of the shaft still needs clearance.
-                let leaves_dot = i == 0 && a.var == d.var && len(p, center) <= ARROW_REACH
-                    && distance >= d.radius - 0.01 && distance >= len(p, center) - 0.01;
-                (!leaves_dot).then_some(distance)
-            }).fold(f64::INFINITY, f64::min);
-            if shaft_gap < SHAFT_HALF {
-                out.push(("shaft-through-mark", format!("{} runs through {} at {}", a.id, d.id, fmt(center))));
-                continue;
-            }
-            if shaft_gap < clearance + SHAFT_HALF
-                || a.hops.iter().any(|hop| hop.distance_to(center) < clearance + SHAFT_HALF)
-                || a.miters.iter().any(|&(p, q)| off_piece(center, p, q) < clearance)
-                || a.head.is_some_and(|h| len(h, center) < head_extent + clearance && off_tri(&a.tri, center) < clearance
-                    && !(a.to == d.var && len(h, center) <= ARROW_REACH))
-            {
-                out.push(("arrow-near-dot", format!("{} passes too close to {} at {}", a.id, d.id, fmt(center))));
-            }
-        }
-        for (h, c) in &g.stops {
-            if a.pieces.iter().any(|&(p, q)| (p.1 - q.1).abs() < TOL && (p.1 - c.1).abs() < TOL
-                && c.0 > p.0.min(q.0) && c.0 < p.0.max(q.0)) {
-                out.push(("shaft-through-mark", format!("{} runs along the stop bar of column {h} at {}", a.id, fmt(*c))));
-            }
-        }
-    }
-
-    // Two arrows between columns end to end on one line: one's head
-    // points at a dot and the other leaves that dot straight on in the
-    // same direction, so the two read as one arrow through the dot
-    // (#1349, #577). (Not a call's short arrow to or from its logo: the
-    // logo marks where it starts or ends.)
-    let between_columns = |a: &Arrow| a.var != a.to && g.headers.contains(&a.var) && g.headers.contains(&a.to);
-    for a in g.arrows.iter().filter(|a| between_columns(a)) {
-        let (Some(&(p, q)), Some(tip)) = (a.pieces.last(), a.head) else { continue };
-        for b in g.arrows.iter().filter(|a| between_columns(a)) {
-            let Some(&(r, s)) = b.pieces.first() else { continue };
-            if std::ptr::eq(a, b) || a.tip == b.tip || len(p, q) < TOL || len(r, s) < TOL {
-                continue;
-            }
-            let cos = ((q.0 - p.0) * (s.0 - r.0) + (q.1 - p.1) * (s.1 - r.1)) / (len(p, q) * len(r, s));
-            let beyond = along(r, p, q, TOL).map(|t| t - len(p, q));
-            if cos > 0.99 && beyond.is_some_and(|t| t > 0.0) && len(tip, r) < 15.0 {
-                out.push(("arrows-end-to-end", format!("{} runs on from the head of {} at {}", b.id, a.id, fmt(r))));
-            }
-        }
-    }
-
     // Inside the figure.
     let (w, ht) = g.size;
-    let first_column = g.dots.iter().map(|d| d.x)
-        .chain(g.segs.iter().flat_map(|s| [s.a.0, s.b.0])).reduce(f64::min);
     for a in &g.arrows {
-        // A caller or function logo can be an endpoint in the gutter.
-        // Include the endpoints, but never let an intermediate bend define the limit.
-        if let (Some(left), Some(&(start, _)), Some(head)) = (first_column, a.pieces.first(), a.head) {
-            // Only the endpoint beside the matching glyph gets its clearance.
-            // A source function can have a header of its own elsewhere.
-            let mut source_in_gutter = a.var == "caller" && a.event == "init_ref_param";
-            let mut target_in_gutter = a.to == "caller" && matches!(a.event.as_str(), "move" | "copy");
-            for logo in g.logos.iter().filter(|l| l.var == a.var && l.to == a.to && l.line == a.line && l.event == a.event) {
-                let center = (logo.x + 5.0, logo.y - 5.0);
-                if len(start, center) < len(head, center) {
-                    source_in_gutter |= in_box(logo_box(logo), start, 6.0);
-                } else {
-                    target_in_gutter |= in_box(logo_box(logo), head, 6.0);
-                }
-            }
-            // A local borrow-end stub has its own narrow strip beside the dot.
-            let stub = a.var == a.to && matches!(a.event.as_str(), "static_die" | "mutable_die")
-                && matches!(a.pieces.as_slice(), [(p, q)] if p.1 == q.1 && q.1 == head.1) && a.hops.is_empty()
-                && g.dots.iter().any(|d| d.var == a.var && d.line == a.line && len((d.x, d.y), start) <= ARROW_REACH);
-            let edge = left - if stub { 30.75 } else { GUTTER_MARGIN };
-            let source_limit = if source_in_gutter { edge.min(start.0 - GUTTER_MARGIN) } else { edge };
-            let target_limit = if target_in_gutter { edge.min(head.0 - GUTTER_MARGIN) } else { edge };
-            let limit = source_limit.min(target_limit);
-            let outside = [(start, source_limit), (head, target_limit)].into_iter()
-                .chain(a.path_points().map(|p| (p, limit))).find(|(p, bound)| p.0 < *bound);
-            if let Some((p, bound)) = outside {
-                out.push(("arrow-in-gutter", format!("{} at {} runs left of {bound:.1}", a.id, fmt(p))));
-            }
-        }
         if let Some(p) = a.painted_points().find(|&(x, y)| x < -1e-8 || x > w + 1e-8 || y < -1e-8 || y > ht + 1e-8) {
             out.push(("outside-figure", format!("{} at {} outside {w} × {ht}", a.id, fmt(p))));
         }

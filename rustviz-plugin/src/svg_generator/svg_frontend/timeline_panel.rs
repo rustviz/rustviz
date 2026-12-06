@@ -14,6 +14,10 @@ use super::titles::{
     self, ApproxDot, ColumnIndex, DotNote, CHECKED_PATH_TOOLTIP, LET_ELSE_SUCCESS_TOOLTIP,
     UNREACHED_CODE_TOOLTIP, unreachable_title, with_approx_notes,
 };
+use super::arrow_cost::{
+    self, dist, inside_tri, off_piece, off_tri, samples, shaft_on_leg, stretch_within, tri_edges,
+    Arc as Hop, ArrowCost, Finding, Invariant, On,
+};
 use handlebars::Handlebars;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -134,6 +138,8 @@ struct DotLayer {
     /// The slanted ends of the references' brackets (`render_ref_line`):
     /// a head lengthened off a column (#1488) mustn't lie along one.
     brackets: Vec<Piece>,
+    /// Each painted dot's column and line, by its centre (`cost_scene`).
+    dot_cols: BTreeMap<(i64, i64), (u64, usize)>,
 }
 
 /// Geometry actually painted by a model renderer. The router consumes the
@@ -141,7 +147,8 @@ struct DotLayer {
 #[derive(Default)]
 pub(super) struct PaintedMarks {
     positions: DotPositions,
-    dots: Vec<(u64, i64, i64)>,
+    /// Each painted dot's column, centre and row.
+    dots: Vec<(u64, i64, i64, usize)>,
     glyphs: Vec<PaintedGlyph>,
     bars: Vec<(f64, f64)>,
     legs: Vec<Piece>,
@@ -572,6 +579,8 @@ struct ArrowData {
     names: (String, String),
     #[serde(skip)]
     columns: (Option<u64>, Option<u64>),
+    #[serde(skip)]
+    event: &'static str,
     /// An arrow from a column to itself (a literal's or static's borrow
     /// ending, drawn beside the column) drawn on the dot's right instead
     /// of its left (`ArrowLanes::self_right`).
@@ -1294,10 +1303,8 @@ thread_local! {
     /// `external_events`: the single-source renderer's model arrows
     /// (`single::render`). Unset for the default renderer.
     static ARROW_EVENTS: std::cell::Cell<Option<&'static [(usize, ExternalEvent)]>> = const { std::cell::Cell::new(None) };
-    /// How many more probe drawings the given arrows' searches may make
-    /// (route repairs and the untangling search keep what they have once
-    /// it runs out): a count, so the drawing is deterministic.
-    static ARROW_PROBES_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// D59: the given arrows' probes, row by row (`ArrowBudget`).
+    static ARROW_BUDGET: std::cell::RefCell<Option<ArrowBudget>> = const { std::cell::RefCell::new(None) };
     /// A given arrow's title from its model record, where the event kind's
     /// own wording would name another place (a pointee, `*b`).
     static ARROW_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -1411,13 +1418,99 @@ fn given_track(id: usize) -> Option<(i64, usize)> {
     given_arrow(id).then(|| ARROW_TRACKS.with(|t| t.borrow().get(&id).copied())).flatten()
 }
 
-/// How many probe drawings the given arrows' searches may make per figure.
-const ARROW_PROBES: usize = 300;
+/// How many probe drawings the arrow search may make for one row's
+/// arrows, and how many improvements of them it may keep.
+const ROW_PROBES: usize = 300;
+const ROW_STEPS: usize = 24;
 
-/// The given arrows' searches have used their probes (never for the
-/// default).
-fn past_arrow_deadline() -> bool {
-    ARROW_PROBES_LEFT.with(|d| d.get()) == Some(0)
+/// D59 (lanerev §3.1): the arrow search's budget, row by row. Each probe
+/// is charged to the row whose arrow (or logo) is being drawn another way
+/// (`ArrowBudget::search`), out of what that row has for the stage of
+/// `untangle` it is in (the search, then each repair: `ArrowBudget::stage`,
+/// so a search that runs out leaves the repairs theirs); when a row's
+/// probes run out, only that row's search stops, and the others go on.
+/// A row's probes never go to another row's arrows, and don't depend on
+/// how many arrows the figure has: a new arrow on one row can't change
+/// how another is drawn, unless their drawings meet. A count, so the
+/// drawing is deterministic. (`RV3_ROW_PROBES` sets the count, to check
+/// that a bigger budget changes only rows that ran out.)
+#[derive(Default)]
+struct ArrowBudget {
+    per_row: usize,
+    /// The stage (`RouteRepair`, or none for the search) and row probes
+    /// are charged to now.
+    stage: Option<RouteRepair>,
+    row: Option<usize>,
+    probes: BTreeMap<(Option<RouteRepair>, usize), usize>,
+    steps: BTreeMap<usize, usize>,
+}
+
+impl ArrowBudget {
+    fn start() {
+        let per_row = std::env::var("RV3_ROW_PROBES").ok().and_then(|n| n.parse().ok()).unwrap_or(ROW_PROBES);
+        ARROW_BUDGET.with(|b| *b.borrow_mut() = Some(ArrowBudget { per_row, ..Default::default() }));
+    }
+
+    fn end() {
+        ARROW_BUDGET.with(|b| *b.borrow_mut() = None);
+    }
+
+    /// The stage the next probes are charged to.
+    fn stage(stage: Option<RouteRepair>) {
+        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() { b.stage = stage; b.row = None });
+    }
+
+    /// Charges the next probes to `row` (to none: uncounted, as the
+    /// stages' own few drawings of the whole figure are).
+    fn charge(row: Option<usize>) {
+        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() { b.row = row });
+    }
+
+    /// Charges the next probes to `row`: whether it has probes (and, in
+    /// the search, steps) left.
+    fn search(row: usize) -> bool {
+        Self::charge(Some(row));
+        !Self::spent() && ARROW_BUDGET.with(|b| b.borrow().as_ref().is_none_or(|b|
+            b.stage.is_some() || b.steps.get(&row).copied().unwrap_or(0) < ROW_STEPS))
+    }
+
+    /// The row probes are charged to now.
+    fn stage_row() -> Option<usize> {
+        ARROW_BUDGET.with(|b| b.borrow().as_ref().and_then(|b| b.row))
+    }
+
+    /// Whether the row charged now has used its probes for this stage.
+    fn spent() -> bool {
+        ARROW_BUDGET.with(|b| b.borrow().as_ref().is_some_and(|b|
+            b.row.is_some_and(|r| b.probes.get(&(b.stage, r)).copied().unwrap_or(0) >= b.per_row)))
+    }
+
+    fn charge_probe() {
+        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() {
+            if let Some(r) = b.row { *b.probes.entry((b.stage, r)).or_default() += 1; }
+        });
+    }
+
+    /// An improvement of `row`'s arrows kept.
+    fn step(row: usize) {
+        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() { *b.steps.entry(row).or_default() += 1 });
+    }
+
+    /// The rows that used a stage's probes.
+    fn spent_rows() -> BTreeSet<usize> {
+        ARROW_BUDGET.with(|b| b.borrow().as_ref().map(|b| b.probes.iter().filter(|(_, n)| **n >= b.per_row)
+            .map(|((_, r), _)| *r).collect()).unwrap_or_default())
+    }
+
+    /// `RV3_ARROW_TIMING`: the rows' probes used after a stage, and the
+    /// rows that used them all.
+    fn report(stage: &str) {
+        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow().as_ref() {
+            let spent: Vec<_> = b.probes.iter().filter(|(_, n)| **n >= b.per_row).map(|(r, _)| *r).collect();
+            eprintln!("RV3_ARROW_TIMING after {stage}: {} probes on {} rows; spent {:?}", b.probes.values().sum::<usize>(),
+                b.probes.keys().map(|(_, r)| r).collect::<BTreeSet<_>>().len(), spent);
+        });
+    }
 }
 
 /// The events the arrow pass draws (see `ARROW_EVENTS`).
@@ -1448,6 +1541,15 @@ pub(super) fn render_given_arrows(
     marks: PaintedMarks,
     width: i32,
 ) -> (f64, i32) {
+    // (`RV3_OMIT_ARROW_LINES=28,46`: the figure without the arrows of those
+    // lines, to check that the others are drawn as they were, D59.)
+    let events = match std::env::var("RV3_OMIT_ARROW_LINES") {
+        Ok(lines) => {
+            let omit: BTreeSet<usize> = lines.split(',').filter_map(|l| l.trim().parse().ok()).collect();
+            events.into_iter().filter(|(row, _)| !omit.contains(&rv_attrs::line_of(*row, &vd.panel_lines).unwrap_or(*row))).collect()
+        }
+        Err(_) => events,
+    };
     let mut line_map: BTreeMap<usize, Vec<ExternalEvent>> = BTreeMap::new();
     for (row, ev) in &events { line_map.entry(*row).or_default().push(ev.clone()); }
     // geo6 (d), D50: distinct effects drawn with the same kind, ends and
@@ -1496,10 +1598,7 @@ pub(super) fn render_given_arrows(
     let events: &'static [(usize, ExternalEvent)] = Box::leak(events.into_boxed_slice());
     ARROW_EVENTS.with(|e| e.set(Some(events)));
     ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
-    // (A probe draws every arrow of the figure: a figure with many arrows
-    // gets fewer probes, so its search costs about what a small one's does.)
-    let budget = (ARROW_PROBES * 100 / events.len().max(100)).max(ARROW_PROBES / 6);
-    ARROW_PROBES_LEFT.with(|d| d.set(Some(budget)));
+    ArrowBudget::start();
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
     ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
@@ -1516,8 +1615,9 @@ pub(super) fn render_given_arrows(
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
         .collect();
-    let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets,
-        painted_dots: painted_dots.into_iter().collect(), glyphs, glyph_at, ..Default::default() };
+    let dot_cols = painted_dots.iter().map(|&(hash, x, y, row)| ((x, y), (hash, rv_attrs::line_of(row, &vd.panel_lines).unwrap_or(row)))).collect();
+    let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets, dot_cols,
+        painted_dots: painted_dots.into_iter().map(|(hash, x, y, _)| (hash, x, y)).collect(), glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     // (D43: no call-into-call arrow is given, `String::from -> Box::new`:
     // its title is on the receiving call's logo, `call_into_call_title`.)
@@ -1527,7 +1627,7 @@ pub(super) fn render_given_arrows(
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING flush {:?} painted {painted}", t.elapsed()); }
     ARROW_EVENTS.with(|e| e.set(None));
     ARROW_LINE_MAP.with(|m| m.set(None));
-    ARROW_PROBES_LEFT.with(|d| d.set(None));
+    ArrowBudget::end();
     ARROW_ENDS.with(|e| e.set(None));
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_CALL_TITLES.with(|t| t.borrow_mut().clear());
@@ -1726,7 +1826,7 @@ fn render_hopping_arrow(
         // arc over it, then continue.
         append_arrow_shaft(&mut d, &mut pieces, ((at, y_f), (near, y_f)), legs, turn);
         d.push_str(&format!(" A {} {} 0 0 {} {} {}", r, r, sweep, far, y_f));
-        arcs.push(Hop { center: (oxf, y_f), up, right: goes_right });
+        arcs.push(Hop::half_circle((oxf, y_f), HOP_RADIUS, up, goes_right));
         at = far;
     }
     let mut base = (end_x_pulled, y_f);
@@ -1883,6 +1983,9 @@ struct ArrowLanes {
     /// Arrows the crossing repair put back on their event row, where they
     /// cross branch stretches straight (D56: no hop over a stroke).
     on_row: BTreeSet<ArrowKey>,
+    /// The code panel's line of each row (`VisualizationData::panel_lines`),
+    /// as `data-rv-line` gives a mark's row (`cost_mark`).
+    lines: Vec<Option<usize>>,
 }
 
 type ArrowKey = (usize, usize);
@@ -1895,6 +1998,8 @@ type ArrowKey = (usize, usize);
 struct Drawn {
     key: ArrowKey,
     tip: String,
+    /// `data-rv-event`.
+    event: &'static str,
     /// `data-rv-var` / `data-rv-to`.
     var: String,
     to: String,
@@ -2319,7 +2424,10 @@ impl ArrowLanes {
             // head on another arrow's shaft, #1499: elsewhere it loops
             // round its dot for less.)
             let boxed = far && mine.iter().filter(|a| a.logo.is_none()).any(|a| drawn.iter()
-                .any(|b| b.logo.is_none() && !same_arrow(a, b, &self.ends) && b.var != "caller" && b.to != "caller" && head_on_shaft(a, b)));
+                .any(|b| b.logo.is_none() && b.var != "caller" && b.to != "caller" && {
+                    let (a, b) = (cost_mark(a, self), cost_mark(b, self));
+                    !arrow_cost::one_arrow(&a, &b) && arrow_cost::head_on_shaft(&a, &b)
+                }));
             // The track it runs on now, if any: a trapezoid's middle piece.
             let track = mine.iter().find(|d| d.logo.is_none() && d.pieces.len() == 3)
                 .map(|d| d.pieces[1].0 .1.round() as i64);
@@ -2583,251 +2691,67 @@ impl LaneSettings {
     }
 }
 
-fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
-    (b.0 - a.0).hypot(b.1 - a.1)
-}
-
-fn off_piece(c: (f64, f64), (p, q): Piece) -> f64 {
-    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-    let l = dist(p, q);
-    let t = if l < 1e-9 { 0.0 } else { (((c.0 - p.0) * dx + (c.1 - p.1) * dy) / (l * l)).clamp(0.0, 1.0) };
-    dist(c, (p.0 + t * dx, p.1 + t * dy))
-}
-
-/// Points 1 px apart along `pieces`.
-fn samples(pieces: &[Piece]) -> Vec<(f64, f64)> {
-    let mut v = Vec::new();
-    for &(p, q) in pieces {
-        let n = (dist(p, q).ceil() as usize).max(1);
-        for k in 0..=n {
-            let t = k as f64 / n as f64;
-            v.push((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
-        }
-    }
-    v
-}
-
-fn tri_edges(t: &[(f64, f64)]) -> Vec<Piece> {
-    if t.len() < 3 {
-        return Vec::new();
-    }
-    vec![(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]
-}
-
-/// How far `p` lies inside the triangle `t` (negative outside).
-fn inside_tri(t: &[(f64, f64)], p: (f64, f64)) -> f64 {
-    if t.len() < 3 {
-        return f64::NEG_INFINITY;
-    }
-    let area = (t[1].0 - t[0].0) * (t[2].1 - t[0].1) - (t[2].0 - t[0].0) * (t[1].1 - t[0].1);
-    let s = area.signum();
-    tri_edges(t).iter().map(|&(a, b)| {
-        let l = dist(a, b).max(1e-9);
-        s * ((b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0)) / l
-    }).fold(f64::INFINITY, f64::min)
-}
-
-/// How far `p` lies from the triangle `t` (0 inside it).
-fn off_tri(t: &[(f64, f64)], p: (f64, f64)) -> f64 {
-    if inside_tri(t, p) >= 0.0 {
-        return 0.0;
-    }
-    tri_edges(t).into_iter().map(|edge| off_piece(p, edge)).fold(f64::INFINITY, f64::min)
-}
-
-/// Where `p` lies along the segment a–b, in px from a, if it's within
-/// `tol` of the segment's line.
-fn along_piece(p: (f64, f64), a: (f64, f64), b: (f64, f64), tol: f64) -> Option<f64> {
-    let l = dist(a, b);
-    if l < 1e-9 {
-        return None;
-    }
-    let (dx, dy) = ((b.0 - a.0) / l, (b.1 - a.1) / l);
-    let off = ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs();
-    (off <= tol).then(|| (p.0 - a.0) * dx + (p.1 - a.1) * dy)
-}
-
-/// How long a stretch of the piece p–q has the piece r–s's centre line
-/// within 2.5 px (half a shaft's stroke) of its own, alongside r–s: the
-/// two strokes lie at least half on each other there. Two pieces on one
-/// track share their common stretch; two crossing at an angle share 5 px
-/// / sin(angle) or less (12 px at 25 degrees), so a slanted shaft rising
-/// across a level track at 5 degrees shares 40 px or more of it (#1468).
-/// (`shared_stretch` in `rustviz-lib/tests/common/geometry.rs`.)
-fn shared_stretch(a: Piece, b: Piece) -> f64 {
-    stretch_within(a, b, 2.5)
-}
-
-/// `shared_stretch` with the centre lines within `half` px.
-fn stretch_within((p, q): Piece, (r, s): Piece, half: f64) -> f64 {
-    let (lp, lr) = (dist(p, q), dist(r, s));
-    if lp < 1.0 || lr < 1.0 {
-        return 0.0;
-    }
-    // A point p + t (q - p) / lp: its signed distance off r–s's line and
-    // its place along r–s are both linear in t.
-    let (dx, dy) = ((q.0 - p.0) / lp, (q.1 - p.1) / lp);
-    let (ex, ey) = ((s.0 - r.0) / lr, (s.1 - r.1) / lr);
-    let (wx, wy) = (p.0 - r.0, p.1 - r.1);
-    let off = (wx * ey - wy * ex, dx * ey - dy * ex);
-    let at = (wx * ex + wy * ey, dx * ex + dy * ey);
-    // The t where a + b t lies in lo..=hi.
-    let between = |(a, b): (f64, f64), lo: f64, hi: f64| -> (f64, f64) {
-        if b.abs() < 1e-12 {
-            return if a >= lo && a <= hi { (f64::NEG_INFINITY, f64::INFINITY) } else { (1.0, 0.0) };
-        }
-        let (t1, t2) = ((lo - a) / b, (hi - a) / b);
-        (t1.min(t2), t1.max(t2))
-    };
-    let (o1, o2) = between(off, -half, half);
-    let (a1, a2) = between(at, 0.0, lr);
-    (o2.min(a2).min(lp) - o1.max(a1).max(0.0)).max(0.0)
-}
-
-/// A shaft's piece lying on a column's slanted leg (`on_legs`): the
-/// centre lines within 2.5 px for more than 12 px, as two arrows' shafts
-/// (`shared_stretch`); or, leaving (or reaching) the dot the leg ends at
-/// less than 30 degrees off it, the 5 px stroke on the leg's (~5 px) for
-/// more than 8 px (a borrow leaving a join dot steeply beside the leg
-/// that comes into it, #1476).
-fn shaft_on_leg(piece: Piece, leg: Piece) -> bool {
-    let (lp, ll) = (dist(piece.0, piece.1), dist(leg.0, leg.1));
-    if lp < 1.0 || ll < 1.0 {
-        return false;
-    }
-    let sin = (((piece.1 .0 - piece.0 .0) * (leg.1 .1 - leg.0 .1) - (piece.1 .1 - piece.0 .1) * (leg.1 .0 - leg.0 .0)) / (lp * ll)).abs();
-    let at_its_dot = [piece.0, piece.1].iter().any(|&e| [leg.0, leg.1].iter().any(|&f| dist(e, f) < 8.0));
-    shared_stretch(piece, leg) > 12.0 || (at_its_dot && sin < 0.5 && stretch_within(piece, leg, 4.5) > 8.0)
-}
-
 /// The arrows between two columns' dots, by key (`ArrowLanes::ends`).
 type Ends = HashMap<(usize, usize), ((i64, i64), (i64, i64), i64)>;
 
-/// Two drawn marks that are one arrow (an arrow and its call's logo, or a
-/// call's results to the caller): one tooltip. Not two arrows between
-/// columns on different lines, the same return drawn on two rows (an end
-/// copied to an arm's lines): along one track they read as one arrow with
-/// two heads (#1559).
-fn same_arrow(a: &Drawn, b: &Drawn, ends: &Ends) -> bool {
-    let between = |d: &Drawn| d.logo.is_none() && ends.get(&d.key).is_some_and(|(t, f, _)| t != f);
-    a.tip == b.tip && (a.key.1 == b.key.1 || !between(a) || !between(b))
-}
-
-/// Whether `a`'s head lies on `b`'s shaft. A shaft passing by a head may
-/// not touch it (its 5 px stroke within 1 px of the triangle); one that
-/// starts or ends at the head's column, or hops over the dot it points
-/// at, may.
-fn head_on_shaft(a: &Drawn, b: &Drawn) -> bool {
-    if a.tri.len() < 3 {
-        return false;
+/// A drawn mark as the arrow invariants read it (`arrow_cost::Mark`):
+/// its line is the row's line in the code panel (`rv_attrs::line_of`),
+/// as `data-rv-line` gives it, and it runs between two columns when the
+/// first pass found it between two of their dots (`ArrowLanes::ends`).
+fn cost_mark<'a>(d: &'a Drawn, lanes: &ArrowLanes) -> arrow_cost::Mark<'a, u64> {
+    arrow_cost::Mark {
+        var: &d.var, to: &d.to, line: rv_attrs::line_of(d.key.1, &lanes.lines).unwrap_or(d.key.1), event: d.event, tip: &d.tip,
+        from: d.columns.0, into: d.columns.1,
+        between: d.logo.is_none() && lanes.ends.get(&d.key).is_some_and(|(t, f, _)| t != f),
+        pieces: &d.pieces, arcs: &d.arcs,
+        miters: if d.logo.is_none() { arrow_cost::shaft_miters(&d.pieces, &d.arcs) } else { Vec::new() },
+        tri: &d.tri, logo: d.logo,
     }
-    let related = b.var == a.to || b.to == a.to
-        || b.arcs.iter().any(|arc| dist(arc.center, a.tri[1]) < 8.0);
-    samples(&b.pieces).into_iter()
-        .any(|p| inside_tri(&a.tri, p) > -1.5 || (!related && off_tri(&a.tri, p) < 3.5))
 }
 
-/// The marks that lie on others, the way the geometric checks
-/// (`rustviz-lib/tests/common/geometry.rs`, `arrows-overlap` and
-/// `heads-or-logos-overlap`) find them: pairs of indices into `drawn`,
-/// the first one's head or logo on the second, or the two along one
-/// stretch.
-fn marks_on_others(drawn: &[Drawn], ends: &Ends) -> Vec<(usize, usize)> {
-    arrow_mark_hits(drawn, ends).into_iter().map(|(i, j, _)| (i, j)).collect()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum ArrowMarkHit { SharedShaft, Head, Logo }
-
-fn arrow_mark_hits(drawn: &[Drawn], ends: &Ends) -> Vec<(usize, usize, ArrowMarkHit)> {
-    let mut out = Vec::new();
-    let arrows: Vec<usize> = (0..drawn.len()).filter(|&i| drawn[i].logo.is_none()).collect();
-    // What each covers, a little wider: two whose boxes don't meet can't
-    // lie on each other.
-    let boxes: Vec<(f64, f64, f64, f64)> = drawn.iter().map(|d| {
-        let pts = d.pieces.iter().flat_map(|&(p, q)| [p, q]).chain(d.tri.iter().copied())
-            .chain(d.logo.into_iter().flat_map(|(x, y)| [(x - 1.0, y - 15.0), (x + 11.0, y + 3.0)]));
-        pts.fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
-            |b, p| (b.0.min(p.0 - 3.0), b.1.min(p.1 - 3.0), b.2.max(p.0 + 3.0), b.3.max(p.1 + 3.0)))
-    }).collect();
-    let meet = |i: usize, j: usize| {
-        let (a, b) = (boxes[i], boxes[j]);
-        a.0 <= b.2 && b.0 <= a.2 && a.1 <= b.3 && b.1 <= a.3
-    };
-    // Two arrows along one stretch (more than 12 px): on one track, or
-    // one slanting across the other's track at a shallow angle (#1468).
-    for (n, &i) in arrows.iter().enumerate() {
-        for &j in &arrows[n + 1..] {
-            let (a, b) = (&drawn[i], &drawn[j]);
-            if same_arrow(a, b, ends) || !meet(i, j) {
-                continue;
-            }
-            let most = a.pieces.iter()
-                .flat_map(|&p| b.pieces.iter().map(move |&q| shared_stretch(p, q)))
-                .fold(0.0, f64::max);
-            if most > 12.0 {
-                out.push((i, j, ArrowMarkHit::SharedShaft));
-            }
-        }
+/// What the arrows are drawn among (`arrow_cost::Scene`): the painted
+/// dots (`DotLayer::dot_cols` gives each its column and line), the
+/// columns' strokes (`legs`, then `cols`) and the stop bars.
+fn cost_scene<'a>(drawn: &'a [Drawn], dots: &DotLayer) -> arrow_cost::Scene<'a, u64> {
+    arrow_cost::Scene {
+        marks: drawn.iter().map(|d| cost_mark(d, &dots.lanes)).collect(),
+        dots: dots.positions.iter().map(|&(x, y)| {
+            let (col, line) = dots.dot_cols.get(&(x, y)).copied().unwrap_or((u64::MAX, usize::MAX));
+            arrow_cost::Dot { x: x as f64, y: y as f64, col, line, radius: DOT_RADIUS, painted_radius: DOT_RADIUS + 0.5 }
+        }).collect(),
+        segs: dots.legs.iter().chain(&dots.cols).copied().collect(),
+        stops: dots.bars.clone(),
     }
-    // A head on another arrow's shaft or head.
-    for &i in &arrows {
-        for &j in &arrows {
-            let (a, b) = (&drawn[i], &drawn[j]);
-            let elbow = (a.var == "caller" && b.to == "caller" && a.to == b.var)
-                || (b.var == "caller" && a.to == "caller" && b.to == a.var);
-            if i == j || same_arrow(a, b, ends) || a.tri.len() < 3 || (elbow && a.key.1 == b.key.1) || !meet(i, j) {
-                continue;
-            }
-            let shaft = head_on_shaft(a, b);
-            let head = b.tri.len() == 3 && i < j
-                && samples(&tri_edges(&b.tri)).into_iter().any(|p| inside_tri(&a.tri, p) > 1.0);
-            if shaft || head {
-                out.push((i, j, ArrowMarkHit::Head));
-            }
-        }
-    }
-    // A logo on an arrow not its own, or on another logo.
-    let logo_box = |(x, y): (f64, f64)| (x - 1.0, y - 15.0, x + 11.0, y + 3.0);
-    let in_box = |b: (f64, f64, f64, f64), p: (f64, f64), m: f64| p.0 > b.0 - m && p.0 < b.2 + m && p.1 > b.1 - m && p.1 < b.3 + m;
-    for (i, l) in drawn.iter().enumerate() {
-        let Some(at) = l.logo else { continue };
-        let bx = logo_box(at);
-        for &j in &arrows {
-            let b = &drawn[j];
-            if (b.var == l.var && b.to == l.to && b.key.1 == l.key.1) || !meet(i, j) {
-                continue;
-            }
-            if samples(&b.pieces).into_iter().any(|p| in_box(bx, p, 1.5))
-                || samples(&tri_edges(&b.tri)).into_iter().any(|p| in_box(bx, p, -1.0)) {
-                out.push((i, j, ArrowMarkHit::Logo));
-            }
-        }
-        for (j, m) in drawn.iter().enumerate().skip(i + 1) {
-            let Some(mat) = m.logo else { continue };
-            let c = logo_box(mat);
-            if l.tip != m.tip && bx.0.max(c.0) < bx.2.min(c.2) - 1.0 && bx.1.max(c.1) < bx.3.min(c.3) - 1.0 {
-                out.push((i, j, ArrowMarkHit::Logo));
-            }
-        }
-    }
-    out
 }
 
-/// The marks an arrow's shaft runs through or touches, one entry (the
-/// arrow's index into `drawn`) per mark: a dot not its own end (#1316's
-/// `y -> a` past z's dot), or a column's stop bar (#1344). A hop's arc
-/// isn't a shaft.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MarkClearance {
-    Shaft,
-    Head,
-    DotGap,
+/// The violations of the arrow invariants the checker would find in this
+/// drawing (`arrow_cost::findings`), its marks indexed as in `drawn`, its
+/// strokes as in `cost_scene`.
+fn arrow_findings(drawn: &[Drawn], dots: &DotLayer) -> Vec<Finding> {
+    arrow_cost::findings(&cost_scene(drawn, dots))
 }
 
-const SHAFT_HALF: f64 = 2.5;
-// The dot's 5 px radius plus half its stroke and 1 px of visible space.
-const DOT_CLEARANCE: f64 = 6.5;
+/// The two drawn marks a finding is about (indices into `drawn`): the
+/// mark and the one it lies on, or the mark twice.
+fn finding_marks(f: &Finding) -> (usize, usize) {
+    match f.on {
+        On::Mark(j) => (f.mark, j),
+        _ => (f.mark, f.mark),
+    }
+}
+
+/// The drawn marks' rows: an arrow's key's line (`ArrowKey`).
+fn mark_rows(drawn: &[Drawn], f: &Finding) -> [usize; 2] {
+    let (i, j) = finding_marks(f);
+    [drawn[i].key.1, drawn[j].key.1]
+}
+
+const SHAFT_HALF: f64 = arrow_cost::SHAFT_HALF;
+/// A dot's radius (`<circle r="5">`), and how far a shaft's centre line
+/// keeps from a dot's centre: the dot's 5 px radius plus half its stroke
+/// and 1 px of visible space, plus half the shaft.
+const DOT_RADIUS: f64 = 5.0;
+const DOT_CLEARANCE: f64 = DOT_RADIUS + 0.5 + 1.0;
 const DOT_SHAFT_CLEARANCE: f64 = DOT_CLEARANCE + SHAFT_HALF;
 const HOP_RADIUS: f64 = 10.0;
 /// How far above its dot a raised call icon is drawn (`call_on_dot_svg`).
@@ -2842,227 +2766,79 @@ fn icons_passed(icons: &DotPositions, y: i64, lo: f64, hi: f64) -> impl Iterator
     icons.iter().filter(move |&&(x, iy)| (iy - y).abs() <= ICON_REACH && x as f64 > lo && (x as f64) < hi).map(|&(x, _)| x)
 }
 
-/// The horizontal semicircle emitted by both hop renderers.
-#[derive(Clone, Copy, Debug)]
-struct Hop {
-    center: (f64, f64),
-    up: bool,
-    right: bool,
-}
-
-impl Hop {
-    fn ends(self) -> Piece {
-        let (x, y) = self.center;
-        let dx = if self.right { HOP_RADIUS } else { -HOP_RADIUS };
-        ((x - dx, y), (x + dx, y))
+/// Whether a hop's arc (one of the renderer's level half-circles) runs
+/// into the head `tri`, within 1.5 px of it.
+fn hop_overlaps_head(hop: &Hop, tri: &[(f64, f64)]) -> bool {
+    const TOLERANCE: f64 = 1.5;
+    let (x, y) = hop.center;
+    if inside_tri(tri, hop.center) < -HOP_RADIUS - TOLERANCE {
+        return false;
     }
-
-    fn head_overlaps(self, tri: &[(f64, f64)]) -> bool {
-        const TOLERANCE: f64 = 1.5;
-        let (x, y) = self.center;
-        if inside_tri(tri, self.center) < -HOP_RADIUS - TOLERANCE {
+    let (start, end) = hop.chord;
+    let in_head = |p| inside_tri(tri, p) >= -TOLERANCE - 1e-9;
+    if in_head(start) || in_head(end) {
+        return true;
+    }
+    // If neither endpoint is inside the expanded triangle, the arc
+    // must cross one of its three offset edges to enter it.
+    let area = (tri[1].0 - tri[0].0) * (tri[2].1 - tri[0].1)
+        - (tri[2].0 - tri[0].0) * (tri[1].1 - tri[0].1);
+    tri_edges(tri).into_iter().any(|(a, b)| {
+        let length = dist(a, b);
+        if length < 1e-9 {
             return false;
         }
-        let (start, end) = self.ends();
-        let in_head = |p| inside_tri(tri, p) >= -TOLERANCE - 1e-9;
-        if in_head(start) || in_head(end) {
-            return true;
+        let tangent = ((b.0 - a.0) / length, (b.1 - a.1) / length);
+        let normal = (-tangent.1 * area.signum(), tangent.0 * area.signum());
+        let offset = (a.0 - x) * normal.0 + (a.1 - y) * normal.1 - TOLERANCE;
+        if offset.abs() > HOP_RADIUS {
+            return false;
         }
-        // If neither endpoint is inside the expanded triangle, the arc
-        // must cross one of its three offset edges to enter it.
-        let area = (tri[1].0 - tri[0].0) * (tri[2].1 - tri[0].1)
-            - (tri[2].0 - tri[0].0) * (tri[1].1 - tri[0].1);
-        tri_edges(tri).into_iter().any(|(a, b)| {
-            let length = dist(a, b);
-            if length < 1e-9 {
-                return false;
-            }
-            let tangent = ((b.0 - a.0) / length, (b.1 - a.1) / length);
-            let normal = (-tangent.1 * area.signum(), tangent.0 * area.signum());
-            let offset = (a.0 - x) * normal.0 + (a.1 - y) * normal.1 - TOLERANCE;
-            if offset.abs() > HOP_RADIUS {
-                return false;
-            }
-            let along = (HOP_RADIUS * HOP_RADIUS - offset * offset).sqrt();
-            [-along, along].into_iter().any(|s| {
-                let p = (x + offset * normal.0 + s * tangent.0, y + offset * normal.1 + s * tangent.1);
-                (if self.up { p.1 <= y } else { p.1 >= y }) && in_head(p)
-            })
+        let along = (HOP_RADIUS * HOP_RADIUS - offset * offset).sqrt();
+        [-along, along].into_iter().any(|s| {
+            let p = (x + offset * normal.0 + s * tangent.0, y + offset * normal.1 + s * tangent.1);
+            (if hop.up { p.1 <= y } else { p.1 >= y }) && in_head(p)
         })
-    }
-}
-
-/// Each sharp join's two outer stroke edges. The shaft distance already
-/// covers the rest of the join, including a bevel when the miter limit
-/// (four stroke halves from the vertex) is exceeded.
-fn shaft_miters(pieces: &[Piece], arcs: &[Hop]) -> Vec<Piece> {
-    let mut edges = Vec::new();
-    let mut join = |at: (f64, f64), incoming: (f64, f64), outgoing: (f64, f64)| {
-        let (dx, dy) = incoming;
-        let (ex, ey) = outgoing;
-        let cross = dx * ey - dy * ex;
-        if cross.abs() < 1e-9 {
-            return;
-        }
-        let reach = SHAFT_HALF * cross.signum();
-        let scale = reach / (1.0 + dx * ex + dy * ey);
-        let offset = ((dy + ey) * scale, -(dx + ex) * scale);
-        if offset.0.hypot(offset.1) <= 4.0 * SHAFT_HALF {
-            let tip = (at.0 + offset.0, at.1 + offset.1);
-            edges.extend([((at.0 + dy * reach, at.1 - dx * reach), tip),
-                (tip, (at.0 + ey * reach, at.1 - ex * reach))]);
-        }
-    };
-    let unit = |(p, q): Piece| {
-        let length = dist(p, q);
-        (length > 1e-9).then(|| ((q.0 - p.0) / length, (q.1 - p.1) / length))
-    };
-    let mut lines = pieces.iter().copied().filter_map(|p| unit(p).map(|u| (p, u))).peekable();
-    while let Some(((p, q), u)) = lines.next() {
-        if let Some(&(_, v)) = lines.peek().filter(|((start, _), _)| *start == q) {
-            join(q, u, v);
-        }
-        for arc in arcs {
-            let (start, end) = arc.ends();
-            let side = if arc.up { -1.0 } else { 1.0 };
-            if q == start {
-                join(q, u, (0.0, side));
-            }
-            if p == end {
-                join(p, (0.0, -side), u);
-            }
-        }
-    }
-    edges
-}
-
-fn off_hop(point: (f64, f64), center: (f64, f64), up: bool) -> f64 {
-    if (point.1 <= center.1) == up || point.1 == center.1 {
-        (dist(point, center) - HOP_RADIUS).abs()
-    } else {
-        let (x, y) = center;
-        dist(point, (x - HOP_RADIUS, y)).min(dist(point, (x + HOP_RADIUS, y)))
-    }
+    })
 }
 
 fn hop_opens_up((x, y): (i64, i64), preferred: bool, dots: &DotPositions) -> bool {
     let extent = (HOP_RADIUS + DOT_SHAFT_CLEARANCE).ceil() as i64;
-    let center = (x as f64, y as f64);
-    let clear = |up| dots.range((x - extent, i64::MIN)..=(x + extent, i64::MAX))
-        .all(|&(dx, dy)| off_hop((dx as f64, dy as f64), center, up) >= DOT_SHAFT_CLEARANCE);
+    let clear = |up| {
+        let hop = Hop::half_circle((x as f64, y as f64), HOP_RADIUS, up, true);
+        dots.range((x - extent, i64::MIN)..=(x + extent, i64::MAX))
+            .all(|&(dx, dy)| hop.distance_to((dx as f64, dy as f64)) >= DOT_SHAFT_CLEARANCE)
+    };
     if !clear(preferred) && clear(!preferred) { !preferred } else { preferred }
 }
 
-fn through_marks(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> Vec<usize> {
-    dot_and_bar_hits(drawn, dots, clearance).into_iter().map(|(i, _, _)| i).collect()
-}
-
-fn dot_and_bar_hits(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> Vec<(usize, bool, usize)> {
+/// The stop bars a shaft runs along or a head lies on, beyond what
+/// `shaft-through-mark` checks (a level shaft through the bar's middle):
+/// a shaft's centre line within 4.5 px of the bar's middle, or a head
+/// within 2 px of the bar (12 px wide, level). (arrow, bar) pairs.
+fn crowded_bars(drawn: &[Drawn], dots: &DotLayer) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for (i, d) in drawn.iter().enumerate().filter(|(_, d)| d.logo.is_none()) {
-        let head = d.tri.get(1).copied();
-        let ends: Vec<_> = if clearance == MarkClearance::DotGap {
-            Vec::new()
-        } else {
-            d.pieces.iter().flat_map(|&(p, q)| [p, q]).chain(head).collect()
-        };
-        let miters = if clearance == MarkClearance::DotGap { shaft_miters(&d.pieces, &d.arcs) } else { Vec::new() };
-        let head_extent = if clearance != MarkClearance::Shaft {
-            head.map_or(0.0, |h| d.tri.iter().map(|&corner| dist(h, corner)).fold(0.0, f64::max))
-        } else {
-            0.0
-        };
-        for (mark, &(x, y)) in dots.positions.iter().enumerate() {
-            let c = (x as f64, y as f64);
-            if clearance != MarkClearance::DotGap {
-                let reach = if ends.iter().any(|&e| dist(e, c) < 6.0) { 4.5 } else { 7.5 };
-                if d.pieces.iter().any(|&p| off_piece(c, p) < reach)
-                    || (clearance == MarkClearance::Head
-                        && head.is_some_and(|h| dist(h, c) < head_extent + 5.0 && off_tri(&d.tri, c) < 5.0)) {
-                    out.push((i, false, mark));
-                }
-                continue;
-            }
-            let belongs_to = |column: Option<u64>| column.is_some_and(|hash| dots.painted_dots.contains(&(hash, x, y))
-                || dots.at.get(&(hash, x, y)).is_some_and(|&dot| dots.dots[dot].event));
-            let shaft = d.pieces.iter().enumerate().any(|(n, &(p, q))| {
-                let gap = off_piece(c, (p, q));
-                gap < DOT_SHAFT_CLEARANCE
-                    && !(n == 0 && gap >= 4.99 && gap >= dist(p, c) - 0.01 && belongs_to(d.columns.0))
-            });
-            let arc = d.arcs.iter().any(|arc| off_hop(c, arc.center, arc.up) < DOT_SHAFT_CLEARANCE);
-            let head = head.is_some_and(|h| dist(h, c) < head_extent + DOT_CLEARANCE
-                && off_tri(&d.tri, c) < DOT_CLEARANCE && !(dist(h, c) <= 10.0 && belongs_to(d.columns.1)));
-            if shaft || arc || head || miters.iter().any(|&edge| off_piece(c, edge) < DOT_CLEARANCE) {
-                out.push((i, false, mark));
-            }
-        }
-        // Along a stop bar (12 px wide, level): its middle under the shaft.
         for (mark, &c) in dots.bars.iter().enumerate() {
             let bar = ((c.0 - 6.0, c.1), (c.0 + 6.0, c.1));
             if d.pieces.iter().any(|&p| off_piece(c, p) < 4.5)
-                || (clearance != MarkClearance::Shaft && d.tri.len() == 3
-                    && samples(&[bar]).into_iter().any(|p| off_tri(&d.tri, p) < 2.0)) {
-                out.push((i, true, mark));
+                || (d.tri.len() == 3 && samples(&[bar]).into_iter().any(|p| off_tri(&d.tri, p) < 2.0)) {
+                out.push((i, mark));
             }
         }
     }
     out
 }
 
-/// The arrows whose head or shaft lies along a column's slanted leg, one
-/// entry per leg (#1476: a return coming down into a lender's `else`
-/// drop dot at about the angle of that lender's own `else` leg hid the
-/// leg's last 10 px under its head). A head: the leg's centre line within
-/// 1 px of its triangle for more than 6 px (a leg that merely ends at the
-/// dot the head points at, or crosses the head, passes under it for a
-/// few px). A shaft: `shaft_on_leg`. The
-/// `arrow-along-leg` check in `rustviz-lib/tests/common/geometry.rs`.
-fn on_legs(drawn: &[Drawn], legs: &[Piece]) -> Vec<usize> {
-    leg_hits(drawn, legs).into_iter().map(|(i, _, _, _)| i).collect()
-}
-
-/// The arrow, stroke, and whether the head and shaft each lie along it.
-fn leg_hits(drawn: &[Drawn], legs: &[Piece]) -> Vec<(usize, usize, bool, bool)> {
+/// The arrows whose shaft lies along a column's vertical stretch (the
+/// checker reads only heads there, `arrow-along-leg`; a shaft along a
+/// column hides it as well): (arrow, stretch) pairs.
+fn shafts_on_cols(drawn: &[Drawn], cols: &[Piece]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for (i, d) in drawn.iter().enumerate().filter(|(_, d)| d.logo.is_none()) {
-        let pts = d.pieces.iter().flat_map(|&(p, q)| [p, q]).chain(d.tri.iter().copied());
-        let (lo_x, lo_y, hi_x, hi_y) = pts.fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
-            |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)));
-        for (mark, &(p, q)) in legs.iter().enumerate() {
-            if p.0.max(q.0) < lo_x - 4.5 || p.0.min(q.0) > hi_x + 4.5 || p.1.max(q.1) < lo_y - 4.5 || p.1.min(q.1) > hi_y + 4.5 {
-                continue;
-            }
-            let head = d.tri.len() == 3
-                && samples(&[(p, q)]).into_iter().filter(|&c| inside_tri(&d.tri, c) > -1.0).count() > 6;
-            let shaft = d.pieces.iter().any(|&piece| shaft_on_leg(piece, (p, q)));
-            if head || shaft {
-                out.push((i, mark, head, shaft));
-            }
-        }
-    }
-    out
-}
-
-/// The arrows whose head lies along a column's vertical stretch, one
-/// entry per stretch (#1488: a copy dipping two rows below its line came
-/// back up into its target's first dot at about 70 degrees, its head
-/// over the first 10 px of the target's column). The same test as a
-/// head on a slanted leg (`on_legs`): the stretch's centre line within
-/// 1 px of the head's triangle for more than 6 px; a level head, or one
-/// coming in at the usual 56 degrees, covers a few px at most. The
-/// `arrow-along-leg` check in `rustviz-lib/tests/common/geometry.rs`.
-fn on_cols(drawn: &[Drawn], cols: &[Piece]) -> Vec<usize> {
-    let mut out = Vec::new();
-    for (i, d) in drawn.iter().enumerate().filter(|(_, d)| d.logo.is_none() && d.tri.len() == 3) {
-        let (lo_x, hi_x) = d.tri.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |b, p| (b.0.min(p.0), b.1.max(p.0)));
-        let (lo_y, hi_y) = d.tri.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |b, p| (b.0.min(p.1), b.1.max(p.1)));
-        for &(p, q) in cols {
-            if p.0 < lo_x - 2.0 || p.0 > hi_x + 2.0 || p.1.max(q.1) < lo_y - 2.0 || p.1.min(q.1) > hi_y + 2.0 {
-                continue;
-            }
-            if samples(&[(p, q)]).into_iter().filter(|&c| inside_tri(&d.tri, c) > -1.0).count() > 6 {
-                out.push(i);
+        for (mark, &col) in cols.iter().enumerate() {
+            if d.pieces.iter().any(|&piece| shaft_on_leg(piece, col)) {
+                out.push((i, mark));
             }
         }
     }
@@ -3083,7 +2859,7 @@ fn head_triangle(from: (f64, f64), dot: (f64, f64)) -> (Vec<(f64, f64)>, (f64, f
 /// Whether an arrow (its pieces, its head's triangle) lies along one of
 /// the references' brackets' slanted ends: its head over more than 6 px
 /// of it, or a piece within 4.5 px of it for more than 8 px at less than
-/// 30 degrees (`shaft_on_leg`'s second rule, wherever it is).
+/// 30 degrees (`along_leg`'s second rule, wherever it is).
 fn on_bracket(pieces: &[Piece], tri: &[(f64, f64)], brackets: &[Piece]) -> bool {
     brackets.iter().any(|&b| {
         let lb = dist(b.0, b.1);
@@ -3093,109 +2869,93 @@ fn on_bracket(pieces: &[Piece], tri: &[(f64, f64)], brackets: &[Piece]) -> bool 
         let head = tri.len() == 3 && samples(&[b]).into_iter().filter(|&c| inside_tri(tri, c) > -1.0).count() > 6;
         head || pieces.iter().any(|&p| {
             let lp = dist(p.0, p.1);
-            lp >= 1.0 && (((p.1 .0 - p.0 .0) * (b.1 .1 - b.0 .1) - (p.1 .1 - p.0 .1) * (b.1 .0 - b.0 .0)) / (lp * lb)).abs() < 0.5
-                && stretch_within(p, b, 4.5) > 8.0
+            lp >= 1.0 && arrow_cost::sin_between(p, b) < 0.5 && stretch_within(p, b, 4.5) > 8.0
         })
     })
 }
 
-/// Two arrows between columns end to end on one line: the first's head
-/// points at a dot and the second leaves that dot straight on in the same
-/// direction, so they read as one arrow through the dot (#1349, as #577's
-/// two returns did). Pairs of indices into `drawn`. (Not a call's short
-/// arrow to or from its logo, nor a column's arrow to itself: `ends`
-/// holds the arrows between two columns' dots.)
-fn end_to_end(drawn: &[Drawn], ends: &HashMap<(usize, usize), ((i64, i64), (i64, i64), i64)>) -> Vec<(usize, usize)> {
-    let between = |d: &Drawn| d.logo.is_none() && d.tri.len() == 3
-        && ends.get(&d.key).is_some_and(|(t, f, _)| t != f);
-    // Its piece into the head, and the one leaving its tail (the pieces
-    // aren't in one order: a hop arrow's run from the tail, a polyline's
-    // from the head).
-    let head_piece = |d: &Drawn| d.pieces.iter().copied()
-        .min_by(|a, b| dist(a.1, d.tri[1]).total_cmp(&dist(b.1, d.tri[1])));
-    let tail_piece = |d: &Drawn| d.pieces.iter().copied()
-        .find(|&(p, _)| !d.pieces.iter().any(|&(_, q)| dist(p, q) < 0.5));
-    let mut out = Vec::new();
-    for (i, a) in drawn.iter().enumerate().filter(|(_, d)| between(d)) {
-        let Some((p, q)) = head_piece(a) else { continue };
-        for (j, b) in drawn.iter().enumerate().filter(|(_, d)| between(d)) {
-            let Some((r, t)) = tail_piece(b) else { continue };
-            let (la, lb) = (dist(p, q), dist(r, t));
-            if i == j || a.tip == b.tip || la < 1.0 || lb < 1.0 {
-                continue;
-            }
-            let cos = ((q.0 - p.0) * (t.0 - r.0) + (q.1 - p.1) * (t.1 - r.1)) / (la * lb);
-            if cos > 0.99 && along_piece(r, p, q, 1.0).is_some_and(|x| x > la) && dist(a.tri[1], r) < 15.0 {
-                out.push((i, j));
-            }
-        }
-    }
-    out
-}
-
-/// What `untangle` tries to draw another way: the marks on others
-/// (`marks_on_others`), the shafts through marks (`through_marks`, as
-/// `(i, i)`), the tracks hopping dots (`track_hops`; another track that
-/// passes none is better) and the arrows end to end (`end_to_end`).
-fn defects(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> Vec<(usize, usize)> {
-    let mut out = marks_on_others(drawn, &dots.lanes.ends);
+/// What `untangle` tries to draw another way, as pairs of indices into
+/// `drawn` (a mark on itself, `(i, i)`, for one on a dot, a stroke, a
+/// stop bar or the gutter): the arrow invariants' violations
+/// (`arrow_findings`), heads on another arrow's hop, tracks hopping dots
+/// (`track_hops`; another track that passes none is better) and crowded
+/// stop bars.
+fn defects(drawn: &[Drawn], dots: &DotLayer, findings: &[Finding]) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = findings.iter().map(finding_marks).collect();
     out.extend(head_arc_hits(drawn).map(|(head, arc, _)| (head, arc)));
-    out.extend(through_marks(drawn, dots, clearance).into_iter().map(|i| (i, i)));
-    out.extend(on_legs(drawn, &dots.legs).into_iter().map(|i| (i, i)));
     out.extend((0..drawn.len()).filter(|&i| drawn[i].track_hops > 0).map(|i| (i, i)));
-    out.extend(end_to_end(drawn, &dots.lanes.ends));
+    out.extend(crowded_bars(drawn, dots).into_iter().map(|(i, _)| (i, i)));
     out
 }
 
 fn head_arc_hits(drawn: &[Drawn]) -> impl Iterator<Item = (usize, usize, &Hop)> {
     drawn.iter().enumerate().filter(|(_, a)| a.tri.len() == 3).flat_map(move |(i, a)| {
         drawn.iter().enumerate().filter(move |(j, b)| i != *j && a.tip != b.tip)
-            .flat_map(move |(j, b)| b.arcs.iter().filter(move |arc| arc.head_overlaps(&a.tri)).map(move |arc| (i, j, arc)))
+            .flat_map(move |(j, b)| b.arcs.iter().filter(move |arc| hop_overlaps_head(arc, &a.tri)).map(move |arc| (i, j, arc)))
     })
 }
 
-/// How badly the arrows are drawn: the marks on others, the dots a track
-/// hops, the marks a shaft runs through (`through_marks`) and the arrows
-/// end to end.
-/// Second, to choose between drawings with as few of those: how many
-/// times two arrows cross.
-fn untangle_cost(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> (usize, usize) {
-    let through = through_marks(drawn, dots, clearance).len() + end_to_end(drawn, &dots.lanes.ends).len();
-    let arrows: Vec<&Drawn> = drawn.iter().filter(|d| d.logo.is_none()).collect();
-    let mut crossings = 0;
-    for (n, a) in arrows.iter().enumerate() {
-        for b in &arrows[n + 1..] {
-            crossings += shaft_crossings(a, b);
-        }
-    }
-    // Two arrows' pieces in line and touching (one running on where the
-    // other stops reads as one arrow), however short the shared stretch.
+/// D59: what a drawing of the arrows costs (`ArrowCost`). First the
+/// violations of the arrow invariants the checker would report
+/// (`arrow_findings`); then the marks read wrongly: two arrows' pieces in
+/// line and touching (one running on where the other stops reads as one
+/// arrow, however short the shared stretch), two logos on one spot (even
+/// of one function) and a crowded stop bar; then a head on another
+/// arrow's hop and the dots a track hops; then how many times two arrows
+/// cross.
+fn arrow_cost(drawn: &[Drawn], dots: &DotLayer, findings: &[Finding]) -> ArrowCost {
+    let (crossings, read_wrongly) = arrow_pairs(drawn, dots);
+    let on_arcs = head_arc_hits(drawn).map(|(i, _, _)| i).collect::<BTreeSet<_>>().len();
+    let hops: usize = drawn.iter().map(|d| d.track_hops).sum();
+    let bars = crowded_bars(drawn, dots).len();
+    ArrowCost { invariants: findings.len(), visual: read_wrongly.len() + bars, soft: on_arcs + hops,
+        crossings: crossings.iter().map(|(_, _, n)| n).sum() }
+}
+
+/// The pairs of drawn marks (indices into `drawn`) whose shafts cross, and
+/// how many times; and the pairs read wrongly: two arrows' pieces in line
+/// and touching, two logos on one spot.
+#[allow(clippy::type_complexity)]
+fn arrow_pairs(drawn: &[Drawn], dots: &DotLayer) -> (Vec<(usize, usize, usize)>, Vec<(usize, usize)>) {
+    let arrows: Vec<usize> = (0..drawn.len()).filter(|&i| drawn[i].logo.is_none()).collect();
+    // (Two shafts whose boxes, 4 px wider, don't meet neither cross nor
+    // touch.)
+    let boxes: Vec<(f64, f64, f64, f64)> = arrows.iter().map(|&i| drawn[i].pieces.iter().flat_map(|&(p, q)| [p, q])
+        .fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            |b, p| (b.0.min(p.0 - 4.0), b.1.min(p.1 - 4.0), b.2.max(p.0 + 4.0), b.3.max(p.1 + 4.0)))).collect();
+    let meet = |i: usize, j: usize| {
+        let (a, b) = (boxes[i], boxes[j]);
+        a.0 <= b.2 && b.0 <= a.2 && a.1 <= b.3 && b.1 <= a.3
+    };
     let in_line = |a: Piece, b: Piece| {
         let (la, lb) = (dist(a.0, a.1), dist(b.0, b.1));
         if la < 1.0 || lb < 1.0 {
             return false;
         }
-        let sin = (((a.1 .0 - a.0 .0) * (b.1 .1 - b.0 .1) - (a.1 .1 - a.0 .1) * (b.1 .0 - b.0 .0)) / (la * lb)).abs();
-        sin < 0.17 && [off_piece(a.0, b), off_piece(a.1, b), off_piece(b.0, a), off_piece(b.1, a)].iter().any(|&d| d < 4.0)
+        arrow_cost::sin_between(a, b) < 0.17 && [off_piece(a.0, b), off_piece(a.1, b), off_piece(b.0, a), off_piece(b.1, a)].iter().any(|&d| d < 4.0)
     };
-    let mut touching = 0;
-    for (n, a) in arrows.iter().enumerate() {
-        for b in &arrows[n + 1..] {
-            if !same_arrow(a, b, &dots.lanes.ends) && a.pieces.iter().any(|&p| b.pieces.iter().any(|&q| in_line(p, q))) {
-                touching += 1;
+    let marks: Vec<_> = arrows.iter().map(|&i| cost_mark(&drawn[i], &dots.lanes)).collect();
+    let (mut crossings, mut wrong) = (Vec::new(), Vec::new());
+    for (n, &i) in arrows.iter().enumerate() {
+        for (m, &j) in arrows.iter().enumerate().skip(n + 1) {
+            if !meet(n, m) {
+                continue;
+            }
+            let (a, b) = (&drawn[i], &drawn[j]);
+            let k = shaft_crossings(a, b);
+            if k > 0 { crossings.push((i, j, k)); }
+            if !arrow_cost::one_arrow(&marks[n], &marks[m]) && a.pieces.iter().any(|&p| b.pieces.iter().any(|&q| in_line(p, q))) {
+                wrong.push((i, j));
             }
         }
     }
-    // (A shaft through a dot, or two arrows reading as one, is worse
-    // than a head on another arrow: never traded for one.)
-    // Two logos on one spot, even of one function.
-    let logos: Vec<(f64, f64)> = drawn.iter().filter_map(|d| d.logo).collect();
-    let stacked = logos.iter().enumerate().filter(|&(i, a)| logos[i + 1..].iter()
-        .any(|b| (a.0 - b.0).abs() < 12.0 && (a.1 - b.1).abs() < 18.0)).count();
-    // A head on another arrow's hop.
-    let on_arcs = head_arc_hits(drawn).map(|(i, _, _)| i).collect::<BTreeSet<_>>().len();
-    let hops: usize = drawn.iter().map(|d| d.track_hops).sum();
-    (marks_on_others(drawn, &dots.lanes.ends).len() + on_legs(drawn, &dots.legs).len() + on_arcs + hops + 10 * (through + touching + stacked), crossings)
+    let logos: Vec<(usize, (f64, f64))> = drawn.iter().enumerate().filter_map(|(i, d)| d.logo.map(|l| (i, l))).collect();
+    for (n, &(i, a)) in logos.iter().enumerate() {
+        if let Some(&(j, _)) = logos[n + 1..].iter().find(|(_, b)| (a.0 - b.0).abs() < 12.0 && (a.1 - b.1).abs() < 18.0) {
+            wrong.push((i, j));
+        }
+    }
+    (crossings, wrong)
 }
 
 fn shaft_crossings(a: &Drawn, b: &Drawn) -> usize {
@@ -3210,7 +2970,6 @@ fn shaft_crossings(a: &Drawn, b: &Drawn) -> usize {
     };
     a.pieces.iter().map(|&p| b.pieces.iter().filter(|&&q| cross(p, q)).count()).sum()
 }
-
 /// One of a field's arrows from or to several lenders other than the one
 /// drawn for them all (#1354, `field_lender_groups`).
 fn arrow_left_out(vd: &VisualizationData, ev: &ExternalEvent) -> bool {
@@ -3574,6 +3333,7 @@ fn render_generic_arrow(
         key: (external_event.get_id(), *line_number),
         names: (rv_attrs::party_name(from).to_string(), rv_attrs::party_name(to).to_string()),
         columns: (from.extract_rap().map(|r| *r.hash()), to.extract_rap().map(|r| *r.hash())),
+        event: rv_attrs::external_event_name(external_event),
         self_right: dots.lanes.self_right.contains(&(external_event.get_id(), *line_number)),
     };
 
@@ -3665,12 +3425,13 @@ fn render_generic_arrow(
                     .identity(&arrow_identity(external_event.get_id())).attrs(),
             };
             dots.lanes.capture(Drawn {
-                key, tip: function_data.title.clone(), var: from_function.name.clone(),
+                key, tip: function_data.title.clone(), event: rv_attrs::external_event_name(external_event), var: from_function.name.clone(),
                 to: rv_attrs::party_name(to_variable).to_string(),
                 logo: Some((logo_x as f64, (y2 + 5) as f64)), ..Default::default()
             });
     
-            if to_timeline.is_struct_group {
+            if dots.lanes.probing {
+            } else if to_timeline.is_struct_group {
                 let owner_entry = ensure_owner_entry(output, to_timeline.owner as i64);
                 if to_timeline.is_member {
                     owner_entry.1.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
@@ -3818,12 +3579,13 @@ fn render_generic_arrow(
                     .identity(&arrow_identity(external_event.get_id())).attrs(),
             };
             dots.lanes.capture(Drawn {
-                key, tip: function_data.title.clone(), var: rv_attrs::party_name(from_variable).to_string(),
+                key, tip: function_data.title.clone(), event: rv_attrs::external_event_name(external_event), var: rv_attrs::party_name(from_variable).to_string(),
                 to: to_function.name.clone(),
                 logo: Some((logo_x as f64, (y1 + 5) as f64)), ..Default::default()
             });
     
-            if from_timeline.is_struct_group {
+            if dots.lanes.probing {
+            } else if from_timeline.is_struct_group {
                 let owner_entry = ensure_owner_entry(output, from_timeline.owner as i64);
                 if from_timeline.is_member {
                     owner_entry.1.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
@@ -3917,7 +3679,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         let rv = Rv::new(rv_attrs::ARROW).event("init_ref_param")
             .var("caller").to(param.name()).row(*line_number).identity(&arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
-            key: (*id, *line_number), tip: title.clone(), var: "caller".into(), to: param.name().to_string(),
+            key: (*id, *line_number), tip: title.clone(), event: "init_ref_param", var: "caller".into(), to: param.name().to_string(),
             columns: (None, Some(*param.hash())),
             pieces: vec![((bend_x, top_y), (bend_x, cy)), ((bend_x, cy), (head_x, head_y))],
             tri: vec![bot_v1, bot_v2, bot_v3], logo: None, arcs: Vec::new(), track_hops: 0,
@@ -4021,18 +3783,20 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
                 .identity(&arrow_identity(external_event.get_id())).attrs(),
         };
         dots.lanes.capture(Drawn {
-            key, tip: title.clone(), var: f.name.clone(), to: "caller".into(),
+            key, tip: title.clone(), event: ev, var: f.name.clone(), to: "caller".into(),
             columns: (None, None),
             pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
             tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), track_hops: 0,
         });
         dots.lanes.capture(Drawn {
-            key, tip: logo.title.clone(), var: f.name.clone(), to: "caller".into(),
+            key, tip: logo.title.clone(), event: ev, var: f.name.clone(), to: "caller".into(),
             logo: Some((logo.x as f64, logo.y as f64)), ..Default::default()
         });
-        let out = &mut output.get_mut(&-1).unwrap().0;
-        out.arrows.push_str(&rendered);
-        out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
+        if !dots.lanes.probing {
+            let out = &mut output.get_mut(&-1).unwrap().0;
+            out.arrows.push_str(&rendered);
+            out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
+        }
 }
 
 /// `render_arrow` for a Move/Copy out to the caller (a function's tail
@@ -4165,7 +3929,7 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         let rv = Rv::new(rv_attrs::ARROW).event(rv_attrs::external_event_name(external_event))
             .var(rap.name()).to("caller").row(*line_number).identity(&arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
-            key: (*id, *line_number), tip: title.clone(), var: rap.name().to_string(), to: "caller".into(),
+            key: (*id, *line_number), tip: title.clone(), event: rv_attrs::external_event_name(external_event), var: rap.name().to_string(), to: "caller".into(),
             columns: (Some(*rap.hash()), None),
             pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
             tri: vec![head_v1, head_v2, head_v3], logo: None, arcs: Vec::new(), track_hops: 0,
@@ -4388,7 +4152,7 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
                 dots.lanes.leg_turn.get(&key).copied(),
             )).flatten() {
                 dots.lanes.capture(Drawn {
-                    key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
+                    key, tip: data.title.clone(), event: data.event, var: data.names.0.clone(), to: data.names.1.clone(),
                     columns: data.columns,
                     pieces, tri, logo: None, arcs, track_hops: 0,
                 });
@@ -4589,7 +4353,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
             let hops = if dots.lanes.probing && !dots.lanes.probe_hops { None } else { track_hops(&route, &dots.positions, &dots.raised_icons) };
             if let Some((d, pieces, arcs, n)) = hops {
                 dots.lanes.capture(Drawn {
-                    key: data.key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
+                    key: data.key, tip: data.title.clone(), event: data.event, var: data.names.0.clone(), to: data.names.1.clone(),
                     columns: data.columns,
                     pieces, tri: vec![v1, v2, v3], logo: None, arcs, track_hops: n,
                 });
@@ -4604,7 +4368,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
                 return;
             }
             dots.lanes.capture(Drawn {
-                key: data.key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
+                key: data.key, tip: data.title.clone(), event: data.event, var: data.names.0.clone(), to: data.names.1.clone(),
                 columns: data.columns,
                 pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
                 tri: vec![v1, v2, v3], logo: None, arcs: Vec::new(), track_hops: 0,
@@ -4619,7 +4383,10 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
             data.coordinates_hbs.push_str(&String::from(" "));
         }
 
-        file_arrow(registry.render("arrow_template", &data).unwrap(), from, output, resource_owners_layout);
+        // (A probe reads what was captured, not the SVG.)
+        if !dots.lanes.probing {
+            file_arrow(registry.render("arrow_template", &data).unwrap(), from, output, resource_owners_layout);
+        }
     }
 }
 
@@ -4690,7 +4457,7 @@ fn track_hops(route: &[(f64, f64)], dots: &DotPositions, icons: &DotPositions) -
             let sweep = if right == up { 1 } else { 0 };
             d.push_str(&format!(" L {} {} A {} {} 0 0 {} {} {}", near, y, R, R, sweep, far, y));
             pieces.push((at, (near, y)));
-            arcs.push(Hop { center: (xf, y), up, right });
+            arcs.push(Hop::half_circle((xf, y), HOP_RADIUS, up, right));
             at = (far, y);
             n += 1;
         }
@@ -4959,7 +4726,7 @@ fn render_arrows_string_external_events_version(
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
     let timing = ARROW_EVENTS.with(|e| e.get()).is_some() && std::env::var_os("RV3_ARROW_TIMING").is_some();
     let t0 = std::time::Instant::now();
-    dots.lanes = ArrowLanes { recording: true, ..Default::default() };
+    dots.lanes = ArrowLanes { recording: true, lines: visualization_data.panel_lines.clone(), ..Default::default() };
     render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry);
     dots.plan_raised_icons();
     if timing { eprintln!("RV3_ARROW_TIMING record {:?} ({} events)", t0.elapsed(), arrow_events(visualization_data).len()); }
@@ -4967,17 +4734,37 @@ fn render_arrows_string_external_events_version(
     dots.lanes.resolve(&positions);
     if timing { eprintln!("RV3_ARROW_TIMING resolve {:?}", t0.elapsed()); }
     if timing {
-        let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
-        eprintln!("RV3_ARROW_TIMING start: marks {} arcs {} through {} legs {} hops {} end2end {}",
-            marks_on_others(&drawn, &dots.lanes.ends).len(), head_arc_hits(&drawn).count(),
-            through_marks(&drawn, dots, MarkClearance::Shaft).len(), on_legs(&drawn, &dots.legs).len(),
-            drawn.iter().filter(|a| a.track_hops > 0).count(), end_to_end(&drawn, &dots.lanes.ends).len());
-        for (i, j) in marks_on_others(&drawn, &dots.lanes.ends).into_iter().take(4) { eprintln!("RV3_ARROW_TIMING mark {:?} on {:?}", drawn[i].key, drawn[j].key); }
+        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        eprintln!("RV3_ARROW_TIMING start: {cost:?}");
+        for f in findings.iter().take(4) { eprintln!("RV3_ARROW_TIMING {} {:?} on {:?}", f.invariant.name(), drawn[f.mark].key, f.on); }
     }
-    untangle(visualization_data, resource_owners_layout, dots, registry);
+    // (`RV3_NO_UNTANGLE`: the tracks as `resolve` picked them, to check
+    // the arrow cost's reading against the checker's on a tangled
+    // drawing.)
+    if std::env::var_os("RV3_NO_UNTANGLE").is_none() {
+        untangle(visualization_data, resource_owners_layout, dots, registry);
+    }
     if timing { eprintln!("RV3_ARROW_TIMING untangle {:?}", t0.elapsed()); }
+    // (`RV3_COST_DUMP`: the violations the drawing's cost counts, by the
+    // checker's name, line and ends, to compare with the checker's.)
+    if ARROW_EVENTS.with(|e| e.get()).is_some() && std::env::var_os("RV3_COST_DUMP").is_some() {
+        dots.lanes.probe_hops = true;
+        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        eprintln!("RV3_COST total {cost:?}");
+        for f in &findings {
+            let d = &drawn[f.mark];
+            let on = match f.on { On::Seg(k) => format!("{:?}", dots.legs.iter().chain(&dots.cols).nth(k)), on => format!("{on:?}") };
+            eprintln!("RV3_COST\t{}\t{}\t{}>{}\t{on}", f.invariant.name(), rv_attrs::line_of(d.key.1, &dots.lanes.lines).unwrap_or(d.key.1), d.var, d.to);
+        }
+    }
     render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry);
-    if timing { eprintln!("RV3_ARROW_TIMING render {:?} probes left {:?}", t0.elapsed(), ARROW_PROBES_LEFT.with(|d| d.get())); }
+    if timing { eprintln!("RV3_ARROW_TIMING render {:?}", t0.elapsed()); ArrowBudget::report("render"); }
+    // (`RV3_SPENT_DUMP`: the lines whose arrows used a stage's probes.)
+    if std::env::var_os("RV3_SPENT_DUMP").is_some() {
+        for row in ArrowBudget::spent_rows() {
+            eprintln!("RV3_SPENT\t{}", rv_attrs::line_of(row, &dots.lanes.lines).unwrap_or(row));
+        }
+    }
 }
 
 fn render_all_arrows(
@@ -5007,7 +4794,8 @@ fn render_all_arrows(
 }
 
 /// What the arrows are drawn as with `dots.lanes`' current settings,
-/// drawn into a scratch output (`ArrowLanes::probing`).
+/// drawn into a scratch output (`ArrowLanes::probing`). A probe is
+/// charged to the row being searched (`ArrowBudget`).
 fn probe_arrows(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
@@ -5016,12 +4804,118 @@ fn probe_arrows(
 ) -> Vec<Drawn> {
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
-    ARROW_PROBES_LEFT.with(|d| if let Some(n) = d.get() { d.set(Some(n.saturating_sub(1))) });
+    ArrowBudget::charge_probe();
     dots.lanes.probing = true;
     dots.lanes.drawn.clear();
     render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry);
     dots.lanes.probing = false;
     std::mem::take(&mut dots.lanes.drawn)
+}
+
+/// A probe's drawing, the arrow invariants' violations in it, and its
+/// cost.
+type Probe = (Vec<Drawn>, Vec<Finding>, ArrowCost);
+
+/// `probe_arrows`, read: what it costs (`arrow_cost`).
+fn probe(
+    visualization_data: &VisualizationData,
+    resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
+    dots: &mut DotLayer,
+    registry: &Handlebars
+) -> Probe {
+    let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
+    let findings = arrow_findings(&drawn, dots);
+    let cost = arrow_cost(&drawn, dots, &findings);
+    (drawn, findings, cost)
+}
+
+/// D59: what each row's arrows cost in a drawing: the `arrow_cost` of the
+/// violations, hops, crowded bars and crossings that involve a mark of
+/// that row (one involving two rows counts on both).
+fn row_costs(drawn: &[Drawn], dots: &DotLayer, findings: &[Finding]) -> BTreeMap<usize, ArrowCost> {
+    let mut out: BTreeMap<usize, ArrowCost> = drawn.iter().map(|d| (d.key.1, ArrowCost::default())).collect();
+    let mut add = |rows: [usize; 2], f: &dyn Fn(&mut ArrowCost)| {
+        f(out.entry(rows[0]).or_default());
+        if rows[1] != rows[0] { f(out.entry(rows[1]).or_default()); }
+    };
+    for f in findings {
+        add(mark_rows(drawn, f), &|c| c.invariants += 1);
+    }
+    for (i, _, _) in head_arc_hits(drawn) {
+        add([drawn[i].key.1; 2], &|c| c.soft += 1);
+    }
+    for d in drawn.iter().filter(|d| d.track_hops > 0) {
+        let n = d.track_hops;
+        add([d.key.1; 2], &|c| c.soft += n);
+    }
+    for (i, _) in crowded_bars(drawn, dots) {
+        add([drawn[i].key.1; 2], &|c| c.visual += 1);
+    }
+    let (crossings, read_wrongly) = arrow_pairs(drawn, dots);
+    for (i, j, k) in crossings {
+        add([drawn[i].key.1, drawn[j].key.1], &|c| c.crossings += k);
+    }
+    for (i, j) in read_wrongly {
+        add([drawn[i].key.1, drawn[j].key.1], &|c| c.visual += 1);
+    }
+    out
+}
+
+/// D59: `a` with the settings of the arrows on `rows` taken from `b`.
+fn with_rows_of(a: &LaneSettings, b: &LaneSettings, rows: &BTreeSet<usize>) -> LaneSettings {
+    #[expect(clippy::disallowed_methods, reason = "collected into a hash map again")]
+    fn take<K: Eq + std::hash::Hash + Clone, V: Clone>(a: &HashMap<K, V>, b: &HashMap<K, V>, row: impl Fn(&K) -> bool) -> HashMap<K, V> {
+        a.iter().filter(|(k, _)| !row(k)).chain(b.iter().filter(|(k, _)| row(k))).map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+    #[expect(clippy::disallowed_methods, reason = "collected into a hash set again")]
+    fn take_set<K: Eq + std::hash::Hash + Clone>(a: &HashSet<K>, b: &HashSet<K>, row: impl Fn(&K) -> bool) -> HashSet<K> {
+        a.iter().filter(|k| !row(k)).chain(b.iter().filter(|k| row(k))).cloned().collect()
+    }
+    let on = |k: &ArrowKey| rows.contains(&k.1);
+    LaneSettings {
+        lane_y: take(&a.lane_y, &b.lane_y, on),
+        flipped: take_set(&a.flipped, &b.flipped, on),
+        slot: take(&a.slot, &b.slot, on),
+        leg_dx: take(&a.leg_dx, &b.leg_dx, |(k, _)| on(k)),
+        far: take_set(&a.far, &b.far, on),
+        self_right: take_set(&a.self_right, &b.self_right, on),
+        level_in: take(&a.level_in, &b.level_in, on),
+        leg_turn: take(&a.leg_turn, &b.leg_turn, on),
+        on_row: a.on_row.iter().filter(|k| !on(k)).chain(b.on_row.iter().filter(|k| on(k))).copied().collect(),
+    }
+}
+
+/// D59: of two drawings, the one that draws each row's arrows the way
+/// the cheaper of the two draws them (`row_costs`), where that costs no
+/// more than the cheaper drawing as a whole; else the cheaper one. A
+/// row's drawing then doesn't depend on which drawing another row's
+/// arrows were better in. `prefer(row, a, b)`: whether `b` draws the row
+/// better.
+#[allow(clippy::too_many_arguments)]
+fn merge_rows(
+    visualization_data: &VisualizationData,
+    resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
+    dots: &mut DotLayer,
+    registry: &Handlebars,
+    (a, pa): (LaneSettings, &Probe),
+    (b, pb): (LaneSettings, &Probe),
+    prefer: &dyn Fn(usize, ArrowCost, ArrowCost) -> bool,
+) -> (LaneSettings, Probe) {
+    let (ra, rb) = (row_costs(&pa.0, dots, &pa.1), row_costs(&pb.0, dots, &pb.1));
+    let rows: BTreeSet<usize> = rb.iter().filter(|(r, c)| prefer(**r, ra.get(r).copied().unwrap_or_default(), **c)).map(|(r, _)| *r).collect();
+    let best = |a: (LaneSettings, &Probe), b: (LaneSettings, &Probe)| if b.1.2 < a.1.2 { (b.0, b.1.clone()) } else { (a.0, a.1.clone()) };
+    if rows.is_empty() {
+        return (a, pa.clone());
+    }
+    if rows.len() == rb.len() && ra.keys().all(|r| rb.contains_key(r)) {
+        return (b, pb.clone());
+    }
+    let merged = with_rows_of(&a, &b, &rows);
+    dots.lanes.set(merged.clone());
+    let pm = probe(visualization_data, resource_owners_layout, dots, registry);
+    let (s, p) = best((a, pa), (b, pb));
+    if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING merge rows {rows:?}: {:?} vs {:?} / {:?}", pm.2, pa.2, pb.2); }
+    if pm.2 <= p.2 { (merged, pm) } else { (s, p) }
 }
 
 /// The heads and logos that still lie on another arrow once `resolve`
@@ -5031,17 +4925,22 @@ fn probe_arrows(
 /// result to the caller, an arrow dipping into a row that has dots
 /// (#1323). Probing passes draw the arrows into a scratch output; for
 /// each mark on another, the two arrows' (or logos') other ways of being
-/// drawn (`ArrowLanes::alternatives`) are tried, and the one that leaves
-/// the fewest marks on others and shafts through dots (`untangle_cost`)
-/// is kept, if it leaves fewer than now. Rows are never added: the
-/// tracks stay between the figure's first and last dots or tracks.
+/// drawn (`ArrowLanes::alternatives`) are tried, and the one that costs
+/// least (`ArrowCost`: first the arrow invariants the checker reads) is
+/// kept, if it costs less than now. Rows are never added: the tracks stay
+/// between the figure's first and last dots or tracks.
 ///
 /// Also a shaft through a dot or along a stop bar, and two arrows end to
 /// end (#1344, #1349, `defects`). A track still on a dot hops it
 /// (`track_hops`); the search is run with the probes drawing those hops
 /// and without (where a hop costs little, the greedy search can settle
 /// on one beside a head on a shaft, where without it would have found a
-/// clean drawing), and the better drawing (with its hops) is kept.
+/// clean drawing), and each row keeps the better of the two drawings of
+/// its arrows (`merge_rows`).
+///
+/// D59: every stage keeps a change only if the drawing's `ArrowCost`
+/// doesn't get worse, and spends the probes of the row it is redrawing
+/// (`ArrowBudget`).
 fn untangle(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
@@ -5049,47 +4948,66 @@ fn untangle(
     registry: &Handlebars
 ) {
     let start = dots.lanes.settings();
-    // (Task E: the given arrows are searched against the painted marks'
-    // full clearance, a head's and a shaft's gap beside every dot, the one
-    // the drawing is checked against; the default's search keeps its own.)
-    let clearance = if ARROW_EVENTS.with(|e| e.get()).is_some() { MarkClearance::DotGap } else { MarkClearance::Shaft };
+    if std::env::var_os("RV3_ARROW_AUDIT").is_some() {
+        dots.lanes.probe_hops = true;
+        let (_, _, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        eprintln!("RV3_ARROW_AUDIT\tstart\t{}\t{}\t{}", cost.invariants, cost.visual, cost.crossings);
+    }
     let mut results = Vec::new();
+    ArrowBudget::stage(None);
     for hops in [false, true] {
         dots.lanes.set(start.clone());
         dots.lanes.probe_hops = hops;
-        untangle_search(visualization_data, resource_owners_layout, dots, registry, clearance);
+        untangle_search(visualization_data, resource_owners_layout, dots, registry);
         dots.lanes.probe_hops = true;
-        let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
-        // (On a tie, the one with fewer heads along a column, #1488.)
-        let c = untangle_cost(&drawn, dots, clearance);
-        let geometry = visible_arrow_defects(&drawn, dots) + on_legs(&drawn, &dots.legs).len();
-        results.push(((geometry, c.0, c.1, on_cols(&drawn, &dots.cols).len()), dots.lanes.settings()));
+        let p = probe(visualization_data, resource_owners_layout, dots, registry);
+        results.push((dots.lanes.settings(), p));
     }
-    // (The first on a tie: no hops weighed.)
-    let best = results.into_iter().min_by_key(|(c, _)| *c).map(|(_, s)| s).unwrap_or_else(|| start.clone());
+    // (A row keeps the drawing without hops weighed on a tie.)
+    let (with_hops, without) = (results.pop().unwrap(), results.pop().unwrap());
+    let (best, _) = merge_rows(visualization_data, resource_owners_layout, dots, registry,
+        (without.0, &without.1), (with_hops.0, &with_hops.1), &|_, a, b| b < a);
     dots.lanes.set(best);
-    let probes = |stage: &str| if std::env::var_os("RV3_ARROW_TIMING").is_some() {
-        if let Some(n) = ARROW_PROBES_LEFT.with(|d| d.get()) { eprintln!("RV3_ARROW_TIMING after {stage}: {} probes left", n); }
+    // (`RV3_ARROW_AUDIT`: the drawing's cost after each stage, its hops
+    // drawn as they will be, D59's "no stage makes it worse".)
+    let audit = std::env::var_os("RV3_ARROW_AUDIT").is_some();
+    let mut probes = |stage: &str, dots: &mut DotLayer| {
+        if std::env::var_os("RV3_ARROW_TIMING").is_some() {
+            ArrowBudget::report(stage);
+        }
+        if audit {
+            let (row, hops) = (ArrowBudget::stage_row(), dots.lanes.probe_hops);
+            ArrowBudget::charge(None);
+            dots.lanes.probe_hops = true;
+            let (_, _, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+            dots.lanes.probe_hops = hops;
+            ArrowBudget::charge(row);
+            eprintln!("RV3_ARROW_AUDIT\t{stage}\t{}\t{}\t{}", cost.invariants, cost.visual, cost.crossings);
+        }
     };
-    probes("search");
+    probes("search", dots);
     let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
+    ArrowBudget::stage(Some(RouteRepair::Dots));
     let drawn = if needs_route_repair(&drawn, dots) {
         repair_dot_routes(visualization_data, resource_owners_layout, dots, registry, &start, drawn);
         probe_arrows(visualization_data, resource_owners_layout, dots, registry)
     } else {
         drawn
     };
-    probes("dot routes");
+    probes("dot routes", dots);
+    ArrowBudget::stage(Some(RouteRepair::Crossings));
     let drawn = if drawn.iter().any(|a| crosses_branches_off_row(a, dots)) {
         repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Crossings)
     } else {
         drawn
     };
-    probes("crossings");
+    probes("crossings", dots);
+    ArrowBudget::stage(Some(RouteRepair::Heads));
     let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Heads);
-    probes("heads");
+    probes("heads", dots);
+    ArrowBudget::stage(Some(RouteRepair::Gutter));
     repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
-    probes("gutter");
+    probes("gutter", dots);
 }
 
 fn repair_dot_routes(
@@ -5101,38 +5019,40 @@ fn repair_dot_routes(
     drawn: Vec<Drawn>,
 ) {
     let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Dots);
-    let score = |d: &[Drawn], dots: &DotLayer| {
-        let gaps = dot_and_bar_hits(d, dots, MarkClearance::DotGap).into_iter().filter(|&(_, bar, _)| !bar).count();
+    let score = |d: &[Drawn], f: &[Finding], dots: &DotLayer| {
+        let gaps = f.iter().filter(|f| matches!(f.on, On::Dot(_))).count();
         let loops = d.iter().filter(|a| runs_past_ends(a, &dots.lanes.ends)).count();
         let detours = d.iter().map(|a| high_track_length(a, &dots.lanes.ends)).sum::<f64>();
         (gaps, loops, detours)
     };
-    let mut quality = score(&drawn, dots);
+    let findings = arrow_findings(&drawn, dots);
+    let mut quality = score(&drawn, &findings, dots);
     if quality == (0, 0, 0.0) {
         return;
     }
     // The affected arrow may need a lane already taken by another
     // arrow. Revisit the lanes together with dot clearance in the cost.
-    let hard_hits = |d: &[Drawn], dots: &DotLayer| {
-        route_hits(d, dots, MarkClearance::DotGap).into_iter()
+    let hard_hits = |d: &[Drawn], f: &[Finding], dots: &DotLayer| {
+        route_hits(d, dots, f).into_iter()
             .filter(|h| !matches!(h, RouteHit::Crossing(..))).collect::<BTreeSet<_>>()
     };
-    let mut hits = hard_hits(&drawn, dots);
+    let mut hits = hard_hits(&drawn, &findings, dots);
+    let mut cost = arrow_cost(&drawn, dots, &findings);
     let mut best = dots.lanes.settings();
     for hops in [true, false] {
-        if past_arrow_deadline() { break; }
         dots.lanes.set(start.clone());
         dots.lanes.probe_hops = hops;
-        untangle_search(visualization_data, resource_owners_layout, dots, registry, MarkClearance::DotGap);
+        untangle_search(visualization_data, resource_owners_layout, dots, registry);
         dots.lanes.probe_hops = true;
-        let d = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
-        let candidate = score(&d, dots);
-        if candidate < quality {
-            let next = hard_hits(&d, dots);
+        let (d, f, c) = probe(visualization_data, resource_owners_layout, dots, registry);
+        let candidate = score(&d, &f, dots);
+        if candidate < quality && c.no_worse(cost) {
+            let next = hard_hits(&d, &f, dots);
             if next.is_subset(&hits) {
                 best = dots.lanes.settings();
                 hits = next;
                 quality = candidate;
+                cost = c;
             }
         }
         if quality == (0, 0, 0.0) {
@@ -5142,30 +5062,36 @@ fn repair_dot_routes(
     dots.lanes.set(best);
 }
 
+/// The violations `untangle_search`'s main pass redraws: all but heads
+/// along a column's vertical stretch, which its last pass turns on their
+/// own track (they count in the cost all the same).
+fn on_column(f: &Finding, dots: &DotLayer) -> bool {
+    matches!(f.on, On::Seg(k) if k >= dots.legs.len()) && f.invariant == Invariant::ArrowAlongLeg
+}
+
 /// One of `untangle`'s searches, from the current settings.
 fn untangle_search(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
-    clearance: MarkClearance,
 ) {
-    let mut drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
-    let tangled = !defects(&drawn, dots, clearance).is_empty();
-    if !tangled && on_cols(&drawn, &dots.cols).is_empty() {
+    let (mut drawn, mut findings, mut cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+    let main = |findings: &[Finding], dots: &DotLayer| findings.iter().filter(|f| !on_column(f, dots)).copied().collect::<Vec<_>>();
+    let tangled = !defects(&drawn, dots, &main(&findings, dots)).is_empty();
+    if !tangled && !findings.iter().any(|f| on_column(f, dots)) {
         return;
     }
     let dot_ys = dots.positions.iter().map(|&(_, y)| y);
     let drawn_ys = drawn.iter().flat_map(|d| d.pieces.iter().flat_map(|&(p, q)| [p.1, q.1])).map(|y| y.round() as i64);
     let ys = (dots.positions.iter().map(|&(_, y)| y).min().unwrap_or(0), dot_ys.chain(drawn_ys).max().unwrap_or(0));
-    let mut cost = untangle_cost(&drawn, dots, clearance);
-    // Every drawing tried costs a pass over the arrows.
-    let mut budget: usize = 4000;
-    let eval = |dots: &mut DotLayer, s: &LaneSettings, budget: &mut usize| {
-        *budget = if past_arrow_deadline() { 0 } else { budget.saturating_sub(1) };
+    // (A drawing is tried only while its row has probes left.)
+    let eval = |dots: &mut DotLayer, s: &LaneSettings| -> Option<Probe> {
+        if ArrowBudget::spent() {
+            return None;
+        }
         dots.lanes.set(s.clone());
-        let d = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
-        (untangle_cost(&d, dots, clearance), d)
+        Some(probe(visualization_data, resource_owners_layout, dots, registry))
     };
     let keys_of = |d: &[Drawn], (i, j): (usize, usize)| {
         let mut keys = vec![d[i].key, d[j].key];
@@ -5173,31 +5099,35 @@ fn untangle_search(
         keys
     };
     if tangled {
-        for _ in 0..24 {
+        loop {
             let now = dots.lanes.settings();
-            let marks = defects(&drawn, dots, clearance);
-            let local_keys: BTreeSet<_> = if clearance == MarkClearance::DotGap {
-                on_legs(&drawn, &dots.legs).into_iter().chain(through_marks(&drawn, dots, clearance))
-                    .map(|i| drawn[i].key).collect()
-            } else {
-                BTreeSet::new()
-            };
+            let marks = defects(&drawn, dots, &main(&findings, dots));
+            if marks.is_empty() {
+                break;
+            }
+            let local_keys: BTreeSet<_> = findings.iter()
+                .filter(|f| matches!(f.on, On::Dot(_) | On::Stop(_)) || (f.invariant == Invariant::ArrowAlongLeg && !on_column(f, dots)))
+                .map(|f| drawn[f.mark].key).collect();
             // One arrow or logo drawn another way, for the first mark where
-            // that helps; else two, the second for a mark the first leaves;
-            // a track running on past its head's dot only where nothing else
-            // helps. Of the drawings with the fewest marks, the one with the
-            // fewest crossings.
-            let mut best: Option<((usize, usize), LaneSettings, Vec<Drawn>)> = None;
-            let better = |c: (usize, usize), best: &Option<((usize, usize), LaneSettings, Vec<Drawn>)>| {
-                c.0 < cost.0 && best.as_ref().is_none_or(|b| c < b.0)
+            // that helps; else two, the second for a mark the first leaves
+            // (on its own row, or one the first is part of); a track running
+            // on past its head's dot only where nothing else helps. Of the
+            // drawings that cost less, the cheapest. (Only for rows with
+            // probes and steps left, `ArrowBudget`.)
+            let mut best: Option<(ArrowKey, LaneSettings, Probe)> = None;
+            let better = |c: ArrowCost, best: &Option<(ArrowKey, LaneSettings, Probe)>| {
+                c.better(cost) && best.as_ref().is_none_or(|b| c < b.2.2)
             };
             for far in [false, true] {
                 'one: for &m in &marks {
                     for key in keys_of(&drawn, m) {
+                        if !ArrowBudget::search(key.1) {
+                            continue;
+                        }
                         for s in dots.lanes.repair_alternatives(key, &drawn, ys, far, local_keys.contains(&key)) {
-                            let (c, d) = eval(dots, &s, &mut budget);
-                            if better(c, &best) {
-                                best = Some((c, s, d));
+                            let Some(p) = eval(dots, &s) else { break };
+                            if better(p.2, &best) {
+                                best = Some((key, s, p));
                             }
                         }
                         dots.lanes.set(now.clone());
@@ -5209,25 +5139,31 @@ fn untangle_search(
                 if best.is_some() {
                     break;
                 }
-                let local = clearance == MarkClearance::DotGap;
-                'two: for &m in &marks {
+                for &m in &marks {
                     for key in keys_of(&drawn, m) {
-                        for s1 in dots.lanes.repair_alternatives(key, &drawn, ys, far, local) {
-                            if budget == 0 {
-                                break 'two;
-                            }
-                            let (c1, d1) = eval(dots, &s1, &mut budget);
-                            if c1.0 > cost.0 + 12 {
+                        if !ArrowBudget::search(key.1) {
+                            continue;
+                        }
+                        for s1 in dots.lanes.repair_alternatives(key, &drawn, ys, far, true) {
+                            ArrowBudget::search(key.1);
+                            let Some((d1, f1, c1)) = eval(dots, &s1) else { break };
+                            if c1.invariants > cost.invariants + 1 {
                                 dots.lanes.set(now.clone());
                                 continue;
                             }
-                            for m2 in defects(&d1, dots, clearance) {
-                                for key2 in keys_of(&d1, m2) {
+                            for m2 in defects(&d1, dots, &main(&f1, dots)) {
+                                // (A mark of another row only where it is
+                                // on this arrow, or this arrow on it.)
+                                let with_key = d1[m2.0].key == key || d1[m2.1].key == key;
+                                for key2 in keys_of(&d1, m2).into_iter().filter(|k| k.1 == key.1 || with_key) {
+                                    if !ArrowBudget::search(key2.1) {
+                                        continue;
+                                    }
                                     dots.lanes.set(s1.clone());
-                                    for s2 in dots.lanes.repair_alternatives(key2, &d1, ys, far, local) {
-                                        let (c, d) = eval(dots, &s2, &mut budget);
-                                        if better(c, &best) {
-                                            best = Some((c, s2, d));
+                                    for s2 in dots.lanes.repair_alternatives(key2, &d1, ys, far, true) {
+                                        let Some(p) = eval(dots, &s2) else { break };
+                                        if better(p.2, &best) {
+                                            best = Some((key, s2, p));
                                         }
                                     }
                                 }
@@ -5236,7 +5172,7 @@ fn untangle_search(
                         }
                     }
                     if best.is_some() {
-                        break 'two;
+                        break;
                     }
                 }
                 if best.is_some() {
@@ -5244,15 +5180,14 @@ fn untangle_search(
                 }
             }
             dots.lanes.set(now);
-            let Some((c, s, d)) = best else { break };
+            let Some((key, s, p)) = best else { break };
+            if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING step {key:?}: {:?} -> {:?}", cost, p.2); ArrowBudget::report("step"); }
+            ArrowBudget::step(key.1);
             dots.lanes.set(s);
-            cost = c;
-            drawn = d;
-            if budget == 0 || defects(&drawn, dots, clearance).is_empty() {
-                break;
-            }
+            (drawn, findings, cost) = p;
         }
     }
+    ArrowBudget::charge(None);
     // Then a head still along a column (#1488): the same track with its
     // legs at other angles, or running on past the head's dot and coming
     // back to it from the far side (#1316), so that the rows a dipping
@@ -5274,13 +5209,15 @@ fn untangle_search(
     // (Nor along a reference's bracket, #1544's review.)
     let brackets = dots.brackets.clone();
     let brackets_hit = |d: &[Drawn]| d.iter().filter(|a| a.logo.is_none() && on_bracket(&a.pieces, &a.tri, &brackets)).count();
-    let mut keys: Vec<(usize, usize)> = on_cols(&drawn, &dots.cols).into_iter().map(|i| drawn[i].key).collect();
+    let on_cols = |f: &[Finding], dots: &DotLayer| f.iter().filter(|f| on_column(f, dots)).count();
+    let mut keys: Vec<ArrowKey> = findings.iter().filter(|f| on_column(f, dots)).map(|f| drawn[f.mark].key).collect();
     keys.dedup();
-    let col_cost = |c: (usize, usize), d: &[Drawn], dots: &DotLayer| (c.0 + on_cols(d, &dots.cols).len(), c.1);
-    let mut now_cost = col_cost(cost, &drawn, dots);
     for key in keys {
+        if !ArrowBudget::search(key.1) {
+            continue;
+        }
         let now = dots.lanes.settings();
-        let mut best: Option<((usize, usize), LaneSettings, Vec<Drawn>)> = None;
+        let mut best: Option<(LaneSettings, Probe)> = None;
         // (Its head's leg as `plan_variable_arrow` lengthens it, on this
         // side of the dot or the far one, where `spread_legs` set it.)
         let mut cands = Vec::new();
@@ -5300,37 +5237,35 @@ fn untangle_search(
                 || s.level_in != now.level_in {
                 continue;
             }
-            let (c, d) = eval(dots, &s, &mut budget);
-            let cc = col_cost(c, &d, dots);
-            // (No new mark of any other kind, and no new crossing of two
-            // arrows.)
-            if c.0 <= cost.0 && c.1 <= cost.1 && cc.0 < now_cost.0 && best.as_ref().is_none_or(|b| cc < b.0) && heads_touching(&d) <= heads_touching(&drawn) && inside(&d)
-                && brackets_hit(&d) <= brackets_hit(&drawn) {
-                best = Some((cc, s, d));
+            let Some(p) = eval(dots, &s) else { break };
+            // (Fewer heads along columns, and nothing else worse: no other
+            // violation, no new crossing of two arrows.)
+            let c = p.2;
+            if c.invariants < cost.invariants && c.visual <= cost.visual && c.soft <= cost.soft && c.crossings <= cost.crossings
+                && on_cols(&p.1, dots) < on_cols(&findings, dots) && best.as_ref().is_none_or(|b| c < b.1.2)
+                && heads_touching(&p.0) <= heads_touching(&drawn) && inside(&p.0) && brackets_hit(&p.0) <= brackets_hit(&drawn) {
+                best = Some((s, p));
             }
         }
         dots.lanes.set(now);
-        if let Some((cc, s, d)) = best {
+        if let Some((s, p)) = best {
+            if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING column {key:?}: {cost:?} -> {:?}", p.2); }
             dots.lanes.set(s);
-            now_cost = cc;
-            cost = untangle_cost(&d, dots, clearance);
-            drawn = d;
+            (drawn, findings, cost) = p;
         }
     }
-    let repair = if clearance == MarkClearance::Shaft { RouteRepair::Legs } else { RouteRepair::Dots };
+    ArrowBudget::charge(None);
     // (The given arrows' search keeps the full clearance: their heads
     // along legs are repaired as well as their gaps beside dots.)
-    let drawn = if repair == RouteRepair::Dots && ARROW_EVENTS.with(|e| e.get()).is_some() {
-        repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Legs)
-    } else { drawn };
-    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, repair);
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Legs);
+    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Dots);
 }
 
 fn needs_route_repair(drawn: &[Drawn], dots: &DotLayer) -> bool {
     // A track may deliberately dip under its event row to fan out
     // arrows to the same column. A long track above it warrants a try.
     drawn.iter().any(|a| runs_past_ends(a, &dots.lanes.ends) || high_track_length(a, &dots.lanes.ends) > 0.0)
-        || dot_and_bar_hits(drawn, dots, MarkClearance::DotGap).into_iter().any(|(_, bar, _)| !bar)
+        || arrow_findings(drawn, dots).iter().any(|f| matches!(f.on, On::Dot(_)))
 }
 
 /// The length of a full track more than half a row above its event dots.
@@ -5341,7 +5276,7 @@ fn high_track_length(arrow: &Drawn, ends: &Ends) -> f64 {
         return 0.0;
     }
     let above = (ty - LANE_STEP) as f64;
-    let length = arrow.pieces.iter().copied().chain(arrow.arcs.iter().map(|arc| arc.ends()))
+    let length = arrow.pieces.iter().copied().chain(arrow.arcs.iter().map(|arc| arc.chord))
         .filter(|(p, q)| p.1 == q.1 && p.1 < above)
         .map(|(p, q)| (p.0 - q.0).abs()).sum::<f64>();
     if length > (tx - fx).abs() as f64 / 2.0 { length } else { 0.0 }
@@ -5378,7 +5313,7 @@ fn crosses_branches_off_row(arrow: &Drawn, dots: &DotLayer) -> bool {
         })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum RouteRepair { Legs, Dots, Crossings, Heads, Gutter }
 
 fn repair_arrow_routes(
@@ -5390,15 +5325,13 @@ fn repair_arrow_routes(
     repair: RouteRepair,
 ) -> Vec<Drawn> {
     let painted = repair != RouteRepair::Legs;
-    let clearance = if painted { MarkClearance::DotGap } else { MarkClearance::Head };
+    let findings = arrow_findings(&drawn, dots);
     let mut keys = BTreeSet::new();
     if matches!(repair, RouteRepair::Legs | RouteRepair::Dots) {
-        keys.extend(on_legs(&drawn, &dots.legs).into_iter().map(|i| drawn[i].key));
-        keys.extend(on_cols(&drawn, &dots.cols).into_iter().map(|i| drawn[i].key));
+        keys.extend(findings.iter().filter(|f| f.invariant == Invariant::ArrowAlongLeg).map(|f| drawn[f.mark].key));
     }
     if repair == RouteRepair::Dots {
-        keys.extend(dot_and_bar_hits(&drawn, dots, clearance).into_iter()
-            .filter(|&(_, bar, _)| !bar).map(|(i, _, _)| drawn[i].key));
+        keys.extend(findings.iter().filter(|f| matches!(f.on, On::Dot(_))).map(|f| drawn[f.mark].key));
         keys.extend(drawn.iter().filter(|a| high_track_length(a, &dots.lanes.ends) > 0.0
             || runs_past_ends(a, &dots.lanes.ends)).map(|a| a.key));
     }
@@ -5406,30 +5339,13 @@ fn repair_arrow_routes(
         keys.extend(drawn.iter().filter(|a| crosses_branches_off_row(a, dots)).map(|a| a.key));
     }
     if repair == RouteRepair::Heads {
-        keys.extend(arrow_mark_hits(&drawn, &dots.lanes.ends).into_iter()
-            .filter(|&(_, _, kind)| kind == ArrowMarkHit::Head)
-            .flat_map(|(i, j, _)| [drawn[i].key, drawn[j].key]));
+        keys.extend(findings.iter().filter(|f| f.invariant == Invariant::HeadsOrLogosOverlap && drawn[f.mark].logo.is_none())
+            .flat_map(|f| { let (i, j) = finding_marks(f); [drawn[i].key, drawn[j].key] }));
     }
-    // Caller and function arrows can end in the gutter. A route between
-    // columns has no endpoint there. Allow a dot radius and half a shaft.
-    let left = dots.positions.first().map(|p| p.0 as f64).into_iter()
-        .chain(dots.legs.iter().chain(&dots.cols).map(|(p, q)| p.0.min(q.0)))
-        .fold(f64::INFINITY, f64::min);
-    let gutter_keys = |d: &[Drawn], lanes: &ArrowLanes| d.iter()
-        .filter_map(|a| {
-            lanes.ends.get(&a.key)?;
-            // A straight stub from a dot back to its own column represents a
-            // single event. Reserve its 18 px shaft offset and 12.75 px head
-            // on the left so it needn't point towards the next column.
-            let stub = lanes.borrow_end_stubs.contains(&a.key)
-                && matches!(a.pieces.as_slice(), [(p, q)] if p.1 == q.1) && a.arcs.is_empty();
-            let limit = left - if stub { 30.75 } else { 8.0 };
-            (a.pieces.iter().copied().chain(a.arcs.iter().map(|arc| arc.ends()))
-                .any(|(p, q)| p.0.min(q.0) < limit) || a.tri.iter().any(|p| p.0 < limit))
-                .then_some(a.key)
-        }).collect::<BTreeSet<_>>();
+    // Caller and function arrows can end in the gutter
+    // (`arrow-in-gutter`).
     if repair == RouteRepair::Gutter {
-        keys.extend(gutter_keys(&drawn, &dots.lanes));
+        keys.extend(findings.iter().filter(|f| f.invariant == Invariant::ArrowInGutter).map(|f| drawn[f.mark].key));
     }
     if keys.is_empty() {
         return drawn;
@@ -5462,22 +5378,26 @@ fn repair_arrow_routes(
             && (crossings.is_empty() || crossings.is_subset(&arc_crossings(d)))
             && d.iter().all(|a| !runs_past_ends(a, ends) || loops.contains(&a.key))
     };
-    let obstructions = |d: &[Drawn], dots: &DotLayer| {
-        let mut hits = route_hits(d, dots, clearance);
+    let obstructions = |d: &[Drawn], f: &[Finding], dots: &DotLayer| {
+        let mut hits = route_hits(d, dots, f);
         if repair == RouteRepair::Gutter {
-            hits.extend(gutter_keys(d, &dots.lanes).into_iter().map(RouteHit::Gutter));
             hits.extend(d.iter().filter(|a| crosses_branches_off_row(a, dots))
                 .map(|a| RouteHit::OffRowBranch(a.key)));
         }
         hits
     };
+    // (A route is drawn only while its row has probes left.)
     let redraw = |dots: &mut DotLayer, settings: LaneSettings| {
+        if ArrowBudget::spent() {
+            return None;
+        }
         dots.lanes.set(settings);
-        let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
-        let hits = obstructions(&drawn, dots);
-        (drawn, hits)
+        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        let hits = obstructions(&drawn, &findings, dots);
+        Some((drawn, hits, cost))
     };
-    let mut hits = obstructions(&drawn, dots);
+    let mut hits = obstructions(&drawn, &findings, dots);
+    let mut cost = arrow_cost(&drawn, dots, &findings);
     // One search proposes routes without track hops. Before accepting
     // any of its proposals, check the arcs the final drawing will paint.
     let painted_arc_hits = |dots: &mut DotLayer| {
@@ -5497,13 +5417,15 @@ fn repair_arrow_routes(
         true
     };
     for key in keys {
-        if past_arrow_deadline() { break; }
+        if !ArrowBudget::search(key.1) {
+            continue;
+        }
         let loops: BTreeSet<_> = drawn.iter().filter(|a| runs_past_ends(a, &dots.lanes.ends)).map(|a| a.key).collect();
         let obstructed = |hit: &RouteHit| {
             matches!(hit, RouteHit::Leg(k, _) | RouteHit::Column(k, _) | RouteHit::Gutter(k) if *k == key)
                 || (repair == RouteRepair::Dots && matches!(hit, RouteHit::Dot(k, _) if *k == key))
                 || (repair == RouteRepair::Heads
-                    && matches!(hit, RouteHit::Arrow((a, _), (b, _), ArrowMarkHit::Head) if *a == key || *b == key))
+                    && matches!(hit, RouteHit::Arrow((a, false), (b, _), ArrowMarkHit::Head) if *a == key || *b == key))
         };
         let blocked = hits.iter().any(obstructed);
         let crossing = repair == RouteRepair::Crossings;
@@ -5530,7 +5452,7 @@ fn repair_arrow_routes(
             }));
         } else if painted {
             routes.extend(dots.lanes.local_routes(key));
-            if let Some(row) = routes.first().filter(|_| repair == RouteRepair::Gutter) {
+            if let Some(row) = routes.first().filter(|_| matches!(repair, RouteRepair::Gutter | RouteRepair::Heads)) {
                 routes.extend(dots.lanes.fan_into_dot(key, &drawn, row, ys));
             }
             if let Some(&y) = now.lane_y.get(&key).filter(|_| blocked) {
@@ -5560,13 +5482,15 @@ fn repair_arrow_routes(
         }
         let mut accepted = false;
         for s in routes {
-            let (d, candidate) = redraw(dots, s.clone());
+            let Some((d, candidate, c)) = redraw(dots, s.clone()) else { break };
             if candidate.iter().any(obstructed) || !allowed(&d, &dots.lanes.ends, &loops)
                 || !improves_route(&d, dots) {
                 continue;
             }
-            if candidate.is_subset(&hits) && arcs_are_safe(dots) {
+            if candidate.is_subset(&hits) && c.no_worse(cost) && arcs_are_safe(dots) {
+                if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING repair {repair:?} {key:?}: {cost:?} -> {c:?}"); }
                 hits = candidate;
+                cost = c;
                 drawn = d;
                 accepted = true;
                 break;
@@ -5610,10 +5534,12 @@ fn repair_arrow_routes(
                     break 'pair;
                 }
                 remaining -= 1;
-                let (d, candidate) = redraw(dots, s);
-                if !candidate.iter().any(obstructed) && candidate.is_subset(&hits)
+                let Some((d, candidate, c)) = redraw(dots, s) else { break 'pair };
+                if !candidate.iter().any(obstructed) && candidate.is_subset(&hits) && c.no_worse(cost)
                     && allowed(&d, &dots.lanes.ends, &loops) && improves_route(&d, dots) && arcs_are_safe(dots) {
+                    if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING repair {repair:?} {key:?} with {other:?}: {cost:?} -> {c:?}"); }
                     hits = candidate;
+                    cost = c;
                     drawn = d;
                     accepted = true;
                     break 'pair;
@@ -5624,10 +5550,17 @@ fn repair_arrow_routes(
             dots.lanes.set(now);
         }
     }
+    ArrowBudget::charge(None);
     drawn
 }
 
+/// A drawn mark: an arrow's key, and whether it is its call's logo.
 type ArrowMark = (ArrowKey, bool);
+
+/// How a mark lies on another (`arrows-overlap`, a head or a logo on it,
+/// `heads-or-logos-overlap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ArrowMarkHit { SharedShaft, Head, Logo }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum RouteHit {
@@ -5665,22 +5598,32 @@ fn arc_head_route_hits(drawn: &[Drawn]) -> impl Iterator<Item = RouteHit> + '_ {
 }
 
 /// Each obstruction keeps the identities of the marks that meet. Clearing
-/// one of them cannot pay for introducing another, even of the same kind.
-fn route_hits(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> BTreeSet<RouteHit> {
+/// one of them cannot pay for introducing another, even of the same kind:
+/// the arrow invariants' violations (`findings`, of this drawing), heads
+/// on hop arcs, crowded stop bars, shafts along columns, crossings and
+/// brackets.
+fn route_hits(drawn: &[Drawn], dots: &DotLayer, findings: &[Finding]) -> BTreeSet<RouteHit> {
     let mark = |i: usize| (drawn[i].key, drawn[i].logo.is_some());
     let mut hits = BTreeSet::new();
-    hits.extend(arrow_mark_hits(drawn, &dots.lanes.ends).into_iter()
-        .map(|(i, j, kind)| RouteHit::Arrow(mark(i), mark(j), kind)));
-    hits.extend(arc_head_route_hits(drawn));
-    hits.extend(end_to_end(drawn, &dots.lanes.ends).into_iter()
-        .map(|(i, j)| RouteHit::EndToEnd(drawn[i].key, drawn[j].key)));
-    hits.extend(dot_and_bar_hits(drawn, dots, clearance).into_iter()
-        .map(|(i, bar, m)| if bar { RouteHit::StopBar(drawn[i].key, m) } else { RouteHit::Dot(drawn[i].key, m) }));
-    hits.extend(leg_hits(drawn, &dots.legs).into_iter().map(|(i, m, _, _)| RouteHit::Leg(drawn[i].key, m)));
-    for (i, column, head, shaft) in leg_hits(drawn, &dots.cols) {
-        if head { hits.insert(RouteHit::Column(drawn[i].key, column)); }
-        if shaft { hits.insert(RouteHit::ColumnShaft(drawn[i].key, column)); }
+    let legs = dots.legs.len();
+    for f in findings {
+        let key = drawn[f.mark].key;
+        hits.insert(match (f.invariant, f.on) {
+            (Invariant::ArrowsOverlap, On::Mark(j)) => RouteHit::Arrow(mark(f.mark), mark(j), ArrowMarkHit::SharedShaft),
+            (Invariant::HeadsOrLogosOverlap | Invariant::MarksOnOneSpot, On::Mark(j)) =>
+                RouteHit::Arrow(mark(f.mark), mark(j), if drawn[f.mark].logo.is_some() { ArrowMarkHit::Logo } else { ArrowMarkHit::Head }),
+            (Invariant::ArrowsEndToEnd, On::Mark(j)) => RouteHit::EndToEnd(key, drawn[j].key),
+            (_, On::Dot(m)) => RouteHit::Dot(key, m),
+            (_, On::Stop(m)) => RouteHit::StopBar(key, m),
+            (_, On::Seg(m)) if m < legs => RouteHit::Leg(key, m),
+            (_, On::Seg(m)) => RouteHit::Column(key, m - legs),
+            (_, On::Gutter) => RouteHit::Gutter(key),
+            (_, On::Mark(j)) => RouteHit::Arrow(mark(f.mark), mark(j), ArrowMarkHit::Head),
+        });
     }
+    hits.extend(arc_head_route_hits(drawn));
+    hits.extend(crowded_bars(drawn, dots).into_iter().map(|(i, m)| RouteHit::StopBar(drawn[i].key, m)));
+    hits.extend(shafts_on_cols(drawn, &dots.cols).into_iter().map(|(i, m)| RouteHit::ColumnShaft(drawn[i].key, m)));
     for (i, a) in drawn.iter().enumerate().filter(|(_, a)| a.logo.is_none()) {
         for b in drawn[i + 1..].iter().filter(|b| b.logo.is_none()) {
             let (lo, hi) = (a.key.min(b.key), a.key.max(b.key));
@@ -5691,13 +5634,6 @@ fn route_hits(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> BTr
             .map(|(m, _)| RouteHit::Bracket(a.key, m)));
     }
     hits
-}
-
-fn visible_arrow_defects(drawn: &[Drawn], dots: &DotLayer) -> usize {
-    marks_on_others(drawn, &dots.lanes.ends).len()
-        + through_marks(drawn, dots, MarkClearance::Shaft).len()
-        + end_to_end(drawn, &dots.lanes.ends).len()
-        + on_cols(drawn, &dots.cols).len()
 }
 
 /// A column's faint dotted segment while it is mutably lent out
@@ -6233,6 +6169,16 @@ mod tests {
 
 
 
+    /// The obstructions a repair weighs in a drawing (`route_hits`).
+    fn hits(drawn: &[Drawn], dots: &DotLayer) -> BTreeSet<RouteHit> {
+        route_hits(drawn, dots, &arrow_findings(drawn, dots))
+    }
+
+    /// The arrow invariants' violations: (invariant, mark, what it's on).
+    fn found(drawn: &[Drawn], dots: &DotLayer) -> Vec<(Invariant, usize, On)> {
+        arrow_findings(drawn, dots).into_iter().map(|f| (f.invariant, f.mark, f.on)).collect()
+    }
+
     #[test]
     fn clearing_a_leg_cannot_trade_one_covered_mark_for_another() {
         let key = (1, 1);
@@ -6243,10 +6189,8 @@ mod tests {
             legs: vec![((5.0, 0.0), (35.0, 0.0))],
             ..Default::default()
         };
-        assert_eq!(visible_arrow_defects(std::slice::from_ref(&before), &dots),
-            visible_arrow_defects(std::slice::from_ref(&after), &dots));
-        let before = route_hits(&[before], &dots, MarkClearance::DotGap);
-        let after = route_hits(&[after], &dots, MarkClearance::DotGap);
+        let before = hits(&[before], &dots);
+        let after = hits(&[after], &dots);
         assert!(before.contains(&RouteHit::Leg(key, 0)));
         assert!(!after.contains(&RouteHit::Leg(key, 0)));
         assert!(!after.is_subset(&before));
@@ -6264,7 +6208,7 @@ mod tests {
             positions: BTreeSet::from([(39, 20)]), bars: vec![(40.0, 22.0)],
             ..Default::default()
         };
-        let hits = route_hits(&[arrow], &dots, MarkClearance::DotGap);
+        let hits = hits(&[arrow], &dots);
         assert!(hits.contains(&RouteHit::Dot(key, 0)));
         assert!(hits.contains(&RouteHit::StopBar(key, 0)));
     }
@@ -6277,7 +6221,7 @@ mod tests {
             ..Default::default()
         };
         let dots = DotLayer { positions: BTreeSet::from([(30, 29)]), ..Default::default() };
-        assert_eq!(dot_and_bar_hits(&[arrow], &dots, MarkClearance::DotGap), vec![(0, false, 0)]);
+        assert_eq!(found(&[arrow], &dots), vec![(Invariant::ArrowNearDot, 0, On::Dot(0))]);
     }
 
     #[test]
@@ -6289,7 +6233,7 @@ mod tests {
         // Both centerlines are sqrt(85) away. The miter at (42.5, 17.5)
         // passes within sqrt(32.5) of the dot, leaving less than 1 px.
         let dots = DotLayer { positions: BTreeSet::from([(46, 13)]), ..Default::default() };
-        assert_eq!(dot_and_bar_hits(&[arrow], &dots, MarkClearance::DotGap), vec![(0, false, 0)]);
+        assert_eq!(found(&[arrow], &dots), vec![(Invariant::ArrowNearDot, 0, On::Dot(0))]);
     }
 
     #[test]
@@ -6299,7 +6243,7 @@ mod tests {
             ..Default::default()
         };
         let dots = DotLayer { positions: BTreeSet::from([(25, 12)]), ..Default::default() };
-        assert_eq!(dot_and_bar_hits(&[arrow], &dots, MarkClearance::DotGap), vec![(0, false, 0)]);
+        assert_eq!(found(&[arrow], &dots), vec![(Invariant::ArrowNearDot, 0, On::Dot(0))]);
     }
 
     #[test]
@@ -6315,7 +6259,7 @@ mod tests {
         arrow.pieces = pieces;
         arrow.arcs = arcs;
         let drawing = [arrow];
-        assert!(dot_and_bar_hits(&drawing, &dots, MarkClearance::DotGap).is_empty());
+        assert!(!found(&drawing, &dots).iter().any(|(_, _, on)| matches!(on, On::Dot(_))));
         assert_eq!(high_track_length(&drawing[0], &dots.lanes.ends), 52.0);
         assert!(needs_route_repair(&drawing, &dots));
     }
@@ -6331,8 +6275,8 @@ mod tests {
         let route = [(15.0, 52.0), (25.0, 50.0), (75.0, 50.0)];
         let (_, pieces, arcs, _) = track_hops(&route, &BTreeSet::from([(50, 50)]), &BTreeSet::new()).unwrap();
         let shaft = Drawn { key: (2, 2), tip: "hop".into(), pieces, ..Default::default() };
-        let before = route_hits(&[head.clone(), shaft.clone()], &dots, MarkClearance::DotGap);
-        let after = route_hits(&[head, Drawn { arcs, ..shaft }], &dots, MarkClearance::DotGap);
+        let before = hits(&[head.clone(), shaft.clone()], &dots);
+        let after = hits(&[head, Drawn { arcs, ..shaft }], &dots);
         assert!(!after.is_subset(&before));
         assert_eq!(single_route_blocker(&before, &after, (2, 2)), Some((1, 1)));
     }
@@ -6352,8 +6296,8 @@ mod tests {
             tri: vec![(60.0, 29.0), (60.0, 41.0), (73.0, 35.0)],
             ..Default::default()
         };
-        let before = route_hits(&[head_overlap], &dots, MarkClearance::DotGap);
-        let after = route_hits(&[shaft_overlap], &dots, MarkClearance::DotGap);
+        let before = hits(&[head_overlap], &dots);
+        let after = hits(&[shaft_overlap], &dots);
         assert_eq!(before, BTreeSet::from([RouteHit::Column(key, 0)]));
         assert!(!after.is_subset(&before), "the candidate introduces a shaft overlap");
     }
@@ -6377,7 +6321,7 @@ mod tests {
     fn fallback_checks_for_a_crossing_with_the_other_arrow() {
         let a = Drawn { key: (1, 1), pieces: vec![((0.0, 15.0), (40.0, 15.0))], ..Default::default() };
         let b = Drawn { key: (2, 2), pieces: vec![((20.0, 0.0), (20.0, 30.0))], ..Default::default() };
-        assert!(route_hits(&[a, b], &DotLayer::default(), MarkClearance::DotGap).contains(&RouteHit::Crossing((1, 1), (2, 2), 0)));
+        assert!(hits(&[a, b], &DotLayer::default()).contains(&RouteHit::Crossing((1, 1), (2, 2), 0)));
     }
 
     /// #1468: a level return on the track half a row below its dots, and
@@ -6391,16 +6335,37 @@ mod tests {
             pieces: pts.windows(2).map(|w| (w[0], w[1])).collect(),
             ..Default::default()
         };
+        let overlaps = |d: &[Drawn]| found(d, &DotLayer::default()).into_iter()
+            .filter(|(i, _, _)| *i == Invariant::ArrowsOverlap).map(|(_, a, on)| (a, on)).collect::<Vec<_>>();
         let ret = arrow("pair>a", &[(305.8, 218.15), (290.0, 230.0), (90.0, 230.0), (84.4, 225.8)]);
         let slant = arrow("a>x", &[(100.23, 244.56), (432.06, 216.52)]);
         let steep = arrow("a>x", &[(150.0, 260.0), (300.0, 173.4)]);
-        let shared = shared_stretch(ret.pieces[1], slant.pieces[0]);
+        let shared = arrow_cost::shared_stretch(ret.pieces[1], slant.pieces[0]);
         assert!((shared - 47.0).abs() < 1.0, "{shared}");
-        assert_eq!(marks_on_others(&[ret.clone(), slant], &HashMap::new()), vec![(0, 1)]);
-        assert!(marks_on_others(&[ret.clone(), steep], &HashMap::new()).is_empty());
+        assert_eq!(overlaps(&[ret.clone(), slant]), vec![(0, On::Mark(1))]);
+        assert!(overlaps(&[ret.clone(), steep]).is_empty());
         // On one track, the common stretch.
         let along = arrow("b>c", &[(150.0, 230.0), (400.0, 230.0)]);
-        assert_eq!(shared_stretch(ret.pieces[1], along.pieces[0]), 140.0);
+        assert_eq!(arrow_cost::shared_stretch(ret.pieces[1], along.pieces[0]), 140.0);
+    }
+
+    /// D59: two drawings merged row by row take each row's arrows from
+    /// the drawing that draws that row better, and nothing else of it.
+    #[test]
+    fn rows_are_merged_by_their_own_keys() {
+        let (a, b) = ((1, 3), (2, 4));
+        let mut x = ArrowLanes::default().settings();
+        let mut y = x.clone();
+        x.lane_y.insert(a, 10);
+        x.lane_y.insert(b, 20);
+        y.lane_y.insert(a, 30);
+        y.lane_y.insert(b, 40);
+        y.far.insert(b);
+        y.leg_dx.insert((a, true), 5);
+        let merged = with_rows_of(&x, &y, &BTreeSet::from([4]));
+        assert_eq!(merged.lane_y.get(&a), Some(&10));
+        assert_eq!(merged.lane_y.get(&b), Some(&40));
+        assert!(merged.far.contains(&b) && merged.leg_dx.is_empty());
     }
 
     #[test]

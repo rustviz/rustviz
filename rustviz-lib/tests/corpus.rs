@@ -6038,9 +6038,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "d's resource is moved into a temporary that this `match` examines; the temporary is dropped when the `match` ends"
             "d goes out of scope. No resource is dropped.",
             // The variable goes into the temporary, not into `Some` (#783).
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from c to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from d to (temporary 2)",
         ],
         must_not_contain: &[
@@ -8816,9 +8816,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of n. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String), built by the literal on the right of the let, is dropped at the end of this statement. What the pattern didn't bind by value stays in it and is dropped with it"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from s to (temporary)"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from t to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from n to (temporary 4)",
             "Move from m to x",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; HOLD.R1,R2; REF.R1,R2): "Immutable borrow from (temporary) to a"
@@ -8875,11 +8875,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // literal of Copy values (`(i, j)`) owns nothing to drop, so it
         // gets no column and nothing claims a drop.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from b to (temporary)",
             "Move from a to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of b. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from c to (temporary 2)",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from d to (temporary 2)"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "(temporary 2) goes out of scope at the end of the block: a let borrowed it, so it was kept alive past the end of its statement. It is dropped here."
@@ -10684,13 +10684,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
             "Move from s to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from t to (temporary 2)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from u to (temporary 3)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from a to (temporary 4)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from b to (temporary 4)",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "s's resource is moved into a temporary that is dropped at the end of this statement"
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "t's resource is moved into a temporary that is dropped at the end of this statement"
@@ -12488,11 +12488,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // usable). Before (#574) nothing was drawn and p's fields each
         // "went out of scope. Its resource is dropped."
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from p.name to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from p.tag to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from q.tag to (temporary 2)",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "p.name's resource is moved into a temporary that is dropped at the end of this statement"
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "p.tag's resource is moved into a temporary that is dropped at the end of this statement"
@@ -18663,11 +18663,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from g to y",
             "Move from a to p",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from b to (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of b. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
             "Move from c to q",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from d to (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of d. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "Move from e to r"
@@ -25597,7 +25597,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Option<String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_opt to (temporary)"
             "The value make_opt returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the partial move (which part, where to): not stated, and no census record checks it
             "Partial move from (temporary) to r",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
             // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
@@ -25683,7 +25683,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "(a immutably borrows the part of the temporary tuple (x, y) that holds x's value; the tuple has no column, so no arrow shows this borrow.)",
             "(s mutably borrows the part of the temporary tuple (p, q) that holds p's value; the tuple has no column, so no arrow shows this borrow.)",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from p to (temporary)"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from q to (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from (temporary) to x"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1): "If x holds a shared borrow affecting (temporary), that borrow ends here. It no longer restricts access to (temporary)"
@@ -25875,7 +25875,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this destructuring assignment builds takes the value that make returns. Rust drops it, with whatever the pattern doesn't assign to a place, as soon as the assignment has taken it apart, before the places on the left get their new values"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String), built by the literal on the right of the destructuring assignment, is dropped as soon as the assignment has taken it apart (before the places on the left get their new values), and with it whatever the pattern didn't assign to a place"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P, built by the literal on the right of the destructuring assignment, is dropped as soon as the assignment has taken it apart (before the places on the left get their new values), and with it whatever the pattern didn't assign to a place"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from s to (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this destructuring assignment builds takes the value of s. Rust drops it, with that value, as soon as the assignment has taken it apart, before the places on the left get their new values"
             // intR5 D39: retired; d5's second temporary column had no marks (flip2 drew an empty header), and lfF (intR4) draws no header over a column the model has no place for; d5's temporary facts are the R-required "arrows into and out of temporaries" cluster: "(temporary 2), immutable"
@@ -28645,7 +28645,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_opt to (temporary)"
             "The value make_opt returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the partial move (which part, where to): not stated, and no census record checks it
             "Partial move from (temporary) to r",
             // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
             "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)",
@@ -30044,7 +30044,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from x to pred",
             "Copy from shared to take",
             "Move from left to take",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from right to (temporary)",
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "A temporary holds the value that the literal (..) builds. Its field 0 is moved out of it; nothing takes the rest, so Rust drops the temporary, and what is left in it, as soon as its statement (or enclosing expression) is done. left is moved into this temporary and then moved out as an argument"
             "Move from first to take_first",
@@ -59834,7 +59834,10 @@ fn single_call_results_keep_typed_projections() {
         ("as_slice>rest@", "shared reference to the part of the slice returned by v.as_slice from element 1 on", "rest receives the value returned by v.as_slice"),
         ("as_slice>x@", "shared reference to element 0", "x receives the value returned by v.as_slice"),
         ("pair>name@", "Move of field name of the value returned by pair", "Move from pair to name"),
-        ("pair>count@", "Copy of field count of the value returned by pair", "count receives the value returned by pair"),
+        // (D39, geoW1 K9: the copy is read out of the temporary that holds
+        // pair()'s result, `let Pair { count, .. } = pair();`, so the arrow
+        // leaves that temporary's column; its words are unchanged.)
+        ("(temporary)>count@", "Copy of field count of the value returned by pair", "count receives the value returned by pair"),
         ("pair>caller@", "Move of field name of the value returned by pair", "The caller receives the value returned by pair"),
         // (vis3, D43: `consume(pair().count)` passes a call's result straight
         // into a call. pass_field has no column at all, so no arrow is drawn
@@ -60654,13 +60657,16 @@ fn single_projection_variant_payloads() {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         check_review_tip(&svg, mark, &[required], &["field 0 of the Some payload"]);
     }
+    // (D39, geoW1 K9: each part is moved or copied out of the temporary
+    // that holds the call's result, the scrutinee of its `if let`, so the
+    // arrows leave the temporaries' columns; their words are unchanged.)
     let svg = run_with_local_backend("rv3_projection_identity").timeline_panel_string();
     for (mark, required, forbidden) in [
-        ("one>text@", "Move of field 0 of the One payload", "field 0 of field 0"),
-        ("one>number@", "Copy of field 1 of the One payload", "field 1 of field 0"),
-        ("many>left@", "Move of field 0 of the Many payload", "Move of the Many payload"),
-        ("many>right@", "Move of field 1 of the Many payload", "Move of the Many payload"),
-        ("nested>text@", "Move of field 0 of the Ok payload of the Some payload", "field 0 of field 0"),
+        ("(temporary)>text@", "Move of field 0 of the One payload", "field 0 of field 0"),
+        ("(temporary)>number@", "Copy of field 1 of the One payload", "field 1 of field 0"),
+        ("(temporary_2)>left@", "Move of field 0 of the Many payload", "Move of the Many payload"),
+        ("(temporary_2)>right@", "Move of field 1 of the Many payload", "Move of the Many payload"),
+        ("(temporary_3)>text@", "Move of field 0 of the Ok payload of the Some payload", "field 0 of field 0"),
     ] {
         check_review_tip(&svg, mark, &[required], &[forbidden]);
     }
@@ -61847,6 +61853,12 @@ fn single_d2_unwind_census() {
 /// (`Rustviz::new` inherits this process's environment, which every test
 /// shares, so a per-render option is set on its own `cargo rv-plugin`.)
 fn render_with_env(fixture: &str, vars: &[(&str, &str)]) -> serde_json::Value {
+    render_with_env_stderr(fixture, vars).0
+}
+
+/// `render_with_env`, and what the plugin printed on stderr (its
+/// `RV3_*_DUMP` lines).
+fn render_with_env_stderr(fixture: &str, vars: &[(&str, &str)]) -> (serde_json::Value, String) {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
     fs::create_dir(&src).unwrap();
@@ -61859,7 +61871,7 @@ fn render_with_env(fixture: &str, vars: &[(&str, &str)]) -> serde_json::Value {
     let out = Command::new("cargo").arg("rv-plugin").envs(vars.iter().copied()).env_remove("CARGO_TARGET_DIR")
         .current_dir(dir.path()).output().unwrap();
     assert!(out.status.success(), "{fixture}: {}", String::from_utf8_lossy(&out.stderr));
-    serde_json::from_slice(&out.stdout).unwrap()
+    (serde_json::from_slice(&out.stdout).unwrap(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 /// A parent drop and its elaborated Some payload share an instruction but
@@ -68105,5 +68117,220 @@ fn intr4_a_stroke_note_is_on_every_piece_of_its_stroke() {
     assert!(pieces.len() > 1, "{pieces:?}");
     for (id, tip, ..) in &pieces {
         assert!(tip.contains("At L43: if the function returns through the `return` at L43, s and r go out of scope here"), "{id}: {tip}");
+    }
+}
+
+/// D59 (geoW1): each arrow and call logo of a timeline, by `data-rv-id`:
+/// its line and what it is drawn as (its shaft's and head's points, a
+/// logo's anchor).
+fn arrow_geometry(timeline: &str) -> BTreeMap<String, (String, String)> {
+    let doc = roxmltree::Document::parse(timeline).expect("timeline svg parses");
+    let mut out = BTreeMap::new();
+    for n in doc.descendants() {
+        let (Some(id), Some(kind)) = (n.attribute("data-rv-id"), n.attribute("data-rv-kind")) else { continue };
+        let geometry = match kind {
+            "arrow" => n.descendants().filter_map(|c| c.attribute("points").or(c.attribute("d"))).collect::<Vec<_>>().join(" "),
+            "fn" => format!("{},{}", n.attribute("x").unwrap_or(""), n.attribute("y").unwrap_or("")),
+            _ => continue,
+        };
+        out.insert(id.to_string(), (n.attribute("data-rv-line").unwrap_or("").to_string(), geometry));
+    }
+    out
+}
+
+/// D59 (lanerev §3.1): the arrow search spends each row's own probes and
+/// keeps a drawing only by the checker's reading of it, so a row's arrows
+/// are drawn the same whatever other rows hold, unless their drawings
+/// meet. With one line's arrows left out (`RV3_OMIT_ARROW_LINES`), every
+/// other arrow is drawn as before. The old search shared one budget
+/// across the figure and its stages: one_line_nested_fork_1278 without
+/// L12's arrows redrew L27 to L55's, aggregate_operand_loans_1657 without
+/// L27's redrew L49's and L124's (and lfG2's new arrows at L28 and L46 of
+/// constructor_provenance_st2 moved L25's, lanerev §1).
+#[test]
+fn geow1_arrow_search_is_row_local() {
+    for (fixture, lines) in [("one_line_nested_fork_1278", &[12][..]), ("aggregate_operand_loans_1657", &[27]),
+        ("edition2024/chain_assigns_ref_lenders_1068", &[11, 29]), ("known_bugs/1689_kept_field_loans", &[9, 49]),
+        ("constructor_provenance_st2", &[9, 14, 15, 18, 19, 20, 21, 22, 23])] {
+        let full = arrow_geometry(render_with_env(fixture, &[])["timeline_panel"].as_str().unwrap());
+        for line in lines {
+            let line = line.to_string();
+            let json = render_with_env(fixture, &[("RV3_OMIT_ARROW_LINES", &line)]);
+            let rest = arrow_geometry(json["timeline_panel"].as_str().unwrap());
+            assert!(full.values().any(|(l, _)| *l == line) && !rest.values().any(|(l, _)| *l == line),
+                "{fixture}: L{line}'s arrows aren't left out");
+            for (id, drawn) in full.iter().filter(|(_, (l, _))| *l != line) {
+                assert_eq!(rest.get(id), Some(drawn), "{fixture}: {id} is drawn otherwise without L{line}'s arrows");
+            }
+        }
+    }
+    // lanerev §3.1's pin: st2's arrows into temporaries at L28 and L46
+    // (K9) leave L25, which runs out of probes, and every line above it as
+    // they were. (Only L27's, next to L28's, meets them.)
+    let fixture = "constructor_provenance_st2";
+    let full = arrow_geometry(render_with_env(fixture, &[])["timeline_panel"].as_str().unwrap());
+    let rest = arrow_geometry(render_with_env(fixture, &[("RV3_OMIT_ARROW_LINES", "28,46")])["timeline_panel"].as_str().unwrap());
+    assert!(full.keys().any(|id| id.starts_with("q>(temporary)@L28:arrow")) && !rest.values().any(|(l, _)| l == "28" || l == "46"), "{rest:?}");
+    for (id, drawn) in full.iter().filter(|(_, (l, _))| l.parse::<usize>().is_ok_and(|l| l <= 25)) {
+        assert_eq!(rest.get(id), Some(drawn), "{fixture}: {id} is drawn otherwise without L28's and L46's arrows");
+    }
+}
+
+/// D59: doubling the rows' probes (`RV3_ROW_PROBES=600`) redraws only
+/// arrows on the lines that used up theirs (`RV3_SPENT_DUMP`); in a figure
+/// where no line did, nothing.
+#[test]
+fn geow1_more_probes_redraw_only_rows_that_ran_out() {
+    for (fixture, runs_out) in [("or_pattern_nested_ref", true), ("return_tail_tied_params", true), ("t2_result_targets", true),
+        ("arrow_heads_1316", false), ("holder_moved", false), ("box_holds_mut_ref_1282", false)] {
+        let (json, err) = render_with_env_stderr(fixture, &[("RV3_SPENT_DUMP", "1")]);
+        let spent: BTreeSet<&str> = err.lines().filter_map(|l| l.strip_prefix("RV3_SPENT\t")).collect();
+        assert_eq!(!spent.is_empty(), runs_out, "{fixture}: lines out of probes {spent:?}");
+        let before = arrow_geometry(json["timeline_panel"].as_str().unwrap());
+        let after = arrow_geometry(render_with_env(fixture, &[("RV3_ROW_PROBES", "600")])["timeline_panel"].as_str().unwrap());
+        assert_eq!(before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>(), "{fixture}");
+        for (id, (line, drawn)) in &before {
+            assert!(after[id].1 == *drawn || spent.contains(line.as_str()), "{fixture}: {id} redrawn on L{line}, which has probes left");
+        }
+    }
+}
+
+/// The arrow invariants' violations the checker reads in a timeline
+/// (`common::geometry::check`), by (invariant, line of the first mark it
+/// names).
+fn checker_arrow_findings(timeline: &str) -> BTreeMap<(String, String), usize> {
+    const ARROW: &[&str] = &["arrows-overlap", "heads-or-logos-overlap", "arrow-along-leg", "shaft-through-mark",
+        "arrow-near-dot", "arrows-end-to-end", "arrow-in-gutter", "marks-on-one-spot"];
+    let doc = roxmltree::Document::parse(timeline).expect("timeline svg parses");
+    let mut out = BTreeMap::new();
+    for (inv, what) in common::geometry::check(&common::geometry::parse(&doc)) {
+        if !ARROW.contains(&inv) || (inv == "marks-on-one-spot" && what.contains(":dot:")) {
+            continue;
+        }
+        let line = what.split_once("@L").map_or("?", |(_, r)| r.split(|c: char| !c.is_ascii_digit()).next().unwrap_or("?"));
+        *out.entry((inv.to_string(), line.to_string())).or_default() += 1;
+    }
+    out
+}
+
+/// What the arrow search counted as violations of the arrow invariants in
+/// the drawing it kept (`RV3_COST_DUMP`), by (invariant, line).
+fn search_arrow_findings(err: &str) -> BTreeMap<(String, String), usize> {
+    let mut out = BTreeMap::new();
+    for l in err.lines().filter_map(|l| l.strip_prefix("RV3_COST\t")) {
+        let f: Vec<&str> = l.split('\t').collect();
+        *out.entry((f[0].to_string(), f[1].to_string())).or_default() += 1;
+    }
+    out
+}
+
+/// D59: the arrow search reads a drawing as the checker does: one module
+/// (`arrow_cost.rs`) holds the arrow invariants for both. Drawn as the
+/// lanes first fall (`RV3_NO_UNTANGLE`, tangled), the violations the
+/// search counts are the checker's, line by line.
+#[test]
+fn geow1_the_arrow_search_counts_what_the_checker_finds() {
+    for fixture in ["edition2024/let_chain_use_before_end_1424", "repoint_review", "edition2024/two_ends_one_line_still_borrowed_1440",
+        "testBorrow", "aggregate_operand_loans_1657", "geometry_1907/rv3_1907_1127_12_arrow_along_leg", "return_tail_tied_params",
+        "field_lenders_1354", "constructor_provenance_st2"] {
+        let (json, err) = render_with_env_stderr(fixture, &[("RV3_NO_UNTANGLE", "1"), ("RV3_COST_DUMP", "1")]);
+        let checker = checker_arrow_findings(json["timeline_panel"].as_str().unwrap());
+        assert!(!checker.is_empty(), "{fixture}: not tangled");
+        assert_eq!(search_arrow_findings(&err), checker, "{fixture}");
+    }
+    // A loop's jump stroke (`data-rv-jump`) is a stroke the search keeps
+    // arrows off, though the checker doesn't read it: the search counts
+    // more there, never less.
+    let (json, err) = render_with_env_stderr("deferred_init_loop_break", &[("RV3_NO_UNTANGLE", "1"), ("RV3_COST_DUMP", "1")]);
+    let (checker, search) = (checker_arrow_findings(json["timeline_panel"].as_str().unwrap()), search_arrow_findings(&err));
+    assert!(checker.iter().all(|(k, n)| search.get(k).is_some_and(|m| m >= n)) && search.contains_key(&("arrow-along-leg".into(), "15".into())),
+        "{search:?} {checker:?}");
+}
+
+/// D59: no stage of the arrow search keeps a drawing with more violations
+/// of the arrow invariants than it had (`RV3_ARROW_AUDIT`, each stage's
+/// drawing with its hops), and the count it ends with is the checker's.
+/// The figures are the ones whose search ran out of probes under the old
+/// figure-wide budget.
+#[test]
+fn geow1_no_arrow_stage_adds_a_violation() {
+    for fixture in ["aggregate_operand_loans_1657", "array_of_mut_refs_1330", "borrow_stored_by_call", "constructor_provenance_st2",
+        "destructure_cycle_1343", "field_lenders_1354", "iter_mut_holder_1399", "one_line_arm_rows_1187", "or_pattern_struct_different_places",
+        "p4_join_review", "p4_one_row_boxes", "repoint_review", "rv3_part_loan_titles", "rv3_temporary_places", "t2_result_targets"] {
+        let (json, err) = render_with_env_stderr(fixture, &[("RV3_ARROW_AUDIT", "1")]);
+        let counts: Vec<(&str, usize)> = err.lines().filter_map(|l| l.strip_prefix("RV3_ARROW_AUDIT\t"))
+            .map(|l| { let f: Vec<&str> = l.split('\t').collect(); (f[0], f[1].parse().unwrap()) }).collect();
+        assert_eq!(counts.first().map(|c| c.0), Some("start"), "{fixture}: {counts:?}");
+        assert!(counts.windows(2).all(|w| w[1].1 <= w[0].1), "{fixture}: {counts:?}");
+        let found: usize = checker_arrow_findings(json["timeline_panel"].as_str().unwrap()).values().sum();
+        assert_eq!(counts.last().unwrap().1, found, "{fixture}: {counts:?}");
+    }
+}
+
+/// The arrows of a timeline: by `data-rv-id`, the tooltip (tags and
+/// entities read) and the two ends (`data-rv-var`, `data-rv-to`).
+fn arrows_by_id(timeline: &str) -> BTreeMap<String, (String, String, String)> {
+    let doc = roxmltree::Document::parse(timeline).expect("timeline svg parses");
+    let plain = |t: &str| {
+        let mut out = String::new();
+        let mut tag = false;
+        for c in t.chars() {
+            match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} }
+        }
+        out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    };
+    doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")).filter_map(|n| {
+        let tip = plain(n.attribute("data-tooltip-text")?);
+        Some((n.attribute("data-rv-id")?.to_string(), (tip, n.attribute("data-rv-var")?.to_string(), n.attribute("data-rv-to")?.to_string())))
+    }).collect()
+}
+
+/// D42 (K9, lanerev §3.3): a value moved into a temporary that has no
+/// binding (an aggregate, `let _ = P { name: t, .. }`) is drawn into the
+/// temporary's column, found by the MIR local its store goes into; one
+/// moved out of a temporary (`let Ok(v) = res() else ..`) is drawn from
+/// it, named as the part it is (D52), the way rv3 draws them. (rustc: a later
+/// use of `t` is "use of moved value"; `v` owns the Ok payload.) The
+/// temporary isn't named by its row: `vec![s]` moves `s` into an array
+/// that `Box::new` takes, a call, so no arrow says where it goes.
+#[test]
+fn geow1_k9_arrows_into_and_out_of_temporaries() {
+    let arrows = arrows_by_id(&run_with_local_backend("temporary_moves_variable").timeline_panel_string());
+    for (id, tip, from, to) in [
+        ("t>(temporary_2)@L17:arrow:move", "Move from t to (temporary 2)", "t", "(temporary 2)"),
+        ("u>(temporary_3)@L19:arrow:move", "Move from u to (temporary 3)", "u", "(temporary 3)"),
+        ("a>(temporary_4)@L22:arrow:move", "Move from a to (temporary 4)", "a", "(temporary 4)"),
+        ("b>(temporary_4)@L22:arrow:move", "Move from b to (temporary 4)", "b", "(temporary 4)"),
+    ] {
+        assert_eq!(arrows.get(id), Some(&(tip.to_string(), from.to_string(), to.to_string())), "{id}: {arrows:#?}");
+    }
+    assert!(!arrows.values().any(|(_, from, _)| from == "s"), "{arrows:#?}");
+    let arrows = arrows_by_id(&run_with_local_backend("let_else_temp_fork_1481").timeline_panel_string());
+    assert_eq!(arrows.get("(temporary)>v@L11:arrow:move").map(|a| a.0.as_str()), Some("Move of the Ok payload of the value returned by res to v"), "{arrows:#?}");
+    assert!(!arrows.contains_key("res>v@L11:arrow:move"), "the payload is moved out of the temporary, not out of the call: {arrows:#?}");
+    // (One arrow for one move: of the move's two records, by the call's
+    // result and by the place, the call result's names the part.)
+    assert_eq!(arrows.keys().filter(|id| id.ends_with(">v@L11:arrow:move") || id.contains(">v@L11:arrow:move#")).count(), 1, "{arrows:#?}");
+}
+
+/// lanerev §2.5 (geoW1 step 5): a statement that a reference to a column
+/// is handed to a call is homed on that column's mark (the arrow's lender
+/// column, D46 rule 1), never on another column's on the row: in Book
+/// c4_10, `println!("{} {}", s, t)` hands a shared reference to s and one
+/// to t, and t's dot used to say "A shared reference to s is passed to
+/// println!" too. (lfG1, merged in intR6, homes them on their lenders;
+/// this keeps it so, for c4_10, m_03 and m_10.)
+#[test]
+fn geow1_handoffs_are_homed_on_their_lenders() {
+    for (fixture, row, lenders) in [("book/c4_10_str_literal_copy", 4, &["s", "t"][..]),
+        ("book/m_03_nested_block_borrow", 6, &["r", "b"]), ("book/m_10_for_range_break", 7, &["i", "s"])] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for lender in lenders {
+            let said = format!("A shared reference to {lender} is passed to println!");
+            let marks = rv_elements(&svg, "");
+            let on: Vec<&String> = marks.iter().filter(|(id, tip, ..)| id.contains(&format!("@L{row}:")) && tip.contains(&said))
+                .map(|(id, ..)| id).collect();
+            assert!(!on.is_empty() && on.iter().all(|id| id.starts_with(&format!("{lender}@"))), "{fixture}: {said:?} on {on:?}");
+        }
     }
 }
