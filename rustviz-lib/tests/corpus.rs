@@ -34631,9 +34631,17 @@ fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
     assert!(tooltip_of_id(&timeline, "s>u@L42:arrow:static_die").is_some_and(|t| !t.contains("If s holds")));
     assert_eq!(early.len(), 1);
     assert_eq!(early[0][0].1, code_row_y(&code, "return s.len();"));
-    // lfG1: the hedge above is fixed (K10); the test now stops here, at the
-    // iterator-exhaustion end (K4, lfG2's cluster). D39: R-required (left failing).
-    let exhausted = dots_listing_tooltip(&timeline, "When the iterator runs out of items, its shared borrow of u ends. This borrow no longer restricts access to u");
+    // lfG1: the hedge above is fixed (K10). (lfK, K4: D39 migrated. The end
+    // the head's `None` edge makes is drawn on the loop's closing row (lfG2)
+    // and worded by D12, as every exhaustion end in this renderer is
+    // (single_ends1_end_reasons_and_paths, lfd_first_word_…, the 1972 and
+    // progen_1906 pins): the iterator, the loan's holder, was last used at
+    // the loop's head, where its last `next()` returned `None`. The legacy
+    // "When the iterator runs out of items …" sentence is per-kind
+    // boilerplate the contract retired (s2). lfK tried restoring it here and
+    // it broke ten D12 pins, so it is not restored.)
+    let exhausted = dots_with_all(&timeline, &["u's resource is no longer immutably borrowed",
+        "The borrow ended here; it was last used at L40 by its holder, the `for` loop's iterator, on this path"]);
     assert_eq!(exhausted.len(), 1);
     let ret = code_row_y(&code, "return s.len();");
     let closing = code_rows_y(&code, "}").into_iter().filter(|&y| y > ret).nth(1).unwrap();
@@ -39701,7 +39709,9 @@ fn part_loan_titles_say_what_rustc_counts() {
     for (id, want, forbidden) in [
         // `p.0.clear()` in the arm after `r = &other` compiles; after the `if`, E0502.
         ("p@L18-19:line:partial_privilege", "p is the owner of the resource; p.0 is immutably borrowed by r, so you can't change or move p as a whole", "counts"),
-        // D39/D57: F (left failing): single says "p.0 is immutably borrowed by
+        // (lfK, K3: resolved: below a join row the stroke reads the joined
+        // cell where a holder got another value on some path into it,
+        // `stroke_cell`.) Was F: single said "p.0 is immutably borrowed by
         // r" after `if flag { r = &other; }`, where r may point to other (G5:
         // possible contents stated as actual); true: the borrow checker counts
         // p.0 as borrowed while r is in use (witness: the comment above, and
@@ -55324,6 +55334,9 @@ fn issue_1962_initialized_connector_keeps_its_shared_reference() {
         assert!(rv_elements(&svg, &format!("{col}@")).iter().any(|(id, tip, ..)|
             id.contains(":dot:") && tip.contains(&format!("stored in {col} after the branches join"))),
             "{fixture}: retain the deferred-store lesson");
+        // (lfK: for field_arms_lenders_siblings_1402, a one-line `if` inside a
+        // struct literal, the store's own dot states it: the conditional has
+        // no arm rows. Was the last failing part of this test.)
         // MIR stores into the named place after the arm results join.
     }
 }

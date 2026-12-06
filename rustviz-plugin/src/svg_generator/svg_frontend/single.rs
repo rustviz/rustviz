@@ -4649,7 +4649,16 @@ fn stroke_cell<'a>(
             let (Ok(own), Ok(joined)) = (own.cell, joined.cell) else { return false };
             joined.lent.iter().any(|l| l.referent_part && !own.lent.iter().any(|o| o.loan == l.loan))
         };
-        if let (Some(o), Some(j)) = (own, joined) { if part_loan_joins(o, j) { return joined; } }
+        // (K3, lfK, G5: nor where a holder of a loan the place lends gets
+        // another value on some path into the join, `r = &other` in a
+        // one-line `if`: the joined cell says what the holder may refer to
+        // there, the fall-through edge's only what it held before.)
+        let holder_joins = |own: ObservedCell<'_>, joined: ObservedCell<'_>| {
+            let (Ok(own), Ok(joined)) = (own.cell, joined.cell) else { return false };
+            own.lent.iter().any(|l| joined.lent.iter().any(|j| j.loan == l.loan)
+                && joined.holder_sources.get(&l.holder).is_some_and(|js| own.holder_sources.get(&l.holder).is_none_or(|os| !js.is_subset(os))))
+        };
+        if let (Some(o), Some(j)) = (own, joined) { if part_loan_joins(o, j) || holder_joins(o, j) { return joined; } }
         if own.is_some() { return own; }
     }
     if joined.is_some() { return joined; }
@@ -7653,6 +7662,16 @@ impl<'a> Ctx<'a> {
         if staged_result && !b.effects.contains(&Fx::Borrow) && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::Copy)) {
             events.push("branch_result");
             lines.push(hm::staged_binding_value(name, None, self.binding_value(local).0, crate::facts::draw_model::LetInit::Branch));
+        }
+        // (1962 remainder, lfK: a conditional written on the store's own
+        // row, `inner: if c { One { a: &n1 } } else { … }` in a literal,
+        // has no arm rows to say where its value goes. The store's dot says
+        // it: MIR stores whichever branch's value after the branches join.)
+        let joined_store = !stores_nothing && b.staged.is_none() && b.effects.contains(&Fx::Init)
+            && self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to == name)
+                && self.body.model.arrow_records.iter().any(|r| r.arrow == *a && r.staged_branch_result));
+        if joined_store {
+            lines.push(format!("The conditional on this row picks this value: the branch that runs makes it, and it is stored in {} after the branches join", styled_name_html(name)));
         }
         let effects = b.effects.iter().filter(|e| !(**e == Fx::Move && moved_in && b.effects.contains(&Fx::Init)))
             .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e })
