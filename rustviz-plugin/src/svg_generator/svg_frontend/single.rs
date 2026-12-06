@@ -9853,6 +9853,9 @@ fn render_with(
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
     let mut pending_dots: Vec<SingleDot> = Vec::new();
+    // lfF: the clauses of exit-path scope ends not drawn as dots (they would
+    // float below their column's line), by body, row and column.
+    let mut floating_ends: Vec<(rustc_hir::def_id::DefIndex, usize, String, Vec<String>, MarkIdentity)> = Vec::new();
     let stated_cleanup: std::cell::RefCell<BTreeSet<String>> = Default::default();
     // (N2: the regions that never run whose note a column's stroke carries.)
     let mut noted_regions: BTreeSet<(rustc_hir::def_id::DefIndex, (usize, usize))> = BTreeSet::new();
@@ -11517,10 +11520,30 @@ fn render_with(
             && e.events.iter().all(|ev| matches!(*ev, "ref_go_out_of_scope" | "owner_go_out_of_scope" | "exit_path_scope_end"));
         let reached = |lane: &String, row: usize| drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, q)| p <= row && row <= q))
             || prep_ends.iter().any(|(l, p, q)| l == lane && (*p == row || *q == row));
+        // (The scope end is on a written exit's route, a `return`, `?`,
+        // `break` or `continue` leaving on that row; and the lane's later
+        // mark is on a row that runs: where code after the exit never runs,
+        // the exit's dot is the column's last mark at runtime.)
+        let exit_route = |lane: &String, row: usize| place.boundaries.iter().any(|o| o.row == row && o.structure == "fn_exit"
+            && o.route.as_ref().is_some_and(|r| r.kind.is_some()) && mark_lane(plan, o) == *lane);
+        let dead = |row: usize| body.dead_regions.iter().any(|region| (region.rows.0..=region.rows.1).contains(&row));
+        // (And the row has another home for what it says, D46: a mark of
+        // another drawn column that acts there, or that column's line across
+        // the row; never a new function-header label.)
+        let ix = body.function.body.index;
+        let other_home = |row: usize| body.model.places.iter().any(|(name, p)| name != rap.name()
+            && shown(name).is_some_and(|n| columns.contains_key(&(ix, n)))
+            && (p.boundaries.iter().any(|o| o.row == row && o.selection.is_dot()
+                    && o.effects.iter().any(|e| !matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop)))
+                // (a drop where its line arrives, or its line drawn on through
+                // the row: a stroke runs between two marks of its own)
+                || p.plan.lanes.values().any(|l| l.spans.iter().any(|sp| has_value(&sp.state) && sp.from < row && row <= sp.to
+                    && p.boundaries.iter().any(|o| o.row == sp.from && o.selection.is_dot())
+                    && p.boundaries.iter().any(|o| o.row == sp.to && o.selection.is_dot()
+                        && (row < sp.to || !o.drops.is_empty() || o.effects.contains(&Fx::Drop)))))));
         let floating: Vec<((String, usize), (String, usize))> = at.iter()
-            .filter(|((lane, row), e)| scope_only(e) && !reached(lane, *row)
-                && e.scope_legs.iter().all(|(leg, _)| !leg.is_empty())
-                && at.keys().any(|(l, r)| l == lane && r > row))
+            .filter(|((lane, row), e)| scope_only(e) && !reached(lane, *row) && exit_route(lane, *row) && other_home(*row)
+                && at.keys().any(|(l, r)| l == lane && r > row && !(*row + 1..=*r).any(&dead)))
             .filter_map(|((lane, row), _)| {
                 let above = at.keys().filter(|(l, r)| l == lane && r < row).map(|(_, r)| *r).max()?;
                 Some(((lane.clone(), *row), (lane.clone(), above)))
@@ -11530,13 +11553,12 @@ fn render_with(
             if census {
                 for t in &moved.identity.effects { eprintln!("RV3_ORIGIN\t{}\t{}\t{}\t{}\t{t}\tmoved:floating_exit_scope_end\t{}", body.model.function, rap.name(), from.1, from.0, sites_token(body_ix, &moved.identity.sites)); }
             }
+            // (Its clauses are statements about its own row, G6: they take
+            // D44/D46's homes there, `floating_ends`, as a temporary's drop
+            // does. The column's mark above keeps the exit ends they state,
+            // so they aren't stated twice.)
+            floating_ends.push((body.function.body.index, from.1, rap.name().clone(), moved.lines, moved.identity));
             let Some(target) = at.get_mut(&to) else { continue };
-            let at_line = format!("At L{}:", from.1);
-            for (line, key) in moved.lines.into_iter().zip(moved.keys) {
-                let line = if line.starts_with(&at_line) { line } else { format!("{at_line} {}", lower_first(&line)) };
-                target.add_line(line, key);
-            }
-            target.identity.extend(&moved.identity);
             for end in moved.stated_ends { if !target.stated_ends.contains(&end) { target.stated_ends.push(end); } }
         }
         let (owner_key, is_member) = if data.is_struct_group { (data.owner as i64, data.is_member) } else { (-1, false) };
@@ -11964,6 +11986,10 @@ fn render_with(
         // A statement note has no ownership stroke. Keep each named place's
         // identity and allocate margin space rather than overlapping a column.
         let mut margin: BTreeMap<usize, Vec<(String, Vec<String>, Option<usize>, MarkIdentity)>> = BTreeMap::new();
+        for (_, row, name, lines, identity) in floating_ends.iter().filter(|(ix, ..)| *ix == body.function.body.index) {
+            for line in lines { margin_kinds.insert(line.clone(), "note:scope_end"); }
+            margin.entry(*row).or_default().push((name.clone(), lines.clone(), None, identity.clone()));
+        }
         for ((row, name), texts) in scope_notes {
             let identity = note_identity.remove(&(row, name.clone())).unwrap_or_default();
             margin.entry(row).or_default().push((name, texts, None, identity));

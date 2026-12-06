@@ -52250,7 +52250,19 @@ fn p4_review_moved_place_has_no_residual_drop() {
         // of the column's scope on the `?` exit (its fact effect is the
         // unelaborated `Drop` of `_2`), and that mark must say nothing is
         // dropped. A mark claiming a drop here would be the false one.
-        no_drop_claimed(&svg, "local", 109);
+        // (lfF: that scope end would float below local's line, which ends
+        // at the move into `drop`: no dot of local is drawn on L109, and
+        // its statement takes D46's homes on a mark of that row, where it
+        // must still say nothing is dropped.)
+        let marks = common::marks::mark("local", 109, common::marks::Kind::Dot).select(&svg);
+        assert!(marks.is_empty(), "local's L109 scope end is stated on a mark of the row, not drawn");
+        let parts: Vec<String> = rv_elements_by_id(&svg, "").into_iter().filter(|(id, ..)| id.contains("@L109"))
+            .flat_map(|(_, tip, ..)| tip.split('•').map(str::to_owned).collect::<Vec<_>>())
+            .filter(|p| p.contains("local goes out of scope")).collect();
+        assert!(!parts.is_empty(), "local's L109 scope end is stated");
+        for part in &parts {
+            assert!(part.contains("no resource is dropped") && !part.replace("no resource is dropped", "").contains("is dropped"), "{part}");
+        }
         return;
     }
     assert!(rv_elements_by_id(&svg, "local@L109:dot:owner_drop_if_try_returns").is_empty());
@@ -53027,6 +53039,23 @@ fn p4_iterator_drop_follows_its_item_on_early_return() {
     let rv = run_with_local_backend("p4_iterator_storage");
     let svg = rv.timeline_panel_string();
     // The same program prints inner item, inner rest, outer item, outer rest.
+    if single_mode() {
+        // (lfF: inner and outer were moved into their loops' iterators, so
+        // their scope ends on the `return` at L41 drop nothing and would
+        // float below their lines' ends: no dot of theirs is drawn on L41,
+        // and each is stated on a mark of that row (D46's homes). The
+        // iterators' drops there are stated on a's stroke, after b's and
+        // a's own.)
+        let all = rv_elements_by_id(&svg, "");
+        for iterator in ["inner", "outer"] {
+            assert!(rv_elements_by_id(&svg, &format!("{iterator}@L41:dot:")).is_empty());
+            let said = format!("If the function returns through the `return` at L41, {iterator} goes out of scope here; no resource is dropped");
+            assert!(all.iter().any(|(id, tip, ..)| id.contains("@L41") && tip.contains(&said)), "{said}");
+        }
+        check_review_tip(&svg, "a@L41-42:line:", &["the temporary created by the for loop over inner is dropped here",
+            "the temporary created by the for loop over outer is dropped here"], &[]);
+        return;
+    }
     for (iterator, item) in [("inner", "b"), ("outer", "a")] {
         check_review_tip(&svg, &format!("{iterator}@L41:dot:loop_iterator_drop"),
             // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
@@ -62403,9 +62432,17 @@ fn contract_initializer_strokes_mf3() {
     let judged = common::contract::check(fixture, &rv.timeline_panel_string(), contract);
     assert!(!judged.iter().any(|m| m.var == "k.0" && m.line == 36 && m.forbidden.iter().any(|q| q.0 == "INIT.F1")),
         "{fixture}: the staged arm stroke makes no binding claim");
+    // (lfF: the staged `break` value's mark at L6 is joined to s's landing
+    // at L8 by a no-value stroke, as a field's prepared value is; it makes
+    // no binding claim: s doesn't exist yet there. No other stroke of s
+    // runs before L8.)
     let svg = run_with_local_backend("book/m_04_loop_break_string").timeline_panel_string();
-    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.var == "s" && matches!(m.elem.as_str(), "line" | "branch_line") && m.line < 8),
-        "book/m_04_loop_break_string: s has no stroke before its `let` finishes at L8");
+    let early: Vec<_> = common::contract::svg_marks(&svg).into_iter()
+        .filter(|m| m.var == "s" && matches!(m.elem.as_str(), "line" | "branch_line") && m.line < 8).collect();
+    assert_eq!(early.len(), 1, "book/m_04_loop_break_string: only the staged stroke runs before L8: {early:?}");
+    assert_eq!((early[0].line, early[0].line_end, early[0].detail.as_str()), (6, Some(8), "full_privilege_uninit"), "{early:?}");
+    assert!(early[0].text.contains("s doesn't exist yet: the loop's value is held until s is initialized with it when the loop ends, at L8")
+        && !early[0].text.contains("owner"), "{early:?}");
     // A call/aggregate initializer's internal point can back the stroke
     // after that initializer completes. Its binding is available there.
     for (fixture, var, row) in [("pointer_into_holder_1382", "el", 9), ("staged_residual_drop_1911", "value.0", 11)] {
@@ -66919,8 +66956,12 @@ fn mf8_for_loop_iterator_is_never_called_into_iter() {
     }
     let tips = mf8_tips("for_var_range", "n@L8:dot:");
     assert!(tips.iter().any(|(_, tip)| tip.contains("n's value is copied into the for loop's iterator")), "{tips:?}");
-    let tips = mf8_tips("loop_exit_texts_1043", "v@L34:dot:");
-    assert!(tips.iter().any(|(_, tip)| tip.contains("its value was moved into the `for` loop's iterator at L30")), "{tips:?}");
+    // (lfF: v's scope end on the `return` at L34 would float below its
+    // line, which ends at the move: no dot of v is drawn there, and the
+    // statement takes D46's homes on L34, a mark of that row.)
+    assert!(mf8_tips("loop_exit_texts_1043", "v@L34:dot:").is_empty());
+    let tips = mf8_tips("loop_exit_texts_1043", "");
+    assert!(tips.iter().any(|(id, tip)| id.contains("@L34") && tip.contains("If the function returns through the `return` at L34, v goes out of scope here; no resource is dropped: its value was moved into the `for` loop's iterator at L30")), "{tips:?}");
 }
 
 /// cx-rv3-mf8 (ver11 P01): while kept's reborrow of `*slot` is live, slot
