@@ -729,7 +729,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Immutable borrow from v to i",
             // (lfG2: the iterator's exhaustion end, stated where the loop ends, L5.)
-            "L5 When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            "L5 When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v",
             "v goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &["i is the owner of the resource"],
@@ -741,7 +741,7 @@ const BOOK: &[Snippet] = &[
             "Mutable borrow from v to i",
             "i holds a mutable reference; it can read and write the borrowed value",
             // D39/D57: retired (Book pass list); covered by the contract census (WRITE.R1/WRITE.R2): "the value i points to is modified through *i"
-            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v"
         ],
         must_not_contain: &["i is the owner of the resource", "*i acquires ownership of a resource"],
         ..E
@@ -1214,7 +1214,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "iter_mut takes a mutable reference (as self, implicitly borrowed). It may read or write through that reference",
             // D39/D57: retired (Book pass list); covered by the contract census (WRITE.R1): "the value x points to is modified through *x"
-            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v"
             // x's borrow of v, on the `for` line (#1347).
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/INIT.R1/REF.R1/REF.R2): "Mutable borrow from v to x"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C2/REL.C3): "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a mutable reference, which allows reading and writing its referent while in use."

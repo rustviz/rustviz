@@ -168,6 +168,10 @@
 # irrefutable one) is no destination of a scrutinee tuple's part, so b's move names none (lfJ probes/orpat_dead_alt.rs: b is dropped
 # with the tuple, never bound); the mutation control probes/orpat_live_alt.rs, whose second alternative can match, still asks b's dot
 # to name x. No fixture-rule row rises.
+# intR7 (cx-rv3-intR7: intR6 + lfK + geoW2 + D61). try_in_loop_two_on_a_line CENSUS.TRANSFER +1: D61 words a `for` loop iterator's
+# exhaustion end "When the iterator runs out of items, the `for` loop's borrow of items ends" and no longer adds "last used at L11 by
+# its holder, the `for` loop's iterator". The census at the pair>items fold on L11 (holder: the `for` loop's iterator) looks for the
+# holder's name beside the end clause and the new sentence names the loop, not the iterator. The end is stated, and true (D18).
 aggregate_hold_end_1941	CENSUS.TRANSFER	2	0
 aggregate_operand_loans_1657	CENSUS.TRANSFER	4	0
 aggregate_operand_loans_1657	G3	1	0
@@ -461,6 +465,7 @@ temporary_drop_early_exit	LANE.R1	1	0
 temporary_drop_if_while_for	JOIN.R1	1	0
 try_after_fnonce_call_1136	ARROW.R1	1	0
 try_block_drops_1656	INIT.R2	1	0
+try_in_loop_two_on_a_line	CENSUS.TRANSFER	1	0
 try_no_drop_glue_1137	CENSUS.TRANSFER	1	0
 try_partial_move_1184	DROP.R2	1	0
 try_reassign_1151	REASSIGN.R1	3	0

@@ -252,7 +252,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let title = if iter.moves_references || info.source == "caller" {
           format!("When the iterator runs out of items, the borrow checker no longer restricts access to {place} through this iterator.")
         } else {
-          format!("When the iterator runs out of items, its {kind} borrow of {place} ends.{access}{other_borrow}")
+          format!("When the iterator runs out of items, the `for` loop's borrow of {place} ends.{access}{other_borrow}")
         };
         if ends.iter().all(|end| facts.usable_after_release.contains(&end.key())
           || end.fact.collection_released && lender_column.is_some_and(|rap| rap.is_member())) {

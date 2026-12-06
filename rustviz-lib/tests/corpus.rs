@@ -12973,9 +12973,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "for_method_head_label",
         must_contain: &[
-            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.R1): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
+            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.R1): "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v"
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of w ends. This borrow no longer restricts access to w",
+            "When the iterator runs out of items, the `for` loop's borrow of w ends. This borrow no longer restricts access to w",
         ],
         must_not_contain: &["borrow of iter_mut ends", "^s's shared borrow of iter ends. This borrow no longer restricts access to iter"],
     },
@@ -14543,7 +14543,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R3): "animals's resource is immutably borrowed by animal; animals is read-only while the borrow is live"
             "animal is immutably borrowed by println!; animal is read-only while the borrow is live",
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of animals ends. This borrow no longer restricts access to animals",
+            "When the iterator runs out of items, the `for` loop's borrow of animals ends. This borrow no longer restricts access to animals",
             "animals goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -15097,7 +15097,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is immutably borrowed by _t; s is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1): "_t's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource"
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of arr ends. This borrow no longer restricts access to arr",
+            "When the iterator runs out of items, the `for` loop's borrow of arr ends. This borrow no longer restricts access to arr",
             "s goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -15877,7 +15877,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C1,C3,R1,R2): "v's resource is no longer borrowed by len, but is still immutably borrowed by it"
             "r's shared borrow of v ends. This borrow no longer restricts access to v. Ending the borrow doesn't move the resource",
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v",
             "v's resource is no longer immutably borrowed",
             "v goes out of scope. Its resource is dropped (including every String it holds).",
         ],
@@ -15900,7 +15900,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v."
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use."
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "b has no further use of this reference on this path. The iterator still keeps the collection borrowed. b holds a shared reference, which allows reading its referent while in use."
             "Immutable borrow from v to d",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,H2,R1,R2): "d has no further use of this reference on this path. The iterator still keeps the collection borrowed. d holds a shared reference, which allows reading its referent while in use."
@@ -15911,7 +15911,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from u to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "s's shared borrow ends. The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u."
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of u ends. This borrow no longer restricts access to u",
+            "When the iterator runs out of items, the `for` loop's borrow of u ends. This borrow no longer restricts access to u",
             "u's resource is no longer immutably borrowed",
             "u goes out of scope. Its resource is dropped (including every String it holds).",
             // The join after `if s.len() > 1 { return s.len(); }`: the item
@@ -16232,7 +16232,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "names's resource is immutably borrowed by s; names is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; REF.R1,R2): "Immutable borrow from names to s"
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of names ends. This borrow no longer restricts access to names",
+            "When the iterator runs out of items, the `for` loop's borrow of names ends. This borrow no longer restricts access to names",
         ],
         must_not_contain: &[
             "words's resource is immutably borrowed by w;",
@@ -16482,7 +16482,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,H1,H2,R1,R2): "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v."
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use."
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3): "d has no further use of this reference on this path. The iterator still keeps the collection borrowed. d holds a shared reference, which allows reading its referent while in use."
             "r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
             "w's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
@@ -17095,7 +17095,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // printed nothing false that a tooltip check can forbid.
         must_contain: &[
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a shared reference, which allows reading its referent while in use."
             "v's resource is no longer immutably borrowed",
             "r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
@@ -25104,12 +25104,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the return from x to v at the loop's end, with no borrow.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from v to x"
-            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,R1,R2): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
+            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,R1,R2): "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from v to y"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3): "y has no further use of this reference on this path. The iterator still keeps the collection borrowed. y holds a shared reference, which allows reading its referent while in use."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from q.items to s"
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of q.items ends. This borrow no longer restricts access to q.items",
+            "When the iterator runs out of items, the `for` loop's borrow of q.items ends. This borrow no longer restricts access to q.items",
             "Mutable borrow from v to z",
             "v's resource is mutably borrowed by the `for` loop's iterator. While the iterator or a reference it yielded keeps the borrow live, v can't be used",
         ],
@@ -25212,7 +25212,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1347.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; REF.R1,R2): "Mutable borrow from v to x"
-            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
+            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v"
         ],
         must_not_contain: &["x is bound to a mutable reference"],
     },
@@ -26433,8 +26433,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "e's resource is no longer mutably borrowed",
         ],
         must_not_contain: &[
-            "When the iterator runs out of items, its mutable borrow of b ends. This borrow no longer restricts access to b",
-            "When the iterator runs out of items, its mutable borrow of a ends. This borrow no longer restricts access to a",
+            "When the iterator runs out of items, the `for` loop's borrow of b ends. This borrow no longer restricts access to b",
+            "When the iterator runs out of items, the `for` loop's borrow of a ends. This borrow no longer restricts access to a",
             "r's mutable borrow of refs ends",
             "refs's resource is no longer mutably borrowed",
             "s's shared borrow of shared ends",
@@ -28195,7 +28195,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "g is bound to an immutable reference; it can read the borrowed value"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "e's immutable borrow ends"
             // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
-            "When the iterator runs out of items, its shared borrow of words ends. This borrow no longer restricts access to words",
+            "When the iterator runs out of items, the `for` loop's borrow of words ends. This borrow no longer restricts access to words",
         ],
         must_not_contain: &[
             "e's shared borrow of v ends",
@@ -30653,7 +30653,8 @@ fn issue_1972_method_iterator_exhaustion_keeps_the_release() {
     // was "the value xs points to is no longer borrowed through xs".)
     check_review_tip(&svg, "xs@L24:dot:", &[
     "the `for` loop's iterator no longer borrows the value xs points to",
-    "it was last used at L22 by its holder, the `for` loop's iterator,",
+    // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+    "When the iterator runs out of items, the `for` loop's borrow of the data behind xs ends",
 ], &["The iterator's mutable borrow of what xs points to ends on this path"]);
 }
 
@@ -30664,7 +30665,8 @@ fn issue_1972_exhaustion_leaves_a_separate_shared_loan() {
     check_review_tip(&svg, "values@L71:dot:", &[
     "This borrow ends, but another loan of values is still live.",
     "The borrow checker keeps values borrowed while saved is in use.",
-    "it was last used at L69 by its holder, the `for` loop's iterator,",
+    // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+    "When the iterator runs out of items, the `for` loop's borrow of values ends",
 ], &["values is no longer immutably borrowed", "values is writable", "values's value is no longer immutably borrowed"]);
 }
 
@@ -30687,7 +30689,8 @@ fn issue_1972_exhaustion_releases_the_initialized_field() {
     // compiles after iteration, while pushing on the backedge is E0502.
     check_review_tip(&svg, "pair.items@L98:dot:", &[
         "pair.items's resource is no longer immutably borrowed",
-        "it was last used at L96 by its holder, the `for` loop's iterator,",
+        // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+        "When the iterator runs out of items, the `for` loop's borrow of pair.items ends",
     ], &["shared borrow of pair ends", "pair is no longer immutably borrowed"]);
 }
 
@@ -34641,7 +34644,8 @@ fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
     // boilerplate the contract retired (s2). lfK tried restoring it here and
     // it broke ten D12 pins, so it is not restored.)
     let exhausted = dots_with_all(&timeline, &["u's resource is no longer immutably borrowed",
-        "The borrow ended here; it was last used at L40 by its holder, the `for` loop's iterator, on this path"]);
+        // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+        "When the iterator runs out of items, the `for` loop's borrow of u ends"]);
     assert_eq!(exhausted.len(), 1);
     let ret = code_row_y(&code, "return s.len();");
     let closing = code_rows_y(&code, "}").into_iter().filter(|&y| y > ret).nth(1).unwrap();
@@ -38869,7 +38873,8 @@ fn progen_1906_review_shared_item_stop() {
     check_review_tip(&shared, "e@L9:dot:", &["e goes out of scope"], &["borrow ends"]);
     // D39: retired; per-kind boilerplate (contract §2); the end is stated (REL.R1): "its shared borrow of vr ends. This borrow no longer restricts access to vr"
     check_review_tip(&shared, "vr@L9:dot:static_reacquire", &[
-        "vr's resource is no longer immutably borrowed", "the `for` loop's iterator",
+        // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+        "vr's resource is no longer immutably borrowed", "When the iterator runs out of items, the `for` loop's borrow of vr ends",
     ], &[]);
     assert!(!shared.contains("e>vr@L9:arrow:static_die"));
 }
@@ -38883,7 +38888,8 @@ fn progen_1906_review_exhaustion_in_else() {
     // (lfG2: the iterator's loan of v ends at exhaustion, the loop's end
     // (L5), on the Else arm's leg; the `for` row no longer states it, G6.)
     let id = "v@L5:dot:mutable_reacquire";
-    check_review_tip(&exclusive, id, &["its mutable borrow of v ends. This borrow no longer restricts access to v"], &[]);
+    // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+    check_review_tip(&exclusive, id, &["When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v"], &[]);
     check_review_tip(&exclusive, "v@L4:dot:mutable_lend", &["v's resource is mutably borrowed by the `for` loop's iterator"],
         &["the mutable borrow of v ends", "runs out of items"]);
     let doc = roxmltree::Document::parse(&exclusive).unwrap();
@@ -38930,8 +38936,8 @@ fn progen_1906_review_unnamed_payload_at_split() {
 fn progen_1906_review_stops_and_exhaustion_share_a_source_row() {
     let svg = run_with_local_backend("edition2024/progen_1906_review_iterator_same_row").timeline_panel_string();
     // D12 names the dead iterator as the holder whose borrow ended.
-    // (D12 wording: "it was last used at L4 by its holder, the `for` loop's iterator".)
-    check_review_tip(&svg, "xs@L5:dot:static_reacquire", &["was last used at", "by its holder, the `for` loop's iterator"][..], &[]);
+    // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+    check_review_tip(&svg, "xs@L5:dot:static_reacquire", &["When the iterator runs out of items, the `for` loop's borrow of xs ends"][..], &[]);
     {
         // D10: the two arms share one lane, so one dot states each arm's end of use, path-labelled.
         let dots = rv_elements(&svg, "x@L5:dot:");
@@ -38992,7 +38998,7 @@ fn progen_1906_review_break_and_exhaustion_releases() {
     check_review_tip(&svg, "o@L3:dot:mutable_lend", &["o's resource is mutably borrowed by the `for` loop's iterator"],
         &["the mutable borrow of o ends", "runs out of items", "o's resource is no longer mutably borrowed"]);
     check_review_tip(&svg, "o@L9:dot:mutable_reacquire", &["o's resource is no longer mutably borrowed",
-        "When the iterator runs out of items, its mutable borrow of o ends. This borrow no longer restricts access to o"], &[]);
+        "When the iterator runs out of items, the `for` loop's borrow of o ends. This borrow no longer restricts access to o"], &[]);
     let (iterator_x, _) = dot_xy(&doc, "o@L3:dot:mutable_lend").unwrap();
     let (early_x, _) = dot_xy(&doc, "o@L5:dot:mutable_reacquire").unwrap();
     let (exhaustion_x, _) = dot_xy(&doc, "o@L9:dot:mutable_reacquire").unwrap();
@@ -43926,10 +43932,12 @@ fn borrow_ends_at_rustcs_end_for_loops_and_reassigned_refs() {
     let rv = run_with_local_backend("borrow_end_nll_loop");
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     // (Single: the loop's brace dot says the loan is no longer held and who used it last.)
-    let exhaustion = dots_with_all(&svg, &["m's resource is no longer mutably borrowed", "last used at L12 by its holder, the `for` loop's iterator"]);
+    // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+    let exhaustion = dots_with_all(&svg, &["m's resource is no longer mutably borrowed", "When the iterator runs out of items, the `for` loop's borrow of m ends"]);
     assert_eq!(exhaustion.len(), 1);
     assert_eq!(exhaustion[0].1, code_row_y(&code, "} // end of mut_loop's for"));
-    let exhaustion = dots_with_all(&svg, &["pairs's resource is no longer immutably borrowed", "last used at L21 by its holder, the `for` loop's iterator"]);
+    // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+    let exhaustion = dots_with_all(&svg, &["pairs's resource is no longer immutably borrowed", "When the iterator runs out of items, the `for` loop's borrow of pairs ends"]);
     assert_eq!(exhaustion.len(), 1);
     assert_eq!(exhaustion[0].1, code_row_y(&code, "} // end of shared_loop's for"));
     for (text, line) in [
@@ -44627,7 +44635,8 @@ fn param_writes_are_drawn_on_the_parameter() {
         ("w", code_row_y(&code, "*e *= 2;"), "The resource w points to is modified through e", None),
         ("w", closes[2], "The `for` loop's iterator no longer borrows the resource w points to", None),
         ("r", closes[4], "The `for` loop's iterator no longer borrows the resource r points to",
-            Some("The borrow ended here; it was last used at L15 by its holder, the `for` loop's iterator, on this path")),
+            // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+            Some("When the iterator runs out of items, the `for` loop's borrow of the data behind r ends")),
         ("s", closes[4], "s's resource is no longer mutably borrowed", None),
         ("t", code_row_y(&code, "*y = 7;"), "y no longer borrows the resource t points to",
             Some("t stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns")),
@@ -45094,7 +45103,8 @@ fn shared_ref_iter_loop_keeps_its_borrow_until_the_loop_ends() {
         ("list", largest_for, keeps.clone()), ("list", closes[9], stops("list")),
         ("r", main_for, keeps.clone()),
         ("p", closes[11], "p's resource is no longer immutably borrowed".to_owned()),
-        ("p", closes[11], "last used at L37 by its holder, the `for` loop's iterator".to_owned()),
+        // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+        ("p", closes[11], "When the iterator runs out of items, the `for` loop's borrow of p ends".to_owned()),
     ];
     for (column, y, text) in single_rows.to_vec() {
         let at = (label_x(&tl, column), y);
@@ -62747,7 +62757,8 @@ fn single_ends1_end_reasons_and_paths() {
         ("basic_if12", "y@L8:dot:", &["c isn't used while it holds this borrow, so the borrow ends right away."], &[]),
         // D12: the holder's last use of this borrow, not of the place (which
         // can get another value and be used again).
-        ("book/c8_04_vec_for_ref", "v@L5:dot:", &["The borrow ended here; it was last used at L3 by its holder, the `for` loop's iterator, on this path."],
+        // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+        ("book/c8_04_vec_for_ref", "v@L5:dot:", &["When the iterator runs out of items, the `for` loop's borrow of v ends."],
             &["iterator, was last used at"]),
         // D2 where the loan goes on: present tense (rustc: c.push between
         // h2's and o2's last uses is E0499).
@@ -68184,7 +68195,8 @@ fn lfd_first_word_states_each_exit_fact_once() {
         "the shared borrow of the data behind s that the `for` loop's iterator held ends on the way out",
         "s no longer uses the reference it got from the caller; the caller's borrow continues at least until the call returns",
     ], &["s is dropped", "item is dropped"]);
-    check_review_tip(&svg, "s@L7:dot:", &["The borrow ended here; it was last used at L3 by its holder, the `for` loop's iterator"], &[]);
+    // D61: migrated; a `for` loop iterator's loan ends when the iterator runs out of items (was "last used at").
+    check_review_tip(&svg, "s@L7:dot:", &["When the iterator runs out of items, the `for` loop's borrow of the data behind s ends"], &[]);
     let svg = run_with_local_backend("book/c4_09_first_word_str").timeline_panel_string();
     for gone in ["s@L3:dot:", "s@L4:dot:", "bytes@L5:dot:", "item@L5:dot:"] {
         assert!(rv_elements_by_id(&svg, gone).is_empty(), "c4_09 {gone}: a repeated mark");

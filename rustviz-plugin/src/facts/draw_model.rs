@@ -10844,7 +10844,7 @@ impl BodyModel {
                 let departs = terminals.iter().any(|(_, leg, point)| leg.contains(arm)
                     && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.panic_departures.contains(&(at, l)))));
                 if departs { departures.insert((branch_key(arm.branch), arm.index)); }
-                departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None }, Vec::new()))
+                departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
             })).collect();
             if forks(branch, on_entry, &boundary_legs, &fork_exits) {
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));

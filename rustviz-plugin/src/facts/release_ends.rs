@@ -963,7 +963,9 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
     // run out: that is why its use ends, after its last read.)
     let exhausted = ev.occurrence.successor.is_some_and(|to| crate::facts::iterator_exhaustion(tcx, body, to).is_some());
     for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some() || h.unused_store) {
-        if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); }
+        // (D61: the `for` loop's iterator ends its loan by running out of
+        // items. That sentence says why, so no "last used at" follows it.)
+        if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); continue; }
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),

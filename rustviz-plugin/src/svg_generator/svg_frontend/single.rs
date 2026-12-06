@@ -2102,11 +2102,10 @@ fn end_why_line(why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw
         // its holder's stop, D14: said by its line.)
         EndWhy::Exhausted(_) if going_on => return None,
         EndWhy::Exhausted(_) => {
-            let kind = if end.kind.exclusive() { "mutable" } else { "shared" };
             match &end.lender {
-                Some(Lender::Column(l)) => format!("When the iterator runs out of items, its {kind} borrow of {l} ends. This borrow no longer restricts access to {l}.", l = styled_name_html(l)),
-                Some(Lender::Deref(l)) => format!("When the iterator runs out of items, its {kind} borrow of the data behind {} ends.", styled_name_html(l)),
-                _ => format!("When the iterator runs out of items, its {kind} borrow ends."),
+                Some(Lender::Column(l)) => format!("When the iterator runs out of items, the `for` loop's borrow of {l} ends. This borrow no longer restricts access to {l}.", l = styled_name_html(l)),
+                Some(Lender::Deref(l)) => format!("When the iterator runs out of items, the `for` loop's borrow of the data behind {} ends.", styled_name_html(l)),
+                _ => format!("When the iterator runs out of items, the `for` loop's borrow ends."),
             }
         }
         // (mf7: the holder's own drop, or its container's, is its last use.)
