@@ -145,7 +145,7 @@ pub(crate) const TRANSFER_LIMITATIONS: &[(&str, &str)] = &[
     ("try_value", "a `?`'s success value (the desugaring's `Continue(val)` binding) passed on through a temporary (`b?.to_string()`, `s.push_str(a?)`): the `?`'s statement doesn't say where it goes"),
     ("union_field", "a copy read out of a union field (`unsafe { w.u.a }`): the union's column has no mark for the read"),
     ("caller_hold_unmarked", "a reference parameter (or what it passed the caller's loan to) stops using the caller's loan on a path whose marks don't say so (a `break`, the loop's end, an arm's exit edge, a move into a tuple): D14's holder end isn't stated there"),
-    ("no_home", "D46.4: a statement about a row where its function draws no mark, whose receiving and producing calls (back along a chain of calls) have no ƒ in its function's timeline: no element rv3 draws can carry it (`no_homes` lists each)"),
+    ("no_home", "D46.4, D58.1: a statement of a function that draws no mark of code that runs, none of whose calls in this crate has a ƒ that can carry it (\"Inside `f`: …\"): no element rv3 draws can (`no_homes` lists each, with why)"),
 ];
 
 /// One required or forbidden fact: the contract rule, the mark kind it
@@ -279,8 +279,10 @@ pub(crate) struct Statement {
 /// column's dot (`dot`) or stroke across the row (`line`), or a call's
 /// icon (`call`) or logo (`fn`) on `line` (any one there when `var` is
 /// empty). D46.4: a call's logo on another row than the statement's own
-/// line `at` states it as "At L<at>: …". The coverage check reads the
-/// statement there.
+/// line `at` states it as "At L<at>: …"; D58.1: so does a mark of another
+/// row of its function, and a caller's call's ƒ, for a function that
+/// draws nothing (`inside`, the function's name), as "Inside `f`: …". The
+/// coverage check reads the statement there.
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub(crate) struct Home {
     pub elem: &'static str,
@@ -288,6 +290,8 @@ pub(crate) struct Home {
     pub line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inside: Option<String>,
 }
 
 /// M0's effect-identity census for one body: how many effects carry each
@@ -361,13 +365,14 @@ pub(crate) struct Output {
 
 /// D46.4: a statement with no home: its body, its line, its kind (the note
 /// kind of its margin entry: `note:result`, `note:transfer`, `note:drop`,
-/// `note:wild`, …) and its text.
+/// `note:wild`, …), its text and why it has none (D58.1).
 #[derive(Debug, Serialize, Clone)]
 pub(crate) struct NoHome {
     pub fn_line: usize,
     pub line: usize,
     pub kind: &'static str,
     pub text: String,
+    pub why: &'static str,
 }
 
 /// What the fact layer says about one body, beside its model.
@@ -2149,7 +2154,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
     }
     // (tr2: a `_` parameter's argument arrives from the caller with no
     // binding and no column: its header note, tagged `wild:<position>`.)
-    for (position, _) in &body.wild_params {
+    for (position, _, _) in &body.wild_params {
         let roles = vec![role("source", vec!["caller".to_owned()]), role("destination", vec!["`_`".to_owned(), "_".to_owned()])];
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: "_".to_owned(), lines: vec![body.fn_line], required: None,
@@ -2514,7 +2519,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
     // beside it).
     // (D46: a note with no column beside it, where it went.)
     let note_home = |kinds: &[&str], lines: &[usize]| OUT.with(|cell| cell.borrow().note_homes.iter()
-        .find(|(f, k, h)| *f == body.fn_line && kinds.contains(k) && lines.contains(&h.line)).map(|(_, _, h)| h.clone()));
+        .find(|(f, k, h)| *f == body.fn_line && kinds.contains(k) && lines.contains(&h.at.unwrap_or(h.line))).map(|(_, _, h)| h.clone()));
     for &(a, b) in &regions {
         let lines = panel_lines((a.saturating_sub(1)..=b + 1).collect());
         let home = note_home(&["note:unreachable"], &lines);
@@ -2643,8 +2648,8 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
 }
 
 /// D46.4: a statement that has no home (`no_home`).
-pub(super) fn no_home(fn_line: usize, line: usize, kind: &'static str, html: &str) {
-    if enabled() { OUT.with(|cell| cell.borrow_mut().no_homes.push(NoHome { fn_line, line, kind, text: plain_text(html) })); }
+pub(super) fn no_home(fn_line: usize, line: usize, kind: &'static str, html: &str, why: &'static str) {
+    if enabled() { OUT.with(|cell| cell.borrow_mut().no_homes.push(NoHome { fn_line, line, kind, text: plain_text(html), why })); }
 }
 
 /// D46.4: the transport just recorded (`transport`) has no home.
