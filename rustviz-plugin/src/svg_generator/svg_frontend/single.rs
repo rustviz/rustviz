@@ -12378,19 +12378,11 @@ fn render_with(
         let title = if dot.dead && !title.starts_with(titles::CHECKED_PATH_TOOLTIP) { titles::unreachable_title(true, &title) } else { title };
         let rv = Rv::new(rv_attrs::DOT).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop)
             .identity(&dot.identity.attrs(dot.body.as_u32())).attrs();
-        let svg = if dot.drop {
-            let data = DropDotData {
-                hash: dot.hash, dot_x: dot.x, dot_y: dot.y, title,
-                p1x: dot.x - 3, p1y: dot.y - 1, p2x: dot.x + 3, p2y: dot.y - 1, p3x: dot.x, p3y: dot.y + 3,
-            };
-            registry.render("drop_dot_template", &WithRv { data: &data, rv }).unwrap()
-        } else {
-            let data = EventDotData { hash: dot.hash, dot_x: dot.x, dot_y: dot.y, title };
-            registry.render("dot_template", &WithRv { data: &data, rv }).unwrap()
-        };
-        let entry = ensure_owner_entry(output, dot.owner_key);
-        let panel = if dot.is_member { &mut entry.1 } else { &mut entry.0 };
-        panel.dots.push_str(&svg);
+        // (Written out with the calls' icons, `DotLayer::flush`: a call's
+        // `f` on this dot is painted over it, D42.1.)
+        ensure_owner_entry(output, dot.owner_key);
+        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
+            is_member: dot.is_member, drop: dot.drop, title, rv });
     }
     // tr2: a `_` parameter's argument, which no column draws, on its
     // function's header (tagged `wild:<position>` for the census).

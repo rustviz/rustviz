@@ -35529,8 +35529,9 @@ fn tooltip_lines(timeline_svg: &str) -> Vec<Vec<String>> {
 /// can't be read (#309).
 fn shared_dot_points(svg: &str) -> Vec<String> {
     let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
-    // (Single: a call logo is drawn at the centre of the event dot that states the call; the dot covers it. TODO D42:
-    // exempt only until the call logo is offset (vis1); then remove this and the `logos` count.)
+    // (Single, D42.1: a call's icon drawn over the centre of its event dot
+    // is hovered only on its glyph (`pointer-events="visibleStroke"`), so
+    // the rest of the dot is still the dot's: both tooltips can be read.)
     let mut logos: BTreeMap<(String, String), usize> = BTreeMap::new();
     for (i, _) in svg.match_indices(" data-tooltip-text=\"") {
         let start = match svg[..i].rfind('<') {
@@ -35550,7 +35551,8 @@ fn shared_dot_points(svg: &str) -> Vec<String> {
         };
         if let Some((x, y)) = centre {
             *seen.entry((x.to_string(), y.to_string())).or_default() += 1;
-            if single_mode() && tag.starts_with("<use ") && tag.contains("data-rv-kind=\"call\"") {
+            if single_mode() && tag.starts_with("<use ") && tag.contains("data-rv-kind=\"call\"")
+                && tag.contains("pointer-events=\"visibleStroke\"") {
                 *logos.entry((x.to_string(), y.to_string())).or_default() += 1;
             }
         }
@@ -41672,6 +41674,21 @@ fn arrowhead_stops_before_a_call_icon_on_its_dot() {
     // head's tip; the arrow runs left, into `w`.
     let &(end_x, y) = arrows[0].last().unwrap();
     let tip_x = end_x - 12.75;
+    // (D42.1, migrated per D39 from the default's "the head stops short of
+    // the icon": the single renderer draws the ƒ as rv3 does, 14px above a
+    // dot an arrow's head lands on, on the dot's column, so the head comes
+    // in level with the dot and the glyph (10px either side of its centre)
+    // is clear of it. intR3 drew the ƒ 12px left of the dot, on the row.)
+    if single_mode() {
+        let dot_x = start_tags(&tl, "circle").into_iter()
+            .find(|t| attr(t, "data-rv-id").is_some_and(|id| id.starts_with("w@L11:dot:"))).map(|t| num_attr(t, "cx")).expect("w's L11 dot");
+        let icons: Vec<(f64, f64)> = start_tags(&tl, "use").into_iter()
+            .filter(|t| attr(t, "xlink:href") == Some("#functionDot") && attr(t, "data-rv-id").is_some_and(|id| id.starts_with("w@L11:call:")))
+            .map(|t| (num_attr(t, "x"), num_attr(t, "y"))).collect();
+        assert_eq!(icons, vec![(dot_x, y - 14.0)], "the call icon on w's dot, raised above the head");
+        assert!(tip_x > dot_x + 5.0 - 0.5 && tip_x <= dot_x + 9.0, "the head's tip at x={tip_x} lands on w's dot at x={dot_x}");
+        return;
+    }
     let icons: Vec<f64> = start_tags(&tl, "use")
         .into_iter()
         .filter(|t| attr(t, "xlink:href") == Some("#functionDot") && num_attr(t, "y") == y)
@@ -68016,5 +68033,43 @@ fn lf2_a_closure_type_is_named_by_its_line_not_a_path() {
     }
     if !single_mode() {
         check_review_tip(&svg, "(temporary)@L36", &["This temporary closure at L36 is dropped at the end of this statement"], &["{closure@", "/"]);
+    }
+}
+
+/// cx-rv3-fdot (D42.1): a call's ƒ on a dot is drawn on it, as rv3 draws
+/// it: on the dot's centre, or 14px above it where an arrow's head lands
+/// on the dot or the dot has its drop notch (rv3's `icon_y`), never beside
+/// it (D42's offset, reversed). It is painted after its dot, so the glyph
+/// shows over it, and over the centre it is hovered only on its glyph, so
+/// the dot's own tooltip can still be read. The offsets below are rv3's
+/// (origin/rv3 renders of these Book figures). Fails on intR3, which drew
+/// every ƒ 12px right of its dot.
+#[test]
+fn fdot_call_icons_sit_on_their_dots_as_rv3_draws_them() {
+    if !single_mode() { return; }
+    for (name, icon_id, dot_id, dy) in [
+        ("book/c10_03_trait_impl", "self@L12:call:", "self@L12:dot:", 0.0),
+        ("book/c10_03_trait_impl", "t@L18:call:", "t@L18:dot:", 0.0),
+        ("book/c10_04_trait_default", "a@L15:call:", "a@L15:dot:", 0.0),
+        ("book/c10_05_impl_trait_param", "s@L9:call:", "s@L9:dot:", 0.0),
+        ("book/c4_05_gives_ownership", "s1@L8:call:", "s1@L8:dot:", 0.0),
+        // (An arrow's head lands on s's dot, which also has its drop notch.)
+        ("book/c6_04_match_moves_string", "s@L4:call:", "s@L4:dot:", -14.0),
+        ("book/c9_01_result_match", "n@L4:call:", "n@L4:dot:", -14.0),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let find = |prefix: &str| doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(prefix))).collect::<Vec<_>>();
+        let (icons, dots) = (find(icon_id), find(dot_id));
+        assert_eq!((icons.len(), dots.len()), (1, 1), "{name}: one {icon_id} and one {dot_id}");
+        let (icon, dot) = (icons[0], dots[0]);
+        let circle = dot.descendants().find(|c| c.has_tag_name("circle")).unwrap();
+        let at = |n: roxmltree::Node, k: &str| n.attribute(k).and_then(|v| v.parse::<f64>().ok()).unwrap();
+        assert_eq!((at(icon, "x"), at(icon, "y")), (at(circle, "cx"), at(circle, "cy") + dy), "{name}: {icon_id} on its dot");
+        assert!(icon.range().start > dot.range().start, "{name}: {icon_id} is painted over its dot");
+        assert_eq!(icon.attribute("pointer-events"), (dy == 0.0).then_some("visibleStroke"), "{name}: {icon_id}'s hover target");
+        // (Each keeps its own tooltip.)
+        assert!(icon.attribute("data-tooltip-text").is_some_and(|t| !t.is_empty())
+            && dot.attribute("data-tooltip-text").is_some_and(|t| !t.is_empty()), "{name}");
     }
 }

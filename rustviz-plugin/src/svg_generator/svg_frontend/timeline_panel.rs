@@ -96,6 +96,13 @@ impl ApproxDot for PendingDot {
 struct DotLayer {
     /// Event glyphs already emitted by the model painter.
     painted_dots: BTreeSet<(u64, i64, i64)>,
+    /// The model painter's dots, written out with the call icons
+    /// (`flush`), each at its place in its panel's layer (`glyph_at`).
+    glyphs: Vec<PaintedGlyph>,
+    glyph_at: BTreeMap<(i64, bool), usize>,
+    /// The dots an arrow's head lands on: a call icon there goes above
+    /// the dot, clear of the head (as rv3 draws it).
+    incoming: BTreeSet<(u64, i64, i64)>,
     dots: Vec<PendingDot>,
     at: BTreeMap<(u64, i64, i64), usize>,
     positions: DotPositions,
@@ -147,11 +154,25 @@ struct ColumnMarks {
 pub(super) struct PaintedMarks {
     positions: DotPositions,
     dots: Vec<(u64, i64, i64)>,
+    glyphs: Vec<PaintedGlyph>,
     bars: Vec<(f64, f64)>,
     legs: Vec<Piece>,
     branch_cols: Vec<Piece>,
     cols: Vec<Piece>,
     brackets: Vec<Piece>,
+}
+
+/// A dot the model painter drew: its tooltip and `data-rv-*` attributes,
+/// written out by `DotLayer::flush` with any call icon on it.
+pub(super) struct PaintedGlyph {
+    hash: u64,
+    x: i64,
+    y: i64,
+    owner_key: i64,
+    is_member: bool,
+    drop: bool,
+    title: String,
+    rv: String,
 }
 
 impl DotLayer {
@@ -220,6 +241,13 @@ impl DotLayer {
         }
     }
 
+    /// An arrow's head lands on the dot of column `hash` at (`x`, `y`).
+    fn note_incoming_arrow(&mut self, hash: u64, x: i64, y: i64) {
+        if !self.lanes.recording && !self.lanes.probing {
+            self.incoming.insert((hash, x, y));
+        }
+    }
+
     /// The `f` icon of a call that borrows the variable (`f(&s)`), from
     /// the external event `id`. Its line goes right after the lend that
     /// event recorded, if that is drawn here: borrowed by f, f reads
@@ -245,28 +273,36 @@ impl DotLayer {
     }
 
     fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars) {
+        let DotLayer { dots, glyphs, glyph_at, incoming, .. } = self;
         let mut rendered: BTreeMap<(i64, bool), String> = BTreeMap::new();
-        // (D42: the arrow heads already painted, by their tips: a call's ƒ
-        // beside a dot stands away from a head that arrives from that side.)
-        let tips: Vec<(f64, f64)> = if single::enabled() { output.values().flat_map(|(a, b)| [&a.arrows, &b.arrows])
-            .flat_map(|svg| svg.match_indices("<polygon points=\"").filter_map(|(i, m)| {
-                let rest = &svg[i + m.len()..];
-                let (points, tail) = rest.split_once('"')?;
-                if !tail.trim_start().starts_with("class=\"arrow-head\"") { return None; }
-                let p: Vec<(f64, f64)> = points.split_whitespace().filter_map(|xy| xy.split_once(',')
-                    .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))).collect();
-                p.get(1).copied()
-            })).collect() } else { Vec::new() };
-        for dot in self.dots {
-            // D42 (the line's drawing only): the ƒ stands on the side of the dot
-            // away from an arrow that leaves or enters it toward the right, and
-            // not where a call's logo is drawn.
-            // (The lanes' arrow ends are spent by the time dots are flushed:
-            // the painted heads, `tips`, say where arrows arrive.)
-            let left = single::enabled() && (tips.iter().any(|&(x, y)| x > dot.x as f64 && x - dot.x as f64 <= 25.0 && (y - dot.y as f64).abs() <= 6.0)
-                && !self.lanes.drawn.iter().any(|d| d.logo.is_some_and(|(lx, ly)| lx < dot.x as f64 && dot.x as f64 - lx < 40.0 && (ly - dot.y as f64).abs() < 12.0)));
-            let svg = render_pending_dot(&dot, registry, left);
-            rendered.entry((dot.owner_key, dot.is_member)).or_default().push_str(&svg);
+        // D42.1: a call's icon on a dot the model painter drew goes on that
+        // dot, as rv3 draws it, over it: after the painter's dots, in the
+        // calls' order (`render_call_on_glyph`).
+        // (The first glyph at a spot, if two share one.)
+        let glyph_of: BTreeMap<(u64, i64, i64), &PaintedGlyph> = glyphs.iter().rev().map(|g| ((g.hash, g.x, g.y), g)).collect();
+        let mut icons: BTreeMap<(i64, bool), String> = BTreeMap::new();
+        for dot in dots {
+            let spot = (dot.hash, dot.x, dot.y);
+            match glyph_of.get(&spot) {
+                Some(glyph) if dot.call && !dot.event => icons.entry((glyph.owner_key, glyph.is_member)).or_default()
+                    .push_str(&render_call_on_glyph(glyph, &dot, registry, incoming.contains(&spot))),
+                _ => rendered.entry((dot.owner_key, dot.is_member)).or_default()
+                    .push_str(&render_pending_dot(&dot, registry, incoming.contains(&spot))),
+            }
+        }
+        let mut painted: BTreeMap<(i64, bool), String> = BTreeMap::new();
+        for glyph in &glyphs {
+            painted.entry((glyph.owner_key, glyph.is_member)).or_default().push_str(&render_glyph(glyph, registry));
+        }
+        for (key, svg) in icons {
+            painted.entry(key).or_default().push_str(&svg);
+        }
+        // The painter's dots go where it would have written them, before
+        // what the arrow pass put in the layer (function logos).
+        for ((owner_key, is_member), svg) in painted {
+            let entry = ensure_owner_entry(output, owner_key);
+            let panel = if is_member { &mut entry.1 } else { &mut entry.0 };
+            panel.dots.insert_str(glyph_at.get(&(owner_key, is_member)).copied().unwrap_or(0), &svg);
         }
         // Dots go before anything the arrow pass already put in the
         // layer (function logos), as they did when drawn straight away.
@@ -363,7 +399,8 @@ struct WithRv<'a, T: Serialize> {
     rv: String,
 }
 
-fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> String {
+/// The tooltip of a pending dot or call icon.
+fn pending_dot_title(dot: &PendingDot) -> String {
     // D27 (the line's drawing only): a temporary has no scope the student
     // can see. Its lines say it is dropped here (and why), never "goes out
     // of scope".
@@ -379,7 +416,7 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> St
         temporary = d;
         &temporary
     } else { dot };
-    let title = if dot.never_initialized {
+    if dot.never_initialized {
         let name = styled_name_html(&dot.var);
         if dot.call {
             format!("The call shown here never runs because {name} is never initialized")
@@ -401,8 +438,11 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> St
         lines.extend(dot.staged_drop_lines.iter().cloned());
         lines.extend(dot.replacement_drop_lines.iter().cloned());
         with_approx_notes(merged_dot_title(&lines), &dot.notes)
-    };
-    let (cx, cy) = (dot.x, dot.y);
+    }
+}
+
+/// The `data-rv-*` attributes of a pending dot, or of a call icon.
+fn pending_dot_rv(dot: &PendingDot) -> String {
     let kind = if dot.event { rv_attrs::DOT } else { rv_attrs::CALL };
     // (Task A: a call icon is the given arrows' calls that pass the column
     // here: their identities.)
@@ -411,10 +451,16 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> St
         let parts: Vec<String> = ids.into_iter().map(arrow_identity).collect();
         rv_attrs::merge_identity(parts.iter().map(String::as_str))
     };
-    let rv = Rv::new(kind).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop).identity(&identity).attrs();
+    Rv::new(kind).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop).identity(&identity).attrs()
+}
+
+/// `raised`: an arrow's head lands on the dot (`DotLayer::incoming`).
+fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool) -> String {
+    let title = pending_dot_title(dot);
+    let (cx, cy) = (dot.x, dot.y);
+    let rv = pending_dot_rv(dot);
     if !dot.event {
-        // D42 (the line's drawing only): beside the dot, never over it.
-        let data = FunctionDotData { hash: dot.hash, x: if single::enabled() { if left { cx - 12 } else { cx + 12 } } else { cx }, y: cy, title };
+        let data = FunctionDotData { hash: dot.hash, x: cx, y: cy, title };
         return registry.render("function_dot_template", &WithRv { data: &data, rv }).unwrap();
     }
     if !dot.call {
@@ -430,24 +476,15 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> St
         let data = EventDotData { hash: dot.hash, dot_x: cx, dot_y: cy, title };
         return registry.render("dot_template", &WithRv { data: &data, rv }).unwrap();
     }
+    // D42.1 (the line's drawing only): the ƒ on its dot, as rv3 draws it.
+    if single::enabled() {
+        return call_on_dot_svg(&title, &rv, dot.hash, cx, cy, dot.drop, raised);
+    }
     // An event dot with a call icon on it: one hover target for both.
     // The `f` glyph covers the dot, so a drop on this dot can't use the
     // usual white triangle inside it (it would be hidden). Draw the drop
     // mark just below the dot instead, in the column's colour: a
     // downward triangle where the column ends.
-    // D42 (the line's drawing only): the ƒ stands beside the dot, never
-    // over it, as a mark of its own (kind `call`) next to the ordinary dot.
-    if single::enabled() {
-        let mut plain = dot.clone();
-        plain.call = false;
-        let dot_svg = render_pending_dot(&plain, registry, left);
-        let ids: Vec<usize> = dot.operation_ids.clone();
-        let parts: Vec<String> = ids.into_iter().map(arrow_identity).collect();
-        let identity = rv_attrs::merge_identity(parts.iter().map(String::as_str));
-        let call_rv = Rv::new(rv_attrs::CALL).events(&dot.events).var(&dot.var).row(dot.row).drop(false).identity(&identity).attrs();
-        let data = FunctionDotData { hash: dot.hash, x: if left { cx - 12 } else { cx + 12 }, y: cy, title };
-        return dot_svg + &registry.render("function_dot_template", &WithRv { data: &data, rv: call_rv }).unwrap();
-    }
     let triangle = if dot.drop {
         format!(
             "            <polygon class=\"drop-mark\" data-hash=\"{}\" points=\"{},{} {},{} {},{}\"/>\n",
@@ -463,6 +500,57 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> St
          \x20           <use xlink:href=\"#functionDot\" data-hash=\"{hash}\" x=\"{cx}\" y=\"{cy}\"/>\n\
          \x20       </g>\n",
         title = title, cx = cx, cy = cy, hash = dot.hash, triangle = triangle, rv = rv,
+    )
+}
+
+/// A dot the model painter drew, with no call icon on it.
+fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
+    let (hash, x, y, title, rv) = (glyph.hash, glyph.x, glyph.y, glyph.title.clone(), glyph.rv.clone());
+    if glyph.drop {
+        let data = DropDotData {
+            hash, dot_x: x, dot_y: y, title,
+            p1x: x - 3, p1y: y - 1, p2x: x + 3, p2y: y - 1, p3x: x, p3y: y + 3,
+        };
+        registry.render("drop_dot_template", &WithRv { data: &data, rv }).unwrap()
+    } else {
+        let data = EventDotData { hash, dot_x: x, dot_y: y, title };
+        registry.render("dot_template", &WithRv { data: &data, rv }).unwrap()
+    }
+}
+
+/// D42.1: a call's icon on a dot the model painter drew, drawn over the
+/// dot as rv3 draws it: on its centre, or 14 px above it where an arrow's
+/// head lands on the dot (`raised`) or the drop notch is drawn in it. The
+/// icon and the dot each keep their own tooltip: over the centre only the
+/// icon's glyph is the icon's hover target, so the rest of the dot is
+/// still the dot's (rv3 merged the two texts into one target).
+fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool) -> String {
+    let y = if raised || glyph.drop { glyph.y - 14 } else { glyph.y };
+    let data = FunctionDotData { hash: call.hash, x: glyph.x, y, title: pending_dot_title(call) };
+    let hit = if y == glyph.y { " pointer-events=\"visibleStroke\"" } else { "" };
+    registry.render("function_dot_template", &WithRv { data: &data, rv: pending_dot_rv(call) + hit }).unwrap()
+}
+
+/// D42.1: an event dot with a call's `f` on it, one hover target for
+/// both, drawn as rv3 draws it: the icon over the dot's centre, or 14 px
+/// above it where an arrow's head lands on the dot (`raised`) or the drop
+/// notch is drawn in it.
+fn call_on_dot_svg(title: &str, rv: &str, hash: u64, cx: i64, cy: i64, drop: bool, raised: bool) -> String {
+    let icon_y = if raised || drop { cy - 14 } else { cy };
+    let notch = if drop {
+        format!(
+            "            <polygon points=\"{},{} {},{} {},{}\" style=\"fill: var(--rv-drop-notch); stroke: none; pointer-events: none;\"/>\n",
+            cx - 3, cy - 1, cx + 3, cy - 1, cx, cy + 3,
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
+         \x20           <circle cx=\"{cx}\" cy=\"{cy}\" r=\"5\" data-hash=\"{hash}\"/>\n\
+         {notch}\
+         \x20           <use xlink:href=\"#functionDot\" data-hash=\"{hash}\" x=\"{cx}\" y=\"{icon_y}\"/>\n\
+         \x20       </g>\n",
     )
 }
 
@@ -6113,9 +6201,14 @@ pub(super) fn render_given_arrows(
     ARROW_IDENTITY.with(|t| *t.borrow_mut() = identities);
     ARROW_PATHS.with(|t| *t.borrow_mut() = paths);
     ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
-    let PaintedMarks { positions, dots: glyphs, bars, legs, branch_cols, cols, brackets } = marks;
+    let PaintedMarks { positions, dots: painted_dots, glyphs, bars, legs, branch_cols, cols, brackets } = marks;
+    // (The painter's dots go after what it put in each panel's layer, its
+    // stop bars, and before the arrow pass's logos: `DotLayer::flush`.)
+    let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
+        .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
+        .collect();
     let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets,
-        painted_dots: glyphs.into_iter().collect(), ..Default::default() };
+        painted_dots: painted_dots.into_iter().collect(), glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     // (D43: no call-into-call arrow is given, `String::from -> Box::new`:
     // its title is on the receiving call's logo, `call_into_call_title`.)
@@ -8208,6 +8301,7 @@ fn render_generic_arrow(
             // a hand-tuned partial fix for the same problem.
             let x1 = to_timeline.x_val;
             let y1 = column_event_y(visualization_data, to_variable.hash(), external_event.get_id(), *line_number);
+            dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             let y2 = y1;
             // The arrow is mostly its head; when the dot also
             // carries a call icon the head stops farther out (see
@@ -8453,7 +8547,9 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         }
         let timeline = fetch_timeline(param.hash(), visualization_data, resource_owners_layout, *id);
         let cx = timeline.x_val as f64;
-        let cy = column_event_y(visualization_data, param.hash(), *id, *line_number) as f64;
+        let y = column_event_y(visualization_data, param.hash(), *id, *line_number);
+        dots.note_incoming_arrow(*param.hash(), timeline.x_val, y);
+        let cy = y as f64;
 
         // L sized so the visible horizontal span equals
         // `target_visible` from the bend out to the arrow
@@ -8908,6 +9004,9 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
         let x2 = from_timeline.x_val;
         let y1 = column_event_y(visualization_data, to_variable.hash(), external_event.get_id(), *line_number);
         let y2 = column_event_y(visualization_data, from_variable.hash(), external_event.get_id(), *line_number);
+        if (x1, y1) != (x2, y2) {
+            dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
+        }
         // A return whose source is where another return on this
         // row ends (`s` gives back to `r`, `r` to `x`) would be
         // drawn level with it and read as one long arrow
