@@ -3252,6 +3252,13 @@ fn function_result(f: &Function, what: &str) -> String {
 
 pub(crate) fn function_logo_title(f: &Function) -> String {
     if f.inline_closure { return f.name.clone(); }
+    // (D19/D52: a call the student didn't write by name, by its construct:
+    // "The indexing `s[0..i]`". Only the single renderer names one so.)
+    if let Some(phrase) = &f.operator_phrase {
+        let styled: String = phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect();
+        let mut chars = styled.chars();
+        return chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+    }
     let name = styled_name_html(&f.name);
     if f.operator { format!("The {name} operator") } else { name }
 }
@@ -7677,6 +7684,11 @@ fn phrase_html(name: &str) -> Option<String> {
         }
     }
     if name == "the if let" { return Some(format!("the {}", code_html("if let"))); }
+    // A closure's capture holder, `closure sort_by_key()`: the closure
+    // passed to that call (no function is named `closure sort_by_key`).
+    if let Some(call) = name.strip_prefix("closure ").map(|c| c.strip_suffix("()").unwrap_or(c)).filter(|c| !c.is_empty() && !c.contains(' ')) {
+        return Some(format!("the closure passed to {}", code_html(call)));
+    }
     // "the expression `a + b`", like "the result of".
     if let Some(expr) = name.strip_prefix("the expression `").and_then(|r| r.strip_suffix('`')) {
         return Some(format!("the expression `{}`", code_html(expr)));

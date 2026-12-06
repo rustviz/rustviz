@@ -493,6 +493,10 @@ pub(crate) struct ArrowRecord {
     pub call_result: Option<CallResultOrigin>,
     /// A region constraint alone does not establish pointer provenance.
     pub provenance_known: bool,
+    /// G5: every lender column a call's result is tied to by its signature
+    /// alone, when it is more than one (`longest(&a, &b)`): the result can
+    /// refer to any of them, and each stays borrowed while it is in use.
+    pub tied_lenders: Vec<String>,
     /// D13: the desugared protocol of `from_call`, when `from_call` is set.
     pub from_protocol: Option<&'static str>,
     /// D13: the desugared protocol this transfer belongs to, when the call is
@@ -6504,7 +6508,7 @@ impl BodyModel {
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
-                call_result: None, provenance_known: true,
+                call_result: None, provenance_known: true, tied_lenders: Vec::new(),
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
@@ -7681,12 +7685,30 @@ impl BodyModel {
                         let candidates: Vec<_> = slot.loans.intersection(&result.argument_loans)
                             .filter(|id| !superseded.contains(id) && !static_loan(facts, **id, 0)).collect();
                         // More than one region loan is a restriction, not a
-                        // field-origin proof. Keep only a proven input flow.
-                        if candidates.len() > 1 && referent.is_none() {
+                        // field-origin proof: no one of them is the result's
+                        // referent. G5: each is drawn as a lender the result
+                        // can refer to, never as the one it does.
+                        let tied: Vec<String> = if candidates.len() > 1 && referent.is_none() {
                             let roots: Option<BTreeSet<_>> = candidates.iter().map(|&&id|
                                 facts.loans.iter().find(|info| info.loan == id)?.lender_local).collect();
-                            if !roots.is_some_and(|roots| roots.len() == 1) { continue; }
-                        }
+                            // (Only loans the call's own arguments carry, each a
+                            // reference into its lender: `longest(&a, &b)`. A loan
+                            // the result carries from inside an argument's value,
+                            // `a1` in `refs.iter()`, is not one it can refer to.)
+                            let direct = candidates.iter().all(|&&id| facts.loans.iter().find(|info| info.loan == id)
+                                .is_some_and(|info| loan_argument_referent(tcx, body, &flow, call.location, info)
+                                    .is_some_and(|p| Some(p.local) == info.lender_local)));
+                            if roots.is_some_and(|roots| roots.len() == 1) { Vec::new() } else if !direct { continue } else {
+                                let mut lenders: Vec<String> = candidates.iter().filter_map(|&&id| facts.loans.iter()
+                                    .find(|i| i.loan == id && i.runs && matches!(i.source, "borrow" | "untracked")))
+                                    .filter_map(|info| loan_lender(info).0).collect();
+                                lenders.sort();
+                                lenders.dedup();
+                                // (A lender this can't name: say nothing of any.)
+                                if lenders.len() < 2 { continue; }
+                                lenders
+                            }
+                        } else { Vec::new() };
 
                         for &loan_id in slot.loans.intersection(&result.argument_loans) {
                             if superseded.contains(&loan_id) || static_loan(facts, loan_id, 0) { continue; }
@@ -7723,6 +7745,7 @@ impl BodyModel {
                             rec.protocol = occurrence_protocol(tcx, body, call.location);
                             rec.via = callee.clone();
                             rec.provenance_known = provenance_known;
+                            rec.tied_lenders = tied.clone();
                             rec.loan = Some(loan_id);
                             rec.place = lender_place.map(|p| format!("{p:?}"));
                             rec.source_place = lender_place.map(|p| source_place(p, call.location));

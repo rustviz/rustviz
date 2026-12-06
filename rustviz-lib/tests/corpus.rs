@@ -63357,7 +63357,8 @@ fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
     // student wrote is ordinary control flow, D41, so its drop is stated on
     // a mark of that row: s's own drop mark where its stroke crosses it.)
     let svg = run_with_local_backend("match_diverging_arm").timeline_panel_string();
-    assert!(!d44_marks_stating(&svg, 15, "As the panic unwinds, s goes out of scope here; s's resource is dropped here").is_empty(), "s's drop at the panic");
+    // (cx-rv3-lfB: on the `_` path only; s's lane doesn't divide there.)
+    assert!(!d44_marks_stating(&svg, 15, "As the panic unwinds on the _ path, s goes out of scope here; s's resource is dropped here").is_empty(), "s's drop at the panic");
     // (process::exit: p.a was moved, so p still holds only p.b.)
     let svg = run_with_local_backend("drop_hidden_exit_1904").timeline_panel_string();
     check_review_tip(&svg, "p@L8:dot:", &["If it panics, whatever p still holds is dropped as the panic unwinds"],
@@ -66386,7 +66387,9 @@ fn d41_assert_panic_cleanup_is_an_optional_unwind_note() {
     let contract = rv.facts().unwrap()["contract"].clone();
     let v4 = common::contract::svg_marks(&svg).into_iter().find(|m| m.var == "v" && m.line == 4 && m.elem == "dot")
         .expect("v's drop mark at L4");
-    assert!(v4.text.contains("As the panic unwinds, v goes out of scope here; v's resource is dropped here"), "{:?}", v4.text);
+    // (cx-rv3-lfB: the panic is on the If path only, and v's lane doesn't
+    // divide there, so the drop names the path.)
+    assert!(v4.text.contains("As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"), "{:?}", v4.text);
     let v_census = |judged: &[common::contract::Judged]| judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:drop")
         && j.info.iter().any(|i| i.starts_with("route:unwind")) && j.info.iter().any(|i| i.starts_with("emitted:v@L4")))
         .map(|j| (j.required.len(), j.missing.len())).collect::<Vec<_>>();
@@ -66394,7 +66397,7 @@ fn d41_assert_panic_cleanup_is_an_optional_unwind_note() {
     assert_eq!(v_census(&judged), vec![(1, 0)], "v's panic drop is required and stated");
     // Mutation controls: without its statement the written panic's drop is
     // missing; marked optional, the reader requires nothing of it.
-    let bare = svg.replace("As the panic unwinds, ", "");
+    let bare = svg.replace("As the panic unwinds on the If path, ", "");
     let bare = bare.replace("v goes out of scope here; v&#39;s resource is dropped here", "").replace("v goes out of scope here; v's resource is dropped here", "");
     assert_eq!(v_census(&common::contract::check(fixture, &bare, &contract)), vec![(1, 1)], "a removed statement is missing");
     let mut optional = contract.clone();
@@ -68016,5 +68019,131 @@ fn lf2_a_closure_type_is_named_by_its_line_not_a_path() {
     }
     if !single_mode() {
         check_review_tip(&svg, "(temporary)@L36", &["This temporary closure at L36 is dropped at the end of this statement"], &["{closure@", "/"]);
+    }
+}
+
+/// cx-rv3-lfB (Book review of intR3, D42): a call's result tied by its
+/// signature to several argument loans (`longest(&string1, &string2)`) draws
+/// an arrow from each lender, as rv3 did, worded by G5: what the result can
+/// refer to, never which one it does (c10_07). The release arrows had no
+/// matching borrow arrows on intR3.
+#[test]
+fn lfb_tied_lenders_are_drawn_as_what_the_result_can_refer_to() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c10_07_longest_inner_scope").timeline_panel_string();
+    for lender in ["string1", "string2"] {
+        check_review_tip(&svg, &format!("{lender}>result@L9:arrow:"),
+            &["result can refer to data within string1 or data within string2", "both stay borrowed while result is in use"],
+            &["result refers to", "is moved", "Copy from"]);
+        assert!(!rv_elements_by_id(&svg, &format!("result>{lender}@L10:arrow:")).is_empty(), "{lender}: its release arrow");
+    }
+    // (c10_06's one tied loan, `string1.as_str()` beside a literal, keeps its arrow.)
+    let svg = run_with_local_backend("book/c10_06_longest").timeline_panel_string();
+    assert!(!rv_elements_by_id(&svg, "string1>result@L8:arrow:").is_empty());
+}
+
+/// cx-rv3-lfB (D41): an arm that panics through a macro the student wrote
+/// (`_ => unreachable!()`, `panic!`, `todo!`, `unimplemented!`) or a `-> !`
+/// call keeps its exit mark: the stop bar on its lane, though the binding
+/// it was to give a value to has no stroke there (m_11).
+#[test]
+fn lfb_a_panicking_arm_keeps_its_stop_bar() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
+    let bar = "This branch stops here: it returns, panics, breaks or continues, so it never reaches the end of the conditional";
+    check_review_tip(&svg, "s@L6:stop_bar", &[bar], &[]);
+    check_review_tip(&svg, "s@L7:dot:", &["A branch exits without reaching this join"], &[]);
+    let svg = run_with_local_backend("lfb_diverging_arms").timeline_panel_string();
+    for row in [14, 23, 32, 41] {
+        check_review_tip(&svg, &format!("s@L{row}:stop_bar"), &[bar], &[]);
+    }
+    // (`fail()` is `-> !`: the facts don't say it panics, only that it never returns.)
+    check_review_tip(&svg, "s@L50:stop_bar", &["This branch stops here: it never reaches where the branches join"], &["panics"]);
+}
+
+/// cx-rv3-lfB: a closure's capture is named by the call the closure is
+/// passed to; no function is named `closure sort_by_key`, and a capture is
+/// no pass (c13_11). rustc: `num_sort_operations += 1` in the closure makes
+/// it `FnMut`, capturing by mutable reference.
+#[test]
+fn lfb_a_closure_capture_is_the_closure_passed_to_the_call() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c13_11_sort_by_key_fnmut").timeline_panel_string();
+    check_review_tip(&svg, "num_sort_operations@L4:call:",
+        &["The closure passed to sort_by_key captures num_sort_operations by mutable reference"],
+        &["closure sort_by_key", "is passed to"]);
+    for fixture in ["book/c13_11_sort_by_key_fnmut", "book/c13_05_closure_to_fn", "book/c13_07_into_iter_filter",
+        "closure_arg_ref_captures", "boxed_closure_borrow_1104", "edition2024/progen_1906_2711_42_oracle_borrowed"] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for (id, tip, ..) in rv_elements_by_id(&svg, "") {
+            for call in ["sort_by_key", "apply", "filter", "map", "keep", "run", "boxed", "Box::new"] {
+                assert!(!tip.contains(&format!("closure {call}")), "{fixture} {id}: {tip}");
+            }
+            assert!(!tip.contains("the call the closure"), "{fixture} {id}: {tip}");
+        }
+    }
+    let svg = run_with_local_backend("boxed_closure_borrow_1104").timeline_panel_string();
+    check_review_tip(&svg, "r@L54:call:", &["The closure passed to boxed captures *r by reference"], &["may read through it"]);
+}
+
+/// cx-rv3-lfB (D46): a struct literal over several rows is built after its
+/// last operand is taken, so what it carries to the caller is said there,
+/// never at the literal's first row before the moves (c5_03: username
+/// moves at L10, email at L11; intR3 said "At L8: the value previously
+/// taken from email…" on email's owner stroke).
+#[test]
+fn lfb_a_struct_literal_is_built_after_its_operands() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c5_03_build_user_shorthand").timeline_panel_string();
+    for owner in ["email@L7-10:line:", "username@L7-10:line:"] {
+        check_review_tip(&svg, owner, &["is the owner of the resource"], &["At L8", "previously taken", "returned to field"]);
+    }
+    check_review_tip(&svg, "email@L11:dot:", &["true is returned to field active of the return value for the caller",
+        "the value previously taken from username is returned to field username"], &["At L8"]);
+}
+
+/// cx-rv3-lfB (D19/D52): a value copied into a protocol's call the student
+/// didn't write by name, `i` into `s[0..i]` (MIR's `Index::index`, through
+/// the `Range` it builds), is drawn into the construct, its logo named by
+/// it (c4_09); likewise an operator's (`total += x`).
+#[test]
+fn lfb_a_protocol_call_logo_names_its_construct() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c4_09_first_word_str").timeline_panel_string();
+    check_review_tip(&svg, "i>index@L5:arrow:", &["Copy from i into the indexing s[0..i]"], &["to index"]);
+    check_review_tip(&svg, "i>index@L5:fn:", &["The indexing s[0..i]"], &[]);
+    for (id, tip, ..) in rv_elements_by_id(&svg, "i>index@L5:fn:") { assert!(tip != "index", "{id}: {tip}"); }
+    let svg = run_with_local_backend("join_after_early_exit").timeline_panel_string();
+    check_review_tip(&svg, "x>add_assign@L52:fn:", &["The compound assignment total += x"], &[]);
+    check_review_tip(&svg, "x>add_assign@L52:arrow:", &["Copy from x into the compound assignment total += x"], &["to add_assign"]);
+}
+
+/// cx-rv3-lfB (D41, D10): a panic in an arm of a branch the place's lane
+/// doesn't divide (`if v.len() > 100 { panic!(..) }`) happens on that arm's
+/// path only; its drop mark sits on the lane that goes on, so it names the
+/// path (c9_06). rustc: the drop runs only when the panic unwinds.
+#[test]
+fn lfb_a_panic_drop_on_an_undivided_lane_names_its_path() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
+    check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here"], &["As the panic unwinds,"]);
+}
+
+/// cx-rv3-lfB: an enum whose payload may have been moved out after a
+/// `match` is drawn as a value that may have been moved is (the maybe
+/// style, D18's "maybe" strokes), never in the owner's style that says it
+/// holds its resource: on the `Some(s)` path the payload left, on `None`
+/// there was none (c6_04).
+#[test]
+fn lfb_a_maybe_moved_payload_is_not_drawn_as_owned() {
+    if !single_mode() { return; }
+    for (fixture, id) in [("book/c6_04_match_moves_string", "opt@L6-7:line:")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let strokes = rv_elements_by_id(&svg, id);
+        assert!(!strokes.is_empty(), "{fixture}: {id}");
+        for (id, tip, ..) in strokes {
+            assert!(id.ends_with(":full_privilege_uninit"), "{fixture}: {id} is drawn as owned: {tip}");
+            assert!(tip.contains("may have been moved out"), "{fixture}: {id}: {tip}");
+        }
     }
 }

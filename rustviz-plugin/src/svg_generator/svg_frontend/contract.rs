@@ -653,6 +653,16 @@ fn operator_endpoint(body: &SingleBody, at: Option<&str>) -> Option<String> {
         .or_else(|| body.model.written_calls.get(at).and_then(|w| crate::facts::draw_model::operator_written(w)).map(str::to_owned))
 }
 
+/// D19/D52: the expression of the operator's or protocol's call a value
+/// is moved or copied into (`SingleBody::operator_borrows_at`), as the
+/// arrow and the dot name it: `s[0..i]` for `index()`.
+fn operator_destination(body: &SingleBody, rec: Option<&ArrowRecord>, to: &str) -> Option<String> {
+    let rec = rec?;
+    rec.at.iter().cloned().chain(rec.effect.as_ref().map(|e| format!("{:?}", e.occurrence.at)))
+        .find_map(|at| body.operator_borrows_at.get(&(at, to.to_owned())))
+        .and_then(|(_, expression)| expression.clone())
+}
+
 /// A place of `column` that is a part of it (a field, a payload, an
 /// element, its pointee), not all of it.
 fn is_part_of(path: &str, column: &str) -> bool {
@@ -1267,7 +1277,11 @@ pub(super) fn dot(
                 let kind = "dot:copy";
                 // Copies into an operator or a condition: no required fact
                 // (answer 3, folded by D13).
-                let Ok(dest) = named_endpoint(ctx.body, to, *occurrence) else {
+                // (D19/D52: a copy into an operator's or a protocol's call,
+                // `i` into the `Range` of `s[0..i]`, goes into its construct.)
+                let into_construct = to.ends_with("()").then(|| ctx.body.operator_borrows_at.get(&(format!("{:?}", occurrence.at), to.clone())))
+                    .flatten().and_then(|(_, e)| e.clone());
+                let Ok(dest) = into_construct.ok_or("unnamed").or_else(|_| named_endpoint(ctx.body, to, *occurrence)) else {
                     if !m.kinds.contains(&"dot:copy_folded") { m.kinds.push("dot:copy_folded"); }
                     continue;
                 };
@@ -1816,6 +1830,9 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
             }
         }
         _ if caller => m.required.push(req("ARROW.R3", kind, "name", &["<caller>"])),
+        // (D19/D52: into an operator's or a protocol's call, its construct.)
+        Arrow::Move { to: into, .. } | Arrow::Copy { to: into, .. } if operator_destination(body, rec, into).is_some() =>
+            m.required.push(req("ARROW.R3", kind, "name", &[&operator_destination(body, rec, into).unwrap_or_default()])),
         _ => if let Some(e) = endpoint(to) { m.required.push(req("ARROW.R3", kind, "name", &[&e])); },
     }
     m.forbidden.push(req("G1", kind, "mir_name", &[]));

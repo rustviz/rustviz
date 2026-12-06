@@ -1159,6 +1159,33 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         transfer.row = tcx.sess.source_map().lookup_char_pos(body.source_info(transfer.at).span.source_callsite().lo()).line;
         if let Some(leg) = leg_at(transfer.at) { transfer.leg = leg; }
     }
+    // An aggregate is built after the operands it reads are evaluated: a
+    // struct literal over several rows (`User {\n active: true,\n username,\n
+    // email,\n }`) is built where its last operand is taken, so its
+    // transports are said there, never on the literal's first row, before
+    // the moves they carry (D46). The row is the latest of the reaching
+    // definitions of its operands that lie in its own span and run before
+    // it on every path.
+    let line = |at: Location| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+    let by_name: BTreeMap<String, Location> = body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
+        .map(move |statement_index| Location { block, statement_index })).map(|at| (format!("{at:?}"), at)).collect();
+    let mut built: BTreeMap<Location, usize> = BTreeMap::new();
+    for transfer in &out {
+        let Some(StatementKind::Assign(a)) = body[transfer.at.block].statements.get(transfer.at.statement_index).map(|s| &s.kind) else { continue };
+        if !matches!(a.1, Rvalue::Aggregate(..)) { continue; }
+        let span = body.source_info(transfer.at).span.source_callsite();
+        let last = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+        let row = transfer.proof.definitions.iter().filter_map(|d| by_name.get(d)).copied()
+            .filter(|&d| d.dominates(transfer.at, dominators) && span.contains(body.source_info(d).span.source_callsite()))
+            .map(line).filter(|&r| r <= last).max();
+        if let Some(row) = row {
+            let at = built.entry(transfer.at).or_insert(row);
+            *at = (*at).max(row);
+        }
+    }
+    for transfer in &mut out {
+        if let Some(&row) = built.get(&transfer.at) { transfer.row = transfer.row.max(row); }
+    }
     // The same transport at distinct positions on one row, each running
     // before the next: distinct occurrences, each said where it is. (Only on
     // its own row: a mark never names a later one, G6.)

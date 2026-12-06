@@ -150,7 +150,7 @@ pub(crate) struct SingleBody {
     pub operator_moves: BTreeMap<String, String>,
     /// D19: per borrow (its location and holder) whose holder is an operator's
     /// call (`deref()`, `eq()`, `index()`): the method and the expression
-    /// written for it, if any.
+    /// written for it, if any. Likewise per move or copy into such a call.
     pub operator_borrows_at: BTreeMap<(String, String), (String, Option<String>)>,
     /// The calls that run and never return (no normal successor), by
     /// location: as written, and whether the callee starts a panic
@@ -160,6 +160,9 @@ pub(crate) struct SingleBody {
     /// also goes on normally, with the verb that says when it happens
     /// (`draw_model::panic_decided_on_its_row`, D41).
     pub diverging: BTreeMap<rustc_middle::mir::Location, (String, bool, Option<&'static str>)>,
+    /// The rows a call of `diverging` that starts a panic is written on
+    /// (`unreachable!()`): an arm that leaves there panics.
+    pub panic_rows: BTreeSet<usize>,
     /// Where each local's scope can end at runtime (running blocks, no
     /// cleanup): its `StorageDead`s and `Drop`s, and for a parameter each
     /// `Return`. A call that never returns, or a loop nothing leaves, runs
@@ -970,6 +973,22 @@ fn is_unwind_note(text: &str) -> bool {
     (text.contains("unwinds") || text.contains("unwind completes")) && !text.starts_with("As the panic unwinds")
 }
 
+/// D41: the drops of a panic the student wrote, `panic!`, as its unwinding
+/// runs them. A panic in an arm of a branch `column`'s lane doesn't divide
+/// (`if v.len() > 100 { panic!(..) }`, one path goes on) happens only on
+/// that arm's path, and its mark sits on the lane that goes on: the
+/// sentence names the path, so the drop doesn't read as unconditional.
+fn panic_unwinds(body: &SingleBody, column: Option<&str>, row: usize, clause: &str) -> String {
+    let path = column.and_then(|c| body.model.places.get(c)).and_then(|place| place.plan.branches.iter()
+        .filter(|(_, b)| !b.forks).find_map(|(key, b)| b.arms.iter()
+            .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && !o.leaves_branch()))
+            .and_then(|a| body.path_labels.get(key)?.get(a.index))));
+    match path {
+        Some(label) => format!("As the panic unwinds on the {} path, {clause}", crate::svg_generator::hover_messages::escape_tooltip_name(label)),
+        None => format!("As the panic unwinds, {clause}"),
+    }
+}
+
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1")
 }
@@ -1090,9 +1109,11 @@ pub(crate) fn single_body<'tcx>(
             _ => None,
         }).collect(),
         // (By the arrow record's own effect: a borrow the facts give no
-        // `Borrow` of that holder to, a guard's autoderef.)
+        // `Borrow` of that holder to, a guard's autoderef. And a value moved
+        // or copied into such a call, `i` into the `Range` of `s[0..i]`.)
         operator_borrows_at: model.arrow_records.iter().filter_map(|r| match (&r.arrow, r.effect.as_ref()) {
-            (Arrow::Borrow { holder, .. }, Some(effect)) => crate::facts::draw_model::operator_borrower_at(tcx, body, effect.occurrence.at, holder)
+            (Arrow::Borrow { holder, .. } | Arrow::Move { to: holder, .. } | Arrow::Copy { to: holder, .. }, Some(effect)) =>
+                crate::facts::draw_model::operator_borrower_at(tcx, body, effect.occurrence.at, holder)
                 .map(|call| (holder.clone(), r.at.clone(), format!("{:?}", effect.occurrence.at), call)),
             _ => None,
         }).flat_map(|(holder, at, effect_at, call)| at.into_iter().chain([effect_at]).map(move |at| ((at, holder.clone()), call.clone())).collect::<Vec<_>>()).collect(),
@@ -1104,6 +1125,15 @@ pub(crate) fn single_body<'tcx>(
                     rustc_middle::mir::TerminatorKind::Call { target: None, func, fn_span, .. } => Some((body.terminator_loc(bb),
                         (crate::facts::draw_model::written_call(tcx, func, *fn_span), crate::facts::draw_model::starts_panic(tcx, func),
                             crate::facts::draw_model::panic_decided_on_its_row(tcx, body, bb)))),
+                    _ => None,
+                }).collect()
+        },
+        panic_rows: {
+            let running = crate::facts::draw_model::running_blocks(tcx, body);
+            body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb))
+                .filter_map(|(bb, data)| match &data.terminator().kind {
+                    rustc_middle::mir::TerminatorKind::Call { target: None, func, .. } if crate::facts::draw_model::starts_panic(tcx, func) =>
+                        Some(tcx.sess.source_map().lookup_char_pos(body.source_info(body.terminator_loc(bb)).span.source_callsite().lo()).line),
                     _ => None,
                 }).collect()
         },
@@ -2735,6 +2765,18 @@ fn model_arrow_events(
                 continue;
             }
             if is_caller(&to) && column(&from).is_none() && body.model.return_is_unit { skip(arrow, "unit_return"); continue; }
+            // (G5: what the holder of a result tied to several lenders by its
+            // call's signature alone can refer to: the model's typed targets
+            // of its reference there, else the lenders.)
+            let tied_targets: Option<String> = match arrow {
+                Arrow::Borrow { holder, .. } => recs.iter().find(|r| r.tied_lenders.len() > 1).map(|r| {
+                    bound(holder).and_then(|(_, p)| p).and_then(|p| p.contents.iter()
+                        .filter(|((_, r), _)| *r == row).find_map(|(_, t)| t.as_ref()))
+                        .filter(|t| t.len() > 1).map(|t| titles::reference_target_labels(t).into_iter().collect::<Vec<_>>())
+                        .unwrap_or_else(|| r.tied_lenders.iter().map(|l| styled_name_html(l)).collect()).join(" or ")
+                }),
+                _ => None,
+            };
             let Some((r, y)) = y_of(row) else { skip(arrow, "no_row"); continue };
             // (A projected place with a column of its own, `p.a`, is drawn
             // from that column; one with no column of its own, `(opt as
@@ -2834,7 +2876,17 @@ fn model_arrow_events(
             if let ResourceTy::Value(ResourceAccessPoint::Function(f)) = &mut from_base { f.written = written.clone(); }
             // (D19: the call a borrow goes to is, for an operator the student
             // wrote, its expression: `the comparison `a == b``.)
-            if let (ResourceTy::Value(ResourceAccessPoint::Function(f)), Arrow::Borrow { holder, .. }) = (&mut to_base, arrow) {
+            // (A closure's capture, the fact layer's `closure f()` holder: the
+            // closure passed to the call `f`, which is no function of that name.)
+            let capture_of = match (arrow, &to_base) {
+                (Arrow::Borrow { holder, .. }, ResourceTy::Value(ResourceAccessPoint::Function(_))) =>
+                    holder.strip_prefix("closure ").map(|c| c.trim_end_matches("()").to_owned()).filter(|c| !c.is_empty() && !c.contains(' ')),
+                _ => None,
+            };
+            if let (ResourceTy::Value(ResourceAccessPoint::Function(f)), Some(call)) = (&mut to_base, &capture_of) {
+                f.operator_phrase = Some(format!("the closure passed to `{call}`"));
+            }
+            if let (ResourceTy::Value(ResourceAccessPoint::Function(f)), Arrow::Borrow { holder, .. }, None) = (&mut to_base, arrow, &capture_of) {
                 let phrase = |method: &String, expression: &Option<String>| match expression {
                     Some(e) => Some(crate::facts::draw_model::operator_phrase(method, e)),
                     // (A string pattern's comparison: no operator is written.)
@@ -2864,6 +2916,27 @@ fn model_arrow_events(
             }
             if let (ResourceTy::Value(ResourceAccessPoint::Function(f)), true) = (&mut to_base, loan_into_loop) {
                 f.operator_phrase = Some(crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER.to_owned());
+            }
+            // D19/D52: a value moved or copied into an overloaded operator's
+            // or a protocol's call the student didn't write by name (`i`
+            // into the indexing `s[0..i]`, MIR's `index`), or that call's
+            // result: the call is named by the construct as written, its
+            // logo and its arrow alike, never by the trait's method.
+            let into_construct = match (arrow, &mut to_base) {
+                // (One the logo already names by its operator, "The + operator", stays.)
+                (Arrow::Move { .. } | Arrow::Copy { .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) if !f.operator => {
+                    let construct = recs.iter().flat_map(|r| r.at.iter().cloned().chain(r.effect.as_ref().map(|e| format!("{:?}", e.occurrence.at))))
+                        .find_map(|at| body.operator_borrows_at.get(&(at, to.clone())))
+                        .and_then(|(method, expression)| Some(construct_words(method, expression.as_deref()?)));
+                    if let Some(c) = &construct { f.operator_phrase = Some(c.clone()); }
+                    construct
+                }
+                _ => None,
+            };
+            if let ResourceTy::Value(ResourceAccessPoint::Function(f)) = &mut from_base {
+                if let Some(e) = f.written.as_deref().and_then(crate::facts::draw_model::operator_written).filter(|_| !f.operator) {
+                    f.operator_phrase = Some(construct_words(&f.name, e));
+                }
             }
             let from_fn = matches!(from_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
             let to_fn = matches!(to_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
@@ -3101,12 +3174,14 @@ fn model_arrow_events(
                             column_local(&from.name()), &from.name()).0;
                         // The call template's freeze clause concerns the whole referent.
                         // A projected borrow restricts only that projected place.
-                        let is_reborrow = from.is_ref() && target == BorrowTarget::Referent;
+                        // (A capture is no reborrow passed to a call: the closure
+                        // holds it, and no call of the closure returns it.)
+                        let is_reborrow = from.is_ref() && target == BorrowTarget::Referent && capture_of.is_none();
                         let of_ref_var = from.is_ref() && target == BorrowTarget::BindingSlot;
-                        let implicit = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                        let implicit = capture_implicit(&capture_of, named.as_deref(), &from, kind, false).unwrap_or_else(|| anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                             Ingredient::Implicit(imp) => Some(imp.clone()),
                             _ => None,
-                        }).unwrap_or(crate::svg_generator::data::ImplicitRef::No);
+                        }).unwrap_or(crate::svg_generator::data::ImplicitRef::No));
                         let deep = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                             Ingredient::Deep(d) => Some((**d).clone()),
                             _ => None,
@@ -3138,15 +3213,15 @@ fn model_arrow_events(
                             of_ref_var, deep, id,
                         }
                     }
-                    Arrow::Borrow { lender, .. } if to_fn => {
+                    Arrow::Borrow { lender, kind, .. } if to_fn => {
                         let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: false });
                         let target = arrow_borrow_facts(body, &vd.state_table, arrow,
                             column_local(&from.name()), &from.name()).0;
                         let of_ref_var = from.is_ref() && target == BorrowTarget::BindingSlot;
-                        let implicit = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                        let implicit = capture_implicit(&capture_of, named.as_deref(), &from, kind, true).unwrap_or_else(|| anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                             Ingredient::Implicit(imp) => Some(imp.clone()),
                             _ => None,
-                        }).unwrap_or(crate::svg_generator::data::ImplicitRef::No);
+                        }).unwrap_or(crate::svg_generator::data::ImplicitRef::No));
                         let deep = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                             Ingredient::Deep(d) => Some((**d).clone()),
                             _ => None,
@@ -3497,7 +3572,17 @@ fn model_arrow_events(
                     };
                     let source = styled_name_html(&named.clone().unwrap_or_else(|| from_ty.name()));
                     let to_name = to_place.clone().unwrap_or_else(|| to_ty.name());
-                    let title = if rec.is_some_and(|r| !r.provenance_known) {
+                    let tied = rec.map(|r| r.tied_lenders.as_slice()).filter(|t| t.len() > 1).zip(tied_targets.as_ref());
+                    let title = if let Some((tied, can)) = tied {
+                        // (G5: one of several lenders the result is tied to by
+                        // the signature alone: what it can refer to, never
+                        // which one it does.)
+                        let holder = styled_name_html(&to_name);
+                        let lenders: Vec<Option<String>> = tied.iter().map(|l| Some(styled_name_html(l))).collect();
+                        let all = if tied.len() == 2 { "both" } else { "all of them" };
+                        format!("{what} from {source} to {holder}: {holder} can refer to {can}. {}'s signature ties the reference it returns to {}, so {all} stay borrowed while {holder} is in use",
+                            styled_name_html(v), crate::svg_generator::hover_messages::place_list(&lenders, "and"))
+                    } else if rec.is_some_and(|r| !r.provenance_known) {
                         let kind = if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) { "mutable" } else { "shared" };
                         format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint; the result's referent, if any, is not established here",
                             source, styled_name_html(&to_name), styled_name_html(v))
@@ -3536,6 +3621,10 @@ fn model_arrow_events(
                     titles.insert(id, if staged {
                         format!("{} is copied into the branch result. The assignment to {} takes place after the branches join.", styled_name_html(y), styled_name_html(holder))
                     } else { copied_reference_text(body, y, *y_local, holder, *x_local, row) });
+                }
+                if let (Some(construct), Arrow::Move { .. } | Arrow::Copy { .. }, false) = (&into_construct, arrow, titles.contains_key(&id)) {
+                    let what = if matches!(arrow, Arrow::Copy { .. }) || copied { "Copy" } else { "Move" };
+                    titles.insert(id, format!("{what} from {} into {}", styled_name_html(&from_name), with_code_spans(construct)));
                 }
                 // (S2: a borrow tied through a signature keeps its title and
                 // says when the binding gets the value.)
@@ -3810,6 +3899,31 @@ pub(super) fn current_holders(table: &StateTable, function: FunctionStart, holde
         && !table.loans(function).any(|(_, i)| i.lender == h && all.iter().any(|p| holds(i, p)));
     let kept: Vec<&str> = all.iter().copied().filter(|h| !older(h)).collect();
     (if kept.is_empty() { all } else { kept }).into_iter().map(str::to_owned).collect()
+}
+
+/// D19/D52: the construct an operator's or a protocol's call is, as the
+/// student wrote it: "the indexing `v[0]`", "the dereference `*b`", "the
+/// comparison `a == b`", "the expression `a + b`".
+fn construct_words(method: &str, expression: &str) -> String {
+    match method {
+        "index" | "index_mut" => format!("the indexing `{expression}`"),
+        "deref" | "deref_mut" => format!("the dereference `{expression}`"),
+        _ => crate::facts::draw_model::operator_phrase(method, expression),
+    }
+}
+
+/// A closure's capture of `from` (the fact layer's `closure f()` holder,
+/// `capture`: the call `f` the closure is passed to), as the call mark
+/// words it: "the closure passed to `f` captures x by mutable reference".
+/// The captured place is the record's (`*r` through a reference).
+fn capture_implicit(capture: &Option<String>, named: Option<&str>, from: &ResourceTy, kind: &str, shared: bool)
+    -> Option<crate::svg_generator::data::ImplicitRef> {
+    capture.as_ref()?;
+    Some(crate::svg_generator::data::ImplicitRef::Capture {
+        place: named.map_or_else(|| from.name(), str::to_owned),
+        unique: LoanKind::from_fact(kind) == LoanKind::Unique,
+        interior_mut: shared && from.extract_rap().is_some_and(|r| r.has_interior_mut()),
+    })
 }
 
 fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
@@ -7743,7 +7857,11 @@ impl<'a> Ctx<'a> {
                                 _ => m,
                             })
                             .or_else(|| (calls.len() == 1).then(|| operator_by.clone().map(|(_, words)| words)
-                                .unwrap_or_else(|| format!("the call {}()", calls.first().unwrap().trim_end_matches("()")))))
+                                .unwrap_or_else(|| {
+                                    // (A closure's capture is the closure's: no call of it.)
+                                    let call = calls.first().unwrap().trim_end_matches("()");
+                                    if call.starts_with("closure ") { call.to_owned() } else { format!("the call {call}()") }
+                                })))
                             .or_else(|| self.holder_text(&holder, &lend_loans))
                             // (D53: a reference the program puts into an
                             // aggregate, `let _ = (&e, &f)`: that aggregate.)
@@ -9375,7 +9493,7 @@ impl<'a> Ctx<'a> {
                 let (clause, whole) = self.cleanup_drop_clause(d);
                 let clause = format!("{clause} here");
                 let text = if *panics && checked.is_none() {
-                    format!("As the panic unwinds, {n} goes out of scope here; {clause}")
+                    panic_unwinds(self.body, Some(self.rap.name().as_str()).filter(|_| b.leg.is_empty()), b.row, &format!("{n} goes out of scope here; {clause}"))
                 } else if let (true, Some(verb)) = (*panics, checked) {
                     // (A panic decided on its row, `assert!`: the row also goes on.)
                     format!("If {} {verb}, then as the panic unwinds, {n} goes out of scope here; {clause}", styled_name_html(call))
@@ -11080,8 +11198,19 @@ fn render_with(
                         };
                         parts.push((x, bottom_y, parent_x, y2, title, out));
                     }
+                    // (An enum whose payload may have been moved out, `opt` after
+                    // a `match` that moves it on one arm, is drawn as a value
+                    // that may have been moved is: never in the owner's style,
+                    // which says it holds its resource. A struct a field of
+                    // which may have been moved keeps the owner's: it still
+                    // owns its other fields; so does one whose stroke ends in
+                    // a drop of what may be left, D5's drop flag.)
+                    let maybe_part = !rap.is_ref() && !at.get(&(lane.clone(), q)).is_some_and(|e| e.drop) && stroke_cell(body, &vd.state_table, place, rap, lane, p, state, &lane_of_cell, Some(&span.leg), entering, gives_value)
+                        .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Partly && c.unnamed_maybe
+                            || c.init == crate::facts::table::Init::Partly && c.parts.as_ref().is_none_or(|parts| parts.moved.is_empty() && parts.maybe.is_empty())
+                                && entry_join_maybe(body, &vd.state_table, place, rap, lane, p, &lane_of_cell));
                     for (x1, y1, x2, y2, title, part_state) in parts {
-                        let shown_part = state_of(rap, &part_state);
+                        let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
                         if recording {
                             let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
                             contract::stroke(&ctx, kind, lane, p, q, Some(&part_state), &shown_part, lines, hash, None);
@@ -11202,19 +11331,28 @@ fn render_with(
         // it, whose exit path's drops the model draws on the exit's row.
         // Not an arm another of whose paths reaches the join, a `?`'s
         // Continue path: the exit is the leaving path's, not the arm's.)
+        // (D41: and an arm that leaves through a panic the student wrote,
+        // `_ => unreachable!()`, with no exit keyword: where its path first
+        // ends. Where the place has no stroke on that arm, the value a
+        // `let` gets from its arms, the bar is the arm's only mark: the arm
+        // runs, and never gives the place a value.)
+        let mut bare_exits: BTreeSet<String> = BTreeSet::new();
         for (key, branch) in plan.iter().filter(|(key, _)| forked.contains(key)) {
             for arm in branch.arms.iter().filter(|a| a.leaves_branch()) {
-                let Some(&row) = arm.exits.iter().min() else { continue };
-                let exit = exits_at.entry(arm_lane(branch.lane.as_deref().unwrap_or(""), key, arm.index)).or_insert(row);
+                let lane = arm_lane(branch.lane.as_deref().unwrap_or(""), key, arm.index);
+                let Some(row) = arm.exits.iter().min().or_else(|| arm.leaves.iter().min()).copied() else { continue };
+                if arm.exits.is_empty() && drawn_spans.get(&lane).is_none_or(|spans| spans.is_empty()) { bare_exits.insert(lane.clone()); }
+                let exit = exits_at.entry(lane).or_insert(row);
                 *exit = (*exit).min(row);
             }
         }
         for (lane, &row) in &exits_at {
             if at.contains_key(&(lane.clone(), row)) { continue; }
-            if !drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(_, q)| q == row)) { continue; }
+            if !bare_exits.contains(lane) && !drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(_, q)| q == row)) { continue; }
             let Some((r, y)) = y_of(row) else { continue };
             let y = anchors.on_lane(lane, y);
-            let other = body.exits.get(&row).is_none_or(|e| e.is_empty());
+            // (An arm that leaves through a panic, `unreachable!()`: it panics.)
+            let other = body.exits.get(&row).is_none_or(|e| e.is_empty()) && !(bare_exits.contains(lane) && body.panic_rows.contains(&row));
             let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
             if recording { contract::stop_bar(&ctx, rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row), hash); }
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
@@ -11762,7 +11900,7 @@ fn render_with(
                     }
                     None => { let text = lower_first(&scope::drop_text(&normal)); text.strip_suffix('.').unwrap_or(&text).to_owned() }
                 };
-                text = if *panics && checked.is_none() { format!("As the panic unwinds, {clause}") }
+                text = if *panics && checked.is_none() { panic_unwinds(body, drop.column.as_deref(), drop.row, &clause) }
                     // (A panic decided on its row, `assert!`: the row also goes
                     // on normally, so this is a "might panic here" note, D41.)
                     else if let (true, Some(verb)) = (*panics, checked) { format!("If {} {verb}, then as the panic unwinds, {clause}.", styled_name_html(call)) }
