@@ -9,6 +9,10 @@ use crate::facts::schema::IteratorInput;
 /// makes the call. Backticked parts are set in code font.
 pub(crate) const TRY_OPERATOR: &str = "the `?` operator";
 pub(crate) const FOR_LOOP: &str = "the `for` loop";
+/// D58.4: the value a returned `vec![…]` creates, as its elements' owner
+/// is named: "element 0 of the `Vec` that `vec!` creates" (never "element
+/// 0 of the caller": the caller gets the `Vec`, not its elements).
+pub(crate) const VEC_CREATED: &str = "the `Vec` that `vec!` creates";
 use rustc_middle::mir::{Const, Location, Operand, PlaceElem, PlaceTy, RETURN_PLACE};
 
 #[derive(Clone, Debug, Serialize)]
@@ -1080,7 +1084,10 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             let alternative = at != call && flow.flow.operands(at).iter().any(|(_, p)|
                 flow.flow.contains_result(*p, at, call, crate::facts::flow::Stop::At(&labels.stop)).is_some()
                     && flow.flow.value(*p, at, crate::facts::flow::Stop::At(&labels.stop)).definite().is_none());
-            for (source, target, part_ty, mut proof) in labels.vector_parts(call, &destination) {
+            // (A returned `vec!`'s elements are its `Vec`'s, not the caller's:
+            // "element 0 of the `Vec` that `vec!` creates", which is returned.)
+            let elements_of = if local == RETURN_PLACE { VEC_CREATED.to_owned() } else { destination.clone() };
+            for (source, target, part_ty, mut proof) in labels.vector_parts(call, &elements_of) {
                 // (Stored after a join: the producing call's path selects it.)
                 if at != call { proof.selected_by = Some(vec![call]); }
                 out.push(Transfer { proof, row: 0, leg: String::new(), producer: Some(format!("{call:?}")), at, local, column: column.clone(), source, destination: target,

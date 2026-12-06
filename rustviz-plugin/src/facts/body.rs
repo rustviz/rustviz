@@ -2418,6 +2418,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .iterate_to_fixpoint(tcx, &drop_body, None).into_results_cursor(&drop_body);
     let mut drop_flags = BTreeSet::new();
     let mut drop_part_flags = BTreeSet::new();
+    let mut temp_drop_inputs: BTreeMap<Location, Vec<(Location, bool)>> = BTreeMap::new();
     // Keep the checked CFG for usability and for describing the effects
     // in source arms. Runtime initialization also excludes a switch edge
     // when MIR supplies a constant condition.
@@ -6930,6 +6931,23 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         _ => DropRoute::Normal,
                     };
                     let flag = tests_flag(loc, *place);
+                    // (D58.4: after a merge, what each incoming path leaves
+                    // the destructor to drop, for naming the paths it drops
+                    // on where its statement goes on another row.)
+                    if route == DropRoute::Normal && place.projection.is_empty() {
+                        if let LookupResult::Exact(path) = rt.md.rev_lookup.find(place.as_ref()) {
+                            let mir = rt.body;
+                            let edges = temporaries::shared_cleanup_edges(mir, *place, loc,
+                                |from, to| executes.contains(&from) && real_successor_blocks(mir, from).contains(&to));
+                            let mut legs: Vec<(Location, bool)> = edges.iter().map(|&(from, _)| {
+                                let left = temporaries::remainder(tcx, &mut rt, &[from], true, path, None);
+                                (original_location(from), left.value != TempValue::Empty)
+                            }).collect();
+                            legs.sort();
+                            legs.dedup();
+                            if !legs.is_empty() { temp_drop_inputs.insert(loc, legs); }
+                        }
+                    }
                     for (sites, after, exit) in inputs {
                         if let Some(event) = temporaries::drop_event(&cx, &mut rt, temp, loc, *place,
                             &sites, after, exit, route, flag, !at_reassign && !replace, &rt_moved_entry) {
@@ -10217,6 +10235,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         effect_sites,
         drop_flags,
         drop_part_flags,
+        temp_drop_inputs,
         constant_ref_holders,
         restored_reborrows, direct_releases,
         imaginary_edges,

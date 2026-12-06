@@ -350,6 +350,14 @@ pub struct BodyFacts {
     /// Drop sites where one part of the place has its own flag.
     #[serde(skip)]
     pub drop_part_flags: BTreeSet<(rustc_middle::mir::Location, String)>,
+    /// D58.4: a temporary's destructor after a merge of paths (a `match`'s
+    /// end): each incoming edge's predecessor (its terminator's location)
+    /// and whether the destructor still has something to drop when it is
+    /// reached that way (the temporary's initialized parts, by MIR's move
+    /// paths: `match (x, y) { (Some(a), Some(b)) => …, _ => … }` drops
+    /// only what the `_` arm left). Keyed by the drop's location.
+    #[serde(skip)]
+    pub temp_drop_inputs: BTreeMap<rustc_middle::mir::Location, Vec<(rustc_middle::mir::Location, bool)>>,
     /// K3/K10 (lfG1): columns whose value may refer to constant data (a
     /// promoted or static reference: `longest(s1.as_str(), "xyz")`,
     /// `v.first().unwrap_or(&0)`), which no loan records.

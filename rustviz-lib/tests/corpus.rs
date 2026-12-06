@@ -57327,10 +57327,10 @@ fn issue_1966_checked_only_arm_keeps_its_own_stroke() {
     let svg = run_with_local_backend("basic_if3").timeline_panel_string();
     // D15: `if true` makes the else arm dead; x has no stroke or dot there, and the note says the code never runs.
     assert!(rv_elements(&svg, "x@L10:dot:").is_empty());
-    // (D44, vis2: no margin note. D46.4, migrated per D39: main draws
-    // no mark beside the dead `else` and no call there has an ƒ, so with
-    // no function header the note has no home: the census lists it.)
-    assert!(stated_nowhere("basic_if3", 10, &["The code on L10 never runs"]), "the dead-region note");
+    // (D44, vis2: no margin note. D58.1, migrated per D39: main draws no
+    // mark beside the dead `else`, so the note goes on main's nearest mark,
+    // x's move at L6, as "At L10: …". hdr2 left it stated nowhere.)
+    assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs", "The borrow checker still checks it"]), vec!["x@L6:dot:move".to_owned()], "the dead-region note");
 }
 
 #[test]
@@ -61372,6 +61372,26 @@ fn stated_nowhere(fixture: &str, line: u64, phrases: &[&str]) -> bool {
     listed && !marks.iter().map(|m| &m.text).chain(&homes).any(|t| phrases.iter().all(|p| has_note(t, p)))
 }
 
+/// D58.1: a statement with no mark of its function on its row, stated on
+/// another mark as a sentence of its own that starts with `prefix` ("At
+/// L<n>:" on the nearest mark of its function, "Inside <f>:" on a caller's
+/// ƒ for a function that draws nothing) and says each of `phrases`: the ids
+/// of the marks that state it. None when the census still lists it as
+/// having no home.
+fn stated_off_row(fixture: &str, prefix: &str, phrases: &[&str]) -> Vec<String> {
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let Some(contract) = rv.facts().map(|f| f["contract"].clone()) else { return Vec::new() };
+    if contract["no_homes"].as_array().into_iter().flatten().any(|n| phrases.iter().all(|p| n["text"].as_str().is_some_and(|t| has_note(t, p)))) {
+        return Vec::new();
+    }
+    rv_elements_by_id(&svg, "").into_iter().filter(|(_, tip, ..)| tip.match_indices(prefix).any(|(i, _)| {
+        let rest = &tip[i + prefix.len()..];
+        let sentence = &rest[..[". At L", ". Inside ", " | "].iter().filter_map(|n| rest.find(n)).min().unwrap_or(rest.len())];
+        phrases.iter().all(|p| has_note(sentence, p))
+    })).map(|(id, ..)| id).collect()
+}
+
 #[test]
 fn tr1_tuple_swap_names_final_receiver() {
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["Move from the value previously taken from left to right"]);
@@ -61415,8 +61435,11 @@ fn tr1_macro_element_has_final_source() {
 #[test]
 fn tr1_static_reference_has_caller_receipt() {
     // (D46.4, migrated per D39: `fn first_prime() -> &'static u32 { &PRIMES[0] }`
-    // draws no mark and calls nothing; with no function header, the
-    // statement has no home, and the census lists it.)
+    // draws no mark and calls nothing. D58.4 homes a reference to a static
+    // on its callers' marks for the call ("Inside first: …"), but main's
+    // `first()` has none (no ƒ, no dot of the call) and D58.4 draws no new
+    // ƒ, so the census still lists it, with why. nh1's prototype homed it
+    // on a new ƒ.)
     assert!(stated_nowhere("return_static_ref", 15, &["PRIMES[0]", "returned to the caller"]), "return_static_ref: L15's return not listed as no_home");
 }
 
@@ -67431,13 +67454,13 @@ fn tr2_garbled_temporary_labels_name_what_is_borrowed() {
 /// argument with no binding and no column: a mark on its signature's row
 /// says so (rustc: `fn consume(_: D)` drops the argument when it returns,
 /// after "in consume"; E0382 using the argument after the call;
-/// `probes/q4*`). (D46.4, migrated per D39: `consume` draws no mark, and
-/// there is no function header any more: the census lists the statement
-/// as having no home.)
+/// `probes/q4*`). (D58.1, migrated per D39: `consume` draws no mark, so the
+/// statement is on the ƒ of each call of it, "Inside consume: …"; hdr2
+/// left it stated nowhere, `no_home`.)
 #[test]
 fn tr2_a_wildcard_parameter_states_the_callers_argument() {
-    assert!(stated_nowhere("folded_join_1966", 1, &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"]),
-        "folded_join_1966: consume's `_` parameter not listed as no_home");
+    let on = stated_off_row("folded_join_1966", "Inside consume:", &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"]);
+    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "folded_join_1966: consume's `_` parameter not on its calls' ƒs: {on:?}");
 }
 
 /// cx-rv3-tr2 (D53, tr1 §6 class 2): an end on an arm's path names whose
@@ -67455,13 +67478,13 @@ fn tr2_an_end_on_an_arm_path_names_its_holder() {
 /// which names its lender but not refs, the holder that keeps the
 /// reference: the census needs a sentence tagged with that borrow naming
 /// refs, and finds it on t1's dot. The `_` parameter's arrival is typed the
-/// same way; with no mark to carry it (D46.4), it is the `no_home`
-/// limitation.
+/// same way: consume draws no mark, so (D58.1) its callers' ƒs carry it.
+/// (hdr2 pinned it as the `no_home` limitation.)
 #[test]
 fn tr2_the_census_types_statements_by_effect_and_role() {
     use common::contract::check;
     for (fixture, class, var, role) in [("iter_mut_holder_1399", "borrow", "t1", "holder named by dot t1@L14 (refs)"),
-        ("folded_join_1966", "param", "_", "limitation:no_home")] {
+        ("folded_join_1966", "param", "_", "source named by fn @L")] {
         let rv = run_with_local_backend(fixture);
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
         let judged = check(fixture, &rv.timeline_panel_string(), contract);
@@ -67828,9 +67851,10 @@ fn lfc_lenient_transfers_are_stated() {
     let svg = run_with_local_backend("index_assign").timeline_panel_string();
     check_review_tip(&svg, "v@L16:dot:", &["v[0] is assigned a copy of *z, only if indexing succeeds"], &["v[0] is assigned a new value"]);
     // (D46.4, migrated per D39, cx-rv3-intR4: cell() draws no mark and
-    // makes no call on L52, and there is no function header any more, so
-    // the statement has no home; the census lists it, named by the place
-    // the value flow says the reborrow denotes.)
+    // makes no call on L52. D58.4 homes a reference to a static on its
+    // callers' marks for the call, but no call of cell() has one and D58.4
+    // draws no new ƒ, so the census lists it, named by the place the value
+    // flow says the reborrow denotes.)
     assert!(stated_nowhere("return_nested_place", 52, &["a mutable reference to GRID[1][0] is returned to the caller"]),
         "cell()'s returned reference is listed as no_home");
 }
@@ -68106,4 +68130,130 @@ fn intr4_a_stroke_note_is_on_every_piece_of_its_stroke() {
     for (id, tip, ..) in &pieces {
         assert!(tip.contains("At L43: if the function returns through the `return` at L43, s and r go out of scope here"), "{id}: {tip}");
     }
+}
+
+/// cx-rv3-nh2 (D58.4): a statement with no mark of its function on its row
+/// goes on the nearest mark of its function, "At L<n>: …", only for the
+/// classes D58.4 homes: code that never runs, an owned argument of a `_`
+/// parameter, a reference to a static, an element of a returned `vec!`'s
+/// `Vec`, and a temporary's drop where paths merge. A temporary's drop
+/// goes only on a column of one of its operands (by MIR), with its path
+/// named (G3), never "on this path", which would read as the other mark's
+/// path. (hdr2/intR6 left all of these stated nowhere, `no_home`; nh1's
+/// prototype put the temporary drops on the nearest mark, any column,
+/// still "on this path".)
+#[test]
+fn nh2_temporary_drops_name_their_path_on_an_operand_column() {
+    // (rustc, cx-rv3-nh2 `probes/match_arm_drops.rs`: `match (x, y) { (Some(a),
+    // Some(b)) => …, _ => … }` with Drop-printing payloads drops the tuple's
+    // remaining parts at the match's end only after the `_` arm; after the
+    // first arm both payloads were moved into a and b.)
+    assert_eq!(stated_off_row("match_tuple_literal_moves", "At L7:",
+        &["on the _ arm, the initialized parts remaining in the temporary created by (x, y) are dropped."]), vec!["x@L4:dot:move".to_owned()]);
+    let svg = run_with_local_backend("match_tuple_literal_moves").timeline_panel_string();
+    // (Not on a binding of the other arm, where nothing remains to drop.)
+    forbid_on(&svg, "a@L5", &["the temporary created by (x, y)"]);
+    forbid_on(&svg, "", &["At L7: on this path", "At L7: On this path"]);
+    // (A match with one arm: every path that reaches L28 drops the whole
+    // tuple, so no path is named.)
+    assert_eq!(stated_off_row("tuple_scrutinee_drops", "At L28:", &["the temporary created by (x, y) is dropped."]),
+        vec!["x@L26:dot:move".to_owned()]);
+    forbid_on(&run_with_local_backend("tuple_scrutinee_drops").timeline_panel_string(), "", &["At L28: on this path", "dropped here. • At L28"]);
+    // (A temporary built from no variable, `for _ in vec![1]`: no operand
+    // column; listed, with why.)
+    let rv = run_with_local_backend("for_head_moved_1129_1164");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    assert!(contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"].as_str().is_some_and(|t| t.contains("temporary created by vec![1]"))
+        && n["why"].as_str().is_some_and(|w| w.contains("none of whose operands is a variable"))), "{:?}", contract["no_homes"]);
+}
+
+/// cx-rv3-nh2 (D58.4): a value moved into a returned `vec!`'s element is
+/// moved into the `Vec` that `vec!` creates, never into "element 0 of the
+/// caller" (the caller gets the `Vec`). `fn make() -> Vec<String> {
+/// vec![String::from(..)] }` draws nothing, so the statement goes on each
+/// of its calls' marks in its callers, "Inside make: …". Its `Vec`'s
+/// return to the caller is implied by the caller's dot that receives
+/// make's result: recorded as omitted, with that mark, not drawn.
+#[test]
+fn nh2_vec_elements_are_the_vecs_and_the_return_is_implied() {
+    let on = stated_off_row("if_let_temp_exit_fork_1360", "Inside make:",
+        &["move from the value returned by String::from to element 0 of the Vec that vec! creates"]);
+    assert!(on.len() >= 10 && on.iter().all(|id| id.starts_with("(temporary)@L") && id.contains(":dot:")), "{on:?}");
+    let rv = run_with_local_backend("if_let_temp_exit_fork_1360");
+    let svg = rv.timeline_panel_string();
+    forbid_on(&svg, "", &["element 0 of the caller", "element 1 of the caller"]);
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    for list in ["no_homes", "implied"] {
+        assert!(contract[list].as_array().into_iter().flatten().all(|n| !n["text"].as_str().unwrap_or("").contains("element 0 of the caller")), "{list}: {:?}", contract[list]);
+    }
+    let implied: Vec<_> = contract["implied"].as_array().into_iter().flatten()
+        .filter(|n| n["text"].as_str().is_some_and(|t| t.contains("the value created by vec! is returned to the caller"))).collect();
+    assert!(implied.len() == 1 && implied[0]["class"] == "T-vec" && implied[0]["by"]["elem"] == "dot" && implied[0]["by"]["var"] == "(temporary)", "{implied:?}");
+    forbid_on(&svg, "", &["Inside make: the value created by vec! is returned to the caller"]);
+    // (The census accepts it only through that drawn mark.)
+    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "CENSUS.STORE"
+        && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by dot:(temporary)@L"))), "no omitted store");
+}
+
+/// cx-rv3-nh2 (D58.4): what the caller's mark for the call already states
+/// is recorded as omitted, implied by that mark, not drawn: a reference
+/// passed for a `_` parameter (the caller's lend says the borrow ends when
+/// the call returns), a constant returned. Never a new ƒ (D46.4's
+/// correction): where no call has a mark, the statement is listed, with
+/// why. A function that draws nothing and nothing calls is listed too.
+#[test]
+fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
+    // (`fn read(_: &Vec<String>)`, called at each `read(&v)`.)
+    let rv = run_with_local_backend("aggregate_hold_end_1941");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    let w: Vec<_> = contract["implied"].as_array().into_iter().flatten().filter(|n| n["class"] == "W-ref" && n["line"].as_u64() == Some(3)).collect();
+    assert!(w.len() == 1 && w[0]["by"]["elem"] == "fn", "{w:?}");
+    forbid_on(&rv.timeline_panel_string(), "", &["Inside read:", "read never uses it"]);
+    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["token"] == "wild:1" && c["fn_line"].as_u64() == Some(3)
+        && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by fn@L"))), "the `_` parameter's census item isn't omitted");
+    // (`fn make() -> P { P { a: 1 } }`: main's `make()` calls have no ƒ and
+    // no dot, so nothing implies it and no ƒ is drawn for it.)
+    let rv = run_with_local_backend("borrow_call_result_no_drop_1155");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    assert!(contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"] == "1 is returned to field a of the return value for the caller"
+        && n["why"].as_str().is_some_and(|w| w.contains("no call of its function has a mark"))), "{:?}", contract["no_homes"]);
+    assert!(rv_elements_by_id(&rv.timeline_panel_string(), ">make@").is_empty(), "a ƒ drawn for make()");
+    // (`fn g(_: i32, _: &String, P { .. }: P) {}` draws nothing and no
+    // function calls it.)
+    let rv = run_with_local_backend("unbound_param_drop_1243");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    let listed: Vec<_> = contract["no_homes"].as_array().into_iter().flatten()
+        .filter(|n| n["line"].as_u64() == Some(9) && n["text"].as_str().is_some_and(|t| t.contains("g never uses it"))).collect();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.iter().all(|n| n["why"].as_str().is_some_and(|w| w.contains("no function in this crate calls it"))), "{listed:?}");
+}
+
+/// cx-rv3-nh2 (D58.4): the three high-value classes are homed. An owned
+/// argument moved into `_` is dropped when the callee returns (rustc,
+/// nh1's `probes/wild_inside.rs`: "in consume", then "drop a", before the
+/// caller goes on), said on each call's ƒ; code that never runs is said on
+/// the nearest mark of its function; a reference to a static, on its
+/// callers' marks.
+#[test]
+fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
+    let on = stated_off_row("folded_join_1966", "Inside consume:", &["it is dropped when consume returns"]);
+    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+    assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs"]), vec!["x@L6:dot:move".to_owned()]);
+    let on = stated_off_row("rv3_v2_reference_contents", "Inside opaque:", &["a shared reference to GLOBAL is returned to the caller"]);
+    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+}
+
+/// cx-rv3-nh2 (D58.4): a loop that draws nothing (`fn spin() -> ! { loop
+/// {} }`) gets no one-pass note, and NOTE.LOOP is exempt for it,
+/// `exempt:draws_nothing`. (nh1's prototype stated a note there, on a new
+/// ƒ: "Inside spin: RustViz draws one pass through this loop".)
+#[test]
+fn nh2_a_loop_that_draws_nothing_is_exempt_from_its_note() {
+    let rv = run_with_local_backend("never_fn_call_1553");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "NOTE.LOOP" && c["disposition"] == "exempt:draws_nothing"),
+        "no exempt NOTE.LOOP");
+    forbid_on(&rv.timeline_panel_string(), "", &["Inside spin:"]);
+    let judged = common::contract::check("never_fn_call_1553", &rv.timeline_panel_string(), &contract);
+    assert!(judged.iter().filter(|j| j.kinds.iter().any(|k| k == "note:loop")).all(|j| j.missing.is_empty()), "NOTE.LOOP still missing");
 }
