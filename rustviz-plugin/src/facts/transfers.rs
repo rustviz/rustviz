@@ -650,6 +650,23 @@ impl<'tcx> Labels<'_, 'tcx> {
         self.origin(p, traced, at, seen)
     }
 
+    /// The place a reborrow `&mut *t` of a compiler temporary's reference
+    /// denotes: the place that reference was taken of, by the value-flow
+    /// service (`unsafe { &mut GRID[1][0] }` as a function's result
+    /// reborrows `_3 = &mut (*_4)[_5][_7]` three times), cx-rv3-lfC.
+    fn reborrowed(&self, p: Place<'tcx>, at: Location) -> Option<String> {
+        if self.facts.bindings.locals.contains_key(&p.local) || p.projection.first() != Some(&ProjectionElem::Deref) { return None; }
+        let traced = self.flow.flow.place_of(p, at, crate::facts::flow::Stop::At(&self.stop)).definite()?.clone();
+        // (Named where the first of those borrows was taken: its index
+        // temporaries' storage can be dead by the reborrow, as W1 names a
+        // referent where it was issued.)
+        let issued = traced.through.first().copied().unwrap_or(at);
+        match traced.origin {
+            crate::facts::flow::Origin::Place(q) | crate::facts::flow::Origin::Temporary(q) if q.local != p.local => self.place(q, issued, BTreeSet::from([p.local])),
+            _ => None,
+        }
+    }
+
     /// What the temporary place `p` holds at `at`, as a value: a binding's
     /// value is moved or copied out of it, a call's result is that result.
     fn contents(&self, p: Place<'tcx>, at: Location) -> Option<String> {
@@ -882,6 +899,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             let StatementKind::Assign(a) = &st.kind else { continue };
             let borrowed = if let Rvalue::Ref(_, kind, p) = a.1 {
                 labels.place(p, Location { block: bb, statement_index: i }, BTreeSet::new())
+                    .or_else(|| labels.reborrowed(p, Location { block: bb, statement_index: i }))
                     .map(|name| format!("a {} reference to {name}", if matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }) { "mutable" } else { "shared" }))
             } else { None };
             // A binding that borrows (part of) a compiler temporary: what that

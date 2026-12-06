@@ -2806,7 +2806,9 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
     let place = styled_name_html(&write.place);
     let reference = styled_name_html(&write.reference);
     let target = write.referent.as_ref().map(|name| styled_name_html(name));
-    let mut text = if write.update {
+    let mut text = if write.update && target.is_none() && write.passed_as.is_some() {
+        format!("{place} is modified through {reference}")
+    } else if write.update {
         format!("{} is modified through {reference} (at {place})",
             target.unwrap_or_else(|| format!("The value at {place}")))
     } else {
@@ -2814,8 +2816,16 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
             .map(|name| format!(", changing {name}")).unwrap_or_default();
         format!("{place} is assigned a new value through {reference}{target}")
     };
-    if write.caller_referent {
-        text.push_str(" in the caller's value");
+    match &write.passed_as {
+        // (A reference made from a parameter that has since been repointed
+        // still points where the parameter pointed then.)
+        Some((param, repointed)) => {
+            let param = styled_name_html(param);
+            text.push_str(&format!(", in the caller's value passed as {param}"));
+            if *repointed { text.push_str(&format!(" ({reference} still points there, not where {param} points now)")); }
+        }
+        None if write.caller_referent => text.push_str(" in the caller's value"),
+        None => {}
     }
     if write.drops_old {
         text.push_str("; the old value is dropped and the new one stored there");
@@ -7656,8 +7666,8 @@ fn code_html(name: &str) -> String {
 /// them plain. `None` for a name that is code as a whole (`x`, `p.q`, `*r`).
 fn phrase_html(name: &str) -> Option<String> {
     // The phrases that are words from end to end.
-    const WORDS: [&str; 12] = ["a shared reference", "a mutable reference", "the inline closure call", "an implicit dereference", "the match", "a comparison", "the caller", "a temporary value", "a tuple", "an array", "a reference",
-        "the return value for the caller"];
+    const WORDS: [&str; 14] = ["a shared reference", "a mutable reference", "the inline closure call", "an implicit dereference", "the match", "a comparison", "the caller", "a temporary value", "a tuple", "an array", "a reference",
+        "the return value for the caller", "the indexing", "the implicit dereference"];
     if WORDS.contains(&name) { return Some(name.to_owned()); }
     // " on the successful `?` path" after a place.
     if let Some(head) = name.strip_suffix(" on the successful `?` path") {
@@ -7665,10 +7675,11 @@ fn phrase_html(name: &str) -> Option<String> {
         return Some(format!("{head} on the successful `?` path"));
     }
     // Words, then a place: "a shared reference to REST".
-    const LEADS: [&str; 16] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
+    const LEADS: [&str; 20] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
         "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
         "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call ",
-        "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index "];
+        "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index ",
+        "a reference in ", "the static ", "the indexing ", "the dereference "];
     for lead in LEADS {
         if let Some(rest) = name.strip_prefix(lead) {
             if rest.is_empty() { return None; }
@@ -7677,6 +7688,12 @@ fn phrase_html(name: &str) -> Option<String> {
         }
     }
     if name == "the if let" { return Some(format!("the {}", code_html("if let"))); }
+    // "the second of the 2 temporaries created by REST" (D25).
+    if let Some((head, rest)) = name.strip_prefix("the ").and_then(|r| r.split_once(" temporaries created by ")) {
+        if head.split_once(" of the ").is_some_and(|(ordinal, n)| !ordinal.contains(' ') && n.chars().all(|c| c.is_ascii_digit())) {
+            return Some(format!("the {head} temporaries created by {}", phrase_or_code(rest)));
+        }
+    }
     // "the expression `a + b`", like "the result of".
     if let Some(expr) = name.strip_prefix("the expression `").and_then(|r| r.strip_suffix('`')) {
         return Some(format!("the expression `{}`", code_html(expr)));
@@ -7868,7 +7885,8 @@ pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
     match (method, expression) {
         ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", Some(e)) => format!("the comparison {e}"),
         ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", None) => "a comparison".to_owned(),
-        ("index" | "index_mut", Some(e)) => format!("the index {e}"),
+        // (D52: the construct as D52 names it, as the end sentences do.)
+        ("index" | "index_mut", Some(e)) => format!("the indexing {e}"),
         ("index" | "index_mut", None) => "an index expression".to_owned(),
         ("deref" | "deref_mut", Some(e)) => e.to_owned(),
         ("deref" | "deref_mut", None) => "an implicit dereference".to_owned(),

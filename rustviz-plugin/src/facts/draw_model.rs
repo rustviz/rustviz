@@ -1800,7 +1800,7 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
 }
 
 /// D19: the words for an operator the student wrote, around its expression
-/// in backticks (`the comparison `a == b``, `the index `v[i]``, `*r`), at
+/// in backticks (`the comparison `a == b``, `the indexing `v[i]``, `*r`), at
 /// the operator's call `at`. `None` for any other call.
 pub(crate) fn operator_phrase_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
     let TerminatorKind::Call { func, fn_span, .. } = &body.basic_blocks.get(at.block)?.terminator.as_ref()?.kind else { return None };
@@ -1822,7 +1822,7 @@ pub(crate) fn operator_phrase(method: &str, expression: &str) -> String {
     let code = format!("`{expression}`");
     match method {
         "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp" => format!("the comparison {code}"),
-        "index" | "index_mut" => format!("the index {code}"),
+        "index" | "index_mut" => format!("the indexing {code}"),
         "deref" | "deref_mut" => code,
         m if m.ends_with("_assign") => format!("the compound assignment {code}"),
         _ => format!("the expression {code}"),
@@ -1853,31 +1853,52 @@ fn index_expression_span<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, brackets: r
 /// on from `at` (as `operator_consumer_at` follows it) to an operator
 /// trait's method of that name.
 pub(crate) fn operator_borrower_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location, callee: &str) -> Option<(String, Option<String>)> {
-    let method = callee.strip_suffix("()")?;
-    let mut block = at.block;
-    for _ in 0..8 {
-        let terminator = body.basic_blocks.get(block)?.terminator.as_ref()?;
-        let next = match &terminator.kind {
-            TerminatorKind::Call { func, target, fn_span, .. } => {
-                if let Some((def, _)) = func.const_fn_def().filter(|(def, _)| tcx.item_name(*def).as_str() == method) {
-                    let trait_path = tcx.def_path_str(tcx.trait_of_assoc(def)?);
-                    let operator = ["ops::", "cmp::PartialEq", "cmp::PartialOrd"].iter()
-                        .any(|t| trait_path.strip_prefix("std::").or_else(|| trait_path.strip_prefix("core::")).is_some_and(|rest| rest.starts_with(t)));
-                    if !operator { return None; }
-                    // (An operator method the source calls by name, `a.eq(&b)`, is
-                    // a call the student wrote: its own words name it.)
-                    let written_by_name = !fn_span.from_expansion()
-                        && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| s.contains(&format!("{method}(")));
-                    return (!written_by_name).then(|| (method.to_owned(), operator_expression_at(tcx, body, body.terminator_loc(block))));
+    // (D52: a holder the facts name by its operator's symbol, `[]` for
+    // `v[0]`'s `index_mut`, as `callee_name` gives it.)
+    let method = callee.strip_suffix("()").unwrap_or(callee);
+    let symbol = !method.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if !symbol && !callee.ends_with("()") { return None; }
+    let named = |item: &str| if symbol { operator_symbol(item) == Some(method) } else { item == method };
+    // (A borrow made into a temporary, `_3 = &slots`, goes into the call
+    // that takes that temporary: not an earlier call of the same method,
+    // `slots[*slots[0]]`'s inner indexing, cx-rv3-lfC.)
+    let made = body.basic_blocks.get(at.block)?.statements.get(at.statement_index).and_then(|st| match &st.kind {
+        StatementKind::Assign(a) if matches!(a.1, Rvalue::Ref(..)) => a.0.as_local(),
+        _ => None,
+    });
+    // (The call found, if any: then its words, or none for a call that
+    // isn't an operator's, or that the source calls by name.)
+    let find = |taker: Option<Local>| -> Option<Option<(String, Option<String>)>> {
+        let mut block = at.block;
+        for _ in 0..8 {
+            let terminator = body.basic_blocks.get(block)?.terminator.as_ref()?;
+            let next = match &terminator.kind {
+                TerminatorKind::Call { func, target, fn_span, args, .. } => {
+                    if let Some((def, _)) = func.const_fn_def().filter(|(def, _)| named(tcx.item_name(*def).as_str()))
+                        .filter(|_| taker.is_none_or(|local| args.iter().any(|a| a.node.place().is_some_and(|p| p.local == local)))) {
+                        let method = tcx.item_name(def).to_string();
+                        let Some(trait_path) = tcx.trait_of_assoc(def).map(|t| tcx.def_path_str(t)) else { return Some(None) };
+                        let operator = ["ops::", "cmp::PartialEq", "cmp::PartialOrd"].iter()
+                            .any(|t| trait_path.strip_prefix("std::").or_else(|| trait_path.strip_prefix("core::")).is_some_and(|rest| rest.starts_with(t)));
+                        if !operator { return Some(None); }
+                        // (An operator method the source calls by name, `a.eq(&b)`, is
+                        // a call the student wrote: its own words name it.)
+                        let written_by_name = !fn_span.from_expansion()
+                            && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| s.contains(&format!("{method}(")));
+                        return Some((!written_by_name).then(|| (method.clone(), operator_expression_at(tcx, body, body.terminator_loc(block)))));
+                    }
+                    (*target)?
                 }
-                (*target)?
-            }
-            TerminatorKind::Goto { target } => *target,
-            _ => return None,
-        };
-        block = next;
-    }
-    None
+                TerminatorKind::Goto { target } => *target,
+                _ => return None,
+            };
+            block = next;
+        }
+        None
+    };
+    // (Else, where the temporary is passed on through another, the first
+    // call of that method, as before.)
+    made.and_then(|_| find(made)).or_else(|| find(None)).flatten()
 }
 
 /// D19: the operator expression a value moved at `at` goes into: the
@@ -2192,6 +2213,18 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
         rustc_hir::ExprKind::Path(rustc_hir::QPath::Resolved(None, path)) if matches!(path.res, rustc_hir::def::Res::Local(_)) => snippet(r.span),
         _ => None,
     });
+    // (cx-rv3-lfC: else the place the stored value comes from, by MIR, a
+    // copy or a move of a named place: `*z` for `v[0] = *z`.)
+    let stored = || {
+        let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|st| &st.kind) else { return None };
+        let Rvalue::Use(op) = &a.1 else { return None };
+        let stop: BTreeSet<Local> = facts.bindings.locals.keys().copied().collect();
+        let traced = flow.flow.value(op.place()?, at, super::flow::Stop::At(&stop)).definite()?.clone();
+        let super::flow::Origin::Place(source) = traced.origin else { return None };
+        let copied = traced.copied || matches!(op, rustc_middle::mir::Operand::Copy(_));
+        resolved_place_label(tcx, body, facts, source).map(|(label, _)| if copied { format!("a copy of {label}") } else { label })
+    };
+    let value = value.or_else(stored);
     if lhs_span.from_expansion() { return None; }
     let place = tcx.sess.source_map().span_to_snippet(lhs_span).ok()?.split_whitespace().collect::<Vec<_>>().join(" ");
     let ty = lhs.ty(body, tcx).ty;
@@ -2500,6 +2533,37 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     if scope.as_ref().is_some_and(|end| !end.effect.runs()) { how = "nothing_to_drop"; }
     Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope })
+}
+
+/// D25 (cx-rv3-lfC): temporaries one row makes from the same expression,
+/// `moved(&mut vec![String::new()], &mut vec![String::new()])`, are
+/// different values; each drop names its temporary by its place in
+/// evaluation order, which MIR gives: a creation that dominates another
+/// runs first. (Where the creations aren't so ordered, nothing changes.)
+fn tell_temporaries_apart(body: &Body<'_>, facts: &BodyFacts, drops: &mut [DropRecord]) {
+    const LEAD: &str = "the temporary created by ";
+    const ORDINALS: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+    let doms = body.basic_blocks.dominators();
+    let created = |local: Local| facts.temps.iter().find(|t| t.local == local).and_then(|t| t.created_at.first().copied());
+    let runs_before = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location|
+        if a.block == b.block { a.statement_index < b.statement_index } else { doms.dominates(a.block, b.block) };
+    let mut groups: BTreeMap<(usize, String), BTreeSet<Local>> = BTreeMap::new();
+    for d in drops.iter().filter(|d| d.temporary && d.label.contains(LEAD)) {
+        groups.entry((d.row, d.label.clone())).or_default().insert(d.place.local);
+    }
+    for ((row, label), locals) in groups.into_iter().filter(|(_, locals)| locals.len() > 1 && locals.len() <= ORDINALS.len()) {
+        let Some(mut order) = locals.iter().map(|&l| created(l).map(|at| (l, at))).collect::<Option<Vec<_>>>() else { continue };
+        order.sort_by(|a, b| if runs_before(a.1, b.1) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+        if !order.windows(2).all(|w| runs_before(w[0].1, w[1].1)) { continue; }
+        let Some((part, what)) = label.split_once(LEAD) else { continue };
+        let n = order.len();
+        for (k, (local, _)) in order.iter().enumerate() {
+            let named = format!("{part}the {} of the {n} temporaries created by {what}", ORDINALS[k]);
+            for d in drops.iter_mut().filter(|d| d.temporary && d.row == row && d.label == label && d.place.local == *local) {
+                d.label = named.clone();
+            }
+        }
+    }
 }
 
 /// S2: the construct a `let` binding's initializer is (`let s = if …`,
@@ -4304,7 +4368,8 @@ pub(crate) struct OwnerWrite {
     /// returning for an index out of bounds: the store runs only if it returns.
     pub indexed: bool,
     /// tr2: the replacement as the student wrote it, where it is a call's
-    /// result (`the value String::from returns`) or a variable (`s`).
+    /// result (`the value String::from returns`) or a variable (`s`); else
+    /// the named place MIR copies or moves it from (`a copy of *z`).
     pub value: Option<String>,
 }
 
@@ -4973,6 +5038,16 @@ pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
 /// sole predecessors starts at that edge. `None` where paths merge first.
 fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock)
     -> Option<(rustc_middle::mir::Location, String, bool)> {
+    bool_test(tcx, body, facts, block, false)
+}
+
+/// `bool_edge`, also through the temporary the test's block fills from the
+/// place written (`_9 = copy _2; switchInt(move _9)` for `if d`), for an
+/// exit's scope ends (cx-rv3-lfC N8). (G3's arrow conditions keep
+/// `bool_edge`: new conditions there reorder the arrow records, which moves
+/// drawn arrows onto the wrong columns in `p4_one_row_boxes`; a follow-up.)
+pub(crate) fn bool_test<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock,
+    through_temps: bool) -> Option<(rustc_middle::mir::Location, String, bool)> {
     let mut at = block;
     let mut seen = BTreeSet::new();
     while seen.insert(at) {
@@ -4982,7 +5057,17 @@ fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bloc
             let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
             let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
             if yes == no || at != yes && at != no { return None; }
-            let (name, _) = resolved_place_label(tcx, body, facts, place)?;
+            // (The test's operand, a temporary the block fills from the
+            // place written, `_9 = copy _2` for `if d`.)
+            let tested = place.as_local().and_then(|local| body[pred].statements.iter().rev().find_map(|st| match &st.kind {
+                StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
+                    Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p)) => Some(*p),
+                    _ => None,
+                },
+                _ => None,
+            })).filter(|p| p.ty(body, tcx).ty.is_bool());
+            let (name, _) = resolved_place_label(tcx, body, facts, place)
+                .or_else(|| tested.filter(|_| through_temps).and_then(|p| resolved_place_label(tcx, body, facts, p)))?;
             return Some((body.terminator_loc(pred), name, at == yes));
         }
         at = pred;
@@ -9755,6 +9840,7 @@ impl BodyModel {
                     _ => false,
                 }).map(|t| t.id.clone()).collect();
         }
+        tell_temporaries_apart(body, facts, &mut drop_records);
         Self {
             sites: arena, effect_ids, exit_points: exit_points.clone(),
             column_places: {

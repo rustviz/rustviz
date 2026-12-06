@@ -31163,11 +31163,12 @@ fn hidden_partial_exit_1904() {
         "p can't be used as a whole",
         "p still owns p.b",
     ], &["p is the owner of the resource"]);
-    // RV3_SINGLE: MIR keeps exit's unwind edge, so the dot also states the
-    // (true) panic case; the program-ending case still drops nothing.
+    // RV3_SINGLE: MIR keeps exit's unwind edge; the (true) panic case is an
+    // unwind note, stated only with RV_UNWIND_NOTES=1 (D41, cx-rv3-lfC); the
+    // program-ending case drops nothing.
     check_review_tip(&svg, "p.b@L8:dot:owner_go_out_of_scope", if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
-        &["std::process::exit doesn't return here", "if it never ends or ends the program, it is never dropped"]
-    } else { &["p.b's resource is never dropped"] }, &["Its resource is dropped"]);
+        &["std::process::exit doesn't return here", "if it never ends or ends the program, p.b's resource is never dropped"]
+    } else { &["p.b's resource is never dropped"] }, &["Its resource is dropped", "If it panics"]);
     check_review_tip(&svg, "p@L8:dot:owner_go_out_of_scope", &["whatever p still holds is never dropped"],
         &["p's resource is never dropped"]);
 }
@@ -54652,11 +54653,19 @@ fn temp_review_cleanup_follows_each_propagating_edge() {
     }
     assert!(missing.is_empty(), "missing cleanup of the live String in {missing:?}");
     let svg = rv.timeline_panel_string();
+    // (Single mode, D41: the cleanup of `f()`, which may panic, is an unwind
+    // note, only with RV_UNWIND_NOTES=1; without it, what the program ending
+    // leaves, cx-rv3-lfC.)
     check_review_tip(&svg, "(temporary)@L61:dot:owner_go_out_of_scope", &[
         "this call never returns",
         mode_text("kept alive past the end of its statement", "kept this temporary alive past the end of its statement"),
-        "If the call unwinds, the temporary is dropped during cleanup",
-    ], &[]);
+        mode_text("If the call unwinds, the temporary is dropped during cleanup", "If the call never ends or ends the program, the temporary is never dropped"),
+    ], if single_mode() { &["unwinds", "If f panics"] } else { &[] });
+    if single_mode() {
+        let json = render_with_env("rv3_temporary_review", &[("RV_UNWIND_NOTES", "1")]);
+        check_review_tip(json["timeline_panel"].as_str().unwrap(), "(temporary)@L61:dot:owner_go_out_of_scope",
+            &["this call never returns", "If the call unwinds, the temporary is dropped during cleanup"], &[]);
+    }
     assert!(rv_elements(&svg, "(temporary)@L62:dot:owner_go_out_of_scope").is_empty(),
         "the diverging call has no normal successor to the closing brace");
 }
@@ -59196,8 +59205,10 @@ fn contract_calibration_cal1o() {
         // points to: "it uses this borrow for the last time here".)
         ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, NoMissing("REL.R2", &["it"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, NotRequired("PART.R2", &["partial"])),
-        ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "true"])),
-        ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "false"])),
+        // (cx-rv3-lfC: each exit end now names the test outcome it is
+        // reached by, "… at L43 when d is true, …": met.)
+        ("C036", "early_return_field_1141", "dot", "e", 43, NoMissing("DROP.C1", &["d", "true"])),
+        ("C036", "early_return_field_1141", "dot", "e", 43, NoMissing("DROP.C1", &["d", "false"])),
         // Misses: false or incomplete marks the check passed.
         // (intU10: mf4 repaired P002, "b goes out of scope. Its resource is
         // dropped" is now on the one-row block's dot, so nothing is missing.)
@@ -63358,9 +63369,13 @@ fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
     // a mark of that row: s's own drop mark where its stroke crosses it.)
     let svg = run_with_local_backend("match_diverging_arm").timeline_panel_string();
     assert!(!d44_marks_stating(&svg, 15, "As the panic unwinds, s goes out of scope here; s's resource is dropped here").is_empty(), "s's drop at the panic");
-    // (process::exit: p.a was moved, so p still holds only p.b.)
+    // (process::exit: p.a was moved, so p still holds only p.b. The panic
+    // case is an unwind note, D41: only with RV_UNWIND_NOTES=1, cx-rv3-lfC.)
     let svg = run_with_local_backend("drop_hidden_exit_1904").timeline_panel_string();
-    check_review_tip(&svg, "p@L8:dot:", &["If it panics, whatever p still holds is dropped as the panic unwinds"],
+    check_review_tip(&svg, "p@L8:dot:", &["If it never ends or ends the program, whatever p still holds is never dropped"],
+        &["p's resource is dropped", "holds no resource", "If it panics"]);
+    let json = render_with_env("drop_hidden_exit_1904", &[("RV_UNWIND_NOTES", "1")]);
+    check_review_tip(json["timeline_panel"].as_str().unwrap(), "p@L8:dot:", &["If it panics, whatever p still holds is dropped as the panic unwinds"],
         &["p's resource is dropped", "holds no resource"]);
 }
 
@@ -63672,7 +63687,7 @@ fn single_fx1_item4_borrowers_are_never_a_trait_method() {
     // implicit dereference that made it.)
     check_review_tip(&svg, "s1@L48:dot:static_lend", &["s1's resource is immutably borrowed by h.name"], &["deref()", "the call deref", "an implicit dereference"]);
     let svg = run_with_local_backend("holder_borrows_1094").timeline_panel_string();
-    check_review_tip(&svg, "shelf.items@L47:dot:", &["shelf.items's resource is immutably borrowed by the index shelf.items[0]"], &["index()", "the call index"]);
+    check_review_tip(&svg, "shelf.items@L47:dot:", &["shelf.items's resource is immutably borrowed by the indexing shelf.items[0]"], &["index()", "the call index"]);
     let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
     check_review_tip(&svg, "guard@L48:dot:", &["guard's resource is mutably borrowed by *guard"], &["deref_mut()", "the call deref_mut"]);
     let svg = run_with_local_backend("p4_arm_review").timeline_panel_string();
@@ -68017,4 +68032,143 @@ fn lf2_a_closure_type_is_named_by_its_line_not_a_path() {
     if !single_mode() {
         check_review_tip(&svg, "(temporary)@L36", &["This temporary closure at L36 is dropped at the end of this statement"], &["{closure@", "/"]);
     }
+}
+
+/// cx-rv3-lfC (ver12 N7): a tooltip is HTML, escaped once. A name that was
+/// already styled and then styled again showed the student its markup as
+/// text: "borrowed by a reference in a &lt;span style=…&gt;Some&lt;/span&gt;
+/// value" (intR3: 9 marks in 6 fixtures, single mode, all from the D53
+/// aggregate holder). No fixture's tooltip may show `<span` or `&lt;span`
+/// once the browser has decoded it.
+#[test]
+fn corpus_tooltips_show_no_markup_as_text() {
+    let names = all_fixtures();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut found = Vec::new();
+    for name in &names {
+        let Ok(rv) = render_cell(name) else { continue };
+        for tip in timeline_tooltips(&rv.timeline_panel_string()) {
+            if tip.contains("<span") || tip.contains("&lt;span") {
+                found.push(format!("{name}: {tip}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{} tooltips show escaped markup:\n  {}", found.len(), found.join("\n  "));
+    let svg = run_with_local_backend("branch_destructure_lenders_1405").timeline_panel_string();
+    if single_mode() {
+        check_review_tip(&svg, "w1@L30:dot:", &["w1's resource is immutably borrowed by a reference in a Some value"], &["span", "&lt;", "&amp;"]);
+    }
+}
+
+/// cx-rv3-lfC W1: a reference made from a parameter before the parameter is
+/// repointed still points where the parameter pointed then: `let old = &mut
+/// *slot; slot = next; … old.left += 2` changes the caller's value passed as
+/// slot, never next's (rustc witness, cx-rv3-lfC.artifacts/probes/rustc/w1:
+/// `first = Pair { left: 2, .. }, next = Pair { left: 1, .. }`). intR3 said
+/// "next.left is modified through old" and hedged next's and last's dots.
+#[test]
+fn lfc_a_stale_reborrow_writes_where_it_was_taken() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("p4_reference_segments").timeline_panel_string();
+    for (id, reference, param) in [("old@L22:dot:", "old", "r"), ("before@L47:dot:", "before", "r"), ("old@L124:dot:", "old", "slot")] {
+        check_review_tip(&svg, id, &[&format!("{reference}.left is modified through {reference}, in the caller's value passed as {param} ({reference} still points there, not where {param} points now)")],
+            &["next.left is modified", "last.left is modified"]);
+    }
+    for gone in ["next@L22:dot:write_through_ref", "next@L47:dot:write_through_ref", "last@L47:dot:write_through_ref", "next@L124:dot:write_through_ref"] {
+        assert!(rv_elements_by_id(&svg, gone).is_empty(), "{gone}: a write through a reference that never points there");
+    }
+    for (id, tip, ..) in rv_elements_by_id(&svg, "") {
+        assert!(!tip.contains("when old points into it") && !tip.contains("when before points into it"), "{id}: {tip}");
+    }
+}
+
+/// cx-rv3-lfC N8: `let n = 'outer: loop { … break 'outer if d { a } else { b }; }`
+/// moves a or b into n (MIR `_3 = move _5` / `_3 = move _6`); n keeps it and
+/// is used after the loop (Drop witness, probes/rustc/n8: d true drops "bb"
+/// at the break and n holds "a"; d false drops "a", n holds "bb"). intR3 said
+/// "n's resource is moved", drew neither of rv3's a>n and b>n arrows (D42),
+/// and stated both of a's outcomes at the break with no condition.
+#[test]
+fn lfc_a_break_value_moves_into_the_binding() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("rv3_issues/1794_break_value_if_drops").timeline_panel_string();
+    check_review_tip(&svg, "n@L6:dot:", &["n acquires ownership of a resource (on the If / If path)", "n acquires ownership of a resource (on the If / Else path)"],
+        &["n's resource is moved"]);
+    for arrow in ["a>n@L6:arrow:move", "b>n@L6:arrow:move"] {
+        assert_eq!(rv_elements_by_id(&svg, arrow).len(), 1, "{arrow}: rv3 draws it");
+    }
+    check_review_tip(&svg, "a@L5:dot:", &["If the loop ends through the `break` at L5 when d is true, a goes out of scope here; no resource is dropped because its value was moved out",
+        "If the loop ends through the `break` at L5 when d is false, a goes out of scope here; a's resource is dropped here"], &["break` at L5, a goes out of scope"]);
+    check_review_tip(&svg, "b@L5:dot:", &["If the loop ends through the `break` at L5 when d is true, b goes out of scope here; b's resource is dropped here",
+        "If the loop ends through the `break` at L5 when d is false, b goes out of scope here; no resource is dropped because its value was moved out"], &["break` at L5, b goes out of scope"]);
+}
+
+/// cx-rv3-lfC (D55 item 5): transfers ver12's lenient sample found unstated.
+/// Two temporaries `vec![String::new()]` makes on one row are told apart by
+/// MIR evaluation order (D25); `v[0] = *z` names what it copies; `cell()`'s
+/// `&mut GRID[1][0]`, a reborrow chain MIR makes, is returned and says so.
+/// (iter_mut→chain at L2/L19 was already stated on the row's dots; pinned so
+/// it stays.)
+#[test]
+fn lfc_lenient_transfers_are_stated() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("chain_writes_1082").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join(" | ");
+    for want in ["the first of the 2 temporaries created by vec![String::new()] is dropped here", "the second of the 2 temporaries created by vec![String::new()] is dropped here",
+        "The value returned by a.iter_mut is passed to chain", "The value returned by p.iter_mut is passed to chain", "The value returned by q.iter_mut is passed to chain"] {
+        assert!(text.contains(want), "chain_writes_1082 must state {want:?}: {text}");
+    }
+    let svg = run_with_local_backend("index_assign").timeline_panel_string();
+    check_review_tip(&svg, "v@L16:dot:", &["v[0] is assigned a copy of *z, only if indexing succeeds"], &["v[0] is assigned a new value"]);
+    let svg = run_with_local_backend("return_nested_place").timeline_panel_string();
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("At L52: a mutable reference to GRID[1][0] is returned to the caller")),
+        "cell()'s returned reference is stated");
+}
+
+/// cx-rv3-lfC (D52): a borrow an indexing takes is named by the indexing as
+/// written, never by the protocol's symbol or method: intR3 printed "the
+/// indexing ([])" on 247 marks and "index_mut no longer borrows" on 15.
+#[test]
+fn lfc_indexing_is_named_by_its_expression() {
+    if !single_mode() { return; }
+    let names = all_fixtures();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut found = Vec::new();
+    for name in &names {
+        let Ok(rv) = render_cell(name) else { continue };
+        for tip in timeline_tooltips(&rv.timeline_panel_string()) {
+            if tip.contains("([])") || tip.contains("index_mut no longer") || tip.contains("index no longer") { found.push(format!("{name}: {tip}")); }
+        }
+    }
+    assert!(found.is_empty(), "{} tooltips name a protocol, not the indexing:\n  {}", found.len(), found.join("\n  "));
+    let svg = run_with_local_backend("index_assign").timeline_panel_string();
+    check_review_tip(&svg, "v@L16:dot:", &["v's resource is mutably borrowed by the indexing v[0]"], &["([])"]);
+    let svg = run_with_local_backend("index_reborrow_through_ref").timeline_panel_string();
+    check_review_tip(&svg, "rv@L15:dot:", &["The indexing rv[0] no longer borrows the resource rv points to"], &["index_mut"]);
+}
+
+/// cx-rv3-lfC (D41): a call that may panic but never returns (`fail()`,
+/// `-> !`) says that the code after it never runs, and that nothing is
+/// dropped if it never ends or ends the program; its drop as a panic
+/// unwinds is an unwind note, stated only with `RV_UNWIND_NOTES=1` (intR3:
+/// "If it panics, …" on 14 marks by default).
+#[test]
+fn lfc_never_returning_calls_keep_unwind_drops_to_the_option() {
+    if !single_mode() { return; }
+    let names = all_fixtures();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut found = Vec::new();
+    for name in &names {
+        let Ok(rv) = render_cell(name) else { continue };
+        for tip in timeline_tooltips(&rv.timeline_panel_string()) {
+            if tip.contains("If it panics") || tip.contains(" panics, ") && tip.contains("as the panic unwinds")
+                || tip.contains("If the call unwinds") || tip.contains("If this operation unwinds") { found.push(format!("{name}: {tip}")); }
+        }
+    }
+    assert!(found.is_empty(), "{} unwind notes shown by default:\n  {}", found.len(), found.join("\n  "));
+    let svg = run_with_local_backend("never_fn_call_1553").timeline_panel_string();
+    check_review_tip(&svg, "s@L14:dot:", &["fail doesn't return here, so the code after it never runs. If it never ends or ends the program, s's resource is never dropped"], &["If it panics", "unwinds"]);
+    let json = render_with_env("never_fn_call_1553", &[("RV_UNWIND_NOTES", "1")]);
+    let svg = json["timeline_panel"].as_str().unwrap();
+    check_review_tip(svg, "s@L14:dot:", &["If it panics, s's resource is dropped as the panic unwinds"], &[]);
 }

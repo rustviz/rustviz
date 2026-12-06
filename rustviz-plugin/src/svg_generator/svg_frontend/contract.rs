@@ -336,6 +336,10 @@ pub(crate) struct Output {
     /// D53: where a transfer's statement went when a producer homed it.
     #[serde(skip)]
     pub transfer_homes: BTreeMap<crate::facts::draw_model::EffectId, Home>,
+    /// The panel line a transfer's arrow is drawn on where that is not its
+    /// own row (a `let`'s staged value, at the `let`'s finish, D42).
+    #[serde(skip)]
+    pub drawn_lines: BTreeMap<crate::facts::draw_model::EffectId, usize>,
     /// D46: where each note with no column beside it went, by its body's
     /// line and kind (`note:unreachable`, `note:loop`, `note:checked`).
     #[serde(skip)]
@@ -2035,8 +2039,9 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             Vec::new()
         };
         // (tr2: a drawn arrow of the effect names its own two ends.)
+        let drawn_at = OUT.with(|cell| cell.borrow().drawn_lines.get(id).copied()).filter(|_| status == "drawn");
         if status == "drawn" {
-            let line = panel(row).unwrap_or(0);
+            let line = drawn_at.or(panel(row)).unwrap_or(0);
             for r in roles.iter_mut() {
                 let by_arrow = if r.role == src_role { Some(f.clone()) } else { t.clone() };
                 if let Some(n) = by_arrow.filter(|n| r.names.contains(n)) { r.stated.push(("arrow".to_owned(), f.clone(), line, n)); }
@@ -2054,7 +2059,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             else { None }
         }).flatten();
         push_census(Census {
-            rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
+            rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: drawn_at.or(panel(row)).into_iter().collect(), required: None,
             from: Some(f), to: t, status: Some(format!("{class} {status}")),
             effect: Some(id.clone()), disposition: Some(if status == "drawn" { "emitted".to_owned() } else if status.starts_with("folded:") || status.starts_with("exempt:") { status } else { format!("unresolved:{status}") }),
             why, targets, target: None, producer: None, home: None, token: None, limitation, roles,
@@ -2329,6 +2334,11 @@ fn stored_keepers(body: &SingleBody, row: usize, to: &str, loan: Option<usize>) 
     out.sort();
     out.dedup();
     out
+}
+
+/// A transfer whose arrow is drawn on another line than its row's.
+pub(super) fn drawn_line(id: &crate::facts::draw_model::EffectId, line: usize) {
+    if enabled() { OUT.with(|cell| { cell.borrow_mut().drawn_lines.insert(id.clone(), line); }); }
 }
 
 /// D53: a transfer's statement a producer homed by D46 (no mark of its

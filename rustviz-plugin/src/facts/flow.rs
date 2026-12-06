@@ -693,7 +693,11 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     let issued = *issued;
                     let next = match &**referent {
                         Origin::Place(p) | Origin::Temporary(p) if !place => self.value(p.project_deeper(rest, self.tcx), at, stop),
-                        Origin::Place(p) => self.place_of(p.project_deeper(rest, self.tcx), at, stop),
+                        // (The place the borrow was taken of is the one it
+                        // named where it was issued: `old = &mut *slot; slot =
+                        // next;` leaves old pointing where slot pointed then,
+                        // cx-rv3-lfC W1.)
+                        Origin::Place(p) => self.place_of(p.project_deeper(rest, self.tcx), issued, stop),
                         Origin::Temporary(p) => traced(Origin::Temporary(p.project_deeper(rest, self.tcx))),
                         Origin::CallResult { call, projection } => {
                             let mut projection = projection.clone();
