@@ -533,9 +533,19 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
         }
         "later_row" => {
             let last: usize = arg(0).parse().unwrap_or(usize::MAX);
+            // (D58.1: a statement about another row on the nearest mark
+            // says so, "At L<n>: …" up to the mark's next sentence of that
+            // kind or its next line: what it names is no claim about the
+            // mark's own row.)
+            let elsewhere: Vec<(usize, usize)> = text.match_indices("At L").filter(|(i, _)| *i == 0 || [". ", "• ", "| "].iter().any(|p| text[..*i].ends_with(p)))
+                .map(|(i, m)| {
+                    let rest = &text[i + m.len()..];
+                    (i, i + m.len() + [". At L", ". Inside ", " | "].iter().filter_map(|n| rest.find(n)).min().unwrap_or(rest.len()))
+                }).collect();
             let mut found = None;
             for (i, _) in text.match_indices('L') {
                 if text[..i].chars().next_back().is_some_and(ident) { continue; }
+                if elsewhere.iter().any(|&(a, b)| (a..b).contains(&i)) { continue; }
                 let digits: String = text[i + 1..].chars().take_while(|c| c.is_ascii_digit()).collect();
                 let Ok(n) = digits.parse::<usize>() else { continue };
                 let ctx = text[..i].to_lowercase();
@@ -703,6 +713,15 @@ fn key(elem: &str, var: &str, to: &str, line: usize, end: Option<usize>, detail:
     }
 }
 
+/// D58.1: the "Inside <f>: …" sentences of a tooltip, each up to the
+/// next sentence of that kind, an "At L<n>: …" one, or the next line.
+fn inside_sentences(text: &str) -> String {
+    text.match_indices("Inside ").map(|(i, m)| {
+        let rest = &text[i + m.len()..];
+        &text[i..i + m.len() + [". At L", ". Inside ", " | "].iter().filter_map(|n| rest.find(n)).min().unwrap_or(rest.len())]
+    }).collect::<Vec<_>>().join(" | ")
+}
+
 /// Judges one figure: its timeline SVG against the plugin's contract
 /// records.
 pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judged> {
@@ -722,8 +741,13 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
     let home_text = |h: &serde_json::Value| -> Option<String> {
         let (elem, var, line) = (h["elem"].as_str()?, h["var"].as_str().unwrap_or(""), h["line"].as_u64()? as usize);
         // (D46.4: a call's logo on another row states the statement's line's
-        // statements as "At L<at>: …": only that line's count.)
-        let at = h["at"].as_u64().map(|a| format!("At L{a}:"));
+        // statements as "At L<at>: …": only that line's count. D58.1: so
+        // does another row's mark of its function; a caller's ƒ states a
+        // function's that draws nothing as "Inside <f>: …".)
+        let at = match h["inside"].as_str() {
+            Some(f) => Some(format!("Inside {f}:")),
+            None => h["at"].as_u64().map(|a| format!("At L{a}:")),
+        };
         let texts: Vec<String> = all.iter().filter(|(k, v, l, e, _)| match elem {
             // (A call's icon or logo on the row: any one there.)
             "fn" | "call" => matches!(k.as_str(), "fn" | "call") && *l == line && (var.is_empty() || v == var),
@@ -732,7 +756,8 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         }).map(|(_, _, _, _, t)| match &at {
             Some(at) => t.match_indices(at.as_str()).map(|(i, _)| {
                 let rest = &t[i..];
-                rest[at.len()..].find(". At L").map_or(rest, |end| &rest[..at.len() + end])
+                let tail = &rest[at.len()..];
+                [". At L", ". Inside "].iter().filter_map(|next| tail.find(next)).min().map_or(rest, |end| &rest[..at.len() + end])
             }).collect::<Vec<_>>().join(" | "),
             None => t.clone(),
         }).filter(|t| !t.is_empty()).collect();
@@ -937,8 +962,13 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                             "arrow" => drawn,
                             // (A place by its written form, lfH: `names` reads
                             // both as places, backticks and MIR spellings aside.)
-                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).filter(in_body)
-                                .any(|m| place_written(&m.var) == place_written(name) || names(&m.text, name)),
+                            // (D58.1: a caller's dot states a function's that draws
+                            // nothing as "Inside <f>: …": only those sentences.)
+                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).any(|m| if in_body(&m) {
+                                place_written(&m.var) == place_written(name) || names(&m.text, name)
+                            } else {
+                                names(&inside_sentences(&m.text), name)
+                            }),
                             _ => home_text(&serde_json::json!({"elem": elem, "var": var, "line": at})).is_some_and(|t| names(&t, name)),
                         };
                         ok.then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))
@@ -974,14 +1004,19 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // (D53: an unstated transfer of a listed limitation is reported
             // as that limitation, not as a missing statement.)
             let limitation = c["limitation"].as_str().filter(|_| !drawn && stated_by.is_none());
+            // (D58.4: left out as implied by the caller's mark for the call,
+            // `omitted:implied_by <mark>`: that mark must be drawn.)
+            let omitted = c["disposition"].as_str().filter(|d| d.starts_with("omitted:implied_by")).filter(|_| home_text(&c["home"]).is_some());
             // (A role-typed item's drawn arrow states it only through its
             // roles: an arrow to `*el` doesn't name refs, which keeps it.)
-            let ok = (drawn && roles.is_empty()) || exempt || stated_by.is_some() || limitation.is_some();
+            let ok = (drawn && roles.is_empty()) || exempt || stated_by.is_some() || limitation.is_some() || omitted.is_some();
             let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
             let mut info: Vec<String> = if status.ends_with(" dest_unnamed") { vec!["destination not in the model: its kind is owed".to_owned()] }
                 else { c["why"].as_str().map(|w| vec![format!("why: {w}")]).unwrap_or_default() };
+            let omitted = omitted.filter(|_| stated_by.is_none());
             info.extend(stated_by);
             info.extend(limitation.map(|l| format!("limitation:{l}")));
+            info.extend(omitted.map(str::to_owned));
             if !ok && !missing_roles.is_empty() { info.push(format!("unnamed roles: {}", missing_roles.join(", "))); }
             if !ok && !targets.is_empty() {
                 info.push(format!("targets: {}", targets.iter().map(|(v, l, ..)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
@@ -1034,10 +1069,24 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         let q = req_of(&c["required"]);
         // (D46.2: a store in code that never runs, `exempt:not_runtime`, is
         // no runtime transfer and requires nothing, as the transfer census's.)
-        if rule == "CENSUS.STORE" && c["disposition"].as_str().is_some_and(|d| d.starts_with("exempt:")) {
+        // (D58.4: likewise a loop that draws nothing, `exempt:draws_nothing`:
+        // no pass of it shows anything to qualify.)
+        if matches!(rule.as_str(), "CENSUS.STORE" | "NOTE.LOOP") && c["disposition"].as_str().is_some_and(|d| d.starts_with("exempt:")) {
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: lines.last().copied().filter(|&l| l != line),
                 kinds: vec![q.1.clone()], text: String::new(), required: Vec::new(), missing: Vec::new(), forbidden: Vec::new(),
+                info: c["disposition"].as_str().map(str::to_owned).into_iter().collect(),
+            });
+            continue;
+        }
+        // (D58.4: a store left out as implied by the caller's mark for the
+        // call, `omitted:implied_by <mark>`: that mark must be drawn.)
+        if rule == "CENSUS.STORE" && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by")) {
+            let by = home_text(&c["home"]);
+            out.push(Judged {
+                fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None,
+                kinds: vec![q.1.clone()], text: by.clone().unwrap_or_default(), required: vec![q.clone()],
+                missing: if by.is_some() { Vec::new() } else { vec![q] }, forbidden: Vec::new(),
                 info: c["disposition"].as_str().map(str::to_owned).into_iter().collect(),
             });
             continue;
@@ -1117,6 +1166,7 @@ impl Tally {
                 else if status == "drawn" { "drawn".to_owned() }
                 else if j.info.iter().any(|i| i.starts_with("stated by")) { "stated".to_owned() }
                 else if let Some(l) = j.info.iter().find(|i| i.starts_with("limitation:")) { l.clone() }
+                else if j.info.iter().any(|i| i.starts_with("omitted:implied_by")) { "omitted:implied_by".to_owned() }
                 else { status.to_owned() };
             *self.transfer_classes.entry((class.to_owned(), outcome)).or_default() += 1;
         }
@@ -1205,6 +1255,17 @@ fn mixed_join_never_assigned_is_scoped_to_its_paths() {
     assert!(claims("never_assigned", &args,
         "If x still holds a value, it is dropped when x is assigned again (or, if x is never assigned again, when x goes out of scope).").is_none());
     assert!(claims("never_assigned", &args, "x was never assigned again").is_none());
+}
+
+#[test]
+fn d58_1_another_rows_statement_is_no_later_row_claim() {
+    let last = vec!["6".to_owned()];
+    // (basic_if3's x@L6 carries L10's note, said to be L10's.)
+    let homed = "• x's resource is moved to take_ownership. | • At L10: the code on L10 never runs: the condition at L4 is always `true`. The borrow checker still checks it as if it could run.";
+    assert!(claims("later_row", &last, homed).is_none());
+    // (Control: the same words as the mark's own still claim L10.)
+    assert!(claims("later_row", &last, "• x's resource is moved to take_ownership. | • The code on L10 never runs.").is_some());
+    assert!(claims("later_row", &last, "At L10: the code never runs. | x is moved at L12").is_some());
 }
 
 #[test]

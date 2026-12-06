@@ -6153,11 +6153,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "so b stays borrowed while m.r is in use",
             // Main's call dots, which also ended the borrow there.
             // `=`: whole tooltip. The correct tooltips continue "; point's signature lets it store this reference in ...".
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=t is passed to point by shared reference. point may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=s is passed to set by shared reference. set may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b is passed to put by mutable reference. put may read or write it",
         ],
     },
@@ -17768,9 +17768,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[
             // The call dots used to end the borrow at the call.
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=x is passed to keep by shared reference. keep may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=m is passed to keep_mut by mutable reference. keep_mut may read or write it",
             "the resource x points to is immutably borrowed by keep",
             "keep no longer borrows the resource x points to",
@@ -23379,15 +23379,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             // The stored-in suffix was missing; the borrow ended at the call.
             "=b2 is passed to store by shared reference. store may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b1 is passed to store_s by shared reference. store_s may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b3 is passed to store by shared reference. store may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b4 is passed to std::mem::replace by shared reference. std::mem::replace may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b5 is passed to store_s by shared reference. store_s may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b6 is passed to std::mem::replace by shared reference. std::mem::replace may read it",
         ],
     },
@@ -25524,7 +25524,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
             "Immutable borrow from b to o.inner.r",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If o.inner.r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
-            "Immutable borrow from t1 to refs",
+            // cx-rv3-lfL (K2): migrated: `refs[0] = &t1`'s arrow names the element
+            // it stores the reference in, as written (the contract's exact
+            // projection; issue_1969_review_checked_stores forbids "Immutable
+            // borrow from u to v" for `v[0] = &u`).
+            "Immutable borrow of t1, stored in refs[0]",
             "If refs holds a shared borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
             "t1's resource is immutably borrowed by refs; t1 is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "refs holds a resource that immutably borrows t1's resource (refs isn't a reference itself)"
@@ -32812,6 +32816,32 @@ fn lfk_a_stroke_names_only_the_holder_that_keeps_the_loan_on_its_rows() {
     assert!(tips[0].contains("p is immutably borrowed by r") && !tips[0].contains("borrowed by slots"), "{tips:?}");
 }
 
+/// cx-rv3-lfL: the K5, K3 and K2 rules' false texts, each forbidden where
+/// the lfK plugin said it (rustc probes in lfL's `probes/`):
+/// - K5: a `?` that returns early before `((left,), right)` is stored in
+///   value drops that temporary; value never gets left's resource on that
+///   path (`k5_staged_residual.rs` prints "drop left" and never "built").
+/// - K3: an or-pattern's arm is entered from both alternatives; the borrow
+///   checker counts both parts moved or borrowed (`k3_orpat_ref.rs` E0506
+///   on t.1, `k3_orpat_move.rs` E0382 on t.0).
+/// - K2: `o.inner = w.view()` keeps w's loan in o.inner.r
+///   (`k2_receiver_keeper.rs` E0505); `old = &*r; r = &mut y;` ends old's
+///   borrow through r's previous reference (`k2_previous_reference.rs`).
+#[test]
+fn lfl_staged_residuals_or_pattern_arms_and_storage_keepers_state_no_false_text() {
+    let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
+    check_review_tip(&svg, "left@L5:dot:", &["its value was moved into a temporary at L5"], &["its value was moved to value.0.0.0"]);
+    check_review_tip(&svg, "right@L5:dot:", &["its value was moved into a temporary at L5"], &["its value was moved to value.0.1"]);
+    let svg = run_with_local_backend("or_pattern_if_let_different_values_else").timeline_panel_string();
+    forbid_on(&svg, "t@L3-5:branch_line:", &["t still owns t.0", "part of t.1 was moved out, so"]);
+    let svg = run_with_local_backend("or_pattern_if_let_struct_different_places").timeline_panel_string();
+    forbid_on(&svg, "t@L4-6:branch_line:", &["t still owns t.0"]);
+    let svg = run_with_local_backend("borrow_struct_field_overwrite_call").timeline_panel_string();
+    check_review_tip(&svg, "w@L51:dot:", &["w's resource is immutably borrowed by o.inner.r"], &["immutably borrowed by view"]);
+    let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
+    check_review_tip(&svg, "old@L6:dot:", &["old's shared borrow through the previous reference in r ends here"], &["old's immutable borrow ends."]);
+}
+
 #[test]
 fn reborrow_allows_reassigning_the_reference_1863() {
     let rv = run_with_local_backend("rv3_issues/1625_repoint_with_live_reborrow");
@@ -39768,7 +39798,7 @@ fn part_loan_titles_keep_names_and_hedges() {
         ("arm_ref_binding_value_1327", None, " as Some)"),
         ("ref_binding_borrows_owned", Some("name's resource is mutably borrowed by n"), " as Some)"),
         ("rv3_facts_constructs", None, " as Some)"),
-        // D39/D57: F (left failing): t@L3-4#2 says "t.1 is immutably borrowed
+        // D39/D57: F (resolved by cx-rv3-lfL): t@L3-4#2 says "t.1 is immutably borrowed
         // by x"; the first alternative matches, so x borrows t.0's payload
         // (witness: probes/fh/orpat_if_let_ref.rs prints "points into t.0: true").
         ("or_pattern_if_let_ref_different_places", Some("t is the owner of the resource; the borrow checker counts t.0 and t.1 as immutably borrowed while x is in use, so you can't change or move t as a whole"), " as Some)"),
@@ -40478,7 +40508,7 @@ fn struct_field_overwrite_by_call_borrows_per_signature() {
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     for (tip, line) in [
         ("s's resource is no longer immutably borrowed", "println!(\"{} {}\", o.inner.r, o.n);"),
-        // D39/D57: R-required (left failing): t@L29 says "immutably borrowed by
+        // D39/D57: R-required (resolved by cx-rv3-lfL): t@L29 says "immutably borrowed by
         // mk" and states nowhere that the struct mk returns keeps the loan in
         // o.inner.r (contract Borrow start: the result tied by the signature,
         // "so t stays borrowed while o.inner.r is in use"; D23 keeper). Same
@@ -50900,7 +50930,7 @@ fn skipped_residuals_have_no_drop_events_1929() {
 
 #[test]
 fn early_return_drops_values_staged_in_aggregates_1911() {
-    // D39: F (left failing). On the `?`'s early-return path each source's
+    // D39: F (resolved by cx-rv3-lfL). On the `?`'s early-return path each source's
     // dot says "no resource is dropped: its value was moved to value.0.0.0
     // at L5", but value is never built on that path: the staged temporary
     // holding left's resource is dropped by the early return (it is stated
@@ -51020,12 +51050,15 @@ fn residual_drops_the_staged_value_and_the_replacement_1911() {
     // (lfG2: on each `?`'s early return the aggregate holding the old s
     // is dropped as well as the replacement in s: both are stated, D49.)
     // (D39: migrated, the replacement's drop as single words it.)
-    // D39/D57: R-required (left failing) at L57 only: the drop of the
-    // replacement there is decided by a drop flag, and single draws no
-    // triangle for a flag-decided drop on the residual dot.
+    // D39/D57: R-required (resolved by cx-rv3-lfL): one sentence states,
+    // in MIR order, the staged old value's drop and then the replacement's
+    // (L48, L57); at L57 the replacement's drop is decided by a drop flag.
     for (row, current, flag) in [
-        ("48", "s's resource is dropped here.", false),
-        ("57", "s's resource is dropped here if it is initialized", true),
+        // (intR8: lfL's one sentence words the replacement's drop "then s
+        // goes out of scope and s's resource is dropped [if s still holds
+        // it (a runtime drop flag decides)]".)
+        ("48", "s's resource is dropped.", false),
+        ("57", "s's resource is dropped if s still holds it", true),
     ] {
         // MIR drops the aggregate holding old s, then drops the replacement
         // in s if initialized. The drop flag only guards the second case.
@@ -51042,7 +51075,7 @@ fn residual_drops_the_staged_value_and_the_replacement_1911() {
 #[test]
 fn residual_drops_a_staged_value_from_the_operand_binding_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
-    // D39/D57: R-required (left failing): on the early-return path of `s?`
+    // D39/D57: R-required (resolved by cx-rv3-lfL): on the early-return path of `s?`
     // (L66) the staged (s,) holding the old s's value is dropped before
     // returning. lfG2 states that drop ("it drops the value moved from s
     // into the temporary"), but not that only an Err holds a String.
@@ -51068,9 +51101,9 @@ fn residual_drops_a_staged_value_from_the_operand_binding_1911() {
 #[test]
 fn residual_drops_a_staged_value_after_its_source_scope_ends_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
-    // (lfG2: on the early-return path of `tail?` (L76) the staged Some(s)
-    // that holds s's String is dropped, as value is never built: stated on
-    // s's mark, D49; s itself drops nothing.)
+    // (lfG2, cx-rv3-lfL: on the early-return path of `tail?` (L76) the
+    // staged Some(s) that holds s's String is dropped, as value is never
+    // built: stated on s's mark, D49; s itself drops nothing.)
     let clauses = drawn_clauses(&svg, "s", "76");
     assert!(clauses.iter().any(|(_, _, tip)| tip.contains("drops the resource moved from s into the temporary")), "{clauses:?}");
     assert!(clauses.iter().all(|(_, _, tip)| !tip.contains("drops the value moved from s into the temporary")), "{clauses:?}");
@@ -52764,7 +52797,7 @@ fn assignment_arrow_y(doc: &roxmltree::Document<'_>, from: &str, to: &str) -> f6
 fn p4_write_destructuring_cycle_stages_the_old_values_before_stores() {
     let svg = run_with_local_backend(ASSIGNMENT_REPLACEMENTS).timeline_panel_string();
     let tips = timeline_tooltips(&svg);
-    // D39/D57: R-required (left failing): the store's old value (contract
+    // D39/D57: R-required (resolved by cx-rv3-lfL): the store's old value (contract
     // Reassignment R2: "nothing to drop because it was moved"). left's and
     // right's L30 dots state the moves into the right-hand side and the
     // new values, but not that the stores drop nothing; the census asks
@@ -57472,10 +57505,10 @@ fn issue_1966_checked_only_arm_keeps_its_own_stroke() {
     let svg = run_with_local_backend("basic_if3").timeline_panel_string();
     // D15: `if true` makes the else arm dead; x has no stroke or dot there, and the note says the code never runs.
     assert!(rv_elements(&svg, "x@L10:dot:").is_empty());
-    // (D44, vis2: no margin note. D46.4, migrated per D39: main draws
-    // no mark beside the dead `else` and no call there has an ƒ, so with
-    // no function header the note has no home: the census lists it.)
-    assert!(stated_nowhere("basic_if3", 10, &["The code on L10 never runs"]), "the dead-region note");
+    // (D44, vis2: no margin note. D58.1, migrated per D39: main draws no
+    // mark beside the dead `else`, so the note goes on main's nearest mark,
+    // x's move at L6, as "At L10: …". hdr2 left it stated nowhere.)
+    assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs", "The borrow checker still checks it"]), vec!["x@L6:dot:move".to_owned()], "the dead-region note");
 }
 
 #[test]
@@ -61533,6 +61566,26 @@ fn stated_nowhere(fixture: &str, line: u64, phrases: &[&str]) -> bool {
     listed && !marks.iter().map(|m| &m.text).chain(&homes).any(|t| phrases.iter().all(|p| has_note(t, p)))
 }
 
+/// D58.1: a statement with no mark of its function on its row, stated on
+/// another mark as a sentence of its own that starts with `prefix` ("At
+/// L<n>:" on the nearest mark of its function, "Inside <f>:" on a caller's
+/// ƒ for a function that draws nothing) and says each of `phrases`: the ids
+/// of the marks that state it. None when the census still lists it as
+/// having no home.
+fn stated_off_row(fixture: &str, prefix: &str, phrases: &[&str]) -> Vec<String> {
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let Some(contract) = rv.facts().map(|f| f["contract"].clone()) else { return Vec::new() };
+    if contract["no_homes"].as_array().into_iter().flatten().any(|n| phrases.iter().all(|p| n["text"].as_str().is_some_and(|t| has_note(t, p)))) {
+        return Vec::new();
+    }
+    rv_elements_by_id(&svg, "").into_iter().filter(|(_, tip, ..)| tip.match_indices(prefix).any(|(i, _)| {
+        let rest = &tip[i + prefix.len()..];
+        let sentence = &rest[..[". At L", ". Inside ", " | "].iter().filter_map(|n| rest.find(n)).min().unwrap_or(rest.len())];
+        phrases.iter().all(|p| has_note(sentence, p))
+    })).map(|(id, ..)| id).collect()
+}
+
 #[test]
 fn tr1_tuple_swap_names_final_receiver() {
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["Move from the value previously taken from left to right"]);
@@ -61576,8 +61629,11 @@ fn tr1_macro_element_has_final_source() {
 #[test]
 fn tr1_static_reference_has_caller_receipt() {
     // (D46.4, migrated per D39: `fn first_prime() -> &'static u32 { &PRIMES[0] }`
-    // draws no mark and calls nothing; with no function header, the
-    // statement has no home, and the census lists it.)
+    // draws no mark and calls nothing. D58.4 homes a reference to a static
+    // on its callers' marks for the call ("Inside first: …"), but main's
+    // `first()` has none (no ƒ, no dot of the call) and D58.4 draws no new
+    // ƒ, so the census still lists it, with why. nh1's prototype homed it
+    // on a new ƒ.)
     assert!(stated_nowhere("return_static_ref", 15, &["PRIMES[0]", "returned to the caller"]), "return_static_ref: L15's return not listed as no_home");
 }
 
@@ -67606,13 +67662,13 @@ fn tr2_garbled_temporary_labels_name_what_is_borrowed() {
 /// argument with no binding and no column: a mark on its signature's row
 /// says so (rustc: `fn consume(_: D)` drops the argument when it returns,
 /// after "in consume"; E0382 using the argument after the call;
-/// `probes/q4*`). (D46.4, migrated per D39: `consume` draws no mark, and
-/// there is no function header any more: the census lists the statement
-/// as having no home.)
+/// `probes/q4*`). (D58.1, migrated per D39: `consume` draws no mark, so the
+/// statement is on the ƒ of each call of it, "Inside consume: …"; hdr2
+/// left it stated nowhere, `no_home`.)
 #[test]
 fn tr2_a_wildcard_parameter_states_the_callers_argument() {
-    assert!(stated_nowhere("folded_join_1966", 1, &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"]),
-        "folded_join_1966: consume's `_` parameter not listed as no_home");
+    let on = stated_off_row("folded_join_1966", "Inside consume:", &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"]);
+    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "folded_join_1966: consume's `_` parameter not on its calls' ƒs: {on:?}");
 }
 
 /// cx-rv3-tr2 (D53, tr1 §6 class 2): an end on an arm's path names whose
@@ -67630,13 +67686,13 @@ fn tr2_an_end_on_an_arm_path_names_its_holder() {
 /// which names its lender but not refs, the holder that keeps the
 /// reference: the census needs a sentence tagged with that borrow naming
 /// refs, and finds it on t1's dot. The `_` parameter's arrival is typed the
-/// same way; with no mark to carry it (D46.4), it is the `no_home`
-/// limitation.
+/// same way: consume draws no mark, so (D58.1) its callers' ƒs carry it.
+/// (hdr2 pinned it as the `no_home` limitation.)
 #[test]
 fn tr2_the_census_types_statements_by_effect_and_role() {
     use common::contract::check;
     for (fixture, class, var, role) in [("iter_mut_holder_1399", "borrow", "t1", "holder named by dot t1@L14 (refs)"),
-        ("folded_join_1966", "param", "_", "limitation:no_home")] {
+        ("folded_join_1966", "param", "_", "source named by fn @L")] {
         let rv = run_with_local_backend(fixture);
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
         let judged = check(fixture, &rv.timeline_panel_string(), contract);
@@ -68003,9 +68059,10 @@ fn lfc_lenient_transfers_are_stated() {
     let svg = run_with_local_backend("index_assign").timeline_panel_string();
     check_review_tip(&svg, "v@L16:dot:", &["v[0] is assigned a copy of *z, only if indexing succeeds"], &["v[0] is assigned a new value"]);
     // (D46.4, migrated per D39, cx-rv3-intR4: cell() draws no mark and
-    // makes no call on L52, and there is no function header any more, so
-    // the statement has no home; the census lists it, named by the place
-    // the value flow says the reborrow denotes.)
+    // makes no call on L52. D58.4 homes a reference to a static on its
+    // callers' marks for the call, but no call of cell() has one and D58.4
+    // draws no new ƒ, so the census lists it, named by the place the value
+    // flow says the reborrow denotes.)
     assert!(stated_nowhere("return_nested_place", 52, &["a mutable reference to GRID[1][0] is returned to the caller"]),
         "cell()'s returned reference is listed as no_home");
 }
@@ -68694,4 +68751,130 @@ fn lfj_scrutinee_values_keep_their_arrow_to_the_binding_d42() {
     check_review_tip(&svg, "input>saved@L80:arrow:move", &["Move from input to saved"], &["pattern"]);
     let svg = run_with_local_backend("or_pattern_join_review").timeline_panel_string();
     assert!(rv_elements_by_id(&svg, "a>x@L15").is_empty() && rv_elements_by_id(&svg, "b>y@L15").is_empty());
+}
+
+/// cx-rv3-nh2 (D58.4): a statement with no mark of its function on its row
+/// goes on the nearest mark of its function, "At L<n>: …", only for the
+/// classes D58.4 homes: code that never runs, an owned argument of a `_`
+/// parameter, a reference to a static, an element of a returned `vec!`'s
+/// `Vec`, and a temporary's drop where paths merge. A temporary's drop
+/// goes only on a column of one of its operands (by MIR), with its path
+/// named (G3), never "on this path", which would read as the other mark's
+/// path. (hdr2/intR6 left all of these stated nowhere, `no_home`; nh1's
+/// prototype put the temporary drops on the nearest mark, any column,
+/// still "on this path".)
+#[test]
+fn nh2_temporary_drops_name_their_path_on_an_operand_column() {
+    // (rustc, cx-rv3-nh2 `probes/match_arm_drops.rs`: `match (x, y) { (Some(a),
+    // Some(b)) => …, _ => … }` with Drop-printing payloads drops the tuple's
+    // remaining parts at the match's end only after the `_` arm; after the
+    // first arm both payloads were moved into a and b.)
+    assert_eq!(stated_off_row("match_tuple_literal_moves", "At L7:",
+        &["on the _ arm, the initialized parts remaining in the temporary created by (x, y) are dropped."]), vec!["x@L4:dot:move".to_owned()]);
+    let svg = run_with_local_backend("match_tuple_literal_moves").timeline_panel_string();
+    // (Not on a binding of the other arm, where nothing remains to drop.)
+    forbid_on(&svg, "a@L5", &["the temporary created by (x, y)"]);
+    forbid_on(&svg, "", &["At L7: on this path", "At L7: On this path"]);
+    // (A match with one arm: every path that reaches L28 drops the whole
+    // tuple, so no path is named.)
+    assert_eq!(stated_off_row("tuple_scrutinee_drops", "At L28:", &["the temporary created by (x, y) is dropped."]),
+        vec!["x@L26:dot:move".to_owned()]);
+    forbid_on(&run_with_local_backend("tuple_scrutinee_drops").timeline_panel_string(), "", &["At L28: on this path", "dropped here. • At L28"]);
+    // (A temporary built from no variable, `for _ in vec![1]`: no operand
+    // column; listed, with why.)
+    let rv = run_with_local_backend("for_head_moved_1129_1164");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    assert!(contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"].as_str().is_some_and(|t| t.contains("temporary created by vec![1]"))
+        && n["why"].as_str().is_some_and(|w| w.contains("none of whose operands is a variable"))), "{:?}", contract["no_homes"]);
+}
+
+/// cx-rv3-nh2 (D58.4): a value moved into a returned `vec!`'s element is
+/// moved into the `Vec` that `vec!` creates, never into "element 0 of the
+/// caller" (the caller gets the `Vec`). `fn make() -> Vec<String> {
+/// vec![String::from(..)] }` draws nothing, so the statement goes on each
+/// of its calls' marks in its callers, "Inside make: …". Its `Vec`'s
+/// return to the caller is implied by the caller's dot that receives
+/// make's result: recorded as omitted, with that mark, not drawn.
+#[test]
+fn nh2_vec_elements_are_the_vecs_and_the_return_is_implied() {
+    let on = stated_off_row("if_let_temp_exit_fork_1360", "Inside make:",
+        &["move from the value returned by String::from to element 0 of the Vec that vec! creates"]);
+    assert!(on.len() >= 10 && on.iter().all(|id| id.starts_with("(temporary)@L") && id.contains(":dot:")), "{on:?}");
+    let rv = run_with_local_backend("if_let_temp_exit_fork_1360");
+    let svg = rv.timeline_panel_string();
+    forbid_on(&svg, "", &["element 0 of the caller", "element 1 of the caller"]);
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    for list in ["no_homes", "implied"] {
+        assert!(contract[list].as_array().into_iter().flatten().all(|n| !n["text"].as_str().unwrap_or("").contains("element 0 of the caller")), "{list}: {:?}", contract[list]);
+    }
+    let implied: Vec<_> = contract["implied"].as_array().into_iter().flatten()
+        .filter(|n| n["text"].as_str().is_some_and(|t| t.contains("the value created by vec! is returned to the caller"))).collect();
+    assert!(implied.len() == 1 && implied[0]["class"] == "T-vec" && implied[0]["by"]["elem"] == "dot" && implied[0]["by"]["var"] == "(temporary)", "{implied:?}");
+    forbid_on(&svg, "", &["Inside make: the value created by vec! is returned to the caller"]);
+    // (The census accepts it only through that drawn mark.)
+    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "CENSUS.STORE"
+        && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by dot:(temporary)@L"))), "no omitted store");
+}
+
+/// cx-rv3-nh2 (D58.4): what the caller's mark for the call already states
+/// is recorded as omitted, implied by that mark, not drawn: a reference
+/// passed for a `_` parameter (the caller's lend says the borrow ends when
+/// the call returns), a constant returned. Never a new ƒ (D46.4's
+/// correction): where no call has a mark, the statement is listed, with
+/// why. A function that draws nothing and nothing calls is listed too.
+#[test]
+fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
+    // (`fn read(_: &Vec<String>)`, called at each `read(&v)`.)
+    let rv = run_with_local_backend("aggregate_hold_end_1941");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    let w: Vec<_> = contract["implied"].as_array().into_iter().flatten().filter(|n| n["class"] == "W-ref" && n["line"].as_u64() == Some(3)).collect();
+    assert!(w.len() == 1 && w[0]["by"]["elem"] == "fn", "{w:?}");
+    forbid_on(&rv.timeline_panel_string(), "", &["Inside read:", "read never uses it"]);
+    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["token"] == "wild:1" && c["fn_line"].as_u64() == Some(3)
+        && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by fn@L"))), "the `_` parameter's census item isn't omitted");
+    // (`fn make() -> P { P { a: 1 } }`: main's `make()` calls have no ƒ and
+    // no dot, so nothing implies it and no ƒ is drawn for it.)
+    let rv = run_with_local_backend("borrow_call_result_no_drop_1155");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    assert!(contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"] == "1 is returned to field a of the return value for the caller"
+        && n["why"].as_str().is_some_and(|w| w.contains("no call of its function has a mark"))), "{:?}", contract["no_homes"]);
+    assert!(rv_elements_by_id(&rv.timeline_panel_string(), ">make@").is_empty(), "a ƒ drawn for make()");
+    // (`fn g(_: i32, _: &String, P { .. }: P) {}` draws nothing and no
+    // function calls it.)
+    let rv = run_with_local_backend("unbound_param_drop_1243");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    let listed: Vec<_> = contract["no_homes"].as_array().into_iter().flatten()
+        .filter(|n| n["line"].as_u64() == Some(9) && n["text"].as_str().is_some_and(|t| t.contains("g never uses it"))).collect();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.iter().all(|n| n["why"].as_str().is_some_and(|w| w.contains("no function in this crate calls it"))), "{listed:?}");
+}
+
+/// cx-rv3-nh2 (D58.4): the three high-value classes are homed. An owned
+/// argument moved into `_` is dropped when the callee returns (rustc,
+/// nh1's `probes/wild_inside.rs`: "in consume", then "drop a", before the
+/// caller goes on), said on each call's ƒ; code that never runs is said on
+/// the nearest mark of its function; a reference to a static, on its
+/// callers' marks.
+#[test]
+fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
+    let on = stated_off_row("folded_join_1966", "Inside consume:", &["it is dropped when consume returns"]);
+    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+    assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs"]), vec!["x@L6:dot:move".to_owned()]);
+    let on = stated_off_row("rv3_v2_reference_contents", "Inside opaque:", &["a shared reference to GLOBAL is returned to the caller"]);
+    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+}
+
+/// cx-rv3-nh2 (D58.4): a loop that draws nothing (`fn spin() -> ! { loop
+/// {} }`) gets no one-pass note, and NOTE.LOOP is exempt for it,
+/// `exempt:draws_nothing`. (nh1's prototype stated a note there, on a new
+/// ƒ: "Inside spin: RustViz draws one pass through this loop".)
+#[test]
+fn nh2_a_loop_that_draws_nothing_is_exempt_from_its_note() {
+    let rv = run_with_local_backend("never_fn_call_1553");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "NOTE.LOOP" && c["disposition"] == "exempt:draws_nothing"),
+        "no exempt NOTE.LOOP");
+    forbid_on(&rv.timeline_panel_string(), "", &["Inside spin:"]);
+    let judged = common::contract::check("never_fn_call_1553", &rv.timeline_panel_string(), &contract);
+    assert!(judged.iter().filter(|j| j.kinds.iter().any(|k| k == "note:loop")).all(|j| j.missing.is_empty()), "NOTE.LOOP still missing");
 }

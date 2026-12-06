@@ -285,7 +285,6 @@ if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
 if_let_scrutinee_move	MOVEIN.R2	1	0
 inherent_method_receivers	CENSUS.TRANSFER	2	0
-inline_exit_nested_body	NOTE.LOOP	1	0
 issue_1909_review_drop	PART.R2	3	0
 iter_mut_holder_1399	MOVEIN.R2	1	0
 known_bugs/1152_iter_mut_through_ref	REL.R2	1	0
@@ -323,7 +322,6 @@ loop_break_borrow_alt	INIT.R2	1	0
 loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	MOVE.R3	1	0
 loop_exhaustion_paths_1864	G3	1	0
-loop_runs_on_1057	NOTE.LOOP	1	0
 macro_dbg	CENSUS.TRANSFER	2	0
 manually_drop_maybe_moved_1147	DROP.R2	2	0
 match_arm_call_no_blank_row	INIT.R2	1	0
@@ -338,8 +336,6 @@ mut_ref_moved_into_result_1128	OWN.C4	1	0
 mut_ref_param_into_holder_1289	OWN.C4	1	0
 mut_ref_param_into_holder_1289	REL.H1	1	0
 nested_extended_temporary	CENSUS.TRANSFER	2	0
-nested_sibling_exit_1876	NOTE.LOOP	1	0
-never_fn_call_1553	NOTE.LOOP	1	0
 one_line_arm_join_leg_1321	OWN.C4	3	0
 one_line_join_below_1392	CENSUS.TRANSFER	1	0
 one_line_join_below_1392	OWN.C4	7	0
@@ -393,6 +389,10 @@ rv3_1957_shared_payload_swap	CENSUS.TRANSFER	13	0
 rv3_1957_shared_payload_swap	HOLD.R2	3	0
 # lfG2 (D18): the `_ => return` arm's lane of right (L20) is drawn in its entry edge's state, where no loan
 # right holds stays live (right is never used on that path); its leading segment no longer names b. +1 OWN.C4.
+# nh2 (cx-rv3-nh2, D58.4): a loop that draws nothing (no dot on its rows, no code that never runs in it) is exempt from NOTE.LOOP
+# (`exempt:draws_nothing`): 7 rows go (inline_exit_nested_body, loop_runs_on_1057, nested_sibling_exit_1876, never_fn_call_1553,
+# rv3_temporary_review, unreachable_loop_1935, vec_closure_cleanup_1779). Missing 474 -> 467, forbidden 9 -> 9 (Book 0 / 0). Statements the
+# caller's mark for the call implies are `omitted:implied_by <mark>`, checked against that drawn mark; no other row moves.
 rv3_1957_shared_payload_swap	OWN.C4	1	0
 rv3_1957_shared_payload_swap	REL.C2	5	0
 rv3_1957_shared_payload_swap	REL.H1	3	0
@@ -438,7 +438,6 @@ rv3_review_value_arguments	CENSUS.TRANSFER	1	0
 rv3_review_value_arguments	G3	1	0
 rv3_review_value_results	CENSUS.RESULT	1	0
 rv3_review_value_results	CENSUS.TRANSFER	1	0
-rv3_temporary_review	NOTE.LOOP	1	0
 rv3_v2_iterator_contents	CENSUS.TRANSFER	1	0
 rv3_v2_iterator_contents	MOVE.C1	1	0
 rv3_v2_reference_contents	CENSUS.TRANSFER	9	0
@@ -471,6 +470,4 @@ try_partial_move_1184	DROP.R2	1	0
 try_reassign_1151	REASSIGN.R1	3	0
 tuple_scrutinee_nested	MOVE.R3	1	0
 two_field_borrow_through_ref_1080	REL.H1	1	0
-unreachable_loop_1935	NOTE.LOOP	1	0
 value_if_arm_reads_then_yields_1410	CENSUS.RESULT	1	0
-vec_closure_cleanup_1779	NOTE.LOOP	1	0

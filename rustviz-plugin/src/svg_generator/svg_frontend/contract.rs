@@ -145,7 +145,7 @@ pub(crate) const TRANSFER_LIMITATIONS: &[(&str, &str)] = &[
     ("try_value", "a `?`'s success value (the desugaring's `Continue(val)` binding) passed on through a temporary (`b?.to_string()`, `s.push_str(a?)`): the `?`'s statement doesn't say where it goes"),
     ("union_field", "a copy read out of a union field (`unsafe { w.u.a }`): the union's column has no mark for the read"),
     ("caller_hold_unmarked", "a reference parameter (or what it passed the caller's loan to) stops using the caller's loan on a path whose marks don't say so (a `break`, the loop's end, an arm's exit edge, a move into a tuple): D14's holder end isn't stated there"),
-    ("no_home", "D46.4: a statement about a row where its function draws no mark, whose receiving and producing calls (back along a chain of calls) have no ƒ in its function's timeline: no element rv3 draws can carry it (`no_homes` lists each)"),
+    ("no_home", "D46.4, D58.4: a statement with no mark of its function on its row that D58.4 doesn't home (its class isn't homed, its function draws nothing and nothing calls it, or a temporary's drop whose paths or operands RustViz can't name) and that no caller's mark implies: no element rv3 draws carries it (`no_homes` lists each, with why)"),
 ];
 
 /// One required or forbidden fact: the contract rule, the mark kind it
@@ -279,8 +279,10 @@ pub(crate) struct Statement {
 /// column's dot (`dot`) or stroke across the row (`line`), or a call's
 /// icon (`call`) or logo (`fn`) on `line` (any one there when `var` is
 /// empty). D46.4: a call's logo on another row than the statement's own
-/// line `at` states it as "At L<at>: …". The coverage check reads the
-/// statement there.
+/// line `at` states it as "At L<at>: …"; D58.1: so does a mark of another
+/// row of its function, and a caller's call's ƒ, for a function that
+/// draws nothing (`inside`, the function's name), as "Inside `f`: …". The
+/// coverage check reads the statement there.
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub(crate) struct Home {
     pub elem: &'static str,
@@ -288,6 +290,8 @@ pub(crate) struct Home {
     pub line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inside: Option<String>,
 }
 
 /// M0's effect-identity census for one body: how many effects carry each
@@ -357,17 +361,49 @@ pub(crate) struct Output {
     pub no_home_transfers: BTreeSet<crate::facts::draw_model::EffectId>,
     #[serde(skip)]
     pub no_home_results: BTreeSet<(usize, Arrow)>,
+    /// D58.4: each statement left out because the caller's mark for its
+    /// function's call implies it (`omitted:implied_by`), with that mark.
+    pub implied: Vec<Implied>,
+    /// D58.4: the loops that draw nothing (no dot on their rows, no code
+    /// that never runs in them), by body line and head line: NOTE.LOOP
+    /// is exempt for them (`exempt:draws_nothing`).
+    #[serde(skip)]
+    pub silent_loops: BTreeSet<(usize, usize)>,
+}
+
+/// D58.4: a statement recorded as omitted: what `NoHome` records, its
+/// nhprop class (`W-ref`, `T-const`, …) and the mark that implies it.
+#[derive(Debug, Serialize, Clone)]
+pub(crate) struct Implied {
+    pub fn_line: usize,
+    pub line: usize,
+    pub kind: &'static str,
+    pub class: &'static str,
+    pub text: String,
+    /// A `_` parameter's census token (`wild:<position>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    pub by: Home,
+}
+
+impl Home {
+    /// `omitted:implied_by <mark>`: the mark as the drawing names it.
+    pub(crate) fn implied_by(&self) -> String {
+        if self.var.is_empty() { format!("omitted:implied_by {}@L{}", self.elem, self.line) }
+        else { format!("omitted:implied_by {}:{}@L{}", self.elem, self.var, self.line) }
+    }
 }
 
 /// D46.4: a statement with no home: its body, its line, its kind (the note
 /// kind of its margin entry: `note:result`, `note:transfer`, `note:drop`,
-/// `note:wild`, …) and its text.
+/// `note:wild`, …), its text and why it has none (D58.1).
 #[derive(Debug, Serialize, Clone)]
 pub(crate) struct NoHome {
     pub fn_line: usize,
     pub line: usize,
     pub kind: &'static str,
     pub text: String,
+    pub why: &'static str,
 }
 
 /// What the fact layer says about one body, beside its model.
@@ -2149,13 +2185,15 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
     }
     // (tr2: a `_` parameter's argument arrives from the caller with no
     // binding and no column: its header note, tagged `wild:<position>`.)
-    for (position, _) in &body.wild_params {
+    for (position, _, _) in &body.wild_params {
+        // (D58.4: or left out, implied by the caller's mark for the call.)
+        let implied = implied_by(body.fn_line, &format!("wild:{position}"));
         let roles = vec![role("source", vec!["caller".to_owned()]), role("destination", vec!["`_`".to_owned(), "_".to_owned()])];
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: "_".to_owned(), lines: vec![body.fn_line], required: None,
             from: Some("<caller>".to_owned()), to: Some("_".to_owned()), status: Some("param folded:statement".to_owned()), effect: None,
-            disposition: Some("folded:statement".to_owned()), why: Some("wildcard parameter".to_owned()), targets: Vec::new(), target: None, producer: None, home: None,
-            token: Some(format!("wild:{position}")), limitation: has_no_home(body.fn_line, &["note:wild"], None).then_some("no_home"), roles,
+            disposition: Some(implied.as_ref().map_or_else(|| "folded:statement".to_owned(), Home::implied_by)), why: Some("wildcard parameter".to_owned()), targets: Vec::new(), target: None, producer: None, home: implied.clone(),
+            token: Some(format!("wild:{position}")), limitation: (implied.is_none() && has_no_home(body.fn_line, &["note:wild"], None)).then_some("no_home"), roles,
             });
     }
     // Call results (the model's T1 transport, with no fact of their own):
@@ -2208,11 +2246,22 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             let at = r.call_result.as_ref().map(|o| o.at.as_str());
             targets.extend(transports(|c| c.producer.as_deref() == at));
         }
+        // (D58.4: or the receipt it folds into is left out, implied by the
+        // caller's mark for the call: so is it, by that mark.)
+        let implied: Option<(String, Home)> = r.call_result.as_ref().and_then(|o| OUT.with(|cell| cell.borrow().census.iter()
+            .find(|c| c.rule == "CENSUS.STORE" && c.producer.as_deref() == Some(o.at.as_str())
+                && c.disposition.as_deref().is_some_and(|d| d.starts_with("omitted:implied_by")))
+            .and_then(|c| Some((c.disposition.clone()?, c.home.clone()?)))));
+        let home = result_homes.get(&r.arrow).map(|h| (*h).clone());
+        let (disposition, home) = match implied {
+            Some((d, by)) if home.is_none() && !exempt => (d, Some(by)),
+            _ => (status.clone(), home),
+        };
         push_census(Census {
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
-            from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(status), why: None, targets, target: None, producer: None,
+            from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(disposition), why: None, targets, target: None, producer: None,
             // (D46: a result no receiving call's mark on its row states, where it went.)
-            home: result_homes.get(&r.arrow).map(|h| (*h).clone()), token: None,
+            home, token: None,
             // (D46.4: or the receipt it folds into has none.)
             limitation: OUT.with(|cell| { let out = cell.borrow(); out.no_home_results.contains(&(body.fn_line, r.arrow.clone()))
                 || r.call_result.as_ref().is_some_and(|o| out.census.iter().any(|c| c.rule == "CENSUS.STORE" && c.limitation == Some("no_home") && c.producer.as_deref() == Some(o.at.as_str()))) })
@@ -2514,7 +2563,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
     // beside it).
     // (D46: a note with no column beside it, where it went.)
     let note_home = |kinds: &[&str], lines: &[usize]| OUT.with(|cell| cell.borrow().note_homes.iter()
-        .find(|(f, k, h)| *f == body.fn_line && kinds.contains(k) && lines.contains(&h.line)).map(|(_, _, h)| h.clone()));
+        .find(|(f, k, h)| *f == body.fn_line && kinds.contains(k) && lines.contains(&h.at.unwrap_or(h.line))).map(|(_, _, h)| h.clone()));
     for &(a, b) in &regions {
         let lines = panel_lines((a.saturating_sub(1)..=b + 1).collect());
         let home = note_home(&["note:unreachable"], &lines);
@@ -2528,11 +2577,13 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
     for (a, b) in loops {
         let lines = panel_lines((a..=b).collect());
         let home = note_home(&["note:loop"], &lines);
+        // (D58.4: a loop that draws nothing has nothing a pass of it shows.)
+        let silent = home.is_none() && OUT.with(|cell| cell.borrow().silent_loops.contains(&(body.fn_line, a)));
         let limitation = (home.is_none() && has_no_home(body.fn_line, &["note:loop"], Some(&lines))).then_some("no_home");
         push_census(Census {
             rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, roles: Vec::new(),
+            effect: None, disposition: silent.then(|| "exempt:draws_nothing".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, roles: Vec::new(),
             });
     }
     for (line, names) in let_else {
@@ -2643,8 +2694,31 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
 }
 
 /// D46.4: a statement that has no home (`no_home`).
-pub(super) fn no_home(fn_line: usize, line: usize, kind: &'static str, html: &str) {
-    if enabled() { OUT.with(|cell| cell.borrow_mut().no_homes.push(NoHome { fn_line, line, kind, text: plain_text(html) })); }
+pub(super) fn no_home(fn_line: usize, line: usize, kind: &'static str, html: &str, why: &'static str) {
+    if enabled() { OUT.with(|cell| cell.borrow_mut().no_homes.push(NoHome { fn_line, line, kind, text: plain_text(html), why })); }
+}
+
+/// D58.4: a statement recorded as omitted, implied by `by`.
+pub(super) fn implied(fn_line: usize, line: usize, kind: &'static str, class: &'static str, html: &str, token: Option<String>, by: Home) {
+    if enabled() { OUT.with(|cell| cell.borrow_mut().implied.push(Implied { fn_line, line, kind, class, text: plain_text(html), token, by })); }
+}
+
+/// D58.4: the transport just recorded (`transport`) is implied by `by`.
+pub(super) fn transport_implied(by: Home) {
+    OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() {
+        if c.disposition.as_deref() != Some("exempt:not_runtime") { c.disposition = Some(by.implied_by()); }
+        c.home = Some(by);
+    });
+}
+
+/// D58.4: a loop that draws nothing, by its head line.
+pub(super) fn loop_draws_nothing(fn_line: usize, head: usize) {
+    if enabled() { OUT.with(|cell| { cell.borrow_mut().silent_loops.insert((fn_line, head)); }); }
+}
+
+/// D58.4: the mark that implies the body's statement with census `token`.
+fn implied_by(fn_line: usize, token: &str) -> Option<Home> {
+    OUT.with(|cell| cell.borrow().implied.iter().find(|n| n.fn_line == fn_line && n.token.as_deref() == Some(token)).map(|n| n.by.clone()))
 }
 
 /// D46.4: the transport just recorded (`transport`) has no home.

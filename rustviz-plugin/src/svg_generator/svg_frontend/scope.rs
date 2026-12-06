@@ -250,16 +250,23 @@ impl DropFacts {
         self.moved_site(local, name, at, source_to_panel).unwrap_or_else(|| ": its value was moved out earlier".to_owned())
     }
 
+    /// The panel row of the place's one known move site (`moved_site`).
+    pub(super) fn moved_row(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<usize> {
+        let (row, _, _) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
+        source_to_panel.get(row).copied()
+    }
+
     /// `moved`, when the place's one move site is known.
     pub(super) fn moved_site(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<String> {
         use crate::svg_generator::hover_messages::styled_name_html;
         let (row, to, staged) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
         let line = source_to_panel.get(row).map(|row| format!(" at L{row}")).unwrap_or_default();
         // (On an exit that drops the temporary it was staged in, the value
-        // it was moved toward is never built: no destination is named.)
+        // it was moved toward is never built: no destination is named. It
+        // went into the temporary, as cx-rv3-lfL's K5 says.)
         let staged_exit = local.zip(at).is_some_and(|(l, at)| self.staged_on_exit(l, name, at));
         let reason = if staged_exit {
-            format!("its value was moved out{line}")
+            format!("its value was moved into a temporary{line}")
         } else if let Some(staged) = staged {
             let dropped = staged.dropped.and_then(|r| source_to_panel.get(&r))
                 .map(|r| format!("; the temporary holding it is dropped at L{r}")).unwrap_or_default();

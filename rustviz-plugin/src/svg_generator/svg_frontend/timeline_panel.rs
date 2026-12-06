@@ -1406,10 +1406,11 @@ pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<String>>) {
 /// D43/D46: a call's logo title with the statements it carries in the
 /// single renderer: the results of calls passed straight into it, and its
 /// row's statements that have no mark of their function there. (D46.4: a
-/// statement about another row, "At L<n>: …", is a sentence of its own.)
+/// statement about another row, "At L<n>: …", is a sentence of its own;
+/// D58.1: so is one about a function that draws nothing, "Inside `f`: …".)
 fn with_logo_notes(title: String, id: usize) -> String {
     match given_arrow(id).then(|| ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned())).flatten() {
-        Some(notes) if notes.first().is_some_and(|n| n.starts_with("At L")) => format!("{title}. {}", notes.join(". ")),
+        Some(notes) if notes.first().is_some_and(|n| single::off_row_note(n)) => format!("{title}. {}", notes.join(". ")),
         Some(notes) if !notes.is_empty() => format!("{title}: {}", notes.join(". ")),
         _ => title,
     }
