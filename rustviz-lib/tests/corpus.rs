@@ -10727,10 +10727,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         //   `into_iter` builds, a `(temporary)` column that #469 drops
         //   at the loop's end.
         // - `for s in it3` (it3: vec::IntoIter<String>): `into_iter`
-        //   hands it3's value back unchanged, so it3's value is the
-        //   loop's iterator. No temporary: the drop is a drop dot on
-        //   it3's own column at the loop's closing brace (its line is
-        //   pinned by `loop_iterator_drop_dots_sit_where_the_loop_is_left`).
+        //   hands it3's value back unchanged, into the loop's own
+        //   iterator (lfN, D61: a `(temporary)` column of its own, whose
+        //   drops are pinned by
+        //   `loop_iterator_drop_dots_sit_where_the_loop_is_left`).
         // - `for word in words` with a `return` inside: dropped at the
         //   `return` too.
         // `slice::Iter` (`for s in &q`, `for s in it`) has no drop glue:
@@ -10753,10 +10753,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             // The move used to forecast the drop instead of drawing it.
             "The iterator is dropped when the loop ends",
-            // it3 / words are the iterator: no temporary is built from
-            // them (only v's and n's loops have one).
-            "(temporary 3)",
-            "Move from into_iter to (temporary 3)",
+            // lfN (#33, D61, D57 migrate): the loops over it3 / words have
+            // an iterator of their own, the desugaring's `iter` local
+            // (`IteratorStorage::storage`), which `into_iter` fills with
+            // it3's value unchanged: a column with its own drops. So the
+            // old "(temporary 3)" forbid (no such column) is retired; the
+            // numbering now gives n's loop "(temporary 3)". Still false:
+            // a call result moved into the loop's iterator from into_iter.
+            "Move from into_iter to (temporary",
             "q's resource is moved into the",
             "it's resource is moved into the",
             "z's resource is moved into the",
@@ -13627,7 +13631,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "s holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so s can't be used here until it's assigned again. Its resource is dropped when s goes out of scope."
             "s goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "On a later iteration of the loop, the resource an earlier iteration gave t is dropped here first, if t still holds it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; OWN.C3): "t may have no value after the loop: the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when t is assigned again."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; OWN.C3): "t may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when t is assigned again."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "t acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned t (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (OWN.C3,R1,R2): "n holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so n can't be used here until it's assigned again."
         ],
@@ -13649,7 +13653,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "deferred_init_loop_break",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "On a later iteration of the loop, the resource an earlier iteration gave s is dropped here first, if s still holds it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; OWN.C3): "s may have no value after the loop: the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when s is assigned again."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; OWN.C3): "s may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when s is assigned again."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "s acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned s (Rust tracks this with a runtime drop flag)."
             "t acquires ownership of a resource",
             "t goes out of scope. Its resource is dropped.",
@@ -17327,7 +17331,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `a_borrow_end_lands_in_the_arm_that_declares_its_reference`; the
         // old plugin printed nothing false that a tooltip check can forbid.
         must_contain: &[
-            "If x holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
+            // lfN (R8, D57 migrate): the two `x`s (L9, L11) are different
+            // variables and now have a column each, so the first one's end
+            // is stated definitely: it borrows a's Some payload.
+            "x's shared borrow of a ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource",
             "If x holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b. Ending the borrow doesn't move the resource",
             "b's resource is no longer immutably borrowed",
             "r's shared borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
@@ -19313,19 +19320,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // if there is one. Checked with a `Drop`-printing type, k = 0, 1
         // and 2.
         must_contain: &[
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "q may have no value after the loop: the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when q goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "q may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when q goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "On a later iteration of the loop, the resource an earlier iteration gave s is dropped here first, if s still holds it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "s may have no value after the loop: the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when s goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "s may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when s goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if the loop above assigned s (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "On a later iteration of the loop, the resource an earlier iteration gave t is dropped here first, if t still holds it (Rust tracks this with a runtime drop flag)."
-            "t may have no value after the loop: the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when t goes out of scope.",
+            "t may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when t goes out of scope.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "t goes out of scope. Its resource is dropped here only if the loop above assigned t (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "On a later iteration of the loop, the resource an earlier iteration gave u is dropped here first, if u still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "u goes out of scope. Its resource is dropped here only if the loop above assigned u (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "On a later iteration of the loop, the resource an earlier iteration gave w is dropped here first, if w still holds it (Rust tracks this with a runtime drop flag)."
             "w goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "On a later iteration of the loop, the resource an earlier iteration gave r is dropped here first, if r still holds it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "r may have no value after the loop: the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when r is assigned again."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "r may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when r is assigned again."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "r acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned r (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "On a later iteration of the loop, the resource an earlier iteration gave q is dropped here first, if q still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "q goes out of scope. Its resource is dropped here only if the loop above assigned q (Rust tracks this with a runtime drop flag)."
@@ -19391,27 +19398,27 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "t was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and t still holds its old resource, that resource is dropped when t is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource t still holds. If the branch that ran didn't move it, and execution reaches the end of t's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "t acquires ownership of a new resource. Its previous resource is dropped here only if t still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left t holding one."
-            "t may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when t goes out of scope.",
+            "t may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when t goes out of scope.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "t goes out of scope. Its resource is dropped here only if the loop above assigned t or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "u was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and u still holds its old resource, that resource is dropped when u is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource u still holds. If the branch that ran didn't move it, and execution reaches the end of u's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "u acquires ownership of a new resource. Its previous resource is dropped here only if u still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left u holding one."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "u may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when u goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "u may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when u goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "u goes out of scope. Its resource is dropped here only if the loop above assigned u or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "v was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and v still holds its old resource, that resource is dropped when v is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource v still holds. If the branch that ran didn't move it, and execution reaches the end of v's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "v acquires ownership of a new resource. Its previous resource is dropped here only if v still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left v holding one."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "v may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when v goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "v may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when v goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "v goes out of scope. Its resource is dropped here only if the loop above assigned v or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "y was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and y still holds its old resource, that resource is dropped when y is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource y still holds. If the branch that ran didn't move it, and execution reaches the end of y's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "y acquires ownership of a new resource. Its previous resource is dropped here only if y still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left y holding one."
-            "y may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when y goes out of scope.",
+            "y may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when y goes out of scope.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "y goes out of scope. Its resource is dropped here only if the loop above assigned y or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and p still holds its old resource, that resource is dropped when p is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource p still holds. If the branch that ran didn't move it, and execution reaches the end of p's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "p acquires ownership of a new resource. Its previous resource is dropped here only if p still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left p holding one."
-            "p may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when p goes out of scope.",
+            "p may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when p goes out of scope.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "p goes out of scope. Its resource is dropped here only if the loop above assigned p or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p.name was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and p.name still holds its old resource, that resource is dropped when p.name is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource p.name still holds. If the branch that ran didn't move it, and execution reaches the end of p.name's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; REASSIGN.R1): "p.name acquires ownership of a new resource. Its previous resource is dropped here only if p.name still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left p.name holding one."
-            "p.name may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when p.name goes out of scope.",
+            "p.name may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when p.name goes out of scope.",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "p.name goes out of scope. Its resource is dropped here only if the loop above assigned p.name or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "w was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and w still holds its old resource, that resource is dropped when w is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource w still holds. If the branch that ran didn't move it, and execution reaches the end of w's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "w acquires ownership of a new resource. Its previous resource is dropped here only if w still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left w holding one."
@@ -19419,7 +19426,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "w goes out of scope. Its resource is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "x was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and x still holds its old resource, that resource is dropped when x is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource x still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "x acquires ownership of a new resource. Its previous resource is dropped here only if x still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left x holding one."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "x may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when x is assigned again."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "x may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when x is assigned again."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "x acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned x or no branch above moved it (Rust tracks this with a runtime drop flag)."
         ],
         must_not_contain: &[
@@ -19495,7 +19502,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "w acquires ownership of a new resource. Its previous resource is dropped here only if w still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "u may have been moved: the loop can end after a time round that left u moved, so u can't be used after the loop"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "u goes out of scope. Its resource is dropped here only if u still holds it (Rust tracks this with a runtime drop flag)."
-            "s may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when s goes out of scope.",
+            "s may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when s goes out of scope.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if the loop above assigned s or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "v goes out of scope. Its resource is dropped here only if the loop above assigned v or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "p.name goes out of scope. Its resource is dropped here only if the loop above assigned p.name or no branch above moved it (Rust tracks this with a runtime drop flag)."
@@ -19553,9 +19560,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "x.name was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and x.name still holds its old resource, that resource is dropped when x.name is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource x.name still holds. If the branch that ran didn't move it, and execution reaches the end of x.name's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "t acquires ownership of a new resource. Its previous resource is dropped here only if t still holds it (Rust tracks this with a runtime drop flag)."
             "x goes out of scope. x.name may have been moved out above, so it's dropped here only if x.name still holds it (Rust tracks this with a runtime drop flag).",
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "s may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when s is assigned again (or, if s is never assigned again, when s goes out of scope)."
-            "p may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p is assigned again (or, if p is never assigned again, when p goes out of scope).",
-            "p.name may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p.name is assigned again (or, if p.name is never assigned again, when p.name goes out of scope).",
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "s may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when s is assigned again (or, if s is never assigned again, when s goes out of scope)."
+            "p may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p is assigned again (or, if p is never assigned again, when p goes out of scope).",
+            "p.name may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p.name is assigned again (or, if p.name is never assigned again, when p.name goes out of scope).",
         ],
         must_not_contain: &[
             "s acquires ownership of a new resource; its previous resource is dropped",
@@ -19589,9 +19596,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Checked with rustc and a `Drop`-printing type: c = false /
         // true, loops 0, 1, 2, 3 times round.
         must_contain: &[
-            "s may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when s is assigned again (or, if s is never assigned again, when s goes out of scope).",
-            "p may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p is assigned again (or, if p is never assigned again, when p goes out of scope).",
-            "p.name may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p.name is assigned again (or, if p.name is never assigned again, when p.name goes out of scope).",
+            "s may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when s is assigned again (or, if s is never assigned again, when s goes out of scope).",
+            "p may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p is assigned again (or, if p is never assigned again, when p goes out of scope).",
+            "p.name may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p.name is assigned again (or, if p.name is never assigned again, when p.name goes out of scope).",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "s acquires ownership of a new resource. Its previous resource is dropped here only if s still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "p acquires ownership of a new resource. Its previous resource is dropped here only if p still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if the loop above assigned s or no branch above moved it (Rust tracks this with a runtime drop flag)."
@@ -19645,12 +19652,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "u acquires ownership of a new resource. Its previous resource is dropped here only if u still holds it (Rust tracks this with a runtime drop flag)."
             "u goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "v may have no value after the branches: it may have had none where they start, and only some of them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its resource is dropped when v is assigned again (or, if v is never assigned again, when v goes out of scope)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "v may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when v goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "v may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when v goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "v goes out of scope. Its resource is dropped here only if the loop above assigned v or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "w may have no value after the branches: it may have had none where they start, and only some of them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its resource is dropped when w goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "w goes out of scope. Its resource is dropped here only if w still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "q may have no value after the branches: it may have had none where they start, and only some of them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its resource is dropped when q is assigned again (or, if q is never assigned again, when q goes out of scope)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "q may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when q is assigned again (or, if q is never assigned again, when q goes out of scope)."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "q may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when q is assigned again (or, if q is never assigned again, when q goes out of scope)."
         ],
         must_not_contain: &[
             "its resource is dropped when s is assigned again.",
@@ -27719,31 +27726,31 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "w was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and w still holds its old resource (including the String it holds, if any), that resource is dropped when w is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource w still holds. If the branch that ran didn't move it, and execution reaches the end of w's scope with the resource (including the String it holds, if any) still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "x was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and x still holds its old resource (including the String it holds, if any), that resource is dropped when x is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource x still holds. If the branch that ran didn't move it, and execution reaches the end of x's scope with the resource (including the String it holds, if any) still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and b still holds its old resource (including the String it holds, if any), that resource is dropped when b is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource b still holds. If execution reaches the end of b's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "a may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when a goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "a may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when a goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "a goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned a or no branch above moved it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "f may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when f goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "f may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when f goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "f goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned f or no branch above moved it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "g may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when g goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "g may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when g goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "g goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned g or no branch above moved it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "h may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when h goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "h may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when h goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "h goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned h or no branch above moved it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "x may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when x goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "x may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when x goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "x goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned x or no branch above moved it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "b may have no value after the loop: something above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or nothing above moved it, its resource is dropped when b goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "b may have no value after the loop: something above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or nothing above moved it, its resource is dropped when b goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned b or nothing above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R1; JOIN.R1,R2; OWN.C3): "c was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and c still holds its old resource (including the String it holds, if any), that resource is dropped when c is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource c still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R1; JOIN.R1,R2; OWN.C3): "k was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and k still holds its old resource (including the String it holds, if any), that resource is dropped when k is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource k still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2; MOVE.R3): "d goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned d or no branch above moved it (Rust tracks this with a runtime drop flag). If the `return` on line 53 runs first, this happens there instead."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "e acquires ownership of a new resource. Its previous resource (including the String it holds, if any) is dropped here only if e still holds it (Rust tracks this with a runtime drop flag): it does unless a branch above moved it and e hasn't been assigned since."
             // D39/D57: R-required (left failing): census records it as missing (OWN.C3:maybe_why)
-            "u may have no value after the loop: the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when u is assigned again.",
+            "u may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when u is assigned again.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "u acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned u (Rust tracks this with a runtime drop flag)."
             "(RustViz draws one pass through this loop, which may not run at all.)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p.name was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and p.name still holds its old resource, that resource is dropped when p.name is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource p.name still holds. If the branch that ran didn't move it, and execution reaches the end of p.name's scope with the resource still held, it is dropped there."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p.name may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when p.name goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p.name may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when p.name goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "p.name goes out of scope. Its resource is dropped here only if the loop above assigned p.name or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "q was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and q still holds its old resource, that resource is dropped when q is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource q still holds. If the branch that ran didn't move it, and execution reaches the end of q's scope with the resource still held, it is dropped there."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "q may have no value after the loop: a branch above may have moved it, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when q goes out of scope."
+            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "q may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when q goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "q goes out of scope. Its resource is dropped here only if the loop above assigned q or no branch above moved it (Rust tracks this with a runtime drop flag)."
         ],
         must_not_contain: &[
@@ -41965,19 +41972,20 @@ fn reassignment_dot_has_one_line() {
 /// at a `return` inside the loop.
 #[test]
 fn loop_iterator_drop_dots_sit_where_the_loop_is_left() {
-    // D39: R-required (left failing): single gives the `for` loops over
-    // it3 and words no iterator column and no drop dot (circle and
-    // triangle); their drops are stated only as D46 home clauses on other
-    // columns' marks (s@L11 "On this path, the temporary created by the for
-    // loop over it3 is dropped here", the gray lane at L31, word@L35), while
-    // the loops over v and n get a temporary column with drop dots. D42: a
-    // drop marker rv3 drew that the renderer drops is a regression (single
-    // renderer).
+    // lfN (R4): the iterator a `for` loop takes from a variable is the
+    // desugaring's own storage local (`IteratorStorage::storage`; MIR
+    // `iter = move <into_iter(it3)>`, `drop(iter)` at the loop's end), so
+    // it gets its own temporary column, as `for s in v` does, and its drop
+    // dots go there. (intR8 drew no iterator column and stated the drops
+    // only as D46 home clauses on other columns' marks.) The pin checks
+    // the drop dot is on the column whose acquire dot says it holds the
+    // loop's iterator, on the row the loop leaves on.
     let rv = run_with_local_backend("for_iterator_drop");
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let row = |src: &str| code_row_y(&code, src);
     let step = row("for s in it3 {") - row("let it3 = z.into_iter();");
-    let drop_dot = |text: &str, want_y: f64, var_line: &str| {
+    let holds = "A temporary holds the `for` loop's iterator. The iterator lives through the loop and is dropped when the loop exits";
+    let drop_dot = |text: &str, want_y: f64, head_row: f64| {
         let dots = dots_listing_tooltip(&timeline, text);
         assert_eq!(dots.len(), 1, "one dot {:?}: {:?}", text, dots);
         let (x, y) = dots[0];
@@ -41986,27 +41994,33 @@ fn loop_iterator_drop_dots_sit_where_the_loop_is_left() {
         let at = timeline.find(&format!("<circle cx=\"{}\" cy=\"{}\"", x, y)).expect("its circle");
         let g = &timeline[timeline[..at].rfind("<g ").unwrap()..];
         assert!(g[..g.find("</g>").unwrap()].contains("<polygon points="), "{:?} isn't a drop dot", text);
-        // On the variable's own column (its move dot's x).
-        let moved = dots_with_tooltip(&timeline, var_line);
-        assert!(moved.iter().any(|&(mx, _)| (mx - x).abs() < 30.0), "{:?} at x={} is off the column of {:?} ({:?})", text, x, var_line, moved);
+        // On the iterator's own column: the one whose dot on the loop's
+        // head row says it holds the loop's iterator.
+        let column = dots_with_tooltip(&timeline, holds);
+        assert!(column.iter().any(|&(cx, cy)| cy == head_row && cx == x),
+            "{:?} at x={} is off the iterator column made on y={} ({:?})", text, x, head_row, column);
     };
     // `for s in it3 {` .. `}`: the closing brace is two rows down.
     drop_dot(
-        "it3's former resource, the `for` loop's iterator, is dropped when the `for` loop ends, along with whatever it still owns (such as elements it hasn't handed out yet)",
+        "(temporary 2), the `for` loop's iterator (the temporary created by the for loop over it3), is dropped here, when the `for` loop ends",
         row("for s in it3 {") + 2.0 * step,
-        "it3's resource is moved into the `for` loop, which uses it as its iterator",
+        row("for s in it3 {"),
     );
     drop_dot(
-        "words's former resource, the `for` loop's iterator, is dropped here: the function returns from inside the loop. Whatever the iterator still owns is dropped with it (such as elements it hasn't handed out yet)",
+        "If the function returns through the `return` at L31, (temporary), the `for` loop's iterator (the temporary created by the for loop over words), is dropped here",
         row("return word.len();"),
-        "words's resource is moved into the `for` loop, which uses it as its iterator",
+        row("for word in words {"),
     );
     // `for word in words {` .. `}`: six rows down.
     drop_dot(
-        "words's former resource, the `for` loop's iterator, is dropped when the `for` loop ends, along with whatever it still owns (such as elements it hasn't handed out yet)",
+        "(temporary), the `for` loop's iterator (the temporary created by the for loop over words), is dropped here, when the `for` loop ends",
         row("for word in words {") + 6.0 * step,
-        "words's resource is moved into the `for` loop, which uses it as its iterator",
+        row("for word in words {"),
     );
+    // it3's and words's own columns state the move into the iterator.
+    for moved in ["it3's resource is moved into the `for` loop's iterator", "words's resource is moved into the `for` loop's iterator"] {
+        assert_eq!(dots_listing_tooltip(&timeline, moved).len(), 1, "{moved:?}");
+    }
 }
 
 /// #592: the drops at a `break 'outer` sit on the `break`'s row, not at
@@ -42020,7 +42034,9 @@ fn break_outer_iterator_drops_sit_on_the_break() {
     for (text, row) in [
         // D39: migrated; D10 exit wording names the iterator by the loop that made it.
         ("If the loop ends through the `break` at L6, (temporary 2), the `for` loop's iterator (the temporary created by the for loop over row), is dropped here", rows[0]),
-        ("it's former resource, the `for` loop's iterator, is dropped here: this `break` leaves the `for` loop. Whatever the iterator still owns is dropped with it (such as elements it hasn't handed out yet)", code_row_y(&code, "break 'scan;")),
+        // lfN (R4): `it`'s iterator is the loop's own storage local, drawn
+        // as its temporary column (as for `for s in row`).
+        ("If the loop ends through the `break` at L20, (temporary), the `for` loop's iterator (the temporary created by the for loop over it), is dropped here", code_row_y(&code, "break 'scan;")),
     ] {
         let ys = dots_with_tooltip(&timeline, text);
         assert_eq!(ys.len(), 1, "one dot {:?}: {:?}", text, ys);
@@ -42032,9 +42048,11 @@ fn break_outer_iterator_drops_sit_on_the_break() {
     // the end-of-loop drop stays for the paths that don't break.
     for (text, row) in [
         ("If the loop ends through the `break` at L6, (temporary), the `for` loop's iterator (the temporary created by the for loop over rows), is dropped here", rows[0]),
-        ("outer_it's former resource, the `for` loop's iterator, is dropped here: this `break` leaves the `for` loop. Whatever the iterator still owns is dropped with it (such as elements it hasn't handed out yet)", rows[1]),
+        // lfN (R4): outer_it's iterator gets its temporary column; the
+        // dot also states row's exit (row was moved into the inner loop).
+        ("If the loop ends through the `break` at L36, (temporary), the `for` loop's iterator (the temporary created by the for loop over outer_it), is dropped here", rows[1]),
     ] {
-        let ys = dots_with_tooltip(&timeline, text);
+        let ys = dots_listing_tooltip(&timeline, text);
         assert_eq!(ys.len(), 1, "one dot {:?}: {:?}", text, ys);
         assert_eq!(ys[0].1, row, "{:?} isn't on its `break 'outer;` row", text);
     }
@@ -42052,16 +42070,23 @@ fn continue_outer_iterator_drops_sit_on_the_continue() {
         // nothing (row was moved into the iterator at L4), into this dot as a
         // second note, so the dot need not state this drop alone.)
         ("If the loop goes on through the `continue` at L6, (temporary 2), the `for` loop's iterator (the temporary created by the for loop over row), is dropped here", "continue 'outer;", false),
-        ("it's former resource, the `for` loop's iterator, is dropped here: this `continue` leaves the `for` loop and goes on to the next iteration of the outer loop. Whatever the iterator still owns is dropped with it (such as elements it hasn't handed out yet)", "continue 'scan;", true),
+        // lfN (R4): `it`'s iterator gets its temporary column; its dot also
+        // states it's exit (it was moved into the loop at L20).
+        ("If the loop goes on through the `continue` at L22, (temporary), the `for` loop's iterator (the temporary created by the for loop over it), is dropped here", "continue 'scan;", false),
     ] {
         let ys = if alone { dots_with_tooltip(&timeline, text) }
             else { dots_where(&timeline, |lines| lines.iter().any(|l| same_note(l, text) || exit_drop_clause_is(l, text))) };
         assert_eq!(ys.len(), 1, "one dot {:?}: {:?}", text, ys);
         assert_eq!(ys[0].1, code_row_y(&code, row), "{:?} isn't on the `{}` row", text, row);
     }
-    // inner_continue's `continue;` leaves nothing: the only "leaves
-    // early" dot is main's `continue 'outer;` (#410's wording).
-    assert_eq!(timeline.matches("leaves early").count(), 1);
+    // inner_continue's `continue;` leaves nothing: it stays in the inner
+    // loop, so no iterator is dropped on its row. (lfN: migrated from
+    // #410's "leaves early" count, a wording the renderer no longer has.)
+    let tips = timeline_tooltips(&timeline);
+    assert!(!tips.iter().any(|t| t.contains("through the `continue` at L36") && t.contains("the `for` loop's iterator")),
+        "the unlabeled `continue` at L36 drops no iterator: {:?}", tips.iter().filter(|t| t.contains("L36")).collect::<Vec<_>>());
+    assert_eq!(tips.iter().filter(|t| t.contains("through the `continue` at L") && t.contains("the `for` loop's iterator (the temporary")).count(), 2,
+        "the two labeled `continue`s each drop the inner loop's iterator");
 }
 
 /// cy of every timeline dot whose tooltip contains `needle` (the dot
@@ -43662,9 +43687,13 @@ fn no_split_or_join_dot_floats_off_its_column() {
     // last use): a floating dot (D29). Only the first failing fixture is
     // reported by the loop (single renderer).
     // Scope-end dots stand alone after a move, and a temporary's drop
-    // has a column of no lines.
+    // has a column of no lines. (lfN: so does an exit's scope end, in D10's
+    // exit wording "If the loop goes on through the `continue` at L20, x
+    // goes out of scope here", which this predicate predated; the join
+    // dots it is about are skipped by neither.)
     let skip = |t: &str| {
         t.split_once(" goes out of scope").is_some_and(|(who, _)| !who.contains(' '))
+            || t.contains(" goes out of scope here")
             || t.contains("temporary")
     };
     for name in [
@@ -43683,43 +43712,35 @@ fn no_split_or_join_dot_floats_off_its_column() {
     // old value's conditional drop and the replacement store follow it.
     // The two marks may share a dot, but the join cannot follow the store.
     let reassign = run_with_local_backend("reassign_after_nested_maybe_move").timeline_panel_string();
+    // (lfN: migrated to the single renderer's wording of the same facts,
+    // D57; this half was hidden behind the first loop's failure.)
     let before = dots_where(&reassign, |lines| lines.iter().any(|line| line ==
         "s was moved in at least one branch above, so it can't be used after the branches until it's assigned again. \
-         If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again. \
-         If a panic unwinds before the assignment, cleanup can drop the resource s still holds."));
-    let after = dots_where(&reassign, |lines| lines.iter().any(|line| line ==
-        "s acquires ownership of a new resource. Its previous resource is dropped here only if \
-         no branch above moved it (Rust tracks this with a runtime drop flag)."));
+         If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again."));
+    let after = dots_where(&reassign, |lines| lines.iter().any(|line| line.trim_end_matches('.') ==
+        "s acquires ownership of a new resource. Its previous resource is dropped here if it still holds it. \
+         Rust tracks this with a runtime drop flag"));
     assert!(before.iter().any(|(x, y)| after.iter().any(|(xx, yy)| x == xx && y <= yy)),
         "the move history reaches the replacement on the same column");
 
-    // Each text that lost its dot is on the column's next one, before
-    // that dot's own events, as many times as there are such dots.
+    // Each join after a maybe-move is a dot of the column, which a line of
+    // it reaches (checked above), and is followed on the same column by the
+    // scope end that drops by the drop flag. (lfN: migrated, D57: the single
+    // renderer draws these joins as dots of their own, reached by the
+    // column's maybe-moved lanes; 2.x folded them into the next dot.)
     const MAYBE_MOVED: &str = "s was moved in at least one branch above, so it can't be used after the branches. \
         If the branch that ran didn't move it, and execution reaches the end of s's scope with the resource still held, it is dropped there.";
-    const DROP_FLAG: &str = "s goes out of scope. Its resource is dropped here only if no branch above \
-        moved it (Rust tracks this with a runtime drop flag).";
-    for (name, moved, onto, n) in [
-        ("nested_if_move_join", MAYBE_MOVED, DROP_FLAG, 1),
-        ("deep_nested_if", MAYBE_MOVED, DROP_FLAG, 1),
-        ("else_if_chain", MAYBE_MOVED, DROP_FLAG, 1),
-        // (outer_mut_ref_end_in_if_arm's and reassign_through_ref_in_branch's
-        // "s / t has a separate timeline path for each branch of this conditional" were here, on each
-        // arm's first dot: the dotted legs of a column mutably lent across
-        // the conditional now start at a split dot of its own, #1371.)
-        // (join_after_early_exit's `mixed` was here: v's borrow ended in
-        // each arm of `match *x`. Its `_` arm goes round the loop again,
-        // which keeps the loop's loan of v to the loop's end (#872), so
-        // lines now reach that join.)
-    ] {
+    const DROP_FLAG: &str = "a runtime drop flag allows the drop only if a value remains initialized";
+    for (name, n) in [("nested_if_move_join", 2), ("deep_nested_if", 3), ("else_if_chain", 2)] {
         let timeline = run_with_local_backend(name).timeline_panel_string();
-        let at = dots_where(&timeline, |lines| {
-            let join = lines.iter().position(|line| line == moved);
-            let next_event = lines.iter().position(|line| line == onto);
-            matches!((join, next_event), (Some(a), Some(b)) if a < b)
-        });
-        assert_eq!(at.len(), n, "{}: {:?} is not on the dot of {:?} next on its column: {:?}",
-            name, moved, onto, tooltip_lines(&timeline));
+        let joins = dots_where(&timeline, |lines| lines.iter().any(|line| line == MAYBE_MOVED));
+        let ends = dots_where(&timeline, |lines| lines.iter().any(|line| line.contains("s goes out of scope") && line.contains(DROP_FLAG)));
+        assert_eq!(joins.len(), n, "{name}: joins {joins:?}");
+        assert_eq!(ends.len(), 1, "{name}: scope ends {ends:?}");
+        // (An inner conditional's join sits on its arm's lane; the outermost,
+        // the last, on the column's own.)
+        let last = joins.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        assert!(last.0 == ends[0].0 && joins.iter().all(|&(_, y)| y < ends[0].1), "{name}: {joins:?} then {ends:?}");
     }
 }
 
@@ -48592,7 +48613,22 @@ fn deferred_init_checks_the_selected_arm_and_join_244() {
 fn fallback_join_dots_1612() {
     let svg = run_with_local_backend("join_dot_fallback_1612").timeline_panel_string();
     for (var, line) in [("r", 13), ("r", 14), ("q", 30), ("w", 61), ("w", 62)] {
-        check_review_tip(&svg, &format!("{var}@L{line}:dot:branch_join"),
+        // lfN (R9, D29/D46): where no lane of the column reaches the join's
+        // row (r's lanes end at its last use, L11), the join isn't drawn as
+        // a floating dot of its own: its statement is homed on var's next
+        // mark below, prefixed "At L<n>:" (D46.1). Either way it is stated
+        // once, about var: r's inner join (L13) and outer join (L14) state
+        // the same fact, so it is said once, "At L13: ...", on r@L15.
+        let id = format!("{var}@L{line}:dot:branch_join");
+        if rv_elements(&svg, &id).is_empty() {
+            let homes: Vec<_> = rv_elements(&svg, &format!("{var}@L")).into_iter().filter(|(i, ..)| i.contains(":dot:")).collect();
+            let clause = format!(": {var} may have no value here because it hasn't been assigned on every path");
+            let stated = |tip: &str| tip.matches(&clause).count();
+            assert_eq!(homes.iter().map(|(_, tip, ..)| stated(tip)).sum::<usize>(), 1, "{clause}: {homes:?}");
+            assert!(homes.iter().any(|(_, tip, ..)| (13..=line).any(|l| tip.contains(&format!("At L{l}{clause}")))), "{clause}: {homes:?}");
+            continue;
+        }
+        check_review_tip(&svg, &id,
             // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
             &["hasn't been assigned on every path", "may have no value here"], &["still holds its shared reference"]);
     }
@@ -48870,10 +48906,14 @@ fn review_vec_staging_and_reachability() {
     assert!(tooltip_of_id(&svg, "b@L8:dot:move").unwrap().contains("Part of b's resource (*b) is moved"));
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("Move from r to consume")));
-    // D39/D57: R-required (left failing): r@L14 says r's reference "is moved"
-    // but not where (contract Move out R3): into the array vec! is building,
-    // which the panic then drops, so consume never receives it.
-    assert!(tooltip_of_id(&svg, "r@L14:dot:move").unwrap().contains("held temporarily"));
+    // lfN (R8, contract Move out R3): r@L14 said r's reference "is moved"
+    // but not where. It goes into vec!'s staging for the array, which the
+    // panic leaves unbuilt, so consume never receives it; worded as s@L37's
+    // move into vec! is (D57: "held temporarily" is no longer the renderer's
+    // wording for either).
+    let r = tooltip_of_id(&svg, "r@L14:dot:move").unwrap();
+    assert!(r.contains("r's mutable reference is moved to vec!"), "{r}");
+    assert!(!r.contains("to consume"), "{r}");
     // D39: retired; contract fact MOVE.R1 is stated in other words (no missing record); the dot is still found by id (single renderer)
     let payload = tooltip_of_id(&svg, "parcel.payload@L70:dot:move").unwrap();
     let count = tooltip_of_id(&svg, "s@L26:dot:move").unwrap();
@@ -48883,7 +48923,7 @@ fn review_vec_staging_and_reachability() {
     assert!(!svg.contains("v@L18:dot:owner_drop_at_reassign"), "the RHS still uses the old vector");
     assert!(tooltip_of_id(&svg, "v@L21:dot:").unwrap().contains("previous resource"), "the replacement follows the clone");
     assert!(tooltip_of_id(&svg, "s@L32:dot:move").unwrap().contains("zero count drops the element"));
-    assert!(tooltip_of_id(&svg, "s@L37:dot:move").unwrap().contains("held temporarily"));
+    assert!(tooltip_of_id(&svg, "s@L37:dot:move").unwrap().contains("s's resource is moved to vec!"));
     let staged = tooltip_of_id(&svg, "x@L42:dot:duplicate").unwrap();
     assert!(staged.contains("the transfer never runs") && staged.matches("x's value is copied").count() == 2, "{staged}");
     assert!(!staged.starts_with("Rust checks"), "only the second copy is unreachable");
@@ -50903,8 +50943,13 @@ fn checked_only_joins_distinguish_initialization_from_execution_1929() {
         &["code that never runs (the borrow checker still checks it)"], &[]);
     // D39: migrated; single's join of the never-run one-line `if` is on the
     // outer else's `}` (L67), the first row after L66 (D25: same place and
-    // join, by effect) (single renderer).
-    check_review_tip(&svg, "s@L67:dot:branch_join",
+    // join, by effect) (single renderer). lfN (D29/D46.1): no line of s
+    // reaches L67, so that join no longer floats there: its statement is on
+    // s's next mark, the scope end at L68, as "At L67: ...".
+    assert!(rv_elements(&svg, "s@L67:dot:branch_join").is_empty());
+    let s68 = tooltip_of_id(&svg, "s@L68:dot:").unwrap();
+    assert!(s68.contains("At L67: s may have no value here"), "{s68}");
+    check_review_tip(&svg, "s@L68:dot:",
         // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
         &[retired("The borrow checker can't prove that s holds a value here"), retired("No resource remains in s on the paths that run.")],
         &["If the branch that ran assigned it, its resource is dropped"]);
@@ -51929,6 +51974,13 @@ fn p4_same_row_box_drops() {
         let (_, second) = after_first.split_once("b acquires ownership of a resource").expect(&tips);
         assert!(second.contains("b goes out of scope. Its resource is dropped (including the Vec<u8> it holds)"), "{tips}");
         assert!(!tips.contains("Its resource is dropped (including the String it holds)") && !tips.contains("No resource is dropped"), "{tips}");
+        // lfN (#41): the two `b`s are distinct locals, each on a column of
+        // its own (by binding identity), so no one dot describes both: the
+        // moved-from Box<String> and the Box<Vec<u8>> that is dropped whole.
+        for (_, tip, ..) in rv_elements(&svg, &format!("b@L{row}:dot:")) {
+            assert!(!(tip.contains("Its contents were moved out earlier") && tip.contains("Its resource is dropped (including the Vec<u8> it holds)")), "{tip}");
+            assert_eq!(tip.matches("b acquires ownership of a resource").count(), 1, "{tip}");
+        }
     }
 }
 
@@ -52781,18 +52833,6 @@ fn p4_write_replacement_is_drawn_where_the_rhs_finishes() {
     }));
 }
 
-fn assignment_arrow_y(doc: &roxmltree::Document<'_>, from: &str, to: &str) -> f64 {
-    let arrow = doc.descendants().find(|node| {
-        node.attribute("data-rv-kind") == Some("arrow")
-            && matches!(node.attribute("data-rv-event"), Some("move" | "copy"))
-            && node.attribute("data-rv-var") == Some(from)
-            && node.attribute("data-rv-to") == Some(to)
-    }).unwrap_or_else(|| panic!("missing assignment arrow {from} → {to}"));
-    let points = arrow.children().find(|node| node.attribute("class") == Some("arrow-head"))
-        .and_then(|head| head.attribute("points")).expect("arrowhead coordinates");
-    points.split_ascii_whitespace().nth(1).unwrap().split_once(',').unwrap().1.parse().unwrap()
-}
-
 #[test]
 fn p4_write_destructuring_cycle_stages_the_old_values_before_stores() {
     let svg = run_with_local_backend(ASSIGNMENT_REPLACEMENTS).timeline_panel_string();
@@ -52860,25 +52900,22 @@ fn p4_write_replacement_drops_only_the_initialized_box_and_array_parts() {
 #[test]
 fn p4_write_same_line_field_replacements_follow_their_own_stores() {
     let svg = run_with_local_backend(ASSIGNMENT_REPLACEMENTS).timeline_panel_string();
-    let doc = roxmltree::Document::parse(&svg).unwrap();
-    // D39/D57: R-required (left failing): pair.right is stored twice on
-    // L66 (`pair.right = one; … pair.right = three;`), and the second store
-    // drops the value moved from one; single's one pair.right dot states a
-    // single drop ("its previous resource is dropped"), so that second drop
-    // is stated nowhere (every drop stated; the census can't tell the two
-    // same-row drops apart). The per-store row order is old layout (D40.2).
-    let first = assignment_arrow_y(&doc, "one", "pair.right");
-    let copy = assignment_arrow_y(&doc, "copied", "n");
-    let second = assignment_arrow_y(&doc, "two", "pair.left");
-    let third = assignment_arrow_y(&doc, "three", "pair.right");
-    let _ = (first, copy, second, third);
-    let drops = |field| dots_listing_tooltip(&svg, &format!("{field} acquires ownership of a new resource; its previous resource is dropped"));
-    let mut right = drops("pair.right");
-    right.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let left = drops("pair.left");
-    assert_eq!(right.len(), 2, "{right:?}");
+    // lfN (R8, #42, D40.2/D57): pair.right is stored twice on L66
+    // (`pair.right = one; … pair.right = three;`). Its one dot there states
+    // both stores' drops in MIR order: the first drops the old right, the
+    // second drops the value the first stored (moved from one). rustc
+    // probe (lfN p42): "drop old right", "drop old left", "drop one", in
+    // that order on the row. (The old per-store dot rows are D40.2's one
+    // dot; the arrows' y order is retired with them.)
+    let right = rv_elements(&svg, "pair.right@L66:dot:").into_iter().map(|(_, tip, ..)| tip).collect::<Vec<_>>();
+    assert_eq!(right.len(), 1, "{right:?}");
+    let tip = &right[0];
+    let first = tip.find("pair.right acquires ownership of a new resource; its previous resource is dropped");
+    let second = tip.find("Then pair.right acquires ownership of another new resource; the resource it acquired earlier on this row is dropped");
+    assert!(first.zip(second).is_some_and(|(a, b)| a < b), "{tip}");
+    assert_eq!(tip.matches("its previous resource is dropped").count(), 1, "{tip}");
+    let left = dots_listing_tooltip(&svg, "pair.left acquires ownership of a new resource; its previous resource is dropped");
     assert_eq!(left.len(), 1, "{left:?}");
-    assert_eq!([right[0].1, left[0].1, right[1].1], [first, second, third]);
 }
 
 const ASSIGNMENT_REVIEW: &str = "edition2024/assignment_review_p4";
@@ -53107,7 +53144,7 @@ fn loop_review_condition_failure_also_reaches_the_join() {
 fn loop_review_unassigned_entry_has_no_move() {
     let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
     check_review_tip(&svg, "n@L21:dot:",
-        &["it may have been left unassigned before the loop", "the loop may end before assigning it"],
+        &["it may have been left unassigned before the loop", "the borrow checker allows for the loop ending before it assigns it"],
         &["may have moved it"]);
 }
 
@@ -53275,8 +53312,15 @@ fn p4_iterator_drop_follows_its_item_on_early_return() {
         let said = format!("If the function returns through the `return` at L41, {iterator} goes out of scope here; no resource is dropped");
         assert!(all.iter().any(|(id, tip, ..)| id.contains("@L41") && tip.contains(&said)), "{said}");
     }
-    check_review_tip(&svg, "a@L41-42:line:", &["the temporary created by the for loop over inner is dropped here",
-        "the temporary created by the for loop over outer is dropped here"], &[]);
+    // lfN (R4): each loop's iterator is its own storage local, drawn as a
+    // temporary column (`for a in outer` now gets one, as `for s in v`
+    // does), so its drop on the `return` is a drop dot of that column,
+    // not a home clause on a's stroke.
+    for iterator in ["inner", "outer"] {
+        let said = format!("If the function returns through the `return` at L41, (temporary{}), the `for` loop's iterator (the temporary created by the for loop over {iterator}), is dropped here",
+            if iterator == "inner" { " 2" } else { "" });
+        assert!(all.iter().any(|(id, tip, ..)| id.starts_with("(temporary") && id.contains("@L41:dot:") && has_note(tip, &said)), "{said}");
+    }
 }
 
 #[test]
@@ -60099,7 +60143,11 @@ fn single_g2_nodrop_owners_and_referents() {
     // take_gen moves the &mut String on one incoming path. References
     // have no drop glue and never destroy the String they point to.
     let svg = run_with_local_backend("mut_ref_moved_in_arm_1416").timeline_panel_string();
-    let text = tooltip_of_id(&svg, "m@L48:dot:branch_join").unwrap();
+    // (lfN, R9/D46: m's lanes end at their last uses, so its join at L48
+    // floats; its statement is homed on m's next mark, "At L48: ..." (D46.1).)
+    let text = tooltip_of_id(&svg, "m@L48:dot:branch_join").or_else(|| rv_elements(&svg, "m@L").into_iter()
+        .find(|(id, tip, ..)| id.contains(":dot:") && tip.contains("At L48: m may have been moved out")).map(|(_, tip, ..)|
+            tip.split("•").find(|c| c.contains("m may have been moved out")).unwrap_or(&tip).to_owned())).unwrap();
     assert_review_title(&text, &["moved", "can't be used"], &["resource", "dropped"]);
     // MIR unsizes &&String to &dyn Debug. Its erased pointee can be a
     // reference, so the trait-object type alone proves no resource.
@@ -64202,10 +64250,13 @@ fn run_ends_have_marks_geot() {
     check(!marks.iter().any(|m| m.var == "(temporary)" && m.id.starts_with("(temporary)@L16:dot:branch_join")),
         "temporary_drop_if_let_no_else: a join dot after the temporary's drops at L16".to_owned());
     // Guard: a join whose place still exists keeps its true summary (t was
-    // moved on the only path that reaches it).
+    // moved on the only path that reaches it). lfN (D29/D46.1, #37): no
+    // line reaches L12 on t's column, so the summary is stated on t's next
+    // mark (its scope end at L14) as "At L12: ..." instead of on a dot that
+    // floats (no_join_dot_floats_after_every_branch_moves).
     let marks = geob_marks(&run_with_local_backend("diverging_branch_stops").timeline_panel_string());
-    check(tips_at(&marks, "t", 12).iter().any(|t| t.contains("moved out on every path that reaches this point")),
-        format!("diverging_branch_stops: t's join at L12: {:?}", tips_at(&marks, "t", 12)));
+    check(tips_at(&marks, "t", 14).iter().any(|t| t.contains("At L12: t's value was moved out on every path that reaches this point")),
+        format!("diverging_branch_stops: t's join stated at L14: {:?}", tips_at(&marks, "t", 14)));
     assert!(failures.is_empty(), "{} geometry-T checks failed:\n{}", failures.len(), failures.join("\n"));
 }
 
@@ -65647,8 +65698,11 @@ fn single_geox_dead_regions_and_ending_arms() {
     check(!ids(&svg, "h@L51-").iter().any(|(id, _)| id.contains("line:")), "closure_never_call_1562: no h stroke past its move".into());
     // match_diverging_arm: t's join is below the panic arm.
     let svg = run_with_local_backend("match_diverging_arm").timeline_panel_string();
-    check(ids(&svg, "t@L16:dot:").iter().any(|(_, t)| t.contains("t's value was moved out on every path that reaches this point")),
-        format!("match_diverging_arm: t's join at L16 {:?}", ids(&svg, "t@L16:dot:")));
+    // lfN (D29/D46.1, #37): no line reaches t's L16 join, so its statement
+    // sits on t's next mark below L16 as "At L16: ..." (any t dot).
+    check(ids(&svg, "t@L").iter().any(|(id, t)| id.contains(":dot:") && t.contains("t's value was moved out on every path that reaches this point")
+            && (id.starts_with("t@L16:") || t.contains("At L16: t's value was moved out"))),
+        format!("match_diverging_arm: t's join at L16 {:?}", ids(&svg, "t@L")));
     check(!ids(&svg, "t@L14:dot:").iter().any(|(id, _)| id.contains("branch_join")), "match_diverging_arm: no join above the panic arm".into());
     let dangling = geob_dangling_ends(&geob_marks(&svg), "t", 12..=18);
     check(dangling.is_empty(), format!("match_diverging_arm: t: {dangling:?}"));

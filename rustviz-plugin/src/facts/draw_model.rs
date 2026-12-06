@@ -907,7 +907,52 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
                 } && reads_this_store(there) => Some((there, a)),
                 _ => None,
             });
-        let (next_at, next) = consumers.next()?;
+        let Some((next_at, next)) = consumers.next() else {
+            // (lfN, R8: an operand staged for a macro's aggregate that is
+            // never built, `vec![r, panic!("stop")]`: the next operand
+            // diverges before anything reads the temporary. It went into
+            // the macro the student wrote around both, named as written.)
+            if store != at { return None; }
+            // (The diverging call, along the normal successors.)
+            let (mut block, mut visited) = (at.block, BTreeSet::new());
+            let fn_span = loop {
+                match &body[block].terminator().kind {
+                    TerminatorKind::Call { target: None, fn_span, .. } => break *fn_span,
+                    TerminatorKind::Call { target: Some(next), .. } | TerminatorKind::Goto { target: next } if visited.insert(*next) => block = *next,
+                    _ => return None,
+                }
+            };
+            let operand = body.source_info(at).span;
+            let (mut span, mut written) = (fn_span, None);
+            while span.from_expansion() {
+                let data = span.ctxt().outer_expn_data();
+                if let rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, name) = data.kind { written = Some((format!("{name}!"), data.call_site)); }
+                span = data.call_site;
+            }
+            // (The operand's own expression, by its span, and the macro
+            // expansion it is written in: its nearest enclosing expression
+            // that the expansion made, `vec!`'s array. The diverging call is
+            // written inside the same macro call.)
+            let (_, diverging) = written?;
+            let owner = body.source.def_id().expect_local();
+            let hir = tcx.hir_maybe_body_owned_by(owner)?;
+            struct Find<'tcx> { span: rustc_span::Span, found: Option<rustc_hir::HirId>, _p: std::marker::PhantomData<&'tcx ()> }
+            impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Find<'tcx> {
+                fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+                    if self.found.is_none() && e.span == self.span { self.found = Some(e.hir_id); }
+                    rustc_hir::intravisit::walk_expr(self, e);
+                }
+            }
+            let mut find = Find { span: operand, found: None, _p: std::marker::PhantomData };
+            rustc_hir::intravisit::Visitor::visit_expr(&mut find, hir.value);
+            let expansion = tcx.hir_parent_iter(find.found?).find_map(|(_, node)| match node {
+                rustc_hir::Node::Expr(e) if e.span.from_expansion() => Some(e.span),
+                _ => None,
+            })?;
+            let mut call = expansion;
+            while call.from_expansion() { call = call.ctxt().outer_expn_data().call_site; }
+            return transfer_census::written_macro(expansion).filter(|_| call.contains(diverging) && call.contains(operand));
+        };
         if consumers.next().is_some() { return None; }
         assign = next.clone();
         store = next_at;
@@ -1841,6 +1886,19 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     // `thread::spawn(move || …).join`.)
     if written_chain(receiver) { return Some(head); }
     (!receiver.is_empty()).then(|| format!("{}.{head}", without_generic_args(receiver)))
+}
+
+/// lfN (D22): whether the call at `at` is a method call whose receiver,
+/// as written, is a chain (`written_chain`), so `written_callee_at` names
+/// it by the bare method.
+pub(crate) fn chained_method_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> bool {
+    let Some(terminator) = body.basic_blocks.get(at.block).and_then(|b| b.terminator.as_ref()) else { return false };
+    let TerminatorKind::Call { fn_span, .. } = &terminator.kind else { return false };
+    let span = terminator.source_info.span;
+    if fn_span.from_expansion() || span.from_expansion() || span.lo() >= fn_span.lo() || span.hi() < fn_span.hi() || span.ctxt() != fn_span.ctxt() { return false; }
+    let Ok(receiver) = tcx.sess.source_map().span_to_snippet(span.with_hi(fn_span.lo())) else { return false };
+    let receiver = receiver.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".");
+    receiver.trim_end().strip_suffix('.').is_some_and(|r| written_chain(r.trim_end()))
 }
 
 /// D46.4: whether a method call's written receiver is a call's or a
@@ -3233,7 +3291,7 @@ fn leg_arm_list(leg: &str) -> Vec<(String, usize)> {
 ///   the place), other than a reference's liveness end (D9, m167).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_branches(
-    legs: &BTreeMap<String, Vec<Interval<Permission>>>, boundaries: &[ModelBoundary], passing: &[(String, usize, Route)], arm_forks: &[Option<usize>],
+    legs: &BTreeMap<String, Vec<Interval<Permission>>>, boundaries: &[ModelBoundary], passing: &[(String, usize, Route)], arm_forks: &[Option<usize>], forked: &BTreeSet<String>,
     branch_rows: &BTreeMap<String, (Option<usize>, Option<usize>)>, loop_heads: &BTreeSet<String>,
     join_cells: &BTreeMap<String, Permission>, routes: &Routes,
     arm_cells: &BTreeMap<(String, usize), (Option<Permission>, Option<Permission>)>, fork_cells: &BTreeMap<String, Permission>,
@@ -3334,7 +3392,10 @@ pub(crate) fn plan_branches(
             else if one_arm_runs { (false, "only one arm runs") }
             else if one_path { (false, "one path goes on") }
             else if fork == join && !arms_after { (false, "no rows for its arms") }
-            else if !arm_forks.contains(&join) && !deferred { (false, "the model doesn't fork it") }
+            // (lfN: by the branch as well as by its join's row, which another
+            // branch's join can share: a `?` inside a loop ends on the
+            // loop's closing row.)
+            else if !(forked.contains(&key) && arm_forks.contains(&join)) && !deferred { (false, "the model doesn't fork it") }
             else if !acts_in { (false, "nothing acts on it inside") }
             else { (true, if deferred { "its value comes from the arms" } else if attached_only { "an attached effect inside" } else { "an effect inside" }) };
         let parent = legs.keys().find_map(|l| {
@@ -4718,6 +4779,17 @@ pub(crate) struct BodyModel {
     /// by call occurrence (`bb3[4]`).
     #[serde(skip)]
     pub written_calls: BTreeMap<String, String>,
+    /// lfN (D22): the written calls whose name there is a bare method,
+    /// because their receiver is a chain (`s.split('l').map`, named `map`):
+    /// an arrow title names their result "the value returned by map",
+    /// never the bare method as a source.
+    #[serde(skip)]
+    pub chained_methods: BTreeSet<String>,
+    /// lfN: each `for` loop's iterator, the desugaring's storage local
+    /// (`IteratorStorage::storage`), by index: a holder there is "the
+    /// `for` loop's iterator", never its MIR name `iter`.
+    #[serde(skip)]
+    pub loop_iterators: BTreeSet<usize>,
     /// D46.4: each call's result type as a hand-off names it
     /// (`result_type_name`), by call occurrence.
     #[serde(skip)]
@@ -6662,10 +6734,12 @@ impl BodyModel {
         let mut call_kinds = BTreeMap::new();
         let mut rc_calls = BTreeMap::new();
         let mut written_calls = BTreeMap::new();
+        let mut chained_methods = BTreeSet::new();
         let mut result_types = BTreeMap::new();
         for (block, data) in body.basic_blocks.iter_enumerated() {
             if let TerminatorKind::Call { func, fn_span, destination, .. } = &data.terminator().kind {
                 if let Some(name) = written_callee_at(tcx, body, body.terminator_loc(block)) {
+                    if chained_method_at(tcx, body, body.terminator_loc(block)) { chained_methods.insert(format!("{:?}", body.terminator_loc(block))); }
                     written_calls.insert(format!("{:?}", body.terminator_loc(block)), name);
                 }
                 if let Some(name) = result_type_name(tcx, destination.ty(body, tcx).ty) {
@@ -10082,6 +10156,7 @@ impl BodyModel {
         tell_temporaries_apart(body, facts, &mut drop_records);
         Self {
             sites: arena, effect_ids, exit_points: exit_points.clone(),
+            loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
             column_places: {
                 let mut columns: BTreeMap<String, BTreeSet<TransientPlace>> = BTreeMap::new();
                 for (&local, name) in &facts.bindings.locals {
@@ -10092,7 +10167,7 @@ impl BodyModel {
                 }
                 columns
             },
-            drop_records, call_kinds, rc_calls, written_calls, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
+            drop_records, call_kinds, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows,
@@ -10720,6 +10795,8 @@ impl BodyModel {
         }
         let mut joins = Vec::new();
         let mut arm_joins = Vec::new();
+        // (lfN: the branches the model forks this place at, by key.)
+        let mut forked_keys: BTreeSet<String> = BTreeSet::new();
         // (The arms a panic leaves with this place dropped, by branch key
         // and arm: `plan_branches` divides the place there.)
         let mut departures: BTreeSet<(String, usize)> = BTreeSet::new();
@@ -10847,11 +10924,16 @@ impl BodyModel {
                 departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
             })).collect();
             if forks(branch, on_entry, &boundary_legs, &fork_exits) {
+                forked_keys.insert(branch_key(*branch));
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
                 joins.push(join);
                 arm_joins.push(join.or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(_, j)| *j)));
                 // The fork and join are dots of this place's own.
-                let fork = fork_rows.iter().find(|(b, _)| b == branch).map(|(_, row)| *row);
+                // (lfN, R9/D29: a branch with no switch fact of its own, a
+                // `?`'s match, forks on the row the branch's rows give it, as
+                // its join falls back to them: a fork is a mark.)
+                let fork = fork_rows.iter().find(|(b, _)| b == branch).map(|(_, row)| *row)
+                    .or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(f, _)| *f));
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
@@ -11221,7 +11303,7 @@ impl BodyModel {
                 arm_cells.insert((branch_key(*branch), index), (cell(false), cell(true)));
             }
         }
-        let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures);
+        let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures);
         // intG2 (D37.2): a loop test's own join on the loop's closing row
         // (a `while` whose test divides the place, joined at the compiler's
         // join row) is where the loop's exits meet: the test's false edge
@@ -12093,7 +12175,7 @@ mod tests {
             ("7.1".to_owned(), vec![Interval { from: 2, to: 4, state: own.clone() }]),
         ]);
         let rows = BTreeMap::from([("7".to_owned(), (Some(2), Some(5)))]);
-        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new());
+        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &BTreeSet::from(["7".to_owned()]), &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new());
         // A loan change on the arm with no fact of its own on the place
         // (an attachment rule's effect): the arms' states differ.
         let divided = plan(effect_boundary(3, "7.0", Attachment::Loan));
@@ -12103,7 +12185,7 @@ mod tests {
         let undivided = plan(effect_boundary(3, "7.0", Attachment::LivenessEnd));
         assert!(!undivided["7"].forks);
         // A `for` loop's head never divides it.
-        let head = plan_branches(&legs, &[effect_boundary(3, "7.0", Attachment::Loan)], &[], &[Some(5)], &rows,
+        let head = plan_branches(&legs, &[effect_boundary(3, "7.0", Attachment::Loan)], &[], &[Some(5)], &BTreeSet::from(["7".to_owned()]), &rows,
             &BTreeSet::from(["7".to_owned()]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new());
         assert!(!head["7"].forks);
     }

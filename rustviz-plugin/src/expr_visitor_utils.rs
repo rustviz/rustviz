@@ -290,7 +290,17 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     (0..i).rev().find(|&j| c.out[j].ident == c.out[i].ident && depth[j] == depth[i]
       && c.out[j].span.hi().0 <= at && at < c.out[j].scope.0)
   }).collect();
+  // A column draws one place per row, so two distinct variables can
+  // share one only if their scopes share no row: sibling blocks or arms
+  // written on one line (`{ let b = …; } { let b = …; }`) each get a
+  // column of their own, as a different kind would. Otherwise their
+  // marks on that row merged into one dot that described both as one
+  // variable (lfN, #41).
+  let sm = tcx.sess.source_map();
+  let rows = |b: &Binding| (sm.lookup_char_pos(rustc_span::BytePos(b.scope.0.min(b.span.lo().0))).line,
+    sm.lookup_char_pos(rustc_span::BytePos(b.scope.1)).line);
   let mut kinds_seen: HashMap<(&str, usize), Vec<(&Option<ColumnKind>, Option<usize>)>> = HashMap::new();
+  let mut members: HashMap<(&str, usize, usize), Vec<(usize, usize)>> = HashMap::new();
   // The captured binding precedes the closure's own shadows. Number all
   // locals once, in the same presentation table used for their HIR paths.
   let mut captured = HashMap::new();
@@ -308,10 +318,13 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     let ident = c.out[i].ident.as_str();
     let seen = kinds_seen.entry((ident, depth[i])).or_default();
     let key = (&c.out[i].kind, inside_init_of[i]);
-    let k = match seen.iter().position(|k| *k == key) {
+    let (lo, hi) = rows(&c.out[i]);
+    let apart = |k: usize| members.get(&(ident, depth[i], k)).is_none_or(|m| m.iter().all(|&(l, h)| h < lo || hi < l));
+    let k = match (0..seen.len()).find(|&k| seen[k] == key && apart(k)) {
       Some(k) => k,
       None => { seen.push(key); seen.len() - 1 }
     };
+    members.entry((ident, depth[i], k)).or_default().push((lo, hi));
     let marked = format!("{}{}", ident, SCOPE_MARK.to_string().repeat(k));
     col_names.push(numbered_name(&marked, captured.get(ident).copied().unwrap_or(0) + depth[i] + 1));
   }

@@ -438,6 +438,15 @@ pub fn event_dot_owner_drop_at_reassign(my_name: &String, note: &str) -> String 
     )
 }
 
+// lfN (R8): a second store into the same place on one row
+// (`p.r = one; …; p.r = three;`): what it drops is the resource the first
+// store gave it, not the value the place held before the row.
+pub fn event_dot_owner_drop_at_second_reassign(my_name: &String, note: &str) -> String {
+    let (holds, rest) = split_drop_note(note);
+    format!("Then {} acquires ownership of another new resource; the resource{holds} it acquired earlier on this row is dropped{rest}",
+        styled_name_html(my_name))
+}
+
 // `b = Box::new(…)` after the old Box's whole contents were moved out
 // (`let s = *b;`): the old contents aren't the Box's to drop any more,
 // even when the payload has size zero (#1145, #1608). (Starts ". Its
@@ -1281,7 +1290,7 @@ pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&Stri
         return event_dot_mut_reacquire_ref_var(ref_name);
     }
     match borrower {
-        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r, styled_name_html(b), noun),
+        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r, borrower_html(b), noun),
         None => format!("the {1} {0} points to is no longer borrowed through {0}", r, noun),
     }
 }
@@ -1317,7 +1326,7 @@ pub fn event_dot_lend_deep(ref_name: &String, pointer: &str, via: &str, target_n
 // Where the borrow of event_dot_lend_deep ends.
 pub fn event_dot_reacquire_deep(pointer: &str, borrower: &String, holds_value: bool) -> String {
     let place = styled_name_html(pointer);
-    format!("{1} no longer borrows the {2} {0} points to", place, styled_name_html(borrower), held(holds_value))
+    format!("{1} no longer borrows the {2} {0} points to", place, borrower_html(borrower), held(holds_value))
 }
 
 /// A dot where one reference's borrow ends and a copy of it takes the
@@ -3788,7 +3797,7 @@ pub fn event_dot_branch_merge_replaced_or_moved(
 pub fn event_dot_loop_maybe_init(my_name: &String, value: bool, mutable: bool, reassigned: Option<bool>, before_loop: Option<bool>, prior_assignment: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
     let mut out = format!(
-        "{0} may have no value after the loop: {2}the loop may end before assigning it, so it can't be \
+        "{0} may have no value after the loop: {2}the borrow checker allows for the loop ending before it assigns it, so it can't be \
          used after the loop{1}.",
         my_name_fmt,
         if mutable { " (until it's assigned again)" } else { "" },
@@ -4919,7 +4928,7 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
         } else if !into_closure && title.starts_with("Move from ") && f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()
             // (D17/D22: a method the source calls on a receiver, `s1.clone`,
             // is named whole, never by the bare method.)
-            || w_is_method_call(f)) {
+            || w_is_method_call(f) || f.chained_method) {
             // (D19: an overloaded operator's result, by its expression as
             // written, never the operator's symbol or method alone. Only the
             // single renderer sets `written`.)
