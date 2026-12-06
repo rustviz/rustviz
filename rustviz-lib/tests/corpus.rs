@@ -30808,13 +30808,15 @@ fn let_else_qualifier_stops_at_the_binding_statement_1935() {
 #[test]
 fn let_else_binding_ends_only_after_its_initializer_1935() {
     let timeline = run_with_local_backend("nested_let_else_1935").timeline_panel_string();
-    // D39: F (left failing): single's x2@L5 dot says "x2 immutably borrows
-    // a resource" on the `let … else` row, before the pattern test and
+    // lfI (K17): fixed. Single's x2@L5 dot said "x2 immutably borrows a
+    // resource" on the `let … else` row, before the pattern test and
     // unconditionally; on the else path x2 is never bound (rustc on
     // probes/let_else_binding_scope.rs: E0425, x2 isn't in scope in the
     // else block). True: the scrutinee `&o` borrows o for the test; only if
-    // the pattern matches does x2 keep that reference (as the L7 dot says)
-    // (single renderer).
+    // the pattern matches does x2 keep that reference (as the L7 dot says).
+    // A receipt whose MIR sample leaves x2 with no value states nothing on
+    // x2 now (single renderer).
+    forbid_on(&timeline, "x2@L5", &["x2 immutably borrows"]);
     let dots = rv_elements(&timeline, "x2@");
     let ends: Vec<_> = dots.iter().filter(|(id, ..)| id.contains(":dot:") && id.contains("static_die")).collect();
     let [(id, title, _, (end_y, _))] = ends.as_slice() else { panic!("{ends:?}") };
@@ -30825,7 +30827,10 @@ fn let_else_binding_ends_only_after_its_initializer_1935() {
         .all(|(_, _, _, (y, _))| failure.iter().any(|(_, _, _, (_, exit))| y > exit)), "{dots:?}");
     assert!(title.find("x2 immutably borrows a resource").zip(title.find("x2's immutable borrow ends"))
         .is_some_and(|(bind, end)| bind < end), "{title}");
-    assert!(title.contains("The following applies only if the pattern matches. x2 immutably borrows a resource"), "{title}");
+    // (lfI: the qualifier and the binding are separate lines of the dot,
+    // in this order.)
+    assert!(title.find("The following applies only if the pattern matches.").zip(title.find("x2 immutably borrows a resource"))
+        .is_some_and(|(cond, bind)| cond < bind), "{title}");
 }
 
 #[test]
@@ -31594,9 +31599,11 @@ fn imaginary_else_has_its_own_leg_1873() {
     // their endpoints: single draws an irrefutable `if let`'s dead `else`
     // as a jump stroke beside the dead rows (D15) with a never-runs note
     // (contract Unreachable path, Checked path), not as a checked-only leg.
-    // Required instead: the note, with why, for each dead `else`. The
-    // one-line `else { drop(input); }` (L17) has no note at all: R-required
-    // (left failing) (single renderer).
+    // Required instead: the note, with why, for each dead `else`. lfI
+    // (K13): the one-line `else { drop(input); }` (L17), whose row also has
+    // code that runs, now has its note on each dot of the row ("Some of the
+    // code on L17 never runs: the pattern at L17 always matches") (single
+    // renderer).
     let _ = (retired("this else branch never runs"), retired("so it can't be used here"),
         retired("value has no value yet"), retired("saved has no value yet"));
     check_review_tip(&timeline, "value@L7-11:line:", &["This path goes around L8–L10, code that never runs (the borrow checker still checks it)"], &[]);
@@ -43432,11 +43439,13 @@ fn unconnected_dots(svg: &str, skip: impl Fn(&str) -> bool) -> Vec<String> {
 /// a plain move, and the scope-end dot says why nothing is dropped.
 #[test]
 fn no_join_dot_floats_after_every_branch_moves() {
-    // D39: F (left failing): basic_match2 c@L16 "c acquires ownership of a
-    // resource" floats on the `match (&mut x, y)` row, where c isn't bound
-    // yet (y is moved into the scrutinee tuple there; c is bound by the
-    // `(Some(s), c)` arm at L17, which c@L17 states). Only the first failing
-    // fixture is reported by the loop (single renderer).
+    // lfI (K17): basic_match2 is fixed. Its c@L16 "c acquires ownership of
+    // a resource" floated on the `match (&mut x, y)` row, where c isn't
+    // bound yet (y is moved into the scrutinee tuple there; c is bound by
+    // the `(Some(s), c)` arm at L17, which c@L17 states). Still failing
+    // (R, geometry): diverging_branch_stops' t@L12 join dot ("t's value was
+    // moved out on every path that reaches this point") is reached by no
+    // line, as every arm that gets there moved t (single renderer).
     let skip = |t: &str| t.contains("goes out of scope") || t.contains(" is dropped");
     // Every snippet main drew such a dot in. tuple_scrutinee_exit_drops
     // also had the split of an `if` nested in an arm on x's column after
@@ -53417,16 +53426,21 @@ fn failed_chain_does_not_always_return_from_unmoved_holder_1884() {
         (21..=23).any(|row| id.starts_with(&format!("v@L{row}:dot:mutable_reacquire")))).collect();
     assert_eq!(ends.len(), 1);
     let title = &ends[0].1;
-    // D39: F (left failing): single's v@L21 says "On the Else path: The
-    // borrow ended here; its holder r doesn't use it again on this path",
-    // but on the Some(x <= 5) path r was moved to wr and the loan ended when
-    // take returned (L19): probes/chain_else_end.rs compiles with
-    // `v.push('!')` right after `take(wr)` in the condition (single renderer).
+    // lfI (K11): fixed (was D39 F). Single's v@L21 said "On the Else path:
+    // The borrow ended here; its holder r doesn't use it again on this
+    // path", but on the Some(x <= 5) path r was moved to wr and the loan
+    // ended when take returned (L19): probes/chain_else_end.rs compiles with
+    // `v.push('!')` right after `take(wr)` in the condition (lfI probe
+    // k11_bypass_ok.rs; k11_bypass_err.rs: E0499 before take returns). Each
+    // edge into the `else` is now its own path, named by its failing test
+    // (single renderer).
     // D39: retired; not in contract (marks carry no required lend fact); the mark is found by id and the other clauses still asserted (single renderer)
     for case in ["Some(x)", "r's mutable borrow of v ends", "x > 5", retired("wr's mutable borrow of v already ended"), "take"] {
         assert!(title.contains(case), "{title}");
     }
     assert!((21..=23).all(|row| rv_elements(&svg, &format!("r>v@L{row}:arrow:mutable_die")).is_empty()));
+    assert!(title.contains("If x > 5 is false, wr's mutable borrow of v already ended when take returned"), "{title}");
+    assert!(!title.contains("On the Else path"), "{title}");
 }
 
 #[test]
@@ -53445,12 +53459,12 @@ fn fieldless_leg_does_not_still_borrow_from_the_lender_1884() {
 #[test]
 fn opaque_fork_result_names_each_possible_referent_1884() {
     let svg = run_with_local_backend("edition2024/opaque_fork_end_1884").timeline_panel_string();
-    // D39: F (left failing): v@L20 says "On the Else path: The borrow ended
-    // here; its holder r doesn't use it again on this path", but the Else
-    // path is also reached after `take(wr)` returned (Some(x), x <= 5),
-    // where the loan already ended at L16 (same fault and witness as
-    // failed_chain_does_not_always_return_from_unmoved_holder_1884,
-    // probes/chain_else_end.rs). Also single has no v@L15 / t@L15 lend dot
+    // lfI (K11): the F part is fixed: v@L20 said "On the Else path: The
+    // borrow ended here; its holder r doesn't use it again on this path",
+    // but the Else path is also reached after `take(wr)` returned (Some(x),
+    // x <= 5), where the loan already ended at L16 (same fault and witness
+    // as failed_chain_does_not_always_return_from_unmoved_holder_1884,
+    // probes/chain_else_end.rs). Still failing (R): single has no v@L15 / t@L15 lend dot
     // and no v>wr arrow: wr's D2 sentence ("The borrow checker keeps t and
     // v borrowed while wr is in use") states the tie instead (single
     // renderer).
@@ -53587,7 +53601,13 @@ fn multiline_failure_leg_qualifies_both_histories_1884() {
     assert!(!legs.is_empty());
     // Single draws the legs as plain owner strokes; the loan history of the failing path
     // (r's borrow of v ended, r not used again) is stated on the fork row's dot.
-    check_review_tip(&svg, "v@L85:dot:", &["On the Else path: v's resource is no longer mutably borrowed", "its holder r doesn't use it again on this path"], &[]);
+    // lfI (K11): this pinned "On the Else path: … its holder r doesn't use
+    // it again on this path", false on the `x > 5` edge into the else,
+    // where wr's borrow already ended when take returned (same fault and
+    // probes as failed_chain_does_not_always_return_from_unmoved_holder_1884).
+    check_review_tip(&svg, "v@L85:dot:", &["If o doesn't match Some(x): v's resource is no longer mutably borrowed",
+        "r's mutable borrow of v ends here; r doesn't use it again on this path",
+        "If x > 5 is false, wr's mutable borrow of v already ended when take returned"], &["On the Else path"]);
     for (_, text, ..) in legs {
         // D39: retired; contract fact ARROW.R1 is stated in other words (no missing record) (single renderer)
         let clauses = vec!["v is the owner of the resource"];
@@ -53616,6 +53636,12 @@ fn same_holder_on_distinct_failure_edges_1884() {
     // the Else path through Some(x) with x <= 5, take(r) did use r and the
     // loan ended when take returned (jg1's F 2; witness: jg1
     // probes/chain_else_end.rs compiles with v.push right after take).
+    // lfI: still failing. With wr gone, the None edge's end is drawn on the
+    // `if` row (v@L19 conditional_release, "If o doesn't match Some(x), r's
+    // mutable borrow of v ends"), and the end at take's return is labelled
+    // "On the If path" though it is before the `x > 5` test and so on the
+    // Else path too: the let-chain part's own path isn't modelled
+    // (`chain_path` skips let-chains) (single renderer).
     let ends = rv_elements(&svg, "v@L21:dot:mutable_reacquire");
     assert_eq!(ends.len(), 1);
     let tip = &ends[0].1;
@@ -56819,8 +56845,9 @@ fn issue_1966_unassigned_result_crosses_a_stacked_arm_row() {
         check_review_tip(&svg, &format!("{name}@L{row}:dot:staged_init"),
             &[&format!("This branch's value owns a resource; it is stored in {name} after the branches join")], &["acquires ownership"]);
     }
-    // D39: F (left failing): for `t3 = if c { …; s3 } else { … };` single's
-    // t3@L35 dot says "t3 acquires ownership of a resource" in the if arm.
+    // lfI (K17): fixed (was D39 F). For `t3 = if c { …; s3 } else { … };`
+    // single's t3@L35 dot said "t3 acquires ownership of a resource" in the
+    // if arm; it now says the branch's value is stored in t3 after the join.
     // MIR moves s3 into a temporary there (`_5 = move _3`) and assigns t3
     // only after the join (`_4 = move _5`): probes/mir1501/
     // p1501.third.1-1-000.built.after.mir. True: "This branch's value owns
@@ -56828,6 +56855,8 @@ fn issue_1966_unassigned_result_crosses_a_stacked_arm_row() {
     // renderer).
     // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
     check_review_tip(&svg, "t3@L35:dot:", &[retired("The assignment to t3 takes place after the branches join")],
+        &["acquires ownership"]);
+    check_review_tip(&svg, "t3@L35:dot:branch_result", &["This branch's value owns a resource; it is stored in t3 after the branches join"],
         &["acquires ownership"]);
     // D39: retired; not in contract (marks carry no required join fact) (single renderer)
     forbid_on(&svg, "t3@L38", &["has no value yet"]);
@@ -57500,14 +57529,17 @@ fn issue_1966_whole_move_ends_the_stroke_on_its_arm() {
 #[test]
 fn nested_arms_keep_the_result_store_in_the_continuation_1966() {
     let svg = run_with_local_backend("nested_arm_store_1966").timeline_panel_string();
-    // D39: F (left failing): result@L11 says "result acquires ownership of a
-    // resource" in the inner else arm, where `original` only becomes the
+    // lfI (K17): the F part is fixed: result@L11 said "result acquires
+    // ownership of a resource" in the inner else arm, where `original` only becomes the
     // branch's value; the arrow beside it says "The assignment to result
     // takes place after the branches join", which MIR confirms (`result =
     // if …` with a String moves into a temporary in each arm and assigns
     // result after the join; same as arm_value_after_early_exit_1501's t3,
-    // probes/mir1501). The L9 arm has no result mark at all (single
-    // renderer).
+    // probes/mir1501). It now says "This branch's value owns a resource; it
+    // is stored in result after the branches join". Still failing (R): the
+    // L9 and L15 arms, whose values are call results (String::from), have
+    // no result mark at all: the model draws no transfer from a call into
+    // the branch result's temporary (K9) (single renderer).
     // Borrow-checking MIR moves original only on the two inner arms.
     // Those arms and the outer else fill the result temporary. The
     // assignment to result happens on the normal edge after they join.
@@ -62089,7 +62121,10 @@ fn contract_projected_referent_mf3() {
 fn contract_end_reasons_and_paths_mf3() {
     for (fixture, var, row, fact, arg) in [
         ("unused_arm_binding_move_1503", "x", 11, "unused_holder", "x"),
-        ("edition2024/chain_multiline_split_1291", "v", 85, "end_path", "Else"),
+        // (lfI, K11: the end is on the edge from the failing `let Some(x) =
+        // o` test, one of several into the else; its path is that test's,
+        // named by its scrutinee.)
+        ("edition2024/chain_multiline_split_1291", "v", 85, "end_path", "o"),
         ("rv3_issues/1804_or_pattern_sibling_bindings", "t.2", 3, "boolean_path", "t.0"),
     ] {
         let rv = run_with_local_backend(fixture);
@@ -68029,5 +68064,46 @@ fn intr4_a_stroke_note_is_on_every_piece_of_its_stroke() {
     assert!(pieces.len() > 1, "{pieces:?}");
     for (id, tip, ..) in &pieces {
         assert!(tip.contains("At L43: if the function returns through the `return` at L43, s and r go out of scope here"), "{id}: {tip}");
+    }
+}
+
+/// lfI (K17, D18): a receipt whose MIR sample leaves the place with no
+/// value (no cell yet, or still unassigned) is no acquisition by the
+/// place. MIR moves an arm's value into the branch result's temporary and
+/// assigns the variable after the join (`t3 = if …`; probes/mir1501); a
+/// match on `(&mut x, y)` moves y into the scrutinee tuple before the arm
+/// binds c; `let Some(x2) = &o else …` borrows o for the test before x2 is
+/// bound (E0425 in the else block). Each place says it acquires its value
+/// only where it is stored.
+#[test]
+fn lfi_receipts_before_the_store_are_not_acquisitions() {
+    let svg = run_with_local_backend("basic_match2").timeline_panel_string();
+    forbid_on(&svg, "c@L16", &["c acquires ownership"]);
+    check_review_tip(&svg, "c@L17:dot:acquire", &["c acquires ownership"], &[]);
+    let svg = run_with_local_backend("nested_arm_store_1966").timeline_panel_string();
+    assert!(rv_elements(&svg, "result@L11:dot:acquire").is_empty());
+    check_review_tip(&svg, "result@L11:dot:branch_result",
+        &["This branch's value owns a resource; it is stored in result after the branches join"], &["acquires ownership"]);
+    check_review_tip(&svg, "result@L16:dot:acquire", &["result acquires ownership"], &[]);
+    let svg = run_with_local_backend("arm_value_after_early_exit_1501").timeline_panel_string();
+    forbid_on(&svg, "t3@L35", &["acquires ownership"]);
+    check_review_tip(&svg, "t3@L38:dot:acquire", &["t3 acquires ownership"], &[]);
+    let svg = run_with_local_backend("nested_let_else_1935").timeline_panel_string();
+    forbid_on(&svg, "x2@L5", &["x2 immutably borrows"]);
+}
+
+/// lfI (K11): an `else` entered by several failing tests of a `&&` chain
+/// is reached on several paths, and a loan can end on one of them only.
+/// Each edge is named by its own test, and the dot says where the loan had
+/// already ended on the others (probes k11_bypass_ok.rs: v is usable right
+/// after take inside the chain; k11_bypass_err.rs: E0499 before it).
+#[test]
+fn lfi_each_edge_into_an_else_is_its_own_path() {
+    for (fixture, row) in [("edition2024/chain_block_moves_ref_1262", 21), ("edition2024/opaque_fork_end_1884", 20)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, &format!("v@L{row}:dot:mutable_reacquire"),
+            &["If o doesn't match Some(x): r's mutable borrow of v ends here",
+              "If x > 5 is false, wr's mutable borrow of v already ended when take returned"],
+            &["On the Else path: The borrow ended here", "On the Else path"]);
     }
 }

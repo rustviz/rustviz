@@ -123,6 +123,8 @@ pub(crate) struct SingleBody {
     /// N2: the regions that never run, the `let … else` stores and the
     /// loops, each owed a note (`facts::notes`).
     pub dead_regions: Vec<crate::facts::notes::DeadRegion>,
+    /// lfI (K13): `BodyFacts::partly_dead`.
+    pub partly_dead: Vec<crate::facts::notes::DeadRegion>,
     pub let_else_stores: Vec<crate::facts::notes::LetElseStore>,
     /// F4 (cn2): the bindings a `?` gives its success value to (`ValueFlow::try_keepers`).
     pub try_keepers: BTreeSet<rustc_middle::mir::Local>,
@@ -1167,6 +1169,7 @@ pub(crate) fn single_body<'tcx>(
         deref_writes: deref_writes(tcx, body, facts),
         teaching: crate::facts::teaching::collect(tcx, body, facts),
         dead_regions: facts.dead_regions.clone(),
+        partly_dead: facts.partly_dead.clone(),
         let_else_stores: facts.let_else_stores.clone(),
         try_keepers: facts.value_flow.try_keepers.clone(),
         loop_notes: crate::facts::notes::loop_notes(tcx, body, facts, def_id),
@@ -7498,10 +7501,38 @@ impl<'a> Ctx<'a> {
             .and_then(|at| self.body.model.constructions.iter().find(|c| c.at == at && c.column == *name && self.place.locals.contains(&c.local)));
         let resource = self.value_type(name, local).is_some_and(|t| t.resource);
         let constructed = construction.filter(|_| b.staged.is_none()).map(|c| construction_title(name, resource, c));
-        let effects = b.effects.iter().filter(|e| !(**e == Fx::Move && moved_in && b.effects.contains(&Fx::Init)))
-            .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e });
-
         let temporary = self.temporary();
+        // K17 (D18): a receipt (an init, a value moved or copied in, a
+        // borrow it holds) on a boundary whose own MIR sample leaves the
+        // place with no value, no cell yet or still unassigned: the value
+        // went somewhere else first (an arm's result temporary, a scrutinee
+        // tuple, the reference a `let … else` tests), and the place
+        // acquires nothing here. Its binding or assignment says where it
+        // gets the value. (An arm's value that an assignment stores in the
+        // place after the branches join says so here.)
+        // (Nor anywhere on its row: a value stored later on the row, on any
+        // leg, is the place's: `items = [&a, &b]` after its borrows, a
+        // one-line `v = if c { f } else { g };` at its join.)
+        let stores_nothing = temporary.is_none() && b.staged.is_none() && !before.is_some_and(has_value)
+            && !after_cell.is_some_and(|c| c.init.has_value())
+            && !self.place.legs.values().flatten().any(|iv| iv.from == b.row && has_value(&iv.state))
+            && b.point.is_some_and(|p| self.table.row_plan_cell(self.body.function, self.column_key(), p)
+                .and_then(|o| o.cell.ok()).is_none_or(|c| !c.init.has_value()));
+        // (A value moved in, an arm's value, or what a `let … else` tests:
+        // a reference or a copy a match's scrutinee hands its arm's binding
+        // is still drawn on the scrutinee's row.)
+        let let_else = self.body.let_else_stores.iter().any(|s| self.place.locals.contains(&s.local));
+        let staged_result = stores_nothing && self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to == name)
+            && self.body.model.arrow_records.iter().any(|r| r.arrow == *a && r.staged_branch_result));
+        // (A borrow into the arm's value says what it borrows itself, below.)
+        if staged_result && !b.effects.contains(&Fx::Borrow) && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::Copy)) {
+            events.push("branch_result");
+            lines.push(hm::staged_binding_value(name, None, self.binding_value(local).0, crate::facts::draw_model::LetInit::Branch));
+        }
+        let effects = b.effects.iter().filter(|e| !(**e == Fx::Move && moved_in && b.effects.contains(&Fx::Init)))
+            .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e })
+            .filter(|e| !(stores_nothing && (**e == Fx::Init || staged_result && **e == Fx::Copy || let_else && matches!(e, Fx::Copy | Fx::Borrow))));
+
         for effect in effects {
             // (A loan end runs after the statement it follows; any other
             // effect at its own occurrence on this boundary.)
@@ -9429,6 +9460,18 @@ impl<'a> Ctx<'a> {
                                 }
                             }
                         }
+                        // lfI (K11): an end on one of several edges into an
+                        // `else`: whose borrow ends here is named, since on
+                        // another edge (`EndOccurrence::bypassed`) another
+                        // holder's borrow of it ended earlier.
+                        let kind_word = if end.kind.exclusive() { "mutable" } else { "shared" };
+                        if !end.bypassed.is_empty() {
+                            for text in &mut end_lines {
+                                let Some(rest) = text.strip_prefix("The borrow ended here; its holder ") else { continue };
+                                let Some(h) = end_holder_names(self.body, self.table, end).into_iter().find(|h| rest.starts_with(&format!("{} ", styled_name_html(h)))) else { continue };
+                                *text = format!("{}'s {kind_word} borrow of {n} ends here; {rest}", styled_name_html(&h));
+                            }
+                        }
                         // Which path the end is on, where the row doesn't show
                         // it (G3): the model's path (`EndOccurrence::path`).
                         for text in end_lines {
@@ -9438,6 +9481,15 @@ impl<'a> Ctx<'a> {
                                 placed_reasons.push((lines.len(), end.loan, index, text.clone()));
                             }
                             lines.push(placed);
+                        }
+                        // (lfI, K11: and on each other edge into the `else`,
+                        // where the borrow had already ended.)
+                        for (words, holder, call) in end.bypassed.iter().filter(|_| matches!(&end.lender, Some(Lender::Column(l)) if l == name)) {
+                            let whose = holder.as_deref().filter(|h| *h != name.as_str())
+                                .map_or_else(|| format!("the {kind_word} borrow of {n}"), |h| format!("{}'s {kind_word} borrow of {n}", styled_name_html(h)));
+                            let when = call.as_deref().map_or_else(|| "earlier on that path".to_owned(), |c| format!("when {} returned", styled_name_html(c)));
+                            let text = format!("{}, {whose} already ended {when}.", with_code_spans(&format!("If {words}")));
+                            if !lines.contains(&text) { lines.push(text); }
                         }
                     }
                     // intO §5.2: a mark that ends several loans for different
@@ -12910,6 +12962,18 @@ fn render_with(
                 margin_kinds.insert(exact, "note:unreachable");
                 // (Task A: no fact effect states it; its source is the region.)
                 note_identity.entry((b, String::new())).or_default().origin("unreachable_region");
+            }
+        }
+        // lfI (K13): code that never runs on a row whose other code runs:
+        // its note on each dot of that row in this function (none: no
+        // home, the row's own marks are where it is read).
+        for region in &body.partly_dead {
+            let row = region.rows.0;
+            let within = region_owner(bodies, body, region);
+            let note = crate::svg_generator::hover_messages::note_partly_dead(source_to_panel.get(&row).copied(),
+                dead_why(region.cause, &source_to_panel), within);
+            for d in pending_dots.iter_mut().filter(|d| d.body == body.function.body.index && rv_attrs::line_of(d.row, &vd.row_lines) == Some(row)) {
+                d.push_note_once(titles::DotNote::Other(note.clone()));
             }
         }
         // geoX: a loop with code that never runs in it, none of whose rows

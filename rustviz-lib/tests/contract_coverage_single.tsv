@@ -153,6 +153,10 @@
 # Three fixtures rise by one CENSUS.TRANSFER each (borrow_call_result_no_drop_1155, element_box_field_borrow_1176, extended_temporary):
 # a println! argument's hand-off now sits on its own column's dot (a whole-word lender match; it went to the column whose name was a
 # substring), and the census misses the end clause beside it there; the end is still stated, no clause turned false (D18).
+# lfI (cx-rv3-lfI, on lfH: K17 receipts before the store, K11 edges into an else, K13 partly-dead rows). Two fixtures rise by one
+# MOVE.R3 each (or_pattern_tuple_scrutinee, or_pattern_tuple_scrutinee_struct): `match (a, b) { (x, _) | (_, x) => … }` drew "Move
+# from b to x" on the scrutinee row, at a dot of x where x has no value yet (K17: dropped). The first alternative always matches,
+# so b is never moved into x: the census asks b's dot to name a destination it never reaches. No clause turned false (D18).
 aggregate_hold_end_1941	CENSUS.TRANSFER	2	0
 aggregate_operand_loans_1657	CENSUS.TRANSFER	4	0
 aggregate_operand_loans_1657	G3	1	0
@@ -331,7 +335,9 @@ or_pattern_if_let_guard_ref_different_places	CENSUS.TRANSFER	1	0
 or_pattern_join_review	MOVE.R3	2	0
 or_pattern_join_review	PART.F1	0	2
 or_pattern_join_review	PART.R2	2	0
+or_pattern_tuple_scrutinee	MOVE.R3	1	0
 or_pattern_tuple_scrutinee_nested	MOVE.R3	1	0
+or_pattern_tuple_scrutinee_struct	MOVE.R3	1	0
 p4_arm_identity	CENSUS.TRANSFER	1	0
 p4_arm_review	CENSUS.TRANSFER	3	0
 p4_direct_holders	CENSUS.TRANSFER	2	0

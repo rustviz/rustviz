@@ -5428,6 +5428,28 @@ pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Opti
     format!("{code} never runs{why}. The borrow checker still checks it as if it could run.")
 }
 
+/// lfI (K13): code that never runs on a row whose other code runs (a
+/// one-line `else { … }` after a pattern that always matches), on the
+/// marks of that row.
+pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>) -> String {
+    let code = match row {
+        Some(row) => format!("some of the code on L{row}"),
+        None => "some of the code on this line".to_owned(),
+    };
+    let code = match within {
+        Some(body) => format!("In {body}, {code}"),
+        None => format!("S{}", &code[1..]),
+    };
+    let why = match why {
+        DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),
+        DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
+        DeadWhy::Constant(Some(row), value) => format!(": the condition at L{row} is always `{value}`"),
+        DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
+        DeadWhy::Unknown => String::new(),
+    };
+    format!("{code} never runs{why}. The borrow checker still checks it as if it could run.")
+}
+
 // On the marks at a join only the borrow checker reaches, where no code
 // that never runs is drawn beside it (N2): the path into it never runs.
 pub fn note_checked_join(why: DeadWhy) -> String {

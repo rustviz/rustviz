@@ -9076,6 +9076,34 @@ impl BodyModel {
         // R2 (lfD): which ends no later code can observe before an early exit.
         let unblocked: Vec<Option<usize>> = end_occurrences.iter().map(|end| release_ends::end_before_exit(tcx, body, &exit_points, end)).collect();
         for (end, exit) in end_occurrences.iter_mut().zip(unblocked) { end.unblocked_exit = exit; }
+        // lfI (K11): an end on one of several edges into an `else` (each a
+        // failing test of a `&&` chain): on each other edge, the loan's end
+        // that dominates that edge's test, which ended it before the test
+        // ran (`take(wr)` in `if let Some(x) = o && { take(wr); true } &&
+        // x > 5`), with its holder and call.
+        {
+            let doms = body.basic_blocks.dominators();
+            let mut bypassed: Vec<(usize, Vec<(String, Option<String>, Option<String>)>)> = Vec::new();
+            for (i, end) in end_occurrences.iter().enumerate() {
+                if !end.conditional || !end.path.as_ref().is_some_and(|p| p.kind == PathKind::TestFails) { continue; }
+                let at = end.occurrence.at;
+                let Some(arm) = facts.entered(at, end.occurrence.successor) else { continue };
+                let tests = release_ends::entry_tests(tcx, body, facts, arm);
+                if !tests.iter().any(|(switch, _)| *switch == at) { continue; }
+                let mut lines = Vec::new();
+                for (switch, words) in tests.iter().filter(|(switch, _)| *switch != at) {
+                    let earlier = end_occurrences.iter().enumerate().find(|(j, other)| *j != i && other.loan == end.loan
+                        && other.reason == EndReason::LoanEnds && other.occurrence.at.block != switch.block
+                        && doms.dominates(other.occurrence.at.block, switch.block));
+                    if let Some((_, other)) = earlier {
+                        let holder = other.holders.iter().find(|h| h.live || h.proven).or(other.holders.first()).map(|h| h.place.name.clone());
+                        lines.push((words.clone(), holder, other.call_return.clone()));
+                    }
+                }
+                if !lines.is_empty() { bypassed.push((i, lines)); }
+            }
+            for (i, lines) in bypassed { end_occurrences[i].bypassed = lines; }
+        }
         // (Where a sample's code is written: an arm entry on its arm's entry
         // row, `place`'s `entry_row`.)
         let preferred_row = |sample: &Sample| match sample.boundary {

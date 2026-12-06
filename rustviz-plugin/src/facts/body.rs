@@ -8749,6 +8749,24 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .collect();
     let dead_regions = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
         &|span| cx.r.line_lo(span));
+    // lfI (K13): the rows where such blocks share the row with code that
+    // runs: each row its own region (a run line between two splits them).
+    // (Code the student wrote that does something: an assignment or a
+    // call, not a macro's own test nor the jump of an implicit `else`.)
+    let does_something = |l: &Location| match body.basic_blocks[l.block].statements.get(l.statement_index) {
+        // (An implicit `else`'s `()` value is no code.)
+        Some(st) => matches!(&st.kind, StatementKind::Assign(a) if !a.0.ty(body, tcx).ty.is_unit()) && !st.source_info.span.from_expansion(),
+        None => matches!(body.basic_blocks[l.block].terminator().kind, TerminatorKind::Call { .. })
+            && !body.basic_blocks[l.block].terminator().source_info.span.from_expansion(),
+    };
+    let partly_dead_lines: BTreeSet<usize> = cx.rows.row.iter()
+        .filter(|(l, r)| dead_blocks.contains(&l.block) && run_lines.contains(*r) && does_something(l))
+        .map(|(_, r)| *r)
+        .filter(|r| *r >= first_line && *r <= last_line)
+        .collect();
+    let partly_dead = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
+        &|span| cx.r.line_lo(span)).into_iter().flat_map(|r| (r.rows.0..=r.rows.1).filter(|row| partly_dead_lines.contains(row))
+            .map(move |row| super::notes::DeadRegion { rows: (row, row), cause: r.cause }).collect::<Vec<_>>()).collect::<Vec<_>>();
     // (The code of the body's last statement or tail, as MIR spans place it:
     // with some, all on blocks that never run, the normal end never runs.
     // An always-taken `return` leaves first.)
@@ -10251,6 +10269,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         notes,
         dead_lines,
         dead_regions,
+        partly_dead,
         run_lines,
         dead_blocks,
         floor_exempt: cx.rows.floor_exempt.clone(),
