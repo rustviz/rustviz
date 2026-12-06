@@ -74,6 +74,14 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("loop_back_edge_move_992", "line-starts-nowhere", 1966),
     ("loop_break_join_1296", "line-ends-nowhere", 1966),
     ("one_line_arm_rows_1187", "arrow-along-leg", 1966),
+    // D50, D59 (geoW2): with identity (`arrow_cost::one_arrow`), 1888's two
+    // loans of t on one row and their two ends were already this key and an
+    // `arrows-overlap` (coincident shafts and heads) on the base; the bundle
+    // fixes the overlap, but s's own end into s's dot, which the bundle's
+    // tracks pass under and over, still has its head on one of them. The
+    // text-identity checker missed both (same tooltips). Not a new defect;
+    // the drawing needs rows of its own for the bundle (geoW2 report).
+    ("repeated_field_loan_1888", "heads-or-logos-overlap", 1966),
     ("scope_drop_review", "line-ends-nowhere", 1966),
     ("scrutinee_temp_split_1386", "line-after-column-ends", 1966),
     ("scrutinee_temp_split_1386", "line-ends-nowhere", 1966),

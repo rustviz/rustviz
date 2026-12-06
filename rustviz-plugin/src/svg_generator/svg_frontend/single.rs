@@ -996,6 +996,11 @@ fn stroke_tags(output: &BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, v
                 // the rows it passes, so a statement about one of them, or
                 // about another path from its first row, would be false of it.)
                 if tag.contains("data-rv-jump=\"true\"") { continue; }
+                // (Nor an arm's gray lane, a path where the place is idle
+                // beside another arm's code, for the same reason: "This
+                // segment is for the else branch" can't carry what the If
+                // path's row does, D59.)
+                if tag.find("data-rv-state=\"").is_some_and(|i| tag[i + 15..].split('"').next().is_some_and(|st| st.ends_with("_gray"))) { continue; }
                 // (Painted strokes carry their display rows until the
                 // panel's rows become source lines.)
                 let Some((a, b)) = tag.find("data-rv-row=\"").and_then(|i| {
@@ -1050,13 +1055,14 @@ fn is_unwind_note(text: &str) -> bool {
 }
 
 /// D41: the drops of a panic the student wrote, `panic!`, as its unwinding
-/// runs them. A panic in an arm of a branch `column`'s lane doesn't divide
-/// (`if v.len() > 100 { panic!(..) }`, one path goes on) happens only on
-/// that arm's path, and its mark sits on the lane that goes on: the
-/// sentence names the path, so the drop doesn't read as unconditional.
+/// runs them. A panic in an arm of a branch (`if v.len() > 100 {
+/// panic!(..) }`) happens only on that arm's path: the sentence names the
+/// path, so the drop doesn't read as unconditional, whether the mark sits
+/// on the lane that goes on or (D59: the place divided there, the arm
+/// departing with it dropped) at the end of the arm's own lane.
 fn panic_unwinds(body: &SingleBody, column: Option<&str>, row: usize, clause: &str) -> String {
     let path = column.and_then(|c| body.model.places.get(c)).and_then(|place| place.plan.branches.iter()
-        .filter(|(_, b)| !b.forks).find_map(|(key, b)| b.arms.iter()
+        .find_map(|(key, b)| b.arms.iter()
             .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && !o.leaves_branch()))
             .and_then(|a| body.path_labels.get(key)?.get(a.index))));
     match path {
@@ -2193,10 +2199,10 @@ struct ModelArrows {
     events: Vec<(usize, ExternalEvent)>,
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
-    /// geo6 (d): the transfers each arrow draws (`transfer_components`),
-    /// by arrow id: arrows with the same kind, ends and row are distinct
-    /// instances, on parallel tracks, where these don't meet.
-    transfers: BTreeMap<usize, BTreeSet<(rustc_hir::def_id::DefIndex, usize)>>,
+    /// D59 (lanerev §3.2): each arrow's instance (`ArrowInstance`), by
+    /// arrow id: every arrow is one distinct effect, and its bundle draws
+    /// it in its execution order (`render_given_arrows`).
+    instances: BTreeMap<usize, InstanceKey>,
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
@@ -2609,7 +2615,7 @@ fn model_arrow_events(
     let mut out = Vec::new();
     let mut ends: BTreeMap<(usize, u64), i64> = BTreeMap::new();
     let mut titles: BTreeMap<usize, String> = BTreeMap::new();
-    let mut transfers: BTreeMap<usize, BTreeSet<(rustc_hir::def_id::DefIndex, usize)>> = BTreeMap::new();
+    let mut instances: BTreeMap<usize, InstanceKey> = BTreeMap::new();
     let mut loans: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut named_ends: BTreeMap<usize, bool> = BTreeMap::new();
     let mut paths: BTreeMap<usize, String> = BTreeMap::new();
@@ -2770,18 +2776,19 @@ fn model_arrow_events(
             .map(|(field, (parent, dest, row, copy))| (if copy { Arrow::Copy { from: field, to: dest, row } } else { Arrow::Move { from: field, to: dest, row } }, parent))
             .collect();
         // geo6 (d), D50: one drawn arrow per instance of a model arrow (one
-        // per distinct effect, `ArrowInstance`), with only its records.
-        // (Each record's transfer, `transfer_components`: arrows drawn with
-        // the same ends are parallel instances where their transfers differ.)
-        let components = crate::facts::draw_model::transfer_components(&body.model.arrow_records);
-        let instances: Vec<(&Arrow, Vec<usize>, bool)> = body.model.arrow_instances.iter()
-            .map(|i| (&body.model.arrows[i.arrow], i.records.clone(), i.folded))
+        // per distinct effect, `ArrowInstance`), with only its records, and
+        // where it runs (`ArrowInstance::exec`; a synthesized arrow's, its
+        // records' first).
+        let model_instances: Vec<(&Arrow, Vec<usize>, bool, Option<(usize, usize)>)> = body.model.arrow_instances.iter()
+            .map(|i| (&body.model.arrows[i.arrow], i.records.clone(), i.folded, i.exec))
             .chain(synth.iter().chain(&part_arrows).map(|(a, _)| {
                 let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.records_of(a).collect();
-                (a, (0..body.model.arrow_records.len()).filter(|&i| recs.iter().any(|r| std::ptr::eq(*r, &body.model.arrow_records[i]))).collect(), false)
+                let indices: Vec<usize> = (0..body.model.arrow_records.len()).filter(|&i| recs.iter().any(|r| std::ptr::eq(*r, &body.model.arrow_records[i]))).collect();
+                let exec = indices.iter().filter_map(|&i| body.model.record_exec.get(i).copied().flatten()).min();
+                (a, indices, false, exec)
             }))
             .collect();
-        for (arrow, indices, alternatives) in instances {
+        for (arrow, indices, alternatives, exec) in model_instances {
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = indices.iter().map(|&i| &body.model.arrow_records[i]).collect();
             // (A reference to a constant holds no loan: nothing is released.)
             // (D34: nor does a holder's reborrow of static data, `*t` of a
@@ -3999,7 +4006,7 @@ fn model_arrow_events(
                     end_ys.retain(|(i, _), _| *i != id);
                     continue;
                 }
-                transfers.insert(id, indices.iter().map(|&i| (body.function.body.index, components[i])).collect());
+                instances.insert(id, InstanceKey { body: body.function.body.index, exec });
                 if from_fn {
                     logos.push((body.function.body.index, row, id, ats.clone()));
                     from_call.push((id, ats));
@@ -4089,7 +4096,7 @@ fn model_arrow_events(
     }
     let free_hash = next_hash + made.len() as u64;
     let fn_hashes = fns.iter().map(|(name, f)| (name.clone(), *f.hash())).chain(made).collect();
-    ModelArrows { events: out, ends, titles, transfers, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, handoffs, fn_hashes, free_hash, census }
+    ModelArrows { events: out, ends, titles, instances, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, handoffs, fn_hashes, free_hash, census }
 }
 
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
@@ -9765,7 +9772,17 @@ impl<'a> Ctx<'a> {
             && self.place.boundaries.iter().any(|o| o.row > b.row
                 && o.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
                 && crate::facts::draw_model::lane_of(&self.place.plan.branches, &o.leg, o.row, true) == lane_of_b);
-        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit && !closure_end
+        // (D59, lanerev §3.4: the end of the path a panic the program writes
+        // leaves an arm by, the place divided there: its line ends at the
+        // panic, and what the unwind drops is stated as the panic's, below,
+        // as on the undivided place's mark at the call.)
+        let panic_exit = (b.structure == "fn_exit" && b.at.is_none() && !b.leg.is_empty()).then(|| segment_location(b.point)).flatten()
+            .filter(|at| self.body.diverging.get(at).is_some_and(|(_, panics, checked)| *panics && checked.is_none())
+                && !self.cleanup_drops_at(*at).is_empty()
+                // (Not where the call has a mark of the place's own on this
+                // lane, which states it: a local of the arm the panic is in.)
+                && !self.place.boundaries.iter().any(|o| o.at == Some(*at) && o.leg == b.leg));
+        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit && !closure_end && panic_exit.is_none()
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
                 || b.effects.contains(&Fx::Drop) && !drop_reassigns);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
@@ -10214,7 +10231,7 @@ impl<'a> Ctx<'a> {
         // edge is the only way on, so its drops aren't an optional unwind.
         // A panic unwinds through them; another such call reaches them only
         // if it panics. (The drop's own record, by the call's location.)
-        if let Some(((call, panics, checked), at)) = b.at.and_then(|at| self.body.diverging.get(&at).zip(Some(at))) {
+        if let Some(((call, panics, checked), at)) = b.at.or(panic_exit).and_then(|at| self.body.diverging.get(&at).zip(Some(at))) {
             let mut stated = false;
             // (D41: a call that only may panic, `stop()`, reaches them as an
             // unwind note, off unless `RV_UNWIND_NOTES=1`; without it, only
@@ -10230,7 +10247,7 @@ impl<'a> Ctx<'a> {
                 let (clause, whole) = self.cleanup_drop_clause(d);
                 let clause = format!("{clause} here");
                 let text = if *panics && checked.is_none() {
-                    panic_unwinds(self.body, Some(self.rap.name().as_str()).filter(|_| b.leg.is_empty()), b.row, &format!("{n} goes out of scope here; {clause}"))
+                    panic_unwinds(self.body, Some(self.rap.name().as_str()).filter(|_| b.leg.is_empty() || panic_exit.is_some()), b.row, &format!("{n} goes out of scope here; {clause}"))
                 } else if let (true, Some(verb)) = (*panics, checked) {
                     // (A panic decided on its row, `assert!`: the row also goes on.)
                     format!("If {} {verb}, then as the panic unwinds, {n} goes out of scope here; {clause}", styled_name_html(call))
@@ -10627,6 +10644,41 @@ fn arrow_row(arrow: &Arrow) -> usize {
     match arrow {
         Arrow::Move { row, .. } | Arrow::Copy { row, .. } | Arrow::Borrow { row, .. } | Arrow::Release { row, .. } | Arrow::Return { row, .. } => *row,
     }
+}
+
+/// D50, D59 (lanerev §3.2): the bundles the model's arrows make on source
+/// line `line` (`timeline_panel::Bundle`): the two columns (or a column
+/// and the caller, `"caller"`) and how many instances run between them
+/// there, where that is two or more. The walk reserves the rows under the
+/// line from these (`svg_generation::stacked_arrow_rows`): a bundle of n
+/// takes n tracks half a row apart, not a whole row per arrow.
+pub(crate) fn bundle_sizes(line: usize) -> Vec<([String; 2], usize)> {
+    use crate::facts::draw_model::Lender;
+    let column = |name: &str| (!name.ends_with("()") && !name.starts_with('<')).then(|| shown_column(name)).flatten();
+    BODIES.with(|cell| {
+        let mut out: Vec<([String; 2], usize)> = Vec::new();
+        for body in cell.borrow().iter() {
+            for instance in &body.model.arrow_instances {
+                let arrow = &body.model.arrows[instance.arrow];
+                if arrow_row(arrow) != line { continue; }
+                let ends = match arrow {
+                    Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => column(from).zip(column(to)),
+                    Arrow::Borrow { lender, holder, .. } => column(lender).zip(column(holder)),
+                    Arrow::Release { holder: Some(h), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } => column(h).zip(column(l)),
+                    Arrow::Return { from, .. } => column(from).map(|f| (f, "caller".to_owned())),
+                    _ => None,
+                };
+                let Some((a, b)) = ends.filter(|(a, b)| a != b) else { continue };
+                let pair = if a < b { [a, b] } else { [b, a] };
+                match out.iter_mut().find(|(p, _)| *p == pair) {
+                    Some((_, n)) => *n += 1,
+                    None => out.push((pair, 1)),
+                }
+            }
+        }
+        out.retain(|(_, n)| *n > 1);
+        out
+    })
 }
 
 /// Each column's room left and right of its line, in branch-weight
@@ -11646,6 +11698,35 @@ fn render_with(
             let title = crate::svg_generator::hover_messages::staged_binding_held(rap.name(), staged_pattern(body, sb), sb.init, sb.row);
             prep_strokes.push((lane, b.row, sb.row, title));
         }
+        // D59 (lanerev §4 option A, m_11, c6_10): a branch whose arms
+        // produce the value the place's `let` is initialized with (S2, the
+        // plan's `deferred` rule) is forked where it switches, as rv3 drew
+        // it: a mark there says the place doesn't exist yet, and a leg in
+        // the no-value style (m_04's) runs from it into each arm, to the
+        // arm's first mark, or, for an arm that never reaches the end of the
+        // branch, to its stop bar (`staged_legs`, drawn with the stop bars).
+        let mut staged_forks: Vec<(String, String, usize, String, Vec<(String, bool)>)> = Vec::new();
+        for key in forked.iter().filter(|key| deferred(key)) {
+            // (Its arms' staged values, S2: the `let` they are for.)
+            let staged = place.boundaries.iter().filter(|b| leg_arms(&b.leg).iter().any(|(br, _)| br == *key)).find_map(|b| b.staged);
+            let (Some(sb), Some(branch)) = (staged, plan.get(*key)) else { continue };
+            let Some(fork) = branch.fork.filter(|&f| f < sb.row) else { continue };
+            let parent = branch.lane.clone().unwrap_or_default();
+            if at.contains_key(&(parent.clone(), fork)) { continue; }
+            let arms: Vec<(String, bool)> = branch.arms.iter().map(|a| (arm_lane(&parent, key, a.index), a.leaves_branch())).collect();
+            // (Only where every arm's lane starts below the switch.)
+            if arms.iter().any(|(lane, _)| at.keys().any(|(l, r)| l == lane && *r <= fork)) { continue; }
+            let leaves = arms.iter().any(|(_, l)| *l);
+            let entry = at.entry((parent.clone(), fork)).or_default();
+            let fork_site = body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some((*key).clone()), role: "fork", point: None },
+                &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: String::new() });
+            match fork_site { Some(site) => entry.identity.site(site), None => entry.identity.origin("staged_fork") }
+            if !entry.events.contains(&"branch") { entry.events.push("branch"); }
+            let when = crate::svg_generator::hover_messages::staged_binding_when(rap.name(), staged_pattern(body, sb), sb.init);
+            entry.add_line(crate::svg_generator::hover_messages::staged_fork(rap.name(), &when, leaves), None);
+            if entry.mark.is_none() { entry.mark = Some((false, (*key).clone())); }
+            staged_forks.push(((*key).clone(), parent, fork, when, arms));
+        }
         // The join of a branch whose arms give the place its value: where
         // the lanes meet, the place holds the value the arm that ran gave
         // it (the model has no join boundary for a place it doesn't divide).
@@ -12276,6 +12357,40 @@ fn render_with(
             panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title, &identity.attrs(body_ix)));
             painted.bars.push((anchors.x_of(lane), y as f64));
             bottom = bottom.max(y);
+        }
+        // D59: the staged fork's legs (`staged_forks`): from its mark to each
+        // arm's first mark, or to the stop bar of an arm that leaves.
+        for (_, parent, fork, when, arms) in &staged_forks {
+            let Some((r1, fork_y)) = y_of(*fork) else { continue };
+            let (px, py) = (anchors.x_of(parent), anchors.on_lane(parent, fork_y));
+            for (lane, leaves) in arms {
+                let first = at.keys().filter(|(l, r)| l == lane && r > fork).map(|(_, r)| *r).min();
+                let target = match (first, exits_at.get(lane)) {
+                    (Some(r), _) => Some((r, true)),
+                    (None, Some(&r)) if *leaves => Some((r, false)),
+                    _ => None,
+                };
+                let Some((to, dot)) = target else { continue };
+                let Some((r2, to_y)) = y_of(to) else { continue };
+                let (x, y) = (anchors.x_of(lane), anchors.on_lane(lane, to_y));
+                // (As an arm's entry slant: out of the mark to the arm's x
+                // within `SLANT`, then down the arm's column, to its first
+                // mark or its stop bar.)
+                let shown = State::FullPrivilege { s: LineState::Uninit };
+                let title = crate::svg_generator::hover_messages::staged_fork_leg(rap.name(), when, *leaves && !dot);
+                let bend = if x == px { py } else { py + SLANT };
+                let mut pieces = Vec::new();
+                if x != px { pieces.push((px, py, x, bend)); }
+                pieces.push((x, bend, x, y));
+                for (x1, y1, x2, y2) in pieces.into_iter().filter(|p| p.3 > p.1) {
+                    strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
+                    let rv = Rv::new(rv_attrs::LINE).state(&shown).var(rap.name()).rows(r1, r2).attrs();
+                    let mut line = VerticalLineData { line_class: String::new(), hash, x1, x2, y1, y2, title: title.clone(),
+                        opacity: 1.0, dasharray: "none".to_owned(), rv: format!(" data-rv-leg=\"{lane}\" data-rv-prep=\"true\"{rv}") };
+                    append_line(&shown, &mut line, rap, data, output, registry);
+                }
+                bottom = bottom.max(y);
+            }
         }
         // The inactive stretches of each arm of a forked branch: between
         // the fork and the join, beside another arm's code (outside the
@@ -13604,7 +13719,7 @@ fn render_with(
     super::set_given_logo_notes(logo_notes);
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, &arrows.transfers, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width);
     (bottom.max(painted.ceil() as i64), width)
 }
 

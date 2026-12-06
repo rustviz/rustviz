@@ -320,7 +320,8 @@ pub fn shaft_miters(pieces: &[Piece], arcs: &[Arc]) -> Vec<Piece> {
 }
 
 /// An arrow, or a call's logo, as drawn: `data-rv-var`, `data-rv-to`,
-/// its line, `data-rv-event` and its tooltip; the columns it leaves and
+/// its line, `data-rv-event`, its tooltip and the effect it draws
+/// (`data-rv-effect`, empty where it has none); the columns it leaves and
 /// reaches; whether it runs between two columns (a column's arrow to
 /// itself, or one to or from a call or the caller, doesn't); its shaft's
 /// straight pieces and arcs, in drawing order (tail to head), and their
@@ -333,6 +334,7 @@ pub struct Mark<'a, C> {
     pub line: usize,
     pub event: &'a str,
     pub tip: &'a str,
+    pub effect: &'a str,
     pub from: Option<C>,
     pub into: Option<C>,
     pub between: bool,
@@ -448,13 +450,33 @@ impl Finding {
     }
 }
 
-/// Two marks with one tooltip are one arrow (an arrow and its call's
-/// logo, a call's results to the caller), except two arrows between
-/// columns on different lines: the same return drawn on two rows of an
-/// arm's lines, along one track, reads as one arrow with two heads
-/// (#1559).
+/// Whether two arrows are one, by identity, never by their text (D25,
+/// D50; lanerev §3.2): the same effect drawn as the same arrow (its
+/// `data-rv-id` but for the `#n` suffix, and its `data-rv-effect`). Two
+/// distinct effects with the same ends and wording are two arrows, and
+/// may not lie on each other. An arrow with no effect (the default
+/// renderer's) is told by its tooltip, as before. Two arrows between
+/// columns on different lines are never one: the same return drawn on
+/// two rows of an arm's lines, along one track, reads as one arrow with
+/// two heads (#1559). One exemption, made explicit: the arrows of one
+/// call-logo group (the same call and column, kind, line and words, as
+/// `String::from` into `s` twice on one row), which rv3 draws as one
+/// logo.
 pub fn one_arrow<C>(a: &Mark<'_, C>, b: &Mark<'_, C>) -> bool {
-    a.tip == b.tip && (a.line == b.line || !a.between || !b.between)
+    let ends = a.var == b.var && a.to == b.to && a.event == b.event;
+    let same = if a.effect.is_empty() || b.effect.is_empty() { a.tip == b.tip } else { ends && a.effect == b.effect };
+    same && (a.line == b.line || !a.between || !b.between) || call_logo_group(a, b)
+}
+
+/// Two arrows of one call-logo group (`one_arrow`): to or from a call on
+/// one line, with the same column at the other end and the same kind,
+/// that say the same thing. (Saying different things, `v1.iter()` and
+/// `v2.iter()` into one `it`, one would hide the other's words: those
+/// are two logos. Not a column's arrow to itself, nor an arrow to or
+/// from the caller: each of those has a shaft of its own.)
+pub fn call_logo_group<C>(a: &Mark<'_, C>, b: &Mark<'_, C>) -> bool {
+    !a.between && !b.between && a.var == b.var && a.to == b.to && a.event == b.event && a.line == b.line
+        && a.var != a.to && ![a.var, a.to].contains(&"caller") && a.tip == b.tip
 }
 
 /// Whether `a`'s head lies on `b`'s shaft (2.5 px either side of its
@@ -674,7 +696,7 @@ pub fn findings<C: PartialEq>(scene: &Scene<'_, C>) -> Vec<Finding> {
         for &j in arrows.iter().filter(|&&j| marks[j].between) {
             let b = &marks[j];
             let Some(&(r, s)) = b.pieces.first() else { continue };
-            if i == j || a.tip == b.tip || dist(p, q) < TOL || dist(r, s) < TOL {
+            if i == j || one_arrow(a, b) || dist(p, q) < TOL || dist(r, s) < TOL {
                 continue;
             }
             let cos = ((q.0 - p.0) * (s.0 - r.0) + (q.1 - p.1) * (s.1 - r.1)) / (dist(p, q) * dist(r, s));

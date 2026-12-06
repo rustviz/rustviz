@@ -92,6 +92,14 @@ fn ends_after_own_borrows(evs: &mut Vec<ExternalEvent>) {
     }
 }
 
+thread_local! {
+    /// The source line of each line the walk places events on (after
+    /// hidden lines are removed and blank rows inserted, before stacked
+    /// rows are), set by `render_svg`: the model's rows are source lines
+    /// (`stacked_arrow_rows`).
+    static WALK_SOURCE_LINES: std::cell::RefCell<BTreeMap<usize, usize>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
 /// The rows a line's stacked arrows (`evs`, one line map entry) reach
 /// below the line's own row. Each arrow dips a row per arrow drawn before
 /// it (`timeline_panel::arrow_order_of`), except the end of a borrow whose
@@ -104,18 +112,61 @@ fn ends_after_own_borrows(evs: &mut Vec<ExternalEvent>) {
 /// an arm's is drawn in the order `mutate_branch_lines` leaves it (the
 /// timeline draws the copies of the arms made during placement, so
 /// `sort_branch_external_events` doesn't reach them).
-fn stacked_arrow_rows(evs: &[ExternalEvent], top_level: bool) -> usize {
+///
+/// D50, D59: the arrows between the two columns of one of the model's
+/// bundles on the line (`single::bundle_sizes`, n instances) are one
+/// place of the stack, n tracks half a row apart: they reach `(n - 1) / 2`
+/// rows below that place (`half_row_tracks_extra_rows`), and the arrows
+/// after them start `ceil(n / 2)` rows lower (`timeline_panel::arrow_order_of`).
+fn stacked_arrow_rows(evs: &[ExternalEvent], top_level: bool, line: usize) -> usize {
     let mut drawn = evs.to_vec();
     if top_level {
         drawn.sort_by(by_rap_hashes);
         drawn.sort_by_key(|e| !moves_into_fn(e));
         ends_after_own_borrows(&mut drawn);
     }
-    drawn.iter()
-        .rposition(|e| !matches!(e,
-            ExternalEvent::StaticDie { from, to, .. } | ExternalEvent::MutableDie { from, to, .. }
-                if from.is_same_underlying(to)))
-        .unwrap_or(0)
+    let source_line = WALK_SOURCE_LINES.with(|m| m.borrow().get(&line).copied());
+    let bundles = source_line.map_or_else(Vec::new, super::timeline_panel::single::bundle_sizes);
+    let name = |t: &ResourceTy| match t {
+        ResourceTy::Caller => Some("caller".to_owned()),
+        t => t.extract_rap().filter(|r| !r.is_fn()).map(|r| r.name().clone()),
+    };
+    let bundle = |e: &ExternalEvent| {
+        let (from, to) = ResourceAccessPoint_extract(e);
+        let (a, b) = (name(from)?, name(to)?);
+        let pair = if a < b { [a, b] } else { [b, a] };
+        bundles.iter().position(|(p, _)| *p == pair)
+    };
+    let (mut at, mut deepest, mut seen) = (0, 0, BTreeSet::new());
+    for e in &drawn {
+        let (reach, rows) = match bundle(e) {
+            Some(b) if !seen.insert(b) => continue,
+            Some(b) => (half_row_tracks_extra_rows(bundles[b].1), bundles[b].1.div_ceil(2)),
+            None => (0, 1),
+        };
+        if !matches!(e, ExternalEvent::StaticDie { from, to, .. } | ExternalEvent::MutableDie { from, to, .. } if from.is_same_underlying(to)) {
+            deepest = at + reach;
+        }
+        at += rows;
+    }
+    if std::env::var_os("RV3_STACK_DUMP").is_some() {
+        eprintln!("RV3_STACK line {source_line:?} {deepest} {bundles:?} {:?}", drawn.iter().map(|e| { let (f, t) = ResourceAccessPoint_extract(e); (super::rv_attrs::external_event_name(e), f.name(), t.name()) }).collect::<Vec<_>>());
+    }
+    deepest
+}
+
+/// The rows under a line whose borrow ends moved below its stack
+/// (`split_same_line_borrow_ends`): a row per arrow, the ends' row
+/// included; or, where the model draws a bundle on the line (D50, D59:
+/// its borrows and their ends on tracks half a row apart), the rows all
+/// of its arrows reach with that bundle as one place (`stacked_arrow_rows`).
+fn split_stack_rows(evs: &[ExternalEvent], top_level: bool, line: usize) -> usize {
+    let source_line = WALK_SOURCE_LINES.with(|m| m.borrow().get(&line).copied());
+    if source_line.is_some_and(|l| !super::timeline_panel::single::bundle_sizes(l).is_empty()) {
+        stacked_arrow_rows(evs, top_level, line)
+    } else {
+        evs.len() - 1
+    }
 }
 
 /// Splits the arrows that share one source line (and so get stacked
@@ -754,7 +805,7 @@ fn arrow_ends(e: &ExternalEvent) -> Option<ArrowEnds> {
 /// with a struct's fields right after it, so the hashes give the
 /// direction. (The walk's arrows: two with both ends the same are one
 /// arrow of the default renderer's. The single renderer's instances, one
-/// per distinct effect, never share one: `Tracks::Instances`.)
+/// per distinct effect, never share one: `timeline_panel::Bundle`.)
 fn arrows_share_track(a: &ExternalEvent, b: &ExternalEvent) -> bool {
     let (Some((Some(af), Some(at))), Some((Some(bf), Some(bt)))) = (arrow_ends(a), arrow_ends(b)) else { return false };
     std::mem::discriminant(a) == std::mem::discriminant(b)
@@ -762,63 +813,26 @@ fn arrows_share_track(a: &ExternalEvent, b: &ExternalEvent) -> bool {
         && (af == bf || at == bt)
 }
 
-/// Which arrows of a line `line_tracks` puts on tracks.
-#[derive(Clone, Copy)]
-pub(super) enum Tracks<'a> {
-    /// Every arrow of a struct write with reference fields (#624).
-    StructWrite,
-    /// geo6 (d), D50: the single renderer's arrow instances (one per
-    /// distinct effect, `ArrowInstance`) drawn with the same kind, ends
-    /// and row; by event id, whether two are distinct transfers.
-    Instances(&'a dyn Fn(usize, usize) -> bool),
-}
-
 /// The tracks of the arrows on one line, half a row apart (the rows they
 /// take below it: `half_row_tracks_extra_rows`). Returns each tracked
 /// arrow's id with its track (0 is the line's own row), and the number of
 /// tracks.
 ///
-/// - `StructWrite`: `p = P { a: &z, b: &z };` over `P { a: &x, b: &y }`
-///   has four arrows (x's and y's borrows returned from `p.a` and `p.b`,
-///   `z` lent to both), and each arrow after the first used to dip a whole
-///   row lower, with a row inserted for it: the line grew four rows tall,
-///   and the code below it moved away from its rows. Here arrows that fan
-///   out of or into one variable share a track (`arrows_share_track`), so
-///   that line takes two rows. Applies when every arrow on the line is
-///   between two variables and has a struct field at one end.
-/// - `Instances`: arrows with the same kind and both ends the same that
-///   are distinct transfers (`Self { width: size, height: size }` copies
-///   `size` to the caller twice): drawn on one track they would lie on
-///   each other, so each takes a track of its own, in the line's order.
-///   Function endpoints (a call, the caller) are tracked too. One that is
-///   no other's distinct instance isn't tracked; two events of one
-///   transfer share a track.
-pub(super) fn line_tracks(evs: &[ExternalEvent], which: Tracks<'_>) -> Option<(Vec<(usize, usize)>, usize)> {
+/// For a struct write with reference fields (#624): `p = P { a: &z, b:
+/// &z };` over `P { a: &x, b: &y }` has four arrows (x's and y's borrows
+/// returned from `p.a` and `p.b`, `z` lent to both), and each arrow after
+/// the first used to dip a whole row lower, with a row inserted for it:
+/// the line grew four rows tall, and the code below it moved away from its
+/// rows. Here arrows that fan out of or into one variable share a track
+/// (`arrows_share_track`), so that line takes two rows. Applies when every
+/// arrow on the line is between two variables and has a struct field at
+/// one end.
+fn line_tracks(evs: &[ExternalEvent]) -> Option<(Vec<(usize, usize)>, usize)> {
     if evs.len() < 2 {
         return None;
     }
     let mut tracks: Vec<Vec<&ExternalEvent>> = Vec::new();
     let mut out = Vec::new();
-    if let Tracks::Instances(distinct) = which {
-        // (Per kind and ends, its tracks: the ids on each.)
-        let mut groups: Vec<((std::mem::Discriminant<ExternalEvent>, ArrowEnds), Vec<Vec<usize>>)> = Vec::new();
-        for e in evs {
-            let Some(ends) = arrow_ends(e) else { continue };
-            let (key, id) = ((std::mem::discriminant(e), ends), e.get_id());
-            let Some((_, group)) = groups.iter_mut().find(|(k, _)| *k == key) else {
-                groups.push((key, vec![vec![id]]));
-                continue;
-            };
-            match group.iter_mut().find(|t| t.iter().any(|&o| !distinct(o, id))) {
-                Some(t) => t.push(id),
-                None => group.push(vec![id]),
-            }
-        }
-        let n = groups.iter().map(|(_, t)| t.len()).max().filter(|&n| n > 1)?;
-        out.extend(groups.iter().filter(|(_, t)| t.len() > 1)
-            .flat_map(|(_, t)| t.iter().enumerate().flat_map(|(k, ids)| ids.iter().map(move |&id| (id, k)))));
-        return Some((out, n));
-    }
     for e in evs {
         let (ResourceTy::Value(from), ResourceTy::Value(to)) = ResourceAccessPoint_extract(e) else { return None };
         if from.is_fn() || to.is_fn() || !(from.is_member() || to.is_member()) || from.hash() == to.hash() {
@@ -1494,8 +1508,8 @@ pub fn mutate_branch_lines(
                                 b_data.e_data.insert(at + 1 + n, (row, d));
                             }
                         }
-                        let mut ev_len = if back.is_empty() { stacked_arrow_rows(&front, false) } else { ev.len() - 1 };
-                        if let Some((tracks, n)) = line_tracks(&front, Tracks::StructWrite).filter(|_| back.is_empty()) {
+                        let mut ev_len = if back.is_empty() { stacked_arrow_rows(&front, false, line_num) } else { split_stack_rows(&ev, false, line_num) };
+                        if let Some((tracks, n)) = line_tracks(&front).filter(|_| back.is_empty()) {
                             arrow_tracks.extend(track_firsts(&tracks));
                             ev_len = half_row_tracks_extra_rows(n);
                         }
@@ -2317,8 +2331,8 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                     // lines right after `line_num`, those blank rows do
                     // the same job — reuse them instead of stacking our
                     // own on top, which produces an awkward double gap.
-                    let mut needed = if back.is_empty() { stacked_arrow_rows(&front, true) } else { ev.len() - 1 };
-                    if let Some((tracks, n)) = line_tracks(&front, Tracks::StructWrite).filter(|_| back.is_empty()) {
+                    let mut needed = if back.is_empty() { stacked_arrow_rows(&front, true, line_num) } else { split_stack_rows(&ev, true, line_num) };
+                    if let Some((tracks, n)) = line_tracks(&front).filter(|_| back.is_empty()) {
                         visualization_data.arrow_tracks.extend(track_firsts(&tracks));
                         needed = half_row_tracks_extra_rows(n);
                     }
@@ -2504,6 +2518,7 @@ pub fn render_svg(
     let source_rs_str: &str = post_hide_s.as_str();
 
     let (new_a_str, new_s_str, synthetic_blank_rows) = insert_blank_rows(annotated_src_str, source_rs_str, visualization_data);
+    WALK_SOURCE_LINES.with(|m| *m.borrow_mut() = (1..).filter(|row| !synthetic_blank_rows.contains(row)).zip(visible_lines.iter().copied()).collect());
     let annotated_src_str: &str = new_a_str.as_str();
     let source_rs_str: &str = new_s_str.as_str();
 

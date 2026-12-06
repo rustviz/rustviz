@@ -1107,6 +1107,29 @@ pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: 
     format!("{} doesn't exist yet: {value} is held until {when}, at L{row}", styled_name_html(dest))
 }
 
+/// D59 (lanerev §4 A, m_11): the mark at the switch of a branch whose arms
+/// produce the value `dest`'s `let` is initialized with: `dest` doesn't
+/// exist yet (E0425 inside its own initializer), and `when` it gets the
+/// value (`staged_binding_when`; G6: no later row named). `leaves`: an arm
+/// never reaches the end of the branch (`_ => unreachable!()`), and so
+/// produces no value.
+pub(crate) fn staged_fork(dest: &str, when: &str, leaves: bool) -> String {
+    let arms = if leaves { "each arm that reaches the end of the conditional" } else { "each arm" };
+    format!("{} doesn't exist yet: {arms} produces a value, and {when}", styled_name_html(dest))
+}
+
+/// D59: the no-value leg from that mark (`staged_fork`) into one arm: the
+/// arm's value, or, for an arm that never reaches the end of the branch,
+/// that `dest` gets no value on its path.
+pub(crate) fn staged_fork_leg(dest: &str, when: &str, leaves: bool) -> String {
+    let d = styled_name_html(dest);
+    if leaves {
+        format!("{d} doesn't exist yet: this arm never reaches the end of the conditional, so {d} is not initialized on its path")
+    } else {
+        format!("{d} doesn't exist yet: this arm produces a value, and {when}")
+    }
+}
+
 /// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
 /// sentence of its own.
 pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {

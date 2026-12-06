@@ -936,6 +936,12 @@ pub(crate) struct ArrowInstance {
     pub records: Vec<usize>,
     /// The effect it draws: its first record's that has one.
     pub effect: Option<EffectIx>,
+    /// D59 (lanerev §3.2): where it runs in the body, its first record's
+    /// MIR location in execution order (reverse postorder of its block,
+    /// then the statement): a borrow's location, a release's end edge.
+    /// The order its bundle draws it in (`render_given_arrows`).
+    #[serde(skip)]
+    pub exec: Option<(usize, usize)>,
     /// Its track among its arrow's instances, in execution order.
     pub slot: u8,
     pub of: u8,
@@ -1047,7 +1053,8 @@ fn arrow_instances(
             // (Some record no other's transfer reaches: an alternative.)
             let folded = !matches!(arrow, Arrow::Release { .. }) && group.len() > 1
                 && transfer_components(&group.iter().map(|&i| records[i].clone()).collect::<Vec<_>>()).iter().any(|&c| c != 0);
-            out.push(ArrowInstance { arrow: index, records: group, effect, slot: slot.min(u8::MAX as usize) as u8, of, folded });
+            let exec = group.iter().filter_map(|&i| order(&records[i])).min();
+            out.push(ArrowInstance { arrow: index, records: group, effect, exec, slot: slot.min(u8::MAX as usize) as u8, of, folded });
         }
     }
     out
@@ -1450,6 +1457,12 @@ pub(crate) struct Routes {
     /// callee as written, the call's location, and whether the callee is
     /// one of the standard library's panic entry points (`starts_panic`).
     pub diverging: Vec<(usize, String, rustc_middle::mir::Location, bool)>,
+    /// D59 (lanerev §3.4): a panic the program writes (`diverging`'s, that
+    /// starts a panic and isn't decided inside its macro, D41.1) and the
+    /// locals its unwind's cleanup drops (the drop records of its unwind
+    /// edge, `DropRoute::Unwind`): the arm it is written in departs with
+    /// those places dropped (`forks`).
+    pub panic_departures: BTreeSet<(rustc_middle::mir::Location, Local)>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
     /// The locals that are the program's own bindings (not temporaries).
@@ -3204,6 +3217,7 @@ pub(crate) fn plan_branches(
     branch_rows: &BTreeMap<String, (Option<usize>, Option<usize>)>, loop_heads: &BTreeSet<String>,
     join_cells: &BTreeMap<String, Permission>, routes: &Routes,
     arm_cells: &BTreeMap<(String, usize), (Option<Permission>, Option<Permission>)>, fork_cells: &BTreeMap<String, Permission>,
+    departures: &BTreeSet<(String, usize)>,
 ) -> BTreeMap<String, PlaceBranch> {
     let arms_of = |key: &str| -> BTreeSet<usize> { legs.keys().flat_map(|l| leg_arm_list(l)).filter(|(b, _)| b == key).map(|(_, i)| i).collect() };
     let through = |leg: &str, key: &str| leg_arm_list(leg).iter().any(|(b, _)| b == key);
@@ -3242,14 +3256,18 @@ pub(crate) fn plan_branches(
             && legs.iter().filter(|(leg, _)| through(leg, &key)).all(|(_, ivs)| ivs.iter().all(|iv| iv.from >= f && iv.to <= j)));
         let join_scope_end = |b: &ModelBoundary| !b.effects.is_empty()
             && b.effects.iter().all(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead)) && join == Some(b.row);
-        let acts_in = boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
+        // (D59, lanerev §3.4: an arm a panic leaves with the place dropped,
+        // the drop its unwind runs, `departures`: it acts on the place there,
+        // and the path that goes on is not its only one.)
+        let departs = arms.iter().any(|&i| departures.contains(&(key.clone(), i)));
+        let acts_in = departs || boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
             && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || attached(b)));
         // (Whether only a selected attached effect acts inside: for the census.)
         let attached_only = acts_in && !boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
             && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within));
         let arms_after = !arms.is_empty() && arms.iter().all(|i| legs.iter()
             .any(|(leg, ivs)| leg_arm_list(leg).contains(&(key.clone(), *i)) && ivs.iter().any(|iv| fork.is_some_and(|f| iv.from > f))));
-        let one_path = {
+        let one_path = !departs && {
             let going_on: Vec<usize> = arms.iter().copied().filter(|i| !leaving(*i)).collect();
             match going_on[..] {
                 [on] => {
@@ -4705,6 +4723,10 @@ pub(crate) struct BodyModel {
     /// geo6 (d): each arrow's drawn instances, one per distinct effect
     /// (`arrow_instances`).
     pub arrow_instances: Vec<ArrowInstance>,
+    /// Each arrow record's place in execution order (`ArrowInstance::exec`),
+    /// by its index in `arrow_records`.
+    #[serde(skip)]
+    pub record_exec: Vec<Option<(usize, usize)>>,
     /// Ends on a different path from the holder's drawn continuation (D10/D12).
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
@@ -8595,6 +8617,11 @@ impl BodyModel {
                         body.terminator_loc(bb), false)),
                 _ => None,
             }).collect();
+        routes.panic_departures = routes.diverging.iter()
+            .filter(|(_, _, at, panics)| *panics && panic_decided_on_its_row(tcx, body, at.block).is_none())
+            .flat_map(|&(_, _, at, _)| drop_records.iter().filter(move |d| d.route == DropRoute::Unwind && d.id.occurrence.exit == Some(at)
+                && d.how != "nothing_to_drop" && !d.temporary).map(move |d| (at, d.place.local)))
+            .collect();
         {
             // (A back edge: an edge into a block that dominates its source.
             // It belongs to the loop whose written span holds the latch.)
@@ -9954,6 +9981,8 @@ impl BodyModel {
         }
         let effect_ids: Vec<(EffectId, EdgeKind)> = ctx.ids.iter().map(|(id, edge, _)| (id.clone(), *edge)).collect();
         let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &locations, &rpo);
+        let record_exec = arrow_records.iter().map(|r| r.at.as_ref().and_then(|a| locations.get(a))
+            .map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index))).collect();
         if std::env::var_os("RV3_INSTANCE_DUMP").is_some() {
             for i in &arrow_instances {
                 let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
@@ -10018,7 +10047,7 @@ impl BodyModel {
             drop_records, call_kinds, rc_calls, written_calls, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, release_notes, coverage, fn_line: function.line, effects, branch_rows,
+            ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
             transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
@@ -10643,6 +10672,9 @@ impl BodyModel {
         }
         let mut joins = Vec::new();
         let mut arm_joins = Vec::new();
+        // (The arms a panic leaves with this place dropped, by branch key
+        // and arm: `plan_branches` divides the place there.)
+        let mut departures: BTreeSet<(String, usize)> = BTreeSet::new();
         // (A compiler temporary whose creation the model states is a place
         // like a variable's from there on: TEMP.)
         let tracked = column.synthetic.is_none() || boundaries.iter().any(|b| b.effects.contains(&EffectKind::Init));
@@ -10753,6 +10785,18 @@ impl BodyModel {
                 let parts = table.row_plan_arm(function, column, *arm, true).map(|cell| Drawn::of(cell.cell).lent.iter()
                     .filter(|(_, kind)| kind.starts_with("part")).map(|(loan, _)| *loan).collect()).unwrap_or_default();
                 (p, parts)
+            })).collect();
+            // D59 (lanerev §3.4, D47/D48 for panics only): an arm that no
+            // path leaves by its join but a panic the program writes there,
+            // whose unwind drops this place (`Routes::panic_departures`),
+            // departs with the place dropped: it ends in another state than
+            // the arm that goes on, and the place forks (the drop then ends
+            // the arm's lane, and the other arm's goes on to the join).
+            let fork_exits: Vec<Option<(Permission, Vec<usize>)>> = arms.iter().zip(fork_exits).map(|(arm, exit)| exit.or_else(|| {
+                let departs = terminals.iter().any(|(_, leg, point)| leg.contains(arm)
+                    && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.panic_departures.contains(&(at, l)))));
+                if departs { departures.insert((branch_key(arm.branch), arm.index)); }
+                departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None }, Vec::new()))
             })).collect();
             if forks(branch, on_entry, &boundary_legs, &fork_exits) {
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
@@ -11129,7 +11173,7 @@ impl BodyModel {
                 arm_cells.insert((branch_key(*branch), index), (cell(false), cell(true)));
             }
         }
-        let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells);
+        let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures);
         // intG2 (D37.2): a loop test's own join on the loop's closing row
         // (a `while` whose test divides the place, joined at the compiler's
         // join row) is where the loop's exits meet: the test's false edge
@@ -12001,7 +12045,7 @@ mod tests {
             ("7.1".to_owned(), vec![Interval { from: 2, to: 4, state: own.clone() }]),
         ]);
         let rows = BTreeMap::from([("7".to_owned(), (Some(2), Some(5)))]);
-        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new());
+        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new());
         // A loan change on the arm with no fact of its own on the place
         // (an attachment rule's effect): the arms' states differ.
         let divided = plan(effect_boundary(3, "7.0", Attachment::Loan));
@@ -12012,7 +12056,7 @@ mod tests {
         assert!(!undivided["7"].forks);
         // A `for` loop's head never divides it.
         let head = plan_branches(&legs, &[effect_boundary(3, "7.0", Attachment::Loan)], &[], &[Some(5)], &rows,
-            &BTreeSet::from(["7".to_owned()]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new());
+            &BTreeSet::from(["7".to_owned()]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new());
         assert!(!head["7"].forks);
     }
 

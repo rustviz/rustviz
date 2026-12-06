@@ -72,6 +72,8 @@ struct Arrow {
     line: String,
     tip: String,
     event: String,
+    /// `data-rv-effect`: what the arrow draws (`arrow_cost::one_arrow`).
+    effect: String,
     /// The shaft's straight pieces (a hop's arc left out).
     pieces: Vec<((f64, f64), (f64, f64))>,
     hops: Vec<Hop>,
@@ -478,7 +480,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 let arcs = hops.iter().map(Hop::arc).collect();
                 g.arrows.push(Arrow {
                     id, var: a("data-rv-var"), to: a("data-rv-to"), line: a("data-rv-line"),
-                    event: a("data-rv-event"), tip: a("data-tooltip-text"), pieces, hops, arcs, miters, head, tri,
+                    event: a("data-rv-event"), tip: a("data-tooltip-text"), effect: a("data-rv-effect"), pieces, hops, arcs, miters, head, tri,
                 });
             }
             "fn" => g.logos.push(Logo {
@@ -753,12 +755,12 @@ fn arrow_findings(g: &Geo) -> Vec<(&'static str, String)> {
     let line = |l: &str| l.parse().unwrap_or(usize::MAX);
     let between = |var: &String, to: &String| var != to && g.headers.contains(var) && g.headers.contains(to);
     let mut marks: Vec<arrow_cost::Mark<'_, &str>> = g.arrows.iter().map(|a| arrow_cost::Mark {
-        var: &a.var, to: &a.to, line: line(&a.line), event: &a.event, tip: &a.tip,
+        var: &a.var, to: &a.to, line: line(&a.line), event: &a.event, tip: &a.tip, effect: &a.effect,
         from: Some(a.var.as_str()), into: Some(a.to.as_str()), between: between(&a.var, &a.to),
         pieces: &a.pieces, arcs: &a.arcs, miters: a.miters.clone(), tri: &a.tri, logo: None,
     }).collect();
     marks.extend(g.logos.iter().map(|l| arrow_cost::Mark {
-        var: &l.var, to: &l.to, line: line(&l.line), event: &l.event, tip: &l.tip,
+        var: &l.var, to: &l.to, line: line(&l.line), event: &l.event, tip: &l.tip, effect: "",
         from: Some(l.var.as_str()), into: Some(l.to.as_str()), between: false,
         pieces: &[], arcs: &[], miters: Vec::new(), tri: &[], logo: Some((l.x, l.y)),
     }));
@@ -1019,6 +1021,29 @@ mod unit {
         assert!(invs(&[cols.clone(), ret(1, 125.0), ret(2, 150.0)].concat()).contains(&"arrows-overlap"));
         let same_line = ret(1, 150.0).replace("r>s@L1", "r>s@L1#2");
         assert!(!invs(&[cols, ret(1, 125.0), same_line].concat()).contains(&"arrows-overlap"));
+    }
+
+    #[test]
+    fn two_effects_on_one_shaft_are_caught() {
+        // D50, D59 (geoW2): identity, not text, tells two arrows apart.
+        // `h.r = &t; h.r = &t;` has two loans of t with one tooltip: drawn
+        // on one shaft (the planted pair), only one can be hovered, and the
+        // mutation control must fire; one effect drawn as one arrow, or two
+        // drawn half a row apart, doesn't.
+        let borrow = |id: &str, effect: &str, y: f64| format!(
+            "<g data-rv-id=\"{id}\" data-rv-kind=\"arrow\" data-rv-var=\"t\" data-rv-to=\"h.r\" data-rv-event=\"static_borrow\" \
+             data-rv-line=\"5\" data-rv-effect=\"{effect}\" data-tooltip-text=\"Immutable borrow from t to h.r\"><polyline class=\"arrow-shaft\" \
+             points=\"110 {y} 390 {y}\"/><polygon class=\"arrow-head\" points=\"0,0 1,1 2,2\"/></g>");
+        let cols = [header("t"), header("h.r")].concat();
+        let planted = [cols.clone(), borrow("t>h.r@L5:arrow:static_borrow", "Borrow@bb0[11]/loan1", 125.0),
+            borrow("t>h.r@L5:arrow:static_borrow#2", "Borrow@bb0[18]/loan2", 125.0)].concat();
+        assert!(invs(&planted).contains(&"arrows-overlap"));
+        let apart = [cols.clone(), borrow("t>h.r@L5:arrow:static_borrow", "Borrow@bb0[11]/loan1", 125.0),
+            borrow("t>h.r@L5:arrow:static_borrow#2", "Borrow@bb0[18]/loan2", 140.0)].concat();
+        assert!(!invs(&apart).contains(&"arrows-overlap"));
+        let one = [cols, borrow("t>h.r@L5:arrow:static_borrow", "Borrow@bb0[11]/loan1", 125.0),
+            borrow("t>h.r@L5:arrow:static_borrow#2", "Borrow@bb0[11]/loan1", 125.0)].concat();
+        assert!(!invs(&one).contains(&"arrows-overlap"));
     }
 
     #[test]

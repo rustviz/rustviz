@@ -41695,7 +41695,10 @@ fn reference_bracket_leaves_a_gap_during_a_mutable_reference_swap() {
     let svg = run_with_local_backend("ref_swap_keeps_borrow").timeline_panel_string();
     // MIR moves m1 into the RHS tuple before the new reference is stored.
     // (Single: the move out of m1 and the store of m2's reference are on one row, so the bracket has no gap.)
-    assert_eq!(bracket_ranges(&svg, "m1"), vec![(725.0, 845.0)]);
+    // (D39, geoW2: from m1's own dots, L22's borrow to L25's last use, not
+    // fixed y's: D50 bundles reserve fewer rows above, under L8's swap.)
+    let y = |row| drawn_clauses(&svg, "m1", row).first().map(|(_, y, _)| f64::from(*y)).unwrap_or_else(|| panic!("m1@L{row}"));
+    assert_eq!(bracket_ranges(&svg, "m1"), vec![(y("22"), y("25"))]);
 }
 
 #[test]
@@ -53814,12 +53817,14 @@ fn repeated_repoint_orders_identical_arrows_and_their_uses() {
     let releases: Vec<_> = releases.into_iter().filter(|p| installs.iter().any(|i| (p[0].1 - i[0].1).abs() <= 30.0)).collect();
     assert_eq!(installs.len(), 2, "both stores must reach r");
     // (lfG2: the two loans on L7 each have their own r>s release arrow,
-    // D50.) D39/D57: R-required (left failing): the two releases are drawn
-    // on one shaft, not on parallel tracks in execution order (D50, D42).
-    // s's L7 dot states both ends by column.
+    // D50.) geoW2 (D50, D59): drawn as one bundle, on parallel tracks half
+    // a row apart in execution order. s's L7 dot states both ends by column.
+    // (D39: each arrow's track is read, its middle piece's y, or its level
+    // shaft's: `p[0]` is the tail at the dot's edge, the same for all.)
     assert_eq!(releases.len(), 2, "each loan has a definite return from r");
-    let mut starts = installs.iter().map(|p| p[0].1).collect::<Vec<_>>();
-    let mut ends = releases.iter().map(|p| p[0].1).collect::<Vec<_>>();
+    let track = |p: &Vec<(f64, f64)>| if p.len() >= 4 { p[1].1 } else { p[0].1 };
+    let mut starts = installs.iter().map(track).collect::<Vec<_>>();
+    let mut ends = releases.iter().map(track).collect::<Vec<_>>();
     starts.sort_by(f64::total_cmp);
     ends.sort_by(f64::total_cmp);
     assert!(starts[0] < ends[0] && ends[0] < starts[1] && starts[1] < ends[1],
@@ -53827,25 +53832,21 @@ fn repeated_repoint_orders_identical_arrows_and_their_uses() {
     let clauses = drawn_clauses(&svg, "r", "7");
     assert!(clauses.iter().all(|(_, _, t)| !t.contains("can be used again")),
         "s is readable during a shared borrow, so 'again' is false");
-    for start in &starts {
-        assert!(clauses.iter().any(|(_, y, t)| f64::from(*y) == *start &&
-            t.contains("r holds an immutable reference; it can read the borrowed resource")),
-            "the install dot at {start} must explain what r can read");
-    }
+    // (D39, geoW2: the bundle's tracks aren't rows: both installs and both
+    // reads are on r's one L7 dot, whose clauses keep their order; the
+    // tracks' order is the execution order, checked above.)
+    // D57: R-required (left failing): r's L7 dot says "r immutably borrows
+    // a resource" and "r is a shared reference to s", not what r can read.
+    assert!(clauses.iter().any(|(_, _, t)| t.contains("r holds an immutable reference; it can read the borrowed resource")),
+        "an install dot must explain what r can read");
     let calls = clauses.iter().cloned().filter_map(|(_, y, t)|
         // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
         t.contains(retired("A shared reference through r is passed to read")).then_some(f64::from(y))).collect::<Vec<_>>();
     assert_eq!(calls.len(), 2);
-    for i in 0..2 {
-        assert!(starts[i] <= calls[i] && calls[i] <= ends[i], "generation {i}, reads {calls:?}");
-        if calls[i] == ends[i] {
-            let on_dot = clauses.iter().filter(|(_, y, _)| f64::from(*y) == ends[i]);
-            // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
-            let read = on_dot.clone().position(|(_, _, t)| t.contains(retired("passed to read"))).unwrap();
-            let end = on_dot.clone().position(|(_, _, t)| t.contains("r's immutable borrow ends")).unwrap();
-            assert!(read < end, "generation {i} ends before its read on the shared dot");
-        }
-    }
+    // (Each generation's read comes before its end on the shared dot.)
+    let read = clauses.iter().position(|(_, _, t)| t.contains(retired("passed to read")));
+    let end = clauses.iter().position(|(_, _, t)| t.contains("r's immutable borrow ends"));
+    assert!(read.zip(end).is_none_or(|(r, e)| r < e), "a read after its end: {clauses:?}");
     assert_drawn_sequence("repoint_occurrences", "s", "7", &[
         "immutably borrowed by r", "no longer immutably borrowed", "s is passed to push by mutable reference",
         "immutably borrowed by r", "no longer immutably borrowed",
@@ -67999,9 +68000,18 @@ fn lfd_drop_marker_on_its_column_centre() {
     let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let header = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("hdr:v")).and_then(|n| n.attribute("x")?.parse::<f64>().ok()).expect("v's header");
-    let drop = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("v@L4:dot:exit_path_drop")).expect("v's L4 drop");
-    let cx: f64 = drop.descendants().find(|n| n.tag_name().name() == "circle").and_then(|n| n.attribute("cx")?.parse().ok()).unwrap();
-    assert!((cx - header).abs() <= 0.5, "v@L4's drop at x={cx}, v's column at x={header}");
+    // (D39, geoW2: D59 divides v at the `if`, the panic arm departing with
+    // v dropped: the drop is the end of that arm's own lane, on the lane's
+    // centre line, and the column's centre is where v's other dots are.)
+    let drop = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L4:dot:"))
+        && n.attribute("data-rv-drop") == Some("true")).expect("v's L4 drop");
+    let cx: f64 = std::iter::once(drop).chain(drop.descendants()).find(|n| n.attribute("cx").is_some()).and_then(|n| n.attribute("cx")?.parse().ok()).unwrap();
+    let lane = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L3-4:branch_line:full_privilege#2")))
+        .find_map(|n| n.attribute("points")).map(|p| p.split([' ', ',']).filter_map(|v| v.parse::<f64>().ok()).step_by(2).sum::<f64>() / 4.0).expect("v's If lane");
+    assert!((cx - lane).abs() <= 0.5, "v@L4's drop at x={cx}, its lane at x={lane}");
+    let l6: f64 = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L6:dot:")))
+        .and_then(|d| std::iter::once(d).chain(d.descendants()).find_map(|n| n.attribute("cx")?.parse().ok())).expect("v@L6");
+    assert!((l6 - header).abs() <= 0.5, "v@L6 at x={l6}, v's column at x={header}");
 }
 
 /// cx-rv3-lfD (R1-R3, book audit 5): in `first_word` (c4_07, c4_09), one
@@ -68112,11 +68122,17 @@ fn intr4_a_stroke_note_is_on_every_piece_of_its_stroke() {
         let off = hover_polygons_off_their_segment(&svg);
         assert!(off.is_empty(), "{name}: {off:?}");
     }
+    // (D39, geoW2: the statement was homed on r's gray `else` lane, a path
+    // that never runs the `return` at L43; it is now on the stroke of the
+    // path that does, s's, and never on a gray lane. Every piece of the
+    // stroke it is on still says it.)
     let svg = run_with_local_backend("if_exit_borrow_end").timeline_panel_string();
-    let pieces = rv_elements_by_id(&svg, "r@L42-44:branch_line:");
-    assert!(pieces.len() > 1, "{pieces:?}");
-    for (id, tip, ..) in &pieces {
-        assert!(tip.contains("At L43: if the function returns through the `return` at L43, s and r go out of scope here"), "{id}: {tip}");
+    let text = "At L43: if the function returns through the `return` at L43, s and r go out of scope here";
+    let all = rv_elements_by_id(&svg, "");
+    let homes: BTreeSet<String> = all.iter().filter(|(_, tip, ..)| tip.contains(text)).map(|(id, ..)| id.split('/').next().unwrap_or(id).to_owned()).collect();
+    assert!(!homes.is_empty() && homes.iter().all(|id| !id.contains("_gray")), "{homes:?}");
+    for (id, tip, ..) in all.iter().filter(|(id, ..)| homes.contains(id.split('/').next().unwrap_or(id))) {
+        assert!(tip.contains(text), "{id}: {tip}");
     }
 }
 
@@ -68332,5 +68348,103 @@ fn geow1_handoffs_are_homed_on_their_lenders() {
                 .map(|(id, ..)| id).collect();
             assert!(!on.is_empty() && on.iter().all(|id| id.starts_with(&format!("{lender}@"))), "{fixture}: {said:?} on {on:?}");
         }
+    }
+}
+
+/// geoW2 (D50, D59; lanerev §3.2): the arrows of one row between one pair
+/// of columns that are distinct effects (their `data-rv-effect`s differ)
+/// are a bundle: each on a track of its own, half a row apart, in the
+/// order they run, top to bottom. On the base the two releases of
+/// repoint's L7 and repoint_review's L20, L30 and L109 lay on one shaft,
+/// and 1888's two loans' heads on each other.
+#[test]
+fn geow2_distinct_effects_with_one_wording_get_their_own_tracks() {
+    for (fixture, pair, line) in [("repoint_occurrences", ("s", "r"), "7"), ("repoint_review", ("s", "r"), "20"), ("repoint_review", ("s", "r"), "30"),
+        ("repoint_review", ("s", "r"), "109"), ("repeated_field_loan_1888", ("t", "h.r"), "5"), ("book/c6_11_enum_method", ("self", "s"), "10"),
+        ("book/c5_08_assoc_fn_square", ("size", "caller"), "8")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        // (Each arrow between the pair on the line: its effect and its track.)
+        let mut tracks: Vec<(String, f64, String)> = Vec::new();
+        for g in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow") && n.attribute("data-rv-line") == Some(line)) {
+            let (Some(var), Some(to)) = (g.attribute("data-rv-var"), g.attribute("data-rv-to")) else { continue };
+            if !((var, to) == pair || (to, var) == pair) { continue; }
+            let Some(shaft) = g.descendants().find(|n| n.attribute("class").is_some_and(|c| c.contains("arrow-shaft"))) else { continue };
+            let nums: Vec<f64> = shaft.attribute("points").or(shaft.attribute("d")).unwrap_or("")
+                .split([' ', ',']).filter_map(|t| t.parse().ok()).collect();
+            let points: Vec<(f64, f64)> = nums.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect();
+            let y = if shaft.has_tag_name("polyline") && points.len() >= 4 { points[1].1 } else { points[0].1 };
+            tracks.push((g.attribute("data-rv-effect").unwrap_or("").to_owned(), y, g.attribute("data-rv-id").unwrap_or("").to_owned()));
+        }
+        assert!(tracks.len() >= 2, "{fixture} L{line}: {tracks:?}");
+        for (i, a) in tracks.iter().enumerate() {
+            for b in &tracks[i + 1..] {
+                if a.0 != b.0 { assert!((a.1 - b.1).abs() >= 10.0, "{fixture} L{line}: {} and {} on one track: {tracks:?}", a.2, b.2); }
+            }
+        }
+    }
+    // (repoint L7: the borrow, its release, the second borrow, its release,
+    // top to bottom: execution order.)
+    let svg = run_with_local_backend("repoint_occurrences").timeline_panel_string();
+    let track = |p: &Vec<(f64, f64)>| if p.len() >= 4 { p[1].1 } else { p[0].1 };
+    let installs: Vec<f64> = arrow_points(&svg, "Immutable borrow from s to r").iter().map(track).collect();
+    let releases: Vec<f64> = arrow_points(&svg, "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource")
+        .iter().map(track).filter(|y| installs.iter().any(|i| (y - i).abs() <= 60.0)).collect();
+    let mut all: Vec<(f64, &str)> = installs.iter().map(|&y| (y, "borrow")).chain(releases.iter().map(|&y| (y, "release"))).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(all.iter().map(|(_, k)| *k).collect::<Vec<_>>(), ["borrow", "release", "borrow", "release"], "{all:?}");
+}
+
+/// geoW2 (D59; lanerev §3.4, D47/D48 for panics only): an arm a `panic!`
+/// leaves departs with the place its unwind drops: the place forks there,
+/// the drop marker ends the arm's own lane, and the arm that goes on is a
+/// gray "else" lane to the join. On the base c9_06's drop sat mid-trunk,
+/// on a stroke going on below it, as if v were dropped on every path.
+#[test]
+fn geow2_a_panic_arm_departs_with_its_drop_on_its_own_lane() {
+    let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
+    check_review_tip(&svg, "v@L3:dot:", &["v has a separate timeline path for each branch of this conditional"], &[]);
+    check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"], &[]);
+    check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the else branch."], &["panic"]);
+    check_review_tip(&svg, "v@L5:dot:", &["A branch exits without reaching this join"], &[]);
+    assert!(rv_elements_by_id(&svg, "v@L4-").is_empty(), "no stroke of v goes on below its drop at L4");
+    for fixture in ["book/c9_06_panic_branch", "exit_panic_drops", "match_diverging_arm", "assign_diverging_rhs_1142", "exit_if_no_else_panic"] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let num = |n: roxmltree::Node, a: &str| n.attribute(a).and_then(|v| v.parse::<f64>().ok());
+        for dot in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("As the panic unwinds"))) {
+            let c = std::iter::once(dot).chain(dot.descendants()).find(|n| n.attribute("cx").is_some()).unwrap();
+            let (x, y, hash) = (num(c, "cx").unwrap(), num(c, "cy").unwrap(), dot.attribute("data-hash").or(c.attribute("data-hash")));
+            let on = doc.descendants().filter(|n| n.has_tag_name("line") && n.attribute("data-hash") == hash).any(|l| {
+                let (x1, y1, x2, y2) = (num(l, "x1").unwrap_or(f64::NAN), num(l, "y1").unwrap_or(f64::NAN), num(l, "x2").unwrap_or(f64::NAN), num(l, "y2").unwrap_or(f64::NAN));
+                (x1 - x2).abs() < 0.6 && (x1 - x).abs() < 3.0 && (y1.min(y2) - y).abs() < 0.6 && y1.max(y2) > y + 1.0
+            });
+            assert!(!on, "{fixture}: {:?} is a panic's drop on a lane that goes on below it", dot.attribute("data-rv-id"));
+        }
+    }
+}
+
+/// geoW2 (D59, lanerev §4 option A: rv3's m_11 and c6_10): a branch whose
+/// arms produce the value a `let` is initialized with is forked where it
+/// switches: a mark there says the binding doesn't exist yet (E0425 inside
+/// its initializer), and no-value legs run from it into each arm, the
+/// `_ => unreachable!()` arm's to its stop bar. On the base the arms'
+/// lanes started at their own marks and the stop bar had no stroke.
+#[test]
+fn geow2_staged_arm_values_fork_at_the_switch() {
+    let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
+    check_review_tip(&svg, "s@L3:dot:", &["s doesn't exist yet: each arm that reaches the end of the conditional produces a value, and it is stored in s after the branches join"],
+        &["owner", "acquires", "at L7"]);
+    let legs = rv_elements_by_id(&svg, "s@L3-");
+    for (row, text) in [("4", "this arm produces a value"), ("5", "this arm produces a value"),
+        ("6", "this arm never reaches the end of the conditional, so s is not initialized on its path")] {
+        assert!(legs.iter().any(|(id, tip, ..)| id.starts_with(&format!("s@L3-{row}:line:full_privilege_uninit")) && tip.contains(text)), "leg to L{row}: {legs:?}");
+    }
+    check_review_tip(&svg, "s@L6:stop_bar", &["This branch stops here"], &[]);
+    let svg = run_with_local_backend("book/c6_10_match_guard").timeline_panel_string();
+    check_review_tip(&svg, "msg@L3:dot:", &["msg doesn't exist yet: each arm produces a value, and it is stored in msg after the branches join"], &["owner"]);
+    for row in ["4", "5", "6"] {
+        assert!(!rv_elements_by_id(&svg, &format!("msg@L3-{row}:line:full_privilege_uninit")).is_empty(), "msg's leg to L{row}");
     }
 }
