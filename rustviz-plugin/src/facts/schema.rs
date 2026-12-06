@@ -350,6 +350,11 @@ pub struct BodyFacts {
     /// Drop sites where one part of the place has its own flag.
     #[serde(skip)]
     pub drop_part_flags: BTreeSet<(rustc_middle::mir::Location, String)>,
+    /// K3/K10 (lfG1): columns whose value may refer to constant data (a
+    /// promoted or static reference: `longest(s1.as_str(), "xyz")`,
+    /// `v.first().unwrap_or(&0)`), which no loan records.
+    #[serde(skip)]
+    pub constant_ref_holders: BTreeSet<String>,
     /// Borrow issues whose references are staged directly in an aggregate.
     #[serde(skip)]
     pub issued_operand_loans: BTreeSet<usize>,
@@ -1002,6 +1007,10 @@ pub struct ColumnInfo {
     pub array_len: Option<usize>,
     #[serde(skip)]
     pub is_box: bool,
+    /// K10 (lfG1): a Box whose payload has a nonzero size, so it owns a
+    /// heap allocation (a zero-sized payload has none, #1608).
+    #[serde(skip)]
+    pub box_allocates: bool,
 }
 
 fn local<S: serde::Serializer>(local: &rustc_middle::mir::Local, s: S) -> Result<S::Ok, S::Error> {

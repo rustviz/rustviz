@@ -987,8 +987,8 @@ pub(crate) fn transfer_components(records: &[ArrowRecord]) -> Vec<usize> {
 /// `Self { width: size, height: size }` copies size twice, and two calls'
 /// results on exclusive paths (`if c { s2.len() } else { m2.len() }` into
 /// one `n`) are two values, each instance naming its own call (D25). A
-/// release stays one per holder, lender, row and loan kind (arrj1,
-/// `records_of`).
+/// release is one per holder, lender, row and loan kind (arrj1,
+/// `records_of`), and per distinct borrow behind it (D50).
 fn arrow_instances(
     body: &Body<'_>, arrows: &[Arrow], records: &[ArrowRecord], ends: &[EndOccurrence],
     effect_ids: &[(EffectId, EdgeKind)], locations: &BTreeMap<String, rustc_middle::mir::Location>, rpo: &[usize],
@@ -1002,7 +1002,24 @@ fn arrow_instances(
             && !reaches_in_pass(body, a, b) && !reaches_in_pass(body, b, a);
         one_transfer(x, y) || alternatives
     };
-    let mut out = Vec::new();
+    // (D50: two releases with the same ends are two instances where their
+    // loans were made by parallel instances of one borrow arrow: `h.r =
+    // &t; h.r = &t;`, into the release's holder. Loans with no borrow
+    // record, borrows drawn as other arrows (into another holder, a
+    // closure's capture), or borrows that are one instance (one transfer, or
+    // alternatives folded, D10), stay one.
+    // Borrows sort before releases, so their instances are made first.)
+    let borrow_of = |loan: usize| records.iter().position(|r| matches!(r.arrow, Arrow::Borrow { .. }) && r.loan == Some(loan));
+    let same_loan = |out: &[ArrowInstance], x: &ArrowRecord, y: &ArrowRecord| match (&x.arrow, &y.arrow) {
+        (Arrow::Release { loan: a, holder, .. }, Arrow::Release { loan: b, .. }) => a == b || match (borrow_of(*a), borrow_of(*b)) {
+            (Some(i), Some(j)) => records[i].arrow != records[j].arrow
+                || !matches!(&records[i].arrow, Arrow::Borrow { holder: h, .. } if Some(h) == holder.as_ref())
+                || out.iter().any(|inst| inst.records.contains(&i) && inst.records.contains(&j)),
+            _ => true,
+        },
+        _ => true,
+    };
+    let mut out: Vec<ArrowInstance> = Vec::new();
     for (index, arrow) in arrows.iter().enumerate() {
         let kind = release_kind(records, ends, arrow);
         let mine: Vec<usize> = (0..records.len()).filter(|&i| match (&records[i].arrow, arrow) {
@@ -1013,8 +1030,9 @@ fn arrow_instances(
         // (Components of the `one` relation; the instances in execution order.)
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for &i in &mine {
-            let joined: Vec<usize> = (0..groups.len()).filter(|&g| matches!(arrow, Arrow::Release { .. })
-                || groups[g].iter().any(|&j| one(&records[i], &records[j]))).collect();
+            let joined: Vec<usize> = (0..groups.len()).filter(|&g| if matches!(arrow, Arrow::Release { .. }) {
+                groups[g].iter().any(|&j| same_loan(&out, &records[i], &records[j]))
+            } else { groups[g].iter().any(|&j| one(&records[i], &records[j])) }).collect();
             let mut group = vec![i];
             for &g in joined.iter().rev() { group.extend(groups.remove(g)); }
             group.sort_unstable();
@@ -1509,6 +1527,9 @@ pub(crate) struct Routes {
     /// The `for` loops' heads with their last line and the arm that runs
     /// the body (`for_loop_heads`), by key.
     pub loop_body: BTreeMap<String, (usize, usize)>,
+    /// The samples of `for` loops' `None` edges, drawn on their loop's last
+    /// line (`exit_rows`).
+    pub exhaustion_samples: BTreeSet<usize>,
     /// geoM: the `match`es with a guard on some arm, by key.
     pub guarded: BTreeSet<String>,
 }
@@ -4761,6 +4782,12 @@ pub(crate) struct BodyModel {
     /// where that one points (`*refs.get_mut(0).unwrap() = &t1`: an
     /// element of refs).
     pub stored_through: BTreeMap<usize, ReferenceTarget>,
+    /// K2 (lfG1, D2): (loan, holder column) where the holder is a `&mut`
+    /// argument a call's signature ties the loan to but which receives no
+    /// reference (the call's summary stores nothing into it): the borrow
+    /// checker keeps the lender borrowed while the holder is in use, but
+    /// the holder never refers to it.
+    pub tied_only: BTreeSet<(usize, String)>,
     /// The places of columns that draw several locals (`locals_key`), where
     /// those aren't every binding of the name (`places` has that union).
     pub places_by_locals: BTreeMap<String, PlaceModel>,
@@ -6389,6 +6416,7 @@ impl BodyModel {
         // (Loans whose reference is stored through another reference, and
         // where: `stored_through_reference`.)
         let mut stored_through: BTreeMap<usize, ReferenceTarget> = BTreeMap::new();
+        let mut tied_only: BTreeSet<(usize, String)> = BTreeSet::new();
         let mut transfers = transfers::collect(tcx, body, facts, &flow);
         let constructions = transfers::constructions(tcx, body, facts, &flow);
         let transfer_exemptions = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
@@ -8016,6 +8044,26 @@ impl BodyModel {
                     if superseded { continue; }
                     if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, kind }
                         if lender == &lender_col && holder.trim_start_matches('*') == holder_col && *row == info.line && *kind == info.kind)) { continue; }
+                    // (K2, lfG1, D2: a `&mut` argument the call leaves as it
+                    // was and stores nothing into, `bag.inspect(&inspected)`,
+                    // `only_return(&mut slot, &b)`: the signature ties the
+                    // loan to it, but it receives no reference. Its stroke
+                    // says it stays borrowed while the holder is in use; no
+                    // arrow says the holder got the loan.)
+                    if via_call.is_some_and(|(call, _, _)| call.holders.as_ref().is_some_and(|h|
+                        !h.stores.iter().any(|st| column_of(facts, &st.holder).as_ref() == Some(&holder_col)
+                            || st.destination.name.split(['.', '[']).next() == Some(holder_col.as_str()))
+                        && h.result.as_ref().is_none_or(|r| r.destination.name.split(['.', '[']).next() != Some(holder_col.as_str()))
+                        && match h.receiver.as_ref().filter(|recv| recv.place.name == holder_col) {
+                            Some(recv) => recv.unchanged,
+                            // (Another argument of a function whose body the
+                            // facts summarize, `return_sources`: its stores
+                            // are known, and none is into the holder.)
+                            None => call.return_sources.is_some(),
+                        })) {
+                        tied_only.insert((info.loan, holder_col.clone()));
+                        continue;
+                    }
                     let holder = via_call.map_or_else(|| holder_col.clone(), |(call, _, _)| stored_through(call.location, &holder_col));
                     let arrow = Arrow::Borrow { lender: lender_col.clone(), holder, kind: info.kind, row: info.line };
                     let mut rec = record(&arrow, None, None, Some(if info.kind == "mut" { "mut" } else { "shared" }));
@@ -8499,6 +8547,20 @@ impl BodyModel {
         let loop_heads = for_loop_heads(tcx, &decided);
         routes.loop_heads = loop_heads.keys().cloned().collect();
         routes.loop_body = loop_heads.clone();
+        // A `for` loop's `None` edge, where its iterator runs out, is taken
+        // after the last pass: it is drawn on the loop's last line, where
+        // the loop ends, not on the head row the desugared `match`'s span
+        // names (the ends it carries happen there).
+        for (index, sample) in samples.iter().enumerate() {
+            let SegmentPoint::Edge { to, .. } = sample.output else { continue };
+            if crate::facts::iterator_exhaustion(tcx, body, to).is_none() { continue; }
+            let end = sample.leg.iter().filter_map(|arm| loop_heads.get(&branch_key(arm.branch))
+                .filter(|(end, pass)| *pass != arm.index && *end > sample.row).map(|(end, _)| *end)).max();
+            if let Some(end) = end {
+                routes.exit_rows.entry(index).or_insert(end);
+                routes.exhaustion_samples.insert(index);
+            }
+        }
         routes.loops = body_loops(tcx, function.body.expect_local());
         // geoM (M1): an arm of a loop's test (a `for`'s or `while`'s body)
         // whose written exits are all `break`s: its path goes on past the
@@ -9464,7 +9526,14 @@ impl BodyModel {
                 &samples[sample], sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm)));
             // (A loan that ends on a `break`'s or `continue`'s way out ends
             // where the places' boundaries put that sample: the jump's row.)
-            if let Some(&row) = routes.exit_rows.get(&sample) {
+            // (A `for` loop's `None` edge only on a lender still in use at
+            // the loop's end, as its boundaries are, `drawn_row`.)
+            let lender_live = |row: &usize| match &arrow_records[record].arrow {
+                Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } =>
+                    places.get(l).and_then(|p| p.live.get(row)).and_then(|l| l.state.as_ref()).is_some_and(live_value),
+                _ => true,
+            };
+            if let Some(&row) = routes.exit_rows.get(&sample).filter(|row| !routes.exhaustion_samples.contains(&sample) || lender_live(row)) {
                 let old = arrow_records[record].arrow.clone();
                 for a in arrows.iter_mut().filter(|a| **a == old) { set_arrow_row(a, row); }
                 set_arrow_row(&mut arrow_records[record].arrow, row);
@@ -9961,6 +10030,7 @@ impl BodyModel {
                 .flat_map(|(callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
                     .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone())))).collect(),
             stored_through,
+            tied_only,
             places_by_locals, loop_heads,
             let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
             block_order: rpo,
@@ -10137,7 +10207,12 @@ impl BodyModel {
         let attempt_row = |sample: &Sample| attempt_ends.iter().filter(|(arm, _)| sample.leg.contains(arm)).map(|(_, row)| *row).max().unwrap_or(0);
         let drawn_row = |index: usize| {
             let sample = &samples[index];
-            routes.exit_rows.get(&index).copied().unwrap_or_else(|| ends.iter()
+            // (A `for` loop's `None` edge is drawn at the loop's end only on a
+            // place still in use there: a reference whose last use came
+            // earlier has no line there, and states the end on its own row.)
+            let exit_row = routes.exit_rows.get(&index).copied().filter(|_| !routes.exhaustion_samples.contains(&index)
+                || table.row_plan_cell(function, column, sample.input).is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
+            exit_row.unwrap_or_else(|| ends.iter()
                 .filter(|(arm, _)| sample.leg.contains(arm) && head_row(arm).is_some_and(|head| sample.row <= head))
                 .map(|(_, end)| *end).fold(entry_row(sample), usize::max).max(after_target(sample)).max(arm_exit_row(sample))
                 .max(pass_end_row(sample)).max(pattern_row(sample)).max(attempt_row(sample)))
@@ -10265,11 +10340,20 @@ impl BodyModel {
                 };
                 let from = points.last().map(|o| o.row);
                 let first = points.is_empty();
+                // (An arm entered by its switch edge, `ArmEntry`, is lent as
+                // the edge leaves it from the fork on: a loan the edge ends,
+                // the `None` arm's, restricts nothing on the whole arm, D2.
+                // A holder whose own use ends there keeps its line to its
+                // end's mark.)
+                let entered = if first && matches!(sample.boundary, LegBoundary::ArmEntry(_)) && after.as_ref().is_some_and(Permission::has_value)
+                    && after.as_ref().map(|p| p.reference_live) == before.as_ref().map(|p| p.reference_live) {
+                    after.clone()
+                } else { before.clone() };
                 for r in arrival.into_iter().flatten() {
                     // (The input cell carried to the arrival row: a derived
                     // site of the input, not an observation of its own.)
                     let site = arena.derived(place_ix, "arrival", Some(in_site), route, r);
-                    points.push(Observation { row: r, state: before.clone(), at: at_in, site });
+                    points.push(Observation { row: r, state: entered.clone(), at: at_in, site });
                     if input.is_some() {
                         cell_after.entry((label.clone(), r)).or_insert(CellRef::Point(sample.input));
                     }

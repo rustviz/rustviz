@@ -2295,6 +2295,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         if BodyBindings::box_contents_moved_out(body, local, ty) { names.bindings.emptied_boxes.insert(local); }
     }
+    let constant_refs = constant_ref_locals(body);
     let vec_results = body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
         let term = data.terminator();
         let TerminatorKind::Call { func, destination, .. } = &term.kind else { return None };
@@ -2571,7 +2572,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         } else {
             "field"
         };
-        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), array_len: array_len(mp.place), hidden_fields: false });
+        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), mp.place.ty(&body.local_decls, tcx).ty), array_len: array_len(mp.place), hidden_fields: false });
         columns.push((mpi, mp.place, n));
     }
     // Fields with no move path of their own (nothing moves or assigns them
@@ -2666,7 +2667,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // name; each keeps its own places.)
             if !column_info.iter().any(|c| c.name == n) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), array_len: array_len(fp), hidden_fields: false });
+                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a
@@ -5425,10 +5426,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // their own. A lost field and all its descendants count only once.
     let rt_doms = rt_body.basic_blocks.dominators();
     let tested_flags = std::cell::OnceCell::new();
-    let box_has_allocation = |ty: rustc_middle::ty::Ty<'tcx>| ty.boxed_ty().is_some_and(|ty| {
-        let ty = tcx.erase_and_anonymize_regions(ty);
-        tcx.layout_of(typing_env.as_query_input(ty)).is_ok_and(|layout| layout.size.bytes() != 0)
-    });
+    let box_has_allocation = |ty: rustc_middle::ty::Ty<'tcx>| box_allocates(tcx, typing_env, ty);
     let guarded_places = |loc| tested_flags.get_or_init(|| tested_drop_flags(tcx, body)).get(&loc);
     let tests_flag = |loc: Location, place: Place<'tcx>| {
         guarded_places(loc).is_some_and(|guarded| {
@@ -10167,6 +10165,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let incoming: Vec<Location> = j.incoming.iter().map(|e| e.from).collect();
         (hir, super::notes::join_cause(tcx, body, &executes_at, j.at.block, &incoming, &|span| cx.r.line_lo(span)))
     }).collect();
+    let constant_ref_holders = cx.names.bindings.columns.iter()
+        .filter(|(_, locals)| locals.iter().any(|l| constant_refs.contains(l))).map(|(n, _)| n.clone()).collect();
     BodyFacts {
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes,
@@ -10217,6 +10217,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         effect_sites,
         drop_flags,
         drop_part_flags,
+        constant_ref_holders,
         restored_reborrows, direct_releases,
         imaginary_edges,
         constructed_vecs,
@@ -10698,4 +10699,52 @@ mod owner_segment_tests {
             "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage", fixture];
         rustc_driver::run_compiler(&args.map(str::to_owned), &mut Check);
     }
+}
+
+/// A Box type whose payload has a nonzero size: it owns a heap allocation
+/// (a zero-sized payload has none, #1608). False for any other type, and
+/// where the layout isn't known (a generic payload).
+pub(crate) fn box_allocates<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, typing_env: rustc_middle::ty::TypingEnv<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> bool {
+    ty.boxed_ty().is_some_and(|ty| {
+        let ty = tcx.erase_and_anonymize_regions(ty);
+        tcx.layout_of(typing_env.as_query_input(ty)).is_ok_and(|layout| layout.size.bytes() != 0)
+    })
+}
+
+/// K3/K10 (lfG1): the locals whose value may refer to constant data, a
+/// promoted or static reference (`"xyz"`, `&0`), which no loan records: a
+/// constant reference operand, a call given one (its result may return it:
+/// `longest(a, "xyz")`, `o.unwrap_or(&0)`), a copy, move or aggregate of
+/// such a value, or a reborrow through one. Only locals whose type has a
+/// region can refer to anything. Flow-insensitive: it errs toward "may".
+fn constant_ref_locals<'tcx>(body: &Body<'tcx>) -> BTreeSet<Local> {
+    use rustc_middle::ty::TypeVisitableExt;
+    let mut tainted = BTreeSet::new();
+    let refers = |local: Local| body.local_decls[local].ty.has_free_regions() || body.local_decls[local].ty.has_erased_regions();
+    loop {
+        let before = tainted.len();
+        let op = |op: &Operand<'tcx>, tainted: &BTreeSet<Local>| match op {
+            Operand::Constant(c) => c.ty().has_free_regions() || c.ty().has_erased_regions() || c.ty().is_ref(),
+            Operand::Copy(p) | Operand::Move(p) => tainted.contains(&p.local),
+            _ => false,
+        };
+        for data in body.basic_blocks.iter() {
+            for stmt in &data.statements {
+                let StatementKind::Assign(assign) = &stmt.kind else { continue };
+                let (place, rvalue) = &**assign;
+                let from = match rvalue {
+                    Rvalue::Use(o) | Rvalue::Cast(_, o, _) | Rvalue::Repeat(o, _) => op(o, &tainted),
+                    Rvalue::Aggregate(_, ops) => ops.iter().any(|o| op(o, &tainted)),
+                    Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) => p.projection.iter().any(|e| matches!(e, ProjectionElem::Deref)) && tainted.contains(&p.local),
+                    _ => false,
+                };
+                if from && refers(place.local) { tainted.insert(place.local); }
+            }
+            if let TerminatorKind::Call { args, destination, .. } = &data.terminator().kind {
+                if args.iter().any(|a| op(&a.node, &tainted)) && refers(destination.local) { tainted.insert(destination.local); }
+            }
+        }
+        if tainted.len() == before { break; }
+    }
+    tainted
 }

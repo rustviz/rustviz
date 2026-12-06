@@ -47,6 +47,16 @@ pub(crate) struct EndHolder {
     /// after that store: it never keeps the loan live, so its borrow ends at
     /// once, with the loan's.
     pub unused_store: bool,
+    /// K2/K3 (lfG1): the loans whose references the holder's slot can
+    /// contain at the end, by MIR value flow over every reaching value
+    /// (`Flow::value`, `Stop::Contents`): `None` where a reaching value isn't
+    /// a borrow made in this body (a call's result, a parameter, a
+    /// constant) or the flow is incomplete. Two or more: what the holder
+    /// refers to depends on the path (G5); one: it refers to that loan's
+    /// referent; a loan not among them is kept only by the holder's
+    /// lifetime (D2), not by its reference.
+    #[serde(skip)]
+    pub contents: Option<BTreeSet<usize>>,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -89,6 +99,10 @@ pub(crate) enum EndWhy {
     /// loan's last. The dropped place's name, whether the drop is of the old
     /// value at a reassignment, and whether a runtime drop flag decides it.
     Dropped(EndPlace, String, bool, bool),
+    /// The `for` loop's iterator holds the loan and the end is on the
+    /// loop's `None` edge (`iterator_exhaustion`): the iterator runs out of
+    /// items, and that ends its use of the loan.
+    Exhausted(EndPlace),
     /// The call the loan is passed to returns; for an operator the student
     /// wrote, its words (D19: `the comparison `a == b``).
     CallReturns(String, Option<String>),
@@ -728,8 +742,20 @@ pub(super) fn resolve<'tcx>(
             },
             _ => true,
         });
+        let contents = mir_place(tcx, body, &TransientPlace { local, projection: place.projection.clone() }).and_then(|slot| {
+            let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
+            let values = values.complete()?;
+            let mut loans = BTreeSet::new();
+            for v in values {
+                let crate::facts::flow::Origin::Borrow { at: issued, .. } = &v.origin else { return None };
+                let made: Vec<usize> = facts.loans.iter().filter(|l| l.issue == Some(*issued)).map(|l| l.loan).collect();
+                if made.is_empty() { return None; }
+                loans.extend(made);
+            }
+            (!loans.is_empty()).then_some(loans)
+        });
         EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
-            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away, unused_store: false }
+            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away, unused_store: false, contents }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
     holders.extend(unused_coholders.into_iter().map(|place| EndHolder { unused_store: true, ..holder(place) }));
@@ -875,7 +901,11 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
     let at = ev.occurrence.at;
     let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
     why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned(), operator)));
+    // (On a `for` loop's `None` edge, the iterator that holds the loan has
+    // run out: that is why its use ends, after its last read.)
+    let exhausted = ev.occurrence.successor.is_some_and(|to| crate::facts::iterator_exhaustion(tcx, body, to).is_some());
     for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some() || h.unused_store) {
+        if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); }
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),

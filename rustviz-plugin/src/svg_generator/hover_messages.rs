@@ -180,11 +180,17 @@ pub fn event_dot_closure_go_out_of_scope(my_name: &String, move_capture_count: u
 // out of scope without dropping the value that was moved. Its heap
 // allocation is freed; a zero-sized payload has none (#1608).
 pub fn event_dot_box_contents_moved_go_out_of_scope(my_name: &String, has_allocation: bool) -> String {
-    let hedge = if has_allocation { "" } else { ", if it has one," };
+    let hedge = box_allocation_hedge(has_allocation);
     format!(
         "{} goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed.",
         styled_name_html(my_name)
     )
+}
+
+/// K10 (lfG1): the hedge on a Box's heap allocation, only where the model
+/// doesn't know it has one (a zero-sized or generic payload, #1608).
+pub(crate) fn box_allocation_hedge(has_allocation: bool) -> &'static str {
+    if has_allocation { "" } else { ", if it has one," }
 }
 
 // A struct whose fields were partly moved out goes out of scope. Rust
@@ -220,10 +226,11 @@ pub fn event_dot_struct_partial_go_out_of_scope(
     // whether something above moved it, so "only if it still holds it".
     kept: bool,
     // A `Box` a field was moved out of (#602): Rust still frees the
-    // box's heap allocation (none for a zero-sized payload, #1608).
-    boxed: bool,
+    // box's heap allocation (none for a zero-sized payload, #1608):
+    // Some(whether it surely has one).
+    boxed: Option<bool>,
 ) -> String {
-    const FREED: &str = " The Box's heap allocation, if it has one, is freed.";
+    let freed = boxed.map(|a| format!(" The Box's heap allocation{} is freed.", box_allocation_hedge(a)));
     fn join(names: &[String]) -> (String, bool) {
         let fmt: Vec<String> = names.iter().map(|n| styled_name_html(n)).collect();
         let s = match fmt.len() {
@@ -294,12 +301,12 @@ pub fn event_dot_struct_partial_go_out_of_scope(
             let (dropped_s, dropped_plural) = join(dropped);
             out.push_str(&format!(" {} {} dropped.", dropped_s, if dropped_plural { "are" } else { "is" }));
         }
-        if boxed { out.push_str(FREED); }
+        if let Some(freed) = &freed { out.push_str(freed); }
         return out;
     }
     let (moved_s, moved_plural) = join(moved);
     let rest = if dropped.is_empty() {
-        String::from(if boxed { "no field is dropped" } else { "no resource is dropped" })
+        String::from(if boxed.is_some() { "no field is dropped" } else { "no resource is dropped" })
     } else {
         let (dropped_s, dropped_plural) = join(dropped);
         format!("only {} {} dropped", dropped_s, if dropped_plural { "are" } else { "is" })
@@ -310,7 +317,7 @@ pub fn event_dot_struct_partial_go_out_of_scope(
         moved_s,
         if moved_plural { "were" } else { "was" },
         rest,
-        if boxed { FREED } else { "" }
+        freed.as_deref().unwrap_or("")
     )
 }
 
@@ -435,11 +442,11 @@ pub fn event_dot_owner_drop_at_reassign(my_name: &String, note: &str) -> String 
 // (`let s = *b;`): the old contents aren't the Box's to drop any more,
 // even when the payload has size zero (#1145, #1608). (Starts ". Its
 // previous", so it subsumes the line's plain acquire.)
-pub fn event_dot_owner_drop_at_reassign_box_contents_moved(my_name: &String) -> String {
+pub fn event_dot_owner_drop_at_reassign_box_contents_moved(my_name: &String, has_allocation: bool) -> String {
     format!(
         "{} acquires ownership of a new resource. Its previous contents were moved out earlier, \
-         so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.",
-        styled_name_html(my_name)
+         so the previous Box doesn't drop them; only its heap allocation{} is freed here.",
+        styled_name_html(my_name), box_allocation_hedge(has_allocation)
     )
 }
 
@@ -929,7 +936,7 @@ pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
 // `holds_value`: X is a Copy-typed owner, so its "value" is borrowed (#274).
 /// A borrower's name as a clause says it: a place or call in code font,
 /// the `for` loop's iterator as words (D22).
-fn borrower_html(name: &str) -> String {
+pub(crate) fn borrower_html(name: &str) -> String {
     if name == LOOP_ITERATOR_HOLDER { name.to_owned() } else { styled_name_html(name) }
 }
 
@@ -2520,7 +2527,7 @@ pub(crate) fn array_payload_scope_drop(mut title: String, parts: &crate::facts::
 }
 
 pub fn event_dot_partial_scope_drop(
-    name: &String, split: &crate::facts::schema::PartialDrop, plain: bool, boxed: bool,
+    name: &String, split: &crate::facts::schema::PartialDrop, plain: bool, boxed: Option<bool>,
 ) -> String {
     if (plain || split.conditional.is_empty() || split.flag) && split.refilled.is_empty() && !split.one_of_two
         && split.payloads_moved.is_empty() && split.payloads_conditional.is_empty()
@@ -2533,7 +2540,7 @@ pub fn event_dot_partial_scope_drop(
     let listed = |names: &[String]| join_and(&names.iter().map(|n| styled_name_html(n)).collect::<Vec<_>>());
     let conditional: Vec<_> = split.conditional.iter().filter(|n| !split.refilled.contains(n)).cloned().collect();
     let mut out = event_dot_struct_partial_go_out_of_scope(
-        name, &split.moved, &conditional, &[], true, true, false, false,
+        name, &split.moved, &conditional, &[], true, true, false, None,
     );
     for field in &split.refilled {
         let field = styled_name_html(field);
@@ -2571,13 +2578,13 @@ pub fn event_dot_partial_scope_drop(
         } else if split.incomplete && split.drops_resource {
             out.push_str(" Any remaining initialized fields that need dropping are dropped.");
         }
-        if boxed {
+        if let Some(allocates) = boxed {
             if !split.drops_resource || split.dropped.is_empty() && !split.incomplete
                 && split.payloads_conditional.is_empty() && split.conditional.is_empty()
                 && split.payloads_moved.iter().all(|name| split.payloads_empty.contains(name)) {
                 out.push_str(" No field is dropped.");
             }
-            out.push_str(" The Box's heap allocation, if it has one, is freed.");
+            out.push_str(&format!(" The Box's heap allocation{} is freed.", box_allocation_hedge(allocates)));
         } else if !split.drops_resource {
             out.push_str(" No resource is dropped.");
         }
@@ -2871,30 +2878,30 @@ pub fn state_parts_imaginary(name: &String, parts: &crate::facts::schema::Parts,
 // still owns its heap allocation, freed when it is dropped, but it can't
 // be used as a whole (E0382) until it gets new contents. `maybe`: on some
 // paths only.
-pub fn state_box_contents_moved(my_name: &String, maybe: bool) -> String {
+pub fn state_box_contents_moved(my_name: &String, maybe: bool, has_allocation: bool) -> String {
     let me = styled_name_html(my_name);
     format!(
-        "{0}'s contents {1} moved out, so {0} can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when {0} is dropped",
-        me, if maybe { "may have been" } else { "were" }
+        "{0}'s contents {1} moved out, so {0} can't be used as a whole; the Box itself wasn't moved: its heap allocation{2} is freed when {0} is dropped",
+        me, if maybe { "may have been" } else { "were" }, box_allocation_hedge(has_allocation)
     )
 }
 
 // mf7: `state_box_contents_moved` for a Box every field of whose payload
 // was moved out, part by part (`drop(b.0); drop(b.1);`): which parts.
-pub fn state_box_parts_moved(my_name: &String, parts: &[String]) -> String {
+pub fn state_box_parts_moved(my_name: &String, parts: &[String], has_allocation: bool) -> String {
     let fmt: Vec<String> = parts.iter().map(|m| styled_name_html(m)).collect();
     let list = match fmt.as_slice() {
         [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
         _ => fmt.concat(),
     };
     let me = styled_name_html(my_name);
-    format!("{me}'s contents were moved out ({list}), so {me} can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when {me} is dropped")
+    format!("{me}'s contents were moved out ({list}), so {me} can't be used as a whole; the Box itself wasn't moved: its heap allocation{} is freed when {me} is dropped", box_allocation_hedge(has_allocation))
 }
 
 // RustViz 3: the line of a Box every field of whose payload was moved out,
 // some of them on some paths only (`surely` / `maybe`): it can't be used as
 // a whole (E0382), and it still owns its heap allocation.
-pub fn state_box_fields_maybe_gone(my_name: &String, surely: &[String], maybe: &[String]) -> String {
+pub fn state_box_fields_maybe_gone(my_name: &String, surely: &[String], maybe: &[String], has_allocation: bool) -> String {
     fn list(names: &[String]) -> String {
         let fmt: Vec<String> = names.iter().map(|m| styled_name_html(m)).collect();
         match fmt.as_slice() {
@@ -2907,8 +2914,8 @@ pub fn state_box_fields_maybe_gone(my_name: &String, surely: &[String], maybe: &
         n => format!("{} {} moved out and {} may have been", list(surely), if n > 1 { "were" } else { "was" }, list(maybe)),
     };
     format!(
-        "{0} {2} partially moved: {1}, so {0} can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when {0} is dropped",
-        styled_name_html(my_name), moved, if surely.is_empty() { "may be" } else { "is" }
+        "{0} {2} partially moved: {1}, so {0} can't be used as a whole; the Box itself wasn't moved: its heap allocation{3} is freed when {0} is dropped",
+        styled_name_html(my_name), moved, if surely.is_empty() { "may be" } else { "is" }, box_allocation_hedge(has_allocation)
     )
 }
 
