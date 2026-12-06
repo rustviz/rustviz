@@ -539,6 +539,10 @@ struct BodyTable {
     array_lengths: BTreeMap<(rustc_middle::mir::Local, String), usize>,
     column_types: BTreeMap<String, BTreeMap<Local, super::semantics::ValueType>>,
     boxes: BTreeSet<String>,
+    /// K10: the boxes that own a heap allocation (`ColumnInfo::box_allocates`).
+    box_allocations: BTreeSet<String>,
+    /// K3/K10: `BodyFacts::constant_ref_holders`.
+    constant_ref_holders: BTreeSet<String>,
     uniform_option_refs: BTreeMap<String, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
     loans: BTreeMap<usize, LoanInfo>,
@@ -1518,6 +1522,18 @@ impl StateTable {
         self.bodies.get(&function.body).is_some_and(|b| b.boxes.contains(column))
     }
 
+    /// K3/K10: a column whose value may refer to constant data, which no
+    /// loan records (`BodyFacts::constant_ref_holders`).
+    pub fn may_refer_to_constant(&self, function: FunctionStart, column: &str) -> bool {
+        self.bodies.get(&function.body).is_none_or(|b| b.constant_ref_holders.contains(column))
+    }
+
+    /// K10: a Box column whose payload has a nonzero size, so it surely
+    /// owns a heap allocation: no "if it has one" hedge.
+    pub fn box_allocates(&self, function: FunctionStart, column: &str) -> bool {
+        self.bodies.get(&function.body).is_some_and(|b| b.box_allocations.contains(column))
+    }
+
     pub(crate) fn column_value_type(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<super::semantics::ValueType> {
         let types = self.bodies.get(&function.body)?.column_types.get(column)?;
         if let Some(local) = local { return types.get(&local).copied(); }
@@ -1752,6 +1768,9 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         column_types.entry(c.name.clone()).or_default().insert(c.local, c.value_type);
     }
     let boxes = b.columns.iter().filter(|c| c.is_box).map(|c| c.name.clone()).collect();
+    // (Every local the column binds must allocate.)
+    let box_allocations = b.columns.iter().filter(|c| c.is_box).map(|c| c.name.clone())
+        .filter(|n| b.columns.iter().filter(|c| c.name == *n).all(|c| c.box_allocates)).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
     let hidden_fields = b.columns.iter().filter(|c| c.hidden_fields).map(|c| c.name.clone()).collect();
     let mut successor_counts = BTreeMap::new();
@@ -1858,7 +1877,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
-        array_lengths, column_types, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
+        array_lengths, column_types, boxes, box_allocations, constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
         dead_arms: b.dead_arms.clone() }
 }
@@ -1910,7 +1929,7 @@ mod tests {
     }
 
     fn col(name: &str) -> ColumnInfo {
-        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, array_len: None, hidden_fields: false }
+        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, box_allocates: false, array_len: None, hidden_fields: false }
     }
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
@@ -1958,6 +1977,7 @@ mod tests {
             effect_sites: Default::default(),
             drop_flags: Default::default(),
             drop_part_flags: Default::default(),
+            constant_ref_holders: Default::default(),
             constructed_vecs: Default::default(),
             def_id: def(1),
             take_calls: BTreeSet::new(),

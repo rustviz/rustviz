@@ -190,8 +190,14 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Immutable borrow from s to hello",
             "Immutable borrow from s to world",
-            "If hello holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If world holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfG1 (K10): migrated from the hedge "If hello holds …": hello's value can carry no loan but this
+            // one (the facts' holders), so the end is stated (Book change, listed for the Book pass)
+            "hello's shared borrow of s ends. This borrow no longer restricts access to s",
+            // was "If hello holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
+            // lfG1 (K10): migrated from the hedge "If world holds …": world's value can carry no loan but this
+            // one (the facts' holders), so the end is stated (Book change, listed for the Book pass)
+            "world's shared borrow of s ends. This borrow no longer restricts access to s",
+            // was "If world holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
         ],
         must_not_contain: &["hello is the owner of the resource", "world is the owner of the resource"],
         ..E
@@ -204,7 +210,10 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference to s[..], reborrowed through s, is returned to the caller; the data it points to is not copied"
             "L13 word holds an immutable reference",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L13 Immutable borrow from my_string to word: first_word's signature gives the reference it returns the same lifetime as its argument"
-            "L14 If word holds a shared borrow affecting my_string, that borrow ends here. It no longer restricts access to my_string",
+            // lfG1 (K10): migrated from the hedge "If word holds …": word's value can carry no loan but this
+            // one (the facts' holders), so the end is stated (Book change, listed for the Book pass)
+            "L14 word's shared borrow of my_string ends. This borrow no longer restricts access to my_string",
+            // was "L14 If word holds a shared borrow affecting my_string, that borrow ends here. It no longer restricts access to my_string"
             "my_string goes out of scope. Its resource is dropped.",
             // `==` on u8 copies item; it isn't an actor (#908).
             "L4 item's value is copied",
@@ -670,7 +679,10 @@ const BOOK: &[Snippet] = &[
         id: "c8_02_vec_index_ref",
         must_contain: &[
             "Immutable borrow from v to third",
-            "If third holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If third holds …": third's value can carry no loan but this
+            // one (the facts' holders), so the end is stated (Book change, listed for the Book pass)
+            "third's shared borrow of v ends. This borrow no longer restricts access to v",
+            // was "If third holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
         ],
         must_not_contain: &["third is the owner of the resource"],
         ..E
@@ -921,7 +933,10 @@ const BOOK: &[Snippet] = &[
             "first takes a shared reference (as self). It may read through that reference",
             "x holds an immutable reference; it can read the borrowed value",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3): "L2 Immutable borrow from v to x: first's signature gives the value it returns the same lifetime as the reference passed as its receiver; the `?` passes the borrow on"
-            "L3 If x holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this
+            // one (the facts' holders), so the end is stated (Book change, listed for the Book pass)
+            "L3 x's shared borrow of the data behind v ends. This borrow no longer restricts access to the data behind v",
+            // was "L3 If x holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/G3/REL.C2/REL.C3/REL.H1/REL.H2/REL.R1/REL.R2): "L3 v's immutable borrow ends"
             "v is passed to first_plus_one by shared reference. first_plus_one may read it",
             "v goes out of scope. Its resource is dropped.",
@@ -992,7 +1007,10 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/REASSIGN.C1/REASSIGN.R1): "L5 largest is assigned a copy of item's reference"
             "L13 result holds an immutable reference",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/LEND.R1/LEND.R2/LEND.R3): "L13 Immutable borrow from number_list to result: largest's signature gives the reference it returns the same lifetime as its argument"
-            "L14 If result holds a shared borrow affecting number_list, that borrow ends here. It no longer restricts access to number_list",
+            // lfG1 (K10): migrated from the hedge "If result holds …": result's value can carry no loan but this
+            // one (the facts' holders), so the end is stated (Book change, listed for the Book pass)
+            "L14 result's shared borrow of number_list ends. This borrow no longer restricts access to number_list",
+            // was "L14 If result holds a shared borrow affecting number_list, that borrow ends here. It no longer restricts access to number_list"
             "number_list goes out of scope. Its resource is dropped.",
             // #754: list's borrow goes on in the caller, through result.
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "the resource list points to is immutably borrowed by largest"
@@ -1512,7 +1530,10 @@ const BOOK: &[Snippet] = &[
             "v is passed to first by shared reference. first may read it",
             "L7 f holds an immutable reference",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L7 Immutable borrow from v to f: first's signature gives the reference it returns the same lifetime as its argument"
-            "L8 If f holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If f holds …": f's value can carry no loan but this
+            // one (the facts' holders), so the end is stated (Book change, listed for the Book pass)
+            "L8 f's shared borrow of v ends. This borrow no longer restricts access to v",
+            // was "L8 If f holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
             "v goes out of scope. Its resource is dropped (including every String it holds).",
         ],
         must_not_contain: &[

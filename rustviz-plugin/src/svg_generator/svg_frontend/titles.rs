@@ -1612,6 +1612,7 @@ pub(crate) fn partly_moved_cell_title<'a>(
         return Some(hover_messages::state_box_contents_moved(
             rap.name(),
             !parts.moved.contains(&contents),
+            table.box_allocates(fn_line, rap.name()),
         ));
     }
     if !is_struct {
@@ -1667,9 +1668,9 @@ pub(crate) fn partly_moved_cell_title<'a>(
             return Some(if maybe.is_empty() {
                 // (The single renderer names the parts, OWN.C2; the default
                 // keeps its words until it is deleted, D38.)
-                hover_messages::state_box_parts_moved(rap.name(), &surely)
+                hover_messages::state_box_parts_moved(rap.name(), &surely, table.box_allocates(fn_line, rap.name()))
             } else {
-                hover_messages::state_box_fields_maybe_gone(rap.name(), &surely, &maybe)
+                hover_messages::state_box_fields_maybe_gone(rap.name(), &surely, &maybe, table.box_allocates(fn_line, rap.name()))
             });
         }
         if maybe.is_empty() {

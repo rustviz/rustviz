@@ -402,7 +402,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from String::from to my_string",
             "Immutable borrow from my_string to my_str",
-            "If my_str holds a shared borrow affecting my_string, that borrow ends here. It no longer restricts access to my_string",
+            // lfG1 (K10): migrated from the hedge "If my_str holds …": my_str's value can carry no loan but this one (the facts' holders), so the end is stated; was "If my_str holds a shared borrow affecting my_string, that borrow ends here. It no longer restricts access to my_string"
+            "my_str's shared borrow of my_string ends. This borrow no longer restricts access to my_string",
         ],
         must_not_contain: &[],
     },
@@ -654,7 +655,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "v acquires ownership of a resource",
             "Immutable borrow from v to p",
-            "If p holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If p holds …": p's value can carry no loan but this one (the facts' holders), so the end is stated; was "If p holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "p's shared borrow of v ends. This borrow no longer restricts access to v",
         ],
         must_not_contain: &[
             // Vec internals shouldn't leak into the timeline as separate
@@ -3270,7 +3272,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "x is initialized with a copy of a value inside third"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial copy from third to x"
-            "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x's shared borrow of v ends. This borrow no longer restricts access to v",
             // x takes over third's loan on one dot: said once (#1450).
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "v's resource is no longer borrowed by third, but is still immutably borrowed by x; v is read-only while the borrow is live"
         ],
@@ -3309,8 +3312,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "x is initialized with a copy of a value inside head"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1): "y is initialized with the value inside the Option get() returns"
-            "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "If y holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x's shared borrow of v ends. This borrow no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If y holds …": y's value can carry no loan but this one (the facts' holders), so the end is stated; was "If y holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "y's shared borrow of v ends. This borrow no longer restricts access to v",
         ],
         must_not_contain: &[
             "y is initialized with the value get() returns",
@@ -5807,7 +5812,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from my_string to word: first_word's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "my_string's resource is immutably borrowed by word; my_string is read-only while the borrow is live"
             "word immutably borrows a value",
-            "If word holds a shared borrow affecting my_string, that borrow ends here. It no longer restricts access to my_string",
+            // lfG1 (K10): migrated from the hedge "If word holds …": word's value can carry no loan but this one (the facts' holders), so the end is stated; was "If word holds a shared borrow affecting my_string, that borrow ends here. It no longer restricts access to my_string"
+            "word's shared borrow of my_string ends. This borrow no longer restricts access to my_string",
         ],
         must_not_contain: &[
             ", through the reference first_word returned",
@@ -5861,8 +5867,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from v to f: first's signature gives the value it returns the same lifetime as the reference passed as its receiver; unwrap passes the borrow on"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s to t: as_str's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from scores to score: get's signature gives the value it returns the same lifetime as the reference passed as its receiver; unwrap passes the borrow on"
-            "If f holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "If score holds a shared borrow affecting scores, that borrow ends here. It no longer restricts access to scores",
+            // lfG1 (K10): migrated from the hedge "If f holds …": f's value can carry no loan but this one (the facts' holders), so the end is stated; was "If f holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "f's shared borrow of v ends. This borrow no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If score holds …": score's value can carry no loan but this one (the facts' holders), so the end is stated; was "If score holds a shared borrow affecting scores, that borrow ends here. It no longer restricts access to scores"
+            "score's shared borrow of scores ends. This borrow no longer restricts access to scores",
             "team is passed to get by shared reference. get may read it",
         ],
         must_not_contain: &[
@@ -5893,7 +5901,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // only the `'a` argument stays borrowed.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from a to r: pick_first's signature gives the reference it returns the same lifetime as its first argument"
-            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            // lfG1 (K10): migrated from the hedge "If r holds …": r's value can carry no loan but this one (the facts' holders), so the end is stated; was "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
+            "r's shared borrow of a ends. This borrow no longer restricts access to a",
             "b is passed to pick_first by shared reference. pick_first may read it",
         ],
         must_not_contain: &[
@@ -5910,7 +5919,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `v`.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from v to x: next's signature gives the value it returns the same lifetime as the references stored in it; unwrap passes the borrow on"
-            "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x's shared borrow of v ends. This borrow no longer restricts access to v",
         ],
         must_not_contain: &[
             ", through the reference unwrap returned",
@@ -7001,8 +7011,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "it holds a value that borrows from v (it isn't a reference itself)"
             // Q7 (P2-1b, ends from the facts): it is last used by `next()`; the reference it returned gives v back, it's own borrow ends there.
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,R1): "it's immutable borrow ends"
-            "If third holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If third holds …": third's value can carry no loan but this one (the facts' holders), so the end is stated; was "If third holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "third's shared borrow of v ends. This borrow no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x's shared borrow of v ends. This borrow no longer restricts access to v",
             // An `Iter` needs no drop, so nothing is claimed dropped (#484).
             "it goes out of scope",
         ],
@@ -7287,7 +7299,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from v to it: iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; it isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "it holds a value that immutably borrows the data v points to (it isn't a reference itself)"
-            "If it holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v",
+            // lfG1 (K10): migrated from the hedge "If it holds …": it's value can carry no loan but this one (the facts' holders), so the end is stated; was "If it holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v"
+            "it's shared borrow of the data behind v ends. This borrow no longer restricts access to the data behind v",
             // An `Iter` needs no drop, so nothing is claimed dropped (#484).
             "it goes out of scope",
         ],
@@ -7312,7 +7325,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Mutable borrow from v to first: next's signature gives the value it returns the same lifetime as the references stored in it; unwrap passes the borrow on"
             // Q7 (P2-1b, ends from the facts): it is last used by `next()`; the reference it returned gives v back, it's own borrow ends there.
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,R1): "it's mutable borrow ends"
-            "If first holds a mutable borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v",
+            // lfG1 (K10): migrated from the hedge "If first holds …": first's value can carry no loan but this one (the facts' holders), so the end is stated; was "If first holds a mutable borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v"
+            "first's mutable borrow of the data behind v ends. This borrow no longer restricts access to the data behind v",
         ],
         must_not_contain: &[
             "it's mutable borrow of v ends",
@@ -7330,8 +7344,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from s to w: first_word's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from v to q: first's signature gives the value it returns the same lifetime as the reference passed as its receiver; unwrap passes the borrow on"
-            "If w holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s",
-            "If q holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v",
+            // lfG1 (K10): migrated from the hedge "If w holds …": w's value can carry no loan but this one (the facts' holders), so the end is stated; was "If w holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s"
+            "w's shared borrow of the data behind s ends. This borrow no longer restricts access to the data behind s",
+            // lfG1 (K10): migrated from the hedge "If q holds …": q's value can carry no loan but this one (the facts' holders), so the end is stated; was "If q holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v"
+            "q's shared borrow of the data behind v ends. This borrow no longer restricts access to the data behind v",
         ],
         must_not_contain: &[
             ", through the reference first_word returned",
@@ -7596,8 +7612,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s to r: id's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to o: Some's signature gives the value it returns the same lifetime as its argument; o isn't a reference, but its value holds one"
-            "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s. Ending the borrow doesn't move the resource",
-            "If o holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfG1 (K10): migrated from the hedge "If r holds …": r's value can carry no loan but this one (the facts' holders), so the end is stated; was "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s. Ending the borrow doesn't move the resource"
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            // lfG1 (K10): migrated from the hedge "If o holds …": o's value can carry no loan but this one (the facts' holders), so the end is stated; was "If o holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
+            "o's shared borrow of s ends. This borrow no longer restricts access to s",
         ],
         must_not_contain: &[
             ", through the reference id returned",
@@ -8289,7 +8307,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial copy from third to x"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from v to x: x is a reference copied out of third"
-            "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x's shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE,TRANSFER; COPY.R1,R2,R3; INIT.R1,R2): "After the reference is copied out of third, the shared borrow of v continues in x"
             // x takes over third's loan on one dot: said once (#1450).
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "v's resource is no longer borrowed by third, but is still immutably borrowed by x; v is read-only while the borrow is live"
@@ -8311,7 +8330,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // for `get_mut`), and v stays borrowed past the call.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from v to y: y is a reference copied out of the value get returned"
-            "If y holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If y holds …": y's value can carry no loan but this one (the facts' holders), so the end is stated; was "If y holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "y's shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from v to x: x is a reference moved out of the value get_mut returned"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1): "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from v to n: n is a reference copied out of the value next returned"
@@ -9719,7 +9739,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "b.name's resource is moved",
             "Move from b.name to take",
-            "b goes out of scope. b.name was moved out earlier, so only b.tag is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b goes out of scope. b.name was moved out earlier, so only b.tag is dropped. The Box's heap allocation, if it has one, is freed."
+            "b goes out of scope. b.name was moved out earlier, so only b.tag is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "b goes out of scope. Its resource is dropped.",
@@ -9729,7 +9750,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "box_field_move_all",
         must_contain: &[
             "b.name's resource is moved",
-            "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "b goes out of scope. Its resource is dropped.",
@@ -9741,7 +9763,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "box_field_move_branch",
         must_contain: &[
             "b.name's resource is moved",
-            "b goes out of scope. b.name may have been moved out above, so it's dropped here only if b.name still holds it (Rust tracks this with a runtime drop flag). b.tag is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b goes out of scope. b.name may have been moved out above, so it's dropped here only if b.name still holds it (Rust tracks this with a runtime drop flag). b.tag is dropped. The Box's heap allocation, if it has one, is freed."
+            "b goes out of scope. b.name may have been moved out above, so it's dropped here only if b.name still holds it (Rust tracks this with a runtime drop flag). b.tag is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "b goes out of scope. Its resource is dropped.",
@@ -9751,7 +9774,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "box_field_move_param",
         must_contain: &[
             "b.name's resource is moved",
-            "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "b goes out of scope. Its resource is dropped.",
@@ -9826,9 +9850,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "box_whole_move",
         must_contain: &[
             "b goes out of scope. No resource is dropped.",
+            // lfG1 (K10): take's parameter b owns the Box and frees its
+            // allocation when take returns (a Box<String> payload has a
+            // nonzero size, so there is one: no hedge).
+            "The Box's heap allocation is freed here",
         ],
         must_not_contain: &[
-            "heap allocation is freed",
+            // lfG1: narrowed from "heap allocation is freed", which now hits
+            // take's true L1 note (witness probes/lfG1/box_whole_move_drop.rs:
+            // the payload's Drop prints inside take, before main's b ends);
+            // main's moved b must still free nothing.
+            "No resource is dropped. The Box's heap allocation",
             // D39/D57: R-required (left failing): if it has one hedges a Box<String> allocation the model knows exists (flip2/jg1 R-required)
             "heap allocation, if it has one",
         ],
@@ -11245,7 +11277,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "v goes out of scope. Its resource is dropped (including every String it holds).",
             "If c holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w",
             "w goes out of scope. Its resource is dropped (including every String it holds).",
-            "If d holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t",
+            // lfG1 (K10): migrated from the hedge "If d holds …": d's value can carry no loan but this one (the facts' holders), so the end is stated; was "If d holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t"
+            "d's shared borrow of t ends. This borrow no longer restricts access to t",
             "t goes out of scope. Its resource is dropped (including the String it holds, if any).",
         ],
         must_not_contain: &[
@@ -11959,7 +11992,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Copy from p.part to r",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "r is initialized with a copy of p.part"
-            "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfG1 (K10): migrated from the hedge "If r holds …": r's value can carry no loan but this one (the facts' holders), so the end is stated; was "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
+            "r's shared borrow of s ends. This borrow no longer restricts access to s",
             // Q7 (P2-1b, ends from the facts): the pattern copies p.part into r, which gives s back.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C2,C3): "p.part's immutable borrow ends"
         ],
@@ -11981,7 +12015,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Copy from p.part to r",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "r is initialized with a copy of p.part"
-            "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfG1 (K10): migrated from the hedge "If r holds …": r's value can carry no loan but this one (the facts' holders), so the end is stated; was "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
+            "r's shared borrow of s ends. This borrow no longer restricts access to s",
             // Q7 (P2-1b, ends from the facts): the pattern copies p.part into r, which gives s back.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C2,C3): "p.part's immutable borrow ends"
         ],
@@ -12002,7 +12037,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "pattern_ref_field_match",
         must_contain: &[
             "Copy from p.part to r",
-            "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfG1 (K10): migrated from the hedge "If r holds …": r's value can carry no loan but this one (the facts' holders), so the end is stated; was "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
+            "r's shared borrow of s ends. This borrow no longer restricts access to s",
             // Q7 (P2-1b, ends from the facts): the pattern copies p.part into r, which gives s back.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3): "p.part's immutable borrow ends"
         ],
@@ -12153,8 +12189,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If y holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from a to l: l is a reference copied out of the value two returned"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to r: r is a reference copied out of the value two returned"
-            "If l holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            // lfG1 (K10): migrated from the hedge "If l holds …": l's value can carry no loan but this one (the facts' holders), so the end is stated; was "If l holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
+            "l's shared borrow of a ends. This borrow no longer restricts access to a",
+            // lfG1 (K10): migrated from the hedge "If r holds …": r's value can carry no loan but this one (the facts' holders), so the end is stated; was "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
+            "r's shared borrow of b ends. This borrow no longer restricts access to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from a to z: z is a reference copied out of the value pick_str returned; pick_str's signature gives that value the same lifetime as both arguments (the other is a value with no column here), so a stays borrowed while z is in use"
         ],
         must_not_contain: &[
@@ -12182,7 +12220,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Immutable borrow from s to o: Some's signature gives the value it returns the same lifetime as its argument; o isn't a reference, but its value holds one",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Immutable borrow from s to x.part: x.part is a reference that came with the value moved out of o into x"
-            "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfG1 (K10): migrated from the hedge "If q holds …": q's value can carry no loan but this one (the facts' holders), so the end is stated; was "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
+            "q's shared borrow of s ends. This borrow no longer restricts access to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from t to m.part: m.part is a reference that came with the value make returned, moved into m"
             "If m.part holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t",
             "Immutable borrow from s to p: p holds the borrows its argument holds: s and t, and both stay borrowed while p is in use; p isn't a reference, but its value holds one",
@@ -12987,8 +13026,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from c to x: x is a reference copied out of the value two returned"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from d to y: y is a reference copied out of the value two returned"
-            "If x holds a shared borrow affecting c, that borrow ends here. It no longer restricts access to c",
-            "If y holds a shared borrow affecting d, that borrow ends here. It no longer restricts access to d",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a shared borrow affecting c, that borrow ends here. It no longer restricts access to c"
+            "x's shared borrow of c ends. This borrow no longer restricts access to c",
+            // lfG1 (K10): migrated from the hedge "If y holds …": y's value can carry no loan but this one (the facts' holders), so the end is stated; was "If y holds a shared borrow affecting d, that borrow ends here. It no longer restricts access to d"
+            "y's shared borrow of d ends. This borrow no longer restricts access to d",
         ],
         must_not_contain: &[
             "x's shared borrow of d ends",
@@ -16067,21 +16108,26 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from b2.1 to n",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "n is initialized with a copy of b2.1"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b2.0 goes out of scope. No resource is dropped."
-            "b2 goes out of scope. b2.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b2 goes out of scope. b2.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b2 goes out of scope. b2.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from bp.a to a",
             "bp.a's resource is moved",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "bp.a goes out of scope. No resource is dropped."
             "bp.b goes out of scope. Its resource is dropped.",
-            "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation, if it has one, is freed."
+            "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation is freed.",
             "Move from bq.s to s2",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "k is initialized with a copy of bq.k"
-            "bq goes out of scope. bq.s was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bq goes out of scope. bq.s was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "bq goes out of scope. bq.s was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from b4.0 to x",
             "Move from b4.1 to y",
-            "b4 goes out of scope. b4.0 and b4.1 were moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b4 goes out of scope. b4.0 and b4.1 were moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b4 goes out of scope. b4.0 and b4.1 were moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from bo.pair.0 to s3",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "m is initialized with a copy of bo.pair.1"
-            "bo goes out of scope. bo.pair.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bo goes out of scope. bo.pair.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "bo goes out of scope. bo.pair.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "*b2's resource is moved",
@@ -16245,23 +16291,28 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "n7 is initialized with a copy of b7.1"
             "b7.0's resource is moved",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b7.0 goes out of scope. No resource is dropped."
-            "b7 goes out of scope. b7.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b7 goes out of scope. b7.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b7 goes out of scope. b7.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from b2.0 to s",
             "Copy from b2.1 to n",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b2.0 goes out of scope. No resource is dropped."
-            "b2 goes out of scope. b2.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b2 goes out of scope. b2.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b2 goes out of scope. b2.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from b3.0 to s3",
             "Copy from b3.1 to n3",
             // D39/D57: retired; covered by the contract census (INIT.R1): "b3.0 goes out of scope. No resource is dropped: b3.0 was moved or dropped in every branch above."
-            "b3 goes out of scope. b3.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b3 goes out of scope. b3.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b3 goes out of scope. b3.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from bp.a to a",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "bp.a goes out of scope. No resource is dropped."
             "bp.b goes out of scope. Its resource is dropped.",
-            "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation, if it has one, is freed."
+            "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation is freed.",
             "Move from bq.b to b",
             "r's shared borrow of bq.a ends. This borrow no longer restricts access to bq.a. Ending the borrow doesn't move the resource",
             "bq.a goes out of scope. Its resource is dropped.",
-            "bq goes out of scope. bq.b was moved out earlier, so only bq.a is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bq goes out of scope. bq.b was moved out earlier, so only bq.a is dropped. The Box's heap allocation, if it has one, is freed."
+            "bq goes out of scope. bq.b was moved out earlier, so only bq.a is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "Move from *b7 to s7",
@@ -16299,7 +16350,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from b5.1 to n5",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b5.0 was moved: the condition moves b5.0 to s5 before it can turn out false, so the move has happened even when the body is skipped, and b5.0 can't be used after the if. When the condition fails after that move, s5 goes out of scope and its resource is dropped."
             // D39/D57: retired; covered by the contract census (INIT.R1): "b5.0 goes out of scope. No resource is dropped. b5.0 was moved or dropped on every path through the conditional that reaches this point."
-            "b5 goes out of scope. b5.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b5 goes out of scope. b5.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b5 goes out of scope. b5.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "Move from *b5 to s5",
@@ -16942,17 +16994,21 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from *b1 to x",
             "Move from b1.0 to s",
             // D39/D57: retired; covered by the contract census (INIT.R1): "b1.0 goes out of scope. No resource is dropped: b1.0 was moved or dropped in every branch above."
-            "b1 goes out of scope. b1.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b1 goes out of scope. b1.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b1 goes out of scope. b1.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "b1 isn't moved in any of the branches above"
             "Move from *b2 to x",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "b2.0 goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag)."
-            "b2 goes out of scope. b2.0 may have been moved out above, so it's dropped here only if b2.0 still holds it (Rust tracks this with a runtime drop flag). The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b2 goes out of scope. b2.0 may have been moved out above, so it's dropped here only if b2.0 still holds it (Rust tracks this with a runtime drop flag). The Box's heap allocation, if it has one, is freed."
+            "b2 goes out of scope. b2.0 may have been moved out above, so it's dropped here only if b2.0 still holds it (Rust tracks this with a runtime drop flag). The Box's heap allocation is freed.",
             "Move from *b3 to x",
             // D39/D57: retired; covered by the contract census (INIT.R1): "b3.0 goes out of scope. No resource is dropped: b3.0 was moved or dropped in every branch above."
-            "b3 goes out of scope. b3.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b3 goes out of scope. b3.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b3 goes out of scope. b3.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from *b4 to take",
             // D39/D57: retired; covered by the contract census (INIT.R1): "b4.0 goes out of scope. No resource is dropped: b4.0 was moved or dropped in every branch above."
-            "b4 goes out of scope. b4.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b4 goes out of scope. b4.0 was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed."
+            "b4 goes out of scope. b4.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "b1.0 goes out of scope. Its resource is dropped here only if no branch above moved it",
@@ -16991,7 +17047,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.C1; INIT.R2): "The following applies only if the pattern matches. Copy from b.1 to n2"
             // D39/D57: retired; covered by the contract census (DROP.C1,R1,R2): "b.0 goes out of scope. No value inside b.0 remains to drop here. No resource is dropped. None carries no payload."
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
-            "b goes out of scope. No value inside b.0 remains to drop here. No field is dropped. The Box's heap allocation, if it has one, is freed. For b.0's Some variant, the String payload was moved out.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b goes out of scope. No value inside b.0 remains to drop here. No field is dropped. The Box's heap allocation, if it has one, is freed. For b.0's Some variant, the String payload was moved out."
+            "b goes out of scope. No value inside b.0 remains to drop here. No field is dropped. The Box's heap allocation is freed. For b.0's Some variant, the String payload was moved out.",
             // D39/D57: retired; covered by the contract census (DROP.C1): "The following applies only if the pattern matches. Move from p.a to a"
             // D39/D57: retired; covered by the contract census (DROP.C1,R1,R2): "p.a goes out of scope. No value inside p.a remains to drop here. No resource is dropped. None carries no payload."
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
@@ -17407,7 +17464,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (INIT.R1): "q.name goes out of scope. No resource is dropped. q.name was moved or dropped on every path through the conditional that reaches this point."
             // D39/D57: retired; covered by the contract census (INIT.R1,R2): "b.name's resource is moved into the temporary tuple (v, b.name)"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (v, b.name) is dropped here, at the end of the if branch, and with it b.name's resource"
-            "b goes out of scope. b.name was moved out earlier, so only b.tag is dropped. The Box's heap allocation, if it has one, is freed.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b goes out of scope. b.name was moved out earlier, so only b.tag is dropped. The Box's heap allocation, if it has one, is freed."
+            "b goes out of scope. b.name was moved out earlier, so only b.tag is dropped. The Box's heap allocation is freed.",
         ],
         must_not_contain: &[
             "=y.name goes out of scope. Its resource is dropped.",
@@ -17672,7 +17730,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
             "p goes out of scope. No value inside p.a remains to drop here. p.b is dropped. For p.a's Some variant, the String payload was moved out.",
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
-            "b goes out of scope. No value inside b.0 remains to drop here. No field is dropped. The Box's heap allocation, if it has one, is freed. For b.0's Some variant, the String payload was moved out.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b goes out of scope. No value inside b.0 remains to drop here. No field is dropped. The Box's heap allocation, if it has one, is freed. For b.0's Some variant, the String payload was moved out."
+            "b goes out of scope. No value inside b.0 remains to drop here. No field is dropped. The Box's heap allocation is freed. For b.0's Some variant, the String payload was moved out.",
             "q goes out of scope. q.a was moved out earlier, so only q.b is dropped.",
             // D39/D57: retired; optional (contract §2: route narration): "This segment leads into the Some(t) branch. s is the owner of the resource"
             // D39/D57: retired; optional (contract §2: route narration): "This segment leads into the Ok(n) branch. r is the owner of the resource"
@@ -22029,11 +22088,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // heap allocation is freed", a second free). b's contents are
         // moved out again, so its scope end keeps that text.
         must_contain: &[
-            "a acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.",
-            "b acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.",
-            "d acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.",
-            "f acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.",
-            "g acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "a acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here."
+            "a acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation is freed here.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "b acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here."
+            "b acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation is freed here.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "d acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here."
+            "d acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation is freed here.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "f acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here."
+            "f acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation is freed here.",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "g acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here."
+            "g acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation is freed here.",
             "a goes out of scope. No resource is dropped.",
             "d goes out of scope. No resource is dropped.",
             "b goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
@@ -22217,7 +22281,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial immutable borrow from o to x"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If x holds a borrow affecting o, that borrow ends here. It no longer restricts access to o"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial immutable borrow from o to z"
-            "If z holds a shared borrow affecting o, that borrow ends here. It no longer restricts access to o",
+            // lfG1 (K10): migrated from the hedge "If z holds …": z's value can carry no loan but this one (the facts' holders), so the end is stated; was "If z holds a shared borrow affecting o, that borrow ends here. It no longer restricts access to o"
+            "z's shared borrow of o ends. This borrow no longer restricts access to o",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial mutable borrow from m to mx"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If mx holds a borrow affecting m, that borrow ends here. It no longer restricts access to m"
             "If pq holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
@@ -22451,7 +22516,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `a_reference_field_assigned_with_its_struct_keeps_its_line`).
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Immutable borrow from s to x.part: x.part is a reference that came with the value moved out of o into x"
-            "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfG1 (K10): migrated from the hedge "If q holds …": q's value can carry no loan but this one (the facts' holders), so the end is stated; was "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
+            "q's shared borrow of s ends. This borrow no longer restricts access to s",
             "If y.part holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
             "If x holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the resource",
             // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
@@ -22511,15 +22577,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "rd's mutable borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Mutable borrow from v to x: x is a reference copied out of the value first returned"
             // D39/D57: retired; covered by the contract census (OWN.C1,R1,R2): "The borrow checker keeps the mutable borrow of v live while x, a shared reference, is in use. v can't be used while the borrow is live"
-            "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x's mutable borrow of v ends. This borrow no longer restricts access to v",
             "x holds an immutable reference; it can read the borrowed value",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from e to he.r: downgrade's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If he.r holds a mutable borrow affecting e, that borrow ends here. It no longer restricts access to e"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from f to hf.r: mk's signature gives the struct it returns the same lifetime as its argument"
             "If hf.r holds a mutable borrow affecting f, that borrow ends here. It no longer restricts access to f",
-            "If rg2 holds a mutable borrow affecting g, that borrow ends here. It no longer restricts access to g",
+            // lfG1 (K10): migrated from the hedge "If rg2 holds …": rg2's value can carry no loan but this one (the facts' holders), so the end is stated; was "If rg2 holds a mutable borrow affecting g, that borrow ends here. It no longer restricts access to g"
+            "rg2's mutable borrow of g ends. This borrow no longer restricts access to g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from w to xw: last_mut's signature gives the value it returns the same lifetime as the reference passed as its receiver; unwrap passes the borrow on"
-            "If xw holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w",
+            // lfG1 (K10): migrated from the hedge "If xw holds …": xw's value can carry no loan but this one (the facts' holders), so the end is stated; was "If xw holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w"
+            "xw's mutable borrow of w ends. This borrow no longer restricts access to w",
         ],
         must_not_contain: &[
             "a's resource is mutably borrowed by ra",
@@ -22755,9 +22824,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `a_ref_field_ends_where_its_struct_is_moved_into_a_call`.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C2,C3): "e.part's immutable borrow ends"
-            "If p holds a shared borrow affecting novel, that borrow ends here. It no longer restricts access to novel",
-            "If q holds a shared borrow affecting book, that borrow ends here. It no longer restricts access to book",
-            "If w holds a shared borrow affecting text, that borrow ends here. It no longer restricts access to text",
+            // lfG1 (K10): migrated from the hedge "If p holds …": p's value can carry no loan but this one (the facts' holders), so the end is stated; was "If p holds a shared borrow affecting novel, that borrow ends here. It no longer restricts access to novel"
+            "p's shared borrow of novel ends. This borrow no longer restricts access to novel",
+            // lfG1 (K10): migrated from the hedge "If q holds …": q's value can carry no loan but this one (the facts' holders), so the end is stated; was "If q holds a shared borrow affecting book, that borrow ends here. It no longer restricts access to book"
+            "q's shared borrow of book ends. This borrow no longer restricts access to book",
+            // lfG1 (K10): migrated from the hedge "If w holds …": w's value can carry no loan but this one (the facts' holders), so the end is stated; was "If w holds a shared borrow affecting text, that borrow ends here. It no longer restricts access to text"
+            "w's shared borrow of text ends. This borrow no longer restricts access to text",
         ],
         must_not_contain: &[
             "e.part's shared borrow of novel ends",
@@ -24314,32 +24386,46 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,H1,R1,R2): "k9's mutable borrow ends"
             "k9 goes out of scope. Its resource is dropped, but not the data it borrowed.",
             "the resource p10.f points to is mutably borrowed by push through p10.f; p10.f can't be used while the borrow is live",
+            // lfG1 (K1): the loan is `**k1` through the reference `*k1` the Box
+            // holds (the fact layer's `through`); push borrows what that
+            // reference points to (jg2 witness probes/fh/box_ref_receiver.rs:
+            // s1 becomes "a!").
+            "The resource the reference in k1 points to is mutably borrowed by push through k1; k1 can't be used while the borrow is live",
+            "A mutable reference through the reference in k1 is passed to push (as self). push may read or write through it",
+            "push no longer borrows the resource the reference in k1 points to",
+            "The resource the reference in k3 points to is immutably borrowed by len through k3",
+            "The resource the reference in k9 points to is mutably borrowed by push through k9; k9 can't be used while the borrow is live",
         ],
         must_not_contain: &[
-            // D39/D57: F (left failing): push borrows the String the boxed reference points to (s1), not k1's resource (witness: probes/fh/box_ref_receiver.rs: s1 = s!; probes/mir/box_ref_receiver.mir)
+            // D39/D57: F, fixed by lfG1 (K1): push borrows the String the boxed reference points to (s1), not k1's resource (witness: probes/fh/box_ref_receiver.rs: s1 = s!; probes/mir/box_ref_receiver.mir)
             "k1's resource is mutably borrowed by push",
-            // D39/D57: F (left failing): as 100: push receives the reference to s1, not a reference to k1 (witness: probes/fh/box_ref_receiver.rs)
+            // lfG1: the false call sentence anywhere in a tooltip (intR5's
+            // anchored pins missed it once lfE merged it into the borrow note).
+            "k1 is passed to push by mutable reference",
+            "k2 is passed to push by mutable reference",
+            "k1's resource is no longer mutably borrowed",
+            // D39/D57: F, fixed by lfG1 (K1): as 100: push receives the reference to s1, not a reference to k1 (witness: probes/fh/box_ref_receiver.rs)
             "^k1 is passed to push by mutable reference",
-            // intR5: F (left failing): the same false sentence after lfE's merge (intR4) joins it to the
+            // intR5: F, fixed by lfG1 (K1): the same false sentence after lfE's merge (intR4) joins it to the
             // borrow note, where "^" no longer reaches it (witness: probes/fh/box_ref_receiver.rs, as 100)
             ". k1 is passed to push by mutable reference",
             "k1 goes out of scope. No resource is dropped.",
-            // D39/D57: F (left failing): as 100 (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (witness: probes/fh/box_ref_receiver.rs)
             "k2's resource is mutably borrowed by push",
             "k2 goes out of scope. No resource is dropped.",
-            // D39/D57: F (left failing): as 100 (len) (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (len) (witness: probes/fh/box_ref_receiver.rs)
             "k3's resource is immutably borrowed by len",
-            // D39/D57: F (left failing): as 100 (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (witness: probes/fh/box_ref_receiver.rs)
             "k5's resource is mutably borrowed by push",
             "k5 goes out of scope. No resource is dropped.",
             "=k5 goes out of scope. Its resource is dropped.",
-            // D39/D57: F (left failing): as 100 (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (witness: probes/fh/box_ref_receiver.rs)
             "k7's resource is mutably borrowed by push",
             "k7 goes out of scope. No resource is dropped.",
-            // D39/D57: F (left failing): as 100 (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (witness: probes/fh/box_ref_receiver.rs)
             "k8's resource is mutably borrowed by push",
             "k8 goes out of scope. No resource is dropped.",
-            // D39/D57: F (left failing): as 100 (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (witness: probes/fh/box_ref_receiver.rs)
             "k9's resource is mutably borrowed by push",
             "r9's mutable borrow ends",
         ],
@@ -24353,7 +24439,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "k4 goes out of scope. Its resource is dropped, but not the data it borrowed.",
         ],
         must_not_contain: &[
-            // D39/D57: F (left failing): as 100 (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (witness: probes/fh/box_ref_receiver.rs)
             "k4's resource is mutably borrowed by push",
             "k4 goes out of scope. No resource is dropped.",
         ],
@@ -24587,7 +24673,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[
             "r's mutable borrow ends",
-            // D39/D57: F (left failing): as 100 (Box<&mut String> parameter) (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 100 (Box<&mut String> parameter) (witness: probes/fh/box_ref_receiver.rs)
             "k's resource is mutably borrowed by push",
             "k goes out of scope. No resource is dropped.",
             "the resource r points to is mutably borrowed by k through r",
@@ -24703,20 +24789,34 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "A mutable reference through k[0] is passed to takes. takes may read or write through it (mutable reborrow — k can't be used until takes returns)"
             // D39/D57: R-required (left failing): census records it as missing (LEND.R1:part@k)
             "the resource k[0] points to is immutably borrowed by len through k[0]",
-            "*k[0] is passed to len by shared reference (as self). len may read it",
+            // lfG1 (K1): migrated; the shared reference passed to len is taken
+            // through the reference in k[0] (MIR `&(*k[_])`), named as such
+            // (the index isn't in the facts); was "*k[0] is passed to len by
+            // shared reference (as self). len may read it" (MIR spelling).
+            "A shared reference through a reference in k is passed to len (as self). len may read through it",
             // `[s]` with s a `&String`: a read through the shared reference.
             // D39/D57: R-required (left failing): census records it as missing (LEND.R1:part@k)
             "the resource k[0] points to is immutably borrowed by len",
+            // lfG1 (K1): the loan `*k[_]` is taken through the reference
+            // `k[_]` the array holds (the fact layer's `through`; the index
+            // isn't in the facts, so "a reference in k").
+            "The resource a reference in k points to is mutably borrowed by push through k; k can't be used while the borrow is live",
+            "A mutable reference through a reference in k is passed to push (as self). push may read or write through it",
+            "The resource a reference in k points to is mutably borrowed by takes through k; k can't be used while the borrow is live",
+            "The resource a reference in k points to is immutably borrowed by len through k",
         ],
         must_not_contain: &[
-            // D39/D57: F (left failing): k[0].push borrows *k[0] (s), not k's value (witness: probes/fh/box_ref_receiver.rs (array case))
+            // D39/D57: F, fixed by lfG1 (K1): k[0].push borrows *k[0] (s), not k's value (witness: probes/fh/box_ref_receiver.rs (array case))
             "k's value is mutably borrowed by push",
-            // D39/D57: F (left failing): as 115 (takes) (witness: probes/fh/box_ref_receiver.rs)
+            // lfG1: the call sentence that says k itself is passed.
+            "k is passed to push by mutable reference",
+            "k is passed to len by shared reference",
+            // D39/D57: F, fixed by lfG1 (K1): as 115 (takes) (witness: probes/fh/box_ref_receiver.rs)
             "k's value is mutably borrowed by takes",
-            // D39/D57: F (left failing): as 115 (len) (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 115 (len) (witness: probes/fh/box_ref_receiver.rs)
             "k's value is immutably borrowed by len",
             "=A mutable reference through k is passed to push. push may read or write through it (mutable reborrow — k can't be used until push returns)",
-            // D39/D57: F (left failing): as 115 (witness: probes/fh/box_ref_receiver.rs)
+            // D39/D57: F, fixed by lfG1 (K1): as 115 (witness: probes/fh/box_ref_receiver.rs)
             "k's value is no longer mutably borrowed",
             "*k's resource",
             "*k can't be used",
@@ -24842,7 +24942,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s8 to e8.0: either's signature gives the tuple it returns the same lifetime as its first argument"
             "If e8.0 holds a shared borrow affecting s8, that borrow ends here. It no longer restricts access to s8",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from v to x1: first's signature gives the value it returns the same lifetime as the reference passed as its receiver; the `?` passes the borrow on"
-            "If x1 holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If x1 holds …": x1's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x1 holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x1's shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from v to z1: z1 is a reference copied out of w1"
             "If z1 holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "z1 is initialized with a copy of a value inside w1"
@@ -26695,7 +26796,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to w: Some's signature gives the value it returns the same lifetime as its argument; w isn't a reference, but its value holds one"
             "If w holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from u to l: Some's signature gives the value it returns the same lifetime as its argument; l isn't a reference, but its value holds one"
-            "If l holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            // lfG1 (K10): migrated from the hedge "If l holds …": l's value can carry no loan but this one (the facts' holders), so the end is stated; was "If l holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u"
+            "l's shared borrow of u ends. This borrow no longer restricts access to u",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "l holds a value that immutably borrows u's resource (l isn't a reference itself)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to k, if the loop ended with break Some(&s): Some's signature gives the value it returns the same lifetime as its argument; k isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from u to k, if the loop ended with break Some(&u): Some's signature gives the value it returns the same lifetime as its argument; k isn't a reference, but its value holds one"
@@ -27239,7 +27341,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // column, v's line through the join dot).
         must_contain: &[
             "If e holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "If e holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If e holds …": e's value can carry no loan but this one (the facts' holders), so the end is stated; was "If e holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "e's shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,R1): "If o holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,H2,R1): "it's mutable borrow ends"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,H2,R1): "it's immutable borrow ends"
@@ -27262,7 +27365,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // consumed by the call (`it3.count()`) still gives v back there.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; MOVE.R1,R3): "Move from it2 to map"
-            "If c holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // lfG1 (K10): migrated from the hedge "If c holds …": c's value can carry no loan but this one (the facts' holders), so the end is stated; was "If c holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "c's shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; MOVE.R1,R3): "Move from o to unwrap"
             "If e holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Move from it to copied"
@@ -27295,7 +27399,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3): "If p holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3): "p's mutable borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3): "If q holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w"
-            "If o holds a mutable borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            // lfG1 (K10): migrated from the hedge "If o holds …": o's value can carry no loan but this one (the facts' holders), so the end is stated; was "If o holds a mutable borrow affecting u, that borrow ends here. It no longer restricts access to u"
+            "o's mutable borrow of u ends. This borrow no longer restricts access to u",
             // D39/D57: migrated (template insert); was "o's mutable borrow ends"
             "o's mutable borrow ends; this is the borrow of u",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,R1): "If pr holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a"
@@ -30016,7 +30121,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R2): "*moved's resource is moved into the `?`. If *moved is `Ok`, text gets the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in moved is dropped, freeing its heap allocation if it has one."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R2): "**nested's resource is moved into the `?`. If **nested is `Ok`, text gets the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in nested is dropped, freeing its heap allocation if it has one."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R2): "**maybe_nested's resource is moved into the `?`. If **maybe_nested is `Ok`, `(**maybe_nested)?` gives the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in maybe_nested is dropped, freeing its heap allocation if it has one."
-            "moved's contents were moved out, so moved can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when moved is dropped",
+            // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "moved's contents were moved out, so moved can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when moved is dropped"
+            "moved's contents were moved out, so moved can't be used as a whole; the Box itself wasn't moved: its heap allocation is freed when moved is dropped",
             "nested is partially moved: **nested was moved out, so nested can't be used as a whole",
             "maybe_nested may be partially moved: **maybe_nested may have been moved out, so maybe_nested can't be used as a whole",
             // The normal exit tests the flag for the nested Box payload.
@@ -34452,9 +34558,16 @@ fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
     assert!(d_ends.iter().all(|y| (y - cont).abs() > 1.0), "d's borrow ends in the `continue` arm (y={cont}): {d_ends:?}");
     // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
     check_review_tip(&timeline, "d@L22:dot:", &[retired("The iterator still keeps the collection borrowed.")], &["no longer restricts access"]);
-    let early = arrow_points(&timeline, "s's shared borrow ends. The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u.");
+    // lfG1 (K10): migrated; s's value can carry no loan but u's (the facts'
+    // holders: the `for` loop's `next()` result), so the end is stated, not
+    // hedged ("If s holds …"); on the `return` path the loop's iterator is
+    // dropped too, so nothing else keeps u borrowed.
+    let early = arrow_points(&timeline, "s's shared borrow of u ends. This borrow no longer restricts access to u");
+    assert!(tooltip_of_id(&timeline, "s>u@L42:arrow:static_die").is_some_and(|t| !t.contains("If s holds")));
     assert_eq!(early.len(), 1);
     assert_eq!(early[0][0].1, code_row_y(&code, "return s.len();"));
+    // lfG1: the hedge above is fixed (K10); the test now stops here, at the
+    // iterator-exhaustion end (K4, lfG2's cluster). D39: R-required (left failing).
     let exhausted = dots_listing_tooltip(&timeline, "When the iterator runs out of items, its shared borrow of u ends. This borrow no longer restricts access to u");
     assert_eq!(exhausted.len(), 1);
     let ret = code_row_y(&code, "return s.len();");
