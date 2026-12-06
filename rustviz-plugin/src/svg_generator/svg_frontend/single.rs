@@ -2098,10 +2098,35 @@ struct ModelArrows {
     /// D43/D46: the call-to-call results whose receiving call has no mark
     /// on their row, for D46's homes.
     unhomed: Vec<UnhomedResult>,
+    /// D46.4: every call-to-call result by body, as its producing and its
+    /// receiving calls' MIR locations: the chain a statement's producing
+    /// call is followed back along to the first call with a mark.
+    handoffs: Vec<(rustc_hir::def_id::DefIndex, BTreeSet<String>, BTreeSet<String>)>,
+    /// D46.4: each callee's hash, by name, for a ƒ drawn for its call (the
+    /// code panel highlights the callee's name by it; it sets its colour),
+    /// and the first hash no column or callee has.
+    fn_hashes: BTreeMap<String, u64>,
+    free_hash: u64,
     /// RV3_CONTRACT: each body's drawn model arrows and why each other one
     /// isn't, for the censuses, which run once every statement has its
     /// home.
     census: Vec<(rustc_hir::def_id::DefIndex, BTreeSet<Arrow>, BTreeMap<Arrow, &'static str>)>,
+}
+
+/// D46.4: rv3's ƒ marker drawn for a call on a row where its function has
+/// no other mark, for the row's statements about a value the call takes or
+/// hands straight to another call: the call (its MIR location and written
+/// name), the place or call its value comes from (`var`) and goes to
+/// (`to`), the event kind, and the statements.
+struct CallMark {
+    body: rustc_hir::def_id::DefIndex,
+    row: usize,
+    call: String,
+    name: String,
+    var: String,
+    to: String,
+    event: &'static str,
+    notes: Vec<String>,
 }
 
 /// D43/D46: a call's result passed straight into another call whose mark
@@ -2111,8 +2136,11 @@ struct UnhomedResult {
     row: usize,
     title: String,
     arrow: Arrow,
-    /// The producing and receiving calls' MIR locations.
-    calls: BTreeSet<String>,
+    /// The producing and the receiving calls' MIR locations.
+    producers: BTreeSet<String>,
+    receivers: BTreeSet<String>,
+    /// Its arrow's event kind (`move`, `copy`, …), for a ƒ drawn for it.
+    event: &'static str,
     /// The columns drawn going into the producing call on that row
     /// (`bytes` for `bytes.iter().enumerate()`): the statement's own.
     columns: Vec<String>,
@@ -2301,6 +2329,30 @@ fn carried_receipt_gives_value(dot: &mut SingleDot, transfer: &crate::facts::dra
     }
 }
 
+/// D46.4: a call's whole result passed straight into another call, named
+/// by its callee and the type MIR gives it: "The `JoinHandle` returned by
+/// `thread::spawn` is passed to `join`". `None` where D17's words say more
+/// (a `?`, a part of the result, a cast, an operator's or a macro's value).
+fn typed_handoff(body: &SingleBody, producer: &str, from: &crate::svg_generator::data::Function, to: &crate::svg_generator::data::Function) -> Option<String> {
+    let written = from.written.as_deref().filter(|w| crate::facts::draw_model::operator_written(w).is_none() && !crate::facts::draw_model::macro_creates(w))?;
+    if from.result_try.is_some() || from.inside.is_some() || from.cast_to.is_some() || from.inline_closure || from.operator || !from.result_path.is_empty() { return None; }
+    let ty = body.model.result_types.get(producer)?;
+    Some(format!("The {} returned by {} is passed to {}", styled_name_html(ty), styled_name_html(written.strip_suffix("()").unwrap_or(written)), styled_name_html(&to.name)))
+}
+
+/// D46.4: a hand-off's source when it is a call's whole result, or a
+/// reference to it, named by its callee and its type: "the `String`
+/// returned by `String::from`", in code font by `style`.
+fn typed_source(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, style: &dyn Fn(&str) -> String) -> Option<String> {
+    if transfer.how != "argument" { return None; }
+    let at = transfer.producer.as_ref()?;
+    let written = body.model.written_calls.get(at).filter(|w| crate::facts::draw_model::operator_written(w).is_none() && !crate::facts::draw_model::macro_creates(w))?;
+    let ty = body.model.result_types.get(at)?;
+    let lead = transfer.source.strip_suffix(&crate::facts::draw_model::result_label(written))?;
+    if !matches!(lead, "" | "a shared reference to " | "a mutable reference to ") { return None; }
+    Some(format!("{lead}the {} returned by {}", style(ty), style(written.strip_suffix("()").unwrap_or(written))))
+}
+
 fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &str, exit: Option<&str>) -> String {
     // (Two bindings of one name, `Some(n) => n` into `let n`: each said with
     // where it is declared. The receiving side's local is the transfer's,
@@ -2317,6 +2369,8 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
         _ => (styled_name_html(&transfer.source), if transfer.destination.contains('`') { with_code_spans(&transfer.destination) } else { styled_name_html(&transfer.destination) }),
     };
     let destination = if transfer.staged { format!("the value being prepared for {destination}") } else { destination };
+    // (D46.4: a call's result handed to another call, by callee and type.)
+    let source = typed_source(body, transfer, &|n: &str| styled_name_html(n)).unwrap_or(source);
     let mut text = match transfer.how {
         "constant" if transfer.alternative => format!("{destination} can be initialized with the constant {source}"),
         "constant" => format!("{destination} is initialized with the constant {source}"),
@@ -2461,6 +2515,7 @@ fn model_arrow_events(
     let mut logo_notes: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut logos = Vec::new();
     let mut unhomed = Vec::new();
+    let mut handoffs = Vec::new();
     let mut census = Vec::new();
     // (Task E: the ends no painted dot stands for, for the census.)
     let mut unbound: Vec<String> = Vec::new();
@@ -2550,7 +2605,8 @@ fn model_arrow_events(
         // end), by the MIR locations of the producing calls and of the
         // receiving one, with their titles; and the drawn arrows that leave
         // a call, by its location.
-        let mut folded: Vec<(BTreeSet<String>, BTreeSet<String>, String, Arrow)> = Vec::new();
+        // (Each with its arrow's event kind, for its receiving call's ƒ.)
+        let mut folded: Vec<(BTreeSet<String>, BTreeSet<String>, String, Arrow, &'static str)> = Vec::new();
         let mut from_call: Vec<(usize, BTreeSet<String>)> = Vec::new();
         let mut into_call: Vec<(usize, BTreeSet<String>)> = Vec::new();
         // (D46: the columns drawn going into each call, by row.)
@@ -2802,7 +2858,7 @@ fn model_arrow_events(
                 skip(arrow, "call_to_call");
                 let value = crate::facts::draw_model::result_noun_words("value", &callee(&from), &|n: &str| styled_name_html(n));
                 folded.push((recs.iter().filter_map(|r| r.at.clone()).collect(), recs.iter().filter_map(|r| r.consumer.clone()).collect(),
-                    format!("The {value} is passed to {}", styled_name_html(&callee(&to))), arrow.clone()));
+                    format!("The {value} is passed to {}", styled_name_html(&callee(&to))), arrow.clone(), rv_attrs::MOVE));
                 continue;
             }
             if (callee(&from).ends_with('!') || callee(&to).ends_with('!')) && !lent_to_macro { skip(arrow, "macro"); continue; }
@@ -3625,10 +3681,11 @@ fn model_arrow_events(
                     // model's, else the event's own.)
                     let title = titles.remove(&id).unwrap_or_else(|| match ResourceAccessPoint_extract(&ev) {
                         (ResourceTy::Value(ResourceAccessPoint::Function(f)), ResourceTy::Value(ResourceAccessPoint::Function(t))) =>
-                            super::call_into_call_title(&f, &t),
+                            rec.and_then(|r| r.producer_at()).and_then(|at| typed_handoff(body, at, &f, &t))
+                                .unwrap_or_else(|| super::call_into_call_title(&f, &t)),
                         (f, t) => crate::svg_generator::hover_messages::arrow_full_title(&ev, &f, &t, false, None),
                     });
-                    folded.push((ats, consumers, title, arrow.clone()));
+                    folded.push((ats, consumers, title, arrow.clone(), rv_attrs::external_event_name(&ev)));
                     for map in [&mut identities, &mut paths] { map.remove(&id); }
                     call_titles.remove(&id);
                     loans.remove(&id);
@@ -3643,7 +3700,9 @@ fn model_arrow_events(
                     from_call.push((id, ats));
                 } else if to_fn {
                     let into: BTreeSet<String> = recs.iter().filter_map(|r| r.consumer.clone()).collect();
-                    logos.push((body.function.body.index, row, id, into.clone()));
+                    // (D46.4: a capture's logo is the call its closure goes to.)
+                    let call: BTreeSet<String> = into.iter().cloned().chain(recs.iter().filter_map(|r| r.capture_call.clone())).collect();
+                    logos.push((body.function.body.index, row, id, call));
                     call_inputs.push((row, into.clone(), from_name.clone()));
                     into_call.push((id, into));
                 }
@@ -3659,7 +3718,7 @@ fn model_arrow_events(
         // order, which is the order they are written, never merged by text.)
         {
             let mut groups: BTreeMap<(String, BTreeSet<String>), Vec<usize>> = BTreeMap::new();
-            for (i, (_, consumers, title, _)) in folded.iter().enumerate() { groups.entry((title.clone(), consumers.clone())).or_default().push(i); }
+            for (i, (_, consumers, title, _, _)) in folded.iter().enumerate() { groups.entry((title.clone(), consumers.clone())).or_default().push(i); }
             const ORDINALS: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
             for (_, mut members) in groups.into_iter().filter(|(_, m)| m.len() > 1) {
                 let key = |i: &usize| folded[*i].0.iter().filter_map(|at| at.strip_prefix("bb")).filter_map(|t| {
@@ -3672,9 +3731,9 @@ fn model_arrow_events(
                 for (k, &i) in members.iter().enumerate() {
                     let Some(ordinal) = ORDINALS.get(k) else { break };
                     let title = &folded[i].2;
-                    if let Some(rest) = title.strip_prefix("The value returned by ") {
+                    if let Some((noun, rest)) = title.strip_prefix("The ").and_then(|t| t.split_once(" returned by ")) {
                         if let Some((callee, tail)) = rest.split_once(" is passed to ") {
-                            folded[i].2 = format!("The value returned by the {ordinal} of the {n} calls to {callee} here is passed to {tail}");
+                            folded[i].2 = format!("The {noun} returned by the {ordinal} of the {n} calls to {callee} here is passed to {tail}");
                         }
                     }
                 }
@@ -3690,7 +3749,7 @@ fn model_arrow_events(
         // row, the chain's last call `.unwrap()` a line below, would tell
         // it on the wrong row: that statement gets D46's home on its row.)
         let row_of = |id: usize| logos.iter().find(|(_, _, i, _)| *i == id).map(|(_, row, _, _)| *row);
-        for (ats, consumers, title, arrow) in &folded {
+        for (ats, consumers, title, arrow, event) in &folded {
             let mut at = consumers.clone();
             let mut homed = false;
             for _ in 0..8 {
@@ -3703,7 +3762,7 @@ fn model_arrow_events(
                     }
                     break;
                 }
-                let Some((_, next, _, _)) = folded.iter().find(|(ats, _, _, _)| !ats.is_disjoint(&at)) else { break };
+                let Some((_, next, _, _, _)) = folded.iter().find(|(ats, _, _, _, _)| !ats.is_disjoint(&at)) else { break };
                 if next.is_empty() || *next == at { break; }
                 at = next.clone();
             }
@@ -3711,9 +3770,10 @@ fn model_arrow_events(
                 let row = arrow_row(arrow);
                 let columns = call_inputs.iter().filter(|(r, into, _)| *r == row && !into.is_disjoint(ats)).map(|(_, _, c)| c.clone()).collect();
                 unhomed.push(UnhomedResult { body: body.function.body.index, row, title: title.clone(), arrow: arrow.clone(),
-                    calls: ats.union(consumers).cloned().collect(), columns });
+                    producers: ats.clone(), receivers: consumers.clone(), columns, event });
             }
         }
+        handoffs.extend(folded.iter().map(|(ats, consumers, _, _, _)| (body.function.body.index, ats.clone(), consumers.clone())));
         if contract::enabled() { census.push((body.function.body.index, drawn, skipped)); }
     }
     super::set_given_call_titles(call_titles);
@@ -3722,7 +3782,9 @@ fn model_arrow_events(
     if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
         for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
     }
-    ModelArrows { events: out, ends, titles, transfers, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, census }
+    let free_hash = next_hash + made.len() as u64;
+    let fn_hashes = fns.iter().map(|(name, f)| (name.clone(), *f.hash())).chain(made).collect();
+    ModelArrows { events: out, ends, titles, transfers, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, handoffs, fn_hashes, free_hash, census }
 }
 
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
@@ -11584,9 +11646,8 @@ fn render_with(
     // (Arrows end at dots and the columns' strokes, both drawn by now.)
     let mut arrows = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots, &site_dots);
     let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
-    // D46: each function's statements with no mark of it on their row,
-    // and no call's logo there: its header's, by source line.
-    let mut header_notes: BTreeMap<rustc_hir::def_id::DefIndex, Vec<(usize, String)>> = BTreeMap::new();
+    // D46.4: the ƒ drawn for calls on rows with no mark (`CallMark`).
+    let mut call_marks: Vec<CallMark> = Vec::new();
     // (RV3_CONTRACT: where each such call result went.)
     let mut result_homes: BTreeMap<(rustc_hir::def_id::DefIndex, Arrow), contract::Home> = BTreeMap::new();
     // A temporary has a MIR identity but usually no displayed column (D7).
@@ -12034,6 +12095,14 @@ fn render_with(
             margin_kinds.insert(u.title.clone(), "note:result");
             result_texts.entry((u.row, u.title.clone())).or_default().push(u.arrow.clone());
         }
+        // tr2: a `_` parameter's argument, which no column draws, is stated
+        // on its signature's row (tagged `wild:<position>` for the census).
+        let mut wild_texts: BTreeMap<(usize, String), usize> = BTreeMap::new();
+        for (position, text) in &body.wild_params {
+            margin.entry(body.fn_line).or_default().push(("_".to_owned(), vec![text.clone()], None, MarkIdentity::default()));
+            margin_kinds.insert(text.clone(), "note:wild");
+            wild_texts.insert((body.fn_line, text.clone()), *position);
+        }
         for (row, entries) in margin {
             // D25: a mark stands for an effect or an edge, never for a
             // spelling. Notes that state different fact effects keep their
@@ -12087,7 +12156,8 @@ fn render_with(
                     let dead_row = dead_row || transfer.is_some_and(|t| body.model.never_returning.cuts_transfer(&body.model.transfers[t]));
                     if is_unwind_note(text) && !unwind_notes() { continue; }
                     // (A column as the drawing names it, `data-rv-var`.)
-                    let at_home = |elem: &'static str, var: &str| contract::Home { elem, var: crate::expr_visitor_utils::display_text(var), line };
+                    let at_home = |elem: &'static str, var: &str| contract::Home { elem, var: crate::expr_visitor_utils::display_text(var), line, at: None };
+                    let mut no_home = false;
                     let homed: Option<contract::Home> = 'place: {
                     let mut candidates: Vec<String> = Vec::new();
                     if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) {
@@ -12190,24 +12260,90 @@ fn render_with(
                         append_stroke_note(output, &column, display_row, line, text);
                         break 'place Some(at_home("line", &column));
                     }
-                    // D46: with no mark of the function on the row, the logo of a
-                    // call on the row, the statement's own call first; else the
-                    // function's header, "At L<n>: …", in source order. Never a
-                    // mark on another row, nor of another function.
-                    let calls: BTreeSet<String> = transfer.map(|t| &body.model.transfers[t]).into_iter()
-                        .flat_map(|t| [Some(format!("{:?}", t.at)), t.producer.clone()]).flatten()
-                        .chain(arrows.unhomed.iter().filter(|u| u.body == ix && u.row == row && u.title == *text).flat_map(|u| u.calls.iter().cloned()))
-                        .collect();
+                    // D46.4: with no mark of the function on the row, the ƒ of a
+                    // call on the row, the statement's own call first; else its
+                    // receiving call's ƒ, drawn on the row as rv3 marks a call
+                    // (`CallMark`); else its producing call's ƒ, and where that
+                    // call has none and took its input straight from another
+                    // call, that call's, back along the chain (by MIR location),
+                    // else one drawn for it on the row; else its receiving
+                    // call's on another row. Off its row it reads "At L<n>: …".
+                    // Never a mark of another function: with none, the
+                    // statement has no home, and the census lists it
+                    // (`no_home`).
+                    let own = transfer.map(|t| &body.model.transfers[t]);
+                    let results: Vec<&UnhomedResult> = arrows.unhomed.iter().filter(|u| u.body == ix && u.row == row && u.title == *text).collect();
+                    let producers: BTreeSet<String> = own.and_then(|t| t.producer.clone()).into_iter()
+                        .chain(results.iter().flat_map(|u| u.producers.iter().cloned())).collect();
+                    let receivers: BTreeSet<String> = own.filter(|t| t.how == "argument").map(|t| format!("{:?}", t.at)).into_iter()
+                        .chain(results.iter().flat_map(|u| u.receivers.iter().cloned())).collect();
+                    let calls: BTreeSet<String> = own.map(|t| format!("{:?}", t.at)).into_iter()
+                        .chain(producers.iter().cloned()).chain(receivers.iter().cloned()).collect();
                     let logos: Vec<_> = arrows.logos.iter().filter(|(b, r, _, _)| *b == ix && *r == row).collect();
-                    if let Some(&&(_, _, id, _)) = logos.iter().find(|(_, _, _, at)| !at.is_disjoint(&calls)).or(logos.first()) {
-                        let notes = logo_notes.entry(id).or_default();
-                        let text = upper_first(text);
-                        if !notes.contains(&text) { notes.push(text); }
-                        break 'place Some(at_home("fn", ""));
+                    let row_logo = logos.iter().find(|(_, _, _, at)| !at.is_disjoint(&calls)).or(logos.first()).map(|&&(_, r, id, _)| (r, id));
+                    // (A call's ƒ: the logo of an arrow it gives or takes,
+                    // nearest the row.)
+                    let mark_of = |calls: &BTreeSet<String>| arrows.logos.iter().filter(|(b, _, _, at)| *b == ix && !at.is_disjoint(calls))
+                        .min_by_key(|(_, r, _, _)| (r.abs_diff(row), *r)).map(|&(_, r, id, _)| (r, id));
+                    let producing = || {
+                        let mut at = producers.clone();
+                        for _ in 0..8 {
+                            if let Some(found) = mark_of(&at) { return Some(found); }
+                            let next: BTreeSet<String> = arrows.handoffs.iter().filter(|(b, _, into)| *b == ix && !into.is_disjoint(&at))
+                                .flat_map(|(_, from, _)| from.iter().cloned()).collect();
+                            if next.is_empty() || next == at { break; }
+                            at = next;
+                        }
+                        None
+                    };
+                    // (A call as the source writes it, by MIR location: a
+                    // function's or a method's, not a macro's, an operator's
+                    // or a desugaring's, which rv3 marks with no ƒ.)
+                    let written = |calls: &BTreeSet<String>| calls.iter().find_map(|at| body.model.written_calls.get(at)
+                        .filter(|w| crate::facts::draw_model::operator_written(w).is_none() && !w.ends_with('!'))
+                        .map(|w| (at.clone(), w.trim_end_matches("()").to_owned())));
+                    let name_of = |calls: &BTreeSet<String>| calls.iter().find_map(|at| body.model.written_calls.get(at)).map(|w| w.trim_end_matches("()").to_owned());
+                    let event = match (own, results.first()) {
+                        (Some(t), _) if t.reference && t.source.starts_with("a mutable reference") => "pass_by_mutable_reference",
+                        (Some(t), _) if t.reference => "pass_by_static_reference",
+                        (Some(t), _) if t.how == "copy" => "copy",
+                        (None, Some(u)) => u.event,
+                        _ => rv_attrs::MOVE,
+                    };
+                    // (The ƒ to draw for a call: its MIR location, its name, and
+                    // where the value comes from and goes to.)
+                    let receiving = written(&receivers).map(|(call, name)| (call, name.clone(), name_of(&producers).unwrap_or_default(), name));
+                    let new_producing = || written(&producers).map(|(call, name)| (call, name.clone(), name,
+                        name_of(&receivers).or_else(|| own.map(|t| t.destination.clone())).unwrap_or_default()));
+                    let found = row_logo.map(Ok).or_else(|| receiving.map(Err)).or_else(|| producing().map(Ok))
+                        .or_else(|| new_producing().map(Err)).or_else(|| mark_of(&receivers).map(Ok));
+                    match found {
+                        Some(Ok((logo_row, id))) => {
+                            let notes = logo_notes.entry(id).or_default();
+                            let logo_line = y_of(logo_row).and_then(|(d, _)| rv_attrs::line_of(d, &vd.panel_lines)).unwrap_or(logo_row);
+                            let at_line = format!("At L{line}:");
+                            let (text, at) = if logo_row == row { (upper_first(text), None) }
+                                else if text.starts_with(&at_line) { (text.clone(), Some(line)) }
+                                else { (format!("{at_line} {}", lower_first(text)), Some(line)) };
+                            if !notes.contains(&text) { notes.push(text); }
+                            break 'place Some(contract::Home { elem: "fn", var: String::new(), line: logo_line, at });
+                        }
+                        Some(Err((call, name, var, to))) => {
+                            let index = match call_marks.iter().position(|m| m.body == ix && m.row == row && m.call == call) {
+                                Some(index) => index,
+                                None => {
+                                    call_marks.push(CallMark { body: ix, row, call, name, var, to, event, notes: Vec::new() });
+                                    call_marks.len() - 1
+                                }
+                            };
+                            let text = upper_first(text);
+                            if !call_marks[index].notes.contains(&text) { call_marks[index].notes.push(text); }
+                            break 'place Some(contract::Home { elem: "fn", var: String::new(), line, at: None });
+                        }
+                        None => {}
                     }
-                    let header = header_notes.entry(ix).or_default();
-                    if !header.iter().any(|(l, t)| *l == line && t == text) { header.push((line, text.clone())); }
-                    break 'place Some(at_home("fn_header", fn_name(body)));
+                    no_home = true;
+                    break 'place None;
                     };
                     // (The transport's receipt is on the mark that states
                     // it, the census's target: D46 put it there.)
@@ -12215,12 +12351,28 @@ fn render_with(
                     // that row is stated nowhere, N2.)
                     let Some(homed) = homed else {
                         if contract::enabled() { if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { contract::transport(body, transfer, None); } }
+                        // (D46.4: no home: the census lists what it states.)
+                        if no_home && contract::enabled() {
+                            if transfer.is_some() { contract::transport_has_no_home(); }
+                            for transfer in try_transports.get(&(row, text.clone())).into_iter().flatten() {
+                                contract::transport(body, transfer, None);
+                                contract::transport_has_no_home();
+                            }
+                            let kind = margin_kinds.get(text).copied().unwrap_or(if transfer.is_some() { "note:transfer" } else { "note:drop" });
+                            contract::no_home(body.fn_line, line, kind, text);
+                            for id in note_drops.get(&(row, name.clone(), text.clone())).into_iter().flatten() { contract::drop_has_no_home(id); }
+                            for id in d53_statements.get(&(row, name.clone(), text.clone())).into_iter().flatten() { contract::transfer_has_no_home(id); }
+                            for arrow in result_texts.get(&(row, text.clone())).into_iter().flatten() { contract::result_has_no_home(body.fn_line, arrow); }
+                        }
                         continue;
                     };
                     // (tr2: the sentence where it went, tagged with the effects
                     // of its note; a dot's own lines are tagged with the dot.)
                     if contract::enabled() && homed.elem != "dot" {
                         contract::statement(body.fn_line, homed.elem, &homed.var, homed.line, identity.effects.clone(), text);
+                    }
+                    if let Some(position) = wild_texts.get(&(row, text.clone())) {
+                        contract::statement(body.fn_line, homed.elem, &homed.var, homed.line, vec![format!("wild:{position}")], text);
                     }
                     if contract::enabled() {
                         if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) {
@@ -12392,16 +12544,27 @@ fn render_with(
         let panel = if dot.is_member { &mut entry.1 } else { &mut entry.0 };
         panel.dots.push_str(&svg);
     }
-    // tr2: a `_` parameter's argument, which no column draws, on its
-    // function's header (tagged `wild:<position>` for the census).
-    for body in bodies {
-        for (position, text) in &body.wild_params {
-            let header = header_notes.entry(body.function.body.index).or_default();
-            if !header.iter().any(|(l, t)| *l == body.fn_line && t == text) { header.push((body.fn_line, text.clone())); }
-            contract::statement(body.fn_line, "fn_header", fn_name(body), body.fn_line, vec![format!("wild:{position}")], text);
-        }
+    // D46.4: the ƒ drawn for calls on rows with no other mark, where the
+    // function's first column's logos go, side by side in the order their
+    // statements come.
+    let mut slots: BTreeMap<(rustc_hir::def_id::DefIndex, usize), i64> = BTreeMap::new();
+    // (A callee with no hash of its own gets a fresh one, so its ƒ has a colour.)
+    let mut hashes = arrows.fn_hashes.clone();
+    for mark in &call_marks {
+        let fresh = arrows.free_hash + hashes.len() as u64;
+        let hash = *hashes.entry(mark.name.clone()).or_insert(fresh);
+        let Some((display_row, y)) = y_of(mark.row) else { continue };
+        let left = columns.iter().filter(|((b, _), _)| *b == mark.body).map(|(_, (_, x))| *x).reduce(f64::min);
+        let slot = slots.entry((mark.body, mark.row)).or_default();
+        let x = left.map_or(35, |x| x.round() as i64 - 35) + *slot * 24;
+        *slot += 1;
+        let data = FunctionLogoData {
+            x, y: y + 5, hash,
+            title: format!("{}: {}", styled_name_html(&mark.name), mark.notes.join(". ")),
+            rv: Rv::new(rv_attrs::FN).event(mark.event).var(&mark.var).to(&mark.to).row(display_row).attrs(),
+        };
+        output.get_mut(&-1).unwrap().0.dots.push_str(&registry.render("function_logo_template", &data).unwrap());
     }
-    let width = width.max(function_headers(output, bodies, vd, layout, &columns, &y_of, &header_notes, registry));
     if contract::enabled() { run_censuses(bodies, vd, &arrows.census, &result_homes); }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
@@ -12511,56 +12674,6 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
         (None, call) => format!("The {kind}borrow of {lender} that {0} took ends when {0} returns", styled_name_html(call.rsplit("::").next().unwrap_or(call))),
     };
     Some((lender_column?, text))
-}
-
-/// D46: each function's header in the timeline, on the row above its
-/// signature beside its columns' labels (where its first column's would
-/// be, with none), for the statements of the function that have no mark
-/// of it on their row and no call's logo there: "At L<n>: …", in source
-/// order. Returns the width the panel needs for them.
-#[allow(clippy::too_many_arguments)]
-fn function_headers(
-    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    bodies: &[SingleBody],
-    vd: &VisualizationData,
-    layout: &BTreeMap<u64, TimelineColumnData>,
-    columns: &BTreeMap<(rustc_hir::def_id::DefIndex, String), (u64, f64)>,
-    y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
-    headers: &BTreeMap<rustc_hir::def_id::DefIndex, Vec<(usize, String)>>,
-    registry: &Handlebars,
-) -> i32 {
-    let mut width = 0;
-    for (index, notes) in headers {
-        let Some(body) = bodies.iter().find(|b| b.function.body.index == *index) else { continue };
-        let Some((row, signature_y)) = y_of(body.fn_line) else { continue };
-        let mut notes = notes.clone();
-        notes.sort_by_key(|(line, _)| *line);
-        let lines: Vec<(Option<usize>, String)> = notes.iter().map(|(line, text)| {
-            let at = format!("At L{line}:");
-            (None, if text.starts_with(&at) { text.clone() } else { format!("{at} {}", lower_first(text)) })
-        }).collect();
-        // (Beside its columns' labels, on their row; else the first
-        // column's place on the row above the signature.)
-        let label_half = |c: &TimelineColumnData| {
-            let shown = crate::expr_visitor_utils::display_text(&c.name).chars().count() as i64;
-            label_half_width(if c.is_ref { 2 * shown + 2 } else { shown })
-        };
-        let own: Vec<(u64, &TimelineColumnData)> = columns.iter().filter(|((b, _), _)| b == index)
-            .filter_map(|(_, (hash, _))| Some((*hash, layout.get(hash)?))).collect();
-        let y = own.iter().filter_map(|(hash, _)| vd.fn_start_lines.get(hash).map(|&line| get_y_axis_pos(line) - LINE_SPACE * header_rows_up(&vd.raised_headers, *hash)))
-            .min().unwrap_or(signature_y - LINE_SPACE);
-        let name = format!("fn {}", fn_name(body));
-        let half = label_half_width(name.chars().count() as i64);
-        let left = own.iter().map(|(_, c)| c.x_val + label_half(c) + LABEL_GAP).max().unwrap_or(70 - label_half_width(1));
-        let data = ResourceAccessPointLabelData {
-            x_val: left + half, y_val: y, hash: String::new(), name,
-            title: merged_dot_title(&lines),
-            rv: Rv::new(rv_attrs::FN_HEADER).var(fn_name(body)).row(row).attrs(),
-        };
-        output.get_mut(&-1).unwrap().0.labels.push_str(&registry.render("fn_header_template", &data).unwrap());
-        width = width.max((left + 2 * half + LABEL_GAP) as i32);
-    }
-    width
 }
 
 #[cfg(test)]

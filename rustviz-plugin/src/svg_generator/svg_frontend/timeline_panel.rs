@@ -778,9 +778,6 @@ fn prepare_registry(registry: &mut Handlebars) {
     
     let label_template =
         "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle\" data-hash=\"{{hash}}\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
-    // D46: a function's header, set apart from its columns' labels.
-    let fn_header_template =
-        "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle; font-style:italic; fill:var(--rv-comment)\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
     let dot_template =
         "        <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\" data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}/>\n";
     // Used for Owner end-of-scope dots when the owner is still
@@ -855,9 +852,6 @@ fn prepare_registry(registry: &mut Handlebars) {
     );
     assert!(
         registry.register_template_string("label_template", label_template).is_ok()
-    );
-    assert!(
-        registry.register_template_string("fn_header_template", fn_header_template).is_ok()
     );
     assert!(
         registry.register_template_string("dot_template", dot_template).is_ok()
@@ -6015,9 +6009,11 @@ pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<String>>) {
 
 /// D43/D46: a call's logo title with the statements it carries in the
 /// single renderer: the results of calls passed straight into it, and its
-/// row's statements that have no mark of their function there.
+/// row's statements that have no mark of their function there. (D46.4: a
+/// statement about another row, "At L<n>: …", is a sentence of its own.)
 fn with_logo_notes(title: String, id: usize) -> String {
     match given_arrow(id).then(|| ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned())).flatten() {
+        Some(notes) if notes.first().is_some_and(|n| n.starts_with("At L")) => format!("{title}. {}", notes.join(". ")),
         Some(notes) if !notes.is_empty() => format!("{title}: {}", notes.join(". ")),
         _ => title,
     }

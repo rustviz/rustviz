@@ -553,6 +553,12 @@ pub(crate) struct ArrowRecord {
     /// The receiver's MIR local; a shared display name is not its identity.
     #[serde(skip)]
     pub callable_local: Option<Local>,
+    /// D46.4: a capture into a closure the program passes straight to a
+    /// call (`thread::spawn(move || …)`): that call's location, the one
+    /// call whose arguments move the closure aggregate's temporary. (The
+    /// capture's record has no `consumer`: it reaches the closure.)
+    #[serde(skip)]
+    pub capture_call: Option<String>,
 }
 
 impl ArrowRecord {
@@ -636,6 +642,19 @@ pub(crate) fn occurrence_protocol<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at
         if explicit { return None; }
     }
     Some(tag)
+}
+
+/// D46.4: the call a closure aggregate built at `at` is passed straight
+/// to (`thread::spawn(move || …)`): the one call whose arguments move the
+/// aggregate's temporary. `None` for a closure bound to a variable.
+fn capture_call(body: &Body<'_>, facts: &BodyFacts, at: rustc_middle::mir::Location) -> Option<String> {
+    let StatementKind::Assign(a) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+    let local = a.0.as_local().filter(|l| !facts.bindings.locals.contains_key(l))?;
+    let mut calls = body.basic_blocks.iter_enumerated().filter(|(_, data)| matches!(&data.terminator().kind,
+        TerminatorKind::Call { args, .. } if args.iter().any(|arg| arg.node.place().is_some_and(|p| p.as_local() == Some(local)))))
+        .map(|(block, _)| body.terminator_loc(block));
+    let call = calls.next()?;
+    calls.next().is_none().then(|| format!("{call:?}"))
 }
 
 /// Select a fact's operand at a multi-operand instruction. Exact labels
@@ -1719,8 +1738,9 @@ pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Ope
 
 /// D17: the name a clause gives a call's result: its callee as the source
 /// writes it, from the call's own spans. A path keeps its path
-/// (`String::from`, `Vec::new`), a method call its receiver (`s.clone`,
-/// `a.iter().zip`), a called expression is its text (`f` for a closure),
+/// (`String::from`, `Vec::new`), a method call its receiver (`s.clone`)
+/// unless that is itself a call's value (D46.4: `a.iter().zip` is `zip`),
+/// a called expression is its text (`f` for a closure),
 /// a macro is its name (`vec!`); generic arguments are left out. `None` for
 /// a call the source doesn't write as one (an operator, a desugaring).
 ///
@@ -1761,7 +1781,45 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     // receiver: only a method call's text before `fn_span` ends with `.`.)
     let Some(receiver) = receiver.trim_end().strip_suffix('.') else { return Some(head) };
     let receiver = receiver.trim_end();
+    // (D46.4: a receiver that is itself a call's or a macro's value is a
+    // chain, which no clause quotes as a name: `join`, not
+    // `thread::spawn(move || …).join`.)
+    if written_chain(receiver) { return Some(head); }
     (!receiver.is_empty()).then(|| format!("{}.{head}", without_generic_args(receiver)))
+}
+
+/// D46.4: whether a method call's written receiver is a call's or a
+/// macro's value (`thread::spawn(..)`, `o.as_mut()`, `vec![1]`,
+/// `Some(&a)`): an argument list or a macro's delimiter outside a literal.
+/// A place (`s`, `self.items`, `(*b)`, `v[0]`) is none.
+fn written_chain(receiver: &str) -> bool {
+    let (mut previous, mut quoted, mut escaped) = (' ', false, false);
+    for c in receiver.chars() {
+        if quoted {
+            if escaped { escaped = false } else if c == '\\' { escaped = true } else if c == '"' { quoted = false }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' if previous.is_alphanumeric() || matches!(previous, '_' | '>' | ')' | ']' | '!') => return true,
+            '[' | '{' if previous == '!' => return true,
+            _ => {}
+        }
+        if !c.is_whitespace() { previous = c; }
+    }
+    false
+}
+
+/// D46.4: a call result's type as a hand-off statement names it ("the
+/// `JoinHandle` returned by `thread::spawn`"): an ADT by its name, a scalar
+/// by its own; `None` for any other type (a reference, a tuple, `()`).
+pub(crate) fn result_type_name<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<String> {
+    use rustc_middle::ty::TyKind;
+    match ty.kind() {
+        TyKind::Adt(def, _) => Some(tcx.item_name(def.did()).to_string()),
+        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) => Some(ty.to_string()),
+        _ => None,
+    }
 }
 
 /// D19: the expression an overloaded operator's call is written as, its
@@ -4532,6 +4590,10 @@ pub(crate) struct BodyModel {
     /// by call occurrence (`bb3[4]`).
     #[serde(skip)]
     pub written_calls: BTreeMap<String, String>,
+    /// D46.4: each call's result type as a hand-off names it
+    /// (`result_type_name`), by call occurrence.
+    #[serde(skip)]
+    pub result_types: BTreeMap<String, String>,
     /// D31 (b): bindings that go out of scope at the end of each pass of a
     /// loop (`Routes::pass_locals`).
     #[serde(skip)]
@@ -6441,10 +6503,14 @@ impl BodyModel {
         let mut call_kinds = BTreeMap::new();
         let mut rc_calls = BTreeMap::new();
         let mut written_calls = BTreeMap::new();
+        let mut result_types = BTreeMap::new();
         for (block, data) in body.basic_blocks.iter_enumerated() {
-            if let TerminatorKind::Call { func, fn_span, .. } = &data.terminator().kind {
+            if let TerminatorKind::Call { func, fn_span, destination, .. } = &data.terminator().kind {
                 if let Some(name) = written_callee_at(tcx, body, body.terminator_loc(block)) {
                     written_calls.insert(format!("{:?}", body.terminator_loc(block)), name);
+                }
+                if let Some(name) = result_type_name(tcx, destination.ty(body, tcx).ty) {
+                    result_types.insert(format!("{:?}", body.terminator_loc(block)), name);
                 }
                 if let Some(rc) = func.const_fn_def().and_then(|(def, args)| crate::expr_visitor_utils::rc_call_of_def(&tcx, def, args)) {
                     rc_calls.insert(format!("{:?}", body.terminator_loc(block)), rc);
@@ -6509,7 +6575,7 @@ impl BodyModel {
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
                 effect: None, condition: None, wrapped_in: None, alternative: None,
-                operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None,
+                operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None, capture_call: None,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -6867,6 +6933,7 @@ impl BodyModel {
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, place);
                         rec.transfer = forced_transfer.unwrap_or(transfer);
+                        if rec.transfer == "capture" { rec.capture_call = capture_call(body, facts, ev.occurrence.at); }
                         rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, place.ty(body, tcx).ty));
                         rec.copy_value = rec.value_type.map(|t| t.copy);
                     }
@@ -9767,7 +9834,7 @@ impl BodyModel {
                 }
                 columns
             },
-            drop_records, call_kinds, rc_calls, written_calls, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
+            drop_records, call_kinds, rc_calls, written_calls, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, release_notes, coverage, fn_line: function.line, effects, branch_rows,

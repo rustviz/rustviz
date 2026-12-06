@@ -57429,9 +57429,10 @@ fn issue_1966_checked_only_arm_keeps_its_own_stroke() {
     if single_mode() {
         // D15: `if true` makes the else arm dead; x has no stroke or dot there, and the note says the code never runs.
         assert!(rv_elements(&svg, "x@L10:dot:").is_empty());
-        // (D44, vis2: no margin note; the statement is on the nearest later
-        // mark, "At L10: the code on L10 never runs …".)
-        assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("The code on L10 never runs") || t.contains("At L10: the code on L10 never runs")), "the dead-region note");
+        // (D44, vis2: no margin note. D46.4, migrated per D39: main draws
+        // no mark beside the dead `else` and no call there has an ƒ, so with
+        // no function header the note has no home: the census lists it.)
+        assert!(stated_nowhere("basic_if3", 10, &["The code on L10 never runs"]), "the dead-region note");
         return;
     }
     let marks = rv_elements(&svg, "x@L10:dot:mutable_lend");
@@ -58774,8 +58775,9 @@ fn value_origins_nested_same_function_calls() {
         ("rv3_value_origins", "identity>nested@L30:fn:move", "identity", "identity"),
     ] {
         let tip = origin_tip(fixture, id);
-        // (D17: the producer is named as written, `add`, not `add()`.)
-        assert!(tip.contains(&format!("The value returned by {producer} is passed to {consumer}")), "{tip}");
+        // (D17: the producer is named as written, `add`, not `add()`; D46.4,
+        // migrated per D39: a hand-off names its type, `String`.)
+        assert!(tip.contains(&format!("The String returned by {producer} is passed to {consumer}")), "{tip}");
         assert!(!tip.contains("Partial"), "the whole call result is passed: {tip}");
     }
 }
@@ -60609,13 +60611,15 @@ fn single_m0_value_identity() {
         ("arm_one_line_borrow_return_710", "get>x@L4:arrow:copy",
             "Copy of the Some payload of the value returned by v.get to x",
             "x receives the value returned by v.get"),
+        // (D46.4, migrated per D39: named by its callee, not the chain.)
         ("if_let_temp_exit_fork_1360", "pop>s@L12:arrow:move",
-            "Move of the Some payload of the value returned by make().pop to s",
-            "Move from pop to s"),
+            "Move of the Some payload of the value returned by pop to s",
+            "make().pop"),
         // (vis3, D43: a call's result passed into a call has no arrow; the
         // receiving call's logo, on its arrow into the column, states it.)
+        // (D46.4, migrated per D39: a hand-off names its type.)
         ("book/x14_nested_string_fn", "shout>s@L6:fn:move",
-            "The value returned by shout is passed to shout", "Move from shout to s"),
+            "The String returned by shout is passed to shout", "Move from shout to s"),
         ("box_contents_move", "Box::new>b@L4:fn:move",
             "The value returned by String::from is moved into a P value, which is passed to Box::new || The value returned by String::from is moved into a P value passed to Box::new",
             "The value returned by String::from is passed to Box::new"),
@@ -61628,6 +61632,21 @@ fn tr1_transfer_clause(fixture: &str, required: &[&str]) {
         "{fixture}: no carrying mark states {required:?}");
 }
 
+/// D46.4: a statement with no home (its function draws no mark on its row,
+/// and no call's ƒ can carry it) is stated nowhere, and the census lists it
+/// as the `no_home` limitation, with its text: whether `fixture` lists one
+/// about `line` saying each of `phrases`, and states it on no mark.
+fn stated_nowhere(fixture: &str, line: u64, phrases: &[&str]) -> bool {
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let Some(contract) = rv.facts().map(|f| f["contract"].clone()) else { return false };
+    let marks = common::contract::svg_marks(&svg);
+    let homes = common::contract::svg_homes(&svg);
+    let listed = contract["no_homes"].as_array().into_iter().flatten()
+        .any(|n| n["line"].as_u64() == Some(line) && phrases.iter().all(|p| n["text"].as_str().is_some_and(|t| has_note(t, p))));
+    listed && !marks.iter().map(|m| &m.text).chain(&homes).any(|t| phrases.iter().all(|p| has_note(t, p)))
+}
+
 #[test]
 fn tr1_tuple_swap_names_final_receiver() {
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["Move from the value previously taken from left to right"]);
@@ -61672,12 +61691,17 @@ fn tr1_macro_element_has_final_source() {
 }
 #[test]
 fn tr1_static_reference_has_caller_receipt() {
-    tr1_transfer_clause("return_static_ref", &["PRIMES[0]", "returned to the caller"]);
+    // (D46.4, migrated per D39: `fn first_prime() -> &'static u32 { &PRIMES[0] }`
+    // draws no mark and calls nothing; with no function header, the
+    // statement has no home, and the census lists it.)
+    if !single_mode() { return; }
+    assert!(stated_nowhere("return_static_ref", 15, &["PRIMES[0]", "returned to the caller"]), "return_static_ref: L15's return not listed as no_home");
 }
 
 #[test]
 fn tr1_macro_input_and_return_keep_receipts() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["the value returned by make", "passed to format!"]);
+    // (D46.4, migrated per D39: a hand-off names its type.)
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["the String returned by make", "passed to format!"]);
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["the value returned by format!", "returned to the caller"]);
 }
 
@@ -62260,11 +62284,12 @@ fn single_n2_notes_follow_compiler_reachability() {
     assert!(tip("k@L57-61:line:").contains("This path goes around L58\u{2013}L60, code that never runs"), "{}", tip("k@L57-61:line:"));
     // Nothing drawn beside the dead `else` (`nothing_beside` draws no column
     // at all): (vis3, D44) no margin glyph, and with no mark of its own row
-    // or a later one, the note isn't put on an earlier mark (G6). (D46: it
-    // is its function's header's, "At L69: …", which names its row.)
-    assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.kind != "fn_header" && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
+    // or a later one, the note isn't put on an earlier mark (G6). (D46.4,
+    // migrated per D39: with no function header, it has no home: the census
+    // lists it, `no_home`.)
+    assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
     assert!(common::marks::marks(&svg).iter().all(|m| m.kind != "note"), "D44: no margin glyphs");
-    assert!(tip("nothing_beside@L65:fn_header").contains("At L69: the code from L68 to L69 never runs"), "D46: {}", tip("nothing_beside@L65:fn_header"));
+    assert!(stated_nowhere("n2_note_lanes", 69, &["the code from L68 to L69 never runs"]), "D46.4: L69's note not listed as no_home");
 }
 
 // N2 censuses: a `let … else` binding's note is owed on the row its store
@@ -63086,7 +63111,9 @@ fn single_intu9_call_results_name_the_callee_as_written() {
         // A receipt at the end of a method chain: `v1.iter().map(|x| x + 1).collect()`.
         // (vis3, D43: the map -> collect arrow, between two calls with no
         // column, is no longer drawn; its title is on collect's logo, below.)
-        ("book/c13_06_iter_map_collect", "v2@L3:dot:", "v2 receives the value returned by v1.iter().map(|x| x + 1).collect", "collect()"),
+        // (D46.4, migrated per D39: a call is named by its callee, never by
+        // the chain it ends.)
+        ("book/c13_06_iter_map_collect", "v2@L3:dot:", "v2 receives the value returned by collect", "v1.iter().map(|x| x + 1).collect"),
         // A closure's call, stated on the closure's dot: `f()` returned.
         ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value returned by f", "f() returns"),
         // A call's whole result taken out of a tuple: `let (pa, pb) = (a.as_ptr(), b.as_ptr());`.
@@ -63102,7 +63129,8 @@ fn single_intu9_call_results_name_the_callee_as_written() {
     let svg = run_with_local_backend("book/c13_06_iter_map_collect").timeline_panel_string();
     assert!(rv_elements_by_id(&svg, "map>collect@").is_empty(), "D43: no call-to-call arrow");
     // (Its title is on collect's logo, on collect's arrow into v2.)
-    check_review_tip(&svg, "collect>v2@L3:fn:move", &["The value returned by v1.iter().map is passed to collect"], &["map()"]);
+    // (D46.4, migrated per D39: by callee and type, never by the chain.)
+    check_review_tip(&svg, "collect>v2@L3:fn:move", &["The Map returned by map is passed to collect"], &["map()", "v1.iter().map"]);
     // No result clause in these programs still names a call by its bare
     // item with `()` ("the value returned by from()").
     for fixture in ["book/c4_01_clone", "book/c10_03_trait_impl", "book/c13_06_iter_map_collect", "book/c15_02_cons_list"] {
@@ -64417,7 +64445,8 @@ fn single_fx2_item3_constructor_destinations_name_payloads_in_words() {
 fn single_fx2_item10_constructs_and_method_results_are_named_as_written() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let tips = fx2_tips("fx2_ver9_wording");
-    fx2_says(&tips, "the value returned by a.parse is passed to the ? operator");
+    // (D46.4: a hand-off names the result by callee and type.)
+    fx2_says(&tips, "the Result returned by a.parse is passed to the ? operator");
     fx2_never_says(&tips, "passed to branch");
     fx2_says(&tips, "is passed to the for loop");
     fx2_never_says(&tips, "passed to into_iter");
@@ -66528,12 +66557,15 @@ fn d46_statements_have_a_home_in_their_function_on_their_row() {
     // (Step 2: make has no column; its receipt is on String::from's logo.)
     check_review_tip(&svg, "String::from>caller@L8:fn:", &["The value returned by String::from is returned to the caller"], &[]);
     check_review_tip(&svg, "n@L11:dot:", &["n is a copy of the caller's value"], &["At L8", "returned by String::from"]);
-    // (Step 1: len's result goes straight into show, on v's dot on its row.)
-    check_review_tip(&svg, "v@L27:dot:", &["The value returned by v.len is passed to show"], &[]);
-    // (Step 3: no column and no call's logo on L21: header_only's header.)
-    check_review_tip(&svg, "header_only@L20:fn_header", &["At L21: the value returned by id is passed to show"], &[]);
+    // (Step 1: len's result goes straight into show, on v's dot on its row;
+    // D46.4 names it by callee and type.)
+    check_review_tip(&svg, "v@L27:dot:", &["The usize returned by v.len is passed to show"], &["The value returned by v.len"]);
+    // (D46.4, migrated per D39: no column and no call's logo on L21: the
+    // receiving call's ƒ, show's, drawn on its row; no function header.)
+    check_review_tip(&svg, "id>show@L21:fn:copy", &["show: The usize returned by id is passed to show"], &["At L21"]);
+    assert!(!svg.contains("fn_header"), "D46.4: no function header");
     // No mark of a column states another row's statement ("At L<n>:" for
-    // another n); only a header does, and only its own function's rows.
+    // another n).
     for m in common::contract::svg_marks(&svg) {
         for (i, _) in m.text.match_indices("At L") {
             let n: String = m.text[i + 4..].chars().take_while(char::is_ascii_digit).collect();
@@ -66546,9 +66578,9 @@ fn d46_statements_have_a_home_in_their_function_on_their_row() {
     let missing = |judged: &[common::contract::Judged]| judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:result" || k == "census:receipt"))
         .map(|j| j.missing.len()).sum::<usize>();
     assert_eq!(missing(&common::contract::check(fixture, &svg, &contract)), 0, "every receipt and call result stated");
-    // (Control: without the header's statement, the census misses it.)
-    let bare = svg.replace("At L21:", "At L22:");
-    assert_eq!(missing(&common::contract::check(fixture, &bare, &contract)), 1, "the header's statement is what states it");
+    // (Control: with show's ƒ moved off L21, the census misses its statement.)
+    let bare = svg.replace("data-rv-to=\"show\" data-rv-line=\"21\"", "data-rv-to=\"show\" data-rv-line=\"22\"");
+    assert_eq!(missing(&common::contract::check(fixture, &bare, &contract)), 1, "show's ƒ's statement is what states it");
 }
 
 /// cx-rv3-hm1 (intO §5.2): one dot ending several loans for different
@@ -67384,12 +67416,13 @@ fn cn2w2_a_ref_parameter_names_the_callers_argument() {
 
 /// cx-rv3-cn2w2 (T122): `r.take(\n r.len()\n)`: the value r.len returns is
 /// passed to take, stated on take's mark on its row (D43). (Already true on
-/// intQ; pinned so the transfer census item stays stated.)
+/// intQ; pinned so the transfer census item stays stated.) (D46.4, migrated
+/// per D39: a hand-off names the result by callee and type, `usize`.)
 #[test]
 fn cn2w2_a_call_result_passed_into_a_multiline_call_is_stated() {
     if !single_mode() { return; }
     let svg = run_with_local_backend("reference_two_phase_reservation_1861").timeline_panel_string();
-    check_review_tip(&svg, "r@L35:call:pass_by_mutable_reference", &["The value returned by r.len is passed to take"], &[]);
+    check_review_tip(&svg, "r@L35:call:pass_by_mutable_reference", &["The usize returned by r.len is passed to take"], &["The value returned by r.len"]);
 }
 
 /// cx-rv3-lf1 (K05): `(a, _) = if c { (make(), make()) } else { .. };`
@@ -67851,14 +67884,17 @@ fn tr2_garbled_temporary_labels_name_what_is_borrowed() {
 }
 
 /// cx-rv3-tr2 (tr1 §6 class 4): a `_` parameter takes the caller's
-/// argument with no binding and no column: its function's header says so
-/// (rustc: `fn consume(_: D)` drops the argument when it returns, after
-/// "in consume"; E0382 using the argument after the call; `probes/q4*`).
+/// argument with no binding and no column: a mark on its signature's row
+/// says so (rustc: `fn consume(_: D)` drops the argument when it returns,
+/// after "in consume"; E0382 using the argument after the call;
+/// `probes/q4*`). (D46.4, migrated per D39: `consume` draws no mark, and
+/// there is no function header any more: the census lists the statement
+/// as having no home.)
 #[test]
 fn tr2_a_wildcard_parameter_states_the_callers_argument() {
     if !single_mode() { return; }
-    let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
-    check_review_tip(&svg, "consume@L1:fn_header", &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"], &[]);
+    assert!(stated_nowhere("folded_join_1966", 1, &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"]),
+        "folded_join_1966: consume's `_` parameter not listed as no_home");
 }
 
 /// cx-rv3-tr2 (D53, tr1 §6 class 2): an end on an arm's path names whose
@@ -67877,13 +67913,14 @@ fn tr2_an_end_on_an_arm_path_names_its_holder() {
 /// which names its lender but not refs, the holder that keeps the
 /// reference: the census needs a sentence tagged with that borrow naming
 /// refs, and finds it on t1's dot. The `_` parameter's arrival is typed the
-/// same way, by its header sentence.
+/// same way; with no mark to carry it (D46.4), it is the `no_home`
+/// limitation.
 #[test]
 fn tr2_the_census_types_statements_by_effect_and_role() {
     if !single_mode() { return; }
     use common::contract::check;
     for (fixture, class, var, role) in [("iter_mut_holder_1399", "borrow", "t1", "holder named by dot t1@L14 (refs)"),
-        ("folded_join_1966", "param", "_", "destination named by fn_header")] {
+        ("folded_join_1966", "param", "_", "limitation:no_home")] {
         let rv = run_with_local_backend(fixture);
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
         let judged = check(fixture, &rv.timeline_panel_string(), contract);
