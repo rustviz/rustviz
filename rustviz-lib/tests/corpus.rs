@@ -32717,11 +32717,11 @@ fn initialized_reference_can_stop_holding_a_loan_1862() {
 #[test]
 fn original_reborrow_and_current_holder_1862() {
     let svg = run_with_local_backend("reborrow_chain_ends_1415").timeline_panel_string();
-    // D39: R-required (left failing): m's stroke at L30 (L60) says "mutably
-    // borrowed by m2 through m" but not who keeps the loan live once m2 is
-    // last used (h at L30, m3 at L60): contract Owner stroke, Borrowed by
-    // whom: D2 wording when the named holder isn't the live one (single
-    // renderer).
+    // (lfK, K2: resolved. m's stroke is cut where the live carrier of the
+    // loan changes, `loan_seams`: from L30 (L60) m2 is no longer used and h
+    // (m3) keeps the loan live, so the stroke from there says who took the
+    // reborrow and who keeps it. Was R-required: the one stroke said
+    // "mutably borrowed by m2 through m" through rows where m2 was dead.)
     for (row, current) in [(30, "h"), (60, "m3")] {
         let (_, tips) = column_line_at(&svg, "m", row);
         assert!(tips[0].contains("m2 took the original mutable reborrow") &&
@@ -32734,8 +32734,8 @@ fn stale_holder_without_a_named_replacement_1862() {
     let svg = run_with_local_backend("reference_loan_holders_1862").timeline_panel_string();
     let (state, tips) = column_line_at(&svg, "r", 24);
     assert_eq!(state, "revoked_privilege");
-    // D39/D57: R-required (left failing): see reborrow_origin_survives_an_unnamed_carrier_1862;
-    // r@L20-27 names first, dead after L22, as the current borrower.
+    // (lfK, K2: resolved; see reborrow_origin_survives_an_unnamed_carrier_1862.
+    // r@L20-27 named first, dead after L22, as the current borrower.)
     assert!(tips[0].contains("mutably borrowed") && !tips[0].contains("mutably borrowed by first"), "{tips:?}");
 }
 
@@ -32755,10 +32755,10 @@ fn sibling_reassignment_does_not_hide_the_live_holder_1862() {
         .filter(|n| n.attribute("data-rv-kind") == Some("branch_line") && n.attribute("data-rv-var") == Some("r"))
         .filter(|n| n.attribute("data-rv-line-end") == Some("13"))
         .flat_map(|n| timeline_tooltips(&svg[n.range()])).collect();
-    // D39/D57: R-required (left failing): r@L11-13 names m as the borrower
-    // through L13, but m's last use is L12 (`Holder { view: &*m }`) and h
-    // keeps the loan live after it (D23/D2: name the live keeper; jg1's
-    // original_reborrow_and_current_holder_1862 root cause).
+    // (lfK, K2: resolved. r@L11-13 named m as the borrower through L13, but
+    // m's last use is L12 (`Holder { view: &*m }`) and h keeps the loan
+    // live after it; the stroke is now cut at L12 and its L12-13 part names
+    // h.view, D23/D2.)
     assert!(titles.iter().any(|t| t.contains("tracks this borrow through h")), "{titles:?}");
     assert!(!titles.iter().any(|t| t.contains("mutably borrowed by m")), "{titles:?}");
 }
@@ -32767,18 +32767,46 @@ fn sibling_reassignment_does_not_hide_the_live_holder_1862() {
 fn reborrow_origin_survives_an_unnamed_carrier_1862() {
     let svg = run_with_local_backend("reference_loan_holders_1862").timeline_panel_string();
     let (_, tips) = column_line_at(&svg, "r", 24);
-    // D39/D57: R-required (left failing): at L24 first is dead (last used at
-    // L22); the loan lives on in the unnamed `&*first` passed to read. The
-    // stroke says "mutably borrowed by first through r", a stale holder
-    // (D23/D2; stale_holder_without_a_named_replacement_1862 forbids it);
-    // wanted: who took the original reborrow, without naming first as its
-    // current holder.
+    // (lfK, K2: resolved.) At L24 first is dead (last used at L22); the
+    // loan lives on in the unnamed `&*first` passed to read. The stroke said
+    // "mutably borrowed by first through r", a stale holder (D23/D2;
+    // stale_holder_without_a_named_replacement_1862 forbids it); r's stroke
+    // is now cut at L22 and from there says who took the original reborrow.
     assert!(tips[0].contains("first took the original mutable reborrow"), "{tips:?}");
 
     // The match scrutinee supplies s, which is only bound on the next row.
     let svg = run_with_local_backend("rv3_issues/1638_match_mut_ref_of_ref_var").timeline_panel_string();
     let (_, tips) = column_line_at(&svg, "r", 4);
     assert!(tips[0].contains("This borrow supplies the reference for s") && !tips[0].contains("mutably borrowed by s"), "{tips:?}");
+}
+
+/// lfK (K2, stale holders): a reference's stroke names as the borrower
+/// only a holder that keeps the loan on every row it spans. The facts give
+/// each boundary's live carriers of a loan (`reference_carriers`: Polonius
+/// origins at that point, so a reborrow's holder drops out once it is last
+/// used and a later holder keeps the loan); the stroke is cut where they
+/// change. Each forbidden text below was drawn by lfJ over rows where the
+/// named holder was dead (rustc: no use of it follows; the loan is live
+/// only through the later holder).
+#[test]
+fn lfk_a_stroke_names_only_the_holder_that_keeps_the_loan_on_its_rows() {
+    let svg = run_with_local_backend("reborrow_chain_ends_1415").timeline_panel_string();
+    for (row, live) in [(30, "h.r"), (60, "m3"), (61, "r")] {
+        let (_, tips) = column_line_at(&svg, "m", row);
+        assert!(tips[0].contains(&format!("tracks this borrow through {live}")) && !tips[0].contains("mutably borrowed by m2"), "{row}: {tips:?}");
+    }
+    let (_, tips) = column_line_at(&svg, "m", 29);
+    assert!(tips[0].contains("mutably borrowed by m2 through m"), "{tips:?}");
+    let svg = run_with_local_backend("reference_loan_holders_1862").timeline_panel_string();
+    let (_, tips) = column_line_at(&svg, "r", 21);
+    assert!(tips[0].contains("mutably borrowed by first through r"), "{tips:?}");
+    for row in [22, 26] {
+        let (_, tips) = column_line_at(&svg, "r", row);
+        assert!(!tips[0].contains("borrowed by first") && tips[0].contains("first took the original mutable reborrow"), "{row}: {tips:?}");
+    }
+    let svg = run_with_local_backend("p4_indexed_review").timeline_panel_string();
+    let (_, tips) = column_line_at(&svg, "p", 77);
+    assert!(tips[0].contains("p is immutably borrowed by r") && !tips[0].contains("borrowed by slots"), "{tips:?}");
 }
 
 #[test]
@@ -55254,7 +55282,12 @@ fn issue_1962_neighboring_else_remains_shared_until_its_call() {
 fn issue_1962_inactive_padding_preserves_the_arm_explanation() {
     let svg = run_with_local_backend("reference_loan_holders_1862").timeline_panel_string();
     check_review_tip(&svg, "a@L8-11:branch_line:full_privilege_gray", &["else branch"], &["This segment is for the if branch", "can read and write"]);
-    check_review_tip(&svg, "a@L11-13:branch_line:revoked_privilege", &["r took the original mutable reborrow", "The borrow checker tracks this borrow through m"], &["can read and write"]);
+    // (lfK, K2: migrated. The else arm's stroke is cut at L12, where h is
+    // given the loan and m is last used: each part names the holder that
+    // keeps the loan on its own rows.)
+    check_review_tip(&svg, "a@L11-12:branch_line:revoked_privilege", &["r took the original mutable reborrow", "The borrow checker tracks this borrow through m"], &["can read and write"]);
+    check_review_tip(&svg, "a@L12-13:branch_line:revoked_privilege", &["r took the original mutable reborrow", "The borrow checker tracks this borrow through h.view"],
+        &["can read and write", "tracks this borrow through m."]);
     let svg = run_with_local_backend("reborrow_last_used_in_one_arm_1513").timeline_panel_string();
     // (The end is worded from the resource: "the resource m points to is
     // no longer borrowed through m ... its holder m2 doesn't use it again".)

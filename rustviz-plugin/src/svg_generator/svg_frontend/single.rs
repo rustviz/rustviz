@@ -5031,6 +5031,22 @@ fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, 
             if last.as_ref().is_some_and(|l| *l != now) { seams.push(row); }
             last = Some(now);
         }
+        // (K2, lfK: and where the place that keeps a loan through the
+        // reference changes: a reborrow's holder is last used and a later
+        // holder keeps the loan live, `Cell::reference_carriers`, the
+        // holders live at each boundary. A stroke names only a holder that
+        // keeps the loan on every row it spans.)
+        let column = place_column(body, place, rap);
+        let mut last: Option<BTreeMap<usize, BTreeSet<String>>> = None;
+        for ((_, row), cref) in place.cell_after.range((lane.to_owned(), 0)..=(lane.to_owned(), usize::MAX)) {
+            let Some(cell) = resolve_cell(table, body.function, column, *cref).and_then(|o| o.cell.ok()) else { last = None; continue };
+            let now: BTreeMap<usize, BTreeSet<String>> = cell.lent.iter()
+                .filter_map(|l| Some((l.loan, cell.reference_carriers.get(&l.loan)?.clone()))).collect();
+            if last.as_ref().is_some_and(|l| *l != now && !l.is_empty() && !now.is_empty()) { seams.push(*row); }
+            last = Some(now);
+        }
+        seams.sort_unstable();
+        seams.dedup();
         return seams;
     }
     let column = place_column(body, place, rap);
