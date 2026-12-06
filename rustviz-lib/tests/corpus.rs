@@ -51715,7 +51715,10 @@ fn pattern_return_and_empty_arm_end_separately_1884() {
         assert!(!svg.contains("o>s@L183:arrow:static_die"));
         check_review_tip(&svg, "x@L183:dot:", &["last use", "stops using", "caller's borrow continues at least until the call returns", "return"], &["x's immutable borrow ends"]);
         // (intU9: the `if let`'s non-matching edge, ends1's Else label.)
-        check_review_tip(&svg, "o@L184:dot:borrow_end+hold_end", &["On the Else path", "holder stops keeping this loan live", "caller's borrow continues at least until the call returns"], &["On an outgoing branch"]);
+        // (lfO: the hand-off in plain words, never the jargon "A holder stops
+        // keeping this loan live".)
+        check_review_tip(&svg, "o@L184:dot:borrow_end+hold_end", &["On the Else path", "the borrow goes on through another reference", "caller's borrow continues at least until the call returns"],
+            &["On an outgoing branch", "holder stops keeping this loan live"]);
         check_review_tip(&svg, "s@L180:dot:", &["after passing it to m", "borrow continues"], &["s's immutable borrow ends"]);
         return;
     }
@@ -67008,7 +67011,9 @@ fn cn1_census_producers_state_their_facts() {
     assert!(!svg.contains("data-rv-id=\"right&gt;drop@L27:arrow:move\"") && !svg.contains("data-rv-id=\"right>drop@L27:arrow:move\""),
         "right goes into the tuple's field 1, not into drop");
     // (REL.C2: a hand-off names the lender and who keeps the loan.)
-    check_review_tip(&svg, "pair@L32:dot:", &["A holder stops keeping this loan live", "a stays borrowed while p is in use"], &[]);
+    // (lfO: in plain words; the jargon "A holder stops keeping this loan live"
+    // is gone.)
+    check_review_tip(&svg, "pair@L32:dot:", &["the borrow goes on through another reference", "a stays borrowed while p is in use"], &["A holder stops keeping this loan live"]);
     // (HOLD.R2, D28: a borrowed temporary by its creator.)
     check_review_tip(&svg, "r@L37:dot:", &["r immutably borrows the temporary created by make()"], &["r immutably borrows a value"]);
     // (OWN.C5: a closure's lane says what it captures.)
@@ -68540,7 +68545,10 @@ fn geow1_arrow_search_is_row_local() {
 /// where no line did, nothing.
 #[test]
 fn geow1_more_probes_redraw_only_rows_that_ran_out() {
-    for (fixture, runs_out) in [("or_pattern_nested_ref", true), ("return_tail_tied_params", true), ("t2_result_targets", true),
+    // (lfO: or_pattern_nested_ref's L4 no longer runs out: with its ƒ on the
+    // dot an arrow both lands on and leaves (D63), no raised icon is left to
+    // hop. Its arrows are drawn as before.)
+    for (fixture, runs_out) in [("or_pattern_nested_ref", false), ("return_tail_tied_params", true), ("t2_result_targets", true),
         ("arrow_heads_1316", false), ("holder_moved", false), ("box_holds_mut_ref_1282", false)] {
         let (json, err) = render_with_env_stderr(fixture, &[("RV3_SPENT_DUMP", "1")]);
         let spent: BTreeSet<&str> = err.lines().filter_map(|l| l.strip_prefix("RV3_SPENT\t")).collect();

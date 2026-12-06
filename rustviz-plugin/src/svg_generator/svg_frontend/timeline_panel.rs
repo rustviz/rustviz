@@ -106,6 +106,12 @@ struct DotLayer {
     /// The dots the recording pass's heads land on (`incoming`, known
     /// before the arrows are painted).
     planned_incoming: DotPositions,
+    /// lfO (D63): the dots an arrow between two columns leaves from. A
+    /// call icon on a dot that an arrow both lands on and leaves from (a
+    /// lend or copy in and its release out, where rv3 drew two dots: the
+    /// arrival, then the call with the release) sits on the dot, not
+    /// above it: the single renderer draws the one dot.
+    outgoing: DotPositions,
     /// Where a call icon goes above its dot (`call_on_dot_svg`'s raised
     /// icon), known before the arrows are painted: an arrow passing over
     /// one hops it as it hops a dot (D56, D42.1).
@@ -206,9 +212,14 @@ impl DotLayer {
     /// The raised call icons (`raised_icons`), from the recording pass's
     /// heads and the dots with a drop notch: a call icon on one of those
     /// dots goes 14 px above it.
+    fn note_outgoing_arrow(&mut self, x: i64, y: i64) {
+        if !self.lanes.probing { self.outgoing.insert((x, y)); }
+    }
+
     fn plan_raised_icons(&mut self) {
         let notched: DotPositions = self.glyphs.iter().filter(|g| g.drop).map(|g| (g.x, g.y)).collect();
-        self.raised_icons = self.call_spots.iter().filter(|spot| self.planned_incoming.contains(spot) || notched.contains(spot))
+        self.raised_icons = self.call_spots.iter()
+            .filter(|spot| self.planned_incoming.contains(spot) && !self.outgoing.contains(spot) || notched.contains(spot))
             .map(|&(x, y)| (x, y - RAISED_ICON)).collect();
     }
 
@@ -230,7 +241,9 @@ impl DotLayer {
     }
 
     fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars) {
-        let DotLayer { dots, glyphs, glyph_at, incoming, .. } = self;
+        let DotLayer { dots, glyphs, glyph_at, incoming, outgoing, .. } = self;
+        // (lfO, D63: not where an arrow also leaves the dot.)
+        let incoming: BTreeSet<(u64, i64, i64)> = incoming.into_iter().filter(|&(_, x, y)| !outgoing.contains(&(x, y))).collect();
         let mut rendered: BTreeMap<(i64, bool), String> = BTreeMap::new();
         // D42.1: a call's icon on a dot the model painter drew goes on that
         // dot, as rv3 draws it, over it: after the painter's dots, in the
@@ -3207,7 +3220,13 @@ fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64
     let own = bundle_members(ev.get_id()).and_then(|(_, m)| line_map.get(&row)?.iter().find(|x| x.get_id() == m[0])).unwrap_or(ev);
     let (own_from, own_to) = ResourceAccessPoint_extract(own);
     let (own_from, own_to) = (column(own_from), column(own_to));
-    let tracked = |x: &ExternalEvent| !given_arrow(ev.get_id()) || {
+    // (lfO, c6_11: a pass by reference into a call is the call's ƒ on the
+    // column's dot, no arrow: a bundle into that dot, its lend in and its
+    // release out (D50), stays level with it, as rv3 drew them.)
+    let bundled = bundle_members(ev.get_id()).is_some();
+    let logo = |x: &ExternalEvent| bundled && matches!(x, ExternalEvent::PassByStaticReference { to, .. } | ExternalEvent::PassByMutableReference { to, .. }
+        if to.extract_rap().is_some_and(|r| r.is_fn()));
+    let tracked = |x: &ExternalEvent| !given_arrow(ev.get_id()) || !logo(x) && {
         let (from, to) = ResourceAccessPoint_extract(x);
         let (from, to) = (column(from), column(to));
         from.is_some() && to.is_some() || to.is_some() && to == own_from || from.is_some() && from == own_to
@@ -4243,6 +4262,7 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
         let y2 = column_event_y(visualization_data, from_variable.hash(), external_event.get_id(), *line_number);
         if (x1, y1) != (x2, y2) {
             dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
+            dots.note_outgoing_arrow(x2, y2);
         }
         // A return whose source is where another return on this
         // row ends (`s` gives back to `r`, `r` to `x`) would be

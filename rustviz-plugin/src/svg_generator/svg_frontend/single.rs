@@ -10265,7 +10265,9 @@ impl<'a> Ctx<'a> {
                                 end_lines.push(format!("This{word} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."));
                             } else {
                                 events.push("borrow_end");
-                                end_lines.push(format!("A holder stops keeping this loan live; the loan continues through another holder{}",
+                                // (lfO: in plain words, never "A holder stops keeping this
+                                // loan live; the loan continues through another holder".)
+                                end_lines.push(format!("A reference here is no longer used, but the borrow goes on through another reference{}",
                                     goes_on(end).and_then(|g| g.split_once(": ").map(|(_, who)| format!(": {who}"))).unwrap_or_default()));
                                 // (REL.H1: this column, one of the end's holders, by
                                 // its last read on this path, where the facts have one.)
