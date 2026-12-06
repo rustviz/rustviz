@@ -60,6 +60,9 @@ pub(crate) struct SingleBody {
     /// (a let-chain's else arm is entered from every failing test, also
     /// after the earlier tests' bindings moved a payload).
     pub before_arm: BTreeMap<(String, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
+    /// lfO (#1884): per MIR location in a let-chain's part, the words of
+    /// its path (`release_ends::chain_path`): "`o` matches `Some(x)`".
+    pub let_chain_parts: BTreeMap<rustc_middle::mir::Location, String>,
     /// tr3 (D22): the binding a `?` gives its success value to (the
     /// desugaring's `Continue(val)`), by MIR local: the `?`'s operand as
     /// written, and what the value is in the operand's type ("Ok value");
@@ -1411,6 +1414,12 @@ pub(crate) fn single_body<'tcx>(
         path_labels: path_labels(tcx, facts),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
+        let_chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
+            (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
+            .filter_map(|at| {
+                let path = crate::facts::draw_model::release_ends::chain_path(tcx, body, at)?;
+                crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path).then_some(())?; Some((at, path.words?))
+            }).collect(),
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
         scrutinee_loans: scrutinee_loans(tcx, body, facts),
@@ -5199,6 +5208,70 @@ fn alternatives_join(own: ObservedCell<'_>, entry: ObservedCell<'_>, fields: &[&
     differs
 }
 
+/// lfO (#1880, G5): the cell a stroke of the lane `source` is drawn on
+/// states where a branch that doesn't divide the place (`PlaceBranch::forks`
+/// false) puts rows on that lane that only one path runs:
+/// - a row only an arm runs (the arm's leg is the place's live leg there,
+///   `PlaceModel::live`): the arm's latest cell at or before it, not the
+///   trunk's from before the branch (`q = Some(&a); break 'outer;` inside
+///   an `if`: q holds `&a` on those rows);
+/// - a row at or after the row an arm's `break` lands on
+///   (`PlaceArm::breaks_to`) with no observation of the trunk's own between:
+///   the trunk's next input, which is the joined state (`'outer`'s closing
+///   brace, where q may hold `&a`), not the fall-through's cell.
+///
+/// `None` where neither applies.
+fn undivided_arm_cell<'a>(
+    body: &SingleBody,
+    table: &'a StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    col: RowPlanColumn<'_>,
+    source: &str,
+    row: usize,
+    lane_of: &dyn Fn(&str, usize) -> String,
+) -> Option<ObservedCell<'a>> {
+    let lane = lane_of(source, row);
+    let undivided = || place.plan.branches.values().filter(|b| !b.forks && b.parent == source);
+    let own_row = place.cell_after.range((source.to_owned(), 0)..=(source.to_owned(), row)).map(|((_, r), _)| *r).next_back();
+    // (An arm's own rows.)
+    if let Some(live) = place.live.get(&row).map(|l| l.leg.as_str()).filter(|l| *l != source && lane_of(l, row) == lane) {
+        if undivided().any(|b| b.arms.iter().any(|a| a.legs.iter().any(|l| l == live) && a.leaves_branch() && arm_changes(place, a))) {
+            let arm = place.cell_after.range((live.to_owned(), 0)..=(live.to_owned(), row)).next_back()
+                .filter(|((_, r), _)| own_row.is_none_or(|o| *r >= o))
+                .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref));
+            if arm.is_some() { return arm; }
+        }
+    }
+    // (Past where an arm's `break` lands, before the trunk's next cell.)
+    let lands = undivided().flat_map(|b| &b.arms).filter_map(|a| a.breaks_to.filter(|_| arm_gives(body, table, place, col, source, a)))
+        .any(|to| to <= row && own_row.is_none_or(|o| o < to));
+    if lands {
+        let next = place.cell_before.range((source.to_owned(), row + 1)..=(source.to_owned(), usize::MAX)).next()?;
+        return table.row_plan_cell(body.function, col, *next.1);
+    }
+    None
+}
+
+/// lfO: whether an arm's legs give the place an effect (a dot): what it
+/// holds on them can differ from the rows the other path runs.
+fn arm_changes(place: &crate::facts::draw_model::PlaceModel, arm: &crate::facts::draw_model::PlaceArm) -> bool {
+    place.boundaries.iter().any(|b| !b.effects.is_empty() && arm.legs.contains(&b.leg))
+}
+
+/// lfO (#1880): whether an arm that `break`s out carries the place to
+/// where it lands holding other loans than the trunk (`source`) had when
+/// the branch was entered: then the trunk's state changes there.
+fn arm_gives(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, col: RowPlanColumn<'_>,
+    source: &str, arm: &crate::facts::draw_model::PlaceArm) -> bool {
+    if !arm_changes(place, arm) { return false; }
+    let holds = |leg: &str, upto: usize| place.cell_after.range((leg.to_owned(), 0)..=(leg.to_owned(), upto)).next_back()
+        .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).and_then(|o| o.cell.ok()).map(|c| c.holds.clone());
+    let Some(last) = arm.legs.iter().filter_map(|l| place.cell_after.range((l.clone(), 0)..=(l.clone(), usize::MAX)).next_back().map(|((_, r), _)| (*r, l)))
+        .max_by_key(|(r, _)| *r) else { return false };
+    let entry = arm.rows.map_or(last.0, |(first, _)| first.saturating_sub(1));
+    holds(last.1, last.0) != holds(source, entry)
+}
+
 fn stroke_cell<'a>(
     body: &SingleBody,
     table: &'a StateTable,
@@ -5263,6 +5336,9 @@ fn stroke_cell<'a>(
             let prefix = format!("{}.", rap.name());
             let fields: Vec<&str> = body.model.places.keys().filter(|k| k.starts_with(&prefix)).map(String::as_str).collect();
             if let (Some(o), Some(e)) = (own, entry) { if alternatives_join(o, e, &fields) { return entry; } }
+        }
+        if let Some(arm) = undivided_arm_cell(body, table, place, col, source, row, lane_of).filter(|&o| matches_state(o)) {
+            return Some(arm);
         }
         if own.is_some() { return own; }
     }
@@ -7192,6 +7268,59 @@ impl<'a> Ctx<'a> {
     /// issued as `&mut` (`let r: &String = &mut s;`, or `&r` for `r: &mut
     /// T`): its clause then says what it holds, a shared reference, while
     /// the release keeps the loan's kind.
+    /// lfO (#1888, G5): the one line for the loans that end together on
+    /// `holder` at `row` where `holder` isn't a reference and its cell
+    /// before the ends doesn't establish what it contains (a `Vec` of
+    /// references, `nested.push(pick(&mut p, &q, flag))`): the borrow
+    /// checker kept each lender borrowed while the holder was in use, but
+    /// the holder holds one of the references, not all of them. `None` for
+    /// one loan, or where the holder's contents are definite.
+    fn union_end_line(&self, holder: &str, row: usize) -> Option<String> {
+        use crate::facts::{draw_model::EndReason, semantics::Occupancy};
+        if self.rap.is_ref() { return None; }
+        let ends: Vec<&crate::facts::draw_model::EndOccurrence> = self.body.model.ends.iter()
+            .filter(|e| e.row == row && e.reason == EndReason::LoanEnds && e.path.is_none() && !e.conditional
+                && e.holders.iter().any(|h| h.place.name == holder && h.live && !h.through_referent))
+            .collect();
+        let loans: BTreeSet<usize> = ends.iter().map(|e| e.loan).collect();
+        // (Two or more loans made on one row that reach the holder through
+        // a call's result, whose signature ties them: `pick(&mut p, &q,
+        // flag)`. The holder got the one reference that call returned, not
+        // each of them. Not one argument's chain, `v.push(&gx)` with `gx =
+        // &c`: that stored reference refers to c.)
+        let mut tied: BTreeMap<usize, usize> = BTreeMap::new();
+        for info in loans.iter().filter_map(|&l| self.table.loan(self.body.function, l)).filter(|i| !i.via_call.is_empty()) {
+            *tied.entry(info.line).or_default() += 1;
+        }
+        if loans.len() < 2 || !tied.values().any(|&n| n >= 2) { return None; }
+        let definite = ends.iter().flat_map(|e| e.holders.iter().filter(|h| h.place.name == holder)).any(|h| {
+            let CellRef::Point(point) = h.before else { return false };
+            let col = RowPlanColumn { name: &h.place.name, local: Some(rustc_middle::mir::Local::from_usize(h.place.local)), locals: None, synthetic: None };
+            self.table.row_plan_cell(self.body.function, col, point).and_then(|obs| obs.cell.ok())
+                .is_some_and(|c| matches!(c.occupancy, Occupancy::Definite(_) | Occupancy::Empty))
+        });
+        if definite { return None; }
+        // (By kind: a mutable and a shared loan stay two facts, intU2.)
+        let mut by_kind: BTreeMap<bool, BTreeSet<String>> = BTreeMap::new();
+        for e in &ends {
+            let lender = match &e.lender {
+                Some(Lender::Column(l)) => styled_name_html(l),
+                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                _ => continue,
+            };
+            by_kind.entry(e.kind.exclusive()).or_default().insert(lender);
+        }
+        if by_kind.values().map(BTreeSet::len).sum::<usize>() < 2 { return None; }
+        let list = |set: &BTreeSet<String>| and_list(&set.iter().cloned().collect::<Vec<_>>());
+        let kept = match (by_kind.get(&true), by_kind.get(&false)) {
+            (Some(m), Some(s)) => format!("{} mutably borrowed, and {} immutably borrowed,", list(m), list(s)),
+            (Some(one), None) | (None, Some(one)) => format!("{} borrowed", list(one)),
+            (None, None) => return None,
+        };
+        let n = styled_name_html(holder);
+        Some(format!("The borrow checker kept {kept} while {n} was in use; none of them stays borrowed through {n} after this"))
+    }
+
     fn held_reference(&self, holder: &crate::facts::draw_model::EndHolder, loan: LoanKind)
         -> (Option<crate::facts::schema::ReferenceType>, bool) {
         let stored = resolve_cell(self.table, self.body.function, self.column_key(), holder.before)
@@ -9980,6 +10109,9 @@ impl<'a> Ctx<'a> {
                                             _ => "the lender".to_owned(),
                                         };
                                         end_lines.push(format!("{n} holds no reference to {lender}, but the borrow checker kept {lender} borrowed while {n} was in use; that ends here"));
+                                    } else if let Some(text) = (matches!(kind, LoanKind::Mutable | LoanKind::Shared) && !holder.through_referent && overwritten.is_none())
+                                        .then(|| self.union_end_line(name, b.row)).flatten() {
+                                        if !end_lines.contains(&text) && !lines.contains(&text) { end_lines.push(text); }
                                     } else if !possible.is_empty() && matches!(kind, LoanKind::Mutable | LoanKind::Shared) && !holder.through_referent && overwritten.is_none() {
                                         let text = format!("{} can refer to {}; none of them stays borrowed through {n} after this",
                                             if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, possible.join(" or "));
@@ -12239,8 +12371,19 @@ fn render_with(
             if shared_path && b.effects.iter().any(|e| !matches!(e,
                 crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead)) {
                 // (Not a line that names its path already, "On the If path: …".)
+                // (lfO, #1884: effects in a let-chain's part are on the path
+                // of the parts before it, not the arm's: `take(r)` in `if let
+                // Some(x) = o && { take(r); true } && x > 5` runs on the way
+                // into the `else` too.)
+                let chain: BTreeSet<&String> = b.occurrences.iter().filter_map(|o| body.let_chain_parts.get(&o.id.occurrence.at)).collect();
+                let all_chain = !b.occurrences.is_empty() && b.occurrences.iter().all(|o| body.let_chain_parts.contains_key(&o.id.occurrence.at));
+                let phrase = match chain.iter().next() {
+                    Some(words) if all_chain && chain.len() == 1 => with_code_spans(&format!("if {words}")),
+                    _ => format!("on {}", path_phrase(body, &b.leg)),
+                };
                 lines = lines.into_iter().map(|line| if line.starts_with("On the ") && line.contains(" path: ") { line }
-                    else { format!("{} (on {})", line.trim_end_matches('.'), path_phrase(body, &b.leg)) }).collect();
+                    else if all_chain && line.starts_with("If ") { line }
+                    else { format!("{} ({phrase})", line.trim_end_matches('.')) }).collect();
             }
             // D26: an effect that runs only after a `?` succeeded says so:
             // its MIR location is dominated by that `?`'s Continue edge.
@@ -13061,7 +13204,13 @@ fn render_with(
                 .chain(place.live.iter().filter(|(r, live)| lane_at(&live.leg, **r) == *lane
                     && place.live.get(&(**r - 1)).is_some_and(|prev| prev.state != live.state)).map(|(r, _)| *r))
                 // (and where the loans it states change, sk1)
-                .chain(loan_seams(body, &vd.state_table, &body_cols, place, rap, lane)).collect();
+                .chain(loan_seams(body, &vd.state_table, &body_cols, place, rap, lane))
+                // (lfO, #1880: and where an undivided arm's `break` lands with
+                // what it gave the place, `undivided_arm_cell`)
+                .chain(plan.values().filter(|b| !b.forks).flat_map(|b| b.arms.iter().map(move |a| (b, a)))
+                    .filter_map(|(b, a)| a.breaks_to.filter(|&to| lane_at(&b.parent, to) == *lane
+                        && arm_gives(body, &vd.state_table, place, place_column(body, place, rap), &b.parent, a))))
+                .collect();
             // geoR (M2): the run-end contract, on what is painted. A stroke
             // ends at a mark of its lane (a dot, a fork or join port), or
             // goes on (another span from its row). A reference's stroke

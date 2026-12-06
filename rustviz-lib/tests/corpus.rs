@@ -32584,15 +32584,20 @@ fn review_titles_option_boundary_1880() {
 
     // The break skips clear(). At the join, where both paths reach
     // black_box(q), putting clear() before that call gives E0502.
-    // D39/D57: F (left failing): q@L46-51 runs across the labeled block's
-    // join (L49-50) saying "It holds no reference here"; after the join q may
-    // hold &a (the break path). True: the borrow checker keeps a borrowed
-    // while q is in use (witness: probes/fh/join_after_break.rs, a.clear()
-    // before black_box(q) is E0502).
+    // lfO (was F): q's stroke is cut where the labeled block's `break` lands
+    // (L50) and states the joined cell there; on the `if` arm's rows (L44-45,
+    // after `q = Some(&a)`) it states the arm's cell, not the trunk's from
+    // before the `if` (witness: probes/fh/join_after_break.rs, a.clear()
+    // before black_box(q) is E0502; and lfO probes/jab_arm_e0502.rs: a.clear()
+    // between L44 and the break is E0502 too, so "It holds no reference here" there was false).
     let (_, fallthrough) = column_line_at(&svg, "q", 49);
     let (_, joined) = column_line_at(&svg, "q", 50);
     assert_review_title(&fallthrough[0], &["can hold references"], &["keeps a borrowed"]);
-    assert_review_title(&joined[0], &["keeps a borrowed"], &["contains a reference"]);
+    assert_review_title(&joined[0], &["keeps a borrowed"], &["contains a reference", "holds no reference"]);
+    for row in [44, 45] {
+        let (_, arm) = column_line_at(&svg, "q", row);
+        assert_review_title(&arm[0], &["keeps a borrowed"], &["holds no reference"]);
+    }
 }
 
 #[test]
@@ -50268,12 +50273,10 @@ fn stored_call_result_keeps_each_input_loan_kind_1888() {
         let line = tooltip_of_id(&svg, &format!("{place}@L70-71:line:partial_privilege")).unwrap();
         assert!(line.contains(&format!("{place} stays borrowed while nested is in use")), "{line}");
     }
-    // D39/D57: F (left failing): nested@L71 says "nested's mutable borrow ends;
-    // this is the borrow of p" and the same of q, s and t, as if nested held all
-    // of them; it holds the one reference pick returns (&p or &q, by flag; G5;
-    // witness: probes/fh/one_lender_per_path.rs, the v20 case). Also R-required:
-    // nested@L70 doesn't say it stores a shared reference that keeps the mutable
-    // borrow of p live.
+    // lfO: nested@L71's four definite ends (F) are one G5 line now, pinned in
+    // `union_ends_on_a_container_are_possible_1888`. D39/D57: R-required (left
+    // failing): nested@L70 doesn't say it stores a shared reference that keeps
+    // the mutable borrow of p live.
     let holder = tooltip_of_id(&svg, "nested@L70:dot:").unwrap();
     let arrow = tooltip_of_id(&svg, "p>nested@L70:arrow:mutable_borrow").unwrap();
     for tip in [&holder, &arrow] {
@@ -50285,6 +50288,23 @@ fn stored_call_result_keeps_each_input_loan_kind_1888() {
     for (slot, kind, event) in [("p", "mutable", "mutable_die"), ("q", "shared", "static_die")] {
         let tip = tooltip_of_id(&svg, &format!("nested>{slot}@L71:arrow:{event}")).unwrap();
         assert_eq!(tip, format!("If nested holds a {kind} borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}"));
+    }
+}
+
+#[test]
+fn union_ends_on_a_container_are_possible_1888() {
+    // nested (a Vec<&&String>) holds the one reference pick returns, &p or &q
+    // by flag; the borrow checker keeps p, q, s and t borrowed while nested is
+    // in use (lfO probes/union_s.rs and union_t.rs: s.clear() or t.clear()
+    // before println!("{nested:?}") is E0502, whichever flag; union_after.rs
+    // compiles). Its end states that, never four definite ends as if nested
+    // held all four references (G5; was "nested's mutable borrow ends; this is
+    // the borrow of p" and the same of q, s and t).
+    let svg = run_with_local_backend("known_bugs/1732_stored_loan_kinds").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "nested@L71:dot:").unwrap();
+    assert!(tip.contains("The borrow checker kept p mutably borrowed, and q, s and t immutably borrowed, while nested was in use; none of them stays borrowed through nested after this"), "{tip}");
+    for false_text in ["this is the borrow of", "nested's mutable borrow ends", "nested's immutable borrow ends"] {
+        assert!(!tip.contains(false_text), "{tip}");
     }
 }
 
@@ -53904,24 +53924,30 @@ fn chain_reference_leaves_scope_at_its_block_1884() {
 fn same_holder_on_distinct_failure_edges_1884() {
     let src = read_corpus("edition2024/chain_block_moves_ref_1262").replace("let wr = r; take(wr);", "take(r);");
     let svg = render_source(&src).unwrap().timeline_panel_string();
-    // D39/D57: F (left failing): with `take(r)` in the chain, v's L19/L21
-    // ends are split into "On the If path: … ends when take returns" and "On
-    // the Else path, … its holder r doesn't use it again on this path"; on
-    // the Else path through Some(x) with x <= 5, take(r) did use r and the
-    // loan ended when take returned (jg1's F 2; witness: jg1
-    // probes/chain_else_end.rs compiles with v.push right after take).
-    // lfI: still failing. With wr gone, the None edge's end is drawn on the
-    // `if` row (v@L19 conditional_release, "If o doesn't match Some(x), r's
-    // mutable borrow of v ends"), and the end at take's return is labelled
-    // "On the If path" though it is before the `x > 5` test and so on the
-    // Else path too: the let-chain part's own path isn't modelled
-    // (`chain_path` skips let-chains) (single renderer).
-    let ends = rv_elements(&svg, "v@L21:dot:mutable_reacquire");
+    // lfO (was F): `take(r)` in the let-chain runs once `o` matched
+    // `Some(x)`, before the `x > 5` test: on the way into the `if` arm and
+    // into the `else` (x <= 5). Its end was labelled "On the If path", which
+    // is false on the else path through `Some(x)`. The let-chain part's own
+    // path names it now (`chain_path` for let-chains; witness: lfO
+    // probes/chain_take_end_ok.rs compiles with `v.push('!')` right after
+    // `take(r)` in the chain part, so the loan ends when take returns on
+    // both paths through `Some(x)`). The None edge's end stays on the
+    // `if` row (conditional_release). D39/D57: the old pin wanted the
+    // else path's end on the `else` row (L21); the end is drawn on its own
+    // row (G6), L19, with each path named.
+    let ends = rv_elements(&svg, "v@L19:dot:mutable_reacquire");
     assert_eq!(ends.len(), 1);
     let tip = &ends[0].1;
-    // D39: retired; not in contract (marks carry no required lend fact); the dot is still found by id and its other clauses asserted (single renderer)
-    for case in ["Some(x)", "r's mutable borrow of v ends", "x > 5", retired("r's mutable borrow of v already ended when take")] {
+    for case in ["If o matches Some(x)", "This borrow ends when take returns"] {
         assert!(tip.contains(case), "{tip}");
+    }
+    let none = rv_elements(&svg, "v@L19:dot:conditional_release");
+    assert_eq!(none.len(), 1);
+    assert!(none[0].1.contains("If o doesn't match Some(x), r's mutable borrow of v ends"), "{}", none[0].1);
+    for id in ["v@L19:dot:", "r@L19:dot:", "r>v@L19:arrow:"] {
+        for (_, text, ..) in rv_elements(&svg, id) {
+            assert!(!text.contains("On the If path") && !text.contains("(on the If path)"), "{id}: {text}");
+        }
     }
     assert!(!svg.contains("r>v@L21:arrow:mutable_die"));
 }
@@ -60731,8 +60757,12 @@ fn single_mixed_release_mark_keeps_occurrences_intu2() {
     for (id, text, ..) in marks {
         assert!(id.contains("borrow_end"), "mixed loan kinds: {id}");
         assert!(!id.contains("mutable_die") && !id.contains("static_die"), "{id}");
-        assert!(text.contains("dest's mutable borrow ends"), "{text}");
-        assert!(text.contains("dest's immutable borrow ends"), "{text}");
+        // lfO (G5, #1888): dest holds the one reference id(r) returned, to c
+        // or d (choose's signature ties both): each kind is kept, but not as
+        // a definite "dest's mutable borrow ends; this is the borrow of c"
+        // and "dest's immutable borrow ends; this is the borrow of d".
+        assert!(text.contains("The borrow checker kept c mutably borrowed, and d and the data behind r immutably borrowed, while dest was in use"), "{text}");
+        assert!(!text.contains("this is the borrow of"), "{text}");
     }
 }
 

@@ -298,9 +298,26 @@ pub(crate) fn arm_path(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<PathId> {
         .then(|| PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind, words: None })
 }
 
+/// lfO: whether the chain part `path` (`chain_path` at `at`) is a
+/// let-chain's.
+pub(crate) fn in_let_chain(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path: &PathId) -> bool {
+    path.kind == PathKind::Chain
+        && tcx.hir_parent_iter(body.location_to_hir_id(at)).any(|(id, node)| format!("{:?}", id.local_id) == path.branch
+            && matches!(node, rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Binary(_, l, _), .. }) if contains_let(l)))
+}
+
+fn contains_let(e: &rustc_hir::Expr<'_>) -> bool {
+    use rustc_hir::{BinOpKind, ExprKind};
+    match e.kind {
+        ExprKind::Let(..) => true,
+        ExprKind::Binary(op, l, r) if matches!(op.node, BinOpKind::And | BinOpKind::Or) => contains_let(l) || contains_let(r),
+        _ => false,
+    }
+}
+
 /// The `&&`/`||` part an instruction is in, as a path: the innermost
-/// chain the student wrote whose right side contains it. A chain with a
-/// `let` in it (a let-chain) is drawn by its own machinery and has none.
+/// chain the student wrote whose right side contains it. A let-chain's part
+/// is on the path where every part before it succeeded (lfO, #1884).
 pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Option<PathId> {
     use rustc_hir::{BinOpKind, ExprKind, Node};
     let start = body.location_to_hir_id(at);
@@ -310,7 +327,15 @@ pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Opti
             match e.kind {
                 ExprKind::Closure(..) => return None,
                 ExprKind::Binary(op, lhs, rhs) if matches!(op.node, BinOpKind::And | BinOpKind::Or) && rhs.hir_id == child => {
-                    if super::is_macro_expansion(e.span) || has_let(e) { return None; }
+                    if super::is_macro_expansion(e.span) { return None; }
+                    // lfO (#1884): a let-chain's part runs once every part
+                    // before it succeeded, on the way into the `if` arm and
+                    // into its `else` (a later part can still fail): its path
+                    // is those parts, never the `If` arm's.
+                    if has_let(e) {
+                        let words = let_chain_words(tcx, lhs).unwrap_or_else(|| "the earlier parts of the condition succeed".to_owned());
+                        return Some(PathId { branch: format!("{:?}", parent.local_id), arm: 0, kind: PathKind::Chain, words: Some(words) });
+                    }
                     let and = op.node == BinOpKind::And;
                     let (side, operator) = (if and { "true" } else { "false" }, if and { "&&" } else { "||" });
                     let snippet = tcx.sess.source_map().span_to_snippet(lhs.span).ok()
@@ -328,6 +353,20 @@ pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Opti
         child = parent;
     }
     return None;
+
+    /// The words for a let-chain's parts `e` (all of them hold): "`o`
+    /// matches `Some(x)`", "`x > 5` is true", joined by "and".
+    fn let_chain_words(tcx: TyCtxt<'_>, e: &rustc_hir::Expr<'_>) -> Option<String> {
+        use rustc_hir::{BinOpKind, ExprKind};
+        let snippet = |span: rustc_span::Span| tcx.sess.source_map().span_to_snippet(span).ok()
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| t.len() <= 30 && !span.from_expansion() && !t.contains('`'));
+        match e.kind {
+            ExprKind::Let(l) => Some(format!("`{}` matches `{}`", snippet(l.init.span)?, snippet(l.pat.span)?)),
+            ExprKind::Binary(op, l, r) if op.node == BinOpKind::And => Some(format!("{} and {}", let_chain_words(tcx, l)?, let_chain_words(tcx, r)?)),
+            _ => Some(format!("`{}` is true", snippet(e.span)?)),
+        }
+    }
 
     fn has_let(e: &rustc_hir::Expr<'_>) -> bool {
         use rustc_hir::{BinOpKind, ExprKind};
@@ -928,8 +967,11 @@ pub(super) fn resolve<'tcx>(
     let qualify_path = facts.legs.samples.iter().any(|other| other.row == row
         && facts.legs.samples[sample].leg.iter().any(|arm|
             other.leg.iter().any(|sibling| arm.branch == sibling.branch && arm.index != sibling.index)));
+    // (lfO, #1884: a let-chain's part is on its own path even on a row an
+    // arm shares with a sibling: the arm's label would be false there.)
     let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten()
-        .or_else(|| (!conditional && !qualify_path).then(|| chain_path(tcx, body, at)).flatten());
+        .or_else(|| (!conditional).then(|| chain_path(tcx, body, at)).flatten()
+            .filter(|p| !qualify_path || in_let_chain(tcx, body, at, p)));
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| TransientPlace::new(tcx, p)),
         remaining, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),

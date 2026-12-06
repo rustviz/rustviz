@@ -29,7 +29,7 @@ pub(crate) mod transfers;
 mod edge_truth;
 
 #[path = "release_ends.rs"]
-mod release_ends;
+pub(crate) mod release_ends;
 
 #[path = "transfer_census.rs"]
 pub(crate) mod transfer_census;
