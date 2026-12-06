@@ -6153,11 +6153,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "so b stays borrowed while m.r is in use",
             // Main's call dots, which also ended the borrow there.
             // `=`: whole tooltip. The correct tooltips continue "; point's signature lets it store this reference in ...".
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=t is passed to point by shared reference. point may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=s is passed to set by shared reference. set may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b is passed to put by mutable reference. put may read or write it",
         ],
     },
@@ -17768,9 +17768,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[
             // The call dots used to end the borrow at the call.
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=x is passed to keep by shared reference. keep may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=m is passed to keep_mut by mutable reference. keep_mut may read or write it",
             "the resource x points to is immutably borrowed by keep",
             "keep no longer borrows the resource x points to",
@@ -23379,15 +23379,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             // The stored-in suffix was missing; the borrow ended at the call.
             "=b2 is passed to store by shared reference. store may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b1 is passed to store_s by shared reference. store_s may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b3 is passed to store by shared reference. store may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b4 is passed to std::mem::replace by shared reference. std::mem::replace may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b5 is passed to store_s by shared reference. store_s may read it",
-            // D39/D57: R-required (left failing): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
+            // D39/D57: R-required (resolved by cx-rv3-lfL): the bare call sentence is true but lacks the storage tie (the signature lets the callee store the reference, so the lender stays borrowed while the holder is in use); this forbid requires that clause
             "=b6 is passed to std::mem::replace by shared reference. std::mem::replace may read it",
         ],
     },
@@ -25524,7 +25524,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
             "Immutable borrow from b to o.inner.r",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If o.inner.r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
-            "Immutable borrow from t1 to refs",
+            // cx-rv3-lfL (K2): migrated: `refs[0] = &t1`'s arrow names the element
+            // it stores the reference in, as written (the contract's exact
+            // projection; issue_1969_review_checked_stores forbids "Immutable
+            // borrow from u to v" for `v[0] = &u`).
+            "Immutable borrow of t1, stored in refs[0]",
             "If refs holds a shared borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
             "t1's resource is immutably borrowed by refs; t1 is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "refs holds a resource that immutably borrows t1's resource (refs isn't a reference itself)"
@@ -32809,6 +32813,32 @@ fn lfk_a_stroke_names_only_the_holder_that_keeps_the_loan_on_its_rows() {
     assert!(tips[0].contains("p is immutably borrowed by r") && !tips[0].contains("borrowed by slots"), "{tips:?}");
 }
 
+/// cx-rv3-lfL: the K5, K3 and K2 rules' false texts, each forbidden where
+/// the lfK plugin said it (rustc probes in lfL's `probes/`):
+/// - K5: a `?` that returns early before `((left,), right)` is stored in
+///   value drops that temporary; value never gets left's resource on that
+///   path (`k5_staged_residual.rs` prints "drop left" and never "built").
+/// - K3: an or-pattern's arm is entered from both alternatives; the borrow
+///   checker counts both parts moved or borrowed (`k3_orpat_ref.rs` E0506
+///   on t.1, `k3_orpat_move.rs` E0382 on t.0).
+/// - K2: `o.inner = w.view()` keeps w's loan in o.inner.r
+///   (`k2_receiver_keeper.rs` E0505); `old = &*r; r = &mut y;` ends old's
+///   borrow through r's previous reference (`k2_previous_reference.rs`).
+#[test]
+fn lfl_staged_residuals_or_pattern_arms_and_storage_keepers_state_no_false_text() {
+    let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
+    check_review_tip(&svg, "left@L5:dot:", &["its value was moved into a temporary at L5"], &["its value was moved to value.0.0.0"]);
+    check_review_tip(&svg, "right@L5:dot:", &["its value was moved into a temporary at L5"], &["its value was moved to value.0.1"]);
+    let svg = run_with_local_backend("or_pattern_if_let_different_values_else").timeline_panel_string();
+    forbid_on(&svg, "t@L3-5:branch_line:", &["t still owns t.0", "part of t.1 was moved out, so"]);
+    let svg = run_with_local_backend("or_pattern_if_let_struct_different_places").timeline_panel_string();
+    forbid_on(&svg, "t@L4-6:branch_line:", &["t still owns t.0"]);
+    let svg = run_with_local_backend("borrow_struct_field_overwrite_call").timeline_panel_string();
+    check_review_tip(&svg, "w@L51:dot:", &["w's resource is immutably borrowed by o.inner.r"], &["immutably borrowed by view"]);
+    let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
+    check_review_tip(&svg, "old@L6:dot:", &["old's shared borrow through the previous reference in r ends here"], &["old's immutable borrow ends."]);
+}
+
 #[test]
 fn reborrow_allows_reassigning_the_reference_1863() {
     let rv = run_with_local_backend("rv3_issues/1625_repoint_with_live_reborrow");
@@ -39757,7 +39787,7 @@ fn part_loan_titles_keep_names_and_hedges() {
         ("arm_ref_binding_value_1327", None, " as Some)"),
         ("ref_binding_borrows_owned", Some("name's resource is mutably borrowed by n"), " as Some)"),
         ("rv3_facts_constructs", None, " as Some)"),
-        // D39/D57: F (left failing): t@L3-4#2 says "t.1 is immutably borrowed
+        // D39/D57: F (resolved by cx-rv3-lfL): t@L3-4#2 says "t.1 is immutably borrowed
         // by x"; the first alternative matches, so x borrows t.0's payload
         // (witness: probes/fh/orpat_if_let_ref.rs prints "points into t.0: true").
         ("or_pattern_if_let_ref_different_places", Some("t is the owner of the resource; the borrow checker counts t.0 and t.1 as immutably borrowed while x is in use, so you can't change or move t as a whole"), " as Some)"),
@@ -40467,7 +40497,7 @@ fn struct_field_overwrite_by_call_borrows_per_signature() {
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     for (tip, line) in [
         ("s's resource is no longer immutably borrowed", "println!(\"{} {}\", o.inner.r, o.n);"),
-        // D39/D57: R-required (left failing): t@L29 says "immutably borrowed by
+        // D39/D57: R-required (resolved by cx-rv3-lfL): t@L29 says "immutably borrowed by
         // mk" and states nowhere that the struct mk returns keeps the loan in
         // o.inner.r (contract Borrow start: the result tied by the signature,
         // "so t stays borrowed while o.inner.r is in use"; D23 keeper). Same
@@ -50879,7 +50909,7 @@ fn skipped_residuals_have_no_drop_events_1929() {
 
 #[test]
 fn early_return_drops_values_staged_in_aggregates_1911() {
-    // D39: F (left failing). On the `?`'s early-return path each source's
+    // D39: F (resolved by cx-rv3-lfL). On the `?`'s early-return path each source's
     // dot says "no resource is dropped: its value was moved to value.0.0.0
     // at L5", but value is never built on that path: the staged temporary
     // holding left's resource is dropped by the early return (it is stated
@@ -50939,7 +50969,7 @@ fn extracted_temporary_value_drops_before_the_try_1911() {
 fn residual_drops_the_staged_value_and_the_replacement_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    // D39/D57: R-required (left failing): on each `?`'s early return the
+    // D39/D57: R-required (resolved by cx-rv3-lfL): on each `?`'s early return the
     // aggregate holding the old s is dropped as well as the replacement in
     // s; single states the replacement's drop (L48, L57) but not the staged
     // old value's (every drop stated, D49; jg1's 1911 root cause).
@@ -50962,7 +50992,7 @@ fn residual_drops_the_staged_value_and_the_replacement_1911() {
 #[test]
 fn residual_drops_a_staged_value_from_the_operand_binding_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
-    // D39/D57: R-required (left failing): on the early-return path of `s?`
+    // D39/D57: R-required (resolved by cx-rv3-lfL): on the early-return path of `s?`
     // (L66) the staged (s,) holding the old s's value is dropped before
     // returning; single states that the new s drops nothing (true) and the
     // staged drop nowhere (every drop stated, D49).
@@ -50988,7 +51018,7 @@ fn residual_drops_a_staged_value_from_the_operand_binding_1911() {
 #[test]
 fn residual_drops_a_staged_value_after_its_source_scope_ends_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
-    // D39/D57: R-required (left failing): on the early-return path of
+    // D39/D57: R-required (resolved by cx-rv3-lfL): on the early-return path of
     // `tail?` (L76) the staged Some(s) that holds s's String is dropped
     // (value is never built); single states only that s itself drops
     // nothing (true) and states the staged drop nowhere (every drop
@@ -52686,7 +52716,7 @@ fn assignment_arrow_y(doc: &roxmltree::Document<'_>, from: &str, to: &str) -> f6
 fn p4_write_destructuring_cycle_stages_the_old_values_before_stores() {
     let svg = run_with_local_backend(ASSIGNMENT_REPLACEMENTS).timeline_panel_string();
     let tips = timeline_tooltips(&svg);
-    // D39/D57: R-required (left failing): the store's old value (contract
+    // D39/D57: R-required (resolved by cx-rv3-lfL): the store's old value (contract
     // Reassignment R2: "nothing to drop because it was moved"). left's and
     // right's L30 dots state the moves into the right-hand side and the
     // new values, but not that the stores drop nothing; the census asks

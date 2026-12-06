@@ -5908,7 +5908,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let how = rest_how(rt, &at, after, root);
         residual_drops.push(ResidualDrop {
             local: place.local, site, path: cx.is_user(place).then(|| cx.name(place)).flatten(),
-            how, only_assigned: only_assigned(root), flag: flagged(place), staged: None,
+            how, only_assigned: only_assigned(root), flag: flagged(place), staged: None, staged_temp: None,
         });
         if !cx.is_user(place) {
             // Some arguments already own the moved operand when a later
@@ -5919,7 +5919,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let ty = tcx.erase_and_anonymize_regions(source.ty(&body.local_decls, tcx).ty);
                     residual_drops.push(ResidualDrop {
                         local: source.local, site, path: cx.name(source), how, only_assigned: false, flag: false,
-                        staged: Some((staging, staged_drop_kind(tcx, ty, typing_env))),
+                        staged: Some((staging, staged_drop_kind(tcx, ty, typing_env))), staged_temp: Some(place.local),
                     });
                 }
             }
@@ -5946,7 +5946,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 LookupResult::Parent(None) => continue,
             };
-            residual_drops.push(ResidualDrop { local: place.local, site, path: Some(path.clone()), how: field_how, only_assigned, flag: flagged(*field), staged: None });
+            residual_drops.push(ResidualDrop { local: place.local, site, path: Some(path.clone()), how: field_how, only_assigned, flag: flagged(*field), staged: None, staged_temp: None });
         }
     };
     let scope_site = |at| try_span(at).unwrap_or_else(|| cx.r.exit_span(at));

@@ -1344,6 +1344,10 @@ pub struct ResidualDrop {
     pub flag: bool,
     /// A temporary contains a value previously moved from this place.
     pub staged: Option<(ResidualStaging, StagedDrop)>,
+    /// cx-rv3-lfL K5: for a staged drop, the MIR temporary the residual
+    /// edge drops (the half-built value holding what was moved from this
+    /// place: `(left,)` of `((left,), right?)`, `Box::new(s)`'s Box).
+    pub staged_temp: Option<rustc_middle::mir::Local>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

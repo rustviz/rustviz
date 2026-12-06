@@ -132,6 +132,12 @@ impl DropFacts {
         self.moved_site(local, name, at, source_to_panel).unwrap_or_else(|| ": its value was moved out earlier".to_owned())
     }
 
+    /// The panel row of the place's one known move site (`moved_site`).
+    pub(super) fn moved_row(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<usize> {
+        let (row, _, _) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
+        source_to_panel.get(row).copied()
+    }
+
     /// `moved`, when the place's one move site is known.
     pub(super) fn moved_site(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<String> {
         use crate::svg_generator::hover_messages::styled_name_html;
