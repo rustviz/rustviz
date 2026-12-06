@@ -76,6 +76,10 @@ pub(crate) struct SingleBody {
     /// that holds the loan wherever an arm's binding doesn't yet, before the
     /// arms and on an arm that binds nothing of it.
     pub scrutinee_loans: BTreeMap<usize, &'static str>,
+    /// lfM (R1): loans issued inside a match arm's guard (`Some(x) if {
+    /// r = &s; false }`): the value flow can carry one past the guard's
+    /// failure into later arms by edges the program may never take.
+    pub guard_loans: BTreeSet<usize>,
     /// mf7: each source conditional's keyword as the student wrote it
     /// (`if`, `match`), by its branch.
     pub branch_keywords: std::collections::HashMap<rustc_hir::HirId, &'static str>,
@@ -1021,6 +1025,26 @@ fn scrutinee_loans<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middl
     }).collect()
 }
 
+/// lfM (R1): `SingleBody::guard_loans`, by the issuing statement's span
+/// inside a written arm guard.
+fn guard_loans<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts) -> BTreeSet<usize> {
+    struct Guards { spans: Vec<rustc_span::Span> }
+    impl<'v> rustc_hir::intravisit::Visitor<'v> for Guards {
+        fn visit_arm(&mut self, arm: &'v rustc_hir::Arm<'v>) {
+            if let Some(g) = arm.guard { if !g.span.from_expansion() { self.spans.push(g.span); } }
+            rustc_hir::intravisit::walk_arm(self, arm);
+        }
+    }
+    let Some(local) = body.source.def_id().as_local() else { return BTreeSet::new() };
+    let mut guards = Guards { spans: Vec::new() };
+    rustc_hir::intravisit::Visitor::visit_body(&mut guards, tcx.hir_body_owned_by(local));
+    if guards.spans.is_empty() { return BTreeSet::new(); }
+    facts.loans.iter().filter_map(|info| {
+        let span = body.source_info(info.issue?).span.source_callsite();
+        guards.spans.iter().any(|g| g.contains(span)).then_some(info.loan)
+    }).collect()
+}
+
 /// tr3: the MIR's `Deref` calls (`SingleBody::deref_calls`), from the
 /// resolved callee's trait and the call's result type.
 fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<String, (bool, String)> {
@@ -1390,6 +1414,7 @@ pub(crate) fn single_body<'tcx>(
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
         scrutinee_loans: scrutinee_loans(tcx, body, facts),
+        guard_loans: guard_loans(tcx, body, facts),
         branch_keywords: facts.switches.iter().filter_map(|s| s.branch).filter_map(|branch| match tcx.hir_node(branch) {
             rustc_hir::Node::Expr(e) if e.span.from_expansion() => None,
             rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal), .. }) => Some((branch, "match")),
@@ -4034,6 +4059,16 @@ fn model_arrow_events(
                             // `possible_lenders`: each lender's end keeps the "If q
                             // holds …" hedge, the holder's dot says which can.)
                             let alternatives = ends.first().is_some_and(|e| !possible_lenders(body, &vd.state_table, &from_name, from.is_ref(), e.row, true).is_empty());
+                            // (lfM, R1 inverse: or a loan the holder took directly,
+                            // on every path, `h.r = &s`, that the holder's lifetime
+                            // keeps until this row after the holder was given
+                            // another reference (D2's region end): the borrow is
+                            // known, so its end isn't hedged.)
+                            let region_direct = |end: &crate::facts::draw_model::EndOccurrence| direct(end.loan)
+                                && end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Region(_)))
+                                && vd.state_table.loan(body.function, end.loan).is_some_and(|i| i.issuance_path.is_empty())
+                                && end.holders.iter().any(|h| h.place.name == from_name);
+                            let region_only = !alternatives && !ends.is_empty() && ends.iter().all(|end| region_direct(end));
                             let definite = !alternatives && !ends.is_empty() && ends.iter().all(|end|
                                 end.holders.iter().any(|h| h.place.name == from_name && h.live
                                     && (h.proven || direct(end.loan) && holds_only_ended(h) || holds_only_this(h, end.loan) || carries_only(h, end))));
@@ -4042,7 +4077,20 @@ fn model_arrow_events(
                             // referent directly instead of dropping the proof.
                             let same_borrowed = ends.first().is_some_and(|first| first.borrowed.is_some()
                                 && ends.iter().all(|end| end.borrowed == first.borrowed && end.kind == first.kind));
-                            if info.runs && info.whole.contains(&to.name()) && (ends.len() == 1 || !definite) {
+                            // (lfM, R1 inverse: a loan the holder took directly and
+                            // then gave up, `h.r = &s; h.r = &t;`, whose end the
+                            // holder's lifetime decides (D2): neither "h.r's borrow
+                            // of s ends", which says h.r still holds it, nor the "If
+                            // h.r holds …" hedge, which doubts a known loan.)
+                            let region = ends.iter().find_map(|end| end.why.iter().find_map(|w| match w {
+                                crate::facts::draw_model::EndWhy::Region(r) => Some(r.clone()), _ => None }));
+                            let region_title = region.filter(|_| region_only && !definite).map(|region| {
+                                let (r, f, l) = (styled_name_html(&region), styled_name_html(&from_name), styled_name_html(&to.name()));
+                                format!("The borrow checker kept {l} borrowed until {r}'s last use, because {r}'s single lifetime also covered the reference {f} held before. That borrow ends here; it no longer restricts access to {l}")
+                            });
+                            if let Some(title) = region_title.clone() {
+                                titles.insert(id, title);
+                            } else if info.runs && info.whole.contains(&to.name()) && (ends.len() == 1 || !definite) {
                                 named_ends.insert(id, definite);
                             } else if let (true, None, Some(kind)) = (definite && (ends.len() == 1 || same_borrowed), &info.projected,
                                 crate::svg_generator::hover_messages::loan_kind_word(info)) {
@@ -5865,7 +5913,7 @@ pub(super) fn reference_targets<'a>(body: &'a SingleBody, holder: &str, row: usi
 /// through another (a reborrow chain) is no alternative. Fewer than two:
 /// empty, and each end names its lender. `flow_only`: only where the MIR
 /// value flow decides (a release arrow's title keeps its proofs otherwise).
-fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &str, holder_is_ref: bool, row: usize, flow_only: bool) -> Vec<String> {
+pub(super) fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &str, holder_is_ref: bool, row: usize, flow_only: bool) -> Vec<String> {
     use crate::facts::draw_model::{EndReason, EndWhy};
     let ends: Vec<&crate::facts::draw_model::EndOccurrence> = body.model.ends.iter()
         .filter(|e| e.row == row && e.reason == EndReason::LoanEnds
@@ -5882,6 +5930,13 @@ fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &str, holder_
     // before the end, flow-sensitively, `Cell::holds`, and that is one of
     // the ending loans, the holder holds that one: no alternative.)
     let ending: BTreeSet<usize> = ends.iter().map(|e| e.loan).collect();
+    if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == holder) {
+        eprintln!("BDEBUG-PL {holder} L{row} flow_only={flow_only} ending={ending:?} paths={:?} contents={:?} guard={:?} all_ends={:?}",
+            ends.iter().map(|e| (e.path.is_some(), e.conditional)).collect::<Vec<_>>(),
+            ends.iter().flat_map(|e| e.holders.iter().filter(|h| h.place.name == holder)).map(|h| (h.contents.clone(), h.proven, h.live)).collect::<Vec<_>>(),
+            body.guard_loans,
+            body.model.ends.iter().filter(|e| e.row == row).map(|e| (e.loan, format!("{:?}", e.reason), e.holders.iter().map(|h| (h.place.name.clone(), h.live, h.through_referent, h.last_use, h.reassigned_here, h.repointed_away)).collect::<Vec<_>>(), e.why.len())).collect::<Vec<_>>());
+    }
     // (Only where the paths have joined: an end inside one arm, the `None`
     // arm of a match whose guard ran `r = &s`, reaches another arm's loan by
     // the borrow checker's edges alone, which the flow follows too.)
@@ -5903,16 +5958,29 @@ fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &str, holder_
         // is no alternative: the holder was given another value since, `(m1,
         // m2) = (m2, m1)`, and the borrow checker keeps it by lifetime alone.)
         let missing: BTreeSet<usize> = ends.iter().map(|e| e.loan).filter(|l| !contents.contains(l)).collect();
-        if !missing.is_empty() { return Vec::new(); }
+        // (lfM, R1/G5: the comment's rule, as code: a missing loan issued
+        // only on some drawn path, `1 => q = &e` (its `issuance_path`), is an
+        // alternative; any missing loan issued on every path means the holder
+        // was given another value since, and none is.)
+        // (Not a loan a match guard issued, `Some(_) if { r = &s; … }`: it
+        // reaches a later arm, `None => …`, only by the borrow checker's
+        // imaginary edge past the guard, which the program never takes.)
+        if !missing.is_empty() && !missing.iter().all(|&l| !body.guard_loans.contains(&l)
+            && table.loan(body.function, l).is_some_and(|i| !i.issuance_path.is_empty())) {
+            return Vec::new();
+        }
         // (Where the flow reaches every ending loan, a holder the end facts
         // prove holds one, `proven`, holds that one: a match guard's
         // `r = &s` reaches the `None` arm only by the borrow checker's edge
         // past the guard, which the flow follows too.)
         if missing.is_empty() && ends.iter().any(|e| e.holders.iter().any(|h| h.place.name == holder && h.proven)) { return Vec::new(); }
         // (A release arrow's title is hedged only where the flow itself
-        // misses a loan issued on one path, `1 => q = &e`: the flow can also
-        // follow a match guard's edge the program never takes.)
-        if flow_only && missing.is_empty() { return Vec::new(); }
+        // misses a loan issued on one path, `1 => q = &e`, or reaches several
+        // by real arms: the flow can also follow a match guard's failure into
+        // later arms the program never takes, so a loan issued in a guard
+        // isn't an alternative there. lfM, R1/G5: a real arm's repoint, `1 =>
+        // q = &e`, is: q can refer to d or e at the read after the match.)
+        if flow_only && missing.is_empty() && contents.iter().any(|l| body.guard_loans.contains(l)) { return Vec::new(); }
         let mut lenders: Vec<String> = Vec::new();
         for info in contents.iter().chain(&missing).filter_map(|&l| table.loan(body.function, l)) {
             // (Only a place the student can write: never MIR's `(o as Some).0`.)
@@ -6343,6 +6411,16 @@ fn stroke_title_inner(
     for branch in place.join_cells.iter().filter(|((l, r), _)| *r == row && lane_of(l, row) == leg).flat_map(|(_, branches)| branches) {
         if let Some(jc) = table.join_cell(body.function.body, *branch, rap) {
             if jc.runtime_init == Some(crate::facts::table::Init::Own) && !titles::has_partial_move(&jc.cell) {
+                // (lfM, R2: every path that runs reaches the join assigned,
+                // and only the borrow checker's path that never runs, the
+                // irrefutable `if let`'s else edge, leaves it unassigned:
+                // never "hasn't been assigned on every path", which is false
+                // for what runs, and no "every path that reaches this point".)
+                let unassigned = crate::svg_generator::hover_messages::state_maybe(rap.name(), Some("unassigned"));
+                if state.init == "maybe" && !rap.is_ref() && title.contains(&unassigned) {
+                    title = title.replacen(&unassigned, &crate::svg_generator::hover_messages::state_imaginary_unassigned(rap.name()), 1);
+                    continue;
+                }
                 // (A stroke whose checked state isn't own, the borrow
                 // checker's merge with a path that never runs: that path
                 // doesn't leave the place initialized.)
@@ -8922,12 +9000,41 @@ impl<'a> Ctx<'a> {
                     // 0 { &mut t } else { m }` on one line: that boundary states
                     // it, on its own path.)
                     let own_at = b.at.map(|l| format!("{l:?}"));
+                    // (lfM, R2: or in a basic block only another arm's
+                    // boundaries on this row sit in, `if c { q = r; } else {
+                    // println!("{}", q); }`: the macro's second loan, at
+                    // `bb4[13]`, is no boundary's own location, but its block
+                    // is the `else` block's, never the `if` arm's. So too for
+                    // the boundary before the fork, `if let Some(x) =
+                    // v.get(0) { v.last_mut() }`: the arm's loan isn't the
+                    // scrutinee's.)
+                    let block = |at: &str| at.split('[').next().unwrap_or(at).to_owned();
+                    // (Any place's boundaries: a store the arm makes, `let m2
+                    // = v.last_mut().unwrap()`, is sampled on m2's column.)
+                    let all_boundaries = || self.body.model.places.values().chain(self.body.model.places_by_local.values()).flat_map(|p| p.boundaries.iter());
+                    // (`borrow`: and this place has a borrow boundary on that
+                    // other leg on this row, which states the lend.)
+                    let sibling_block = |at: &String, borrow: bool| {
+                        let blk = block(at);
+                        let in_block = |o: &&crate::facts::draw_model::ModelBoundary| o.at.is_some_and(|l| block(&format!("{l:?}")) == blk);
+                        let legs: BTreeSet<&String> = all_boundaries().filter(|o| o.row == b.row && o.leg != b.leg).filter(in_block).map(|o| &o.leg).collect();
+                        !legs.is_empty() && !all_boundaries().filter(|o| o.leg == b.leg).any(|o| in_block(&o))
+                            && (!borrow || self.place.boundaries.iter().any(|o| o.row == b.row && legs.contains(&o.leg) && o.effects.contains(&Fx::Borrow)))
+                    };
                     let elsewhere = |a: &&Arrow| own_at.is_some() && {
                         let ats: Vec<&String> = self.body.model.arrow_records.iter().filter(|r| r.arrow == **a).filter_map(|r| r.at.as_ref()).collect();
                         let other = |at: &String, borrow: bool| self.place.boundaries.iter().any(|o|
                             (!borrow || o.effects.contains(&Fx::Borrow)) && o.at.is_some_and(|l| format!("{l:?}") == *at));
-                        !ats.is_empty() && ats.iter().all(|at| Some(*at) != own_at.as_ref() && other(at, false)) && ats.iter().any(|at| other(at, true))
+                        !ats.is_empty() && ats.iter().all(|at| Some(*at) != own_at.as_ref() && (other(at, false) || sibling_block(at, false)))
+                            && ats.iter().any(|at| other(at, true) || sibling_block(at, true))
                     };
+                    if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == *name) {
+                        for a in self.arrows_at(b.row) {
+                            let ats: Vec<&String> = self.body.model.arrow_records.iter().filter(|r| r.arrow == *a).filter_map(|r| r.at.as_ref()).collect();
+                            eprintln!("BDEBUG-LEND {name} L{} own_at={own_at:?} arrow={a:?} ats={ats:?} elsewhere={} others={:?}", b.row, elsewhere(&a),
+                                self.place.boundaries.iter().filter(|o| o.row == b.row).map(|o| (o.leg.clone(), o.at.map(|l| format!("{l:?}")), o.effects.clone())).collect::<Vec<_>>());
+                        }
+                    }
                     let mut row_arrows: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| !elsewhere(a)).collect();
                     // (tr3: a part's loan is first said as lent to the call it
                     // is passed to, then the place that keeps the result.)
@@ -9182,6 +9289,24 @@ impl<'a> Ctx<'a> {
                             lend_anns = self.body.annotations.iter().filter(|a| a.line == b.row && a.key.place == *name
                                 && a.key.kind.same_effect(AnnKind::Lend { mutable }))
                                 .filter(|a| own_calls.iter().any(|c| ann_matches_callee(a, Some(c)))).collect();
+                        }
+                        // (lfM, R2: the callee comes from this lend's own kind.
+                        // `same_effect` pairs a shared and a mutable lend, so
+                        // on `if let Some(x) = v.get(0) { v.last_mut() }` the
+                        // mutable loan took get's annotation, "mutably
+                        // borrowed by get", though get takes `&self`. Keep
+                        // the annotations of this lend's mutability; where the
+                        // nearest ones are all of the other kind, take the
+                        // row's of this kind.)
+                        let exact = AnnKind::Lend { mutable };
+                        let other = AnnKind::Lend { mutable: !mutable };
+                        if !lend_anns.iter().any(|a| a.key.kind == other) {
+                        } else if lend_anns.iter().any(|a| a.key.kind == exact) {
+                            lend_anns.retain(|a| a.key.kind == exact);
+                        } else if !lend_anns.is_empty() {
+                            let row_exact: Vec<&Annotation> = self.body.annotations.iter()
+                                .filter(|a| a.line == b.row && a.key.place == *name && a.key.kind == exact).filter(about_this).collect();
+                            if !row_exact.is_empty() { lend_anns = row_exact; }
                         }
                         // (D19: an operator's call is the expression written, never the
                         // trait's method: `the comparison a == b`, not `the call eq()`.)
@@ -11956,6 +12081,9 @@ fn render_with(
             let identity_ends = std::mem::take(&mut *ctx.identity_ends.borrow_mut());
             let stated_ends = std::mem::take(&mut *ctx.stated_ends.borrow_mut());
             let bare_exits = std::mem::take(&mut *ctx.bare_exits.borrow_mut());
+            if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == *rap.name()) {
+                eprintln!("BDEBUG {} L{} leg={:?} structure={} arms={:?} effects={:?} events={events:?} lines={lines:?}", rap.name(), b.row, b.leg, b.structure, b.arms, b.effects);
+            }
             if events.is_empty() { skipped(b, "no_clause"); continue; }
             // M0 (W1): a reference slot given a value by a store into the
             // place that contains it (`o.inner = other;` for `o.inner.r`)

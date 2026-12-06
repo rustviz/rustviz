@@ -1907,7 +1907,14 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
                     .flat_map(|r| &r.ends).flat_map(|&i| body.model.ends[i].holders.iter())
                     .filter(|h| &h.place.name == holder && h.live).collect();
                 let held = live.iter().any(|h| h.proven) && !live.iter().any(|h| h.reassigned_here && !h.proven);
-                if held { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
+                // (lfM, R1/G5: nor where the holder can refer to one of
+                // several lenders ending together, `1 => q = &e` beside the
+                // `_` arm that keeps `&d`: proven on one path only, each
+                // lender's end keeps the hedge, as the renderer's
+                // `possible_lenders`.)
+                let end_row = body.model.records_of(arrow).flat_map(|r| &r.ends).map(|&i| body.model.ends[i].row).next();
+                let alternatives = end_row.is_some_and(|r| !super::single::possible_lenders(body, table, holder, false, r, true).is_empty());
+                if held && !alternatives { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
             }
         }
         _ if caller => m.required.push(req("ARROW.R3", kind, "name", &["<caller>"])),
@@ -2377,7 +2384,10 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     // failure path and its unwind, is unwind narration: stated only with
     // `RV_UNWIND_NOTES=1`, `single::panic_leg_note`.)
     let panic_leg = !ends.is_empty() && ends.iter().all(|&i| macro_panic_end(body, &body.model.ends[i]));
-    let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if arrow { "drawn" }
+    // (lfM, R2: a reborrow through a reference killed at the reference's
+    // storage end while its holder keeps the loan it was made through:
+    // nothing is released; the base loan's end states it.)
+    let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
         else if panic_leg { "exempt:unwind_note_off" }
         else if roles.is_empty() { "exempt:temporaries" } else { "folded:statement" };
     // (A drawn release arrow names the holder it starts at and the lender

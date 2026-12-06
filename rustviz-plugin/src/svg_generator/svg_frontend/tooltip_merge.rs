@@ -406,6 +406,7 @@ pub(crate) fn without_panic_legs(lines: Vec<String>) -> Vec<String> {
 /// The notes of one tooltip (its `&lt;br&gt;`-separated lines), each fact
 /// stated once. A tooltip with markup it doesn't know is left as it is.
 pub(crate) fn consolidate(lines: Vec<String>) -> Vec<String> {
+    if std::env::var_os("RV3_MERGE_DEBUG").is_some() { eprintln!("MERGE-IN {lines:?}"); }
     let marked: Vec<String> = lines.iter().map(|l| mark(l)).collect();
     if marked.iter().any(|l| l.contains("&lt;span") || l.contains("&lt;/span")) { return lines; }
     let mut notes: Vec<Note> = marked.iter().filter(|l| !l.trim().is_empty()).map(|l| {

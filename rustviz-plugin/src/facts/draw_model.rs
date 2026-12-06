@@ -2372,6 +2372,40 @@ pub(crate) struct AttachCtx {
     pub sample_ids: BTreeMap<usize, Vec<(String, Option<Local>, usize)>>,
 }
 
+/// lfM (R2): a loan of the data behind a reference (`&mut *r`, made
+/// through the loans r held) whose end at `row` releases nothing: every
+/// loan it was made through is still held, after `row`, by every holder
+/// of the reborrow. Its end is where the reference's storage ends, not a
+/// release a student could use.
+fn reborrow_kill(body: &Body<'_>, facts: &BodyFacts, ev: &Ev, loan: usize, row: usize) -> bool {
+    let Some(info) = facts.loans.iter().find(|l| l.loan == loan) else { return false };
+    let Some(reference) = info.lender.strip_prefix('*') else { return false };
+    if info.made_through.is_empty() || info.holders.is_empty() { return false; }
+    // (Only the kill at the reference's own `StorageDead`: an end where the
+    // reference is assigned, `slice = &mut slice[1..]`, or where the
+    // reborrow's holder stops, `old = &*r; …; println!("{old}")`, is a real
+    // end.)
+    let at = ev.occurrence.at;
+    let storage_dead = body.basic_blocks.get(at.block).and_then(|d| d.statements.get(at.statement_index))
+        .is_some_and(|st| matches!(st.kind, StatementKind::StorageDead(l) if facts.bindings.locals.get(&l).is_some_and(|n| n == reference)));
+    if !storage_dead { return false; }
+    // (And the base loan's own ends (not a holder's stop, `HoldEnd`), all
+    // after `row`, are the reborrow's holders': v's last use ends the `&mut
+    // a` it keeps. A reborrow whose
+    // holder stops at `row`, `let r3 = &m[..]; *m = String::from(r3);`, ends
+    // there: m's loan goes on for m, not for r3.)
+    let base_ends = |base: usize| facts.rows.iter().flat_map(|r| r.facts.iter().map(move |e| (r.line, e)))
+        .filter_map(move |(line, e)| match &e.fact {
+            Fact::BorrowEnd { loan, holder, .. } if *loan == base => Some((line, holder, &e.end_places)),
+            _ => None,
+        });
+    info.made_through.iter().all(|base| facts.loans.iter().find(|l| l.loan == *base).is_some_and(|b|
+        info.holders.iter().all(|h| b.holders.contains(h)) && !b.end_lines.is_empty() && b.end_lines.iter().all(|&l| l > row))
+        && base_ends(*base).next().is_some()
+        && base_ends(*base).all(|(line, holder, places)| line > row
+            && (info.holders.contains(holder) || places.iter().any(|p| info.holders.contains(&p.name)))))
+}
+
 /// One effect per place, kind and row: the coverage census keys an
 /// annotation to the effects on a row, and two copies of one would make
 /// its key ambiguous.
@@ -4760,6 +4794,12 @@ pub(crate) struct BodyModel {
     /// What the body's calls that never return cut off.
     #[serde(skip)]
     pub never_returning: NeverReturning,
+    /// lfM (R2): the ends `reborrow_kill` leaves undrawn (a reborrow through
+    /// a reference killed at the reference's `StorageDead` while its holder
+    /// keeps the loan it was made through): the base loan's own end, at the
+    /// holder's last use, states the release.
+    #[serde(skip)]
+    pub reborrow_kills: BTreeSet<EffectId>,
     /// The bindings every write of which lies past such a call: they never
     /// get a value. With the rows of those writes that run (the call's).
     #[serde(skip)]
@@ -6640,6 +6680,7 @@ impl BodyModel {
             rows
         };
         let mut coverage = Coverage::default();
+        let mut reborrow_kills: BTreeSet<EffectId> = BTreeSet::new();
         let mut arrows = Vec::new();
         let mut arrow_records: Vec<ArrowRecord> = Vec::new();
         let spelling = super::borrow_spelling::BorrowSpelling::collect(tcx, function.body.expect_local());
@@ -6807,6 +6848,21 @@ impl BodyModel {
                     ctx.ids.push((fact_effect,
                         EdgeKind::Cleanup, ev.order));
                     continue;
+                }
+                // (lfM, R2: the end of a reborrow through a reference, the
+                // `&mut *r` that `vec![r]` makes, where r's storage ends,
+                // while every holder of the reborrow still holds the loan r
+                // held (`v`, assigned the branch's vector, keeps `&mut a`):
+                // nothing the student can use is released there, and the
+                // holder doesn't stop using anything. The base loan's own
+                // end, at the holder's last use, states the release.)
+                if let Fact::BorrowEnd { loan, .. } = &ev.fact {
+                    if reborrow_kill(body, facts, ev, *loan, row.line) {
+                        coverage.not_drawn += 1;
+                        reborrow_kills.insert(fact_effect.clone());
+                        ctx.ids.push((fact_effect, EdgeKind::CheckedOnly, ev.order));
+                        continue;
+                    }
                 }
                 let loan = match ev.fact {
                     Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => Some(loan),
@@ -10097,7 +10153,7 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
-            transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
+            transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };

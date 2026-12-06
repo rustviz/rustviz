@@ -30937,17 +30937,27 @@ fn match_guard_can_execute_when_its_body_never_runs_1935() {
 #[test]
 fn failed_guard_body_events_are_checked_only_even_on_the_guards_row_1935() {
     let timeline = run_with_local_backend("guard_body_1935").timeline_panel_string();
-    // D39: R-required (left failing): the arm body after the always-false
-    // guard (`z = Tracked(4); drop(s);`) never runs; single draws none of
-    // its effects (true) but states nowhere that it never runs (contract
-    // Unreachable path: one note per dead region; the coverage tool has no
-    // record for it either) (single renderer).
-    let moves = rv_elements(&timeline, "s@L13:dot:move");
-    let [(_, title, ..)] = moves.as_slice() else { panic!("{moves:?}") };
-    assert!(title.starts_with("This path never runs.") && title.contains("s's resource is moved into drop, which drops it"), "{title}");
+    // lfM (R10, D39/D46.2): migrated. The arm body after the always-false
+    // guard (`z = Tracked(4); drop(s);`) never runs. Witness (triage-intR7
+    // probes/p2.rs, p2b): using s after the match is E0382, so the arm's
+    // move is checked, but the program prints `drop 1, kept 3, drop 2,
+    // drop 3`: `drop(s)` never runs and s is dropped at scope end. Single
+    // draws no dead-code effects (D46.2: a checked-only move is not a
+    // runtime transfer); the never-runs note sits on z's L13 mark, and s's
+    // join says the move is checked only. No mark may state the move of s
+    // as something that happens.
+    for (id, title, ..) in rv_elements(&timeline, "s@L") {
+        assert!(!title.contains("s's resource is moved") && !title.contains("moved into drop"), "{id}: {title}");
+    }
+    let join = rv_elements(&timeline, "s@L15:dot:branch_join");
+    let [(_, title, ..)] = join.as_slice() else { panic!("{join:?}") };
+    assert!(title.contains("s still holds its value at runtime. The borrow checker considers a move on an unreachable path"), "{title}");
     let assignments = rv_elements(&timeline, "z@L13:dot:");
     assert!(assignments.iter().any(|(_, title, ..)| title.contains("z acquires ownership of a new resource; its previous resource is dropped")), "{assignments:?}");
-    assert!(assignments.iter().any(|(_, title, ..)| title.contains("This path never runs.")), "{assignments:?}");
+    // lfM (D39): the dead region's note reads "Some of the code on L13 never
+    // runs: the condition at L13 is always `false`" (the contract's
+    // Unreachable path note), on z's L13 mark.
+    assert!(assignments.iter().any(|(_, title, ..)| title.contains("never runs") && title.contains("always `false`")), "{assignments:?}");
 }
 
 #[test]
@@ -32207,8 +32217,11 @@ fn one_line_arms_review_1871() {
     // flip2 already stated it "(on the If path)" too, beside the Else one.
     check_review_tip(&tl, "q@L66:dot:", &["On the If path: q's immutable borrow of t ends", "q is immutably borrowed by println!"],
         &["On the Else and If paths: q is immutably borrowed", "q is read-only while the borrow is live (on the If path)"]);
-    assert!(rv_elements(&tl, "q@L66:dot:").iter().any(|(_, tip, ..)| tip.contains("On the Else path: q is immutably borrowed by println!")
-        || tip.contains("q is immutably borrowed by println!; q is read-only while the borrow is live (on the Else path)")), "q@L66: the println! borrow is the Else path's");
+    // (lfM, R2: the note that states the println! borrow names the Else
+    // path, before or after it, and never the If path.)
+    assert!(rv_elements(&tl, "q@L66:dot:").iter().any(|(_, tip, ..)| tip.split('•').any(|note| note.contains("q is immutably borrowed by println!")
+        && (note.contains("On the Else path:") || note.trim_end().trim_end_matches('.').ends_with("(on the Else path)")) && !note.contains("If"))),
+        "q@L66: the println! borrow is the Else path's");
     // The dead else starts on a separate brace line. Rustc checks value
     // before the arm's assignment as uninitialized (E0381). Nothing on
     // this arm executes, so its leg keeps that state throughout.
@@ -34636,17 +34649,23 @@ fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
         let row = code_row_y(&code, after);
         let closes: Vec<f64> = code_rows_y(&code, "}").into_iter().filter(|y| *y > row).collect();
         let (if_close, loop_close) = (closes[0], closes[1]);
-        // D39: migrated; the exhaustion path leaves from the loop head, where the iterator's last
-        // `next()` runs, so its end is stated there for that path (MIR: the loan is dead once
-        // `next()` returns None), not on the loop's closing row.
+        // lfM (R10, D39/D61): migrated back to the loop's closing row. Witness
+        // (triage-intR7 probes/p1.rs): `v.push(..)` inside the body, after the
+        // `if … { break; }`, is E0502, so the loan is live through the whole
+        // body and the exhaustion end belongs on the loop's closing row, worded
+        // by D61. The head-row "On an alternative control-flow path from this
+        // row" sentence (lfK's migration, made on a base without lfG2) is the
+        // G6 wording jg2 flagged, and must not come back.
         let head = code_row_y(&code, head);
-        let _ = loop_close;
-        let end = format!("On an alternative control-flow path from this row, the {kind} borrow of {lender} ends, so that loan no longer restricts access");
+        let _ = kind;
+        let end = format!("When the iterator runs out of items, the `for` loop's borrow of {lender} ends");
         let rows: Vec<f64> = dots_with_all(&timeline, &[&end]).into_iter().map(|p| p.1).collect();
-        assert!(rows.iter().any(|y| (y - head).abs() < 1.0),
-            "{end}: not on the loop's head row (y={head}): {rows:?}");
-        assert!(rows.iter().all(|y| (y - if_close).abs() > 1.0),
-            "{end}: on the `if`'s closing row (y={if_close}), above the loop's end: {rows:?}");
+        assert!(rows.iter().any(|y| (y - loop_close).abs() < 1.0),
+            "{end}: not on the loop's closing row (y={loop_close}): {rows:?}");
+        assert!(rows.iter().all(|y| (y - if_close).abs() > 1.0 && (y - head).abs() > 1.0),
+            "{end}: on the `if`'s closing row (y={if_close}) or the head (y={head}), not the loop's end: {rows:?}");
+        assert!(dots_with_all(&timeline, &["On an alternative control-flow path from this row", &format!("borrow of {lender} ends")]).is_empty(),
+            "the G6 head-row wording is back for {lender}");
     }
     // D39: migrated; the `break` arm's end names the iterator as the holder last used at the head (D12).
     let d_ends: Vec<f64> = dots_with_all(&timeline, &["v's resource is no longer immutably borrowed", "it was last used at L19 by its holder, the `for` loop's iterator, on this path"])
@@ -48097,7 +48116,11 @@ fn branch_local_ref_ends_with_scope() {
         // new one at h's drop (37).
         ("assign_branch_struct_fields_1483",
          // `H(r)` stages a shared reborrow before moving it into the field.
-         &["r@L29:dot:static_lend+static_die", "r@L30:dot:ref_go_out_of_scope", "h.0@L24:dot:static_die+branch",
+         // (lfM, D39: migrated. `H` has a destructor, so the old h is
+         // dropped where the assignment stores, at the join on L30, and its
+         // loan of b ends there, as the facts' BorrowEnd (why: "h dropped",
+         // line 30) and b@L30 say; L24 is the fork, where nothing ends.)
+         &["r@L29:dot:static_lend+static_die", "r@L30:dot:ref_go_out_of_scope", "h.0@L30:dot:static_die+acquire+branch_join",
            "h.0@L37:dot:static_die+ref_go_out_of_scope", "h2.0@L52:dot:static_die+ref_go_out_of_scope",
            // (P2-1b review: m.0 reborrows r at `M(r)`, which keeps r's loan
            // live after r's scope: r goes out of scope still lent to m.0.)
@@ -48342,6 +48365,9 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
 /// r's end comes before the write through m; main wrote first.
 #[test]
 fn loan_ends_before_conflicting_use_1529_1516() {
+    // lfM: fixed (R2, the lend's callee from its own annotation; the
+    // scrutinee's dot no longer states the arm's loan). The note below is
+    // the history.
     // D39: F (left failing): same_line_borrows_1529 v@L35 (`if let Some(x2)
     // = v.get(0) { let m2 = v.last_mut().unwrap(); }`) says "v's resource is
     // mutably borrowed by get" and "v is passed to get by mutable reference",
@@ -48364,23 +48390,36 @@ fn loan_ends_before_conflicting_use_1529_1516() {
               "s's resource is mutably borrowed by m; s can't be used while the borrow is live"][..],
             &["s's resource is no longer immutably borrowed",
               "s's resource is mutably borrowed by m; s can't be used while the borrow is live"][..],
-            &["v's resource is no longer immutably borrowed",
-              "v's resource is mutably borrowed by last_mut; v can't be used while the borrow is live",
-              "last_mut takes a mutable reference (as self, implicitly borrowed). It may read or write through that reference",
-              "v's resource is mutably borrowed by m2; v can't be used while the borrow is live"][..],
-            &["v's resource is no longer immutably borrowed",
-              "v's resource is mutably borrowed by m; v can't be used while the borrow is live"][..],
-            &["a mutably borrows a resource", "a holds a mutable reference; it can read and write the borrowed resource", "a's mutable borrow ends"][..],
+            // (lfM, R2: the callee comes from the mutable lend's own
+            // annotation, last_mut, not get's. D39: migrated; the receiver
+            // clause is "v is passed to last_mut by mutable reference (as
+            // self, implicitly borrowed)" on the dot, and the keeper is
+            // named as the loan's holder at its end, "m2 held this borrow".)
+            // (Checked in order on the v@L35 dot below: the per-path end
+            // reasons sit between the shared end and the mutable lend.)
+            // (v@L41's order is checked below, with v@L35's.)
+            // (lfM, D39/D57: retired the middle clause. a is never used, so it
+            // has no stroke, the capability's home; its dot says "a is a
+            // mutable reference to s", the kind, after the end.)
+            &["a mutably borrows a resource", "a's mutable borrow ends; this is the borrow of s"][..],
         ][..]),
         ("write_after_reborrow_1516", &[
+            // (lfM, D39/D14: migrated. m is a parameter, so its last use is
+            // a holder's last use, not "m's mutable borrow ends"; the write
+            // through m is worded "*m is assigned a new value through m …;
+            // the old value is dropped and the new one stored there". The
+            // order, r's end before the write, is the #1516 fact.)
             &["r no longer borrows the resource m points to",
-              "The old value at *m is dropped and the replacement is stored there",
-              "m's mutable borrow ends"][..],
-            &["r no longer borrows the value m points to", "*m is assigned a new value"][..],
+              "*m is assigned a new value through m in the caller's value; the old value is dropped and the new one stored there"][..],
+            &["r no longer borrows the value m points to", "*m is assigned a new value through m, changing n"][..],
+            &["r no longer borrows the resource m points to",
+              "*m is assigned a new value through m, changing s; the old value is dropped and the new one stored there"][..],
             &["r2 no longer borrows the resource m points to",
-              "The old value at *m is dropped and the replacement is stored there"][..],
-            &["m.a's resource is no longer immutably borrowed",
-              "The old value at m.a is dropped and the replacement is stored there"][..],
+              "When this assignment runs, *m is assigned a new value through m, changing s; the old value is dropped and the new one stored there"][..],
+            // (`m.a = format!("{}!", r)`: r's end is on r's own L50 dot, before
+            // its formatting borrow ends; the write is m's L50 dot.)
+            &["r's immutable borrow ends; this is the borrow of m.a"][..],
+            &["m.a is assigned a new value through m, changing p.a; the old value is dropped and the new one stored there"][..],
         ][..]),
     ] {
         let tips = tooltip_lines(&run_with_local_backend(snippet).timeline_panel_string());
@@ -48394,16 +48433,33 @@ fn loan_ends_before_conflicting_use_1529_1516() {
                 "{snippet}: no dot says, in this order, {seq:#?}\ndots: {tips:#?}");
         }
     }
+    // (lfM, R2: get takes `&self`; the mutable loan is last_mut's.)
+    let v35 = tooltip_of_id(&run_with_local_backend("same_line_borrows_1529").timeline_panel_string(),
+        "v@L35:dot:static_lend+static_reacquire+mutable_lend+mutable_reacquire").unwrap_or_default();
+    for false_text in ["v's resource is mutably borrowed by get", "passed to get by mutable reference"] {
+        assert!(!v35.is_empty() && !v35.contains(false_text), "{v35}");
+    }
+    // (D39/D52: `&mut v[0]` is borrowed by the indexing, and m keeps it,
+    // named at the loan's end; the old pin's "borrowed by m" was the
+    // keeper. No clause of the arm's loan without its path.)
+    let v41 = tooltip_of_id(&run_with_local_backend("same_line_borrows_1529").timeline_panel_string(),
+        "v@L41:dot:static_lend+static_reacquire+mutable_lend+mutable_reacquire").unwrap_or_default();
+    let at41 = |t: &str| v41.find(t).unwrap_or_else(|| panic!("{t}: {v41}"));
+    assert!(at41("v's resource is no longer immutably borrowed") < at41("v's resource is mutably borrowed by the indexing v[0]; v can't be used while the borrow is live (on the If let path)")
+        && at41("mutably borrowed by the indexing v[0]") < at41("m held this borrow"), "{v41}");
+    let at = |t: &str| v35.find(t).unwrap_or_else(|| panic!("{t}: {v35}"));
+    assert!(at("v's resource is no longer immutably borrowed") < at("v's resource is mutably borrowed by last_mut; v can't be used while the borrow is live")
+        && at("v's resource is mutably borrowed by last_mut") < at("v is passed to last_mut by mutable reference (as self, implicitly borrowed)")
+        && at("v is passed to last_mut by mutable reference") < at("m2 held this borrow"), "{v35}");
     // The shared reference is copied for String::from. Its last use and
     // the store both belong to L42, with distinct marks in MIR order.
     let svg = run_with_local_backend("write_after_reborrow_1516").timeline_panel_string();
+    // (lfM, D39/D40.2: migrated. One dot per row: m's L42 dot states r3's
+    // end, then the write, in MIR order; the old pin wanted two marks.)
     let end = "r3 no longer borrows the resource m points to";
-    let write = "The old value at *m is dropped and the replacement is stored there";
-    assert_eq!(tooltip_of_id(&svg, "m@L42:dot:static_reacquire").as_deref(), Some(end));
-    assert_eq!(tooltip_of_id(&svg, "m@L42:dot:acquire").as_deref(), Some(write));
-    let y = |id| rv_elements(&svg, id).into_iter().find(|e| e.0 == id).unwrap().3.0;
-    let (ended, assigned) = (y("m@L42:dot:static_reacquire"), y("m@L42:dot:acquire"));
-    assert!(ended.is_finite() && assigned.is_finite() && ended < assigned);
+    let write = "*m is assigned a new value through m, changing s; the old value is dropped and the new one stored there";
+    let tip = tooltip_of_id(&svg, "m@L42:dot:static_reacquire+acquire+write_through_ref").unwrap_or_default();
+    assert!(tip.find(end).zip(tip.find(write)).is_some_and(|(e, w)| e < w), "{tip}");
 
     // Each borrow of the pair on its own: no dot lists both before an end.
     let tips = tooltip_lines(&run_with_local_backend("same_line_borrows_1529").timeline_panel_string());
@@ -50309,7 +50365,19 @@ fn same_field_same_lender_has_two_returns_1888() {
     assert_ne!(arrows[0], arrows[1], "the two returns are drawn on parallel tracks");
     let clauses = drawn_clauses(&svg, "h.r", "5");
     let last_install = clauses.iter().rposition(|(_, _, tip)| tip.contains("h.r immutably borrows a resource")).unwrap();
-    assert!(clauses[last_install + 1..].iter().any(|(_, _, tip)| tip.contains("h.r's immutable borrow of t ends")), "{clauses:?}");
+    // lfM (R10, D57): migrated wording. "h.r's immutable borrow ends; this is
+    // the borrow of t" states the same fact as the old "h.r's immutable
+    // borrow of t ends" (the end of h.r's loan of t, after the last install).
+    assert!(clauses[last_install + 1..].iter().any(|(_, _, tip)| tip.contains("h.r's immutable borrow ends; this is the borrow of t")), "{clauses:?}");
+    // lfM (R1 inverse): h.r is known to have held &s until the first store
+    // on L5 replaced it (s>h.r on L4 is its only install); h's lifetime keeps
+    // s borrowed to the second store (D2). So the end is stated as that, not
+    // hedged ("If h.r holds …"), and never as h.r still holding it
+    // (borrow_end_nll's "the variable that got a new value doesn't hold the
+    // old loan").
+    let s_end = tooltip_of_id(&svg, "h.r>s@L5:arrow:static_die").expect("h.r's end of its borrow of s");
+    assert!(!s_end.contains("If h.r holds") && !s_end.contains("h.r's shared borrow of s ends")
+        && s_end.contains("The borrow checker kept s borrowed until h's last use"), "{s_end}");
 }
 
 /// `z.extend([&mut p2.0[0].0])`: the borrowed field sits inside an array
@@ -53130,8 +53198,12 @@ fn loop_review_assignment_on_every_runtime_exit() {
     // assigns x) and contradicts its own next sentence, "An assignment
     // initializes x on every path that reaches this point". The join dot
     // x@L40 says only "The conditional above ends here" (single renderer).
-    forbid_on(&svg, "x@L40-43:line:", &["hasn't been assigned on every path"]);
-    check_review_tip(&svg, "x@L42:dot:", &["x holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so x can't be used here"],
+    forbid_on(&svg, "x@L40-43:line:", &["hasn't been assigned on every path", "An assignment initializes x on every path that reaches this point"]);
+    // lfM (R2, D39): migrated. x has no event on L42 (`break;`), so no dot
+    // there; the stroke across it states the fact, in rv3's imaginary-edge
+    // wording (`state_imaginary_unassigned`): every path that runs assigns
+    // x, and only the `if let`'s unreachable else edge skips it.
+    check_review_tip(&svg, "x@L40-43:line:", &["x is assigned on every path that runs. The borrow checker also checks an unreachable path that skips the assignment, so x can't be used here"],
         &["the loop may end before assigning it"]);
     // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
     check_review_tip(&svg, "x@L43:dot:owner_go_out_of_scope", &[retired("x goes out of scope. Its resource is dropped.")],
@@ -53980,18 +54052,26 @@ fn repeated_repoint_orders_identical_arrows_and_their_uses() {
     // (D39, geoW2: the bundle's tracks aren't rows: both installs and both
     // reads are on r's one L7 dot, whose clauses keep their order; the
     // tracks' order is the execution order, checked above.)
-    // D57: R-required (left failing): r's L7 dot says "r immutably borrows
-    // a resource" and "r is a shared reference to s", not what r can read.
-    assert!(clauses.iter().any(|(_, _, t)| t.contains("r holds an immutable reference; it can read the borrowed resource")),
-        "an install dot must explain what r can read");
-    let calls = clauses.iter().cloned().filter_map(|(_, y, t)|
-        // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
-        t.contains(retired("A shared reference through r is passed to read")).then_some(f64::from(y))).collect::<Vec<_>>();
-    assert_eq!(calls.len(), 2);
-    // (Each generation's read comes before its end on the shared dot.)
-    let read = clauses.iter().position(|(_, _, t)| t.contains(retired("passed to read")));
-    let end = clauses.iter().position(|(_, _, t)| t.contains("r's immutable borrow ends"));
-    assert!(read.zip(end).is_none_or(|(r, e)| r < e), "a read after its end: {clauses:?}");
+    // lfM (R10, D57): retired as a dot clause. What a reference can do is a
+    // stroke fact in this renderer (teaching contract: capability on the
+    // line), and r's L5-6 line states it; the L7 dot states the install
+    // ("r immutably borrows a resource", "r is a shared reference to s").
+    // r has no stroke after L7 (its last use is on L7), so the dot keeps
+    // the install and the kind, not the capability sentence.
+    assert!(clauses.iter().any(|(_, _, t)| t.contains("r immutably borrows a resource")),
+        "an install dot must state the install");
+    assert!(tooltip_of_id(&svg, "r@L5-6:line:partial_privilege")
+        .is_some_and(|t| t.contains("r holds an immutable reference; it can read the borrowed resource")),
+        "r's stroke must explain what r can read");
+    // lfM (D39): the pass to read is stated on each call's own mark (r@L6
+    // and r@L7 `:call:`), one per generation; the dot keeps the ends. (The
+    // retired form of this check matched every clause, since `retired`
+    // returns "", and was unreachable behind the clause above.)
+    for row in [6, 7] {
+        assert!(tooltip_of_id(&svg, &format!("r@L{row}:call:pass_by_static_reference"))
+            .is_some_and(|t| t.contains("A shared reference through r is passed to read")), "r@L{row}'s call");
+    }
+    assert!(clauses.iter().any(|(_, _, t)| t.contains("r's immutable borrow ends")), "{clauses:?}");
     assert_drawn_sequence("repoint_occurrences", "s", "7", &[
         "immutably borrowed by r", "no longer immutably borrowed", "s is passed to push by mutable reference",
         "immutably borrowed by r", "no longer immutably borrowed",
@@ -56119,9 +56199,13 @@ fn p4_closure_review_repeated_guard_and_staged_receivers() {
     // Single states each guard invocation's borrow of f, path-labelled: two clauses, one per path.
     // (D40.2/lfE: the same clause on both guards' paths is stated once,
     // naming both paths.)
-    let borrows: Vec<_> = at_guard.iter().filter(|(_, _, tip)| tip.contains("f's value is immutably borrowed by the call f()")).collect();
+    // (lfM: "the call f()" or "the call to f", the closure-call borrower
+    // wording; which one depends on the annotation the lend finds, and both
+    // name the call, never the closure.)
+    let borrows: Vec<_> = at_guard.iter().filter(|(_, _, tip)| tip.contains("f's value is immutably borrowed by the call f()")
+        || tip.contains("f's value is immutably borrowed by the call to f")).collect();
     assert_eq!(borrows.len(), 1, "{at_guard:?}");
-    assert!(borrows[0].2.contains(" and _ paths: f's value is immutably borrowed by the call f()"), "{at_guard:?}");
+    assert!(borrows[0].2.contains(" and _ paths: f's value is immutably borrowed by the call"), "{at_guard:?}");
     check_review_tip(&svg, "f@L19:dot:",
         // D39: retired; contract fact LEND.R1 is stated in other words; not in contract (marks carry no required text fact) (single renderer)
         &[retired("f is borrowed by mutable reference as the receiver before the arguments are evaluated"), retired("If they finish, f may read or write through it"),
