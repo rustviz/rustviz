@@ -1,5 +1,6 @@
 pub mod svg_generation;
 pub mod timeline_panel;
+pub mod arrow_cost;
 pub mod code_panel;
 pub mod line_styles;
 pub mod templates;

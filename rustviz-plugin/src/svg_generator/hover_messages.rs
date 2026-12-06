@@ -1107,6 +1107,29 @@ pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: 
     format!("{} doesn't exist yet: {value} is held until {when}, at L{row}", styled_name_html(dest))
 }
 
+/// D59 (lanerev §4 A, m_11): the mark at the switch of a branch whose arms
+/// produce the value `dest`'s `let` is initialized with: `dest` doesn't
+/// exist yet (E0425 inside its own initializer), and `when` it gets the
+/// value (`staged_binding_when`; G6: no later row named). `leaves`: an arm
+/// never reaches the end of the branch (`_ => unreachable!()`), and so
+/// produces no value.
+pub(crate) fn staged_fork(dest: &str, when: &str, leaves: bool) -> String {
+    let arms = if leaves { "each arm that reaches the end of the conditional" } else { "each arm" };
+    format!("{} doesn't exist yet: {arms} produces a value, and {when}", styled_name_html(dest))
+}
+
+/// D59: the no-value leg from that mark (`staged_fork`) into one arm: the
+/// arm's value, or, for an arm that never reaches the end of the branch,
+/// that `dest` gets no value on its path.
+pub(crate) fn staged_fork_leg(dest: &str, when: &str, leaves: bool) -> String {
+    let d = styled_name_html(dest);
+    if leaves {
+        format!("{d} doesn't exist yet: this arm never reaches the end of the conditional, so {d} is not initialized on its path")
+    } else {
+        format!("{d} doesn't exist yet: this arm produces a value, and {when}")
+    }
+}
+
 /// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
 /// sentence of its own.
 pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
@@ -3376,6 +3399,14 @@ pub fn state_ref_reserved(name: &str, mutable: bool, call: Option<&str>, binding
     title
 }
 
+/// lfJ (K16): what a shared borrow restricts on a place whose data may
+/// still change through interior mutability (a `Mutex`, a `Cell`, a
+/// closure capturing one, or a generic type that may hold one): no move
+/// and no direct write, but not "read-only".
+pub fn shared_borrow_interior_clause(n: &str) -> String {
+    format!("{n} can't be moved or changed directly while the borrow is live, though interior mutability may still change data inside it")
+}
+
 pub fn state_repointed_lender(name: &str, holder: &str, value: bool) -> String {
     let me = styled_name_html(name);
     let holder = styled_name_html(holder);
@@ -4430,15 +4461,17 @@ fn phrase_html(name: &str) -> Option<String> {
     }
     // "the expression `a + b`", like "the result of".
     if let Some(expr) = name.strip_prefix("the expression `").and_then(|r| r.strip_suffix('`')) {
-        return Some(format!("the expression `{}`", code_html(expr)));
+        return Some(format!("the expression {}", code_html(expr)));
     }
     // "nums to &[i32]": a coercion's source and target type.
     if let Some((from, ty)) = name.split_once(" to &").filter(|(from, _)| !from.contains(' ') || from.starts_with("(*")) {
         return Some(format!("{} to {}", phrase_or_code(from), code_html(&format!("&{ty}"))));
     }
-    // "the result of `a + b`": the backticks stay (the plain text), the expression is code.
+    // "the result of `a + b`": the expression is code. (lfH: its
+    // backticks go; with the code font around it they read as part of the
+    // expression, "``s1 + &s2``".)
     if let Some(expr) = name.strip_prefix("the result of `").and_then(|r| r.strip_suffix('`')) {
-        return Some(format!("the result of `{}`", code_html(expr)));
+        return Some(format!("the result of {}", code_html(expr)));
     }
     // "the value obtained by converting REST to Box<dyn Display>".
     if let Some((from, ty)) = name.strip_prefix("the value obtained by converting ").and_then(|r| r.rsplit_once(" to ")) {
@@ -5415,6 +5448,28 @@ pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Opti
     let code = match within {
         Some(body) => format!("In {body}, {code}"),
         None => format!("T{}", &code[1..]),
+    };
+    let why = match why {
+        DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),
+        DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
+        DeadWhy::Constant(Some(row), value) => format!(": the condition at L{row} is always `{value}`"),
+        DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
+        DeadWhy::Unknown => String::new(),
+    };
+    format!("{code} never runs{why}. The borrow checker still checks it as if it could run.")
+}
+
+/// lfI (K13): code that never runs on a row whose other code runs (a
+/// one-line `else { … }` after a pattern that always matches), on the
+/// marks of that row.
+pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>) -> String {
+    let code = match row {
+        Some(row) => format!("some of the code on L{row}"),
+        None => "some of the code on this line".to_owned(),
+    };
+    let code = match within {
+        Some(body) => format!("In {body}, {code}"),
+        None => format!("S{}", &code[1..]),
     };
     let why = match why {
         DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),

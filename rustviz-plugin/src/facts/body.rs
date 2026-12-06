@@ -103,6 +103,9 @@ struct Cx<'a, 'tcx> {
     /// The call producing each expanded vec! (from a boxed array or a
     /// repeated element). Nested expansions have distinct compiler IDs.
     vec_results: std::collections::HashMap<rustc_span::hygiene::ExpnId, (Location, Place<'tcx>)>,
+    /// The blocks that run (`draw_model::running_blocks`): an or-pattern's
+    /// alternative after an irrefutable one never does.
+    runs: BTreeSet<BasicBlock>,
 }
 
 /// Follow a conditional result through ordinary stores and constructors.
@@ -1604,9 +1607,13 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 // (A part of a temporary aggregate goes only where that field
                 // goes, a move's too: `let (x, _) = (s, q)` moves q into the
                 // tuple's unbound field 1, not into x.)
+                // (lfJ: a binding in code that never runs, an or-pattern's
+                // alternative after an irrefutable one, `(x, _) | (_, x)`,
+                // takes nothing: the part stays in the temporary, which
+                // drops it.)
                 if let (Some(part), Rvalue::Use(o)) = (part, rv) {
                     if let Some((f, exact)) = field_read(o) {
-                        if f != part { continue; }
+                        if f != part || !self.runs.contains(&bb) { continue; }
                         if exact && best.is_none() {
                             let (d, element, dest) = self.destination(*lhs, here, depth + 1);
                             best = Some((d, element, dest));
@@ -2307,7 +2314,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             .then_some((expansion, (Location { block: bb, statement_index: data.statements.len() }, *destination)))
     }).collect();
     let borrow_spelling = super::borrow_spelling::BorrowSpelling::collect(tcx, def_id.expect_local());
-    let cx = Cx { tcx, body, names, rows, r, vec_results, borrow_spelling };
+    let runs = crate::facts::draw_model::running_blocks(tcx, body);
+    let cx = Cx { tcx, body, names, rows, r, vec_results, borrow_spelling, runs };
     let skipped_closure_returns = skipped_closure_returns(tcx, body);
     let mut notes: Vec<String> = Vec::new();
 
@@ -6832,6 +6840,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         LookupResult::Exact(mpi) => rest_how(&mut rt, &runtime, false, mpi),
                         LookupResult::Parent(_) => "drops",
                     };
+                    // lfJ (K15): an Option overwritten where every path into
+                    // the store gives it None or a moved-out value
+                    // (`runtime::previous_option`, as the replacement's
+                    // `ReplacementDrop` reads it) drops nothing: its payload
+                    // is "maybe uninitialized" only because None has none,
+                    // not because a part is still held.
+                    let previous_none = at_reassign && how != "nothing_to_drop" && !runtime.is_empty() && runtime.iter()
+                        .all(|&site| super::runtime::previous_option(tcx, &rt_body, site, *place, &executes, &rt_md).is_some());
+                    let how = if previous_none { "nothing_to_drop" } else { how };
                     let also_on_exits: Vec<usize> = shared.iter().map(|(r, _)| *r).collect();
                     // A Box's contents are dropped before its allocation is
                     // freed; a struct's summary drop comes before its fields'.
@@ -6914,6 +6931,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             }
                         }
                         for (n, h, also, dropped) in items {
+                            // (lfJ: nor do its parts, where the previous value
+                            // is None or moved out on every path.)
+                            let h = if previous_none { "nothing_to_drop" } else { h };
                             let mut ev = cx.place_ev(loc, place.local, Fact::Drop { path: n, how: h, at_reassign, early_exit, also_on_exits: also });
                             ev.1.drop_route = route;
                             ev.1.drop_place = Some(TransientPlace::new(tcx, dropped));
@@ -8749,6 +8769,24 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .collect();
     let dead_regions = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
         &|span| cx.r.line_lo(span));
+    // lfI (K13): the rows where such blocks share the row with code that
+    // runs: each row its own region (a run line between two splits them).
+    // (Code the student wrote that does something: an assignment or a
+    // call, not a macro's own test nor the jump of an implicit `else`.)
+    let does_something = |l: &Location| match body.basic_blocks[l.block].statements.get(l.statement_index) {
+        // (An implicit `else`'s `()` value is no code.)
+        Some(st) => matches!(&st.kind, StatementKind::Assign(a) if !a.0.ty(body, tcx).ty.is_unit()) && !st.source_info.span.from_expansion(),
+        None => matches!(body.basic_blocks[l.block].terminator().kind, TerminatorKind::Call { .. })
+            && !body.basic_blocks[l.block].terminator().source_info.span.from_expansion(),
+    };
+    let partly_dead_lines: BTreeSet<usize> = cx.rows.row.iter()
+        .filter(|(l, r)| dead_blocks.contains(&l.block) && run_lines.contains(*r) && does_something(l))
+        .map(|(_, r)| *r)
+        .filter(|r| *r >= first_line && *r <= last_line)
+        .collect();
+    let partly_dead = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
+        &|span| cx.r.line_lo(span)).into_iter().flat_map(|r| (r.rows.0..=r.rows.1).filter(|row| partly_dead_lines.contains(row))
+            .map(move |row| super::notes::DeadRegion { rows: (row, row), cause: r.cause }).collect::<Vec<_>>()).collect::<Vec<_>>();
     // (The code of the body's last statement or tail, as MIR spans place it:
     // with some, all on blocks that never run, the normal end never runs.
     // An always-taken `return` leaves first.)
@@ -10251,6 +10289,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         notes,
         dead_lines,
         dead_regions,
+        partly_dead,
         run_lines,
         dead_blocks,
         floor_exempt: cx.rows.floor_exempt.clone(),

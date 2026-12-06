@@ -26,6 +26,13 @@ pub(crate) struct DropFacts {
     exit_positions: BTreeMap<crate::facts::Occurrence, (usize, usize)>,
     pub(super) scope_notes: Vec<(Local, String, ScopeEnd)>,
     residuals: Vec<Residual>,
+    /// The temporaries each temporary is moved into (`TempMove::into`) or
+    /// is an operand of (an aggregate, `[x; 1]`), for `temp_chain`.
+    next: BTreeMap<Local, BTreeSet<Local>>,
+    /// The local each assignment of a value (`Use`, an aggregate) stores
+    /// into, by location.
+    assigned: BTreeMap<Location, Local>,
+    temps: BTreeSet<Local>,
 }
 
 /// D49 (lfG2): a value moved into a staged temporary (a tuple, struct,
@@ -122,9 +129,16 @@ impl DropFacts {
         // temporary anything borrows can be emptied through the borrow,
         // `Some(s).take()`: its drop proves nothing about what it holds.)
         let mut borrowed: BTreeSet<Local> = BTreeSet::new();
-        for data in body.basic_blocks.iter() {
-            for st in &data.statements {
+        let mut assigned = BTreeMap::new();
+        for (bb, data) in body.basic_blocks.iter_enumerated() {
+            for (statement_index, st) in data.statements.iter().enumerate() {
                 let rustc_middle::mir::StatementKind::Assign(a) = &st.kind else { continue };
+                // (A value moved or copied whole into a local, or built into
+                // one: not an operator's or a test's result, D51.)
+                if let (Some(local), rustc_middle::mir::Rvalue::Use(_) | rustc_middle::mir::Rvalue::Aggregate(..) | rustc_middle::mir::Rvalue::Repeat(..))
+                    = (a.0.as_local(), &a.1) {
+                    assigned.insert(Location { block: bb, statement_index }, local);
+                }
                 use rustc_middle::mir::{Operand, Rvalue};
                 let operands: Vec<&Operand<'_>> = match &a.1 {
                     Rvalue::Aggregate(_, ops) => ops.iter().collect(),
@@ -157,11 +171,7 @@ impl DropFacts {
             // its temporary is moved into one. A call's operand temporary,
             // which the call consumes, is `Staged`'s.)
             let aggregate = matches!(assign.1, rustc_middle::mir::Rvalue::Aggregate(..) | rustc_middle::mir::Rvalue::Repeat(..));
-            let mut chain = BTreeSet::from([first]);
-            let mut work = vec![first];
-            while let Some(t) = work.pop() {
-                for &n in next.get(&t).into_iter().flatten() { if chain.insert(n) { work.push(n); } }
-            }
+            let chain: BTreeSet<Local> = temp_chain(&next, first).into_iter().collect();
             if !aggregate && chain.len() == 1 || chain.iter().any(|t| borrowed.contains(t)) { continue; }
             let ty = tcx.erase_and_anonymize_regions(body.local_decls[source].ty);
             let resource = crate::facts::value_flow::always_needs_drop(tcx, ty, body.typing_env(tcx));
@@ -172,6 +182,9 @@ impl DropFacts {
         }
         Self {
             residuals,
+            next,
+            assigned,
+            temps,
             ends: facts.scope_ends.clone(),
             facts: facts.rows.iter().flat_map(|r| r.facts.iter()
                 .filter(|ev| ev.drop_route != DropRoute::Unwind && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. }))
@@ -194,6 +207,19 @@ impl DropFacts {
                 .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some() && !never_returning.cuts_all(&end.effect_locations))
                 .map(move |end| (c.local, c.name.clone(), end.clone()))).collect(),
         }
+    }
+
+    /// D42 (K9, lanerev §3.3): the temporaries a value the statement at
+    /// `at` stores into a temporary goes on into: that temporary, then each
+    /// one it is moved into or is an operand of, nearest first
+    /// (`temp_chain`). Empty where `at` stores into no temporary.
+    pub(super) fn temps_from(&self, at: Location) -> Vec<Local> {
+        self.assigned.get(&at).filter(|l| self.temps.contains(l)).map_or_else(Vec::new, |&l| temp_chain(&self.next, l))
+    }
+
+    /// Whether `local` is a compiler temporary.
+    pub(super) fn is_temp(&self, local: Local) -> bool {
+        self.temps.contains(&local)
     }
 
     /// The staged temporaries holding `name`'s moved value that an exit
@@ -336,4 +362,19 @@ pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
         let text = chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect());
         format!("If this operation unwinds and cleanup completes, {text} Execution does not continue along the normal path.")
     } else { text }
+}
+
+/// `first`, then each temporary its value goes on into (`next`: moved
+/// into, or an operand of an aggregate), breadth first: the nearest
+/// enclosing value before the outer ones.
+fn temp_chain(next: &BTreeMap<Local, BTreeSet<Local>>, first: Local) -> Vec<Local> {
+    let mut chain = vec![first];
+    let mut i = 0;
+    while let Some(&t) = chain.get(i) {
+        for &n in next.get(&t).into_iter().flatten() {
+            if !chain.contains(&n) { chain.push(n); }
+        }
+        i += 1;
+    }
+    chain
 }

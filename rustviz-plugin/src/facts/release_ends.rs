@@ -154,6 +154,11 @@ pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, a
     use rustc_hir::{ExprKind, LoopSource, MatchSource, Node};
     if at != body.terminator_loc(at.block) || !matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) { return None; }
     let Some(arm) = facts.entered(at, to) else { return guard_fails(tcx, body, at, to) };
+    // (lfI, K11: one of several edges into an `else`, each a failing test
+    // of a `&&` chain: that test is the path, not the arm.)
+    if let Some((_, words)) = entry_tests(tcx, body, facts, arm).into_iter().find(|(switch, _)| *switch == at) {
+        return Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind: PathKind::TestFails, words: Some(words) });
+    }
     // (A `let … else`'s test: its second arm is the match, its first the
     // `else` block, `control::switch_exits`.)
     if let Node::LetStmt(stmt) = tcx.hir_node(arm.branch) {
@@ -173,6 +178,54 @@ pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, a
         _ => return arm_path(tcx, arm),
     };
     Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind, words: None })
+}
+
+/// lfI (K11): an `if`'s `else` entered by more than one switch edge, one
+/// per test of its `&&` chain that can fail (`if let Some(x) = o && x > 5
+/// { … } else { … }`): each edge's switch and its words ("`o` doesn't
+/// match `Some(x)`", "`x > 5` is false"). Empty where the `else` has one
+/// entry. A test whose source is long or has no words is left out.
+pub(crate) fn entry_tests(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, arm: SourceArm) -> Vec<(Location, String)> {
+    use rustc_hir::{BinOpKind, ExprKind, Node};
+    if arm.index != 1 { return Vec::new(); }
+    let Node::Expr(expr) = tcx.hir_node(arm.branch) else { return Vec::new() };
+    let ExprKind::If(cond, _, _) = expr.kind else { return Vec::new() };
+    if super::is_macro_expansion(expr.span) { return Vec::new(); }
+    let mut cond = cond;
+    while let ExprKind::DropTemps(inner) = cond.kind { cond = inner; }
+    if !matches!(cond.kind, ExprKind::Binary(op, ..) if op.node == BinOpKind::And) { return Vec::new(); }
+    // (The chain's tests, left to right.)
+    fn leaves<'a>(e: &'a rustc_hir::Expr<'a>, out: &mut Vec<&'a rustc_hir::Expr<'a>>) {
+        match e.kind {
+            rustc_hir::ExprKind::Binary(op, l, r) if op.node == rustc_hir::BinOpKind::And => { leaves(l, out); leaves(r, out); }
+            rustc_hir::ExprKind::DropTemps(inner) => leaves(inner, out),
+            _ => out.push(e),
+        }
+    }
+    let mut tests = Vec::new();
+    leaves(cond, &mut tests);
+    let snippet = |span: rustc_span::Span| tcx.sess.source_map().span_to_snippet(span).ok()
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| t.len() <= 30 && !t.contains('`') && !span.from_expansion());
+    let mut switches: Vec<Location> = facts.switches.iter()
+        .filter(|s| s.branch == Some(arm.branch) && s.arm == Some(arm.index)).map(|s| s.edge.switch).collect();
+    switches.sort();
+    switches.dedup();
+    if switches.len() < 2 { return Vec::new(); }
+    switches.into_iter().filter_map(|switch| {
+        let span = body.source_info(switch).span.source_callsite();
+        let test = tests.iter().find(|t| t.span.contains(span))?;
+        // (A test that is a constant, `{ …; true }`, never fails: its edge
+        // into the `else` never runs.)
+        let mut value = *test;
+        while let ExprKind::Block(block, _) = value.kind { value = block.expr?; }
+        if matches!(value.kind, ExprKind::Lit(_)) { return None; }
+        let words = match test.kind {
+            ExprKind::Let(l) => format!("`{}` doesn't match `{}`", snippet(l.init.span)?, snippet(l.pat.span)?),
+            _ => format!("`{}` is false", snippet(test.span)?),
+        };
+        Some((switch, words))
+    }).collect()
 }
 
 /// F2 (cn2): a switch edge that enters no arm, where the switch tests a
@@ -345,6 +398,11 @@ pub(crate) struct EndOccurrence {
     /// G3: the path it is on, where its row doesn't show it (a switch
     /// edge, or an arm sharing its row with a sibling).
     pub path: Option<PathId>,
+    /// lfI (K11): on an end on one of several edges into an `else`
+    /// (`entry_tests`), each other edge on which the loan already ended
+    /// before its test: the test's words, that end's holder and the call
+    /// whose return ended it.
+    pub bypassed: Vec<(String, Option<String>, Option<String>)>,
     /// Its fact effect's identity (`BodyModel::effect_ids`), once the
     /// body's effects are numbered.
     pub effect: Option<super::EffectIx>,
@@ -887,7 +945,7 @@ pub(super) fn resolve<'tcx>(
         fieldless: ev.fieldless_operand.clone(), call_return,
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
-        sample, row, leg: String::new(), folded: false, order: ev.order, why, path, effect: None, unblocked_exit: None })
+        sample, row, leg: String::new(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None })
 }
 
 /// REL.C3's reasons for one end (`EndWhy`): D2's region holder when

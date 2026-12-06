@@ -430,6 +430,11 @@ pub struct BodyFacts {
     /// Those lines as regions, each with why it never runs (`notes`).
     #[serde(skip)]
     pub(crate) dead_regions: Vec<super::notes::DeadRegion>,
+    /// lfI (K13): rows where code that never runs shares the row with code
+    /// that runs (a one-line `else { … }` after a pattern that always
+    /// matches), as regions with why (`notes`).
+    #[serde(skip)]
+    pub(crate) partly_dead: Vec<super::notes::DeadRegion>,
     /// The rows with code that runs (`notes`: a region another body's
     /// rows share is named by its body).
     #[serde(skip)]

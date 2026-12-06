@@ -108,11 +108,14 @@ fn ident(c: char) -> bool {
 }
 
 /// `name` occurs in `text` as a whole name (not inside another).
+///
+/// lfH: both are read as places, not spellings (`place_written`): a
+/// fact's MIR spelling (`(*y)`, `(*v)[0]`, `(*self).n`) and the source
+/// spelling a sentence uses (`*y`, `v[0]`, `self.n`) are one place, and a
+/// code span's backticks are no part of a name. Renaming how a sentence
+/// spells a place never un-credits the fact.
 pub fn names(text: &str, name: &str) -> bool {
-    // (lfE: a field reached through a reference, MIR's `(*self).n`, is
-    // named as the student writes it, `self.n`: auto-deref.)
-    let written = auto_deref_written(name);
-    names_as_written(text, name) || written != name && names_as_written(text, &written)
+    names_as_written(&place_written(text), &place_written(name))
 }
 
 fn names_as_written(text: &str, name: &str) -> bool {
@@ -126,19 +129,38 @@ fn names_as_written(text: &str, name: &str) -> bool {
     names_exact(text, name)
 }
 
-/// `(*self).n` as written, `self.n`, also inside a phrase (the plugin's
-/// `single::auto_deref_written`).
-fn auto_deref_written(label: &str) -> String {
-    let mut out = label.to_owned();
+/// lfH: a place (or a phrase naming places) as the student writes it, the
+/// census's one spelling: no code-span backticks, and MIR's dereference
+/// forms as the source spells them (the plugin's `single::source_written`):
+/// a field or an element reached through a reference or a `Box` is
+/// auto-dereferenced (`(*self).n` is `self.n`, `(*v)[0]` is `v[0]`), and
+/// a whole dereference is `*y`, not `(*y)`.
+pub fn place_written(label: &str) -> String {
+    let mut out = label.replace('`', "");
     let mut from = 0;
     while let Some(start) = out[from..].find("(*").map(|i| from + i) {
         from = start + 2;
         let Some(len) = out[from..].find(')') else { break };
         let base = out[from..from + len].to_owned();
-        if base.is_empty() || !base.chars().all(|c| c.is_alphanumeric() || c == '_') || !out[from + len + 1..].starts_with('.') { continue; }
-        out.replace_range(start..from + len + 1, &base);
-        from = start;
+        let place = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '*');
+        if base.is_empty() || !base.chars().all(place) || base.starts_with('.') || base.ends_with('.') { continue; }
+        let after = &out[from + len + 1..];
+        // (A field is `.` and a name; `.` and a space ends a sentence.)
+        let projected = after.starts_with('[') || after.strip_prefix('.').is_some_and(|f| f.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+        let written = if projected { base } else { format!("*{base}") };
+        out.replace_range(start..from + len + 1, &written);
+        from = 0;
     }
+    out
+}
+
+/// The spellings `after_name` looks for: the fact's own and the written
+/// place's (`place_written`), since forbidden claims are read in the raw
+/// text (their phrase families keep backticks: "the `break` at").
+fn spellings(name: &str) -> Vec<String> {
+    let mut out = vec![name.to_owned()];
+    let written = place_written(name);
+    if written != name { out.push(written); }
     out
 }
 
@@ -174,7 +196,10 @@ fn usable(lc: &str, how: &str) -> bool {
     match how {
         "full" => any(lc, &["owner", "owns", "holds", "usable", "can be used", "can read", "acquires", "value", "resource"]),
         "readonly" => any(lc, &["read-only", "read only", "only read", "can read", "shared", "immutably borrowed", "can't be modified",
-            "can't be changed", "can't be written", "can't be mutated", "cannot be modified"]),
+            "can't be changed", "can't be written", "can't be mutated", "cannot be modified",
+            // (K7, lfH: a two-phase reservation's stroke, now drawn read-only:
+            // "until that call starts, v can still be read, but not changed".)
+            "can still be read, but not changed", "is reserved for a mutable borrow, so you can't change or move"]),
         "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
             "can't be accessed", "no access", "prevents using"]),
         "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),
@@ -399,13 +424,16 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
 fn after_name<'t>(text: &'t str, name: &str, whole_place: bool) -> Vec<&'t str> {
     let mut out = Vec::new();
     if name.is_empty() { return out; }
-    for (i, _) in text.match_indices(name) {
-        let before = text[..i].chars().next_back();
-        if before.is_some_and(|c| ident(c) || whole_place && matches!(c, '.' | '*')) { continue; }
-        let rest = &text[i + name.len()..];
-        if rest.chars().next().is_some_and(ident) { continue; }
-        let end = rest.find(['.', ';', '|', '(']).unwrap_or(rest.len());
-        out.push(&rest[..end]);
+    // (lfH: the place in any of its spellings, `(*y)` or `*y`.)
+    for name in spellings(name) {
+        for (i, _) in text.match_indices(name.as_str()) {
+            let before = text[..i].chars().next_back();
+            if before.is_some_and(|c| ident(c) || whole_place && matches!(c, '.' | '*')) { continue; }
+            let rest = &text[i + name.len()..];
+            if rest.chars().next().is_some_and(ident) { continue; }
+            let end = rest.find(['.', ';', '|', '(']).unwrap_or(rest.len());
+            out.push(&rest[..end]);
+        }
     }
     out
 }
@@ -907,9 +935,11 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                         let (elem, var, at, name) = (st[0].as_str()?, st[1].as_str()?, st[2].as_u64()? as usize, st[3].as_str()?);
                         let ok = match elem {
                             "arrow" => drawn,
-                            // (A code span's backticks are no part of the name.)
-                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).filter(in_body).any(|m| m.var == name || names(&m.text.replace('`', ""), name)),
-                            _ => home_text(&serde_json::json!({"elem": elem, "var": var, "line": at})).is_some_and(|t| names(&t.replace('`', ""), name)),
+                            // (A place by its written form, lfH: `names` reads
+                            // both as places, backticks and MIR spellings aside.)
+                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).filter(in_body)
+                                .any(|m| place_written(&m.var) == place_written(name) || names(&m.text, name)),
+                            _ => home_text(&serde_json::json!({"elem": elem, "var": var, "line": at})).is_some_and(|t| names(&t, name)),
                         };
                         ok.then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))
                     });
@@ -1352,4 +1382,26 @@ fn intj_deref_fold_of_a_move_reads_as_the_move() {
     assert!(!states("protocol_transport", &a(&["s1", "move", "deref"]), "s1's resource is borrowed by s1 + &s2"));
     assert!(!states("protocol_transport", &a(&["s2", "shared", "deref"]), "s2's resource is immutably borrowed by s1 + &s2"));
     assert!(states("protocol_transport", &a(&["s2", "shared", "deref"]), "s2's resource is immutably borrowed; the reference passed on points to the data s2 dereferences to"));
+}
+
+#[test]
+fn lfh_places_are_compared_as_places_not_spellings() {
+    assert_eq!(place_written("(*y)"), "*y");
+    assert_eq!(place_written("(*v)[0]"), "v[0]");
+    assert_eq!(place_written("(*self).n"), "self.n");
+    assert_eq!(place_written("(*self.r).n"), "self.r.n");
+    assert_eq!(place_written("a shared reference to (*(*d))"), "a shared reference to **d");
+    assert_eq!(place_written("Copy from c to (*z). The reference"), "Copy from c to *z. The reference");
+    assert_eq!(place_written("the result of ``s1 + &s2``"), "the result of s1 + &s2");
+    // The same place in either spelling is named.
+    assert!(names("`assert_eq!` receives a shared reference to `*y`", "(*y)"));
+    assert!(names("A shared reference to `v[0]` is passed to `println!`", "(*v)[0]"));
+    assert!(names("Move from the result of `s1 + &s2` to s3", "the result of ``s1 + &s2``"));
+    assert!(names("the result of ``s1 + &s2``", "the result of `s1 + &s2`"));
+    // Another place is not: `y` is not `*y`, `v` is not `v[0]`.
+    assert!(!names("a shared reference to `y`", "(*y)"));
+    assert!(!names("a shared reference to `v`", "(*v)[0]"));
+    // A forbidden claim about a place is read in either spelling.
+    let r = vec!["(*r)".to_owned()];
+    assert_eq!(claims("borrow_ends", &r, "*r's shared borrow ends").is_some(), claims("borrow_ends", &r, "(*r)'s shared borrow ends").is_some());
 }

@@ -2048,6 +2048,7 @@ mod tests {
             arm_boundaries: Default::default(),
             dead_lines: BTreeSet::new(),
             dead_regions: Vec::new(),
+            partly_dead: Vec::new(),
             run_lines: BTreeSet::new(),
             checked_joins: Vec::new(),
             dead_blocks: BTreeSet::new(), floor_exempt: BTreeSet::new(), capture: BTreeSet::new(), row_exit_paths: BTreeMap::new(),

@@ -159,6 +159,15 @@
 # lfG1's new row two_field_borrow_through_ref_1080 REL.H1 1 (not in its note above): l@L41's two per-lender ends are now one G5 line,
 # "l can refer to self.items or self.other; none of them stays borrowed through l after this", which REL.H1 doesn't read as a release.
 # It is true: pick returns one of its two arguments (D18).
+# lfI (cx-rv3-lfI, on lfH: K17 receipts before the store, K11 edges into an else, K13 partly-dead rows). Two fixtures rise by one
+# MOVE.R3 each (or_pattern_tuple_scrutinee, or_pattern_tuple_scrutinee_struct): `match (a, b) { (x, _) | (_, x) => … }` drew "Move
+# from b to x" on the scrutinee row, at a dot of x where x has no value yet (K17: dropped). The first alternative always matches,
+# so b is never moved into x: the census asks b's dot to name a destination it never reaches. No clause turned false (D18).
+# lfJ (cx-rv3-lfJ, on lfI: D60, the census over-ask, D42 arrows, K15, K14, K16, K2 keepers). Falls: or_pattern_tuple_scrutinee and
+# or_pattern_tuple_scrutinee_struct MOVE.R3 -1 each: a binding read in a block that never runs (an or-pattern's alternative after an
+# irrefutable one) is no destination of a scrutinee tuple's part, so b's move names none (lfJ probes/orpat_dead_alt.rs: b is dropped
+# with the tuple, never bound); the mutation control probes/orpat_live_alt.rs, whose second alternative can match, still asks b's dot
+# to name x. No fixture-rule row rises.
 aggregate_hold_end_1941	CENSUS.TRANSFER	2	0
 aggregate_operand_loans_1657	CENSUS.TRANSFER	4	0
 aggregate_operand_loans_1657	G3	1	0
