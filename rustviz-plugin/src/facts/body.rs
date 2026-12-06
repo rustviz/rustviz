@@ -103,6 +103,9 @@ struct Cx<'a, 'tcx> {
     /// The call producing each expanded vec! (from a boxed array or a
     /// repeated element). Nested expansions have distinct compiler IDs.
     vec_results: std::collections::HashMap<rustc_span::hygiene::ExpnId, (Location, Place<'tcx>)>,
+    /// The blocks that run (`draw_model::running_blocks`): an or-pattern's
+    /// alternative after an irrefutable one never does.
+    runs: BTreeSet<BasicBlock>,
 }
 
 /// Follow a conditional result through ordinary stores and constructors.
@@ -1604,9 +1607,13 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 // (A part of a temporary aggregate goes only where that field
                 // goes, a move's too: `let (x, _) = (s, q)` moves q into the
                 // tuple's unbound field 1, not into x.)
+                // (lfJ: a binding in code that never runs, an or-pattern's
+                // alternative after an irrefutable one, `(x, _) | (_, x)`,
+                // takes nothing: the part stays in the temporary, which
+                // drops it.)
                 if let (Some(part), Rvalue::Use(o)) = (part, rv) {
                     if let Some((f, exact)) = field_read(o) {
-                        if f != part { continue; }
+                        if f != part || !self.runs.contains(&bb) { continue; }
                         if exact && best.is_none() {
                             let (d, element, dest) = self.destination(*lhs, here, depth + 1);
                             best = Some((d, element, dest));
@@ -2307,7 +2314,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             .then_some((expansion, (Location { block: bb, statement_index: data.statements.len() }, *destination)))
     }).collect();
     let borrow_spelling = super::borrow_spelling::BorrowSpelling::collect(tcx, def_id.expect_local());
-    let cx = Cx { tcx, body, names, rows, r, vec_results, borrow_spelling };
+    let runs = crate::facts::draw_model::running_blocks(tcx, body);
+    let cx = Cx { tcx, body, names, rows, r, vec_results, borrow_spelling, runs };
     let skipped_closure_returns = skipped_closure_returns(tcx, body);
     let mut notes: Vec<String> = Vec::new();
 

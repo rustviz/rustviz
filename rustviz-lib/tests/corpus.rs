@@ -32452,8 +32452,13 @@ fn manually_drop_take_resolves_function_items() {
     assert_review_title(&tips[0], &["The String was taken out"], &["alias_slot is the owner of the resource"]);
     let tips = timeline_tooltips(&svg).join("\n");
     let exclusive = "alias_slot's value is mutably borrowed by take; alias_slot can't be used while the borrow is live";
+    // D60 (lfJ): the old pin forbade "alias_slot is passed to take by
+    // mutable reference. take may read or write it", which is true:
+    // `ManuallyDrop::take(slot: &mut ManuallyDrop<T>)` takes a mutable
+    // reference (jg1 §5; the hedge is optional by contract §2, not false).
+    // What would be false is a shared reference or a move of alias_slot.
     assert_review_title(&tips, &[exclusive],
-        &["alias_slot is passed to take by mutable reference. take may read or write it"]);
+        &["alias_slot is passed to take by shared reference", "alias_slot is immutably borrowed by take", "alias_slot's value is moved"]);
 }
 
 #[test]
@@ -50974,8 +50979,13 @@ fn unassigned_at_fork_1916() {
     // A borrow before the conditional gives E0381. The write is in its arm.
     let svg = run_with_local_backend("deferred_init_one_branch").timeline_panel_string();
     let tip = tooltip_of_id(&svg, "s@L9:dot:branch").expect("fork");
+    // D60 (lfJ): the old pin forbade "s has a separate timeline path for each
+    // branch of this conditional", which is true route narration (jg1 §5,
+    // flip2): s does fork there. What would be false at the fork is any claim
+    // that s holds a value: a read of s before the `if` is E0381 (the
+    // comment above). The pin now forbids that.
     // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
-    assert_review_title(&tip, &[retired("s has no value yet")], &["s has a separate timeline path for each branch of this conditional"]);
+    assert_review_title(&tip, &[retired("s has no value yet")], &["s is the owner", "s's resource", "s holds"]);
 }
 
 #[test]
@@ -54782,7 +54792,12 @@ fn p4_review_lowered_conversion_can_return_a_fresh_referent() {
     check_review_tip(&svg, "wrapped@L23:dot:mutable_lend",
         // D39: retired; contract fact LEND.R1 is stated in other words; not in contract (marks carry no required join fact) (single renderer)
         &[retired("into_iter takes a mutable borrow of wrapped"), retired("borrow checker restricts access to wrapped during iteration")],
-        &["mutably borrowed by the `for` loop's iterator"]);
+        // D60 (lfJ): the old pin forbade "mutably borrowed by the `for` loop's
+        // iterator", which is true: `impl<'a> IntoIterator for &'a mut
+        // Wrapped` and jg1's probes/wrapped_loop.rs (reading wrapped.0 inside
+        // `for item in &mut wrapped` is E0503). What would be false is a
+        // shared borrow or a move of wrapped into the loop.
+        &["immutably borrowed by the `for` loop's iterator", "wrapped's value is moved", "wrapped's resource is moved"]);
 }
 
 #[test]
@@ -55239,9 +55254,19 @@ fn issue_1962_initialized_connector_keeps_its_shared_reference() {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         // A folded pre-store connector may be absent. If present it
         // cannot claim the named slot already holds the branch result.
-        for (_, tip, ..) in rv_elements(&svg, &format!("{col}@L{join}:branch_line:")) {
-            // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
-            assert_review_title(&tip, &[retired("has no value yet")], &["holds an immutable reference"]);
+        // D60 (lfJ): the legacy selector `{col}@L{join}:branch_line:` resolved
+        // to the stroke after the store, where "x holds an immutable
+        // reference … x can refer to s1 or s2" is true (jg1 §5; MIR stores
+        // into x after the arm results join). The pin is re-pointed, by id,
+        // to every stroke of the column that ends at or before the join row,
+        // i.e. before the store.
+        for (id, tip, ..) in rv_elements_by_id(&svg, &format!("{col}@L")) {
+            let Some(rows) = id.split_once("@L").and_then(|(_, r)| r.split(':').next()) else { continue };
+            let Some((_, end)) = rows.split_once('-') else { continue };
+            if end.parse::<usize>().is_ok_and(|end| end <= join) {
+                // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
+                assert_review_title(&tip, &[retired("has no value yet")], &["holds an immutable reference"]);
+            }
         }
         check_review_tip(&svg, &format!("{col}@L{join}-{use_row}:line:partial_privilege"),
             // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
@@ -56114,8 +56139,14 @@ fn p4_shared_owner_opaque_call_describes_the_checkers_restriction() {
     // fixed_text returns a string literal, but its signature ties the
     // return lifetime to held. Writing held before using r is E0502.
     let svg = run_with_local_backend("p4_owner_segments_review").timeline_panel_string();
+    // D60 (lfJ): "held's resource is being shared by one or more variables"
+    // is true by the borrow checker (jg1 §5): fixed_text's signature ties
+    // r's lifetime to held, so held stays borrowed while r is in use
+    // (writing held before using r is E0502, the comment above). Only "r
+    // holds a shared borrow" stays forbidden: at runtime r points at a
+    // string literal, not into held.
     for (_, title, ..) in rv_elements(&svg, "held@L93-94:branch_line:partial_privilege") {
-        assert_review_title(&title, &[], &["held's resource is being shared by one or more variables", "r holds a shared borrow"]);
+        assert_review_title(&title, &[], &["r holds a shared borrow"]);
     }
     let legs: Vec<_> = rv_elements(&svg, "held@").into_iter().filter(|(id, ..)|
         (id == "held@L93-94:branch_line:partial_privilege#2")).collect();
@@ -56123,7 +56154,7 @@ fn p4_shared_owner_opaque_call_describes_the_checkers_restriction() {
     assert_review_title(&legs[0].1, &[
         "The borrow checker treats held's resource as shared here",
         "held stays borrowed while r is in use",
-    ], &["held's resource is being shared by one or more variables", "r holds a shared borrow"]);
+    ], &["r holds a shared borrow"]);
 }
 
 #[test]
@@ -68114,4 +68145,47 @@ fn lfi_each_edge_into_an_else_is_its_own_path() {
               "If x > 5 is false, wr's mutable borrow of v already ended when take returned"],
             &["On the Else path: The borrow ended here", "On the Else path"]);
     }
+}
+
+/// lfJ (census over-ask): `(x, _) | (_, x)` always takes its first
+/// alternative, so b is never moved into x. MIR's second alternative is
+/// code that never runs; b's String stays in the scrutinee tuple and is
+/// dropped with it (lfJ probes/orpat_dead_alt.rs prints "bound a", "drop
+/// a", "drop b", never "bound b"). b's scope end and the census name no
+/// destination b never reaches; the old text said "its value was moved to
+/// x at L4".
+#[test]
+fn lfj_an_or_pattern_alternative_that_never_matches_takes_nothing() {
+    for (fixture, row, end) in [("or_pattern_tuple_scrutinee", 4, 7), ("or_pattern_tuple_scrutinee_struct", 5, 8)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, &format!("b@L{end}:dot:owner_go_out_of_scope"), &[&format!("its value was moved out at L{row}")], &["moved to x"]);
+        assert!(rv_elements_by_id(&svg, "b>x@").is_empty(), "{fixture}: b is never moved into x");
+        check_review_tip(&svg, &format!("a>x@L{row}:arrow:move"), &["Move from a to x"], &[]);
+    }
+}
+
+/// lfJ (D42 on lfI's K17): a scrutinee's or a `let … else` test's value
+/// that a binding takes on a later row keeps rv3's arrow, from the source's
+/// dot to the binding's dot where it gets the value; lfI had dropped it with
+/// the receipt dot on the scrutinee's row. A binding of one arm among
+/// several, or of a `let … else`, gets it only if its pattern matches.
+/// Where the value has two runtime destinations (`(true, x, y) | (false,
+/// y, x)`), no arrow names one of them.
+#[test]
+fn lfj_scrutinee_values_keep_their_arrow_to_the_binding_d42() {
+    for (fixture, id, text) in [
+        ("basic_match2", "y>c@L16:arrow:move", "If the pattern matches: Move from y to c"),
+        ("nested_let_else_1935", "o>x2@L5:arrow:static_borrow", "If the pattern matches: Immutable borrow from o to x2"),
+        ("let_else_nested_exit_1500", "p>y@L14:arrow:mutable_borrow", "If the pattern matches: Mutable borrow from p to y"),
+        ("tuple_scrutinee_part_columns", "s>p@L9:arrow:move", "Move from s to p"),
+        ("ctor_scrutinee_807", "w>v@L55:arrow:move", "Move from w to v"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[text], &[]);
+    }
+    // (`saved = loop { … break input; }`: an assignment, no pattern.)
+    let svg = run_with_local_backend("arm_join_boundaries_1966").timeline_panel_string();
+    check_review_tip(&svg, "input>saved@L80:arrow:move", &["Move from input to saved"], &["pattern"]);
+    let svg = run_with_local_backend("or_pattern_join_review").timeline_panel_string();
+    assert!(rv_elements_by_id(&svg, "a>x@L15").is_empty() && rv_elements_by_id(&svg, "b>y@L15").is_empty());
 }

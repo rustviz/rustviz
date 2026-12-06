@@ -2282,6 +2282,26 @@ fn painted_end(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i6
     Err(why)
 }
 
+/// lfJ (D42): where a column that has no painted dot on or above `row_y`
+/// first receives a value below it: its one painted receipt (an `Init`, a
+/// move, copy or borrow into it) on the nearest row after `row_y`.
+fn first_receipt_below(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, row_y: i64) -> Option<(i64, i64)> {
+    use crate::facts::draw_model::EffectKind;
+    let painted = painted?;
+    if painted.values().flatten().any(|p| p.2 <= row_y) { return None; }
+    let receipt = |s: &SiteId| model.sites.get(*s).effects.iter().any(|e| matches!(model.effect_ids[e.0 as usize].0.role,
+        EffectKind::Init | EffectKind::Move | EffectKind::Copy | EffectKind::Borrow));
+    let mut at: Vec<(i64, i64, i64)> = painted.iter().filter(|(s, _)| receipt(s)).flat_map(|(_, at)| at.iter())
+        .filter(|p| p.3 == 0).map(|p| (p.2, p.0, p.1)).collect();
+    at.sort();
+    at.dedup();
+    let first = at.first()?.0;
+    match at.iter().filter(|p| p.0 == first).collect::<Vec<_>>().as_slice() {
+        [one] => Some((one.1, one.2)),
+        _ => None,
+    }
+}
+
 /// `painted_end` for one tier of an end's sites.
 fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, sites: &[SiteId], row_y: i64)
     -> Result<(i64, i64), &'static str> {
@@ -2994,6 +3014,27 @@ fn model_arrow_events(
             if matches!(arrow, Arrow::Release { holder: Some(h), loan, .. } if body.model.tied_only.contains(&(*loan, h.clone()))) { skip(arrow, "tied_only"); continue; }
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.function.body.index, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
+            // (lfJ, D42: a binding that gets the value on a later row,
+            // `first_receipt_below`, is where the arrow ends.)
+            // (Only a receipt the model has on the arrow's row that K17
+            // doesn't draw there, and, for an operand moved into a scrutinee
+            // tuple, only where one binding takes it at runtime: `(true, x,
+            // y) | (false, y, x)` sends it to either, `ComponentDest::dests`.)
+            let receipt_on_row = bound(&to).and_then(|(_, p)| p).is_some_and(|p| p.boundaries.iter().any(|o| o.row == arrow_row(arrow)
+                && o.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::Copy | Fx::Borrow))));
+            let one_destination = recs.iter().filter_map(|r| r.effect.as_ref()).all(|e| body.component_dests.iter()
+                .filter(|c| c.at == e.occurrence.at && c.part == from).all(|c| c.dests.len() == 1 && c.dests[0] == to && !c.around && !c.through_part));
+            let below = to_dots.is_none() && from_dots.is_some() && receipt_on_row && one_destination
+                && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. })
+                && shown(&to).is_some_and(|n| first_receipt_below(&body.model, site_dots.get(&(body.function.body.index, n)), y).is_some());
+            let to_dots = if below { from_dots } else { to_dots };
+            // (A pattern's binding, of a scrutinee tuple's part, of the
+            // reference a scrutinee or a `let … else` tests: it gets the
+            // value only where its pattern matches.)
+            let pattern = below && (body.branches.iter().any(|(k, (fork, _))| *fork == Some(arrow_row(arrow))
+                    && body.branch_hirs.get(k).and_then(|h| body.branch_keywords.get(h)) == Some(&"match"))
+                || recs.iter().filter_map(|r| r.loan).any(|l| body.scrutinee_loans.contains_key(&l))
+                || column_local(&to).is_some_and(|l| body.let_else_stores.iter().any(|s| s.local == l)));
             if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { skip(arrow, if column(&from).is_some() && from_dots.is_none() { "no_source_dot" } else { "no_destination_dot" }); continue; }
             let from_ty = column(&from).or_else(|| function(&from, result_call.as_deref(), true));
             // D42: a column handed to a call the student wrote whose producer record
@@ -3184,6 +3225,9 @@ fn model_arrow_events(
                 let id = next_id;
                 next_id += 1;
                 identities.insert(id, identity.clone());
+                // (lfJ, D42: the binding gets it only where its pattern
+                // matches, as rv3 said.)
+                if pattern { paths.insert(id, "If the pattern matches".to_owned()); }
                 if let (Some(part), Some(src)) = (&into_part, shown(&from_name).filter(|_| !from_fn)) {
                     let what = if matches!(arrow, Arrow::Move { .. }) && !copied { "Move" } else { "Copy" };
                     let through = to.extract_rap().is_some_and(|r| r.is_ref());
@@ -3256,6 +3300,20 @@ fn model_arrow_events(
                             if dy != y { end_ys.insert((id, *rap.hash()), dy); }
                         }
                         Err(why) => {
+                            // lfJ (D42): a value or a reference a scrutinee or
+                            // a `let … else` test hands to a binding whose
+                            // column doesn't exist yet on the arrow's row (K17
+                            // draws no receipt there): the arrow ends at the
+                            // binding's first receipt below, where it gets the
+                            // value, as rv3 drew it. Only where the column has
+                            // no dot on or above the row, and one such dot.
+                            if side == "to" && below {
+                                if let Some(at) = first_receipt_below(&body.model, site_dots.get(&(body.function.body.index, n.clone())), y) {
+                                    ends.insert((id, *rap.hash()), at.0);
+                                    end_ys.insert((id, *rap.hash()), at.1);
+                                    continue;
+                                }
+                            }
                             // (No painted dot stands for a site of the end: the
                             // facts give the end no site, the residual the census
                             // lists. Its transfer is still drawn, at the column's
