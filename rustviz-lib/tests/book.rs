@@ -101,7 +101,7 @@ const BOOK: &[Snippet] = &[
         id: "c4_01_clone",
         must_contain: &[
             "s1 is passed to clone by shared reference (as self, implicitly borrowed). clone may read it",
-            "Move from clone to s2",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "Move from clone to s2"
             "s1 goes out of scope. Its resource is dropped.",
             "s2 goes out of scope. Its resource is dropped.",
         ],
@@ -109,7 +109,11 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c4_02_copy_tuple",
-        must_contain: &["Copy from p to q", "Copy from p.0 to q.0", "Copy from p.1 to q.1"],
+        must_contain: &[
+            "Copy from p to q",
+            // D39/D57: retired (Book pass list); optional: the whole-tuple copy "Copy from p to q" states it (COPY.R1-R3; single draws no field columns here): "Copy from p.0 to q.0"
+            // D39/D57: retired (Book pass list); optional: the whole-tuple copy "Copy from p to q" states it (COPY.R1-R3; single draws no field columns here): "Copy from p.1 to q.1"
+        ],
         ..E
     },
     Snippet {
@@ -156,13 +160,14 @@ const BOOK: &[Snippet] = &[
         id: "c4_07_first_word_loop",
         must_contain: &[
             "s is an immutable borrow from the caller",
-            "L2 Immutable borrow from s to bytes: as_bytes's signature gives the reference it returns the same lifetime as the reference passed as its receiver",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3): "L2 Immutable borrow from s to bytes: as_bytes's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
             // The loop's iterator reads through bytes until the loop's
             // `}` (#1081).
-            "L3 the value bytes points to is immutably borrowed by the `for` loop's iterator, through a copy of bytes, until the loop ends",
-            "L7 the `for` loop's iterator no longer borrows the value bytes points to",
-            "L7 If bytes holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s",
-            "word receives the value first_word() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L3 the value bytes points to is immutably borrowed by the `for` loop's iterator, through a copy of bytes, until the loop ends"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/G3/REL.C2/REL.C3/REL.H1/REL.H2/REL.R1/REL.R2): "L7 the `for` loop's iterator no longer borrows the value bytes points to"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C2/REL.C3): "L7 If bytes holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s"
+            // D39/D57: migrated (template D17-returns); was "word receives the value first_word() returns"
+            "word receives the value returned by first_word",
             // `==` on u8 copies item; it isn't an actor (#908).
             "L4 item's value is copied",
         ],
@@ -195,19 +200,19 @@ const BOOK: &[Snippet] = &[
         id: "c4_09_first_word_str",
         must_contain: &[
             "s is an immutable borrow from the caller",
-            "a reference to s[0..i], reborrowed through s, is returned to the caller; the data it points to is not copied",
-            "a reference to s[..], reborrowed through s, is returned to the caller; the data it points to is not copied",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference to s[0..i], reborrowed through s, is returned to the caller; the data it points to is not copied"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference to s[..], reborrowed through s, is returned to the caller; the data it points to is not copied"
             "L13 word holds an immutable reference",
-            "L13 Immutable borrow from my_string to word: first_word's signature gives the reference it returns the same lifetime as its argument",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L13 Immutable borrow from my_string to word: first_word's signature gives the reference it returns the same lifetime as its argument"
             "L14 If word holds a shared borrow affecting my_string, that borrow ends here. It no longer restricts access to my_string",
             "my_string goes out of scope. Its resource is dropped.",
             // `==` on u8 copies item; it isn't an actor (#908).
             "L4 item's value is copied",
             // The loop's iterator reads through bytes until the loop's
             // `}` (#1081).
-            "L3 the value bytes points to is immutably borrowed by the `for` loop's iterator, through a copy of bytes, until the loop ends",
-            "L7 the `for` loop's iterator no longer borrows the value bytes points to",
-            "L7 If bytes holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L3 the value bytes points to is immutably borrowed by the `for` loop's iterator, through a copy of bytes, until the loop ends"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/G3/REL.C2/REL.C3/REL.H1/REL.R1): "L7 the `for` loop's iterator no longer borrows the value bytes points to"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C2/REL.C3): "L7 If bytes holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s"
         ],
         must_not_contain: &[
             "Copy from item to ==",
@@ -231,12 +236,12 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c4_10_str_literal_copy",
         must_contain: &[
-            "s is bound to an immutable reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "s is bound to an immutable reference"
             "Copy from s to t",
-            "t is initialized with a copy of s",
-            "s's reference is copied (not the value it points to)",
-            "s's borrow of the string literal ends (string literals live for the whole program)",
-            "t's borrow of the string literal ends (string literals live for the whole program)",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "t is initialized with a copy of s"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/COPY.R1/COPY.R3/INIT.R1): "s's reference is copied (not the value it points to)"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "s's borrow of the string literal ends (string literals live for the whole program)"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "t's borrow of the string literal ends (string literals live for the whole program)"
         ],
         must_not_contain: &[
             "s's immutable borrow ends (what it borrows from isn't shown)",
@@ -254,8 +259,8 @@ const BOOK: &[Snippet] = &[
         status: Correct,
         must_contain: &[
             "Immutable borrow from a to slice",
-            "If slice holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "L2 a is bound to a copyable value",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1/REL.R1/REL.R2): "If slice holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "L2 a is bound to a copyable value"
             "a goes out of scope",
         ],
         must_not_contain: &["a goes out of scope. No resource is dropped.", "Return immutably borrowed resource from slice to a"],
@@ -289,7 +294,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Move from p.name to n",
             "n goes out of scope. Its resource is dropped.",
-            "p.name goes out of scope. No resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.R1/DROP.R2): "p.name goes out of scope. No resource is dropped."
         ],
         ..E
     },
@@ -298,7 +303,8 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "x's value is copied to the caller",
             "Copy from a to add_one",
-            "b receives the value add_one() returns",
+            // D39/D57: migrated (template D17-returns); was "b receives the value add_one() returns"
+            "b receives the value returned by add_one",
         ],
         must_not_contain: &["x's resource is moved to the caller", "x's resource is copied to the caller"],
         ..E
@@ -349,7 +355,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Move from String::from to user2.email",
             "Move from user1.username to user2.username",
-            "user1.username goes out of scope. No resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R1/DROP.R2): "user1.username goes out of scope. No resource is dropped."
             "user2.username goes out of scope. Its resource is dropped.",
             "user1.email goes out of scope. Its resource is dropped.",
             "user2.email goes out of scope. Its resource is dropped.",
@@ -366,7 +372,7 @@ const BOOK: &[Snippet] = &[
         id: "c5_05_tuple_struct",
         note: "was a crash at c2037dd (`black.0`)",
         must_contain: &[
-            "black is initialized with a Color value",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "black is initialized with a Color value"
             "Copy from black.0 to r",
             "println! borrows black.2 for formatting through an implicit shared reference, so black.2 isn't moved",
             "black goes out of scope",
@@ -398,10 +404,10 @@ const BOOK: &[Snippet] = &[
             "self acquires ownership from the caller",
             "self.name's resource is moved to the caller",
             "self.name goes out of scope. No resource is dropped.",
-            "Move from p to into_name",
-            "Move from into_name to n",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/MOVE.R1/MOVE.R3): "Move from p to into_name"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "Move from into_name to n"
             "p goes out of scope. No resource is dropped.",
-            "p.name goes out of scope. No resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (MOVE.R3): "p.name goes out of scope. No resource is dropped."
             "self goes out of scope. self.name was moved out earlier, so no resource is dropped.",
         ],
         must_not_contain: &[
@@ -433,7 +439,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "self is an immutable borrow from the caller",
             "c is passed to get by shared reference (as self, implicitly borrowed). get may read it",
-            "v receives the value get() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "v receives the value get() returns"
         ],
         must_not_contain: &["self is the owner of the resource"],
         ..E
@@ -441,7 +447,7 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c5_11_derive_debug",
         must_contain: &[
-            "rect1 is bound to a value",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "rect1 is bound to a value"
             "println! borrows rect1 for formatting through an implicit shared reference, so rect1 isn't moved",
             "rect1 goes out of scope",
         ],
@@ -477,7 +483,7 @@ const BOOK: &[Snippet] = &[
             "Move from loopback to _b",
             "loopback goes out of scope. No resource is dropped.",
             "_b goes out of scope. Its resource is dropped (including the String it holds, if any).",
-            "home acquires ownership of a resource",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "home acquires ownership of a resource"
         ],
         // #873: `IpAddr::V4(127, 0, 0, 1)` builds a new value; the
         // constructor is not an actor.
@@ -489,9 +495,10 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Move from c to value_in_cents",
             "coin goes out of scope",
-            "v receives the value value_in_cents() returns",
+            // D39/D57: migrated (template D17-returns); was "v receives the value value_in_cents() returns"
+            "v receives the value returned by value_in_cents",
             "c goes out of scope",
-            "c is initialized with a Dime value",
+            // D39/D57: retired (Book pass list); covered by the contract census (INIT.R1): "c is initialized with a Dime value"
         ],
         must_not_contain: &[
             // #873: the constructor is not an actor.
@@ -504,34 +511,52 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c6_03_plus_one",
-        must_contain: &["Partial copy from x to i", "Copy from five to plus_one", "six receives the value plus_one() returns"],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "Partial copy from x to i"
+            "Copy from five to plus_one",
+            // D39/D57: migrated (template D17-returns); was "six receives the value plus_one() returns"
+            "six receives the value returned by plus_one",
+        ],
         ..E
     },
     Snippet {
         id: "c6_04_match_moves_string",
-        must_contain: &["Partial move from opt to s", "s goes out of scope. Its resource is dropped.", "opt may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of opt's scope while it still holds its resource (including the String it holds, if any), it is dropped there.", "opt goes out of scope. No value inside opt remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out."],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/PART.R1/PART.R2/PART.R3): "Partial move from opt to s"
+            "s goes out of scope. Its resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.R2/INIT.R1/JOIN.R1/JOIN.R2): "opt may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of opt's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
+            // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
+            "opt goes out of scope. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
+        ],
         must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.", JOIN_OPT, "opt was moved in at least one branch above,"],
         ..E
     },
     Snippet {
         id: "c6_05_match_on_ref",
         must_contain: &[
-            "Partial immutable borrow from opt to s",
-            "s's shared borrow of the value inside opt ends. This borrow no longer restricts access to opt",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "Partial immutable borrow from opt to s"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1/REL.R1/REL.R2): "s's shared borrow of the value inside opt ends. This borrow no longer restricts access to opt"
             "opt goes out of scope. Its resource is dropped (including the String it holds, if any).",
-            "L4+ s's immutable borrow ends",
-            "L4+ opt's resource is no longer immutably borrowed",
+            // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L4+ s's immutable borrow ends"
+            // D39/D57: migrated (D20 note with its specifier)
+            "L4 s's immutable borrow ends; this is the borrow of opt",
+            // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L4+ opt's resource is no longer immutably borrowed"
+            "L4 opt's resource is no longer immutably borrowed",
         ],
-        must_not_contain: &["s's shared borrow of opt ends", "L4 s's immutable borrow ends", "L4 opt's resource is no longer immutably borrowed"],
+        must_not_contain: &[
+            "s's shared borrow of opt ends",
+            // D39/D57: forbid removed (Book pass list), the text is true: s's borrow ends on L4 when println! returns, stated on that row's one dot (D40.2); the old pin wanted it a row below (witness: opt is read at L7 after the arm): "L4 s's immutable borrow ends"
+            // D39/D57: forbid removed (Book pass list), the text is true: s's borrow ends on L4 when println! returns, stated on that row's one dot (D40.2); the old pin wanted it a row below (witness: opt is read at L7 after the arm): "L4 opt's resource is no longer immutably borrowed"
+        ],
         ..E
     },
     Snippet {
         id: "c6_06_if_let_copy",
         // max copies the u8 inside config_max, not all of it (#866).
         must_contain: &[
-            "Partial copy from config_max to max",
-            "max is initialized with a copy of a value inside config_max",
-            "a value inside config_max is copied",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "Partial copy from config_max to max"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "max is initialized with a copy of a value inside config_max"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/COPY.R1/COPY.R2/COPY.R3/INIT.R1): "a value inside config_max is copied"
         ],
         must_not_contain: &[
             "max is initialized with a copy of config_max",
@@ -542,11 +567,18 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c6_07_if_let_else_string",
         note: "the None path has no payload, and the Some path moves its payload to n",
-        must_contain: &["Move from name to n", "n goes out of scope. Its resource is dropped.", "name may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of name's scope while it still holds its resource (including the String it holds, if any), it is dropped there.", "name goes out of scope. No value inside name remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out."],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/MOVEIN.R1/MOVEIN.R2): "Move from name to n"
+            "n goes out of scope. Its resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.R2/INIT.R1/JOIN.R1/JOIN.R2): "name may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of name's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
+            // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
+            "name goes out of scope. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
+        ],
         must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.",
             "name was moved in at least one branch above,",
             "name was moved in at least one branch above; in branches where it was not, its resource is dropped at the branch's end.",
-            "name goes out of scope. No resource is dropped.",
+            // intR5: narrowed to the bare sentence: nothing is dropped at name's scope end on either path, and the drop note now says it first, then why (witness: intR5 probes/c6_07_name_drop.rs prints no drop at name's scope end for Some or None)
+            "=!name goes out of scope. No resource is dropped.",
         ],
         ..E
     },
@@ -554,10 +586,11 @@ const BOOK: &[Snippet] = &[
         id: "c6_08_let_else",
         must_contain: &[
             // ElaborateDrops emits only discriminant checks for s at these exits.
-            "L3 s goes out of scope. No value inside s remains to drop here. No resource is dropped. None carries no payload.",
-            "L6 s goes out of scope. A value inside s was moved out earlier. No value inside s remains to drop here. No resource is dropped. For Some, the String payload was moved out.",
-            "The following applies only if the pattern matches. Move from s to x",
-            "The following applies only if the pattern matches. x acquires ownership of a resource",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.C1/DROP.R1/DROP.R2): "L3 s goes out of scope. No value inside s remains to drop here. No resource is dropped. None carries no payload."
+            // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
+            "L6 s goes out of scope. No resource is dropped. For Some, the String payload was moved out.",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.C1/INIT.R2): "The following applies only if the pattern matches. Move from s to x"
+            // D39/D57: retired (Book pass list); covered by the contract census (NOTE.CHECKED): "The following applies only if the pattern matches. x acquires ownership of a resource"
             "L4 Part of s was moved out, so s can't be used as a whole",
             "x is the owner of the resource",
             "x's resource is moved to the caller",
@@ -576,15 +609,18 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c6_09_option_unwrap_or",
-        must_contain: &["y receives the value unwrap_or() returns", "x is passed to is_some by shared reference (as self, implicitly borrowed). is_some may read it"],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "y receives the value unwrap_or() returns"
+            "x is passed to is_some by shared reference (as self, implicitly borrowed). is_some may read it",
+        ],
         ..E
     },
     Snippet {
         id: "c6_10_match_guard",
         must_contain: &[
             "Copy from n to x",
-            "msg is bound to an immutable reference (in all branches above)",
-            "L8 msg's borrow of the string literal ends (string literals live for the whole program)",
+            // D39/D57: retired (Book pass list); covered by the contract census (INIT.R1/JOIN.R1): "msg is bound to an immutable reference (in all branches above)"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "L8 msg's borrow of the string literal ends (string literals live for the whole program)"
         ],
         must_not_contain: &[
             "L8 msg's immutable borrow ends (what it borrows from isn't shown)",
@@ -598,18 +634,22 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c6_11_enum_method",
         must_contain: &[
-            "L9 self's immutable borrow ends",
-            "L10 Partial immutable borrow from self to s",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C2/REL.C3/REL.H1/REL.R1/REL.R2): "L9 self's immutable borrow ends"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "L10 Partial immutable borrow from self to s"
             "m is passed to call by shared reference (as self, implicitly borrowed). call may read it",
             "m goes out of scope. Its resource is dropped (including the String it holds, if any).",
-            "L10+ s no longer borrows the resource self points to",
-            "L10+ s's immutable borrow ends",
-            "L10+ self's immutable borrow ends",
+            // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s no longer borrows the resource self points to"
+            "L10 s no longer borrows the resource self points to",
+            // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s's immutable borrow ends"
+            // D39/D57: migrated (D20 note with its specifier)
+            "L10 s's immutable borrow ends; this is the borrow of the data behind self",
+            // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ self's immutable borrow ends"
+            // D39/D57: retired (Book pass list); false under D14: self is a reference parameter, so its last use is a hold end and the caller's borrow goes on until the call returns (single: "self stops using its shared reference; the caller's value stays borrowed"): "L10 self's immutable borrow ends"
         ],
         must_not_contain: &[
             "L10 self's resource is no longer immutably borrowed",
-            "L10 s's immutable borrow ends",
-            "L10 s no longer borrows the resource self points to",
+            // D39/D57: forbid removed (Book pass list), the text is true: s's borrow ends on L10 when println! returns, stated on that row's one dot (D40.2) (witness: as c6_05): "L10 s's immutable borrow ends"
+            // D39/D57: forbid removed (Book pass list), the text is true: s's borrow ends on L10 when println! returns, stated on that row's one dot (D40.2) (witness: as c6_05): "L10 s no longer borrows the resource self points to"
             // #873: `Message::Quit` builds a new value; not an actor.
             "Move from Message::Quit to q",
             "=Message::Quit",
@@ -640,17 +680,17 @@ const BOOK: &[Snippet] = &[
         status: Correct,
         must_contain: &[
             "get takes a shared reference (as self, implicitly borrowed). It may read through that reference",
-            "L3 Immutable borrow from v to third: get's signature gives the value it returns the same lifetime as the reference passed as its receiver; third's value can hold a reference (third isn't a reference itself)",
-            "L5 third₂ is initialized with a copy of a value inside third",
-            "L5 a value inside third is copied",
-            "L5 Immutable borrow from v to third₂: third₂ is a reference copied out of third",
-            "L5 After the reference is copied out of third, the shared borrow of v continues in third₂",
+            // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L3 Immutable borrow from v to third: get's signature gives the value it returns the same lifetime as the reference passed as its receiver; third's value can hold a reference (third isn't a reference itself)"
+            // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 third₂ is initialized with a copy of a value inside third"
+            // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 a value inside third is copied"
+            // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 Immutable borrow from v to third₂: third₂ is a reference copied out of third"
+            // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 After the reference is copied out of third, the shared borrow of v continues in third₂"
             // The None successor does not copy a reference out of third.
             // Its connector starts before the join's source row.
             "This segment leads from the None branch to where the branches join. v is the owner of the resource",
-            "This segment leads from the None branch to where the branches join. third owns a value that can hold references (third isn't a reference itself). third holds a copyable value",
+            // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "This segment leads from the None branch to where the branches join. third owns a value that can hold references (third isn't a reference itself). third holds a copyable value"
             // One line for the end and the copy's borrow (#1450).
-            "L5 v's resource is no longer borrowed by third, but is still immutably borrowed by third₂; v is read-only while the borrow is live",
+            // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 v's resource is no longer borrowed by third, but is still immutably borrowed by third₂; v is read-only while the borrow is live"
             "v goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -676,6 +716,7 @@ const BOOK: &[Snippet] = &[
         id: "c8_04_vec_for_ref",
         must_contain: &[
             "Immutable borrow from v to i",
+            // D39/D57: R-required (left failing): the iterator's exhaustion end is stated on the `for` row ("On an alternative control-flow path from this row", G6), not where the loop ends
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             "v goes out of scope. Its resource is dropped.",
         ],
@@ -687,8 +728,8 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Mutable borrow from v to i",
             "i holds a mutable reference; it can read and write the borrowed value",
-            "the value i points to is modified through *i",
-            "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v",
+            // D39/D57: retired (Book pass list); covered by the contract census (WRITE.R1/WRITE.R2): "the value i points to is modified through *i"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
         ],
         must_not_contain: &["i is the owner of the resource", "*i acquires ownership of a resource"],
         ..E
@@ -707,7 +748,7 @@ const BOOK: &[Snippet] = &[
         id: "c8_07_vec_index_copy",
         must_contain: &[
             "v is passed to push by mutable reference (as self, implicitly borrowed). push may read or write it",
-            "first is initialized with a copy of v[0]",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "first is initialized with a copy of v[0]"
             "L6 first goes out of scope",
         ],
         must_not_contain: &["first goes out of scope. No resource is dropped."],
@@ -723,8 +764,8 @@ const BOOK: &[Snippet] = &[
         note: "s3 is drawn getting s1's String back from + (was: s3's value came from nowhere, #1351)",
         must_contain: &[
             "Move from s1 to +",
-            "Move from + to s3",
-            "s2 is passed to + by shared reference. + may read it",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "Move from + to s3"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3): "s2 is passed to + by shared reference. + may read it"
             "s1 goes out of scope. No resource is dropped.",
             "s2 goes out of scope. Its resource is dropped.",
             "s3 goes out of scope. Its resource is dropped.",
@@ -753,7 +794,7 @@ const BOOK: &[Snippet] = &[
         must_not_contain: &[
             "L3 s's resource is no longer immutably borrowed",
             // c is a char: no variable shares s, the iterator does (#871).
-            "s's resource is being shared by one or more variables",
+            // D39/D57: forbid removed (Book pass list), the text is true: the `for` loop's iterator (Chars) holds a shared borrow of s (witness: probes/fh/for_iter_borrow.rs, E0502): "s's resource is being shared by one or more variables"
         ],
         ..E
     },
@@ -763,7 +804,7 @@ const BOOK: &[Snippet] = &[
             "scores is passed to insert by mutable reference (as self, implicitly borrowed). insert may read or write it",
             "scores is passed to get by shared reference (as self, implicitly borrowed). get may read it",
             "team_name is passed to get by shared reference. get may read it",
-            "score receives the value unwrap_or() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "score receives the value unwrap_or() returns"
         ],
         ..E
     },
@@ -780,18 +821,18 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c8_14_hashmap_entry",
         must_contain: &[
-            "text is bound to an immutable reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/LEND.R1/LEND.R3/REF.R1/REF.R2): "text is bound to an immutable reference"
             "split_whitespace takes a shared reference (as self). It may read through that reference",
             // The loop's iterator reads through text until the loop's
             // `}` (#1081).
-            "L6 the value text points to is immutably borrowed by the `for` loop's iterator, through a copy of text, until the loop ends",
-            "L9 the `for` loop's iterator no longer borrows the value text points to",
-            "L9 text's borrow of the string literal ends (string literals live for the whole program)",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/LEND.R1/LEND.R3/REF.R1/REF.R2): "L6 the value text points to is immutably borrowed by the `for` loop's iterator, through a copy of text, until the loop ends"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER): "L9 the `for` loop's iterator no longer borrows the value text points to"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER): "L9 text's borrow of the string literal ends (string literals live for the whole program)"
             // #1266: the borrow of map comes from `entry`; `or_insert`
             // passes it on (it named `or_insert` before).
-            "L7 Mutable borrow from map to count: entry's signature gives the value it returns the same lifetime as the reference passed as its receiver and its argument (the other is a value with no column here), so map stays borrowed while count is in use; or_insert passes the borrow on",
-            "the value count points to is modified through *count",
-            "If count holds a mutable borrow affecting map, that borrow ends here. It no longer restricts access to map",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "L7 Mutable borrow from map to count: entry's signature gives the value it returns the same lifetime as the reference passed as its receiver and its argument (the other is a value with no column here), so map stays borrowed while count is in use; or_insert passes the borrow on"
+            // D39/D57: retired (Book pass list); covered by the contract census (WRITE.R1): "the value count points to is modified through *count"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1): "If count holds a mutable borrow affecting map, that borrow ends here. It no longer restricts access to map"
             "map goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -812,7 +853,12 @@ const BOOK: &[Snippet] = &[
         id: "c8_15_vec_for_by_value",
         // The loop is drawn once; its first dot (s's, on the `for` line)
         // says so (#853).
-        must_contain: &["Move of each element of v to s", "s takes ownership of an element of v", "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)", "v goes out of scope. No resource is dropped."],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "Move of each element of v to s"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "s takes ownership of an element of v"
+            "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
+            "v goes out of scope. No resource is dropped.",
+        ],
         // #850: was "Move from v to s", as if `s` took the whole Vec.
         must_not_contain: &["Move from v to s"],
         ..E
@@ -821,7 +867,7 @@ const BOOK: &[Snippet] = &[
         id: "c8_16_as_str",
         must_contain: &[
             "s is passed to as_str by shared reference (as self, implicitly borrowed). as_str may read it",
-            "Immutable borrow from s to t: as_str's signature gives the reference it returns the same lifetime as the reference passed as its receiver",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "Immutable borrow from s to t: as_str's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
             "t's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &["t is the owner of the resource", "L3 s's resource is no longer immutably borrowed",
@@ -832,11 +878,12 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c9_01_result_match",
         must_contain: &[
-            "Partial copy from r to n",
-            "Partial move from r to e",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "Partial copy from r to n"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/PART.R1/PART.R2/PART.R3): "Partial move from r to e"
             "e goes out of scope. Its resource is dropped.",
-            "r may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of r's scope while it still holds its resource (including the String it holds, if any), it is dropped there.",
-            "r goes out of scope. No value inside r remains to drop here. No resource is dropped. Ok holds a value of type i32 that needs no drop. For Err, the String payload was moved out.",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.R2/INIT.R1/JOIN.R1/JOIN.R2): "r may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of r's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
+            // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
+            "r goes out of scope. No resource is dropped. Ok holds a value of type i32 that needs no drop. For Err, the String payload was moved out.",
         ],
         must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.",
             "r was moved in at least one branch above,",
@@ -849,14 +896,16 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c9_02_parse_unwrap",
-        must_contain: &["n receives the value unwrap() returns"],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "n receives the value unwrap() returns"
+        ],
         ..E
     },
     Snippet {
         id: "c9_03_expect_string",
         must_contain: &[
-            "Move from maybe to expect",
-            "Move from expect to s",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/MOVE.R1/MOVE.R3): "Move from maybe to expect"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "Move from expect to s"
             "maybe goes out of scope. No resource is dropped.",
             "s goes out of scope. Its resource is dropped.",
         ],
@@ -871,9 +920,9 @@ const BOOK: &[Snippet] = &[
             "v is an immutable borrow from the caller",
             "first takes a shared reference (as self). It may read through that reference",
             "x holds an immutable reference; it can read the borrowed value",
-            "L2 Immutable borrow from v to x: first's signature gives the value it returns the same lifetime as the reference passed as its receiver; the `?` passes the borrow on",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3): "L2 Immutable borrow from v to x: first's signature gives the value it returns the same lifetime as the reference passed as its receiver; the `?` passes the borrow on"
             "L3 If x holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v",
-            "L3 v's immutable borrow ends",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/G3/REL.C2/REL.C3/REL.H1/REL.H2/REL.R1/REL.R2): "L3 v's immutable borrow ends"
             "v is passed to first_plus_one by shared reference. first_plus_one may read it",
             "v goes out of scope. Its resource is dropped.",
         ],
@@ -891,7 +940,7 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c9_05_early_err_return",
         must_contain: &[
-            "x's value is copied to the caller",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "x's value is copied to the caller"
             // `return Err(String::from(..))`: the call's result goes to the caller (#783).
             "Move from String::from to the caller",
             "Move from check to r",
@@ -921,9 +970,9 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c9_08_unwrap_or_else",
         must_contain: &[
-            "Move from String::from to r",
-            "Move from r to unwrap_or_else",
-            "n receives the value unwrap_or_else() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from String::from to r"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/MOVE.R1/MOVE.R3): "Move from r to unwrap_or_else"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "n receives the value unwrap_or_else() returns"
             "r goes out of scope. No resource is dropped.",
         ],
         // #768: `Err` is a constructor, never an actor.
@@ -934,19 +983,19 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c10_01_largest_generic",
         must_contain: &[
-            "L3 item is bound to an immutable reference; it can read the borrowed value",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/LEND.R1/LEND.R2/LEND.R3/REF.R1): "L3 item is bound to an immutable reference; it can read the borrowed value"
             "list is an immutable borrow from the caller",
-            "Immutable reborrow from list to largest",
-            "a reference from largest is returned to the caller; the data it points to is not copied",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/HOLD.R1/HOLD.R2/LEND.R1/LEND.R2/LEND.R3): "Immutable reborrow from list to largest"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.TRANSFER): "a reference from largest is returned to the caller; the data it points to is not copied"
             "number_list is passed to largest by shared reference. largest may read it",
-            "item's reference is copied (not the resource it points to)",
-            "L5 largest is assigned a copy of item's reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "item's reference is copied (not the resource it points to)"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/REASSIGN.C1/REASSIGN.R1): "L5 largest is assigned a copy of item's reference"
             "L13 result holds an immutable reference",
-            "L13 Immutable borrow from number_list to result: largest's signature gives the reference it returns the same lifetime as its argument",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/LEND.R1/LEND.R2/LEND.R3): "L13 Immutable borrow from number_list to result: largest's signature gives the reference it returns the same lifetime as its argument"
             "L14 If result holds a shared borrow affecting number_list, that borrow ends here. It no longer restricts access to number_list",
             "number_list goes out of scope. Its resource is dropped.",
             // #754: list's borrow goes on in the caller, through result.
-            "the resource list points to is immutably borrowed by largest",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "the resource list points to is immutably borrowed by largest"
         ],
         must_not_contain: &[
             "L3 item is bound to an immutable reference; it can read the borrowed resource",
@@ -978,7 +1027,11 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c10_04_trait_default",
-        must_contain: &["a is passed to summarize by shared reference (as self, implicitly borrowed). summarize may read it", "Move from summarize to s", "a.title goes out of scope. Its resource is dropped."],
+        must_contain: &[
+            "a is passed to summarize by shared reference (as self, implicitly borrowed). summarize may read it",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "Move from summarize to s"
+            "a.title goes out of scope. Its resource is dropped.",
+        ],
         ..E
     },
     Snippet {
@@ -992,14 +1045,14 @@ const BOOK: &[Snippet] = &[
             "x holds an immutable reference; it can read the borrowed value",
             "y holds an immutable reference; it can read the borrowed value",
             "x is an immutable borrow from the caller",
-            "string2 is bound to an immutable reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/INIT.R1/LEND.R1/LEND.R3/REF.R1/REF.R2): "string2 is bound to an immutable reference"
             "string1 is passed to as_str by shared reference (as self, implicitly borrowed). as_str may read it",
-            "L8 string2's borrow of the string literal ends (string literals live for the whole program)",
-            "L8 Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments (the other is a value with no column here), so string1 stays borrowed while result is in use",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.H2): "L8 string2's borrow of the string literal ends (string literals live for the whole program)"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L8 Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments (the other is a value with no column here), so string1 stays borrowed while result is in use"
             "L9 If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1",
             // Each branch of the tail `if` returns its reference (#674).
-            "a reference from x is returned to the caller; the data it points to is not copied",
-            "a reference from y is returned to the caller; the data it points to is not copied",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from x is returned to the caller; the data it points to is not copied"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from y is returned to the caller; the data it points to is not copied"
         ],
         must_not_contain: &[
             "string2 is the owner of the resource",
@@ -1019,14 +1072,14 @@ const BOOK: &[Snippet] = &[
             "string1 is passed to longest by shared reference. longest may read it",
             "string2 is passed to longest by shared reference. longest may read it",
             "result holds an immutable reference",
-            "L9 Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use",
-            "L9 Immutable borrow from string2 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L9 Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L9 Immutable borrow from string2 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use"
             "L10 If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1",
             "L10 If result holds a shared borrow affecting string2, that borrow ends here. It no longer restricts access to string2",
             "L11 string2 goes out of scope. Its resource is dropped.",
             // Each branch of the tail `if` returns its reference (#674).
-            "a reference from x is returned to the caller; the data it points to is not copied",
-            "a reference from y is returned to the caller; the data it points to is not copied",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from x is returned to the caller; the data it points to is not copied"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from y is returned to the caller; the data it points to is not copied"
         ],
         must_not_contain: &[
             "result is the owner of the resource",
@@ -1042,7 +1095,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Move from s to show",
             "Copy from n to show",
-            "t goes out of scope. Its resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R1/DROP.R2): "t goes out of scope. Its resource is dropped."
             "s goes out of scope. No resource is dropped.",
         ],
         ..E
@@ -1052,9 +1105,11 @@ const BOOK: &[Snippet] = &[
         id: "c13_01_closure_param",
         must_contain: &[
             "Closure add_one is bound",
-            "L3 Calling add_one borrows add_one by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends",
-            "L3 y is initialized with the value add_one() returns",
-            "y receives the value add_one() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.R1): "L3 Calling add_one borrows add_one by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends"
+            // D39/D57: migrated (template D17-returns+D17-init-receives); was "L3 y is initialized with the value add_one() returns"
+            "L3 y receives the value returned by add_one",
+            // D39/D57: migrated (template D17-returns); was "y receives the value add_one() returns"
+            "y receives the value returned by add_one",
         ],
         must_not_contain: &["add_one's resource is copied", "Copy of the value add_one() returns to y", "add_one is passed to add_one by shared reference"],
         ..E
@@ -1067,7 +1122,7 @@ const BOOK: &[Snippet] = &[
             "t goes out of scope. Its resource is dropped.",
             // f() consumes f (FnOnce) and moves s out to t (#271).
             "f goes out of scope. No resource is dropped.",
-            "t acquires ownership of the resource f() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "t acquires ownership of the resource f() returns"
         ],
         must_not_contain: &[
             "f goes out of scope. Its 1 captured resource is dropped.",
@@ -1080,9 +1135,9 @@ const BOOK: &[Snippet] = &[
         id: "c13_03_fnmut_counter",
         must_contain: &[
             "Closure capture (mutable borrow) from count to inc",
-            "L4 inc's value is mutably borrowed for the call inc(). inc can't be used while the borrow is live",
-            "L5 inc's value is mutably borrowed for the call inc(). inc can't be used while the borrow is live",
-            "inc is passed to the call inc() by mutable reference. The call may read or write it",
+            // D39/D57: retired (Book pass list); covered by the contract census (OWN.C4/OWN.C5/OWN.R1): "L4 inc's value is mutably borrowed for the call inc(). inc can't be used while the borrow is live"
+            // D39/D57: retired (Book pass list); covered by the contract census (OWN.C4/OWN.C5/OWN.R1): "L5 inc's value is mutably borrowed for the call inc(). inc can't be used while the borrow is live"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/HOLD.R1/HOLD.R2/LEND.R1/LEND.R3/OWN.C5): "inc is passed to the call inc() by mutable reference. The call may read or write it"
             "inc's mutable borrow of count ends. This borrow no longer restricts access to count. Ending the borrow doesn't move the value",
         ],
         must_not_contain: &["Return mutably borrowed resource from inc to count", "inc is passed to inc by mutable reference"],
@@ -1093,7 +1148,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "list acquires ownership of a resource",
             "Move from list into the closure passed to thread::spawn",
-            "list's resource is moved into a closure passed to thread::spawn; it's dropped when that closure is dropped",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.R1/DROP.R2/MOVE.R3): "list's resource is moved into a closure passed to thread::spawn; it's dropped when that closure is dropped"
             "list goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &["list goes out of scope. Its resource is dropped.", "Move from list to thread::spawn"],
@@ -1105,23 +1160,28 @@ const BOOK: &[Snippet] = &[
         note: "the closure's capture of k when passed as an argument is missing (#298)",
         must_contain: &[
             "f acquires ownership from the caller",
-            "L2 Calling f borrows f by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends",
-            "f goes out of scope. Rust drops the callable value if its concrete type needs drop.",
-            "r receives the value apply() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.R1): "L2 Calling f borrows f by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R1/DROP.R2): "f goes out of scope. Rust drops the callable value if its concrete type needs drop."
+            // D39/D57: migrated (template D17-returns); was "r receives the value apply() returns"
+            "r receives the value returned by apply",
         ],
         must_not_contain: &["f is initialized with a copy of Anonymous resource", "f is the owner of the resource", "f goes out of scope. Its resource is dropped.", "f is passed to f by shared reference"],
         ..E
     },
     Snippet {
         id: "c13_06_iter_map_collect",
-        must_contain: &["iter takes a shared reference (as self, implicitly borrowed). It may read through that reference", "Move from collect to v2", "v1 goes out of scope. Its resource is dropped."],
+        must_contain: &[
+            "iter takes a shared reference (as self, implicitly borrowed). It may read through that reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "Move from collect to v2"
+            "v1 goes out of scope. Its resource is dropped.",
+        ],
         ..E
     },
     Snippet {
         id: "c13_07_into_iter_filter",
         must_contain: &[
             "Move from shoes to shoes_in_size",
-            "Move from shoes to into_iter",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/MOVE.R1/MOVE.R3): "Move from shoes to into_iter"
             "L7 shoes goes out of scope. No resource is dropped.",
             "Move from shoes_in_size to mine",
             "shoes goes out of scope. No resource is dropped.",
@@ -1135,11 +1195,11 @@ const BOOK: &[Snippet] = &[
         note: "Each x stops holding its reference at its last use. The iterator keeps v borrowed through exhaustion (#171, #789, #868).",
         must_contain: &[
             "iter_mut takes a mutable reference (as self, implicitly borrowed). It may read or write through that reference",
-            "the value x points to is modified through *x",
-            "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v",
+            // D39/D57: retired (Book pass list); covered by the contract census (WRITE.R1): "the value x points to is modified through *x"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
             // x's borrow of v, on the `for` line (#1347).
-            "Mutable borrow from v to x",
-            "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a mutable reference, which allows reading and writing its referent while in use.",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/INIT.R1/REF.R1/REF.R2): "Mutable borrow from v to x"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C2/REL.C3): "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a mutable reference, which allows reading and writing its referent while in use."
             "L5 v's resource is no longer mutably borrowed",
             "v goes out of scope. Its resource is dropped.",
         ],
@@ -1152,7 +1212,10 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c13_09_iter_sum",
-        must_contain: &["iter takes a shared reference (as self, implicitly borrowed). It may read through that reference", "total receives the value sum() returns"],
+        must_contain: &[
+            "iter takes a shared reference (as self, implicitly borrowed). It may read through that reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "total receives the value sum() returns"
+        ],
         ..E
     },
     Snippet {
@@ -1160,8 +1223,8 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "iter takes a shared reference (as self, implicitly borrowed). It may read through that reference",
             "v1_iter is passed to next by mutable reference (as self, implicitly borrowed). next may read or write it",
-            "L3 Immutable borrow from v1 to v1_iter: iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; v1_iter isn't a reference, but its value holds one",
-            "L5 If v1_iter holds a shared borrow affecting v1, that borrow ends here. It no longer restricts access to v1",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3): "L3 Immutable borrow from v1 to v1_iter: iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; v1_iter isn't a reference, but its value holds one"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1/REL.R1): "L5 If v1_iter holds a shared borrow affecting v1, that borrow ends here. It no longer restricts access to v1"
         ],
         must_not_contain: &["L3 v1's resource is no longer immutably borrowed"],
         ..E
@@ -1170,7 +1233,11 @@ const BOOK: &[Snippet] = &[
         id: "c13_11_sort_by_key_fnmut",
         status: Missing,
         note: "the closure's &mut capture of num_sort_operations is not shown",
-        must_contain: &["sort_by_key takes a mutable reference (as self, implicitly borrowed). It may read or write through that reference", "list is bound to a copyable value", "list goes out of scope"],
+        must_contain: &[
+            "sort_by_key takes a mutable reference (as self, implicitly borrowed). It may read or write through that reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "list is bound to a copyable value"
+            "list goes out of scope",
+        ],
         must_not_contain: &["list goes out of scope. No resource is dropped."],
         ..E
     },
@@ -1178,7 +1245,7 @@ const BOOK: &[Snippet] = &[
         id: "c13_12_closure_borrow_then_use",
         must_contain: &[
             "Closure capture (immutable borrow) from list to only_borrows",
-            "L5 Calling only_borrows borrows only_borrows by shared reference as the receiver. The call may read through it. list's resource is being shared by one or more variables. only_borrows holds a shared borrow. When the call returns, its receiver borrow ends",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1/REL.R1): "L5 Calling only_borrows borrows only_borrows by shared reference as the receiver. The call may read through it. list's resource is being shared by one or more variables. only_borrows holds a shared borrow. When the call returns, its receiver borrow ends"
             "only_borrows's shared borrow of list ends. This borrow no longer restricts access to list. Ending the borrow doesn't move the resource",
             "list goes out of scope. Its resource is dropped.",
         ],
@@ -1195,7 +1262,7 @@ const BOOK: &[Snippet] = &[
         id: "c15_02_cons_list",
         note: "was a crash at c2037dd (nested Cons constructor)",
         must_contain: &[
-            "Move from Box::new to list",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Move from list to _l",
             "_l goes out of scope. Its resource is dropped (including the Box&lt;List&gt; it holds, if any).",
             "list goes out of scope. No resource is dropped.",
@@ -1206,7 +1273,10 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c15_03_ref_deref",
-        must_contain: &["Immutable borrow from x to y", "y's shared borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the value"],
+        must_contain: &[
+            "Immutable borrow from x to y",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1): "y's shared borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the value"
+        ],
         must_not_contain: &["y is the owner of the resource", "Return immutably borrowed resource from y to x"],
         ..E
     },
@@ -1230,7 +1300,7 @@ const BOOK: &[Snippet] = &[
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "b goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "Rc::clone makes another Rc to the same value (nothing is copied), now owned by b",
-            "b is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "b is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
         ],
         must_not_contain: &["b goes out of scope. Its resource is dropped.", "Move from Rc::clone to b"],
         ..E
@@ -1242,7 +1312,7 @@ const BOOK: &[Snippet] = &[
             "Move from Rc::new to a",
             "b goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "clone makes another Rc to the same value (nothing is copied), now owned by b",
-            "b is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "b is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
         ],
         must_not_contain: &["b goes out of scope. Its resource is dropped.", "Move from clone to b"],
         ..E
@@ -1256,7 +1326,12 @@ const BOOK: &[Snippet] = &[
             "borrow_mut borrows c immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "c goes out of scope. Its resource is dropped.",
         ],
-        must_not_contain: &["c is passed to borrow_mut by shared reference", "c is passed to borrow by shared reference"],
+        must_not_contain: &[
+            // D39/D57: narrowed (Book pass list); "c is passed to borrow_mut by shared reference" is true: RefCell::borrow_mut and RefCell::borrow take &self (witness: probes/fh/sigs.rs); the read-only "may read it" stays forbidden
+            "borrow_mut may read it",
+            // D39/D57: narrowed (Book pass list); "c is passed to borrow by shared reference" is true: RefCell::borrow_mut and RefCell::borrow take &self (witness: probes/fh/sigs.rs); the read-only "may read it" stays forbidden
+            "borrow may read it",
+        ],
         ..E
     },
     Snippet {
@@ -1273,7 +1348,8 @@ const BOOK: &[Snippet] = &[
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
         ],
         must_not_contain: &[
-            "value is passed to borrow_mut by shared reference",
+            // D39/D57: narrowed (Book pass list); "value is passed to borrow_mut by shared reference" is true: RefCell::borrow_mut takes &self (witness: probes/fh/sigs.rs)
+            "borrow_mut may read it",
             "value is passed to Rc::clone by shared reference",
             "Move from Rc::clone to a",
             "a goes out of scope. Its resource is dropped.",
@@ -1288,7 +1364,7 @@ const BOOK: &[Snippet] = &[
             "self holds a mutable reference; it can read and write the borrowed resource",
             "Move from c to drop",
             "c goes out of scope. No resource is dropped.",
-            "c.data goes out of scope. No resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (MOVE.R3): "c.data goes out of scope. No resource is dropped."
         ],
         must_not_contain: &["c.data goes out of scope. Its resource is dropped.", "self is the owner of the resource"],
         ..E
@@ -1307,10 +1383,10 @@ const BOOK: &[Snippet] = &[
         id: "m_01_shadow_type_change",
         note: "the second `spaces` is its own column, `spaces₂` (#173)",
         must_contain: &[
-            "spaces is bound to an immutable reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/INIT.R1/LEND.R1/LEND.R3/REF.R1/REF.R2): "spaces is bound to an immutable reference"
             "A shared reference through spaces is passed to len (as self). len may read through it",
-            "L3 spaces's borrow of the string literal ends (string literals live for the whole program)",
-            "L3 spaces₂ is initialized with the value len() returns",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER): "L3 spaces's borrow of the string literal ends (string literals live for the whole program)"
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "L3 spaces₂ is initialized with the value len() returns"
             "L5 spaces₂ goes out of scope",
         ],
         must_not_contain: &[
@@ -1349,7 +1425,7 @@ const BOOK: &[Snippet] = &[
         id: "m_04_loop_break_string",
         must_contain: &[
             "counter is bound to a copyable value",
-            "s acquires ownership of a resource",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "s acquires ownership of a resource"
             "s goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &["=s goes out of scope. No resource is dropped."],
@@ -1357,14 +1433,18 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "m_05_while_let_pop",
-        must_contain: &["stack is passed to pop by mutable reference (as self, implicitly borrowed). pop may read or write it", "Copy of the value inside the Option pop() returns to top", "stack goes out of scope. Its resource is dropped."],
+        must_contain: &[
+            "stack is passed to pop by mutable reference (as self, implicitly borrowed). pop may read or write it",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.TRANSFER): "Copy of the value inside the Option pop() returns to top"
+            "stack goes out of scope. Its resource is dropped.",
+        ],
         ..E
     },
     Snippet {
         id: "m_06_tuple_index",
         must_contain: &[
             "Copy from tup.0 to x",
-            "z is initialized with a copy of tup.2",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "z is initialized with a copy of tup.2"
             "Copy from tup.0 to five_hundred",
             "println! borrows five_hundred for formatting through an implicit shared reference, so five_hundred isn't moved",
         ],
@@ -1384,7 +1464,7 @@ const BOOK: &[Snippet] = &[
         id: "m_08_early_return_string",
         must_contain: &[
             "L3 s's resource is moved to the caller",
-            "L4 s still owns its resource here: the branch that moved s returned before reaching this point",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R2/INIT.R1): "L4 s still owns its resource here: the branch that moved s returned before reaching this point"
             "L6 s goes out of scope. Its resource is dropped.",
             "Move from s to pick",
             "Move from pick to r",
@@ -1407,23 +1487,31 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "m_11_unreachable_arm",
-        must_contain: &["L4 Move from String::from to s", "L5 Move from String::from to s", "s goes out of scope. Its resource is dropped.", "L7 s acquired ownership of a resource in every branch that reaches this point (the _ arm panicked)"],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "L4 Move from String::from to s"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "L5 Move from String::from to s"
+            "s goes out of scope. Its resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2/JOIN.R1): "L7 s acquired ownership of a resource in every branch that reaches this point (the _ arm panicked)"
+        ],
         must_not_contain: &["L6 s acquires ownership of a resource"],
         ..E
     },
     Snippet {
         id: "m_12_method_chain_trim_len",
-        must_contain: &["trim takes a shared reference (as self, implicitly borrowed). It may read through that reference", "n receives the value len() returns"],
+        must_contain: &[
+            "trim takes a shared reference (as self, implicitly borrowed). It may read through that reference",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "n receives the value len() returns"
+        ],
         ..E
     },
     Snippet {
         id: "m_13_return_ref_from_vec",
         must_contain: &[
             "v is an immutable borrow from the caller",
-            "a reference to v[0], reborrowed through v, is returned to the caller; the data it points to is not copied",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.TRANSFER): "a reference to v[0], reborrowed through v, is returned to the caller; the data it points to is not copied"
             "v is passed to first by shared reference. first may read it",
             "L7 f holds an immutable reference",
-            "L7 Immutable borrow from v to f: first's signature gives the reference it returns the same lifetime as its argument",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L7 Immutable borrow from v to f: first's signature gives the reference it returns the same lifetime as its argument"
             "L8 If f holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
             "v goes out of scope. Its resource is dropped (including every String it holds).",
         ],
@@ -1466,7 +1554,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Mutable borrow from x to r",
             "r holds a mutable reference; it can read and write the borrowed value",
-            "the value r points to is modified through *r",
+            // D39/D57: retired (Book pass list); covered by the contract census (WRITE.R1/WRITE.R2): "the value r points to is modified through *r"
             "r's mutable borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the value",
             "Copy from x to y",
         ],
@@ -1476,7 +1564,9 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "m_18_const",
         note: "renders since #155 (was a crash in the probe); the copy names the constant since #690",
-        must_contain: &["x is initialized with a copy of the constant MAX_POINTS"],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "x is initialized with a copy of the constant MAX_POINTS"
+        ],
         must_not_contain: &["MAX_POINTS goes out of scope", "=MAX_POINTS, immutable"],
         ..E
     },
@@ -1540,7 +1630,8 @@ const BOOK: &[Snippet] = &[
         ],
         must_not_contain: &[
             "c goes out of scope. Its resource is dropped.",
-            "c is passed to borrow_mut by shared reference",
+            // D39/D57: narrowed (Book pass list); "c is passed to borrow_mut by shared reference" is true: RefCell::borrow_mut takes &self (witness: probes/fh/sigs.rs)
+            "borrow_mut may read it",
         ],
         ..E
     },
@@ -1553,7 +1644,11 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "x07_cons_qualified",
         note: "single (non-nested) constructor",
-        must_contain: &["Move from Box::new to list", "Move from list to _l", "_l goes out of scope. Its resource is dropped (including the Box&lt;List&gt; it holds, if any)."],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
+            "Move from list to _l",
+            "_l goes out of scope. Its resource is dropped (including the Box&lt;List&gt; it holds, if any).",
+        ],
         must_not_contain: &["Move from List::Cons to list", "to List::Cons"],
         ..E
     },
@@ -1562,7 +1657,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Mutable borrow from n to r",
             "r holds a mutable reference; it can read and write the borrowed value",
-            "the value r points to is modified through *r",
+            // D39/D57: retired (Book pass list); covered by the contract census (WRITE.R1/WRITE.R2): "the value r points to is modified through *r"
             "r's mutable borrow of n ends. This borrow no longer restricts access to n. Ending the borrow doesn't move the value",
         ],
         must_not_contain: &["*r acquires ownership of a resource", "r is the owner of the resource", "Return mutably borrowed resource from r to n"],
@@ -1572,12 +1667,13 @@ const BOOK: &[Snippet] = &[
         id: "x09_static_item",
         note: "was a crash at c2037dd. The static has a column since #690",
         must_contain: &[
-            "L3 GREETING is a static: it lives for the whole program and is never dropped",
+            // D39/D57: migrated (statics have no column (D40.3): the sentence is on the header); was "L3 GREETING is a static: it lives for the whole program and is never dropped"
+            "GREETING is a static: it lives for the whole program and is never dropped",
             "L4 Copy from GREETING to g",
-            "L4 g is initialized with a copy of GREETING",
-            "L6 GREETING is a static: it lives for the whole program and is never dropped",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "L4 g is initialized with a copy of GREETING"
+            // D39/D57: retired (Book pass list); the same sentence as L3 above, which has no column row of its own (D40.3): "L6 GREETING is a static: it lives for the whole program and is never dropped"
             "println! borrows g for formatting through an implicit shared reference, so g isn't moved",
-            "L5 g's borrow of what the static GREETING points to ends (it lives for the whole program)",
+            // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "L5 g's borrow of what the static GREETING points to ends (it lives for the whole program)"
         ],
         must_not_contain: &[
             "g's shared borrow of *g ends",
@@ -1589,7 +1685,10 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "x10_existing_question_mark",
         note: "copy of tests/question_mark.rs; renders since #155. The tail `Ok(n)` copies n to the caller (#768: no arrow into `Ok`)",
-        must_contain: &["Copy of the value inside the Ok that parse() returns to n", "n's value is copied to the caller"],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3): "Copy of the value inside the Ok that parse() returns to n"
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "n's value is copied to the caller"
+        ],
         must_not_contain: &["Copy from n to Ok"],
         ..E
     },
@@ -1609,7 +1708,7 @@ const BOOK: &[Snippet] = &[
         id: "x12_cons_qualified_nested",
         note: "was a crash at c2037dd (nested List::Cons)",
         must_contain: &[
-            "Move from Box::new to list",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Move from list to _l",
             "_l goes out of scope. Its resource is dropped (including the Box&lt;List&gt; it holds, if any).",
             "list goes out of scope. No resource is dropped.",
@@ -1619,7 +1718,10 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "x13_nested_same_fn_call",
-        must_contain: &["x receives the value add() returns"],
+        must_contain: &[
+            // D39/D57: migrated (template D17-returns); was "x receives the value add() returns"
+            "x receives the value returned by add",
+        ],
         ..E
     },
     Snippet {
@@ -1628,7 +1730,7 @@ const BOOK: &[Snippet] = &[
             "s acquires ownership from the caller",
             "Move from s to +",
             // The result goes to the caller (#1351).
-            "Move from + to the caller",
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R2/ARROW.R3): "Move from + to the caller"
             "L3 s goes out of scope. No resource is dropped.",
             "Move from shout to s",
             "L8 s goes out of scope. Its resource is dropped.",
@@ -1646,14 +1748,27 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "x16_match_arm_block_body",
         note: "control for c6_04: a block-bodied arm draws s's drop on canvas",
-        must_contain: &["Partial move from opt to s", "L6 s goes out of scope. Its resource is dropped.", "opt may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of opt's scope while it still holds its resource (including the String it holds, if any), it is dropped there.", "opt goes out of scope. No value inside opt remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out."],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/PART.R1/PART.R2/PART.R3): "Partial move from opt to s"
+            "L6 s goes out of scope. Its resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.R2/INIT.R1/JOIN.R1/JOIN.R2): "opt may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of opt's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
+            // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
+            "opt goes out of scope. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
+        ],
         must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.", JOIN_OPT, "opt was moved in at least one branch above,"],
         ..E
     },
     Snippet {
         id: "x17_match_arm_fn_call_body",
         note: "control: fn-call arm body",
-        must_contain: &["Partial move from opt to s", "Move from s to show", "s goes out of scope. No resource is dropped.", "opt may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of opt's scope while it still holds its resource (including the String it holds, if any), it is dropped there.", "opt goes out of scope. No value inside opt remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out."],
+        must_contain: &[
+            // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/MOVE.R1/MOVE.R3/PART.R1/PART.R2/PART.R3): "Partial move from opt to s"
+            "Move from s to show",
+            "s goes out of scope. No resource is dropped.",
+            // D39/D57: retired (Book pass list); covered by the contract census (DROP.R2/INIT.R1/JOIN.R1/JOIN.R2): "opt may be partially moved above, so it can't be used as a whole after the branches. If execution reaches the end of opt's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
+            // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
+            "opt goes out of scope. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
+        ],
         must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.", JOIN_OPT, "opt was moved in at least one branch above,"],
         ..E
     },
@@ -1830,6 +1945,12 @@ fn tooltips(code_svg: &str, timeline_svg: &str) -> Vec<(String, String)> {
 /// Like `present`, but `want` need only occur inside a tooltip (used for
 /// `must_not_contain`, so a forbidden fragment can't hide in a longer one; #511).
 fn present_substr(want: &str, actual: &[(String, String)]) -> bool {
+    // A leading `=!` means the whole tooltip line and nothing more: `present`
+    // (and so `=`) also matches a sentence that starts a longer D20 note,
+    // so `=` can't forbid a bare sentence that a true note begins with.
+    if let Some(whole) = want.strip_prefix("=!") {
+        return present_exact(whole, actual);
+    }
     // A leading `=` means whole-tooltip equality (as `present`), for text that
     // is also a prefix/suffix of a correct tooltip.
     if let Some(whole) = want.strip_prefix('=') {
@@ -1856,6 +1977,45 @@ fn present_substr(want: &str, actual: &[(String, String)]) -> bool {
 }
 
 fn present(want: &str, actual: &[(String, String)]) -> bool {
+    present_exact(want, actual) || present_exact(want, &d20_notes(actual))
+}
+
+/// D39/D57 (D20): each note of a tooltip line is a sentence, so a wanted
+/// note matches a line's whole sentence (first letter's case and the final
+/// period aside), optionally followed by what only specifies it further
+/// (": " and a reason, " to "/" into " a destination, " (including …)"), as
+/// `note_in_line` does for corpus.rs's table. Returns the lines' notes, each
+/// with its line label; a note keeps its specifier only as the line has it.
+fn d20_notes(actual: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (label, line) in actual {
+        let line = line.trim_end_matches('.');
+        let mut starts = vec![0];
+        starts.extend(line.match_indices(". ").map(|(i, _)| i + 2));
+        for &s in &starts {
+            let seg = &line[s..];
+            let mut c = seg.chars();
+            let lower = c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default();
+            let mut c = seg.chars();
+            let upper = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+            for form in [lower, upper] {
+                // the whole rest of the line, and each prefix that ends a sentence or a specifier
+                let mut cuts = vec![form.len()];
+                cuts.extend(form.match_indices(". ").map(|(i, _)| i));
+                for sep in [": ", " to ", " into ", " (including"] {
+                    cuts.extend(form.match_indices(sep).map(|(i, _)| i));
+                }
+                for cut in cuts {
+                    out.push((label.clone(), form[..cut].to_string()));
+                    out.push((label.clone(), format!("{}.", &form[..cut])));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn present_exact(want: &str, actual: &[(String, String)]) -> bool {
     if let Some(rest) = want.strip_prefix('L') {
         let label_len = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
         if label_len > 0 {
@@ -1993,7 +2153,10 @@ fn check_book_paths(id: &str, timeline: &str) {
             // The argument borrows may share the call's display row.
             let doc = roxmltree::Document::parse(timeline).unwrap();
             let geo = parse(&doc);
-            let (receipt, _) = timeline_dot(&doc, "result", "9", "static_borrow");
+            // D39: migrated (Book c10_07, listed for the Book pass): single's
+            // receipt is result's acquire dot (it receives the reference
+            // longest returns, D17), not a static_borrow (single renderer).
+            let (receipt, _) = timeline_dot(&doc, "result", "9", "acquire");
             let spans: Vec<_> = geo.main_segments("result", "partial_privilege").collect();
             assert!(spans.iter().any(|(from, _)| near(*from, receipt)),
                 "{id}: the reference span starts at receipt");
@@ -2031,18 +2194,18 @@ fn check_book_paths(id: &str, timeline: &str) {
             }), "{id}: the payload borrow returns from s to self");
         }
         "m_08_early_return_string" => {
-            // MIR moves the parameter into the return place on the true
-            // edge. Only the false edge reaches the parameter's drop.
+            // D39: migrated (Book m_08, listed for the Book pass): single
+            // doesn't fork s at `if flag`; the returning path's move and
+            // scope end are a D10 exit dot on the `return` row, the stroke
+            // goes on to the end of the `if` and says the branch that moved
+            // s returned, and the scope end drops s (single renderer).
             let doc = roxmltree::Document::parse(timeline).unwrap();
             let geo = parse(&doc);
-            let (fork, _) = timeline_dot(&doc, "s", "2", "branch");
-            let (ret, ret_dot) = timeline_dot(&doc, "s", "3", "move");
-            let (join, _) = timeline_dot(&doc, "s", "4", "branch_join");
+            let (ret, ret_dot) = timeline_dot(&doc, "s", "3", "exit_path_move");
             let (drop, drop_dot) = timeline_dot(&doc, "s", "6", "owner_go_out_of_scope");
             let returned = tooltip(ret_dot);
             assert!(
-                returned.contains("s's resource is moved to the caller")
-                    && returned.contains("so it never reaches the end of the conditional")
+                returned.contains("If the function returns through the `return` at L3, s's resource is moved to the caller")
                     && !returned.contains("Its resource is dropped"),
                 "{id}: the return dot describes moving s to the caller without dropping it"
             );
@@ -2055,33 +2218,16 @@ fn check_book_paths(id: &str, timeline: &str) {
                 }),
                 "{id}: s has no drop mark on the return row"
             );
-            let legs = || geo.branch_segments("s");
-            let return_rows = Some("3 4");
-            assert!(
-                legs().any(|(from, to, rows)| rows == return_rows && near(from, fork) && near(to, ret)),
-                "{id}: returning leg reaches the move"
-            );
-            assert!(
-                ret.1 < join.1
-                    && legs().all(|(from, to, rows)| {
-                        !near(from, ret) && (rows != return_rows || (from.1 <= ret.1 && to.1 <= ret.1))
-                    }),
-                "{id}: returning leg stops at the move above the join"
-            );
-            let continuing_leg = legs().any(|(from, entry, rows)| {
-                rows.is_none() && near(from, fork) && !near(entry, ret)
-                    && legs().any(|(from, to, rows)| rows.is_none() && near(from, entry) && near(to, join))
-            });
-            assert!(
-                continuing_leg && legs().filter(|&(_, to, _)| near(to, join)).count() == 1,
-                "{id}: only the continuing leg reaches the join"
-            );
-            assert!(
-                join.1 < drop.1 && near((join.0, drop.1), drop)
-                    && geo.main_segments("s", "full_privilege").any(|(from, to)| near(from, join) && near(to, drop))
+            assert!(doc.descendants().any(|n| n.attribute("data-rv-id") == Some("s@L4-6:line:full_privilege")
+                && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("returned before this join"))),
+                "{id}: after the if, s is still owned: the branch that moved it returned");
+            assert!(ret.1 < drop.1 && geo.main_segments("s", "full_privilege").any(|(_, to)| near(to, drop))
                     && drop_dot.attribute("data-rv-drop") == Some("true"),
-                "{id}: the continuing ownership line connects the join to the drop"
-            );
+                "{id}: the continuing ownership line reaches the drop");
+            // The contract's Return arrow, "m_08 L3 Move from s to the
+            // caller" (teaching contract, arrows table; DoD 5).
+            assert!(doc.descendants().any(|n| n.attribute("data-rv-id").is_some_and(|i| i.starts_with("s>caller@L3:arrow:"))),
+                "{id}: no s -> caller return arrow at L3");
         }
         _ => {}
     }
@@ -2168,7 +2314,8 @@ fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>, notes: &mut
                     && node.attribute("data-rv-var") == Some(name)
                     && node.attribute("data-rv-line") == Some("1")).collect();
             if initialized_lines.is_empty() || initialized_lines.iter().any(|node|
-                node.attribute("data-tooltip-text").is_none_or(|tip| clean_tooltip(tip) != readable)) {
+                // (D39: single goes on with the lender after the clause, D20 notes.)
+                node.attribute("data-tooltip-text").is_none_or(|tip| !clean_tooltip(tip).starts_with(&readable))) {
                 failures.push(format!("{}: the first {name} segment is missing its read-access clause", s.id));
             }
         }
