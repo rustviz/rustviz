@@ -415,6 +415,9 @@ rv3_1954_inline_calls	CENSUS.TRANSFER	1	0
 rv3_1954_inline_calls	INIT.R2	1	0
 rv3_1957_shared_payload_swap	CENSUS.TRANSFER	23	0
 rv3_1957_shared_payload_swap	HOLD.R2	3	0
+# lfG2 (D18): the `_ => return` arm's lane of right (L20) is drawn in its entry edge's state, where no loan
+# right holds stays live (right is never used on that path); its leading segment no longer names b. +1 OWN.C4.
+rv3_1957_shared_payload_swap	OWN.C4	1	0
 rv3_1957_shared_payload_swap	REF.R2	4	0
 rv3_1957_shared_payload_swap	REL.C2	5	0
 rv3_1957_shared_payload_swap	REL.H1	3	0

@@ -12933,7 +12933,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "for_method_head_label",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.R1): "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v"
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of w ends. This borrow no longer restricts access to w",
         ],
         must_not_contain: &["borrow of iter_mut ends", "^s's shared borrow of iter ends. This borrow no longer restricts access to iter"],
@@ -14496,7 +14496,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from animals to animal",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R3): "animals's resource is immutably borrowed by animal; animals is read-only while the borrow is live"
             "animal is immutably borrowed by println!; animal is read-only while the borrow is live",
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of animals ends. This borrow no longer restricts access to animals",
             "animals goes out of scope. Its resource is dropped.",
         ],
@@ -15050,7 +15050,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the value x points to is immutably borrowed by read",
             "s's resource is immutably borrowed by _t; s is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1): "_t's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource"
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of arr ends. This borrow no longer restricts access to arr",
             "s goes out of scope. Its resource is dropped.",
         ],
@@ -15827,7 +15827,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C1,C3,R1,R2): "v's resource is no longer borrowed by len, but is still immutably borrowed by a"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C1,C3,R1,R2): "v's resource is no longer borrowed by len, but is still immutably borrowed by it"
             "r's shared borrow of v ends. This borrow no longer restricts access to v. Ending the borrow doesn't move the resource",
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             "v's resource is no longer immutably borrowed",
             "v goes out of scope. Its resource is dropped (including every String it holds).",
@@ -15850,7 +15850,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from v to a",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v."
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use."
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "b has no further use of this reference on this path. The iterator still keeps the collection borrowed. b holds a shared reference, which allows reading its referent while in use."
             "Immutable borrow from v to d",
@@ -15861,7 +15861,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,R1,R2): "w's resource is no longer mutably borrowed"
             "Immutable borrow from u to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "s's shared borrow ends. The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u."
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of u ends. This borrow no longer restricts access to u",
             "u's resource is no longer immutably borrowed",
             "u goes out of scope. Its resource is dropped (including every String it holds).",
@@ -16177,7 +16177,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // `&ref s` borrows the String inside names: still drawn.
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "names's resource is immutably borrowed by s; names is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; REF.R1,R2): "Immutable borrow from names to s"
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of names ends. This borrow no longer restricts access to names",
         ],
         must_not_contain: &[
@@ -16421,7 +16421,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,H1,H2,R1,R2): "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v."
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use."
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3): "d has no further use of this reference on this path. The iterator still keeps the collection borrowed. d holds a shared reference, which allows reading its referent while in use."
             "r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
@@ -17029,7 +17029,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // checked in `a_reused_name_keeps_the_earlier_borrows_end`; main
         // printed nothing false that a tooltip check can forbid.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a shared reference, which allows reading its referent while in use."
             "v's resource is no longer immutably borrowed",
@@ -24988,7 +24988,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from v to y"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3): "y has no further use of this reference on this path. The iterator still keeps the collection borrowed. y holds a shared reference, which allows reading its referent while in use."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from q.items to s"
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of q.items ends. This borrow no longer restricts access to q.items",
             "Mutable borrow from v to z",
             "v's resource is mutably borrowed by the `for` loop's iterator. While the iterator or a reference it yielded keeps the borrow live, v can't be used",
@@ -28066,7 +28066,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "f is bound to an immutable reference; it can read the borrowed value"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "g is bound to an immutable reference; it can read the borrowed value"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "e's immutable borrow ends"
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // (lfG2: the exhaustion end is stated where the loop ends: EndWhy::Exhausted; was R-required.)
             "When the iterator runs out of items, its shared borrow of words ends. This borrow no longer restricts access to words",
         ],
         must_not_contain: &[
@@ -38690,12 +38690,12 @@ fn progen_1906_review_exhaustion_in_else() {
     // through next(). The test before the loop and the loop's exhaustion
     // are on distinct arms of the let-chain.
     let exclusive = run_with_local_backend("edition2024/progen_1906_2711_remaining_03").timeline_panel_string();
-    // D39/D57: R-required (left failing): the iterator's loan of v ends at
-    // exhaustion, the loop's end (L5); single states it on the `for` row
-    // (v@L4 conditional_release, G6) and draws no mark at the loop's end.
-    let id = "v@L5-";
-    // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
-    check_review_tip(&exclusive, id, &[retired("its mutable borrow of v ends. This borrow no longer restricts access to v")], &[]);
+    // (lfG2: the iterator's loan of v ends at exhaustion, the loop's end
+    // (L5), on the Else arm's leg; the `for` row no longer states it, G6.)
+    let id = "v@L5:dot:mutable_reacquire";
+    check_review_tip(&exclusive, id, &["its mutable borrow of v ends. This borrow no longer restricts access to v"], &[]);
+    check_review_tip(&exclusive, "v@L4:dot:mutable_lend", &["v's resource is mutably borrowed by the `for` loop's iterator"],
+        &["the mutable borrow of v ends", "runs out of items"]);
     let doc = roxmltree::Document::parse(&exclusive).unwrap();
     let (x, y) = dot_xy(&doc, id).unwrap();
     let iter = rv_elements(&exclusive, "v@L4:dot:mutable_lend").into_iter()
@@ -38774,6 +38774,8 @@ fn progen_1906_review_nested_iterator_return_keeps_item_column_open() {
     // D39/D57: R-required (left failing): the inner iterator's loan of *row
     // ends when it runs out at the inner loop's end (L14); single states only
     // that it is kept "until the loop ends" (row@L12) and marks no end at L14.
+    // (lfG2: row's line ends at its last use, L12, so a mark at L14 would be
+    // an event on a dead column; the end needs a D46 home there.)
     // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
     check_review_tip(&svg, "row@L14:dot:static_reacquire", &[retired("iterator no longer borrows")], &[]);
     check_review_tip(&svg, "grid@L15:dot:static_reacquire", &[
@@ -38793,12 +38795,15 @@ fn progen_1906_review_break_and_exhaustion_releases() {
     check_review_tip(&svg, "o@L9-", &[][..], &[]);
     check_review_tip(&svg, "e@L8:dot:", &["e stops using its mutable reference"], &["e's mutable borrow ends"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    // D39/D57: R-required (left failing): the iterator's loan of o ends
-    // when the loop runs out at L9; single states that end on the `for`
-    // row (o@L3, "On the If path, the mutable borrow of o ends", G6) and
-    // draws no exhaustion mark at the loop's end (jg1's
-    // loop_iterator_drop_dots_sit_where_the_loop_is_left root cause).
-    let (iterator_x, _) = dot_xy(&doc, "o@L3:dot:mutable_lend+conditional_release").unwrap();
+    // (lfG2: the iterator's loan of o ends when the loop runs out, after
+    // its last pass: on the loop's closing row (L9), where `next()`'s
+    // `None` edge leaves the loop, not on the `for` row, which said "On
+    // the If path, the mutable borrow of o ends" (G6).)
+    check_review_tip(&svg, "o@L3:dot:mutable_lend", &["o's resource is mutably borrowed by the `for` loop's iterator"],
+        &["the mutable borrow of o ends", "runs out of items", "o's resource is no longer mutably borrowed"]);
+    check_review_tip(&svg, "o@L9:dot:mutable_reacquire", &["o's resource is no longer mutably borrowed",
+        "When the iterator runs out of items, its mutable borrow of o ends. This borrow no longer restricts access to o"], &[]);
+    let (iterator_x, _) = dot_xy(&doc, "o@L3:dot:mutable_lend").unwrap();
     let (early_x, _) = dot_xy(&doc, "o@L5:dot:mutable_reacquire").unwrap();
     let (exhaustion_x, _) = dot_xy(&doc, "o@L9:dot:mutable_reacquire").unwrap();
     assert_eq!(exhaustion_x, iterator_x, "exhaustion belongs to the leg that ran the iterator");
@@ -50051,12 +50056,15 @@ fn same_dot_reborrow_restores_writes_at_its_end_1888() {
 #[test]
 fn same_field_same_lender_has_two_returns_1888() {
     let svg = run_with_local_backend("repeated_field_loan_1888").timeline_panel_string();
-    // D39/D57: R-required (left failing): `h.r = &t; h.r = &t;` takes two
-    // loans of t on L5; single draws one h.r>t end arrow for both (D50:
-    // parallel shafts for distinct effects with the same ends; D42), and
-    // h.r>s hedges "If h.r holds …" where h.r is known to hold &s.
-    let arrows = arrow_points(&svg, "If h.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t");
+    // `h.r = &t; h.r = &t;` takes two loans of t on L5, each drawn by its
+    // own borrow arrow (D50). (lfG2: each now has its own end arrow, worded
+    // without a hedge: h.r is known to hold &t.)
+    // D39/D57: R-required (left failing): the two ends are drawn on one
+    // shaft, one over the other, not on parallel tracks (D50, D42); and
+    // h.r>s still hedges "If h.r holds …" where h.r is known to hold &s.
+    let arrows = arrow_points(&svg, "h.r's shared borrow of t ends. This borrow no longer restricts access to t");
     assert_eq!(arrows.len(), 2, "each MIR loan has a return");
+    assert_ne!(arrows[0], arrows[1], "the two returns are drawn on parallel tracks");
     let clauses = drawn_clauses(&svg, "h.r", "5");
     let last_install = clauses.iter().rposition(|(_, _, tip)| tip.contains("h.r immutably borrows a resource")).unwrap();
     assert!(clauses[last_install + 1..].iter().any(|(_, _, tip)| tip.contains("h.r's immutable borrow of t ends")), "{clauses:?}");
@@ -50677,14 +50685,70 @@ fn early_return_drops_values_staged_in_aggregates_1911() {
     let nested_vec = run_with_local_backend("known_bugs/1682_mixed_vec_elements").timeline_panel_string();
     let aggregates = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
     let mut failures = Vec::new();
+    // (lfG2: the sources moved into an aggregate's operands, `(left,)`,
+    // `[element]`, `Some(payload)`, `[repeated; 1]`, pass in
+    // `staged_aggregate_residuals_are_dropped_by_the_early_return_1911`.
+    // D39/D57: R-required (left failing): the two below reach their
+    // temporary through a call, `vec!`'s `box_new` and `Box::new`, which
+    // the facts don't follow (a call's argument needn't be its result):
+    // their early-return drop is stated nowhere.)
     for (svg, source, row) in [
         (&nested_vec, "inner", "57"),
+        (&aggregates, "contents", "29"),
+    ] {
+        let clauses = drawn_clauses(svg, source, row);
+        let must_contain = format!("If the `?` here returns early, it drops the resource moved from {source} into the temporary. If the `?` succeeds, that resource isn't dropped by the `?`.");
+        let must_not_contain = [
+            format!("If the `?` here returns early, {source}'s resource is dropped"),
+            format!("drops the value moved from {source} into the temporary"),
+        ];
+        let moved = format!("{source}'s resource is moved");
+        let mut in_order = clauses.iter();
+        let doc = roxmltree::Document::parse(svg).unwrap();
+        let drops = residual_dots(&doc, source, row);
+        // The move happens before the residual and only the temporary's
+        // destructor runs. The source column must have no drop triangle.
+        if !in_order.any(|(_, _, tip)| tip.contains(&moved))
+            || !in_order.any(|(_, _, tip)| tip.contains(&must_contain))
+            || clauses.iter().any(|(_, _, tip)| must_not_contain.iter().any(|text| tip.contains(text)))
+            || drops.len() != 1 || drops[0].attribute("data-rv-drop").is_some()
+        {
+            failures.push(format!("{source} on row {row}: {clauses:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    // Plain is moved, but rustc emits no drop for it on the residual edge.
+    check_review_tip(&aggregates, "plain@L84:dot:move",
+        &["plain's value is moved"], &["plain's resource", "drops the resource", "drops the value"]);
+    let doc = roxmltree::Document::parse(&aggregates).unwrap();
+    assert!(residual_dots(&doc, "plain", "84").is_empty(), "{:?}", drawn_clauses(&aggregates, "plain", "84"));
+}
+
+/// lfG2 (D49): a value moved into an aggregate still being built (a
+/// tuple, struct, array or enum operand) that a `?` before the aggregate is
+/// complete drops with the temporary holding it. On that path the
+/// aggregate's destination is never built, so the source's scope end names
+/// no destination ("moved to value.0.0.0" was false), and the drop is the
+/// temporary's, not the source's: no triangle on the source. Witness:
+/// jg1's probes/staged_tuple_residual.rs prints "drop left", "drop right"
+/// and never "value built".
+#[test]
+fn staged_aggregate_residuals_are_dropped_by_the_early_return_1911() {
+    // D39: F (left failing). On the `?`'s early-return path each source's
+    // dot says "no resource is dropped: its value was moved to value.0.0.0
+    // at L5", but value is never built on that path: the staged temporary
+    // holding left's resource is dropped by the early return (it is stated
+    // only on tail's stroke). Witness: probes/staged_tuple_residual.rs prints
+    // "drop left", "drop right" and never "value built" (single renderer).
+    let aggregates = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
+    let mut failures = Vec::new();
+    for (svg, source, row) in [
         (&aggregates, "left", "5"),
         (&aggregates, "right", "5"),
         (&aggregates, "field", "11"),
         (&aggregates, "element", "17"),
         (&aggregates, "payload", "23"),
-        (&aggregates, "contents", "29"),
         (&aggregates, "repeated", "35"),
     ] {
         let clauses = drawn_clauses(svg, source, row);
@@ -50692,6 +50756,7 @@ fn early_return_drops_values_staged_in_aggregates_1911() {
         let must_not_contain = [
             format!("If the `?` here returns early, {source}'s resource is dropped"),
             format!("drops the value moved from {source} into the temporary"),
+            "its value was moved to value".to_owned(),
         ];
         let moved = format!("{source}'s resource is moved");
         let mut in_order = clauses.iter();
@@ -50728,13 +50793,15 @@ fn extracted_temporary_value_drops_before_the_try_1911() {
 fn residual_drops_the_staged_value_and_the_replacement_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    // D39/D57: R-required (left failing): on each `?`'s early return the
-    // aggregate holding the old s is dropped as well as the replacement in
-    // s; single states the replacement's drop (L48, L57) but not the staged
-    // old value's (every drop stated, D49; jg1's 1911 root cause).
+    // (lfG2: on each `?`'s early return the aggregate holding the old s
+    // is dropped as well as the replacement in s: both are stated, D49.)
+    // (D39: migrated, the replacement's drop as single words it.)
+    // D39/D57: R-required (left failing) at L57 only: the drop of the
+    // replacement there is decided by a drop flag, and single draws no
+    // triangle for a flag-decided drop on the residual dot.
     for (row, current, flag) in [
-        ("48", "s's resource is dropped.", false),
-        ("57", "s's resource is dropped if s still holds it", true),
+        ("48", "s's resource is dropped here.", false),
+        ("57", "s's resource is dropped here if it is initialized", true),
     ] {
         // MIR drops the aggregate holding old s, then drops the replacement
         // in s if initialized. The drop flag only guards the second case.
@@ -50753,8 +50820,8 @@ fn residual_drops_a_staged_value_from_the_operand_binding_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
     // D39/D57: R-required (left failing): on the early-return path of `s?`
     // (L66) the staged (s,) holding the old s's value is dropped before
-    // returning; single states that the new s drops nothing (true) and the
-    // staged drop nowhere (every drop stated, D49).
+    // returning. lfG2 states that drop ("it drops the value moved from s
+    // into the temporary"), but not that only an Err holds a String.
     let clauses = drawn_clauses(&svg, "s", "66");
     let mut in_order = clauses.iter();
     // The replacement Err is returned to the caller. The staged Result
@@ -50777,11 +50844,9 @@ fn residual_drops_a_staged_value_from_the_operand_binding_1911() {
 #[test]
 fn residual_drops_a_staged_value_after_its_source_scope_ends_1911() {
     let svg = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
-    // D39/D57: R-required (left failing): on the early-return path of
-    // `tail?` (L76) the staged Some(s) that holds s's String is dropped
-    // (value is never built); single states only that s itself drops
-    // nothing (true) and states the staged drop nowhere (every drop
-    // stated, D49; jg1's 1911 root cause).
+    // (lfG2: on the early-return path of `tail?` (L76) the staged Some(s)
+    // that holds s's String is dropped, as value is never built: stated on
+    // s's mark, D49; s itself drops nothing.)
     let clauses = drawn_clauses(&svg, "s", "76");
     assert!(clauses.iter().any(|(_, _, tip)| tip.contains("drops the resource moved from s into the temporary")), "{clauses:?}");
     assert!(clauses.iter().all(|(_, _, tip)| !tip.contains("drops the value moved from s into the temporary")), "{clauses:?}");
@@ -53044,14 +53109,16 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
         assert!(write.1.find("its previous resource is dropped").unwrap()
             < end.1.find("no longer mutably borrowed").unwrap(), "{}", end.1);
     }
-    // D39/D57: F (left failing): p@L19-20:branch_line:revoked_privilege says
+    // (lfG2: fixed, jg2's F 3. p@L19-20:branch_line:revoked_privilege said
     // "On the None path: p's resource is mutably borrowed by r; p can't be
     // used until the borrow ends"; r is never used on the None arm, so the
     // loan is dead there (witness: probes/fh/none_leg_write.rs, writing p in
-    // the None arm compiles). Same root cause as Book c8_03's None leg.
+    // the None arm compiles). Same root cause as Book c8_03's None leg.)
+    forbid_on(&svg, "p@L19-20:branch_line:", &["On the None path: p's resource is mutably borrowed", "p can't be used until the borrow ends"]);
     let arrow = rv_elements(&svg, "r>p@L19:arrow:mutable_die");
     assert_eq!(arrow.len(), 1);
-    assert!((arrow[0].3.0 - end.3.0).abs() < 5.0, "the return arrow starts at its end dot");
+    // (The shaft's y: a level arrow's head reaches 6 px either side of it.)
+    assert!(((arrow[0].3.0 + arrow[0].3.1) / 2.0 - end.3.0).abs() < 5.0, "the return arrow starts at its end dot");
     let segments = rv_elements(&svg, "p@L");
     let legs: Vec<_> = segments.iter().filter(|(id, _, _, _)| {
         let Some((rows, _)) = id["p@L".len()..].split_once(":branch_line:") else { return false };
@@ -53062,7 +53129,10 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
     assert!(owned.1.contains("p is the owner of the resource"), "{}", owned.1);
     assert!(!owned.1.contains("p can't be used until the borrow ends"), "{}", owned.1);
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let dot = doc.descendants().find(|el| el.attribute("data-rv-id") == Some(&write.0)).unwrap()
+    // (D39: migrated; the write on p's own column is p's write_through_ref
+    // dot: single states the write's wording on r's dot, `write`.)
+    let p_write = dots.iter().find(|(id, ..)| id.contains("write_through_ref")).expect("p's dot for the write through r");
+    let dot = doc.descendants().find(|el| el.attribute("data-rv-id") == Some(&p_write.0)).unwrap()
         .descendants().find(|el| el.has_tag_name("circle")).unwrap();
     let write_x: f64 = dot.attribute("cx").unwrap().parse().unwrap();
     let write_y: f64 = dot.attribute("cy").unwrap().parse().unwrap();
@@ -53074,7 +53144,9 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
     assert!(segments.iter().any(|(id, _, x, y)| id.contains(":branch_line:revoked_privilege") && !id.contains('/')
         && x.0 <= write_x && x.1 >= write_x && y.0 < write_y && y.1 >= write_y),
         "the Some leg reaches the write while the lender is still borrowed");
-    for (_, _, x, y) in legs.iter().filter(|(id, ..)| id.contains(":full_privilege")) {
+    // (A gray stretch is an arm's lane where the arm is inactive: it claims
+    // no ownership. Its slant shares the fork's x with the other arm's.)
+    for (_, _, x, y) in legs.iter().filter(|(id, ..)| id.contains(":full_privilege") && !id.contains("_gray")) {
         assert!(!legs.iter().any(|(id, _, other_x, other_y)| id.contains(":revoked_privilege")
             && x.0 < other_x.1 && other_x.0 < x.1 && y.0 < other_y.1 && other_y.0 < y.1),
             "the same leg shows both borrowed and owned at {y:?}");
@@ -53091,8 +53163,14 @@ fn field_replacement_keeps_the_owner_teaching_on_the_continuation_1884() {
             &["p.name is the owner of the resource"], &["p.name was moved out", "p.name can't be used until the borrow ends"]);
         check_review_tip(&svg, "p.name@L23-24:branch_line:full_privilege_gray",
             &["Some(a) branch"], &["p.name was moved out", "p.name can't be used until the borrow ends"]);
-        check_review_tip(&svg, "p.name@L22-23:branch_line:revoked_privilege",
-            &["p.name is the owner of the resource", "mutably borrowed along with p by r"], &["p.name was moved out"]);
+        // (lfG2: the None arm never uses r, so r's loan of p is dead on its
+        // lane from the split on: p.name is owned there, not "mutably
+        // borrowed along with p by r" (writing p in the None arm compiles,
+        // jg2's probes/fh/none_leg_write.rs; the old pin stated the false
+        // text).)
+        check_review_tip(&svg, "p.name@L22-23:branch_line:full_privilege#2",
+            &["On the None path: p.name is the owner of the resource"], &["p.name was moved out", "mutably borrowed along with p by r"]);
+        forbid_on(&svg, "p.name@L22-23:branch_line:", &["On the None path: p.name is the owner of the resource. p.name is mutably borrowed"]);
         return;
     }
 }
@@ -53591,11 +53669,13 @@ fn repeated_repoint_orders_identical_arrows_and_their_uses() {
     let installs = arrow_points(&svg, "Immutable borrow from s to r");
     let releases = arrow_points(&svg,
         "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource");
+    // (Only main's, L7: `alternate` below has one of its own, L16.)
+    let releases: Vec<_> = releases.into_iter().filter(|p| installs.iter().any(|i| (p[0].1 - i[0].1).abs() <= 30.0)).collect();
     assert_eq!(installs.len(), 2, "both stores must reach r");
-    // D39/D57: R-required (left failing): the two loans on L7 end on the same
-    // row, and single draws one r>s release arrow for both (D50: distinct
-    // effects with the same ends get parallel shafts; D42: a dropped arrow
-    // is a regression). s's L7 dot states both ends by column.
+    // (lfG2: the two loans on L7 each have their own r>s release arrow,
+    // D50.) D39/D57: R-required (left failing): the two releases are drawn
+    // on one shaft, not on parallel tracks in execution order (D50, D42).
+    // s's L7 dot states both ends by column.
     assert_eq!(releases.len(), 2, "each loan has a definite return from r");
     let mut starts = installs.iter().map(|p| p[0].1).collect::<Vec<_>>();
     let mut ends = releases.iter().map(|p| p[0].1).collect::<Vec<_>>();
@@ -55866,8 +55946,11 @@ fn p4_shared_owner_vec_get_is_restricted_only_on_the_some_leg() {
         .expect("the shared borrow ends after the Some payload's use");
     let strokes = rv_elements(&svg, "v@");
     let shared = strokes.into_iter().filter_map(|(id, title, (left, right), span)| {
+        // (lfG2, D39: migrated; the Some leg into its arm says v is shared,
+        // as the line before the split does.)
         (id.contains(":branch_line:partial_privilege") && !id.contains('/')
-            && right > left && title.contains("The borrow checker treats v's resource as shared here, so v is read-only while the borrow is live")
+            && right > left && (title.contains("The borrow checker treats v's resource as shared here, so v is read-only while the borrow is live")
+                || title.contains("v's resource is being shared by one or more variables"))
             && title.contains("v stays borrowed while third is in use")).then_some(span)
     }).collect();
     assert!(strokes_cover(shared, (*split_y, f64::from(release_y))),
@@ -55877,11 +55960,12 @@ fn p4_shared_owner_vec_get_is_restricted_only_on_the_some_leg() {
     assert!(rv_elements(&svg, "v@").iter().any(|(_, title, ..)|
         title.contains("leads from the None branch to where the branches join") && title.contains("v is the owner of the resource")),
         "the None branch reaches the join with unrestricted ownership");
-    // D39/D57: F (left failing; Book c8_03): v@L5-6:branch_line:partial_privilege says
+    // (lfG2: fixed, jg2's F 2 (Book c8_03). v@L5-6:branch_line:partial_privilege said
     // "On the None path: … v is read-only while the borrow is live. v stays
     // borrowed while third is in use". True: on the None path third is
     // never used again, so v is unborrowed after the match test (witness:
-    // probes/fh/c8_03_none_push.rs, v.push in the None arm compiles).
+    // probes/fh/c8_03_none_push.rs, v.push in the None arm compiles). The
+    // None arm's lane is in its entry edge's state from the split on.)
     for (id, title, ..) in rv_elements(&svg, "v@") {
         if title.contains("On the None path") || title.contains("leads from the None branch") {
             assert_review_title(&title, &[], &["stays borrowed", "is being shared", "as shared here"]);
@@ -67799,8 +67883,14 @@ fn lfd_first_word_states_each_exit_fact_once() {
 #[test]
 fn lfd_struct_literal_fields_are_prepared_once() {
     let svg = run_with_local_backend("book/c5_01_struct_field_read").timeline_panel_string();
-    for gone in ["user1.active@L10", "user1.sign_in_count@L13"] {
-        assert!(rv_elements_by_id(&svg, gone).is_empty(), "{gone}: no value is prepared for a constant");
+    // (lfG2, D42: a constant operand's prepared mark is back, as rv3 and
+    // intR3 drew it (the Book review's c5_01/c5_04/c5_12 regression), with
+    // true text: what is prepared is the constant. rv3's "user1.active is
+    // bound to a copyable value" at L10, before user1 exists, stays gone.)
+    for (id, value) in [("user1.active@L10:dot:field_prepared", "true"), ("user1.sign_in_count@L13:dot:field_prepared", "1")] {
+        let field = id.split(['.', '@']).nth(1).unwrap();
+        check_review_tip(&svg, id, &[&format!("The value being prepared for field {field} of user1 is {value}")],
+            &["is bound to", "acquires"]);
     }
     check_review_tip(&svg, "user1@L14:dot:", &["Copy from true to field active of user1", "Copy from 1 to field sign_in_count of user1"], &[]);
     for (name, id) in [("book/c5_01_struct_field_read", "user1.username@L11:dot:field_prepared"), ("book/c5_02_struct_field_assign", "user1.username@L8:dot:field_prepared")] {

@@ -716,8 +716,8 @@ const BOOK: &[Snippet] = &[
         id: "c8_04_vec_for_ref",
         must_contain: &[
             "Immutable borrow from v to i",
-            // D39/D57: R-required (left failing): the iterator's exhaustion end is stated on the `for` row ("On an alternative control-flow path from this row", G6), not where the loop ends
-            "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            // (lfG2: the iterator's exhaustion end, stated where the loop ends, L5.)
+            "L5 When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             "v goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &["i is the owner of the resource"],

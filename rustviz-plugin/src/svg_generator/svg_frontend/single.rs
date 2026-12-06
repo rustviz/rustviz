@@ -2089,6 +2089,17 @@ fn end_why_line(why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw
         EndWhy::Dead(h) if going_on || h.name == column => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
+        // (Where the loan goes on, a caller's, the iterator's last use is
+        // its holder's stop, D14: said by its line.)
+        EndWhy::Exhausted(_) if going_on => return None,
+        EndWhy::Exhausted(_) => {
+            let kind = if end.kind.exclusive() { "mutable" } else { "shared" };
+            match &end.lender {
+                Some(Lender::Column(l)) => format!("When the iterator runs out of items, its {kind} borrow of {l} ends. This borrow no longer restricts access to {l}.", l = styled_name_html(l)),
+                Some(Lender::Deref(l)) => format!("When the iterator runs out of items, its {kind} borrow of the data behind {} ends.", styled_name_html(l)),
+                _ => format!("When the iterator runs out of items, its {kind} borrow ends."),
+            }
+        }
         // (mf7: the holder's own drop, or its container's, is its last use.)
         EndWhy::Dropped(h, dropped, reassign, flag) => {
             let (h_name, d) = (styled_name_html(&h.name), styled_name_html(dropped));
@@ -8815,7 +8826,12 @@ impl<'a> Ctx<'a> {
                                     let holders = holders.iter().map(|h| if h == hm::LOOP_ITERATOR_HOLDER { h.clone() } else { styled_name_html(h) }).collect::<Vec<_>>().join(" or ");
                                     end_lines.push(format!("The borrow checker keeps {n} borrowed while {holders} is in use."));
                                 }
-                            } else if !unrestricted {
+                            } else if !unrestricted && !(self.rap.is_ref() && !self.rap.is_mutref() && end.borrowed.as_ref().is_some_and(|p|
+                                self.place.locals.contains(&p.local)
+                                    && p.projection.first() == Some(&crate::facts::schema::EndProjection::Deref))) {
+                                // (Not a loan of the data behind a shared
+                                // reference, which never restricts the reference
+                                // itself: that says what it borrowed, below.)
                                 end_lines.push(format!("This loan no longer restricts access to {n}."));
                             } else if kind == LoanKind::Unique {
                                 end_lines.push(format!("The unique borrow of {n} ends; that loan no longer restricts access."));
@@ -10820,6 +10836,29 @@ fn render_with(
                 }
             }
         }
+        // D49 (lfG2): a staged temporary holding this place's moved value
+        // that an exit drops before the value it was staged for is built
+        // (`scope::Residual`), stated on this place's mark on the exit's
+        // row (its exit mark, where it has one). The exit drops what was
+        // moved there, not this place: no triangle for it.
+        for r in place.locals.iter().flat_map(|&l| body.drops.residuals_of(l, rap.name())) {
+            let Some(b) = place.boundaries.iter().filter(|o| o.row == r.row && crate::facts::draw_model::painted(o, plan))
+                .max_by_key(|o| (o.drops.iter().any(|d| d.occurrence.exit == Some(r.exit)), !matches!(o.structure, "fork" | "join"))) else { continue };
+            let Some(entry) = at.get_mut(&(mark_lane(plan, b), r.row)) else { continue };
+            // (Not where the mark states the temporary's drop itself.)
+            let drops: Vec<_> = body.model.drop_records.iter().filter(|d| d.temporary && d.place.local == r.temp && d.id.occurrence.exit == Some(r.exit)).collect();
+            if drops.iter().any(|d| entry.identity.effects.contains(&effect_token(&d.id))) { continue; }
+            let noun = if r.resource { "resource" } else { "value" };
+            let n = styled_name_html(rap.name());
+            let text = if body.exits.get(&r.row).is_some_and(|exits| exits.iter().any(|e| matches!(e, Exit::Try))) {
+                format!("If the `?` here returns early, it drops the {noun} moved from {n} into the temporary. If the `?` succeeds, that {noun} isn't dropped by the `?`.")
+            } else {
+                format!("On the early exit here, the temporary holding the {noun} moved from {n} is dropped.")
+            };
+            if !entry.lines.contains(&text) { entry.add_line(text, None); }
+            if !entry.events.contains(&"owner_drop_if_try_returns") { entry.events.push("owner_drop_if_try_returns"); }
+            for d in drops { entry.identity.effect(effect_token(&d.id)); }
+        }
         // D10/D12: an end on an alternative path is stated on the lender,
         // without an arrow that would claim the live holder acts here.
         for note in &body.model.release_notes {
@@ -10884,10 +10923,14 @@ fn render_with(
             let line = format!("{}, {whose}{kind} borrow of {target} ends, so that loan no longer restricts access. Ending the borrow does not move the borrowed data.", condition);
             // R1 (lfD): an end another mark of this place states, by its
             // effect (the same MIR edge, so the same path; a `for` loop's
-            // exit row for its `None` edge), gets no second mark.
+            // exit row for its `None` edge), gets no second mark; nor, for
+            // the iterator's ends there, a second statement on the release
+            // mark of its own row, which says the iterator ran out.
             let mut own = MarkIdentity::default();
             for &index in &note.ends { own.end(&body.model, index); }
-            if !own.effects.is_empty() && at.iter().any(|((_, r), e)| r != row && !e.events.contains(&"conditional_release")
+            let exhausted = note.ends.iter().all(|&i| body.model.ends[i].why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Exhausted(_))));
+            if !own.effects.is_empty() && at.iter().any(|((_, r), e)| (r != row || exhausted && e.events.iter().any(|ev| ev.ends_with("_reacquire")))
+                && !e.events.contains(&"conditional_release")
                 && own.effects.iter().all(|t| e.identity.effects.contains(t))) { continue; }
             let leg = lane_at(&note.leg, *row);
             let entry = at.entry((leg, *row)).or_default();
@@ -11182,8 +11225,9 @@ fn render_with(
         // `FieldPrep`): the field's mark on that row says what is prepared
         // for it, and a stroke in the no-value style runs to the store,
         // where the field gets the value (its dot there says so).
-        // (R4, lfD: not a constant operand, `active: true`: no value
-        // exists before the store, whose dot says what the field gets.)
+        // (A constant operand, `active: true`, too, as rv3 drew it (D42,
+        // lfG2): what is prepared is the constant; the field gets it at the
+        // store, whose dot says so.)
         let mut prep_strokes: Vec<(String, usize, usize, String)> = Vec::new();
         for c in body.model.constructions.iter().filter(|c| place.locals.contains(&c.local)) {
             for prep in c.prepared.iter().filter(|p| p.column == *rap.name()) {
@@ -11194,6 +11238,7 @@ fn render_with(
                     crate::facts::draw_model::transfers::Part::Returned { callee, .. } =>
                         format!("The value being prepared for {dest} receives the value returned by {}", styled_name_html(callee)),
                     crate::facts::draw_model::transfers::Part::Unknown => format!("The value being prepared for {dest} is computed here"),
+                    crate::facts::draw_model::transfers::Part::Constant(value) => format!("The value being prepared for {dest} is {}", styled_name_html(value)),
                     _ => continue,
                 };
                 let lane = lane_at(&store.leg, prep.row);

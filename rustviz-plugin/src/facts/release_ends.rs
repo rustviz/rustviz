@@ -89,6 +89,10 @@ pub(crate) enum EndWhy {
     /// loan's last. The dropped place's name, whether the drop is of the old
     /// value at a reassignment, and whether a runtime drop flag decides it.
     Dropped(EndPlace, String, bool, bool),
+    /// The `for` loop's iterator holds the loan and the end is on the
+    /// loop's `None` edge (`iterator_exhaustion`): the iterator runs out of
+    /// items, and that ends its use of the loan.
+    Exhausted(EndPlace),
     /// The call the loan is passed to returns; for an operator the student
     /// wrote, its words (D19: `the comparison `a == b``).
     CallReturns(String, Option<String>),
@@ -875,7 +879,11 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
     let at = ev.occurrence.at;
     let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
     why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned(), operator)));
+    // (On a `for` loop's `None` edge, the iterator that holds the loan has
+    // run out: that is why its use ends, after its last read.)
+    let exhausted = ev.occurrence.successor.is_some_and(|to| crate::facts::iterator_exhaustion(tcx, body, to).is_some());
     for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some() || h.unused_store) {
+        if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); }
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),

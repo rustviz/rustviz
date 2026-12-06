@@ -25,6 +25,23 @@ pub(crate) struct DropFacts {
     same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
     exit_positions: BTreeMap<crate::facts::Occurrence, (usize, usize)>,
     pub(super) scope_notes: Vec<(Local, String, ScopeEnd)>,
+    residuals: Vec<Residual>,
+}
+
+/// D49 (lfG2): a value moved into a staged temporary (a tuple, struct,
+/// array or enum value still being built, `(((left,), right), tail?)`),
+/// and from it into each one that encloses it, that an early exit drops
+/// before the value it was staged for exists (the exit's `TempDrop`).
+pub(super) struct Residual {
+    pub source: Local,
+    pub name: String,
+    /// The `TempDrop`'s row and exit.
+    pub row: usize,
+    pub exit: Location,
+    /// The temporary dropped there.
+    pub temp: Local,
+    /// Every value of the source's type owns a resource (G2's noun).
+    pub resource: bool,
 }
 
 impl DropFacts {
@@ -93,7 +110,68 @@ impl DropFacts {
                 }
             }
         }
+        // (The temporaries each one is moved into, `TempMove::into`.)
+        let mut next: BTreeMap<Local, BTreeSet<Local>> = BTreeMap::new();
+        for t in &facts.temps {
+            for m in t.moves.iter().filter(|m| m.from.local == t.local && m.from.projection.is_empty()) {
+                if let Some(into) = &m.into { next.entry(t.local).or_default().insert(into.local); }
+            }
+        }
+        let temps: BTreeSet<Local> = facts.temps.iter().map(|t| t.local).collect();
+        // (And the aggregates each is an operand of, `[x; 1]` too; a
+        // temporary anything borrows can be emptied through the borrow,
+        // `Some(s).take()`: its drop proves nothing about what it holds.)
+        let mut borrowed: BTreeSet<Local> = BTreeSet::new();
+        for data in body.basic_blocks.iter() {
+            for st in &data.statements {
+                let rustc_middle::mir::StatementKind::Assign(a) = &st.kind else { continue };
+                use rustc_middle::mir::{Operand, Rvalue};
+                let operands: Vec<&Operand<'_>> = match &a.1 {
+                    Rvalue::Aggregate(_, ops) => ops.iter().collect(),
+                    Rvalue::Repeat(op, _) => vec![op],
+                    Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) => { borrowed.insert(p.local); Vec::new() }
+                    _ => Vec::new(),
+                };
+                if !temps.contains(&a.0.local) { continue; }
+                for op in operands {
+                    if let Operand::Move(p) = op { if temps.contains(&p.local) { next.entry(p.local).or_default().insert(a.0.local); } }
+                }
+            }
+        }
+        let temp_drops: Vec<(usize, Location, Local)> = facts.rows.iter().flat_map(|r| r.facts.iter().map(move |ev| (r.line, ev)))
+            .filter_map(|(line, ev)| match &ev.fact {
+                // (Whole: nothing was moved out of it, so it still holds what
+                // each source moved in.)
+                Fact::TempDrop { place, remainder, .. } if ev.drop_route != DropRoute::Unwind && place.projection.is_empty()
+                    && remainder.value == crate::facts::schema::TempValue::Whole =>
+                    Some((line, ev.occurrence.exit?, place.local)),
+                _ => None,
+            }).collect();
+        let mut residuals = Vec::new();
+        for ev in facts.rows.iter().flat_map(|r| &r.facts) {
+            let (Some(source), Fact::Move { path, .. }) = (ev.place_local, &ev.fact) else { continue };
+            let at = ev.occurrence.at;
+            let Some(rustc_middle::mir::StatementKind::Assign(assign)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { continue };
+            let Some(first) = Some(assign.0.local).filter(|l| temps.contains(l)) else { continue };
+            // (A value being built: the move is an aggregate's operand, or
+            // its temporary is moved into one. A call's operand temporary,
+            // which the call consumes, is `Staged`'s.)
+            let aggregate = matches!(assign.1, rustc_middle::mir::Rvalue::Aggregate(..) | rustc_middle::mir::Rvalue::Repeat(..));
+            let mut chain = BTreeSet::from([first]);
+            let mut work = vec![first];
+            while let Some(t) = work.pop() {
+                for &n in next.get(&t).into_iter().flatten() { if chain.insert(n) { work.push(n); } }
+            }
+            if !aggregate && chain.len() == 1 || chain.iter().any(|t| borrowed.contains(t)) { continue; }
+            let ty = tcx.erase_and_anonymize_regions(body.local_decls[source].ty);
+            let resource = crate::facts::value_flow::always_needs_drop(tcx, ty, body.typing_env(tcx));
+            for &(row, exit, temp) in temp_drops.iter().filter(|(_, exit, temp)| chain.contains(temp)
+                && dominators.is_reachable(exit.block) && dominators.dominates(at.block, exit.block)) {
+                residuals.push(Residual { source, name: path.clone(), row, exit, temp, resource });
+            }
+        }
         Self {
+            residuals,
             ends: facts.scope_ends.clone(),
             facts: facts.rows.iter().flat_map(|r| r.facts.iter()
                 .filter(|ev| ev.drop_route != DropRoute::Unwind && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. }))
@@ -118,6 +196,20 @@ impl DropFacts {
         }
     }
 
+    /// The staged temporaries holding `name`'s moved value that an exit
+    /// drops (`Residual`).
+    pub(super) fn residuals_of<'a>(&'a self, local: Local, name: &'a str) -> impl Iterator<Item = &'a Residual> + 'a {
+        self.residuals.iter().filter(move |r| r.source == local && r.name == name)
+    }
+
+    /// Whether `at` is on an exit that drops a staged temporary holding
+    /// `name`'s moved value: there, the value it was staged for is never
+    /// built.
+    fn staged_on_exit(&self, local: Local, name: &str, at: Location) -> bool {
+        self.residuals.iter().any(|r| r.source == local && r.name == name && self.facts.iter()
+            .any(|(_, ev)| ev.occurrence.at == at && ev.occurrence.exit == Some(r.exit)))
+    }
+
     pub(super) fn generic(&self, local: Option<Local>) -> bool {
         local.is_some_and(|l| self.generic.contains(&l))
     }
@@ -137,7 +229,12 @@ impl DropFacts {
         use crate::svg_generator::hover_messages::styled_name_html;
         let (row, to, staged) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
         let line = source_to_panel.get(row).map(|row| format!(" at L{row}")).unwrap_or_default();
-        let reason = if let Some(staged) = staged {
+        // (On an exit that drops the temporary it was staged in, the value
+        // it was moved toward is never built: no destination is named.)
+        let staged_exit = local.zip(at).is_some_and(|(l, at)| self.staged_on_exit(l, name, at));
+        let reason = if staged_exit {
+            format!("its value was moved out{line}")
+        } else if let Some(staged) = staged {
             let dropped = staged.dropped.and_then(|r| source_to_panel.get(&r))
                 .map(|r| format!("; the temporary holding it is dropped at L{r}")).unwrap_or_default();
             format!("its value was moved out{line} for the call {}, which doesn't start on this path{dropped}", styled_name_html(to))
