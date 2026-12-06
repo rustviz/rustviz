@@ -1993,7 +1993,10 @@ fn check_book_paths(id: &str, timeline: &str) {
             // The argument borrows may share the call's display row.
             let doc = roxmltree::Document::parse(timeline).unwrap();
             let geo = parse(&doc);
-            let (receipt, _) = timeline_dot(&doc, "result", "9", "static_borrow");
+            // D39: migrated (Book c10_07, listed for the Book pass): single's
+            // receipt is result's acquire dot (it receives the reference
+            // longest returns, D17), not a static_borrow (single renderer).
+            let (receipt, _) = timeline_dot(&doc, "result", "9", "acquire");
             let spans: Vec<_> = geo.main_segments("result", "partial_privilege").collect();
             assert!(spans.iter().any(|(from, _)| near(*from, receipt)),
                 "{id}: the reference span starts at receipt");
@@ -2031,18 +2034,18 @@ fn check_book_paths(id: &str, timeline: &str) {
             }), "{id}: the payload borrow returns from s to self");
         }
         "m_08_early_return_string" => {
-            // MIR moves the parameter into the return place on the true
-            // edge. Only the false edge reaches the parameter's drop.
+            // D39: migrated (Book m_08, listed for the Book pass): single
+            // doesn't fork s at `if flag`; the returning path's move and
+            // scope end are a D10 exit dot on the `return` row, the stroke
+            // goes on to the end of the `if` and says the branch that moved
+            // s returned, and the scope end drops s (single renderer).
             let doc = roxmltree::Document::parse(timeline).unwrap();
             let geo = parse(&doc);
-            let (fork, _) = timeline_dot(&doc, "s", "2", "branch");
-            let (ret, ret_dot) = timeline_dot(&doc, "s", "3", "move");
-            let (join, _) = timeline_dot(&doc, "s", "4", "branch_join");
+            let (ret, ret_dot) = timeline_dot(&doc, "s", "3", "exit_path_move");
             let (drop, drop_dot) = timeline_dot(&doc, "s", "6", "owner_go_out_of_scope");
             let returned = tooltip(ret_dot);
             assert!(
-                returned.contains("s's resource is moved to the caller")
-                    && returned.contains("so it never reaches the end of the conditional")
+                returned.contains("If the function returns through the `return` at L3, s's resource is moved to the caller")
                     && !returned.contains("Its resource is dropped"),
                 "{id}: the return dot describes moving s to the caller without dropping it"
             );
@@ -2055,33 +2058,16 @@ fn check_book_paths(id: &str, timeline: &str) {
                 }),
                 "{id}: s has no drop mark on the return row"
             );
-            let legs = || geo.branch_segments("s");
-            let return_rows = Some("3 4");
-            assert!(
-                legs().any(|(from, to, rows)| rows == return_rows && near(from, fork) && near(to, ret)),
-                "{id}: returning leg reaches the move"
-            );
-            assert!(
-                ret.1 < join.1
-                    && legs().all(|(from, to, rows)| {
-                        !near(from, ret) && (rows != return_rows || (from.1 <= ret.1 && to.1 <= ret.1))
-                    }),
-                "{id}: returning leg stops at the move above the join"
-            );
-            let continuing_leg = legs().any(|(from, entry, rows)| {
-                rows.is_none() && near(from, fork) && !near(entry, ret)
-                    && legs().any(|(from, to, rows)| rows.is_none() && near(from, entry) && near(to, join))
-            });
-            assert!(
-                continuing_leg && legs().filter(|&(_, to, _)| near(to, join)).count() == 1,
-                "{id}: only the continuing leg reaches the join"
-            );
-            assert!(
-                join.1 < drop.1 && near((join.0, drop.1), drop)
-                    && geo.main_segments("s", "full_privilege").any(|(from, to)| near(from, join) && near(to, drop))
+            assert!(doc.descendants().any(|n| n.attribute("data-rv-id") == Some("s@L4-6:line:full_privilege")
+                && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("returned before this join"))),
+                "{id}: after the if, s is still owned: the branch that moved it returned");
+            assert!(ret.1 < drop.1 && geo.main_segments("s", "full_privilege").any(|(_, to)| near(to, drop))
                     && drop_dot.attribute("data-rv-drop") == Some("true"),
-                "{id}: the continuing ownership line connects the join to the drop"
-            );
+                "{id}: the continuing ownership line reaches the drop");
+            // The contract's Return arrow, "m_08 L3 Move from s to the
+            // caller" (teaching contract, arrows table; DoD 5).
+            assert!(doc.descendants().any(|n| n.attribute("data-rv-id").is_some_and(|i| i.starts_with("s>caller@L3:arrow:"))),
+                "{id}: no s -> caller return arrow at L3");
         }
         _ => {}
     }
