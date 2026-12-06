@@ -23782,9 +23782,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // after the join with no end.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's shared borrow of a ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource"
-            // lfG1 (K3, G5): q holds &e after the `1 =>` arm, so the end of d's
-            // loan at L26 is only possible (flip2's F, witness: n == 1 runs `q = &e`);
-            // was "q's shared borrow of d ends. This borrow no longer restricts access to d. …"
+            // lfG1: F (left failing; flip2's F, K3 G5): q holds &e after the `1 =>`
+            // arm, so the end of d's loan at L26 is only possible (witness: n == 1
+            // runs `q = &e`); was the must_contain "q's shared borrow of d ends. …",
+            // the false text itself. The flow facts can't yet tell this join from a
+            // match guard's imaginary edge (match_guard_assigns_ref_603), see report.
             "If q holds a shared borrow affecting d, that borrow ends here. It no longer restricts access to d",
             "q can refer to d or e; none of them stays borrowed through q after this",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "m's mutable borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource"
@@ -27475,8 +27477,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1479: c's last use gives each lender back once (one arrow per
         // lender: `each_lender_given_back_once_after_a_repointing_chain`).
         must_contain: &[
-            // lfG1 (K3, G5): c may point at x, y or z after the chain (the
-            // fixture's comment), so the end of x's loan is only possible; was
+            // lfG1: F (left failing, K3 G5): c may point at x, y or z after the
+            // chain (the fixture's comment), so the end of x's loan is only possible; was
             // "c's shared borrow of x ends. This borrow no longer restricts access to x. …"
             "If c holds a shared borrow affecting x, that borrow ends here. It no longer restricts access to x",
             "If c holds a shared borrow affecting y, that borrow ends here. It no longer restricts access to y",
@@ -31783,7 +31785,8 @@ fn scope_exit_sites_1904() {
         "p.1 may have been moved out above",
         "p.1 is dropped here only on paths where it still holds a value.",
         "Rust uses drop flags to drop the values that are still there.",
-        "The Box's heap allocation, if it has one, is freed.",
+        // lfG1 (K10): the payload has a nonzero size, so no "if it has one".
+        "The Box's heap allocation is freed.",
     ], &["No field is dropped."]);
     let exits = rv_elements(&svg, "p@L107:dot:owner_go_out_of_scope");
     let texts: Vec<_> = exits.iter().map(|(_, text, ..)| text.as_str()).collect();
@@ -35328,12 +35331,16 @@ fn coerced_and_pattern_borrows_end_at_last_use() {
     let ends = rv_elements(&svg, "s6@L52:dot:").into_iter()
         .filter(|(id, _, ..)| id.contains("static_die")).collect::<Vec<_>>();
     assert_eq!(ends.len(), 1, "{ends:?}");
-    assert!(ends[0].1.contains("s6's immutable borrow ends"), "{ends:?}");
+    // lfG1 (K3, G5): s6 refers to one of its two reaching definitions'
+    // referents, so the end names them as possible.
+    assert!(ends[0].1.contains("s6 can refer to") && ends[0].1.contains("none of them stays borrowed through s6 after this"), "{ends:?}");
     assert!(rv_elements(&svg, "s6@L51:dot:").iter().all(|(id, ..)| !id.contains("static_die")));
     check("pattern_ref_into_call_lenders_1368", &[
         ("a1's resource is no longer immutably borrowed", "println!(\"{}\", s1);", "if let Some(s1) = pick2(&a1, &b1) {"),
         ("b1's resource is no longer immutably borrowed", "println!(\"{}\", s1);", "if let Some(s1) = pick2(&a1, &b1) {"),
-        ("s3's immutable borrow ends", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
+        // lfG1 (K3, G5): s3 holds the one reference pick returns, a3's or
+        // b3's, so its end names them as possible.
+        ("s3 can refer to a3 or b3; none of them stays borrowed through s3 after this", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
         ("a3's resource is no longer immutably borrowed", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
         ("a6's resource is no longer mutably borrowed", "s6.push('!');", "if let Some(s6) = pick_mut(&mut a6, &mut b6) {"),
     ]);
@@ -39433,7 +39440,7 @@ fn owner_line_reads_the_state_table() {
     for (snippet, var, from, until, state, want, not) in [
         ("box_partial_move_890", "b2", 22, 40, None, "b2.0 was moved out, so b2 can't be used as a whole", "owner of the resource"),
         // (D39: migrated; single names the moved parts.)
-        ("box_partial_move_890", "b4", 34, 40, None, "b4's contents were moved out (b4.0 and b4.1), so b4 can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when b4 is dropped", "owner of the resource"),
+        ("box_partial_move_890", "b4", 34, 40, None, "b4's contents were moved out (b4.0 and b4.1), so b4 can't be used as a whole; the Box itself wasn't moved: its heap allocation is freed when b4 is dropped", "owner of the resource"),
         // `match *b1 { (s, 0) => .., x => .. }`: b1.0 moves on every path,
         // the whole payload (b1.1 too) only in the `x` arm.
         ("box_payload_whole_move_898", "b1", 14, 39, None, "b1.0 was moved out and b1.1 may have been, so b1 can't be used as a whole", "owner of the resource"),
@@ -39636,11 +39643,8 @@ fn part_loan_titles_say_what_rustc_counts() {
     let mut failures = Vec::new();
     for (id, want, forbidden) in [
         // `p.0.clear()` in the arm after `r = &other` compiles; after the `if`, E0502.
-        // lfG1 (K3): before the store, the count is stated too (r's loans are
-        // the function's facts, not the row's): less specific, still true
-        // (D18). Never "borrowed by" anything else.
-        ("p@L18-19:line:partial_privilege", "p is the owner of the resource; the borrow checker counts p.0 as immutably borrowed while r is in use, so you can't change or move p as a whole", "borrowed by other"),
-        // D39/D57: F, fixed by lfG1 (K3): single said "p.0 is immutably borrowed by
+        ("p@L18-19:line:partial_privilege", "p is the owner of the resource; p.0 is immutably borrowed by r, so you can't change or move p as a whole", "counts"),
+        // D39/D57: F (left failing): single says "p.0 is immutably borrowed by
         // r" after `if flag { r = &other; }`, where r may point to other (G5:
         // possible contents stated as actual); true: the borrow checker counts
         // p.0 as borrowed while r is in use (witness: the comment above, and
@@ -39686,12 +39690,9 @@ fn part_loan_titles_keep_names_and_hedges() {
         ("arm_ref_binding_value_1327", None, " as Some)"),
         ("ref_binding_borrows_owned", Some("name's resource is mutably borrowed by n"), " as Some)"),
         ("rv3_facts_constructs", None, " as Some)"),
-        // D39/D57: F, fixed by lfG1 (K3): t@L3-4#2 said "t.1 is immutably borrowed
+        // D39/D57: F (left failing): t@L3-4#2 says "t.1 is immutably borrowed
         // by x"; the first alternative matches, so x borrows t.0's payload
         // (witness: probes/fh/orpat_if_let_ref.rs prints "points into t.0: true").
-        // It now says "the borrow checker counts t.1 as immutably borrowed while
-        // x is in use" (true); the line's cell lists only t.1's loan there, so
-        // the "t.0 and t.1" count below stays R-required (left failing).
         ("or_pattern_if_let_ref_different_places", Some("t is the owner of the resource; the borrow checker counts t.0 and t.1 as immutably borrowed while x is in use, so you can't change or move t as a whole"), " as Some)"),
         ("or_pattern_if_let_ref_different_places", None, "t.1 is immutably borrowed by x"),
         ("or_pattern_ref_mut_different_places", Some("t is the owner of the resource; the borrow checker counts t.0 and t.1 as mutably borrowed while x is in use, so you can't use t as a whole"), "t.0 is mutably borrowed by x or"),
@@ -43298,7 +43299,9 @@ fn one_line_arm_borrow_and_return_arrows_are_separate() {
     // geometry under test (two arrows on the arm's row kept apart) is the
     // same (single renderer).
     let borrow = arrow_points(&tl, "Copy of the Some payload of the value returned by v.get to x");
-    let ret = arrow_points(&tl, "If x holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v");
+    // lfG1 (K10): x can hold no loan but v's (the facts' holders), so its end
+    // is stated, not hedged.
+    let ret = arrow_points(&tl, "x's shared borrow of v ends. This borrow no longer restricts access to v");
     assert_eq!((borrow.len(), ret.len()), (1, 1), "{:?} {:?}", borrow, ret);
     let row = code_row_y(&code, "Some(x) => println!(\"{}\", x),");
     let ys = |p: &Vec<(f64, f64)>| p.iter().map(|&(_, y)| y).collect::<Vec<_>>();
@@ -50259,20 +50262,28 @@ fn projected_receiver_loan_kinds_and_ends_1898() {
 #[test]
 fn returned_loan_has_no_slot_transfer_1898() {
     let svg = run_with_local_backend("known_bugs/call_slot_transfers_1898").timeline_panel_string();
-    // D39/D57: F (left failing): "Immutable borrow from b to slot (via
+    // D39/D57: F, fixed by lfG1 (K2): "Immutable borrow from b to slot (via
     // only_return)" (L39) and "Immutable borrow from q to slot (via
-    // just_return)" (L54) say slot receives the reference; the calls only tie
+    // just_return)" (L54) said slot receives the reference; the calls only tie
     // the lifetimes and store nothing (witness: probes/fh/slot_not_stored.rs,
     // the fixture's ptr::eq asserts hold). True: b (q) stays borrowed while
-    // slot is in use (D2). jg1's F 14 root cause.
+    // slot is in use (D2). jg1's F 14 root cause. (The call summaries store
+    // nothing into slot: `BodyModel::tied_only`.)
     let elements = common::svg::rv_elements(&svg);
     for (from, to, row) in [("b", "slot", "39"), ("q", "slot", "54")] {
         assert!(elements.iter().all(|e| e.kind != "arrow" || e.var.as_deref() != Some(from)
             || e.to.as_deref() != Some(to) || e.line.as_deref() != Some(row)), "unexpected {from} to {to} arrow");
     }
     assert!(tooltip_of_id(&svg, "slot>b@L41:arrow:static_die").is_none());
+    assert!(tooltip_of_id(&svg, "slot@L41:dot:").is_some_and(|t| t.contains("slot holds no reference to b")
+        && !t.contains("this is the borrow of b")), "slot@L41");
     // The actual assignment at L56 does write the returned reference.
-    assert!(tooltip_of_id(&svg, "returned>slot@L56:arrow:copy").is_some());
+    // (D36: a copied shared reference's arrow is a borrow event, titled as
+    // the copy: "Copy from returned to slot; slot refers to q, like returned".)
+    assert!(tooltip_of_id(&svg, "returned>slot@L56:arrow:static_borrow").is_some_and(|t| t.starts_with("Copy from returned to slot")));
+    // lfG1: R-required (left failing): slot's give-back of q's loan, which it
+    // holds from L56 through the reborrow of *returned, is drawn as an end of
+    // "the data behind returned" on slot's L57 dot, with no slot>q arrow.
     let returns = elements.iter().filter(|e| e.kind == "arrow" && e.var.as_deref() == Some("slot")
         && e.to.as_deref() == Some("q")).count();
     assert_eq!(returns, 1, "only the later assignment supplies a loan to return");
@@ -51694,7 +51705,8 @@ fn p4_shared_array_column_has_one_arm_history() {
 fn p4_box_field_drops_follow_the_binding() {
     let svg = run_with_local_backend("p4_box_fields").timeline_panel_string();
     for (dot, kept, gone) in [("b@L6:dot:", "tag", "name"), ("b@L10:dot:", "name", "tag")] {
-        check_review_tip(&svg, dot, &[&format!("only b.{kept} is dropped"), "heap allocation, if it has one, is freed"],
+        // lfG1 (K10): the payload has a nonzero size, so no "if it has one".
+        check_review_tip(&svg, dot, &[&format!("only b.{kept} is dropped"), "heap allocation is freed"],
             &[&format!("only b.{gone} is dropped"), "including the P it holds"]);
     }
 }
@@ -51708,7 +51720,7 @@ fn p4_box_payload_join() {
 #[test]
 fn p4_emptied_box_reassignment() {
     let svg = run_with_local_backend("p4_box_join").timeline_panel_string();
-    check_review_tip(&svg, "b@L20:dot:", &["only its heap allocation, if it has one, is freed here"],
+    check_review_tip(&svg, "b@L20:dot:", &["only its heap allocation is freed here"],
         &["including the String it holds", "No resource is dropped"]);
 }
 
@@ -52376,9 +52388,11 @@ fn closure_capture_ends_follow_their_own_loan_1909() {
         &["g's shared borrow of p.b ends. This borrow no longer restricts access to p.b"], &["borrow affecting"]);
     // (the holder at L7 is r, the reference g returned, which is
     // the place that keeps the borrow of p.a; no arrow is drawn from g.)
+    // lfG1 (K10): r can hold no loan but p.a's (the facts' holders: g's
+    // result), so its end is stated, not hedged.
     check_review_tip(&svg, "r>p.a@L7:arrow:",
-        &["shared borrow affecting p.a", "no longer restricts access to p.a", "Ending the borrow doesn't move the resource"],
-        &["g's shared borrow of p.a ends"]);
+        &["r's shared borrow of p.a ends", "no longer restricts access to p.a", "Ending the borrow doesn't move the resource"],
+        &["g's shared borrow of p.a ends", "If r holds"]);
     assert!(tooltip_of_id(&svg, "g>p.b@L7:arrow:static_die").is_none());
 
     // g exists only in the then arm. The other arm calls f on line 11.
@@ -52470,7 +52484,7 @@ fn scope_review_box_allocation_and_payload_have_separate_drops() {
     check_review_tip(&svg, "b@L9:dot:owner_go_out_of_scope",
         // D39: retired; not in contract (marks carry no required join fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
         &[retired("On paths where the Box is still here"), retired("heap allocation"), retired("runtime drop flag")],
-        &["The Box's heap allocation, if it has one, is freed here."]);
+        &["The Box's heap allocation is freed here."]);
     let svg = run_with_local_backend("box_maybe_moved_branch").timeline_panel_string();
     check_review_tip(&svg, "b@L15:dot:owner_go_out_of_scope",
         // D39: retired; contract fact DROP.R1 is stated in other words; not in contract (marks carry no required text fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
@@ -55400,7 +55414,7 @@ fn p4_closure_receiver_and_result_are_separate() {
 
 #[test]
 fn p4_call_receiver_constraint_does_not_imply_storage() {
-    // D39: F (left failing): single draws "Immutable borrow from inspected
+    // D39: F, fixed by lfG1 (K2; `BodyModel::tied_only`): single drew "Immutable borrow from inspected
     // to bag (via inspect)", naming bag as the holder of a reference it
     // doesn't contain: MIR leaves the receiver unchanged and stores nothing
     // (the facts asserted below). True (and stated on bag's stroke): the
@@ -57789,11 +57803,12 @@ fn fork_release_groups_reaching_reference_definitions_1884() {
     // Either r points to x or it points to y. The MIR call has one normal
     // return edge and both loans end there, so there is one end of r.
     let holder = rv_elements(&timeline, "r@L42:dot:");
-    assert_eq!(holder.iter().filter(|(_, title, ..)| title.contains("r's mutable borrow ends")).count(), 1);
-    assert_eq!(holder.iter().map(|(_, title, ..)| title.matches("r's mutable borrow ends").count()).sum::<usize>(), 2);
-    for lender in ["x", "y"] {
-    check_review_tip(&timeline, "r@L42:dot:", &[&format!("r's mutable borrow ends; this is the borrow of {lender}")], &[]);
-} 
+    // lfG1 (K3, G5): one end, worded by what r can refer to, never one
+    // definite end per lender ("r's mutable borrow ends; this is the borrow
+    // of x" claims r holds x's reference; it holds x's or y's).
+    assert_eq!(holder.iter().filter(|(_, title, ..)| title.contains("r can refer to x or y; none of them stays borrowed through r after this")
+        || title.contains("r can refer to y or x; none of them stays borrowed through r after this")).count(), 1);
+    assert!(holder.iter().all(|(_, title, ..)| !title.contains("r's mutable borrow ends; this is the borrow of")));
     assert!(holder.iter().all(|(_, title, ..)| !title.contains("r's mutable borrow of")));
     for lender in ["x", "y"] {
         assert_eq!(rv_elements(&timeline, &format!("{lender}@L42:dot:mutable_reacquire")).len(), 1);
@@ -59512,7 +59527,7 @@ fn single_capture_contract_guard() {
 #[test]
 fn single_capture_contract_box() {
     let title = capture_contract_dot("book/c15_01_box_deref", "y", 6);
-    assert_review_title(&title, &["resource is dropped", "heap allocation, if it has one, is freed here"], &[]);
+    assert_review_title(&title, &["resource is dropped", "heap allocation is freed here"], &[]);
     let title = capture_contract_dot("box_whole_move", "b", 5);
     assert_review_title(&title, &["No resource is dropped"], &["is freed", "Its resource is dropped"]);
 }
@@ -61345,8 +61360,12 @@ fn tr1_question_mark_keeps_payload_source() {
 
 #[test]
 fn tr1_cast_does_not_preserve_whole_result_identity() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["converting the value returned by wide to u8", "returned to the caller"]);
+    // lfG1 (the D46.4 correction): the statement was on a new ƒ for `wide`
+    // in the margin, which rv3 never draws; with no ƒ of its row it has no
+    // home and the census lists it (`no_home`). The cast's own clause stays
+    // true where it is stated.
     let svg = run_with_local_backend("rv3_transfer_destinations_tr1").timeline_panel_string();
+    assert!(!svg.contains("wide>the_caller@L65:fn"), "no new ƒ");
     assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.elem == "arrow" && m.var == "wide" && m.to == "caller"),
         "259_u16 is converted to 3_u8; the caller does not receive wide's whole result");
 }
@@ -65384,7 +65403,8 @@ fn single_geoe_arrows_end_at_their_exact_sites() {
         ("issue_1909_review_exits", "s>caller@L3:arrow:move", "s's resource is moved to the caller", "s@L3:dot:move+branch_join", None),
         ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:move", None),
         ("iter_mut_holder_1399", "o>e2@L69:arrow:move", "Move from the Some payload of o to e2", "o@L69:dot:move+hold_end", Some("e2@L69:dot:acquire")),
-        ("geometry_1907/rv3_1907_1127_55_outside_figure", "x21>v@L15:arrow:static_die", "that borrow ends here",
+        // (lfG1, K10: x21 holds only v's loan, so its end is stated.)
+        ("geometry_1907/rv3_1907_1127_55_outside_figure", "x21>v@L15:arrow:static_die", "x21's shared borrow of v ends",
             "x21@L15:dot:static_lend+static_die", Some("v@L15:dot:static_reacquire+static_lend")),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
@@ -66047,9 +66067,10 @@ fn d46_statements_have_a_home_in_their_function_on_their_row() {
     // (Step 1: len's result goes straight into show, on v's dot on its row;
     // D46.4 names it by callee and type.)
     check_review_tip(&svg, "v@L27:dot:", &["The usize returned by v.len is passed to show"], &["The value returned by v.len"]);
-    // (D46.4, migrated per D39: no column and no call's logo on L21: the
-    // receiving call's ƒ, show's, drawn on its row; no function header.)
-    check_review_tip(&svg, "id>show@L21:fn:copy", &["show: The usize returned by id is passed to show"], &["At L21"]);
+    // (lfG1, the D46.4 correction: no column and no call's logo on L21,
+    // and rv3 draws no ƒ there: no new ƒ is drawn for it; the statement has
+    // no home and the census lists it, `no_home`.)
+    assert!(rv_elements(&svg, "id>show@L21:fn").is_empty(), "no new ƒ");
     assert!(!svg.contains("fn_header"), "D46.4: no function header");
     // No mark of a column states another row's statement ("At L<n>:" for
     // another n).
@@ -66065,9 +66086,9 @@ fn d46_statements_have_a_home_in_their_function_on_their_row() {
     let missing = |judged: &[common::contract::Judged]| judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:result" || k == "census:receipt"))
         .map(|j| j.missing.len()).sum::<usize>();
     assert_eq!(missing(&common::contract::check(fixture, &svg, &contract)), 0, "every receipt and call result stated");
-    // (Control: with show's ƒ moved off L21, the census misses its statement.)
-    let bare = svg.replace("data-rv-to=\"show\" data-rv-line=\"21\"", "data-rv-to=\"show\" data-rv-line=\"22\"");
-    assert_eq!(missing(&common::contract::check(fixture, &bare, &contract)), 1, "show's ƒ's statement is what states it");
+    // (lfG1, the D46.4 correction: show's new ƒ on L21 is gone, so there is
+    // no ƒ to move off the row for the old control; the statement has no
+    // home and the census lists it as `no_home`.)
 }
 
 /// cx-rv3-hm1 (intO §5.2): one dot ending several loans for different

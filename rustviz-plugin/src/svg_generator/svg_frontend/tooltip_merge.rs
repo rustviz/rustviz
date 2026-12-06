@@ -680,8 +680,15 @@ fn merge_paths(notes: &mut Vec<Note>) {
     let mut out: Vec<Note> = Vec::new();
     for note in notes.drain(..) {
         let body = norm(&note.body);
+        // (lfG1, Book review c5_09: a path and a condition, "On an outgoing
+        // branch" and "If `a > b` is true", are alternative paths; joined,
+        // "On an outgoing branch, and if … is true", they read as one path
+        // where both hold. Each keeps its own line. Paths alone list as "On
+        // the If and Else paths", "On … , and on …", true on each.)
         if let Some(prev) = out.iter_mut().find(|p| norm(&p.body) == body
-            && (!p.labels.is_empty() && !note.labels.is_empty() || arms_only(p) && arms_only(&note))) {
+            && (!p.labels.is_empty() && !note.labels.is_empty() && (p.key() == note.key() || p.labels.iter().chain(&note.labels)
+                    .all(|l| matches!(l, Label::Path(_)) || matches!(l, Label::Phrase(text, _) if text.starts_with("On "))))
+                || arms_only(p) && arms_only(&note))) {
             if prev.key() != note.key() { prev.suffix = false; }
             if prev.labels.is_empty() || note.labels.is_empty() { prev.labels.clear(); }
             else {
@@ -760,6 +767,11 @@ mod tests {
             format!("• On an outgoing branch, this is the last use of this reference in {s} on this path."),
             format!("• If {cond} is true: This is the last use of this reference in {s} on this path."),
         ];
-        assert_eq!(consolidate(lines), vec![format!("On an outgoing branch, and if {cond} is true: This is the last use of this reference in {s} on this path.")]);
+        // (lfG1: two alternative paths, each stated on its own; never "On an
+        // outgoing branch, and if … is true", which reads as one path.)
+        assert_eq!(consolidate(lines), vec![
+            format!("• On an outgoing branch, this is the last use of this reference in {s} on this path."),
+            format!("• If {cond} is true: This is the last use of this reference in {s} on this path."),
+        ]);
     }
 }

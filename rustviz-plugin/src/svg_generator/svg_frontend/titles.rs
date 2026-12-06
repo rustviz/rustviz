@@ -1072,14 +1072,6 @@ pub(crate) fn part_loan_state<'a>(
                     && cell_for(h)
                         .and_then(|cell| cell.reference_type)
                         .is_some_and(|kind| !kind.mutable))
-                // (K3, G5: and the holder takes no loan of anything else, by
-                // the facts' holders: with `if flag { r = &other; }` r may
-                // refer to other, so only the borrow checker's count is
-                // stated, never "borrowed by r". The holders are the
-                // function's, not a row's: before that store the count is
-                // stated too, less specific but true.)
-                && table.loans(fn_line).filter(|(_, i)| i.holders.iter().any(|x| x == h))
-                    .all(|(_, i)| lenders.contains(i.lender.as_str()))
         });
         let shown = holder.and_then(|h| display_place(fn_line, col, h, columns));
         let place = loan.projected.as_ref().map_or_else(

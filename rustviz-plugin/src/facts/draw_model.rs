@@ -4761,6 +4761,12 @@ pub(crate) struct BodyModel {
     /// where that one points (`*refs.get_mut(0).unwrap() = &t1`: an
     /// element of refs).
     pub stored_through: BTreeMap<usize, ReferenceTarget>,
+    /// K2 (lfG1, D2): (loan, holder column) where the holder is a `&mut`
+    /// argument a call's signature ties the loan to but which receives no
+    /// reference (the call's summary stores nothing into it): the borrow
+    /// checker keeps the lender borrowed while the holder is in use, but
+    /// the holder never refers to it.
+    pub tied_only: BTreeSet<(usize, String)>,
     /// The places of columns that draw several locals (`locals_key`), where
     /// those aren't every binding of the name (`places` has that union).
     pub places_by_locals: BTreeMap<String, PlaceModel>,
@@ -6389,6 +6395,7 @@ impl BodyModel {
         // (Loans whose reference is stored through another reference, and
         // where: `stored_through_reference`.)
         let mut stored_through: BTreeMap<usize, ReferenceTarget> = BTreeMap::new();
+        let mut tied_only: BTreeSet<(usize, String)> = BTreeSet::new();
         let mut transfers = transfers::collect(tcx, body, facts, &flow);
         let constructions = transfers::constructions(tcx, body, facts, &flow);
         let transfer_exemptions = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
@@ -8016,6 +8023,26 @@ impl BodyModel {
                     if superseded { continue; }
                     if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, kind }
                         if lender == &lender_col && holder.trim_start_matches('*') == holder_col && *row == info.line && *kind == info.kind)) { continue; }
+                    // (K2, lfG1, D2: a `&mut` argument the call leaves as it
+                    // was and stores nothing into, `bag.inspect(&inspected)`,
+                    // `only_return(&mut slot, &b)`: the signature ties the
+                    // loan to it, but it receives no reference. Its stroke
+                    // says it stays borrowed while the holder is in use; no
+                    // arrow says the holder got the loan.)
+                    if via_call.is_some_and(|(call, _, _)| call.holders.as_ref().is_some_and(|h|
+                        !h.stores.iter().any(|st| column_of(facts, &st.holder).as_ref() == Some(&holder_col)
+                            || st.destination.name.split(['.', '[']).next() == Some(holder_col.as_str()))
+                        && h.result.as_ref().is_none_or(|r| r.destination.name.split(['.', '[']).next() != Some(holder_col.as_str()))
+                        && match h.receiver.as_ref().filter(|recv| recv.place.name == holder_col) {
+                            Some(recv) => recv.unchanged,
+                            // (Another argument of a function whose body the
+                            // facts summarize, `return_sources`: its stores
+                            // are known, and none is into the holder.)
+                            None => call.return_sources.is_some(),
+                        })) {
+                        tied_only.insert((info.loan, holder_col.clone()));
+                        continue;
+                    }
                     let holder = via_call.map_or_else(|| holder_col.clone(), |(call, _, _)| stored_through(call.location, &holder_col));
                     let arrow = Arrow::Borrow { lender: lender_col.clone(), holder, kind: info.kind, row: info.line };
                     let mut rec = record(&arrow, None, None, Some(if info.kind == "mut" { "mut" } else { "shared" }));
@@ -9961,6 +9988,7 @@ impl BodyModel {
                 .flat_map(|(callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
                     .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone())))).collect(),
             stored_through,
+            tied_only,
             places_by_locals, loop_heads,
             let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
             block_order: rpo,
