@@ -6097,6 +6097,26 @@ pub(super) fn render_given_arrows(
             tracks.insert(id, (track as i64, first));
         }
     }
+    // lfF: a borrow and its release between the same two columns on one
+    // row (a holder whose borrow and release are on that row) have the
+    // same ends: the release takes the borrow's second track, half a row
+    // below its level shaft (D50), not a route that crosses it.
+    for evs in line_map.values() {
+        let end = |t: &ResourceTy| t.extract_rap().filter(|r| !r.is_fn()).map(|r| *r.hash());
+        for die in evs.iter().filter(|e| matches!(e, ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. })) {
+            if tracks.contains_key(&die.get_id()) { continue; }
+            let (df, dt) = ResourceAccessPoint_extract(die);
+            let (Some(df), Some(dt)) = (end(df), end(dt)) else { continue };
+            if df == dt { continue; }
+            let borrow = evs.iter().find(|b| matches!(b, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. }) && {
+                let (bf, bt) = ResourceAccessPoint_extract(b);
+                end(bf) == Some(dt) && end(bt) == Some(df)
+            });
+            if let Some(borrow) = borrow.filter(|b| !tracks.contains_key(&b.get_id())) {
+                tracks.insert(die.get_id(), (1, borrow.get_id()));
+            }
+        }
+    }
     ARROW_TRACKS.with(|t| *t.borrow_mut() = tracks);
     let line_map: &'static BTreeMap<usize, Vec<ExternalEvent>> = Box::leak(Box::new(line_map));
     let events: &'static [(usize, ExternalEvent)] = Box::leak(events.into_boxed_slice());
