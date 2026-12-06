@@ -1085,6 +1085,21 @@ pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what:
     }
 }
 
+/// lfF: the no-value stroke from a staged value's mark down to where its
+/// `let` finishes: the binding doesn't exist yet (E0425); the initializer's value is
+/// held until it gets it (`staged_binding_when`), at `row`.
+pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit, row: usize) -> String {
+    use crate::facts::draw_model::LetInit;
+    let value = match init {
+        LetInit::Branch => "this branch's value",
+        LetInit::Block => "the block's value",
+        LetInit::Loop => "the loop's value",
+        LetInit::Expr => "the initializer's value",
+    };
+    let when = staged_binding_when(dest, pattern, init);
+    format!("{} doesn't exist yet: {value} is held until {when}, at L{row}", styled_name_html(dest))
+}
+
 /// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
 /// sentence of its own.
 pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
@@ -1455,7 +1470,9 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
     let place = styled_name_html(&write.place);
     let reference = styled_name_html(&write.reference);
     let target = write.referent.as_ref().map(|name| styled_name_html(name));
-    let mut text = if write.update {
+    let mut text = if write.update && target.is_none() && write.passed_as.is_some() {
+        format!("{place} is modified through {reference}")
+    } else if write.update {
         format!("{} is modified through {reference} (at {place})",
             target.unwrap_or_else(|| format!("The value at {place}")))
     } else {
@@ -1463,8 +1480,16 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
             .map(|name| format!(", changing {name}")).unwrap_or_default();
         format!("{place} is assigned a new value through {reference}{target}")
     };
-    if write.caller_referent {
-        text.push_str(" in the caller's value");
+    match &write.passed_as {
+        // (A reference made from a parameter that has since been repointed
+        // still points where the parameter pointed then.)
+        Some((param, repointed)) => {
+            let param = styled_name_html(param);
+            text.push_str(&format!(", in the caller's value passed as {param}"));
+            if *repointed { text.push_str(&format!(" ({reference} still points there, not where {param} points now)")); }
+        }
+        None if write.caller_referent => text.push_str(" in the caller's value"),
+        None => {}
     }
     if write.drops_old {
         text.push_str("; the old value is dropped and the new one stored there");
@@ -1800,6 +1825,13 @@ fn function_result(f: &Function, what: &str) -> String {
 
 pub(crate) fn function_logo_title(f: &Function) -> String {
     if f.inline_closure { return f.name.clone(); }
+    // (D19/D52: a call the student didn't write by name, by its construct:
+    // "The indexing `s[0..i]`". Only the single renderer names one so.)
+    if let Some(phrase) = &f.operator_phrase {
+        let styled: String = phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect();
+        let mut chars = styled.chars();
+        return chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+    }
     let name = styled_name_html(&f.name);
     if f.operator { format!("The {name} operator") } else { name }
 }
@@ -4335,8 +4367,8 @@ pub fn event_dot_closure_go_out_of_scope_maybe_moved(my_name: &String, count: us
 use crate::svg_generator::data::{DeepPlace, ExternalEvent, FieldLenders, Function, LoopHead, ImplicitRef, ResourceTy, StoredIn, rc_call_of, returned_closure};
 
 // set style for code string
-static SPAN_BEGIN : &'static str = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
-static SPAN_END : &'static str = "&lt;/span&gt;";
+pub(crate) static SPAN_BEGIN : &'static str = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
+pub(crate) static SPAN_END : &'static str = "&lt;/span&gt;";
 
 /// A name in code font for a tooltip, escaped (see
 /// `escape_tooltip_name`).
@@ -4356,8 +4388,8 @@ fn code_html(name: &str) -> String {
 /// them plain. `None` for a name that is code as a whole (`x`, `p.q`, `*r`).
 fn phrase_html(name: &str) -> Option<String> {
     // The phrases that are words from end to end.
-    const WORDS: [&str; 12] = ["a shared reference", "a mutable reference", "the inline closure call", "an implicit dereference", "the match", "a comparison", "the caller", "a temporary value", "a tuple", "an array", "a reference",
-        "the return value for the caller"];
+    const WORDS: [&str; 14] = ["a shared reference", "a mutable reference", "the inline closure call", "an implicit dereference", "the match", "a comparison", "the caller", "a temporary value", "a tuple", "an array", "a reference",
+        "the return value for the caller", "the indexing", "the implicit dereference"];
     if WORDS.contains(&name) { return Some(name.to_owned()); }
     // " on the successful `?` path" after a place.
     if let Some(head) = name.strip_suffix(" on the successful `?` path") {
@@ -4365,10 +4397,11 @@ fn phrase_html(name: &str) -> Option<String> {
         return Some(format!("{head} on the successful `?` path"));
     }
     // Words, then a place: "a shared reference to REST".
-    const LEADS: [&str; 16] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
+    const LEADS: [&str; 20] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
         "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
         "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call ",
-        "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index "];
+        "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index ",
+        "a reference in ", "the static ", "the indexing ", "the dereference "];
     for lead in LEADS {
         if let Some(rest) = name.strip_prefix(lead) {
             if rest.is_empty() { return None; }
@@ -4377,6 +4410,17 @@ fn phrase_html(name: &str) -> Option<String> {
         }
     }
     if name == "the if let" { return Some(format!("the {}", code_html("if let"))); }
+    // A closure's capture holder, `closure sort_by_key()`: the closure
+    // passed to that call (no function is named `closure sort_by_key`).
+    if let Some(call) = name.strip_prefix("closure ").map(|c| c.strip_suffix("()").unwrap_or(c)).filter(|c| !c.is_empty() && !c.contains(' ')) {
+        return Some(format!("the closure passed to {}", code_html(call)));
+    }
+    // "the second of the 2 temporaries created by REST" (D25).
+    if let Some((head, rest)) = name.strip_prefix("the ").and_then(|r| r.split_once(" temporaries created by ")) {
+        if head.split_once(" of the ").is_some_and(|(ordinal, n)| !ordinal.contains(' ') && n.chars().all(|c| c.is_ascii_digit())) {
+            return Some(format!("the {head} temporaries created by {}", phrase_or_code(rest)));
+        }
+    }
     // "the expression `a + b`", like "the result of".
     if let Some(expr) = name.strip_prefix("the expression `").and_then(|r| r.strip_suffix('`')) {
         return Some(format!("the expression `{}`", code_html(expr)));
@@ -4568,7 +4612,8 @@ pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
     match (method, expression) {
         ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", Some(e)) => format!("the comparison {e}"),
         ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", None) => "a comparison".to_owned(),
-        ("index" | "index_mut", Some(e)) => format!("the index {e}"),
+        // (D52: the construct as D52 names it, as the end sentences do.)
+        ("index" | "index_mut", Some(e)) => format!("the indexing {e}"),
         ("index" | "index_mut", None) => "an index expression".to_owned(),
         ("deref" | "deref_mut", Some(e)) => e.to_owned(),
         ("deref" | "deref_mut", None) => "an implicit dereference".to_owned(),

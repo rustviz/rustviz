@@ -61,9 +61,9 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
     for n in doc.descendants() {
         let Some(t) = n.attribute("data-tooltip-text") else { continue };
         let elem = n.attribute("data-rv-kind").unwrap_or("-");
-        // (A function's header, D46, carries census statements only: each is
-        // read where its census item says it went.)
-        if matches!(elem, "header" | "fn" | "fn_header" | "code_line") { continue; }
+        // (A call's logo carries census statements only: each is read where
+        // its census item says it went, D46.)
+        if matches!(elem, "header" | "fn" | "code_line") { continue; }
         out.push(SvgMark {
             elem: elem.to_owned(),
             var: n.attribute("data-rv-var").unwrap_or("").to_owned(),
@@ -87,11 +87,11 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
     out
 }
 
-/// D46: the tooltips of calls' logos and icons and of functions' headers,
-/// where a statement with no mark of its function on its row goes.
+/// D46: the tooltips of calls' logos and icons, where a statement with no
+/// mark of its function on its row goes (D46.4: never a function header).
 pub fn svg_homes(svg: &str) -> Vec<String> {
     let Ok(doc) = roxmltree::Document::parse(svg) else { return Vec::new() };
-    doc.descendants().filter(|n| matches!(n.attribute("data-rv-kind"), Some("fn" | "call" | "fn_header")))
+    doc.descendants().filter(|n| matches!(n.attribute("data-rv-kind"), Some("fn" | "call")))
         .filter_map(|n| n.attribute("data-tooltip-text").map(clean)).collect()
 }
 
@@ -109,6 +109,13 @@ fn ident(c: char) -> bool {
 
 /// `name` occurs in `text` as a whole name (not inside another).
 pub fn names(text: &str, name: &str) -> bool {
+    // (lfE: a field reached through a reference, MIR's `(*self).n`, is
+    // named as the student writes it, `self.n`: auto-deref.)
+    let written = auto_deref_written(name);
+    names_as_written(text, name) || written != name && names_as_written(text, &written)
+}
+
+fn names_as_written(text: &str, name: &str) -> bool {
     // (fx5: a place written as words ("a shared reference to x") that starts
     // a sentence is capitalized, not in code font.)
     if name.contains(' ') && name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
@@ -117,6 +124,22 @@ pub fn names(text: &str, name: &str) -> bool {
         if names_exact(text, &capitalized) { return true; }
     }
     names_exact(text, name)
+}
+
+/// `(*self).n` as written, `self.n`, also inside a phrase (the plugin's
+/// `single::auto_deref_written`).
+fn auto_deref_written(label: &str) -> String {
+    let mut out = label.to_owned();
+    let mut from = 0;
+    while let Some(start) = out[from..].find("(*").map(|i| from + i) {
+        from = start + 2;
+        let Some(len) = out[from..].find(')') else { break };
+        let base = out[from..from + len].to_owned();
+        if base.is_empty() || !base.chars().all(|c| c.is_alphanumeric() || c == '_') || !out[from + len + 1..].starts_with('.') { continue; }
+        out.replace_range(start..from + len + 1, &base);
+        from = start;
+    }
+    out
 }
 
 fn names_exact(text: &str, name: &str) -> bool {
@@ -661,26 +684,29 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
     let call_marks: Vec<(usize, String)> = roxmltree::Document::parse(svg).ok().map(|doc| doc.descendants()
         .filter(|n| matches!(n.attribute("data-rv-kind"), Some("fn" | "call")))
         .filter_map(|n| Some((n.attribute("data-rv-line")?.parse().ok()?, clean(n.attribute("data-tooltip-text")?)))).collect()).unwrap_or_default();
-    // D46: every tooltip element, calls' marks and functions' headers
-    // included, by (kind, var, line, end): where a statement with no mark of
-    // its own on its row went (a census item's `home`).
+    // D46: every tooltip element, calls' marks included, by (kind, var,
+    // line, end): where a statement with no mark of its own on its row went
+    // (a census item's `home`).
     let all: Vec<(String, String, usize, Option<usize>, String)> = roxmltree::Document::parse(svg).ok().map(|doc| doc.descendants()
         .filter_map(|n| Some((n.attribute("data-rv-kind")?.to_owned(), n.attribute("data-rv-var").unwrap_or("").to_owned(),
             n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0), n.attribute("data-rv-line-end").and_then(|l| l.parse().ok()),
             clean(n.attribute("data-tooltip-text")?)))).collect()).unwrap_or_default();
     let home_text = |h: &serde_json::Value| -> Option<String> {
         let (elem, var, line) = (h["elem"].as_str()?, h["var"].as_str().unwrap_or(""), h["line"].as_u64()? as usize);
+        // (D46.4: a call's logo on another row states the statement's line's
+        // statements as "At L<at>: …": only that line's count.)
+        let at = h["at"].as_u64().map(|a| format!("At L{a}:"));
         let texts: Vec<String> = all.iter().filter(|(k, v, l, e, _)| match elem {
             // (A call's icon or logo on the row: any one there.)
             "fn" | "call" => matches!(k.as_str(), "fn" | "call") && *l == line && (var.is_empty() || v == var),
             "line" => matches!(k.as_str(), "line" | "branch_line") && v == var && *l <= line && e.map_or(*l == line, |e| line < e.max(*l + 1)),
-            _ => k == elem && v == var && (elem == "fn_header" || *l == line),
-        }).map(|(_, _, _, _, t)| match elem {
-            // (A header states each line's statements in its own sentence,
-            // "At L<n>: …": only that line's count.)
-            "fn_header" => t.split(" | ").map(|p| p.trim_start_matches("• ")).filter(|p| p.starts_with(&format!("At L{line}:")))
-                .collect::<Vec<_>>().join(" | "),
-            _ => t.clone(),
+            _ => k == elem && v == var && *l == line,
+        }).map(|(_, _, _, _, t)| match &at {
+            Some(at) => t.match_indices(at.as_str()).map(|(i, _)| {
+                let rest = &t[i..];
+                rest[at.len()..].find(". At L").map_or(rest, |end| &rest[..at.len() + end])
+            }).collect::<Vec<_>>().join(" | "),
+            None => t.clone(),
         }).filter(|t| !t.is_empty()).collect();
         (!texts.is_empty()).then(|| texts.join(" || "))
     };
@@ -963,12 +989,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             }
             let text = texts.join(" || ");
             let stated = no_op || states(&q.2, &q.3, &text);
+            // (D46.4: a drop whose statement has no home is listed as that
+            // limitation, `no_home`, not as a missing statement.)
+            let limitation = c["limitation"].as_str().filter(|_| !stated).map(|l| format!("limitation:{l}"));
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None,
                 kinds: vec!["census:drop".to_owned()], text,
                 required: if no_op { Vec::new() } else { vec![q.clone()] },
-                missing: if stated { Vec::new() } else { vec![q] }, forbidden: Vec::new(),
-                info: [c["disposition"].as_str(), c["why"].as_str()].into_iter().flatten().map(str::to_owned).collect(),
+                missing: if stated || limitation.is_some() { Vec::new() } else { vec![q] }, forbidden: Vec::new(),
+                info: [c["disposition"].as_str(), c["why"].as_str()].into_iter().flatten().map(str::to_owned).chain(limitation).collect(),
             });
             continue;
         }
@@ -994,10 +1023,12 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         // (D46: and where a statement with no mark of its own went.)
         let text = match home_text(&c["home"]) { Some(home) => format!("{text} || {home}"), None => text };
         let stated = states(&q.2, &q.3, &text);
+        // (D46.4: a statement with no home, the `no_home` limitation.)
+        let limitation = c["limitation"].as_str().filter(|_| !stated).map(|l| format!("limitation:{l}"));
         out.push(Judged {
             fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: lines.last().copied().filter(|&l| l != line),
-            kinds: vec![q.1.clone()], text, required: vec![q.clone()], missing: if stated { Vec::new() } else { vec![q] },
-            forbidden: Vec::new(), info: Vec::new(),
+            kinds: vec![q.1.clone()], text, required: vec![q.clone()], missing: if stated || limitation.is_some() { Vec::new() } else { vec![q] },
+            forbidden: Vec::new(), info: limitation.into_iter().collect(),
         });
     }
     out

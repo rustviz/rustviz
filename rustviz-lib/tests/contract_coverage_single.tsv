@@ -142,6 +142,13 @@
 # try_value (unnamed destination), union_field and caller_hold_unmarked transfers are listed limitations (plugin
 # contract.rs TRANSFER_LIMITATIONS), reported as such and not counted here.
 # tr2 (cx-rv3-tr2, D53): regenerated with the census typed by effect identity and role; CENSUS.TRANSFER rows rise where tr1 credited a phrase on a nearby mark (see the tr2 report).
+# hdr2 (cx-rv3-hdr2, D46.4: no function header; a statement with no mark on its row goes on its receiving call's ƒ, drawn on the row
+# as rv3 marks a call, else its producing call's; results named by callee and type, never by a quoted call chain). Totals 498 / 9 ->
+# 503 / 9 (Book 0 / 0). The header's 577 statements: 422 now on a call's ƒ (2 on thread::spawn's, "At L<n>:"), 155 with no home, listed
+# as the `no_home` limitation (TRANSFER_LIMITATIONS; the census reports them, not as missing). Rises, accepted (D18, a true clause less
+# specific): MOVEIN.R2 +5 in exit_if_let_scrutinee_move_return, if_let_scrutinee_move, match_scrutinee_move (2), iter_mut_holder_1399:
+# "the value returned by v.into_iter().next" is now "the value returned by next" (D46.4 forbids quoting the chain), which no longer
+# names the iterator's source v (it6). Per rule: cx-rv3-hdr2.report.md.
 advanced_deref	REF.R2	1	0
 advanced_deref3	REF.R2	1	0
 aggregate_hold_end_1941	CENSUS.TRANSFER	2	0
@@ -239,6 +246,7 @@ edition2024/rv3_1954_short_circuit	OWN.C5	1	0
 edition2024/rv3_1955_08	REL.C3	1	0
 edition2024/two_ends_one_line_still_borrowed_1440	CENSUS.TRANSFER	1	0
 edition2024/while_cond_move_968	OWN.C3	1	0
+exit_if_let_scrutinee_move_return	MOVEIN.R2	1	0
 exit_maybe_moved_1194	REASSIGN.R1	1	0
 ext_temp_in_some_or_array_1357	REL.C2	3	0
 field_borrow_through_ref_1073	OWN.C1	1	0
@@ -266,9 +274,11 @@ if_else_move_both	CENSUS.DROP	1	0
 if_inside_for	CENSUS.DROP	1	0
 if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
+if_let_scrutinee_move	MOVEIN.R2	1	0
 inherent_method_receivers	CENSUS.TRANSFER	2	0
 inline_exit_nested_body	NOTE.LOOP	1	0
 issue_1909_review_drop	PART.R2	3	0
+iter_mut_holder_1399	MOVEIN.R2	1	0
 iter_mut_holder_1399	OWN.C4	1	0
 known_bugs/1152_iter_mut_through_ref	REL.R2	1	0
 known_bugs/1578_match_scrutinee_ref_repointed	CENSUS.TRANSFER	1	0
@@ -327,6 +337,7 @@ match_guard_borrow	CENSUS.TRANSFER	1	0
 match_guard_lends_mut_248	CENSUS.TRANSFER	1	0
 match_guard_move_then_reassign_247	OWN.C3	1	0
 match_if_let_guard	CENSUS.TRANSFER	1	0
+match_scrutinee_move	MOVEIN.R2	2	0
 match_three_arms	CENSUS.DROP	1	0
 move_evaluation_review	CENSUS.TRANSFER	1	0
 move_evaluation_review	DROP.R1	2	0

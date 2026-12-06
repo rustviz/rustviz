@@ -186,6 +186,10 @@ pub(crate) struct Construction {
     /// with a column of its own (`..user1` gives `user2.username` the
     /// value of `user1.username`): (the source's column, the field's).
     pub fed: Vec<(String, String)>,
+    /// lfE: the field each of `parts` goes into, for a struct or enum
+    /// variant built whole (the aggregate's operand order is its fields'
+    /// declaration order); empty for a tuple, an array or an operand.
+    pub fields: Vec<Option<String>>,
 }
 
 /// D42: one operand of a struct or tuple literal a binding gets, evaluated
@@ -650,6 +654,23 @@ impl<'tcx> Labels<'_, 'tcx> {
         self.origin(p, traced, at, seen)
     }
 
+    /// The place a reborrow `&mut *t` of a compiler temporary's reference
+    /// denotes: the place that reference was taken of, by the value-flow
+    /// service (`unsafe { &mut GRID[1][0] }` as a function's result
+    /// reborrows `_3 = &mut (*_4)[_5][_7]` three times), cx-rv3-lfC.
+    fn reborrowed(&self, p: Place<'tcx>, at: Location) -> Option<String> {
+        if self.facts.bindings.locals.contains_key(&p.local) || p.projection.first() != Some(&ProjectionElem::Deref) { return None; }
+        let traced = self.flow.flow.place_of(p, at, crate::facts::flow::Stop::At(&self.stop)).definite()?.clone();
+        // (Named where the first of those borrows was taken: its index
+        // temporaries' storage can be dead by the reborrow, as W1 names a
+        // referent where it was issued.)
+        let issued = traced.through.first().copied().unwrap_or(at);
+        match traced.origin {
+            crate::facts::flow::Origin::Place(q) | crate::facts::flow::Origin::Temporary(q) if q.local != p.local => self.place(q, issued, BTreeSet::from([p.local])),
+            _ => None,
+        }
+    }
+
     /// What the temporary place `p` holds at `at`, as a value: a binding's
     /// value is moved or copied out of it, a call's result is that result.
     fn contents(&self, p: Place<'tcx>, at: Location) -> Option<String> {
@@ -882,6 +903,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             let StatementKind::Assign(a) = &st.kind else { continue };
             let borrowed = if let Rvalue::Ref(_, kind, p) = a.1 {
                 labels.place(p, Location { block: bb, statement_index: i }, BTreeSet::new())
+                    .or_else(|| labels.reborrowed(p, Location { block: bb, statement_index: i }))
                     .map(|name| format!("a {} reference to {name}", if matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }) { "mutable" } else { "shared" }))
             } else { None };
             // A binding that borrows (part of) a compiler temporary: what that
@@ -1159,6 +1181,33 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         transfer.row = tcx.sess.source_map().lookup_char_pos(body.source_info(transfer.at).span.source_callsite().lo()).line;
         if let Some(leg) = leg_at(transfer.at) { transfer.leg = leg; }
     }
+    // An aggregate is built after the operands it reads are evaluated: a
+    // struct literal over several rows (`User {\n active: true,\n username,\n
+    // email,\n }`) is built where its last operand is taken, so its
+    // transports are said there, never on the literal's first row, before
+    // the moves they carry (D46). The row is the latest of the reaching
+    // definitions of its operands that lie in its own span and run before
+    // it on every path.
+    let line = |at: Location| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+    let by_name: BTreeMap<String, Location> = body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
+        .map(move |statement_index| Location { block, statement_index })).map(|at| (format!("{at:?}"), at)).collect();
+    let mut built: BTreeMap<Location, usize> = BTreeMap::new();
+    for transfer in &out {
+        let Some(StatementKind::Assign(a)) = body[transfer.at.block].statements.get(transfer.at.statement_index).map(|s| &s.kind) else { continue };
+        if !matches!(a.1, Rvalue::Aggregate(..)) { continue; }
+        let span = body.source_info(transfer.at).span.source_callsite();
+        let last = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+        let row = transfer.proof.definitions.iter().filter_map(|d| by_name.get(d)).copied()
+            .filter(|&d| d.dominates(transfer.at, dominators) && span.contains(body.source_info(d).span.source_callsite()))
+            .map(line).filter(|&r| r <= last).max();
+        if let Some(row) = row {
+            let at = built.entry(transfer.at).or_insert(row);
+            *at = (*at).max(row);
+        }
+    }
+    for transfer in &mut out {
+        if let Some(&row) = built.get(&transfer.at) { transfer.row = transfer.row.max(row); }
+    }
     // The same transport at distinct positions on one row, each running
     // before the next: distinct occurrences, each said where it is. (Only on
     // its own row: a mark never names a later one, G6.)
@@ -1262,7 +1311,20 @@ pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, f
                 },
             };
             let (prepared, fed) = if field.is_none() { labels.field_preps(a.0, built_loc) } else { (Vec::new(), Vec::new()) };
-            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed });
+            let fields = match (field, body[built_loc.block].statements.get(built_loc.statement_index).map(|s| &s.kind)) {
+                (None, Some(StatementKind::Assign(b))) => match &b.1 {
+                    Rvalue::Aggregate(kind, ops) => match **kind {
+                        rustc_middle::mir::AggregateKind::Adt(def, variant, _, _, None) => {
+                            let fields = &tcx.adt_def(def).variant(variant).fields;
+                            (0..ops.len()).map(|i| fields.get(rustc_abi::FieldIdx::from_usize(i)).map(|f| f.name.to_string())).collect()
+                        }
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed, fields });
         }
     }
     out

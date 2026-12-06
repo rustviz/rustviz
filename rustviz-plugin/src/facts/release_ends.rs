@@ -334,6 +334,100 @@ pub(crate) struct EndOccurrence {
     /// Its fact effect's identity (`BodyModel::effect_ids`), once the
     /// body's effects are numbered.
     pub effect: Option<super::EffectIx>,
+    /// R2 (lfD): the early `return` (by its index in
+    /// `BodyModel::exit_points`) whose way out the
+    /// end is on, when nothing the loan forbids happens between the end and
+    /// the function's exit (`end_before_exit`): no later code can tell the
+    /// borrow ended.
+    #[serde(skip)]
+    pub unblocked_exit: Option<usize>,
+}
+
+/// R2 (lfD): the early `return` (its index in `exits`) `end` is on the
+/// way out of, when
+/// every path from the end reaches that exit's own code and then the
+/// function's return without an access the loan forbids: a write, move,
+/// drop, storage end or mutable borrow of the borrowed place, or for an
+/// exclusive (or not yet known) loan any use of it. A shared loan never
+/// forbids a read. `None` when a path from the end goes anywhere else.
+pub(crate) fn end_before_exit<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, exits: &[super::exits::ExitPoint], end: &EndOccurrence) -> Option<usize> {
+    use rustc_middle::mir::visit::NonUseContext;
+    use super::ExitKind;
+    // (A caller's loan: nothing in this body but its holder reaches the
+    // caller's data, so nothing here can conflict with it.)
+    let caller = matches!(end.lender, Some(Lender::Caller));
+    let none = TransientPlace { local: Local::from_usize(body.local_decls.len()), projection: Vec::new() };
+    let borrowed = match &end.borrowed { Some(b) => b, None if caller => &none, None => return None };
+    let exclusive = !matches!(end.kind, crate::facts::semantics::LoanKind::Shared);
+    struct Blocked<'a, 'tcx> { tcx: TyCtxt<'tcx>, borrowed: &'a TransientPlace, exclusive: bool, found: bool }
+    impl<'tcx> Visitor<'tcx> for Blocked<'_, 'tcx> {
+        fn visit_place(&mut self, p: &Place<'tcx>, context: PlaceContext, location: Location) {
+            if p.local == self.borrowed.local {
+                let path = TransientPlace::new(self.tcx, *p);
+                let overlaps = path.projection.starts_with(&self.borrowed.projection) || self.borrowed.projection.starts_with(&path.projection);
+                // (The reference a reborrow goes through, not the data
+                // behind it: only an exclusive loan forbids moving or
+                // changing it.)
+                let pointer = self.borrowed.projection.len() > path.projection.len()
+                    && self.borrowed.projection[path.projection.len()..].contains(&EndProjection::Deref);
+                let writes = matches!(context, PlaceContext::MutatingUse(_) | PlaceContext::NonMutatingUse(rustc_middle::mir::visit::NonMutatingUseContext::Move));
+                let forbidden = match context {
+                    PlaceContext::NonUse(_) => false,
+                    _ if pointer => self.exclusive && writes,
+                    _ if writes => true,
+                    PlaceContext::NonMutatingUse(_) => self.exclusive,
+                    PlaceContext::MutatingUse(_) => true,
+                };
+                self.found |= overlaps && forbidden;
+            }
+            self.super_place(p, context, location);
+        }
+        fn visit_local(&mut self, local: Local, context: PlaceContext, _: Location) {
+            // (A storage end frees the borrowed data only when it is the
+            // local's own, not data behind a reference in it.)
+            self.found |= local == self.borrowed.local && matches!(context, PlaceContext::NonUse(NonUseContext::StorageDead))
+                && !self.borrowed.projection.contains(&EndProjection::Deref);
+        }
+    }
+    let start = match end.occurrence.successor {
+        Some(to) => to,
+        None => end.occurrence.at.successor_within_block(),
+    };
+    for (index, x) in exits.iter().enumerate().filter(|(_, x)| matches!(x.kind, ExitKind::Return) && !x.own.is_empty()) {
+        let mut work = vec![(start, false)];
+        let mut seen = BTreeSet::new();
+        let mut ok = true;
+        while let Some((at, past_own)) = work.pop() {
+            if !seen.insert((at, past_own)) { continue; }
+            if seen.len() > 512 { ok = false; break; }
+            let past_own = past_own || x.own.contains(&at);
+            let data = &body.basic_blocks[at.block];
+            let mut visit = Blocked { tcx, borrowed, exclusive, found: false };
+            match data.statements.get(at.statement_index) {
+                Some(statement) => {
+                    visit.visit_statement(statement, at);
+                    if visit.found { ok = false; break; }
+                    work.push((at.successor_within_block(), past_own));
+                }
+                None => {
+                    let terminator = data.terminator();
+                    visit.visit_terminator(terminator, at);
+                    if visit.found { ok = false; break; }
+                    // (A path that returns without this exit's code is another way out.)
+                    if matches!(terminator.kind, TerminatorKind::Return) {
+                        if !past_own { ok = false; break; }
+                        continue;
+                    }
+                    // (A call that never returns ends the path here.)
+                    let next: Vec<_> = terminator.successors().filter(|b| !body.basic_blocks[*b].is_cleanup).collect();
+                    if next.is_empty() && !past_own { ok = false; break; }
+                    for b in next { work.push((Location { block: b, statement_index: 0 }, past_own)); }
+                }
+            }
+        }
+        if ok && seen.iter().any(|(_, past)| *past) { return Some(index); }
+    }
+    None
 }
 
 /// Reverse CFG search, stopping at the first actual use or value definition
@@ -767,7 +861,7 @@ pub(super) fn resolve<'tcx>(
         fieldless: ev.fieldless_operand.clone(), call_return,
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
-        sample, row, leg: String::new(), folded: false, order: ev.order, why, path, effect: None })
+        sample, row, leg: String::new(), folded: false, order: ev.order, why, path, effect: None, unblocked_exit: None })
 }
 
 /// REL.C3's reasons for one end (`EndWhy`): D2's region holder when

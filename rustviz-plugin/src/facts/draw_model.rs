@@ -493,6 +493,10 @@ pub(crate) struct ArrowRecord {
     pub call_result: Option<CallResultOrigin>,
     /// A region constraint alone does not establish pointer provenance.
     pub provenance_known: bool,
+    /// G5: every lender column a call's result is tied to by its signature
+    /// alone, when it is more than one (`longest(&a, &b)`): the result can
+    /// refer to any of them, and each stays borrowed while it is in use.
+    pub tied_lenders: Vec<String>,
     /// D13: the desugared protocol of `from_call`, when `from_call` is set.
     pub from_protocol: Option<&'static str>,
     /// D13: the desugared protocol this transfer belongs to, when the call is
@@ -553,6 +557,12 @@ pub(crate) struct ArrowRecord {
     /// The receiver's MIR local; a shared display name is not its identity.
     #[serde(skip)]
     pub callable_local: Option<Local>,
+    /// D46.4: a capture into a closure the program passes straight to a
+    /// call (`thread::spawn(move || …)`): that call's location, the one
+    /// call whose arguments move the closure aggregate's temporary. (The
+    /// capture's record has no `consumer`: it reaches the closure.)
+    #[serde(skip)]
+    pub capture_call: Option<String>,
 }
 
 impl ArrowRecord {
@@ -636,6 +646,19 @@ pub(crate) fn occurrence_protocol<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at
         if explicit { return None; }
     }
     Some(tag)
+}
+
+/// D46.4: the call a closure aggregate built at `at` is passed straight
+/// to (`thread::spawn(move || …)`): the one call whose arguments move the
+/// aggregate's temporary. `None` for a closure bound to a variable.
+fn capture_call(body: &Body<'_>, facts: &BodyFacts, at: rustc_middle::mir::Location) -> Option<String> {
+    let StatementKind::Assign(a) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+    let local = a.0.as_local().filter(|l| !facts.bindings.locals.contains_key(l))?;
+    let mut calls = body.basic_blocks.iter_enumerated().filter(|(_, data)| matches!(&data.terminator().kind,
+        TerminatorKind::Call { args, .. } if args.iter().any(|arg| arg.node.place().is_some_and(|p| p.as_local() == Some(local)))))
+        .map(|(block, _)| body.terminator_loc(block));
+    let call = calls.next()?;
+    calls.next().is_none().then(|| format!("{call:?}"))
 }
 
 /// Select a fact's operand at a multi-operand instruction. Exact labels
@@ -1719,8 +1742,9 @@ pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Ope
 
 /// D17: the name a clause gives a call's result: its callee as the source
 /// writes it, from the call's own spans. A path keeps its path
-/// (`String::from`, `Vec::new`), a method call its receiver (`s.clone`,
-/// `a.iter().zip`), a called expression is its text (`f` for a closure),
+/// (`String::from`, `Vec::new`), a method call its receiver (`s.clone`)
+/// unless that is itself a call's value (D46.4: `a.iter().zip` is `zip`),
+/// a called expression is its text (`f` for a closure),
 /// a macro is its name (`vec!`); generic arguments are left out. `None` for
 /// a call the source doesn't write as one (an operator, a desugaring).
 ///
@@ -1761,7 +1785,45 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     // receiver: only a method call's text before `fn_span` ends with `.`.)
     let Some(receiver) = receiver.trim_end().strip_suffix('.') else { return Some(head) };
     let receiver = receiver.trim_end();
+    // (D46.4: a receiver that is itself a call's or a macro's value is a
+    // chain, which no clause quotes as a name: `join`, not
+    // `thread::spawn(move || …).join`.)
+    if written_chain(receiver) { return Some(head); }
     (!receiver.is_empty()).then(|| format!("{}.{head}", without_generic_args(receiver)))
+}
+
+/// D46.4: whether a method call's written receiver is a call's or a
+/// macro's value (`thread::spawn(..)`, `o.as_mut()`, `vec![1]`,
+/// `Some(&a)`): an argument list or a macro's delimiter outside a literal.
+/// A place (`s`, `self.items`, `(*b)`, `v[0]`) is none.
+fn written_chain(receiver: &str) -> bool {
+    let (mut previous, mut quoted, mut escaped) = (' ', false, false);
+    for c in receiver.chars() {
+        if quoted {
+            if escaped { escaped = false } else if c == '\\' { escaped = true } else if c == '"' { quoted = false }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' if previous.is_alphanumeric() || matches!(previous, '_' | '>' | ')' | ']' | '!') => return true,
+            '[' | '{' if previous == '!' => return true,
+            _ => {}
+        }
+        if !c.is_whitespace() { previous = c; }
+    }
+    false
+}
+
+/// D46.4: a call result's type as a hand-off statement names it ("the
+/// `JoinHandle` returned by `thread::spawn`"): an ADT by its name, a scalar
+/// by its own; `None` for any other type (a reference, a tuple, `()`).
+pub(crate) fn result_type_name<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<String> {
+    use rustc_middle::ty::TyKind;
+    match ty.kind() {
+        TyKind::Adt(def, _) => Some(tcx.item_name(def.did()).to_string()),
+        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) => Some(ty.to_string()),
+        _ => None,
+    }
 }
 
 /// D19: the expression an overloaded operator's call is written as, its
@@ -1800,7 +1862,7 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
 }
 
 /// D19: the words for an operator the student wrote, around its expression
-/// in backticks (`the comparison `a == b``, `the index `v[i]``, `*r`), at
+/// in backticks (`the comparison `a == b``, `the indexing `v[i]``, `*r`), at
 /// the operator's call `at`. `None` for any other call.
 pub(crate) fn operator_phrase_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
     let TerminatorKind::Call { func, fn_span, .. } = &body.basic_blocks.get(at.block)?.terminator.as_ref()?.kind else { return None };
@@ -1822,7 +1884,7 @@ pub(crate) fn operator_phrase(method: &str, expression: &str) -> String {
     let code = format!("`{expression}`");
     match method {
         "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp" => format!("the comparison {code}"),
-        "index" | "index_mut" => format!("the index {code}"),
+        "index" | "index_mut" => format!("the indexing {code}"),
         "deref" | "deref_mut" => code,
         m if m.ends_with("_assign") => format!("the compound assignment {code}"),
         _ => format!("the expression {code}"),
@@ -1853,31 +1915,52 @@ fn index_expression_span<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, brackets: r
 /// on from `at` (as `operator_consumer_at` follows it) to an operator
 /// trait's method of that name.
 pub(crate) fn operator_borrower_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location, callee: &str) -> Option<(String, Option<String>)> {
-    let method = callee.strip_suffix("()")?;
-    let mut block = at.block;
-    for _ in 0..8 {
-        let terminator = body.basic_blocks.get(block)?.terminator.as_ref()?;
-        let next = match &terminator.kind {
-            TerminatorKind::Call { func, target, fn_span, .. } => {
-                if let Some((def, _)) = func.const_fn_def().filter(|(def, _)| tcx.item_name(*def).as_str() == method) {
-                    let trait_path = tcx.def_path_str(tcx.trait_of_assoc(def)?);
-                    let operator = ["ops::", "cmp::PartialEq", "cmp::PartialOrd"].iter()
-                        .any(|t| trait_path.strip_prefix("std::").or_else(|| trait_path.strip_prefix("core::")).is_some_and(|rest| rest.starts_with(t)));
-                    if !operator { return None; }
-                    // (An operator method the source calls by name, `a.eq(&b)`, is
-                    // a call the student wrote: its own words name it.)
-                    let written_by_name = !fn_span.from_expansion()
-                        && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| s.contains(&format!("{method}(")));
-                    return (!written_by_name).then(|| (method.to_owned(), operator_expression_at(tcx, body, body.terminator_loc(block))));
+    // (D52: a holder the facts name by its operator's symbol, `[]` for
+    // `v[0]`'s `index_mut`, as `callee_name` gives it.)
+    let method = callee.strip_suffix("()").unwrap_or(callee);
+    let symbol = !method.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if !symbol && !callee.ends_with("()") { return None; }
+    let named = |item: &str| if symbol { operator_symbol(item) == Some(method) } else { item == method };
+    // (A borrow made into a temporary, `_3 = &slots`, goes into the call
+    // that takes that temporary: not an earlier call of the same method,
+    // `slots[*slots[0]]`'s inner indexing, cx-rv3-lfC.)
+    let made = body.basic_blocks.get(at.block)?.statements.get(at.statement_index).and_then(|st| match &st.kind {
+        StatementKind::Assign(a) if matches!(a.1, Rvalue::Ref(..)) => a.0.as_local(),
+        _ => None,
+    });
+    // (The call found, if any: then its words, or none for a call that
+    // isn't an operator's, or that the source calls by name.)
+    let find = |taker: Option<Local>| -> Option<Option<(String, Option<String>)>> {
+        let mut block = at.block;
+        for _ in 0..8 {
+            let terminator = body.basic_blocks.get(block)?.terminator.as_ref()?;
+            let next = match &terminator.kind {
+                TerminatorKind::Call { func, target, fn_span, args, .. } => {
+                    if let Some((def, _)) = func.const_fn_def().filter(|(def, _)| named(tcx.item_name(*def).as_str()))
+                        .filter(|_| taker.is_none_or(|local| args.iter().any(|a| a.node.place().is_some_and(|p| p.local == local)))) {
+                        let method = tcx.item_name(def).to_string();
+                        let Some(trait_path) = tcx.trait_of_assoc(def).map(|t| tcx.def_path_str(t)) else { return Some(None) };
+                        let operator = ["ops::", "cmp::PartialEq", "cmp::PartialOrd"].iter()
+                            .any(|t| trait_path.strip_prefix("std::").or_else(|| trait_path.strip_prefix("core::")).is_some_and(|rest| rest.starts_with(t)));
+                        if !operator { return Some(None); }
+                        // (An operator method the source calls by name, `a.eq(&b)`, is
+                        // a call the student wrote: its own words name it.)
+                        let written_by_name = !fn_span.from_expansion()
+                            && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| s.contains(&format!("{method}(")));
+                        return Some((!written_by_name).then(|| (method.clone(), operator_expression_at(tcx, body, body.terminator_loc(block)))));
+                    }
+                    (*target)?
                 }
-                (*target)?
-            }
-            TerminatorKind::Goto { target } => *target,
-            _ => return None,
-        };
-        block = next;
-    }
-    None
+                TerminatorKind::Goto { target } => *target,
+                _ => return None,
+            };
+            block = next;
+        }
+        None
+    };
+    // (Else, where the temporary is passed on through another, the first
+    // call of that method, as before.)
+    made.and_then(|_| find(made)).or_else(|| find(None)).flatten()
 }
 
 /// D19: the operator expression a value moved at `at` goes into: the
@@ -2192,6 +2275,18 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
         rustc_hir::ExprKind::Path(rustc_hir::QPath::Resolved(None, path)) if matches!(path.res, rustc_hir::def::Res::Local(_)) => snippet(r.span),
         _ => None,
     });
+    // (cx-rv3-lfC: else the place the stored value comes from, by MIR, a
+    // copy or a move of a named place: `*z` for `v[0] = *z`.)
+    let stored = || {
+        let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|st| &st.kind) else { return None };
+        let Rvalue::Use(op) = &a.1 else { return None };
+        let stop: BTreeSet<Local> = facts.bindings.locals.keys().copied().collect();
+        let traced = flow.flow.value(op.place()?, at, super::flow::Stop::At(&stop)).definite()?.clone();
+        let super::flow::Origin::Place(source) = traced.origin else { return None };
+        let copied = traced.copied || matches!(op, rustc_middle::mir::Operand::Copy(_));
+        resolved_place_label(tcx, body, facts, source).map(|(label, _)| if copied { format!("a copy of {label}") } else { label })
+    };
+    let value = value.or_else(stored);
     if lhs_span.from_expansion() { return None; }
     let place = tcx.sess.source_map().span_to_snippet(lhs_span).ok()?.split_whitespace().collect::<Vec<_>>().join(" ");
     let ty = lhs.ty(body, tcx).ty;
@@ -2500,6 +2595,37 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     if scope.as_ref().is_some_and(|end| !end.effect.runs()) { how = "nothing_to_drop"; }
     Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope })
+}
+
+/// D25 (cx-rv3-lfC): temporaries one row makes from the same expression,
+/// `moved(&mut vec![String::new()], &mut vec![String::new()])`, are
+/// different values; each drop names its temporary by its place in
+/// evaluation order, which MIR gives: a creation that dominates another
+/// runs first. (Where the creations aren't so ordered, nothing changes.)
+fn tell_temporaries_apart(body: &Body<'_>, facts: &BodyFacts, drops: &mut [DropRecord]) {
+    const LEAD: &str = "the temporary created by ";
+    const ORDINALS: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+    let doms = body.basic_blocks.dominators();
+    let created = |local: Local| facts.temps.iter().find(|t| t.local == local).and_then(|t| t.created_at.first().copied());
+    let runs_before = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location|
+        if a.block == b.block { a.statement_index < b.statement_index } else { doms.dominates(a.block, b.block) };
+    let mut groups: BTreeMap<(usize, String), BTreeSet<Local>> = BTreeMap::new();
+    for d in drops.iter().filter(|d| d.temporary && d.label.contains(LEAD)) {
+        groups.entry((d.row, d.label.clone())).or_default().insert(d.place.local);
+    }
+    for ((row, label), locals) in groups.into_iter().filter(|(_, locals)| locals.len() > 1 && locals.len() <= ORDINALS.len()) {
+        let Some(mut order) = locals.iter().map(|&l| created(l).map(|at| (l, at))).collect::<Option<Vec<_>>>() else { continue };
+        order.sort_by(|a, b| if runs_before(a.1, b.1) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+        if !order.windows(2).all(|w| runs_before(w[0].1, w[1].1)) { continue; }
+        let Some((part, what)) = label.split_once(LEAD) else { continue };
+        let n = order.len();
+        for (k, (local, _)) in order.iter().enumerate() {
+            let named = format!("{part}the {} of the {n} temporaries created by {what}", ORDINALS[k]);
+            for d in drops.iter_mut().filter(|d| d.temporary && d.row == row && d.label == label && d.place.local == *local) {
+                d.label = named.clone();
+            }
+        }
+    }
 }
 
 /// S2: the construct a `let` binding's initializer is (`let s = if …`,
@@ -4304,7 +4430,8 @@ pub(crate) struct OwnerWrite {
     /// returning for an index out of bounds: the store runs only if it returns.
     pub indexed: bool,
     /// tr2: the replacement as the student wrote it, where it is a call's
-    /// result (`the value String::from returns`) or a variable (`s`).
+    /// result (`the value String::from returns`) or a variable (`s`); else
+    /// the named place MIR copies or moves it from (`a copy of *z`).
     pub value: Option<String>,
 }
 
@@ -4532,6 +4659,10 @@ pub(crate) struct BodyModel {
     /// by call occurrence (`bb3[4]`).
     #[serde(skip)]
     pub written_calls: BTreeMap<String, String>,
+    /// D46.4: each call's result type as a hand-off names it
+    /// (`result_type_name`), by call occurrence.
+    #[serde(skip)]
+    pub result_types: BTreeMap<String, String>,
     /// D31 (b): bindings that go out of scope at the end of each pass of a
     /// loop (`Routes::pass_locals`).
     #[serde(skip)]
@@ -4973,6 +5104,16 @@ pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
 /// sole predecessors starts at that edge. `None` where paths merge first.
 fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock)
     -> Option<(rustc_middle::mir::Location, String, bool)> {
+    bool_test(tcx, body, facts, block, false)
+}
+
+/// `bool_edge`, also through the temporary the test's block fills from the
+/// place written (`_9 = copy _2; switchInt(move _9)` for `if d`), for an
+/// exit's scope ends (cx-rv3-lfC N8). (G3's arrow conditions keep
+/// `bool_edge`: new conditions there reorder the arrow records, which moves
+/// drawn arrows onto the wrong columns in `p4_one_row_boxes`; a follow-up.)
+pub(crate) fn bool_test<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock,
+    through_temps: bool) -> Option<(rustc_middle::mir::Location, String, bool)> {
     let mut at = block;
     let mut seen = BTreeSet::new();
     while seen.insert(at) {
@@ -4982,7 +5123,17 @@ fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bloc
             let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
             let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
             if yes == no || at != yes && at != no { return None; }
-            let (name, _) = resolved_place_label(tcx, body, facts, place)?;
+            // (The test's operand, a temporary the block fills from the
+            // place written, `_9 = copy _2` for `if d`.)
+            let tested = place.as_local().and_then(|local| body[pred].statements.iter().rev().find_map(|st| match &st.kind {
+                StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
+                    Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p)) => Some(*p),
+                    _ => None,
+                },
+                _ => None,
+            })).filter(|p| p.ty(body, tcx).ty.is_bool());
+            let (name, _) = resolved_place_label(tcx, body, facts, place)
+                .or_else(|| tested.filter(|_| through_temps).and_then(|p| resolved_place_label(tcx, body, facts, p)))?;
             return Some((body.terminator_loc(pred), name, at == yes));
         }
         at = pred;
@@ -6441,10 +6592,14 @@ impl BodyModel {
         let mut call_kinds = BTreeMap::new();
         let mut rc_calls = BTreeMap::new();
         let mut written_calls = BTreeMap::new();
+        let mut result_types = BTreeMap::new();
         for (block, data) in body.basic_blocks.iter_enumerated() {
-            if let TerminatorKind::Call { func, fn_span, .. } = &data.terminator().kind {
+            if let TerminatorKind::Call { func, fn_span, destination, .. } = &data.terminator().kind {
                 if let Some(name) = written_callee_at(tcx, body, body.terminator_loc(block)) {
                     written_calls.insert(format!("{:?}", body.terminator_loc(block)), name);
+                }
+                if let Some(name) = result_type_name(tcx, destination.ty(body, tcx).ty) {
+                    result_types.insert(format!("{:?}", body.terminator_loc(block)), name);
                 }
                 if let Some(rc) = func.const_fn_def().and_then(|(def, args)| crate::expr_visitor_utils::rc_call_of_def(&tcx, def, args)) {
                     rc_calls.insert(format!("{:?}", body.terminator_loc(block)), rc);
@@ -6504,12 +6659,12 @@ impl BodyModel {
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
-                call_result: None, provenance_known: true,
+                call_result: None, provenance_known: true, tied_lenders: Vec::new(),
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
                 effect: None, condition: None, wrapped_in: None, alternative: None,
-                operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None,
+                operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None, capture_call: None,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -6867,6 +7022,7 @@ impl BodyModel {
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, place);
                         rec.transfer = forced_transfer.unwrap_or(transfer);
+                        if rec.transfer == "capture" { rec.capture_call = capture_call(body, facts, ev.occurrence.at); }
                         rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, place.ty(body, tcx).ty));
                         rec.copy_value = rec.value_type.map(|t| t.copy);
                     }
@@ -7681,12 +7837,30 @@ impl BodyModel {
                         let candidates: Vec<_> = slot.loans.intersection(&result.argument_loans)
                             .filter(|id| !superseded.contains(id) && !static_loan(facts, **id, 0)).collect();
                         // More than one region loan is a restriction, not a
-                        // field-origin proof. Keep only a proven input flow.
-                        if candidates.len() > 1 && referent.is_none() {
+                        // field-origin proof: no one of them is the result's
+                        // referent. G5: each is drawn as a lender the result
+                        // can refer to, never as the one it does.
+                        let tied: Vec<String> = if candidates.len() > 1 && referent.is_none() {
                             let roots: Option<BTreeSet<_>> = candidates.iter().map(|&&id|
                                 facts.loans.iter().find(|info| info.loan == id)?.lender_local).collect();
-                            if !roots.is_some_and(|roots| roots.len() == 1) { continue; }
-                        }
+                            // (Only loans the call's own arguments carry, each a
+                            // reference into its lender: `longest(&a, &b)`. A loan
+                            // the result carries from inside an argument's value,
+                            // `a1` in `refs.iter()`, is not one it can refer to.)
+                            let direct = candidates.iter().all(|&&id| facts.loans.iter().find(|info| info.loan == id)
+                                .is_some_and(|info| loan_argument_referent(tcx, body, &flow, call.location, info)
+                                    .is_some_and(|p| Some(p.local) == info.lender_local)));
+                            if roots.is_some_and(|roots| roots.len() == 1) { Vec::new() } else if !direct { continue } else {
+                                let mut lenders: Vec<String> = candidates.iter().filter_map(|&&id| facts.loans.iter()
+                                    .find(|i| i.loan == id && i.runs && matches!(i.source, "borrow" | "untracked")))
+                                    .filter_map(|info| loan_lender(info).0).collect();
+                                lenders.sort();
+                                lenders.dedup();
+                                // (A lender this can't name: say nothing of any.)
+                                if lenders.len() < 2 { continue; }
+                                lenders
+                            }
+                        } else { Vec::new() };
 
                         for &loan_id in slot.loans.intersection(&result.argument_loans) {
                             if superseded.contains(&loan_id) || static_loan(facts, loan_id, 0) { continue; }
@@ -7723,6 +7897,7 @@ impl BodyModel {
                             rec.protocol = occurrence_protocol(tcx, body, call.location);
                             rec.via = callee.clone();
                             rec.provenance_known = provenance_known;
+                            rec.tied_lenders = tied.clone();
                             rec.loan = Some(loan_id);
                             rec.place = lender_place.map(|p| format!("{p:?}"));
                             rec.source_place = lender_place.map(|p| source_place(p, call.location));
@@ -8853,6 +9028,9 @@ impl BodyModel {
             switches: facts.switches.iter().filter_map(|sw| Some((sw.edge.switch, sw.branch?, sw.arm))).collect() };
         let (mut exit_points, exits_unmapped, normal_paths) = exits::exit_points(&exit_inputs);
         let routed = exits::route_samples(&exit_inputs, &mut exit_points);
+        // R2 (lfD): which ends no later code can observe before an early exit.
+        let unblocked: Vec<Option<usize>> = end_occurrences.iter().map(|end| release_ends::end_before_exit(tcx, body, &exit_points, end)).collect();
+        for (end, exit) in end_occurrences.iter_mut().zip(unblocked) { end.unblocked_exit = exit; }
         // (Where a sample's code is written: an arm entry on its arm's entry
         // row, `place`'s `entry_row`.)
         let preferred_row = |sample: &Sample| match sample.boundary {
@@ -9755,6 +9933,7 @@ impl BodyModel {
                     _ => false,
                 }).map(|t| t.id.clone()).collect();
         }
+        tell_temporaries_apart(body, facts, &mut drop_records);
         Self {
             sites: arena, effect_ids, exit_points: exit_points.clone(),
             column_places: {
@@ -9767,7 +9946,7 @@ impl BodyModel {
                 }
                 columns
             },
-            drop_records, call_kinds, rc_calls, written_calls, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
+            drop_records, call_kinds, rc_calls, written_calls, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, release_notes, coverage, fn_line: function.line, effects, branch_rows,

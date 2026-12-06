@@ -49,7 +49,7 @@ have no number; an element on one takes the line above it.
 | `header` | A column's name at the top of its column. |
 | `dot` | An event dot on a column: one dot for every event on that line of that column (its tooltip has a bullet per event). Includes drop dots (`data-rv-drop="true"`) and a dot with a call icon on it. |
 | `call` | A function-call icon (`f`) on a column where no event dot is drawn (the call reads from or writes to the variable). |
-| `fn` | A function's logo at the end of an arrow to or from a function (`String::from`, `takes`, a function returning to its caller). |
+| `fn` | A function's logo at the end of an arrow to or from a function (`String::from`, `takes`, a function returning to its caller). In the single renderer (D46.4), also a call's logo with no arrow, drawn on a row where its function has no other mark, for a value the call takes from or hands straight to another call (`thread::spawn(..).join()`'s `join`): `data-rv-var` is where the value comes from, `data-rv-to` where it goes, and its tooltip states each such hand-off on that row. A logo stating a statement about another row says "At L*n*: …". |
 | `arrow` | An arrow between two columns, or between a column and a function or the caller. |
 | `line` | A stretch of a column in one state (solid, hollow, or dotted while mutably lent out). |
 | `branch_line` | A stretch of a conditional arm's column, including the diagonals from the split and to the join. |
@@ -57,7 +57,6 @@ have no number; an element on one takes the line above it.
 | `bracket` | The bracket beside a reference's column while it holds a borrow. |
 | `code_line` | A numbered line of the code panel (`<text class="code">`). Only `data-rv-id`, `data-rv-kind` and `data-rv-line`. |
 | `note` | A note in the timeline's margin (◆) where no column carries it: a temporary's drop, code that never runs beside no column, a join only the borrow checker reaches. `data-rv-var` names its place (empty for none). |
-| `fn_header` | Single renderer only (D46): a function's header, `fn name`, on its columns' label row, drawn when the function has statements with no mark of it on their line and no call's logo there (a receipt, a drop, a call's result passed straight into another call). Its tooltip states each as "At L*n*: …", in source order. `data-rv-var` is the function's name; `data-rv-line` its signature's line. |
 
 ## Ids
 

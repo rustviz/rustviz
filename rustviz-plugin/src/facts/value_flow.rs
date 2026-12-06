@@ -218,6 +218,11 @@ pub(crate) struct ReferenceWrite {
     pub referent: Option<String>,
     /// The resolved place is reached through an incoming reference parameter.
     pub caller_referent: bool,
+    /// The parameter whose incoming referent the store reaches, when that
+    /// parameter no longer holds it (`old = &mut *slot; slot = next;
+    /// old.left += 2` changes the caller's value passed as slot), and
+    /// whether it was repointed (rather than moved out).
+    pub passed_as: Option<(String, bool)>,
     pub whole_referent: bool,
     pub update: bool,
     pub drops_old: bool,
@@ -803,6 +808,9 @@ fn collect_blocks<'tcx>(
             !moved_slots.0.contains(&p.local)
                 && flow.value(Place::from(p.local), at, super::flow::Stop::Contents).definite()
                     .is_some_and(|t| t.origin == super::flow::Origin::Place(Place::from(p.local))));
+        // (Not named by the slot, then, but by the argument it was passed.)
+        let passed_as = resolved.filter(|_| caller_referent && !current_parameter)
+            .and_then(|p| names.name(tcx, body, Place::from(p.local)).map(|name| (name, !moved_slots.0.contains(&p.local))));
         let referent = resolved.filter(|p| current_parameter
                 // Incoming nested reference slots can be overwritten
                 // through their outer reference while a reborrow of the
@@ -851,7 +859,7 @@ fn collect_blocks<'tcx>(
             input_at = *defined;
         }
         Some(ReferenceWrite { site: site(at, 0), inputs, local: written.local, column: written.column,
-            reference, place, referent, caller_referent,
+            reference, place, referent, caller_referent, passed_as,
             whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old })
     };
     let continuation_bindings: BTreeSet<_> = definitions.iter().filter_map(|(&local, defs)| {
