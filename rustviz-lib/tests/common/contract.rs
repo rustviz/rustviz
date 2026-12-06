@@ -196,7 +196,10 @@ fn usable(lc: &str, how: &str) -> bool {
     match how {
         "full" => any(lc, &["owner", "owns", "holds", "usable", "can be used", "can read", "acquires", "value", "resource"]),
         "readonly" => any(lc, &["read-only", "read only", "only read", "can read", "shared", "immutably borrowed", "can't be modified",
-            "can't be changed", "can't be written", "can't be mutated", "cannot be modified"]),
+            "can't be changed", "can't be written", "can't be mutated", "cannot be modified",
+            // (K7, lfH: a two-phase reservation's stroke, now drawn read-only:
+            // "until that call starts, v can still be read, but not changed".)
+            "can still be read, but not changed", "is reserved for a mutable borrow, so you can't change or move"]),
         "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
             "can't be accessed", "no access", "prevents using"]),
         "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),

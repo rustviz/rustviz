@@ -4430,15 +4430,17 @@ fn phrase_html(name: &str) -> Option<String> {
     }
     // "the expression `a + b`", like "the result of".
     if let Some(expr) = name.strip_prefix("the expression `").and_then(|r| r.strip_suffix('`')) {
-        return Some(format!("the expression `{}`", code_html(expr)));
+        return Some(format!("the expression {}", code_html(expr)));
     }
     // "nums to &[i32]": a coercion's source and target type.
     if let Some((from, ty)) = name.split_once(" to &").filter(|(from, _)| !from.contains(' ') || from.starts_with("(*")) {
         return Some(format!("{} to {}", phrase_or_code(from), code_html(&format!("&{ty}"))));
     }
-    // "the result of `a + b`": the backticks stay (the plain text), the expression is code.
+    // "the result of `a + b`": the expression is code. (lfH: its
+    // backticks go; with the code font around it they read as part of the
+    // expression, "``s1 + &s2``".)
     if let Some(expr) = name.strip_prefix("the result of `").and_then(|r| r.strip_suffix('`')) {
-        return Some(format!("the result of `{}`", code_html(expr)));
+        return Some(format!("the result of {}", code_html(expr)));
     }
     // "the value obtained by converting REST to Box<dyn Display>".
     if let Some((from, ty)) = name.strip_prefix("the value obtained by converting ").and_then(|r| r.rsplit_once(" to ")) {

@@ -305,14 +305,30 @@ pub(crate) fn forks<B: PartialEq, S: PartialEq>(
 /// how surely), whether part of it is gone, which kinds of loan restrict
 /// it, and whether the reference it holds is still in use. Loan ids are not
 /// part of it: a new loan of the same kind keeps the same permissions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Permission {
     pub init: &'static str,
     pub partial: bool,
     pub shared: bool,
     pub mutable: bool,
     pub reference_live: Option<bool>,
+    /// K7 (lfH): a two-phase borrow's reservation restricts the place:
+    /// until the call starts it can be read but not written, moved or
+    /// mutably borrowed again (E0499/E0506), as under a shared loan. The
+    /// stroke's style reads it (`single::state_of`), as the title does.
+    /// It is no part of the permission's identity (`PartialEq`): where a
+    /// reservation starts and activates is the loan's own boundaries, and
+    /// a reservation inside one statement (`v.push(x)`) adds none.
+    pub reserved: bool,
 }
+
+impl PartialEq for Permission {
+    fn eq(&self, other: &Self) -> bool {
+        (self.init, self.partial, self.shared, self.mutable, self.reference_live)
+            == (other.init, other.partial, other.shared, other.mutable, other.reference_live)
+    }
+}
+impl Eq for Permission {}
 
 /// How the boundary selection rule classifies one sample on one place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -391,6 +407,7 @@ pub(crate) fn merge_permissions(incoming: &[Permission]) -> Option<Permission> {
         shared: incoming.iter().any(|p| p.shared),
         mutable: incoming.iter().any(|p| p.mutable),
         reference_live: incoming.iter().filter_map(|p| p.reference_live).reduce(|a, b| a || b),
+        reserved: incoming.iter().any(|p| p.reserved),
     })
 }
 
@@ -2422,6 +2439,7 @@ impl Drawn {
             // (A closure's unique capture, `kind == "unique"`, excludes every
             // other use as a mutable loan does: rustc's E0501.)
             shared: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind) == super::semantics::LoanKind::Shared),
+            reserved: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind) == super::semantics::LoanKind::Reserved),
             mutable: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind).exclusive()),
             reference_live: self.reference_live,
         }
@@ -11706,7 +11724,7 @@ mod tests {
     }
 
     fn perm(init: &'static str, shared: bool, live: Option<bool>) -> Permission {
-        Permission { init, partial: false, shared, mutable: false, reference_live: live }
+        Permission { init, partial: false, shared, mutable: false, reference_live: live, reserved: false }
     }
 
     #[test]

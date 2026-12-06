@@ -32636,7 +32636,8 @@ fn reference_reservation_shows_shared_access_1861() {
     let svg = rv.timeline_panel_string();
     // r.len() compiles during the reservation. Replacing it with a call
     // to r.clear() followed by an integer is E0499. After push, clear compiles.
-    // D39/D57: F (left failing): r's L4-6 stroke is drawn full_privilege
+    // (lfH, K7: fixed; the stroke's style reads the reservation from its
+    // cells, `single::stroke_permission`, as the title does.) Was F: r's L4-6 stroke was drawn full_privilege
     // (the style says r can write) while push's reservation is live; the
     // text is true (witness: the comment above, r.clear() there is E0499).
     // jg1's F 6 root cause.
@@ -36162,7 +36163,7 @@ fn same_line_events_share_one_dot() {
         // through r" with the copy's source on its own note.)
         &[
             "*r is assigned a new value through r",
-            "Copy from the value previously taken from y to (*r)",
+            "Copy from the value previously taken from y to *r",
             "r's mutable borrow ends",
         ],
         // (D39: the call's own sentence is on its ƒ marker, D42.1, not the dot.)
@@ -39534,7 +39535,7 @@ fn part_loans_restrict_the_owner_line() {
         ("1762_ref_valued_field_borrows", "h", 3, "partial_privilege", "h is the owner of the resource; h.s is immutably borrowed by s, so you can't change or move h as a whole", "While"),
         ("1762_ref_valued_field_borrows", "h", 8, "partial_privilege", "h is the owner of the resource; h.s is immutably borrowed by c", "While"),
         ("1762_ref_valued_field_borrows", "b", 13, "partial_privilege", "b is the owner of the resource; b.s is immutably borrowed by x", "While"),
-        // D39/D57: F (left failing): p@L4-5 and p@L5-6 are drawn in the
+        // (lfH, K7: fixed, the style reads the reservation.) Was F: p@L4-5 and p@L5-6 were drawn in the
         // full_privilege style (which says p can be written) while p.a is
         // reserved; the text is true (witness: the fixture's .expect.toml,
         // `p.a = None` among the arguments is E0506, probe b8). jg1's F 6.
@@ -50982,10 +50983,12 @@ fn owner_lines_explain_a_field_loan_until_its_holder_drops_1916() {
         assert_review_title(tooltip(id), &["b's resource is being shared", duration],
             &[false_reason, "no longer immutably borrowed", "On some paths"]);
     }
-    // D39/D57: F (left failing): the duplicate strokes b@L8-9#1 and
-    // b@L12-14#2 say "b stays borrowed while h is in use"; true: b stays
-    // borrowed until the old value of h is dropped (witness: the fixture
-    // compiles with b.push at L10 while h is used at L15).
+    // (lfH, K2: fixed. The connectors b@L8-9#1 and b@L12-14#2 said "b
+    // stays borrowed while h is in use"; a holder whose loan ends at its
+    // drop keeps it until the old value of h is dropped, on every stroke
+    // (witness: the fixture compiles with b.push at L10 while h is used at
+    // L15; probes k2_drop_holder_connector_{ok,err}.rs: b.push in the else
+    // arm before h's reassignment is E0502, after it compiles).)
     for (id, tip, ..) in &segments {
         if id.contains(":partial_privilege") && !id.contains("_gray") {
             assert!(!tip.contains(false_reason), "{id}: {tip}");
@@ -55147,7 +55150,7 @@ fn issue_1962_nested_mutable_path_controls_access_after_join() {
 #[test]
 fn issue_1962_nested_reservation_permits_reads_and_blocks_writes() {
     let svg = run_with_local_backend("reference_arm_privileges_1962").timeline_panel_string();
-    // D39: F (left failing): single's text states the reservation, but
+    // (lfH, K7: fixed, the style reads the reservation.) Was F: single's text stated the reservation, but
     // draws slot@L63-64 (and L64-66) in the full_privilege style, which says
     // writes through slot are allowed; writing **slot there is E0499
     // (probes/reservation_write.rs) (single renderer).
@@ -55333,7 +55336,7 @@ fn approximation_review_access_anchors_exclude_a_lone_scope_end() {
     let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
     let access = "RustViz doesn't show this on what p points to";
     check_review_tip(&svg, "p@L36:dot:", &["*p's value is copied", "p goes out of scope", access], &[]);
-    check_review_tip(&svg, "p@L42:dot:duplicate", &["Copy from (*p) to value", "p goes out of scope", access], &[]);
+    check_review_tip(&svg, "p@L42:dot:duplicate", &["Copy from *p to value", "p goes out of scope", access], &[]);
 }
 
 #[test]
@@ -57150,7 +57153,7 @@ fn issue_1966_projected_holder_reaches_its_release() {
     // create a fresh reborrow through r3 for this aggregate field.
     // (The copy into the field is stated on the aggregate h's dot; the
     // field's own dot states the loan and its end.)
-    check_review_tip(&svg, "h@L13:dot:", &["Copy from a shared reference to (*r3) to field r of h"], &["data it points to is copied"]);
+    check_review_tip(&svg, "h@L13:dot:", &["Copy from a shared reference to *r3 to field r of h"], &["data it points to is copied"]);
     check_review_tip(&svg, "h.r@L13:dot:", &["h.r's immutable borrow ends"],
         &["h.r goes out of scope", "data it points to is copied"]);
     let field = "h.r@L13:dot:";
@@ -59276,8 +59279,15 @@ fn single_other_loans_and_iterator_continuations_still_restrict_the_lender() {
     assert!(single_mark_titles(&svg, "arrow", "v1_iter>v1@L4:arrow:static_die").is_empty());
     // (D39/lfE, D41.1: the loan's end on the assertion's failure leg is
     // unwind narration, off by default; on the path that goes on it stays.)
-    check_review_tip(&svg, "v1@L4:dot:", &["v1_iter.next"],
-        &["v1's resource is no longer immutably borrowed", "The shared borrow of v1 ends", "On an alternative path inside this macro invocation"]);
+    // (lfH, Book c13_10: the hand-off of v1_iter.next's result is stated on
+    // v1_iter's dot, the call's receiver, and v1, which does nothing on the
+    // path that goes on at L4, has no dot there: its one event is the
+    // failure leg's loan end, unwind narration that adds no mark.)
+    check_review_tip(&svg, "v1_iter@L4:dot:", &["v1_iter.next"], &[]);
+    assert!(tooltip_of_id(&svg, "v1@L4:dot:conditional_release").is_none());
+    for (id, tip, ..) in rv_elements(&svg, "v1@L4") {
+        assert!(!tip.contains("v1_iter.next") && !tip.contains("On an alternative path inside this macro invocation"), "{id}: {tip}");
+    }
     check_review_tip(&svg, "v1@L5:dot:", &["no longer immutably borrowed"], &[]);
 }
 
@@ -59589,8 +59599,8 @@ fn single_scope_exit_drop_is_stated_once_intt1e() {
 fn single_returned_reference_source_keeps_the_borrow_continuing_intt1e() {
     for (fixture, id, source) in [
         ("known_bugs/1127_drop_struct_with_ref", "self>caller@L5:arrow:", "Copy from self.part to the caller"),
-        ("rv3_call_relationships", "slot>caller@L46:arrow:", "Copy from (*slot) to the caller"),
-        ("return_deref_copy_ref", "r>caller@L2:arrow:", "Copy from (*r) to the caller"),
+        ("rv3_call_relationships", "slot>caller@L46:arrow:", "Copy from *slot to the caller"),
+        ("return_deref_copy_ref", "r>caller@L2:arrow:", "Copy from *r to the caller"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         check_review_tip(&svg, id, &[source, "the data it points to is not copied", "The caller receives a reference, so the borrow continues"], &[]);
@@ -61298,7 +61308,7 @@ fn tr1_nested_staging_names_final_field() {
 }
 #[test]
 fn tr1_producer_through_slot_has_receipt() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["(*slot)", "the value returned by make"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["*slot", "the value returned by make"]);
 }
 #[test]
 fn tr1_loop_tuple_component_has_source() {
@@ -63059,18 +63069,20 @@ fn single_tx2o_borrow_side_mechanisms() {
 #[test]
 fn single_intu10_d19_operator_results_are_named_by_their_expression() {
     let svg = run_with_local_backend("operator_result_destination_1351").timeline_panel_string();
-    check_review_tip(&svg, "s3@L53:dot:", &["s3 receives the result of `s1 + &s2`"], &["add()", "returned by add"]);
+    // (lfH, Book c8_09: the expression is in code font with no literal
+    // backticks around it, which read as part of it, "``s1 + &s2``".)
+    check_review_tip(&svg, "s3@L53:dot:", &["s3 receives the result of s1 + &s2"], &["add()", "returned by add", "`s1 + &s2`"]);
     check_review_tip(&svg, "s1@L53:dot:", &["s1's resource is moved into s1 + &s2"], &["moved to add"]);
     check_review_tip(&svg, "s1@L57:dot:", &["its value was moved into s1 + &s2 at L53"], &["add()"]);
-    check_review_tip(&svg, "flipped@L55:dot:", &["flipped receives the result of `-wave`"], &["neg()"]);
+    check_review_tip(&svg, "flipped@L55:dot:", &["flipped receives the result of -wave"], &["neg()", "`-wave`"]);
     check_review_tip(&svg, "wave@L55:dot:", &["wave's resource is moved into -wave"], &["moved to neg"]);
     // (A function's tail `s + "!"` is the value the caller receives.)
     // (D44: on a mark of its row.)
-    let notes = d44_marks_stating(&svg, 15, "` is returned to the caller");
-    assert!(notes.iter().any(|m| m.tip.contains("result of `s + ")), "{notes:?}");
+    let notes = d44_marks_stating(&svg, 15, "\" is returned to the caller");
+    assert!(notes.iter().any(|m| m.tip.contains("result of s + ") && !m.tip.contains("result of `")), "{notes:?}");
     let svg = run_with_local_backend("comparison_operand_borrows").timeline_panel_string();
-    check_review_tip(&svg, "same@L11:dot:", &["same receives the result of `a == b`"], &["eq()"]);
-    check_review_tip(&svg, "less@L12:dot:", &["less receives the result of `a < b`"], &["lt()"]);
+    check_review_tip(&svg, "same@L11:dot:", &["same receives the result of a == b"], &["eq()", "`a == b`"]);
+    check_review_tip(&svg, "less@L12:dot:", &["less receives the result of a < b"], &["lt()", "`a < b`"]);
     for (id, tip, ..) in rv_elements(&svg, "") {
         for method in ["eq()", "ne()", "lt()"] { assert!(!tip.contains(method), "{id}: {tip}"); }
     }
@@ -64036,7 +64048,9 @@ fn single_fx2_item10_constructs_and_method_results_are_named_as_written() {
     // The assert's own `if` is no path the student wrote.
     let tips = fx2_tips("book/c15_03_ref_deref");
     fx2_never_says(&tips, "On the Else path: assert_eq! receives");
-    fx2_says(&tips, "assert_eq! receives a shared reference to (*y)");
+    // (lfH, Book c15_01: the place as the student writes it, `*y`, not MIR's `(*y)`.)
+    fx2_says(&tips, "assert_eq! receives a shared reference to *y");
+    assert!(!tips.iter().any(|t| t.contains("(*y)")), "{tips:?}");
 }
 
 /// D19: a comparison the student wrote is its expression, never `eq`.

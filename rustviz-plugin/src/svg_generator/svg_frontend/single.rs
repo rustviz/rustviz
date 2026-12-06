@@ -2500,7 +2500,9 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
             }
         };
     }
-    if transfer.alternative && transfer.how != "constant" { text = format!("Depending on the path, {text}"); }
+    // (lfH, Book c9_05: "Depending on the path" only where no path label
+    // says which, below: "On the If path: Depending on the path, …" hedges twice.)
+    let hedge = transfer.alternative && transfer.how != "constant";
     if transfer.reference { text.push_str(". The reference itself is transferred; the data it points to is not copied"); }
     // (A static's value: the static itself stays, for the whole program.)
     if let Some(item) = body.static_sources.get(&transfer.at) {
@@ -2517,8 +2519,9 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
             .filter(|(branch, arm)| !body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&transfer.at.block)))
             .filter_map(|(branch, arm)|
             body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
-        if !labels.is_empty() { text = format!("On the {} path: {text}", styled_name_html(&labels.join(" / "))); }
-    }
+        if !labels.is_empty() { return format!("On the {} path: {text}", styled_name_html(&labels.join(" / "))); }
+        if hedge { text = format!("Depending on the path, {text}"); }
+    } else if hedge { text = format!("Depending on the path, {text}"); }
     text
 }
 
@@ -4078,7 +4081,9 @@ fn source_place_label(label: &str) -> Option<String> {
 /// lfE: a label with each field reached through a reference written as
 /// the student writes it: MIR's `(*self).n` is `self.n` (auto-deref is
 /// invisible in the source), also inside a phrase ("a shared reference to
-/// `self.n`"). A whole dereference, `(*y)`, keeps its form.
+/// `self.n`"). lfH: so is an element, `(*v)[0]` is `v[0]` (indexing
+/// auto-derefs too), and a whole dereference is written `*y`, not `(*y)`.
+/// The census reads places the same way (`contract::place_written`).
 fn auto_deref_written(label: &str) -> String {
     let mut out = label.to_owned();
     let mut from = 0;
@@ -4086,9 +4091,14 @@ fn auto_deref_written(label: &str) -> String {
         from = start + 2;
         let Some(len) = out[from..].find(')') else { break };
         let base = out[from..from + len].to_owned();
-        if base.is_empty() || !base.chars().all(|c| c.is_alphanumeric() || c == '_') || !out[from + len + 1..].starts_with('.') { continue; }
-        out.replace_range(start..from + len + 1, &base);
-        from = start;
+        let place = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '*');
+        if base.is_empty() || !base.chars().all(place) || base.starts_with('.') || base.ends_with('.') { continue; }
+        // (A field is `.` and a name; `.` and a space ends a sentence.)
+        let after = &out[from + len + 1..];
+        let projected = after.starts_with('[') || after.strip_prefix('.').is_some_and(|f| f.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+        let written = if projected { base } else { format!("*{base}") };
+        out.replace_range(start..from + len + 1, &written);
+        from = 0;
     }
     out
 }
@@ -4341,13 +4351,32 @@ pub(super) fn loan_call(body: &SingleBody, loan: usize) -> Option<String> {
     (calls.len() == 1).then(|| calls.into_iter().next()).flatten()
 }
 
+/// K7 (lfH): the stroke's permission over `rows` on `lane`, with the
+/// two-phase reservation its cells there carry (`Permission::reserved`, no
+/// part of the span's identity, so the span's own state may predate it):
+/// one source for the stroke's style and its title, which reads the same
+/// cells' loans.
+#[allow(clippy::too_many_arguments)]
+fn stroke_permission(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint,
+    lane: &str, rows: std::ops::Range<usize>, state: &Permission) -> Permission {
+    let column = place_column(body, place, rap);
+    let reserved: Vec<bool> = rows.filter_map(|r| {
+        let cref = place.cell_after.get(&(lane.to_owned(), r))?;
+        let cell = resolve_cell(table, body.function, column, *cref)?.cell.ok()?;
+        Some(permission_of(Ok(cell)).reserved)
+    }).collect();
+    Permission { reserved: state.reserved || !reserved.is_empty() && reserved.iter().all(|r| *r), ..state.clone() }
+}
+
 fn state_of(rap: &ResourceAccessPoint, p: &Permission) -> State {
     if p.init == "maybe" {
         State::FullPrivilege { s: LineState::Uninit }
     } else if p.mutable {
         State::RevokedPrivilege { to: ResourceTy::Anonymous, borrow_to: ResourceTy::Anonymous, prev_state: Box::new(State::FullPrivilege { s: LineState::Full }) }
-    } else if p.shared || matches!(rap, ResourceAccessPoint::StaticRef(_)) {
-        // Lent shared, or a shared reference: read-only.
+    } else if p.shared || p.reserved || matches!(rap, ResourceAccessPoint::StaticRef(_)) {
+        // Lent shared, or a shared reference: read-only. (K7, lfH: so is a
+        // place reserved for a two-phase mutable borrow, until the call
+        // starts, as its title says.)
         State::PartialPrivilege { s: LineState::Full }
     } else {
         State::FullPrivilege { s: LineState::Full }
@@ -5048,6 +5077,7 @@ fn stroke_loan_lines(
     // are one holder, as the title's own naming of either is.)
     let (mut holders, mut calls, mut seen, mut named, mut some_paths) = (Vec::new(), Vec::new(), Vec::<String>::new(), false, false);
     let mut constructs: Vec<String> = Vec::new();
+    let mut drops: Vec<crate::facts::schema::DropLoanHolder> = Vec::new();
     for (row, cell) in &cells {
         some_paths |= cell.may_lend && !cell.lent.is_empty();
         for lent in &cell.lent {
@@ -5061,6 +5091,15 @@ fn stroke_loan_lines(
                 None => continue,
             };
             if hm::same_or_part(&place, me) { continue }
+            // (K2, lfH, D23: a holder whose loan ends when its value is
+            // dropped, a `Drop` type's old value, `h = …` after `H(&b)`,
+            // keeps it until that drop, not while the place is in use: its
+            // new value holds no loan of this (1916). As the whole stroke's
+            // title says it, `titles::append_drop_holder`.)
+            if let Some(dh) = lent.drop_holder.as_ref().filter(|dh| hm::same_or_part(&dh.name, &place)) {
+                if !drops.iter().any(|d: &crate::facts::schema::DropLoanHolder| d.name == dh.name) { drops.push(dh.clone()); }
+                continue;
+            }
             if !place.is_empty() && hm::names_place(title, &place) { named = true; continue }
             if seen.iter().any(|p| hm::same_or_part(p, &place)) || list.contains(&shown) { continue }
             seen.push(place);
@@ -5069,6 +5108,11 @@ fn stroke_loan_lines(
     }
     if !holders.is_empty() || !calls.is_empty() || !constructs.is_empty() {
         lines.push(hm::state_stays_borrowed_while(rap.name(), &holders, &calls, &constructs, named, some_paths));
+    }
+    for dh in &drops {
+        let mut with = title.to_owned();
+        super::titles::append_drop_holder(&mut with, me, dh);
+        if let Some(clause) = with.strip_prefix(title).and_then(|c| c.strip_prefix(". ")).filter(|c| !c.is_empty()) { lines.push(clause.to_owned()); }
     }
     let (mut lenders, mut named) = (Vec::new(), false);
     for (_, cell) in &cells {
@@ -11838,7 +11882,8 @@ fn render_with(
                     let (x_in, x_out) = (if from_fork { parent_x } else { x }, if let Some((_, px)) = port { px } else if to_join { parent_x } else { x });
                     if from_fork { fork_slanted.insert(lane.clone()); }
                     bottom = bottom.max(y2);
-                    let state = &span.state;
+                    let reserved_state = stroke_permission(body, &vd.state_table, place, rap, lane, from..to, &span.state);
+                    let state = &reserved_state;
                     let shown_state = state_of(rap, state);
                     // (D20: the state and the note are separate sentences.)
                     let base = stroke_title(body, vd, &body_cols, place, rap, lane, from, state, &shown_state, &lane_of_cell, Some(&span.leg), false, false, from + 1);
@@ -11925,6 +11970,9 @@ fn render_with(
                     let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, q, row_y2, false, span.sites.to.filter(|_| q == span.to)) };
                     if y2 <= y1 { continue; }
                     bottom = bottom.max(y2);
+                    // (K7: the reservation its cells carry, for every part drawn below.)
+                    let reserved_state = stroke_permission(body, &vd.state_table, place, rap, lane, p..q, state);
+                    let state = &reserved_state;
                     let shown_state = state_of(rap, state);
                     let kind = if lane.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     // An arm's stroke is a branch line's `line` part, as the
@@ -13172,9 +13220,21 @@ fn render_with(
                         // (The lender the transport names, by a whole word or a
                         // field path of it: "a shared reference to s" names s,
                         // never t through "to"; "… to p.a" names p.)
-                        lenders.iter().copied().filter(|&i| t.source.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-                                .any(|w| w == pending_dots[i].var.as_str() || w.strip_prefix(pending_dots[i].var.as_str()).is_some_and(|rest| rest.starts_with('.'))))
-                            .max_by_key(|&i| pending_dots[i].var.len()).or((lenders.len() == 1).then(|| lenders[0]))
+                        let names = |i: usize| t.source.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                                .any(|w| w == pending_dots[i].var.as_str() || w.strip_prefix(pending_dots[i].var.as_str()).is_some_and(|rest| rest.starts_with('.')));
+                        // (lfH, Book c13_10: else a column on the row the
+                        // transport names, the receiver of the call whose
+                        // result is passed, "the Option returned by
+                        // v1_iter.next" on v1_iter, never the one lender the
+                        // result borrows from, v1, which does nothing there.)
+                        // (The receiver as the call is written after "returned
+                        // by", `v1_iter.next`: never a word of the sentence,
+                        // the article "a" for a column `a`.)
+                        let receiver = |i: usize| t.source.split_once(" returned by ").is_some_and(|(_, call)|
+                            call.strip_prefix(pending_dots[i].var.as_str()).is_some_and(|rest| rest.starts_with('.')));
+                        lenders.iter().copied().filter(|&i| names(i)).max_by_key(|&i| pending_dots[i].var.len())
+                            .or_else(|| (0..pending_dots.len()).filter(|&i| on_row(&pending_dots[i]) && receiver(i)).max_by_key(|&i| pending_dots[i].var.len()))
+                            .or((lenders.len() == 1).then(|| lenders[0]))
                     });
                     if let Some(index) = home {
                         let var = pending_dots[index].var.clone();
@@ -13458,6 +13518,12 @@ fn render_with(
             (b.model.exec_key(id.occurrence.at), matches!(id.role, Fx::BorrowEnd | Fx::HoldEnd)))).collect())).collect()
     } else { BTreeMap::new() };
     for dot in pending_dots {
+        // (D41.1, lfH, Book c13_10: a dot whose every note is about a
+        // macro's own panicking leg, narration that is off by default, adds
+        // no mark: an unwind note is tooltip text, never a dot of its own.
+        // `v1@L4`'s loan end on `assert_eq!`'s failure leg.)
+        let panic_only = |l: &String| l.trim_start_matches(['•', ' ']).starts_with(PANIC_LEG.0) && l.trim_end().ends_with(PANIC_LEG.1);
+        if !unwind_notes() && !dot.never_initialized && !dot.lines.is_empty() && dot.lines.iter().all(panic_only) && dot.notes.is_empty() { continue; }
         if let (true, Some(body), Some(keys)) = (contract::enabled() && !dot.never_initialized, bodies.iter().find(|b| b.function.body.index == dot.body), effect_keys.get(&dot.body)) {
             let line = rv_attrs::line_of(dot.row, &vd.panel_lines).unwrap_or(dot.row);
             // (A parameter's entry dot: its arrival from the caller, which
@@ -13630,7 +13696,7 @@ mod tests {
 
     #[test]
     fn only_values_in_use_are_stroked() {
-        let p = |init, live| Permission { init, partial: false, shared: false, mutable: false, reference_live: live };
+        let p = |init, live| Permission { init, partial: false, shared: false, mutable: false, reference_live: live, reserved: false };
         assert!(has_value(&p("own", None)));
         assert!(has_value(&p("maybe", None)));
         assert!(!has_value(&p("moved", None)));
