@@ -976,6 +976,14 @@ fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: O
 /// End obligations belong to the resolved occurrence, including its path.
 /// A generic end sentence cannot substitute for the reason or identify a
 /// different outgoing edge on a combined mark.
+/// D41.1: an end only a macro's own panicking leg reaches (`assert_eq!`'s
+/// failure path and its unwind) is unwind narration: nothing is owed about
+/// it unless `RV_UNWIND_NOTES=1` (`single::panic_leg_note`).
+fn macro_panic_end(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence) -> bool {
+    !super::unwind_notes() && super::on_panic_leg(body, end) && (super::in_macro(end) || body.model.release_notes.iter()
+        .any(|n| n.ends.iter().any(|&i| std::ptr::eq(&body.model.ends[i], end)) && matches!(n.condition, crate::facts::draw_model::ReleaseCondition::MacroAlternative)))
+}
+
 fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, m: &mut Mark, kind: &'static str) {
     if with_index(body.function.body, |ix| ix.evidence.unrun_blocks.contains(&end.occurrence.at.block)).unwrap_or(false) { return; }
     end_path_requirements(body, end, m, kind);
@@ -1402,7 +1410,7 @@ pub(super) fn dot(
         .flat_map(|(_, end)| {
             let mut allowed = Vec::new();
             // (The renderer's own path qualifier for this end, G3.)
-            let qualifier = super::on_end_path(ctx.body, end, m.line, "");
+            let qualifier = super::on_end_path(ctx.body, ctx.table, end, m.line, "");
             if !qualifier.is_empty() { allowed.push(qualifier); }
             if let Some(info) = ctx.table.loan(ctx.body.function, end.loan) {
                 // A qualifier identifies the resolved borrowed place, not
@@ -1430,6 +1438,7 @@ pub(super) fn dot(
             // lender's side, a call borrowing through it, still owes its end.)
             if ctx.table.static_data(ctx.body.function, end.loan)
                 && !(matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name) || end.lent_columns.contains(&name)) { continue; }
+            if macro_panic_end(ctx.body, end) { continue; }
             let kind = "dot:release";
             // The arrow chooses one endpoint, but the occurrence can end
             // several holders' uses and release several restricted columns.
@@ -2257,7 +2266,12 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     else if !lender_names.is_empty() { roles.push(role("lender", lender_names)); }
     if !holder_names.is_empty() { roles.push(role("holder", holder_names)); }
     let targets: Vec<FoldTarget> = Vec::new();
+    // (D41.1: an end only a macro's own panicking leg reaches, `assert_eq!`'s
+    // failure path and its unwind, is unwind narration: stated only with
+    // `RV_UNWIND_NOTES=1`, `single::panic_leg_note`.)
+    let panic_leg = !ends.is_empty() && ends.iter().all(|&i| macro_panic_end(body, &body.model.ends[i]));
     let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if arrow { "drawn" }
+        else if panic_leg { "exempt:unwind_note_off" }
         else if roles.is_empty() { "exempt:temporaries" } else { "folded:statement" };
     // (A drawn release arrow names the holder it starts at and the lender
     // it ends at.)

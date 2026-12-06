@@ -7633,8 +7633,8 @@ pub fn event_dot_closure_go_out_of_scope_maybe_moved(my_name: &String, count: us
 use crate::svg_generator::data::{DeepPlace, ExternalEvent, FieldLenders, Function, LoopHead, ImplicitRef, ResourceTy, StoredIn, rc_call_of, returned_closure};
 
 // set style for code string
-static SPAN_BEGIN : &'static str = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
-static SPAN_END : &'static str = "&lt;/span&gt;";
+pub(crate) static SPAN_BEGIN : &'static str = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
+pub(crate) static SPAN_END : &'static str = "&lt;/span&gt;";
 
 /// A name in code font for a tooltip, escaped (see
 /// `escape_tooltip_name`).

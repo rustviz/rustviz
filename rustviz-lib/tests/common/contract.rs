@@ -109,6 +109,13 @@ fn ident(c: char) -> bool {
 
 /// `name` occurs in `text` as a whole name (not inside another).
 pub fn names(text: &str, name: &str) -> bool {
+    // (lfE: a field reached through a reference, MIR's `(*self).n`, is
+    // named as the student writes it, `self.n`: auto-deref.)
+    let written = auto_deref_written(name);
+    names_as_written(text, name) || written != name && names_as_written(text, &written)
+}
+
+fn names_as_written(text: &str, name: &str) -> bool {
     // (fx5: a place written as words ("a shared reference to x") that starts
     // a sentence is capitalized, not in code font.)
     if name.contains(' ') && name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
@@ -117,6 +124,22 @@ pub fn names(text: &str, name: &str) -> bool {
         if names_exact(text, &capitalized) { return true; }
     }
     names_exact(text, name)
+}
+
+/// `(*self).n` as written, `self.n`, also inside a phrase (the plugin's
+/// `single::auto_deref_written`).
+fn auto_deref_written(label: &str) -> String {
+    let mut out = label.to_owned();
+    let mut from = 0;
+    while let Some(start) = out[from..].find("(*").map(|i| from + i) {
+        from = start + 2;
+        let Some(len) = out[from..].find(')') else { break };
+        let base = out[from..from + len].to_owned();
+        if base.is_empty() || !base.chars().all(|c| c.is_alphanumeric() || c == '_') || !out[from + len + 1..].starts_with('.') { continue; }
+        out.replace_range(start..from + len + 1, &base);
+        from = start;
+    }
+    out
 }
 
 fn names_exact(text: &str, name: &str) -> bool {

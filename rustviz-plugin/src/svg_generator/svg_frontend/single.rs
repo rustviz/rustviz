@@ -160,6 +160,10 @@ pub(crate) struct SingleBody {
     /// also goes on normally, with the verb that says when it happens
     /// (`draw_model::panic_decided_on_its_row`, D41).
     pub diverging: BTreeMap<rustc_middle::mir::Location, (String, bool, Option<&'static str>)>,
+    /// lfE (D41.1): the blocks from which no path reaches the function's
+    /// return: an `assert_eq!` failure leg that panics, and the cleanup
+    /// blocks its unwind runs.
+    pub never_returns: BTreeSet<rustc_middle::mir::BasicBlock>,
     /// Where each local's scope can end at runtime (running blocks, no
     /// cleanup): its `StorageDead`s and `Drop`s, and for a parameter each
     /// `Return`. A call that never returns, or a loop nothing leaves, runs
@@ -964,6 +968,27 @@ pub(crate) fn unwind_notes() -> bool {
     std::env::var_os("RV_UNWIND_NOTES").is_some_and(|v| v == "1")
 }
 
+/// lfE (D41.1): a note about a macro's own panicking leg (`assert_eq!`'s
+/// failure path) is unwind narration: shown only with `RV_UNWIND_NOTES=1`.
+/// Wrapped in `PANIC_LEG` marks the D20 join removes (`titles::sentences`).
+pub(crate) const PANIC_LEG: (char, char) = ('\u{3}', '\u{4}');
+
+fn panic_leg_note(text: String) -> String {
+    if unwind_notes() { text } else { format!("{}{text}{}", PANIC_LEG.0, PANIC_LEG.1) }
+}
+
+/// Whether an end is on a leg of a macro's own branch (D41.1).
+pub(super) fn in_macro(end: &crate::facts::draw_model::EndOccurrence) -> bool {
+    end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::InMacro)
+}
+
+/// Whether an end runs where no path reaches the function's return (its
+/// edge's target, else its own location).
+pub(super) fn on_panic_leg(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence) -> bool {
+    let o = &end.occurrence;
+    body.never_returns.contains(&o.successor.unwrap_or(o.at).block)
+}
+
 fn is_unwind_note(text: &str) -> bool {
     // (Not a panic the student wrote, `panic!`: its path is ordinary
     // control flow, and its drops are its exit's marks, D41.)
@@ -1106,6 +1131,20 @@ pub(crate) fn single_body<'tcx>(
                             crate::facts::draw_model::panic_decided_on_its_row(tcx, body, bb)))),
                     _ => None,
                 }).collect()
+        },
+        never_returns: {
+            use rustc_middle::mir::TerminatorKind;
+            let blocks = &body.basic_blocks;
+            let mut returns: BTreeSet<rustc_middle::mir::BasicBlock> = BTreeSet::new();
+            loop {
+                let more: Vec<_> = blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && !returns.contains(bb)
+                    && (matches!(data.terminator().kind, TerminatorKind::Return)
+                        || data.terminator().successors().any(|s| !blocks[s].is_cleanup && returns.contains(&s)))).map(|(bb, _)| bb).collect();
+                if more.is_empty() { break; }
+                returns.extend(more);
+            }
+            // (A cleanup block only resumes the unwind: it never returns.)
+            blocks.indices().filter(|bb| !returns.contains(bb)).collect()
         },
         scope_end_sites: {
             use rustc_middle::mir::{Location, StatementKind, TerminatorKind};
@@ -1432,35 +1471,6 @@ fn and_list(items: &[String]) -> String {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// D40.2: a clause a dot states once per path ("On the If path: x's last
-/// use …", "On the Else path: x's last use …") is stated once, naming the
-/// paths it holds on ("On the If and Else paths: …"); stated on no path
-/// too (the dot's own), it holds on every path there and keeps no label.
-/// Each merged clause stays where its first copy was.
-fn collapse_path_clauses(lines: Vec<String>) -> Vec<String> {
-    let split = |line: &str| -> (Option<String>, String) {
-        match line.strip_prefix("On the ").and_then(|rest| rest.split_once(" path: ")) {
-            Some((label, body)) if !label.is_empty() => (Some(label.to_owned()), body.to_owned()),
-            _ => (None, line.to_owned()),
-        }
-    };
-    let parts: Vec<(Option<String>, String)> = lines.iter().map(|l| split(l)).collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut done: BTreeSet<&str> = BTreeSet::new();
-    for (i, (_, body)) in parts.iter().enumerate() {
-        if done.contains(body.as_str()) { continue; }
-        let same: Vec<&(Option<String>, String)> = parts.iter().filter(|(_, b)| b == body).collect();
-        if same.len() == 1 { out.push(lines[i].clone()); continue; }
-        done.insert(body);
-        let mut labels: Vec<String> = Vec::new();
-        for (label, _) in &same { if let Some(l) = label { if !labels.contains(l) { labels.push(l.clone()); } } }
-        if same.iter().any(|(label, _)| label.is_none()) || labels.is_empty() { out.push(body.clone()); }
-        else if labels.len() == 1 { out.push(format!("On the {} path: {body}", labels[0])); }
-        else { out.push(format!("On the {} paths: {body}", and_list(&labels))); }
-    }
-    out
 }
 
 /// G6: where a dot's clause's effect runs: the MIR location's
@@ -1907,7 +1917,11 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
         PathKind::LoopPass => ("On the path that runs the loop's body", "where it runs the loop's body"),
         PathKind::LetElseMatches => ("If the pattern matches", "if the pattern matches"),
         PathKind::LetElseFails => ("If the pattern doesn't match", "if the pattern doesn't match"),
-        PathKind::InMacro => ("On one path inside this macro invocation", "on one path inside this macro invocation"),
+        // (D41.1: a macro's own branch divides no place. Its leg that goes
+        // on is the path the student sees, with no label; its panicking leg
+        // is unwind narration, `on_end_path`.)
+        PathKind::InMacro if on_panic_leg(body, end) => ("On the path inside this macro invocation that panics", "on the path inside this macro invocation that panics"),
+        PathKind::InMacro => return leg.last().map(|(_, label)| on(std::slice::from_ref(label))),
         // (Said once, where the part's own test is the whole path; a
         // guard's false edge by the guard, F2.)
         PathKind::Chain | PathKind::TestFails => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
@@ -1943,10 +1957,20 @@ fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
 /// One end clause, qualified by its path where the row doesn't show it
 /// (G3): the path's words, or for a switch edge that commits to no arm
 /// only that it is an outgoing branch.
-fn on_end_path(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, row: usize, text: &str) -> String {
+fn on_end_path(body: &SingleBody, table: &StateTable, end: &crate::facts::draw_model::EndOccurrence, row: usize, text: &str) -> String {
+    if in_macro(end) && on_panic_leg(body, end) {
+        return panic_leg_note(end_path_words(body, end, row).map_or_else(|| text.to_owned(), |w| format!("{w}: {text}")));
+    }
+    // (On a macro's leg that goes on, the end of a loan the macro made for
+    // its own check names the macro, as "inside this macro invocation" did.)
+    let text = match table.loan(body.function, end.loan).and_then(|i| i.in_macro.as_deref()).filter(|m| in_macro(end) && m.ends_with('!') && !text.is_empty()) {
+        Some(mac) => format!("{}. This was the borrow {} took.", text.trim_end_matches('.'), styled_name_html(mac)),
+        None => text.to_owned(),
+    };
+    let text = text.as_str();
     match end_path_words(body, end, row) {
         Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Chain | crate::facts::draw_model::PathKind::TestFails)) => format!("{words}: {text}"),
-        None if end.conditional => format!("On an outgoing branch, {}", lower_first(text)),
+        None if end.conditional && !in_macro(end) => format!("On an outgoing branch, {}", lower_first(text)),
         _ => text.to_owned(),
     }
 }
@@ -2314,7 +2338,12 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     let (source, destination) = match (same, source_local, destination_local) {
         (true, Some(s), Some(d)) if s != d => (told_apart(body, &transfer.source, Some(s), &BTreeSet::new()),
             told_apart(body, &transfer.destination, Some(d), &BTreeSet::new())),
-        _ => (styled_name_html(&transfer.source), if transfer.destination.contains('`') { with_code_spans(&transfer.destination) } else { styled_name_html(&transfer.destination) }),
+        // (lfE: a field reached through a reference as the student writes
+        // it, `self.n`, not MIR's `(*self).n`: auto-deref is invisible in
+        // the source.)
+        _ => (styled_name_html(&auto_deref_written(&transfer.source)),
+            if transfer.destination.contains('`') { with_code_spans(&transfer.destination) }
+            else { styled_name_html(&auto_deref_written(&transfer.destination)) }),
     };
     let destination = if transfer.staged { format!("the value being prepared for {destination}") } else { destination };
     let mut text = match transfer.how {
@@ -3772,6 +3801,24 @@ fn source_place_label(label: &str) -> Option<String> {
     let (base, path) = rest.split_once(')')?;
     (!base.is_empty() && base.chars().all(|c| c.is_alphanumeric() || c == '_') && path.starts_with('.') && !path.contains(['(', ' ']))
         .then(|| format!("{base}{path}"))
+}
+
+/// lfE: a label with each field reached through a reference written as
+/// the student writes it: MIR's `(*self).n` is `self.n` (auto-deref is
+/// invisible in the source), also inside a phrase ("a shared reference to
+/// `self.n`"). A whole dereference, `(*y)`, keeps its form.
+fn auto_deref_written(label: &str) -> String {
+    let mut out = label.to_owned();
+    let mut from = 0;
+    while let Some(start) = out[from..].find("(*").map(|i| from + i) {
+        from = start + 2;
+        let Some(len) = out[from..].find(')') else { break };
+        let base = out[from..from + len].to_owned();
+        if base.is_empty() || !base.chars().all(|c| c.is_alphanumeric() || c == '_') || !out[from + len + 1..].starts_with('.') { continue; }
+        out.replace_range(start..from + len + 1, &base);
+        from = start;
+    }
+    out
 }
 
 /// One drawn arrow can coalesce alternatives (`A(x) | B(x)`) or several
@@ -7749,6 +7796,22 @@ impl<'a> Ctx<'a> {
                             // aggregate, `let _ = (&e, &f)`: that aggregate.)
                             .or_else(|| self.consumer_words(b, Fx::Borrow).map(|into| format!("a reference in {into}")))
                             .unwrap_or_else(|| "a reference".to_owned());
+                        // (lfE: no loan of this place goes to the call, only the
+                        // reference another call on the row returned from its loan,
+                        // `println!("{}", p.x())`: this place stays borrowed through
+                        // that reference, which the call reads, the row's transfer.)
+                        if lend_loans.is_empty() && !self.rap.is_ref() && holder.ends_with("()") {
+                            let call = holder.trim_end_matches("()");
+                            let via: BTreeSet<&str> = self.body.model.transfers.iter().filter(|t| t.row == b.row && t.destination == call)
+                                .filter_map(|t| t.source.strip_prefix("a shared reference to the value returned by ").or_else(|| t.source.strip_prefix("a mutable reference to the value returned by "))).collect();
+                            let own: BTreeSet<String> = self.body.model.arrow_records.iter().filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, row, .. } if *row == b.row && lends_here(lender)))
+                                .filter_map(|r| r.loan).filter_map(|l| self.table.loan(self.body.function, l)).filter_map(|i| i.to_call.clone()).collect();
+                            if let [callee] = via.iter().filter(|c| own.iter().any(|o| c.rsplit('.').next() == Some(o.as_str()))).collect::<Vec<_>>()[..] {
+                                lines.push(if mutable { format!("{n} stays mutably borrowed through the reference returned by {}, which {} uses; {n} can't be used while the borrow is live", styled_name_html(callee), styled_name_html(call)) }
+                                    else { format!("{n} stays borrowed through the reference returned by {}, which {} reads; {n} is read-only while the borrow is live", styled_name_html(callee), styled_name_html(call)) });
+                                continue;
+                            }
+                        }
                         // (D23: a reference an implicit dereference made and a place
                         // keeps is borrowed by that place, `d.a`; the dereference is
                         // named only where nothing keeps its reference.)
@@ -8161,7 +8224,7 @@ impl<'a> Ctx<'a> {
                                 && !(end.reason != EndReason::LoanEnds && h.last_at == Some(end.occurrence.at) && h.reassigned_here)) {
                                 let text = format!("This is the last use of this {} in {n} on this path.",
                                     if self.rap.is_ref() { "reference" } else { "value" });
-                                let placed = on_end_path(self.body, end, b.row, &text);
+                                let placed = on_end_path(self.body, self.table, end, b.row, &text);
                                 // (Static data's holder still stops here: its mark
                                 // is the holder's last use, D34.)
                                 if !constant && !events.contains(&"hold_end") { events.push("hold_end"); }
@@ -8624,7 +8687,7 @@ impl<'a> Ctx<'a> {
                         // Which path the end is on, where the row doesn't show
                         // it (G3): the model's path (`EndOccurrence::path`).
                         for text in end_lines {
-                            let placed = on_end_path(self.body, end, b.row, &text);
+                            let placed = on_end_path(self.body, self.table, end, b.row, &text);
                             if placed != text && end_path_words(self.body, end, b.row).is_some() { path_placed.insert(lines.len()); }
                             if reason_log.iter().any(|(loan, i, t)| *loan == end.loan && *i == index && *t == text) {
                                 placed_reasons.push((lines.len(), end.loan, index, text.clone()));
@@ -8668,7 +8731,7 @@ impl<'a> Ctx<'a> {
                         };
                         let named = |loan: usize, index: usize, text: &str| {
                             let text = loan_words(loan, index).map_or_else(|| text.to_owned(), |words| format!("{words}{}", lower_first(text)));
-                            on_end_path(self.body, &self.body.model.ends[index], b.row, &text)
+                            on_end_path(self.body, self.table, &self.body.model.ends[index], b.row, &text)
                         };
                         // (Only a reason that doesn't name its borrow itself, "this
                         // borrow": "The old h.0's shared borrow of b ends …" does.)
@@ -8718,7 +8781,7 @@ impl<'a> Ctx<'a> {
                             Some(last) => format!("{n} no longer uses its reference{to}; it was last used at L{last} on this path"),
                             None => format!("{n} no longer uses its reference{to}"),
                         };
-                        let placed = on_end_path(self.body, constants[0], b.row, &text);
+                        let placed = on_end_path(self.body, self.table, constants[0], b.row, &text);
                         if placed != text && end_path_words(self.body, constants[0], b.row).is_some() { path_placed.insert(lines.len()); }
                         if !lines.contains(&placed) { lines.push(placed); }
                     }
@@ -9615,7 +9678,7 @@ fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::C
         }
         styled_name_html(&out)
     };
-    let list = construction_list(&c.parts, &written, true);
+    let list = construction_list(&c.parts, &written, true, &c.fields);
     // (A pattern's binding gets one operand of the new value.)
     match (c.inside, list) {
         (true, list) => format!("the {} inside {new}{}", if resource { "resource" } else { "value" }, list.map(|l| format!(": {l}")).unwrap_or_default()),
@@ -9629,7 +9692,7 @@ fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::C
 /// count. A nested aggregate names one inner level, "a P value (which
 /// holds 6)"; below that its operands are counted, "(which holds 2
 /// values)". `None`: nothing nameable.
-fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], written: &dyn Fn(&str) -> String, outer: bool) -> Option<String> {
+fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], written: &dyn Fn(&str) -> String, outer: bool, fields: &[Option<String>]) -> Option<String> {
     use crate::facts::draw_model::transfers::{Built, Part};
     let noun = |built: &Built| match built {
         Built::Named(ctor) => format!("{} {} value", crate::facts::draw_model::transfers::article(ctor), styled_name_html(ctor)),
@@ -9657,12 +9720,21 @@ fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], writte
             // (One inner level is named; deeper ones, or operands we can't
             // name, are counted.)
             let deeper = parts.iter().any(|p| matches!(p, Part::Nested { .. }) || !p.named());
-            let inner = if outer && !deeper { construction_list(parts, written, false) } else { None };
+            let inner = if outer && !deeper { construction_list(parts, written, false, &[]) } else { None };
             format!("{} (which holds {})", noun(built), inner.unwrap_or_else(|| values(parts.iter().map(Part::leaves).sum())))
         }
         Part::Other(label) => written(label),
         Part::Unknown => return None,
     })).collect();
+    // (lfE: two operands said alike, "the resource returned by
+    // `String::from`" twice, are told apart by the field each goes into.)
+    let alike = named.iter().enumerate().any(|(i, a)| named[i + 1..].contains(a));
+    let named: Vec<String> = if alike && fields.len() == parts.len() && !parts.iter().any(|p| matches!(p, Part::Unknown)) {
+        named.into_iter().zip(fields).map(|(text, field)| match field {
+            Some(f) if f.chars().all(|c| c.is_alphanumeric() || c == '_') && !f.chars().all(|c| c.is_ascii_digit()) => format!("{text} for field {}", styled_name_html(f)),
+            _ => text,
+        }).collect()
+    } else { named };
     let total = parts.len();
     let mut items: Vec<String> = if total > 3 { named.into_iter().take(2).collect() } else { named };
     // (Nothing nameable: say what was built, not a bare count.)
@@ -10367,6 +10439,21 @@ fn render_with(
                 (ReleaseCondition::Alternative, Some(Some(words))) if paths.len() == 1 => words.clone(),
                 (ReleaseCondition::Alternative, _) => "On an alternative control-flow path from this row".to_owned(),
             };
+            // (D41.1: a macro's own panicking leg, `assert_eq!`'s failure
+            // path, is unwind narration.)
+            // The unwind a failed check starts runs its cleanup blocks.)
+            let panic = matches!(note.condition, ReleaseCondition::MacroAlternative)
+                && !note.ends.is_empty() && note.ends.iter().all(|&i| on_panic_leg(body, &body.model.ends[i]));
+            // (A loan that ends on this row on the leg that goes on too: what
+            // the note says holds on every path, with no condition.)
+            // (Both the loan's end, not a holder's stop with the loan going on
+            // through another holder.)
+            use crate::facts::draw_model::EndReason as Why;
+            let ends_too = |end: &crate::facts::draw_model::EndOccurrence, o: &crate::facts::draw_model::EndOccurrence|
+                o.loan == end.loan && o.row == end.row && !on_panic_leg(body, o) && o.reason == Why::LoanEnds && end.reason == Why::LoanEnds;
+            let everywhere = panic && note.ends.iter().all(|&i| body.model.ends.iter().any(|o| ends_too(&body.model.ends[i], o)));
+            let hide = |t: String| if everywhere { t.strip_prefix(&format!("{condition}, ")).map_or(t.clone(), upper_first) }
+                else if panic { panic_leg_note(t) } else { t };
             let whose = named.map_or_else(|| "the".to_owned(), |holder| format!("{}'s", styled_name_html(holder)));
             let line = format!("{}, {whose}{kind} borrow of {target} ends, so that loan no longer restricts access. Ending the borrow does not move the borrowed data.", condition);
             let leg = lane_at(&note.leg, *row);
@@ -10378,15 +10465,25 @@ fn render_with(
                 let sample = body.model.ends[index].sample;
                 if let Some(&out) = body.model.sites.sample_sites(place.place_ix, sample).last() { entry.identity.site(out); }
             }
+            // (Said with no condition, the note states the same loan's end on
+            // the leg that goes on too.)
+            if everywhere {
+                for &index in &note.ends {
+                    let end = &body.model.ends[index];
+                    for (other, o) in body.model.ends.iter().enumerate() {
+                        if ends_too(end, o) { entry.identity.end(&body.model, other); }
+                    }
+                }
+            }
             if !entry.events.contains(&"conditional_release") { entry.events.push("conditional_release"); }
             // (An end runs after the statement it follows, `LineKey`.)
             let key = note.ends.iter().map(|&i| { let (x, y) = body.model.exec_key(body.model.ends[i].occurrence.at); (x, y, 1) }).min();
-            entry.add_line(line, key);
+            entry.add_line(hide(line), key);
             for &index in &note.ends {
                 let end = &body.model.ends[index];
                 if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
                     let text = format!("{}, another loan of {target} is still live.", condition);
-                    entry.add_line(text, None);
+                    entry.add_line(hide(text), None);
                 }
                 // (REL.C3: whose last use or store ends it, `EndWhy`.)
                 use crate::facts::draw_model::EndWhy;
@@ -10395,7 +10492,7 @@ fn render_with(
                     let Some(text) = end_why_line(why, end, rap.name(), *row) else { continue };
                     let text = format!("{}, {}", condition, lower_first(&text));
                     said_holder = true;
-                    entry.add_line(text, None);
+                    entry.add_line(hide(text), None);
                 }
                 // (tr2: whose borrow it was, where nothing above says: the
                 // end's holders the facts prove held it.)
@@ -10405,7 +10502,7 @@ fn render_with(
                     held.dedup();
                     if !held.is_empty() {
                         let who = held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
-                        entry.add_line(format!("{}, {who} held this borrow.", condition), None);
+                        entry.add_line(hide(format!("{}, {who} held this borrow.", condition)), None);
                     } else if end.holders.is_empty() {
                         // (A loan a call took, `b.len()`: that call's, D52's
                         // construct for a desugared one.)
@@ -10413,16 +10510,16 @@ fn render_with(
                             .or_else(|| loan_call(body, end.loan)).filter(|c| !c.starts_with("closure "));
                         if let Some(call) = call {
                             let took = protocol_construct(body, end.loan).map_or_else(|| styled_name_html(&call), |c| with_code_spans(&c));
-                            entry.add_line(format!("{}, this was the borrow {took} took.", condition), None);
+                            entry.add_line(hide(format!("{}, this was the borrow {took} took.", condition)), None);
                         }
                     }
                 }
                 // (Lent again where this path joins one that still carries
                 // it: free only until that join, said where it is.)
                 if !end.rejoins.is_empty() {
-                    entry.add_line(format!("{}, this borrow stops restricting {target} only until the paths join.", condition), None);
+                    entry.add_line(hide(format!("{}, this borrow stops restricting {target} only until the paths join.", condition)), None);
                     if end.rejoins.iter().any(|r| r.row == *row) {
-                        if let Some(text) = rejoin_restriction(end, rap.name()) { entry.add_line(text, None); }
+                        if let Some(text) = rejoin_restriction(end, rap.name()) { entry.add_line(hide(text), None); }
                     }
                 }
             }
@@ -12364,7 +12461,7 @@ fn render_with(
             let name = styled_name_html(&dot.var);
             format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop")
         } else {
-            let mut lines = collapse_path_clauses(exit_scope_subsumed(ordered_lines(dot.lines, &dot.keys)));
+            let mut lines = exit_scope_subsumed(ordered_lines(dot.lines, &dot.keys));
             // D27: a temporary has no scope the student can see.
             if dot.var == "(temporary)" || (dot.var.starts_with("(temporary ") && dot.var.ends_with(')')) {
                 let creator = bodies.iter().find(|b| b.function.body.index == dot.body)

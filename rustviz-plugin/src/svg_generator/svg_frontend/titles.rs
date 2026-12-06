@@ -1928,7 +1928,8 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
 /// (`sentence_tooltips`), so no producer builds its own join.
 pub(crate) fn sentences(tooltip: &str) -> String {
     const BR: &str = "&lt;br&gt;";
-    let lines: Vec<&str> = tooltip.split(BR).collect();
+    // (lfE: each fact once, `tooltip_merge`.)
+    let lines: Vec<String> = super::tooltip_merge::consolidate(super::tooltip_merge::without_panic_legs(tooltip.split(BR).map(str::to_owned).collect()));
     let notes = lines.iter().filter(|l| !l.trim().is_empty()).count() > 1;
     lines.iter().map(|line| sentence(line, notes)).collect::<Vec<_>>().join(BR)
 }

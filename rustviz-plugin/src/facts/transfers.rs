@@ -186,6 +186,10 @@ pub(crate) struct Construction {
     /// with a column of its own (`..user1` gives `user2.username` the
     /// value of `user1.username`): (the source's column, the field's).
     pub fed: Vec<(String, String)>,
+    /// lfE: the field each of `parts` goes into, for a struct or enum
+    /// variant built whole (the aggregate's operand order is its fields'
+    /// declaration order); empty for a tuple, an array or an operand.
+    pub fields: Vec<Option<String>>,
 }
 
 /// D42: one operand of a struct or tuple literal a binding gets, evaluated
@@ -1262,7 +1266,20 @@ pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, f
                 },
             };
             let (prepared, fed) = if field.is_none() { labels.field_preps(a.0, built_loc) } else { (Vec::new(), Vec::new()) };
-            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed });
+            let fields = match (field, body[built_loc.block].statements.get(built_loc.statement_index).map(|s| &s.kind)) {
+                (None, Some(StatementKind::Assign(b))) => match &b.1 {
+                    Rvalue::Aggregate(kind, ops) => match **kind {
+                        rustc_middle::mir::AggregateKind::Adt(def, variant, _, _, None) => {
+                            let fields = &tcx.adt_def(def).variant(variant).fields;
+                            (0..ops.len()).map(|i| fields.get(rustc_abi::FieldIdx::from_usize(i)).map(|f| f.name.to_string())).collect()
+                        }
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed, fields });
         }
     }
     out
