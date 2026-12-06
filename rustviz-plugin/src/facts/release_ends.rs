@@ -47,6 +47,16 @@ pub(crate) struct EndHolder {
     /// after that store: it never keeps the loan live, so its borrow ends at
     /// once, with the loan's.
     pub unused_store: bool,
+    /// K2/K3 (lfG1): the loans whose references the holder's slot can
+    /// contain at the end, by MIR value flow over every reaching value
+    /// (`Flow::value`, `Stop::Contents`): `None` where a reaching value isn't
+    /// a borrow made in this body (a call's result, a parameter, a
+    /// constant) or the flow is incomplete. Two or more: what the holder
+    /// refers to depends on the path (G5); one: it refers to that loan's
+    /// referent; a loan not among them is kept only by the holder's
+    /// lifetime (D2), not by its reference.
+    #[serde(skip)]
+    pub contents: Option<BTreeSet<usize>>,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -728,8 +738,20 @@ pub(super) fn resolve<'tcx>(
             },
             _ => true,
         });
+        let contents = mir_place(tcx, body, &TransientPlace { local, projection: place.projection.clone() }).and_then(|slot| {
+            let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
+            let values = values.complete()?;
+            let mut loans = BTreeSet::new();
+            for v in values {
+                let crate::facts::flow::Origin::Borrow { at: issued, .. } = &v.origin else { return None };
+                let made: Vec<usize> = facts.loans.iter().filter(|l| l.issue == Some(*issued)).map(|l| l.loan).collect();
+                if made.is_empty() { return None; }
+                loans.extend(made);
+            }
+            (!loans.is_empty()).then_some(loans)
+        });
         EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
-            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away, unused_store: false }
+            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away, unused_store: false, contents }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
     holders.extend(unused_coholders.into_iter().map(|place| EndHolder { unused_store: true, ..holder(place) }));

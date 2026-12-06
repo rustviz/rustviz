@@ -23782,13 +23782,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // after the join with no end.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's shared borrow of a ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource"
-            "q's shared borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
+            // lfG1 (K3, G5): q holds &e after the `1 =>` arm, so the end of d's
+            // loan at L26 is only possible (flip2's F, witness: n == 1 runs `q = &e`);
+            // was "q's shared borrow of d ends. This borrow no longer restricts access to d. …"
+            "If q holds a shared borrow affecting d, that borrow ends here. It no longer restricts access to d",
+            "q can refer to d or e; none of them stays borrowed through q after this",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "m's mutable borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "t's shared borrow of h ends. This borrow no longer restricts access to h. Ending the borrow doesn't move the resource"
             "If u holds a shared borrow affecting k, that borrow ends here. It no longer restricts access to k. Ending the borrow doesn't move the resource",
             "d has a separate timeline path for each branch of this conditional",
         ],
-        must_not_contain: &[],
+        must_not_contain: &["q's shared borrow of d ends", "q's immutable borrow of d ends; this is the borrow of d"],
     },
     TooltipExpect {
         name: "dead_loan_note_sibling_branch_1153",
@@ -27471,12 +27475,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1479: c's last use gives each lender back once (one arrow per
         // lender: `each_lender_given_back_once_after_a_repointing_chain`).
         must_contain: &[
-            "c's shared borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the value",
+            // lfG1 (K3, G5): c may point at x, y or z after the chain (the
+            // fixture's comment), so the end of x's loan is only possible; was
+            // "c's shared borrow of x ends. This borrow no longer restricts access to x. …"
+            "If c holds a shared borrow affecting x, that borrow ends here. It no longer restricts access to x",
             "If c holds a shared borrow affecting y, that borrow ends here. It no longer restricts access to y",
             "If c holds a shared borrow affecting z, that borrow ends here. It no longer restricts access to z",
+            "c can refer to x or y or z; none of them stays borrowed through c after this",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "c's mutable borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the resource"
         ],
-        must_not_contain: &[],
+        must_not_contain: &["c's shared borrow of x ends"],
     },
     TooltipExpect {
         name: "let_else_temp_fork_1481",
@@ -29573,9 +29581,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "empty holds a value that borrows from",
             "empty holds the reference inside its value",
             "empty holds a value that immutably borrows",
-            // D39/D57: F (left failing): out holds &a[0] only when flag (G5) (witness: probes/fh/one_lender_per_path.rs)
+            // D39/D57: F, fixed by lfG1 (K3): out holds &a[0] only when flag (G5) (witness: probes/fh/one_lender_per_path.rs)
             "out's shared borrow of an element of a ends",
-            // D39/D57: F (left failing): as 154 (&b[0] only when !flag) (witness: probes/fh/one_lender_per_path.rs)
+            // D39/D57: F, fixed by lfG1 (K3): as 154 (&b[0] only when !flag) (witness: probes/fh/one_lender_per_path.rs)
             "out's shared borrow of an element of b ends",
             " as Some)",
             "[_]",
@@ -30274,9 +30282,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "r20's mutable borrow ends",
             "r20's immutable borrow ends",
-            // D39/D57: F (left failing): v20 holds &a20 or &b20, never both; both ends are stated as definite (G5) (witness: probes/fh/one_lender_per_path.rs)
+            // D39/D57: F, fixed by lfG1 (K3): v20 holds &a20 or &b20, never both; both ends are stated as definite (G5) (witness: probes/fh/one_lender_per_path.rs)
             "v20's mutable borrow ends",
-            // D39/D57: F (left failing): as 161 (witness: probes/fh/one_lender_per_path.rs)
+            // D39/D57: F, fixed by lfG1 (K3): as 161 (witness: probes/fh/one_lender_per_path.rs)
             "v20's immutable borrow ends",
         ],
     },
@@ -39628,8 +39636,11 @@ fn part_loan_titles_say_what_rustc_counts() {
     let mut failures = Vec::new();
     for (id, want, forbidden) in [
         // `p.0.clear()` in the arm after `r = &other` compiles; after the `if`, E0502.
-        ("p@L18-19:line:partial_privilege", "p is the owner of the resource; p.0 is immutably borrowed by r, so you can't change or move p as a whole", "counts"),
-        // D39/D57: F (left failing): single says "p.0 is immutably borrowed by
+        // lfG1 (K3): before the store, the count is stated too (r's loans are
+        // the function's facts, not the row's): less specific, still true
+        // (D18). Never "borrowed by" anything else.
+        ("p@L18-19:line:partial_privilege", "p is the owner of the resource; the borrow checker counts p.0 as immutably borrowed while r is in use, so you can't change or move p as a whole", "borrowed by other"),
+        // D39/D57: F, fixed by lfG1 (K3): single said "p.0 is immutably borrowed by
         // r" after `if flag { r = &other; }`, where r may point to other (G5:
         // possible contents stated as actual); true: the borrow checker counts
         // p.0 as borrowed while r is in use (witness: the comment above, and
@@ -39675,9 +39686,12 @@ fn part_loan_titles_keep_names_and_hedges() {
         ("arm_ref_binding_value_1327", None, " as Some)"),
         ("ref_binding_borrows_owned", Some("name's resource is mutably borrowed by n"), " as Some)"),
         ("rv3_facts_constructs", None, " as Some)"),
-        // D39/D57: F (left failing): t@L3-4#2 says "t.1 is immutably borrowed
+        // D39/D57: F, fixed by lfG1 (K3): t@L3-4#2 said "t.1 is immutably borrowed
         // by x"; the first alternative matches, so x borrows t.0's payload
         // (witness: probes/fh/orpat_if_let_ref.rs prints "points into t.0: true").
+        // It now says "the borrow checker counts t.1 as immutably borrowed while
+        // x is in use" (true); the line's cell lists only t.1's loan there, so
+        // the "t.0 and t.1" count below stays R-required (left failing).
         ("or_pattern_if_let_ref_different_places", Some("t is the owner of the resource; the borrow checker counts t.0 and t.1 as immutably borrowed while x is in use, so you can't change or move t as a whole"), " as Some)"),
         ("or_pattern_if_let_ref_different_places", None, "t.1 is immutably borrowed by x"),
         ("or_pattern_ref_mut_different_places", Some("t is the owner of the resource; the borrow checker counts t.0 and t.1 as mutably borrowed while x is in use, so you can't use t as a whole"), "t.0 is mutably borrowed by x or"),

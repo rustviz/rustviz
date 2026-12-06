@@ -3523,7 +3523,12 @@ fn model_arrow_events(
                                 && body.model.arrow_records.iter().filter(|r| r.loan == Some(end.loan)
                                     && matches!(&r.arrow, Arrow::Borrow { holder, .. } if *holder == from_name))
                                     .all(|r| r.place_label.as_deref().is_none_or(|l| l.trim_start_matches('*') == to.name().as_str()));
-                            let definite = !ends.is_empty() && ends.iter().all(|end|
+                            // (K3, G5: never where the holder's one reference can
+                            // refer to one of several lenders ending together,
+                            // `possible_lenders`: each lender's end keeps the "If q
+                            // holds …" hedge, the holder's dot says which can.)
+                            let alternatives = ends.first().is_some_and(|e| !possible_lenders(body, &vd.state_table, &from_name, from.is_ref(), e.row).is_empty());
+                            let definite = !alternatives && !ends.is_empty() && ends.iter().all(|end|
                                 end.holders.iter().any(|h| h.place.name == from_name && h.live
                                     && (h.proven || direct(end.loan) && holds_only_ended(h) || holds_only_this(h, end.loan) || carries_only(h, end))));
                             // The legacy title adapter accepts one loan. For
@@ -3549,7 +3554,7 @@ fn model_arrow_events(
                                 let plain = of_ref_var || crate::svg_generator::data::holds_copy_value(&to);
                                 titles.insert(id, crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place,
                                     if plain { "value" } else { "resource" }, info.issued_on.is_some() || !info.issuance_path.is_empty()));
-                            } else if let Some(proj) = &info.projected {
+                            } else if let Some(proj) = info.projected.as_ref().filter(|_| !alternatives) {
                                 let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
                                     .map_or(String::new(), |k| format!(" {k}"));
                                 titles.insert(
@@ -5175,6 +5180,104 @@ pub(super) fn reference_targets<'a>(body: &'a SingleBody, holder: &str, row: usi
         if !targets.iter().any(|o| o.place.name == t.place.name && o.element == t.element && o.within == t.within) { targets.push(t); }
     }
     (!targets.is_empty()).then_some((base, targets))
+}
+
+/// K3 (lfG1, G5): the lenders a holder's one reference can refer to where
+/// several of its loans end together on `row` (each a `LoanEnds` of a live
+/// holder `holder`): a reference holder holds one reference, so loans of
+/// distinct lenders ending in it are alternatives (`q = &d; if .. { q = &e }`,
+/// `pick(&a, &b)`); so are loans of a non-reference holder that it holds
+/// only through one reborrow made from all of them (`v.push(&*r)` with `r`
+/// from `choose(&mut a, &b)`, the loan's `made_through`). A loan it holds
+/// through another (a reborrow chain) is no alternative. Fewer than two:
+/// empty, and each end names its lender.
+fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &str, holder_is_ref: bool, row: usize) -> Vec<String> {
+    use crate::facts::draw_model::{EndReason, EndWhy};
+    let ends: Vec<&crate::facts::draw_model::EndOccurrence> = body.model.ends.iter()
+        .filter(|e| e.row == row && e.reason == EndReason::LoanEnds
+            // (Ended by the holder's last use, not by a store into it: `h.r =
+            // &t; h.r = &u;` replaces one reference with the next.)
+            && e.holders.iter().any(|h| h.place.name == holder && h.live && !h.through_referent && h.last_use.is_none_or(|l| l == row)
+                && !h.reassigned_here && !h.repointed_away)
+            // (Nor kept by the holder's lifetime alone, D2, after its field
+            // was given another value, `o.inner = mk(&t)`: what it refers
+            // to then is known.)
+            && !e.why.iter().any(|w| matches!(w, EndWhy::Overwritten(_) | EndWhy::Replaced(_) | EndWhy::Unused(_) | EndWhy::Region(_))))
+        .collect();
+    // (What the holder's slot can contain there, by MIR value flow, where
+    // every reaching value is a borrow made in this body: decisive.)
+    let contents: BTreeSet<usize> = ends.iter().flat_map(|e| e.holders.iter().filter(|h| h.place.name == holder))
+        .filter_map(|h| h.contents.as_ref()).flatten().copied().collect();
+    if !contents.is_empty() {
+        // (An ending loan the flow didn't reach, issued only on some path,
+        // `1 => q = &e`, is one more alternative; one issued on every path
+        // is no alternative: the holder was given another value since, `(m1,
+        // m2) = (m2, m1)`, and the borrow checker keeps it by lifetime alone.)
+        let missing: BTreeSet<usize> = ends.iter().map(|e| e.loan).filter(|l| !contents.contains(l)).collect();
+        if !missing.iter().all(|&l| table.loan(body.function, l).is_some_and(|i| !i.issuance_path.is_empty())) { return Vec::new(); }
+        let mut lenders: Vec<String> = Vec::new();
+        for info in contents.iter().chain(&missing).filter_map(|&l| table.loan(body.function, l)) {
+            let words = match info.lender.strip_prefix('*') {
+                Some(r) => format!("the data behind {}", styled_name_html(r)),
+                None => styled_name_html(&info.lender),
+            };
+            if !lenders.contains(&words) { lenders.push(words); }
+        }
+        return if lenders.len() > 1 { lenders } else { Vec::new() };
+    }
+    let loans: BTreeSet<usize> = ends.iter().map(|e| e.loan).collect();
+    // (A loan the holder reaches through another one's lender, a reference
+    // to a reference, `let c = &b` with `b = &a`: c refers to b, not to a.)
+    let lenders_held: BTreeSet<usize> = loans.iter().copied().filter(|&l| {
+        let Some(info) = table.loan(body.function, l) else { return false };
+        loans.iter().filter(|&&o| o != l).filter_map(|&o| table.loan(body.function, o))
+            .any(|other| !other.lender.is_empty() && info.holders.iter().any(|h| *h == other.lender.trim_start_matches('*')))
+    }).collect();
+    let through: BTreeSet<usize> = loans.iter().filter_map(|&l| table.loan(body.function, l)).flat_map(|i| i.made_through.iter().copied())
+        .chain(lenders_held).collect();
+    // (A field's value can be replaced through its parent, `o.inner =
+    // mk(&t)`, which no holder records: there only loans issued on
+    // exclusive paths are alternatives.)
+    let field = holder.contains(['.', '[']);
+    let exclusive = |set: &BTreeSet<usize>| set.iter().filter_map(|&a| table.loan(body.function, a).map(|i| (a, i)))
+        .all(|(a, i)| set.iter().filter(|&&b| b != a).filter_map(|&b| table.loan(body.function, b)).all(|j| i.alternative_to(j)));
+    let lenders_of = |set: &BTreeSet<usize>| -> Vec<String> {
+        if field && !exclusive(set) { return Vec::new(); }
+        let mut lenders: Vec<String> = Vec::new();
+        for e in ends.iter().filter(|e| set.contains(&e.loan)) {
+            let projected = table.loan(body.function, e.loan).and_then(|i| i.projected.as_ref());
+            let words = match &e.lender {
+                _ if projected.is_some() => crate::svg_generator::hover_messages::projected_place_html(projected.expect("checked")),
+                Some(Lender::Column(l)) => styled_name_html(l),
+                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                _ => return Vec::new(),
+            };
+            if !lenders.contains(&words) { lenders.push(words); }
+        }
+        if lenders.len() > 1 { lenders } else { Vec::new() }
+    };
+    // (A reference holder: the loans it holds directly or through a call.)
+    if holder_is_ref {
+        let alternatives: BTreeSet<usize> = loans.difference(&through).copied().collect();
+        let lenders = lenders_of(&alternatives);
+        if !lenders.is_empty() { return lenders; }
+    }
+    // (Any holder: loans issued on exclusive paths, `if c { out.push(&a[0]) }
+    // else { out.push(&b[0]) }`: one of them at most is in it.)
+    let direct: BTreeSet<usize> = loans.difference(&through).copied().collect();
+    if direct.len() > 1 && exclusive(&direct) {
+        let lenders = lenders_of(&direct);
+        if !lenders.is_empty() { return lenders; }
+    }
+    // (Any holder: the loans one reborrow it holds was made from.)
+    for (_, info) in table.loans(body.function).filter(|(_, info)| info.holders.iter().any(|h| h == holder)) {
+        let made: BTreeSet<usize> = info.made_through.iter().copied().filter(|l| loans.contains(l)).collect();
+        if made.len() == info.made_through.len() {
+            let lenders = lenders_of(&made);
+            if !lenders.is_empty() { return lenders; }
+        }
+    }
+    Vec::new()
 }
 
 /// K10/K3 (lfG1): the loans a holder's value can carry, as the fact layer
@@ -8767,7 +8870,15 @@ impl<'a> Ctx<'a> {
                                         EndWhy::Overwritten(h) if h.name == *name => Some(styled_name_html(&format!("*{}", h.name))),
                                         _ => None,
                                     });
-                                    end_lines.push(match kind {
+                                    // (K3, G5: a reference that can refer to one of several
+                                    // lenders ends them together: one line names them as
+                                    // possible, never one as the actual lender.)
+                                    let possible = possible_lenders(self.body, self.table, name, self.rap.is_ref(), b.row);
+                                    if !possible.is_empty() && matches!(kind, LoanKind::Mutable | LoanKind::Shared) && !holder.through_referent && overwritten.is_none() {
+                                        let text = format!("{} can refer to {}; none of them stays borrowed through {n} after this",
+                                            if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, possible.join(" or "));
+                                        if !end_lines.contains(&text) && !lines.contains(&text) { end_lines.push(text); }
+                                    } else { end_lines.push(match kind {
                                         // (It holds the loan only through its referent, which
                                         // holds the borrow: `it = &mut v.iter()`.)
                                         LoanKind::Mutable | LoanKind::Shared if holder.through_referent => {
@@ -8793,7 +8904,7 @@ impl<'a> Ctx<'a> {
                                         },
                                         // (Unknown or two-phase: no kind claimed.)
                                         _ => format!("{n}'s borrow ends here"),
-                                    });
+                                    }); }
                                     if end.fieldless.as_ref().is_some_and(|p| p == &holder.place) {
                                         end_lines.push(format!("On this path {n} has an empty variant and holds no reference."));
                                     }
