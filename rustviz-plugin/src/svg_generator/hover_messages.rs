@@ -2239,6 +2239,21 @@ pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what:
     }
 }
 
+/// lfF: the no-value stroke from a staged value's mark down to where its
+/// `let` finishes: the binding has no value yet; the initializer's value is
+/// held until it gets it (`staged_binding_when`), at `row`.
+pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit, row: usize) -> String {
+    use crate::facts::draw_model::LetInit;
+    let value = match init {
+        LetInit::Branch => "this branch's value",
+        LetInit::Block => "the block's value",
+        LetInit::Loop => "the loop's value",
+        LetInit::Expr => "the initializer's value",
+    };
+    let when = staged_binding_when(dest, pattern, init);
+    format!("{} has no value yet: {value} is held until {when}, at L{row}", styled_name_html(dest))
+}
+
 /// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
 /// sentence of its own.
 pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {

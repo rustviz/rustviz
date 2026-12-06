@@ -10684,6 +10684,21 @@ fn render_with(
                 prep_strokes.push((lane, prep.row, store.row, title));
             }
         }
+        // lfF: a staged value's mark (a `break` value, an arm's or a block's
+        // value stored before its `let` finishes, S2) that no stroke of its
+        // lane leaves runs to where its `let` finishes in the no-value style,
+        // as a field's prepared value does: its line reaches the landing
+        // mark on the same lane, never a dot floating above it.
+        for b in place.boundaries.iter() {
+            let Some(sb) = b.staged else { continue };
+            if sb.row <= b.row { continue; }
+            let lane = mark_lane(plan, b);
+            if !at.get(&(lane.clone(), b.row)).is_some_and(|e| e.events.contains(&"staged_init")) || !at.contains_key(&(lane.clone(), sb.row)) { continue; }
+            if place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.from < sb.row && sp.to > b.row)) { continue; }
+            if prep_strokes.iter().any(|(l, from, _, _)| *l == lane && *from == b.row) { continue; }
+            let title = crate::svg_generator::hover_messages::staged_binding_held(rap.name(), staged_pattern(body, sb), sb.init, sb.row);
+            prep_strokes.push((lane, b.row, sb.row, title));
+        }
         // The join of a branch whose arms give the place its value: where
         // the lanes meet, the place holds the value the arm that ran gave
         // it (the model has no join boundary for a place it doesn't divide).
@@ -11419,6 +11434,7 @@ fn render_with(
         for (shown, mut line, _) in trunk_lines {
             append_line(&shown, &mut line, rap, data, output, registry);
         }
+        let prep_ends: Vec<(String, usize, usize)> = prep_strokes.iter().map(|(l, p, q, _)| (l.clone(), *p, *q)).collect();
         for (lane, from, to, title) in prep_strokes {
             let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(from), y_of(to)) else { continue };
             let (y1, y2) = (stroke_end_y(&lane, from, row_y1, true, None), stroke_end_y(&lane, to, row_y2, false, None));
@@ -11489,6 +11505,40 @@ fn render_with(
             }
         }
         flush(run.take(), output);
+        // lfF: a scope end on a path that leaves early (a `return`, a `?`),
+        // with nothing dropped, that no stroke of its lane reaches and that
+        // isn't its lane's last mark (the lane goes on below it, on the
+        // path that didn't leave): a dot there would float in the column
+        // between its line's end and its last mark. It isn't drawn; what it
+        // says goes on the lane's mark above it, the line's end, "At L<n>:
+        // …" (D46.1). (A column's own last mark, its scope end after its
+        // line ended at a last use, stays a lone dot, as rv3 draws it.)
+        let scope_only = |e: &DotEntry| !e.drop && e.mark.is_none() && !e.events.is_empty()
+            && e.events.iter().all(|ev| matches!(*ev, "ref_go_out_of_scope" | "owner_go_out_of_scope" | "exit_path_scope_end"));
+        let reached = |lane: &String, row: usize| drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, q)| p <= row && row <= q))
+            || prep_ends.iter().any(|(l, p, q)| l == lane && (*p == row || *q == row));
+        let floating: Vec<((String, usize), (String, usize))> = at.iter()
+            .filter(|((lane, row), e)| scope_only(e) && !reached(lane, *row)
+                && e.scope_legs.iter().all(|(leg, _)| !leg.is_empty())
+                && at.keys().any(|(l, r)| l == lane && r > row))
+            .filter_map(|((lane, row), _)| {
+                let above = at.keys().filter(|(l, r)| l == lane && r < row).map(|(_, r)| *r).max()?;
+                Some(((lane.clone(), *row), (lane.clone(), above)))
+            }).collect();
+        for (from, to) in floating {
+            let Some(moved) = at.remove(&from) else { continue };
+            if census {
+                for t in &moved.identity.effects { eprintln!("RV3_ORIGIN\t{}\t{}\t{}\t{}\t{t}\tmoved:floating_exit_scope_end\t{}", body.model.function, rap.name(), from.1, from.0, sites_token(body_ix, &moved.identity.sites)); }
+            }
+            let Some(target) = at.get_mut(&to) else { continue };
+            let at_line = format!("At L{}:", from.1);
+            for (line, key) in moved.lines.into_iter().zip(moved.keys) {
+                let line = if line.starts_with(&at_line) { line } else { format!("{at_line} {}", lower_first(&line)) };
+                target.add_line(line, key);
+            }
+            target.identity.extend(&moved.identity);
+            for end in moved.stated_ends { if !target.stated_ends.contains(&end) { target.stated_ends.push(end); } }
+        }
         let (owner_key, is_member) = if data.is_struct_group { (data.owner as i64, data.is_member) } else { (-1, false) };
         for (key, store) in std::mem::take(&mut slot_stores) {
             if let Some(entry) = at.get_mut(&key) {
