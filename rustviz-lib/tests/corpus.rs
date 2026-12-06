@@ -541,7 +541,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "c's value is immutably borrowed by set",
             "r's resource is immutably borrowed by borrow_mut",
-            "shared's resource is immutably borrowed by borrow",
+            // lfJ (K2/D23): migrated; n keeps the Ref that `shared.borrow()` returns,
+            // so n is named as the borrower; was "shared's resource is immutably borrowed by borrow"
+            "shared's resource is immutably borrowed by n",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "m's resource is immutably borrowed by lock"
             "s's resource is immutably borrowed by len; s is read-only while the borrow is live",
         ],
@@ -15536,7 +15538,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "result's value is immutably borrowed by println!; result is read-only while the borrow is live",
         ],
         must_not_contain: &[
-            "=Copy from x to *",
+            // lfJ (K14): forbid removed, the text is true: `x * x` with x: &i32
+            // copies x into <&i32 as Mul<&i32>>::mul, as jg2 found for `x + 1`
+            // (probes/mir/ref_add.mir); arithmetic_reference_copies_explain_each_referent_read
+            // pins it: "=Copy from x to *"
             "(moved from",
             "(copied from",
             "acquires ownership of a resource",
@@ -39081,7 +39086,10 @@ fn progen_1906_failed_pattern_returns_only_the_lender() {
     // The as_mut loan ends on the let-else's failing edge (its own
     // dot on L16); the else block's as_ref then borrows o shared.
     check_review_tip(&svg, "o@L16:dot:mutable_reacquire", &["o's resource is no longer mutably borrowed"], &["by first"]);
-    check_review_tip(&svg, "o@L17:dot:", &["o's resource is immutably borrowed by as_ref; o is read-only while the borrow is live"], &["by first", "o's resource is mutably"]);
+    // (lfJ, K2/D23: `let check = o.as_ref();` stores the reference as_ref
+    // returns in check, which keeps the borrow, as the arrow "Immutable
+    // borrow from o to check (via as_ref)" says; was "borrowed by as_ref".)
+    check_review_tip(&svg, "o@L17:dot:", &["o's resource is immutably borrowed by check; o is read-only while the borrow is live", "passed to as_ref"], &["by first", "o's resource is mutably"]);
     assert!(!svg.contains("first>o@L17:arrow:mutable_die") && !svg.contains("first@L17:dot:mutable_die"));
     check_review_tip(&svg, "first@L21:dot:", &["first's mutable borrow ends"], &[]);
 }
@@ -50229,7 +50237,9 @@ fn extend_borrowing_a_field_inside_an_element_still_draws_the_holder_1888() {
     assert!(issue.contains(&"Mutable borrow from p2.0 to z (via extend)".to_string()), "{issue}");
     assert_eq!(end, format!("z's mutable borrow of {part} ends"));
     let call = tooltip_of_id(&svg, "p2.0@L60:dot:").unwrap();
-    assert!(call.contains("p2.0's value is mutably borrowed by extend"), "{call}");
+    // (lfJ, K2/D23: z, which extend stores the reference in, keeps the
+    // borrow, as the issue arrow says; was "borrowed by extend".)
+    assert!(call.contains("p2.0's value is mutably borrowed by z"), "{call}");
     // p2.1 can be written while z still holds the loan of p2.0[0].0.
     assert_owner_title("known_bugs/1632_extend_field_loan", "p2.1", 58, 62, Some("full_privilege"),
         "p2.1 holds a copyable value", "borrowed");
@@ -50244,7 +50254,9 @@ fn projected_receiver_loan_kinds_and_ends_1898() {
         // Single states the loan's kind (mutable) and its end, and where the reference goes; it
         // doesn't separate the loan's kind from the access the stored reference gives.
         let tip = tooltip_of_id(&svg, "a.0@L5:dot:").unwrap();
-        for clause in ["a.0's value is mutably borrowed by push", "a.0 can't be used while the borrow is live", "push stores the new reference in v"] {
+        // (lfJ, K2/D23: v, which push stores the reference in, keeps the
+        // borrow; was "borrowed by push".)
+        for clause in ["a.0's value is mutably borrowed by v", "a.0 can't be used while the borrow is live", "push stores the new reference in v"] {
             assert!(tip.contains(clause), "{tip}");
         }
     }
@@ -56428,10 +56440,10 @@ fn issue_1957_exchange_of_a_shared_reference_payload_preserves_the_copyable_hold
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|tip| tip.contains("std::mem::swap puts the reference from *payload")
         && tip.contains("in other.")));
-    // (Single: the same end, naming the borrowed part less exactly: payload
-    // borrows slot's Some payload, part of slot.)
+    // (Single: the same end; lfJ (K14) names the part as its borrow does,
+    // the Some payload of slot, where it said "part of slot".)
     check_review_tip(&svg, "payload>slot@L8:arrow:mutable_die",
-        &["payload's mutable borrow of part of slot ends. This borrow no longer restricts access to part of slot."], &[]);
+        &["payload's mutable borrow of the Some payload of slot ends. This borrow no longer restricts access to the Some payload of slot."], &[]);
     assert!(rv_elements(&svg, "other>").iter().any(|(id, tip, ..)| id.contains("@L12:arrow:static_die")
         && tip.contains("other") && tip.contains("shared borrow") && tip.contains("ends")), "missing shared holder end at other’s last use");
     for wrong in ["If other holds a shared borrow affecting slot", "other's shared borrow of b ends",

@@ -8673,7 +8673,10 @@ impl<'a> Ctx<'a> {
                         // given, `refs.extend([&s])`: the place it stores it
                         // in keeps the borrow, as the model's arrow on this row
                         // says, "Immutable borrow from s to refs (via extend)".)
-                        let stored_keeper = holder.ends_with("()").then(|| {
+                        // (Not for a reference's slot or referent: the loan
+                        // it lends is a reborrow whose kind and keeper the
+                        // hold-end clauses state, #1570.)
+                        let stored_keeper = (holder.ends_with("()") && !self.rap.is_ref()).then(|| {
                             let callee = holder.trim_end_matches("()");
                             let kept: BTreeSet<String> = self.body.model.arrow_records.iter().filter_map(|r| match &r.arrow {
                                 Arrow::Borrow { lender, holder: k, kind: kk, row } if *row == b.row && lends_here(lender) && LoanKind::from_fact(kk) == kind
@@ -8688,6 +8691,13 @@ impl<'a> Ctx<'a> {
                             (kept.len() == 1).then(|| kept.into_iter().next()).flatten()
                                 .filter(|k| self.body.model.places.get(k).is_some_and(|p| p.boundaries.iter().any(|o| o.row == b.row)))
                                 .filter(|k| !pattern_row(self.body, b.row, k))
+                                // (Nor a shared reference keeping a mutable loan,
+                                // `result = downgrade(&mut text)`: "mutably
+                                // borrowed by result" would read as result
+                                // holding a `&mut`.)
+                                .filter(|k| !(mutable && self.body.model.places.get(k).and_then(|p| p.locals.iter().next().copied())
+                                    .and_then(|l| self.table.column_value_type(self.body.function, k, Some(l)))
+                                    .is_some_and(|t| t.reference == Some(LoanKind::Shared))))
                         }).flatten();
                         let by = if by == "an implicit dereference" {
                             self.keepers(&lend_loans).unwrap_or(by)
