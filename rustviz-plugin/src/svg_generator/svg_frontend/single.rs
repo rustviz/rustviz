@@ -4658,7 +4658,11 @@ fn stroke_cell<'a>(
             own.lent.iter().any(|l| joined.lent.iter().any(|j| j.loan == l.loan)
                 && joined.holder_sources.get(&l.holder).is_some_and(|js| own.holder_sources.get(&l.holder).is_none_or(|os| !js.is_subset(os))))
         };
-        if let (Some(o), Some(j)) = (own, joined) { if part_loan_joins(o, j) || holder_joins(o, j) { return joined; } }
+        // (Only a conditional written on one row: a multi-line one's
+        // stroke below its join reads the arms' own lanes.)
+        let one_line = body.branches.iter().any(|(key, (fork, join))| *join == Some(row) && *fork == Some(row)
+            && !leg_arms(leg).iter().any(|(b, _)| b == key));
+        if let (Some(o), Some(j)) = (own, joined) { if part_loan_joins(o, j) || one_line && holder_joins(o, j) { return joined; } }
         if own.is_some() { return own; }
     }
     if joined.is_some() { return joined; }
@@ -5046,11 +5050,26 @@ fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, 
         // holders live at each boundary. A stroke names only a holder that
         // keeps the loan on every row it spans.)
         let column = place_column(body, place, rap);
-        let mut last: Option<BTreeMap<usize, BTreeSet<String>>> = None;
+        let mut last: Option<BTreeMap<usize, Option<String>>> = None;
         for ((_, row), cref) in place.cell_after.range((lane.to_owned(), 0)..=(lane.to_owned(), usize::MAX)) {
             let Some(cell) = resolve_cell(table, body.function, column, *cref).and_then(|o| o.cell.ok()) else { last = None; continue };
-            let now: BTreeMap<usize, BTreeSet<String>> = cell.lent.iter()
-                .filter_map(|l| Some((l.loan, cell.reference_carriers.get(&l.loan)?.clone()))).collect();
+            // (Only the loans whose holder a reference's title names: an
+            // exclusive loan through it, or a shared loan of the binding.)
+            let named = |l: &&crate::facts::schema::Lent| {
+                use crate::facts::schema::ReferenceTarget::*;
+                let target = table.reference_target(body.function, rap.name(), cell, l.loan);
+                if matches!(l.kind, "mut" | "unique") { !matches!(target, Some(Part | NestedReferent | VariantPayload)) }
+                // (A shared reference's own binding names no holder unless
+                // the binding is mutable or holds a `&mut`.)
+                else { l.kind == "shared" && target == Some(Binding) && (rap.is_mutref() || rap.is_mut()) }
+            };
+            // (The one carrier other than the reference itself, as the
+            // title's `holder` reads it: none where there are several.)
+            let now: BTreeMap<usize, Option<String>> = cell.lent.iter().filter(named)
+                .filter_map(|l| {
+                    let mut others = cell.reference_carriers.get(&l.loan)?.iter().filter(|c| *c != rap.name());
+                    Some((l.loan, others.next().filter(|_| others.next().is_none()).cloned()))
+                }).collect();
             if last.as_ref().is_some_and(|l| *l != now && !l.is_empty() && !now.is_empty()) { seams.push(*row); }
             last = Some(now);
         }
@@ -7667,12 +7686,17 @@ impl<'a> Ctx<'a> {
         // row, `inner: if c { One { a: &n1 } } else { … }` in a literal,
         // has no arm rows to say where its value goes. The store's dot says
         // it: MIR stores whichever branch's value after the branches join.)
-        let joined_store = !stores_nothing && b.staged.is_none() && b.effects.contains(&Fx::Init)
-            && self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to == name)
-                && self.body.model.arrow_records.iter().any(|r| r.arrow == *a && r.staged_branch_result));
-        if joined_store {
-            lines.push(format!("The conditional on this row picks this value: the branch that runs makes it, and it is stored in {} after the branches join", styled_name_html(name)));
-        }
+        // (Not where a borrow on the dot states each branch's value and
+        // where it is stored, "This branch's value immutably borrows t; it
+        // is stored in r after the branches join".)
+        let joined_store = !stores_nothing && b.staged.is_none() && b.effects.contains(&Fx::Init) && !b.effects.contains(&Fx::Borrow) && {
+            // (Only a moved value: a staged borrow or copy on the row has its
+            // own "This branch's value … is stored in … after the branches
+            // join" clause.)
+            let staged: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to == name)
+                && self.body.model.arrow_records.iter().any(|r| r.arrow == **a && r.staged_branch_result)).collect();
+            !staged.is_empty() && staged.iter().all(|a| matches!(a, Arrow::Move { .. }))
+        };
         let effects = b.effects.iter().filter(|e| !(**e == Fx::Move && moved_in && b.effects.contains(&Fx::Init)))
             .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e })
             .filter(|e| !(stores_nothing && (**e == Fx::Init || staged_result && **e == Fx::Copy || let_else && matches!(e, Fx::Copy | Fx::Borrow))));
@@ -9904,6 +9928,10 @@ impl<'a> Ctx<'a> {
                 Fx::ValueTransfer => { events.push("value_transfer"); }
                 Fx::TempDrop => { events.push("temporary_drop"); lines.push("The temporary value is dropped here".to_owned()); }
             }
+        }
+        // (After the effects' own clauses: none of them says it already.)
+        if joined_store && !lines.iter().any(|l| l.contains("after the branches join")) {
+            lines.push(format!("The conditional on this row picks this value: the branch that runs makes it, and it is stored in {} after the branches join", styled_name_html(name)));
         }
         // A loan of a part of this place that has a column of its own
         // (`println!`'s `&holder.r` for `holder`) is lent on the part's
