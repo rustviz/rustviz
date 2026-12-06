@@ -3376,6 +3376,14 @@ pub fn state_ref_reserved(name: &str, mutable: bool, call: Option<&str>, binding
     title
 }
 
+/// lfJ (K16): what a shared borrow restricts on a place whose data may
+/// still change through interior mutability (a `Mutex`, a `Cell`, a
+/// closure capturing one, or a generic type that may hold one): no move
+/// and no direct write, but not "read-only".
+pub fn shared_borrow_interior_clause(n: &str) -> String {
+    format!("{n} can't be moved or changed directly while the borrow is live, though interior mutability may still change data inside it")
+}
+
 pub fn state_repointed_lender(name: &str, holder: &str, value: bool) -> String {
     let me = styled_name_html(name);
     let holder = styled_name_html(holder);

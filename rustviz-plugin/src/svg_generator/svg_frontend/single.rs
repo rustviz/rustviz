@@ -2302,6 +2302,15 @@ fn first_receipt_below(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<
     }
 }
 
+/// lfJ (K2): a keeper that a pattern on this row binds, a conditional's
+/// scrutinee (`if let Some(x) = v.get(0)`, a `match`) or a `let … else`:
+/// it keeps the borrow only if its pattern matches, which its own clause
+/// says, so the lend isn't simply "by" it.
+fn pattern_row(body: &SingleBody, row: usize, keeper: &str) -> bool {
+    body.branches.values().any(|(fork, _)| *fork == Some(row))
+        || body.let_else_stores.iter().any(|s| body.model.places.get(keeper).is_some_and(|p| p.locals.contains(&s.local)))
+}
+
 /// `painted_end` for one tier of an end's sites.
 fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, sites: &[SiteId], row_y: i64)
     -> Result<(i64, i64), &'static str> {
@@ -2826,7 +2835,8 @@ fn model_arrow_events(
             let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. } | Arrow::Return { .. }))
                 .and_then(|r| payload_source(body, arrow).or_else(|| r.place_label.as_deref().and_then(source_place_label)));
             let to_place = match arrow {
-                Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to.starts_with('*') => Some(to.clone()),
+                // (lfJ, K14: `*()` is the `*` operator's call, no place.)
+                Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to.starts_with('*') && !to.ends_with("()") => Some(to.clone()),
                 _ => None,
             };
 
@@ -3598,7 +3608,17 @@ fn model_arrow_events(
                                 } else if of_ref_var {
                                     format!("the reference slot {column}")
                                 } else if info.part_of.contains(&to.name()) {
-                                    format!("part of {column}")
+                                    // (lfJ, K14: the part as its borrow names it,
+                                    // `the Some payload of opt`, where every
+                                    // borrow of the ending loans names one.)
+                                    let loans: BTreeSet<usize> = ends.iter().map(|e| e.loan).collect();
+                                    let labels: Option<BTreeSet<String>> = body.model.arrow_records.iter()
+                                        .filter(|r| matches!(r.arrow, Arrow::Borrow { .. }) && r.loan.is_some_and(|l| loans.contains(&l)))
+                                        .map(|r| r.payload_label.clone()).collect();
+                                    match labels.as_ref().map(|l| l.iter().collect::<Vec<_>>()).as_deref() {
+                                        Some([one]) => styled_name_html(one),
+                                        _ => format!("part of {column}"),
+                                    }
                                 } else if info.box_payload && info.whole.contains(&to.name()) {
                                     format!("the contents of {column}")
                                 } else { column };
@@ -6765,6 +6785,14 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// lfJ (K16): whether a shared borrow of this column may still see
+    /// data inside it change, through interior mutability (`Mutex`,
+    /// `Cell`, a closure capturing one) or a generic type that may have
+    /// it: "read-only" would be false there.
+    fn interior_or_generic(&self) -> bool {
+        self.rap.may_have_interior_mut() || self.body.drops.generic(self.column_key().local)
+    }
+
     /// A write into a Box's contents (`*b = ..`, `**b = ..`): the exact
     /// place written drops its old value; the Boxes it is reached through
     /// stay as they are.
@@ -6816,6 +6844,29 @@ impl<'a> Ctx<'a> {
             if let Some(construct) = construct {
                 if !parts.iter().any(|p| p == construct) { parts.push(construct.to_owned()); }
                 continue;
+            }
+            // (lfJ, K16/D23: a closure passed to a call that returns it,
+            // `let g = keep(|| s.len())`: the column the model's borrow of
+            // these loans stores it in, g, keeps it, and the borrow.)
+            // (And a call that stores the reference it is given, `refs.extend([&s])`,
+            // as the model's arrow says: "Immutable borrow from s to refs (via
+            // extend)".)
+            if h.starts_with("closure ") {
+                // (The lender and row of these loans' borrows by h; a
+                // storing call's keeper record carries no loan of its own.)
+                let lent: BTreeSet<(String, usize)> = self.body.model.arrow_records.iter().filter(|r| r.loan.is_some_and(|l| loans.contains(&l)))
+                    .filter_map(|r| match &r.arrow { Arrow::Borrow { lender, holder: k, row, .. } if k == h => Some((lender.clone(), *row)), _ => None }).collect();
+                let kept: BTreeSet<String> = self.body.model.arrow_records.iter()
+                    .filter(|r| r.loan.is_some_and(|l| loans.contains(&l)) || matches!(&r.arrow, Arrow::Borrow { lender, row, .. } if lent.contains(&(lender.clone(), *row))))
+                    .filter(|r| h.starts_with("closure ") || r.via.as_deref().is_some_and(|v| v.trim_end_matches("()") == h.trim_end_matches("()")))
+                    .filter_map(|r| match &r.arrow {
+                        Arrow::Borrow { holder: k, .. } if !k.ends_with("()") && !k.starts_with("closure ") && !k.starts_with('<') => shown(k),
+                        _ => None,
+                    }).collect();
+                if let [k] = kept.into_iter().collect::<Vec<_>>().as_slice() {
+                    if !parts.contains(k) { parts.push(k.clone()); }
+                    continue;
+                }
             }
             let part = self.body.model.payload_holders.get(h).cloned().or_else(|| shown(h))?;
             if !parts.contains(&part) { parts.push(part); }
@@ -7726,11 +7777,17 @@ impl<'a> Ctx<'a> {
                 }
                 Fx::Init if self.rap.is_closure() => {
                     events.push("acquire");
+                    let from_call_result = |a: &Arrow| matches!(a, Arrow::Move { .. } | Arrow::Copy { .. })
+                        && self.body.model.records_of(a).any(|r| r.from_call.is_some() || r.call_result.is_some());
                     let mut captures: Vec<(String, &'static str)> = Vec::new();
                     for a in self.arrows_at(b.row) {
+                        // (lfJ, K16: a call whose result the closure is,
+                        // `let g = keep(|| s.len())`, is no capture: the
+                        // closure captures only what its body uses.)
+                        let call_result = from_call_result(a);
                         let cap = match a {
-                            Arrow::Move { from, to, .. } if to == name => shown(from).map(|f| (f, "moved")),
-                            Arrow::Copy { from, to, .. } if to == name => shown(from).map(|f| (f, "copied")),
+                            Arrow::Move { from, to, .. } if to == name && !call_result => shown(from).map(|f| (f, "moved")),
+                            Arrow::Copy { from, to, .. } if to == name && !call_result => shown(from).map(|f| (f, "copied")),
                             Arrow::Borrow { lender, holder, kind, .. } if holder == name => {
                                 let how = match LoanKind::from_fact(kind) {
                                     LoanKind::Mutable => "mutably borrowed",
@@ -7748,7 +7805,24 @@ impl<'a> Ctx<'a> {
                     if self.value_type(name, local).is_some_and(|ty| ty.resource) {
                         lines.push(hm::event_dot_acquire(name));
                     }
-                    lines.push(hm::event_dot_closure_bind_with_captures(name, &captures));
+                    // (lfJ, K16: a closure a call returns, `let g =
+                    // keep(|| …)`, borrows what the closure passed to that
+                    // call captured: the loans g holds from here, by lender.)
+                    let from_call = self.arrows_at(b.row).find_map(|a| match a {
+                        Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if to == name && from_call_result(a) =>
+                            Some(from.trim_end_matches("()").to_owned()),
+                        _ => None,
+                    });
+                    let borrows: Vec<String> = after_cell.filter(|_| captures.is_empty() && from_call.is_some())
+                        .map(|c| c.holds.iter().filter_map(|&l| self.table.loan(self.body.function, l)).map(|i| {
+                            let lender = i.columns.first().cloned().unwrap_or_else(|| i.lender.clone());
+                            let how = match i.kind { "mut" => "mutably", "unique" => "uniquely", _ => "immutably" };
+                            format!("{} ({how})", styled_name_html(&lender))
+                        }).fold(Vec::new(), |mut v, w| { if !v.contains(&w) { v.push(w); } v })).unwrap_or_default();
+                    match from_call.filter(|_| !borrows.is_empty()) {
+                        Some(call) => lines.push(format!("{n} is bound to the closure {} returned, which borrows: {}", styled_name_html(&call), borrows.join(", "))),
+                        None => lines.push(hm::event_dot_closure_bind_with_captures(name, &captures)),
+                    }
                 }
                 Fx::Init if reference_store => { events.push("acquire"); }
                 Fx::Init if self.rap.is_ref() => {
@@ -8487,6 +8561,7 @@ impl<'a> Ctx<'a> {
                             let borrowed = if self.rap.is_ref() && through { format!("the value reached through {n}") }
                                 else { format!("{n}'s {res}") };
                             lines.push(if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
+                                else if self.interior_or_generic() { format!("{borrowed} is {how} borrowed by {what}; {}", hm::shared_borrow_interior_clause(&n)) }
                                 else { format!("{borrowed} is {how} borrowed by {what}; {n} is read-only while the borrow is live") });
                             continue;
                         }
@@ -8594,8 +8669,30 @@ impl<'a> Ctx<'a> {
                         // (D23: a reference an implicit dereference made and a place
                         // keeps is borrowed by that place, `d.a`; the dereference is
                         // named only where nothing keeps its reference.)
+                        // (lfJ, K2/D23: a call that stores the reference it is
+                        // given, `refs.extend([&s])`: the place it stores it
+                        // in keeps the borrow, as the model's arrow on this row
+                        // says, "Immutable borrow from s to refs (via extend)".)
+                        let stored_keeper = holder.ends_with("()").then(|| {
+                            let callee = holder.trim_end_matches("()");
+                            let kept: BTreeSet<String> = self.body.model.arrow_records.iter().filter_map(|r| match &r.arrow {
+                                Arrow::Borrow { lender, holder: k, kind: kk, row } if *row == b.row && lends_here(lender) && LoanKind::from_fact(kk) == kind
+                                    && r.via.as_deref().is_some_and(|v| v.trim_end_matches("()") == callee)
+                                    && !k.ends_with("()") && !k.starts_with("closure ") && !k.starts_with('<') => shown(k),
+                                _ => None,
+                            }).collect();
+                            // (Only a place that exists on this row: a pattern's
+                            // binding on a later row, `match v.get(0) { Some(x)
+                            // => … }`, keeps it only if its pattern matches,
+                            // which the keeper clause says.)
+                            (kept.len() == 1).then(|| kept.into_iter().next()).flatten()
+                                .filter(|k| self.body.model.places.get(k).is_some_and(|p| p.boundaries.iter().any(|o| o.row == b.row)))
+                                .filter(|k| !pattern_row(self.body, b.row, k))
+                        }).flatten();
                         let by = if by == "an implicit dereference" {
                             self.keepers(&lend_loans).unwrap_or(by)
+                        } else if let Some(k) = stored_keeper {
+                            k
                         // (A closure lent to its own call, `add_one(5)`: the
                         // borrower is the call, not the closure.)
                         } else if by.trim_end_matches("()") == name.as_str() && holder.ends_with("()") {
@@ -8640,6 +8737,7 @@ impl<'a> Ctx<'a> {
                             } else {
                                 let what = if self.rap.holds_value() { "value" } else { "resource" };
                                 lines.push(if mutable { format!("{n}'s {what} is mutably borrowed by {by}; {n} can't be used while the borrow is live") }
+                                    else if self.interior_or_generic() { format!("{n}'s {what} is immutably borrowed by {by}; {}", hm::shared_borrow_interior_clause(&n)) }
                                     else { format!("{n}'s {what} is immutably borrowed by {by}; {n} is read-only while the borrow is live") });
                             }
                         } else if let Some(text) = iterated {

@@ -43394,7 +43394,7 @@ fn borrow_kept_after_call_ends_at_holders_last_use() {
         let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
         let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|d| d.1).collect() };
         let (call, last) = (code_row_y(&code, lent_at), code_row_y(&code, back_at));
-        // intR5: F (left failing): lfB (intR4) made flip2's first two false
+        // intR5: F, fixed in lfJ (K16, K2 keeper): lfB (intR4) made flip2's first two false
         // texts true ("borrowed by the closure passed to keep", "The closure
         // passed to keep captures s by reference"); still not g, the keeper
         // (D23, R). The third stays false: "Closure g captures: keep (moved)"
@@ -53720,15 +53720,17 @@ fn fieldless_join_keeps_ownership_explanation_1884() {
 #[test]
 fn nested_decision_names_the_borrowed_variant_payload_1884() {
     let svg = run_with_local_backend("rv3_issues/1581_letelse_ref_mut_then_if").timeline_panel_string();
-    // D39: R-required (left failing): single's release names the lender as
-    // "part of opt"; the contract's arrows use the exact projection
-    // (place_label), here the String inside opt's Some variant (single
-    // renderer).
+    // D39: R-required, fixed in lfJ (K14): single's release named the lender
+    // as "part of opt"; the contract's arrows use the exact projection
+    // (place_label), here the String inside opt's Some variant. D57
+    // template: single names it as its borrow arrow does, "the Some
+    // payload of opt" (single renderer).
     let arrows = rv_elements(&svg, "binding>opt@L4:arrow:mutable_die");
     // (D40.2, single: the two identical releases are one arrow.)
     assert_eq!(arrows.len(), 1);
     for (_, text, ..) in arrows {
-        assert!(text.contains("binding's mutable borrow of the String inside opt's Some variant ends"), "{text}");
+        assert!(text.contains("binding's mutable borrow of the Some payload of opt ends"), "{text}");
+        assert!(!text.contains("part of opt"), "{text}");
         assert!(!text.contains("binding's mutable borrow ends"), "{text}");
     }
 }
@@ -55712,7 +55714,7 @@ fn p4_call_result_survives_sibling_call() {
 
 #[test]
 fn p4_call_returned_closure_keeps_unique_immutable_capture() {
-    // D39: F (left failing): x@L150 says "x is captured by a unique
+    // D39: F, fixed in lfJ (K16): x@L150 said "x is captured by a unique
     // immutable borrow in closure keep()" and "… uniquely borrowed by
     // closure keep": keep is a function; the closure passed to keep
     // captures x and keep returns it into g (same root cause as flip2's F
@@ -55870,7 +55872,7 @@ fn p4_closure_capture_transfer_and_fate() {
 
 #[test]
 fn p4_closure_review_shared_receiver_text() {
-    // D39: F (left failing): for `g` capturing a Mutex / RwLock by shared
+    // D39: F, fixed in lfJ (K16): for `g` capturing a Mutex / RwLock by shared
     // reference (`*m.lock().unwrap() += 1` in its body), single says "g is
     // read-only while the borrow is live" at the call, though the call
     // changes data reached through that shared borrow (interior

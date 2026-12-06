@@ -1871,7 +1871,9 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
     let expression = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
     let written = match symbol {
         "[]" => expression.contains('['),
-        "*" => expression.starts_with('*'),
+        // (lfJ, K14: `*` is a dereference only for `deref`; `mul`'s is the
+        // binary `x * y`.)
+        "*" if matches!(item.as_str(), "deref" | "deref_mut") => expression.starts_with('*'),
         "-" | "!" if matches!(item.as_str(), "neg" | "not") => expression.starts_with(symbol),
         _ => expression.contains(symbol),
     };
