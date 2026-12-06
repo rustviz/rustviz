@@ -4515,9 +4515,6 @@ fn model_arrow_events(
                 // payload goes on, never "the result of c()" whole. The call
                 // as the walk's `callable_result` wording names it, `c()`, or
                 // "the inline closure" for one written in place.)
-                if std::env::var("RV3_ADEBUG").is_ok_and(|v| v == row.to_string()) {
-                    eprintln!("ADEBUG L{row} {arrow:?} callable={callable:?} try_call={try_call:?} srcs={:?}", recs.iter().map(|r| (r.source_place.clone(), r.at.clone(), r.wrapped_in.clone(), r.destination_label.clone(), r.destination_part.clone(), r.value_type)).collect::<Vec<_>>());
-                }
                 if let Some((variant, written)) = recs.iter().find_map(|r| r.source_place.as_ref().filter(|p| p.projection.is_empty())
                         .and_then(|p| body.try_payloads.get(&p.local))).and_then(|(_, payload, call)| {
                         let variant = match *payload { "Ok value" => "Ok", "Some value" => "Some", _ => return None };
@@ -5983,13 +5980,6 @@ pub(super) fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &s
     // before the end, flow-sensitively, `Cell::holds`, and that is one of
     // the ending loans, the holder holds that one: no alternative.)
     let ending: BTreeSet<usize> = ends.iter().map(|e| e.loan).collect();
-    if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == holder) {
-        eprintln!("BDEBUG-PL {holder} L{row} flow_only={flow_only} ending={ending:?} paths={:?} contents={:?} guard={:?} all_ends={:?}",
-            ends.iter().map(|e| (e.path.is_some(), e.conditional)).collect::<Vec<_>>(),
-            ends.iter().flat_map(|e| e.holders.iter().filter(|h| h.place.name == holder)).map(|h| (h.contents.clone(), h.proven, h.live)).collect::<Vec<_>>(),
-            body.guard_loans,
-            body.model.ends.iter().filter(|e| e.row == row).map(|e| (e.loan, format!("{:?}", e.reason), e.holders.iter().map(|h| (h.place.name.clone(), h.live, h.through_referent, h.last_use, h.reassigned_here, h.repointed_away)).collect::<Vec<_>>(), e.why.len())).collect::<Vec<_>>());
-    }
     // (Only where the paths have joined: an end inside one arm, the `None`
     // arm of a match whose guard ran `r = &s`, reaches another arm's loan by
     // the borrow checker's edges alone, which the flow follows too.)
@@ -9081,13 +9071,6 @@ impl<'a> Ctx<'a> {
                         !ats.is_empty() && ats.iter().all(|at| Some(*at) != own_at.as_ref() && (other(at, false) || sibling_block(at, false)))
                             && ats.iter().any(|at| other(at, true) || sibling_block(at, true))
                     };
-                    if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == *name) {
-                        for a in self.arrows_at(b.row) {
-                            let ats: Vec<&String> = self.body.model.arrow_records.iter().filter(|r| r.arrow == *a).filter_map(|r| r.at.as_ref()).collect();
-                            eprintln!("BDEBUG-LEND {name} L{} own_at={own_at:?} arrow={a:?} ats={ats:?} elsewhere={} others={:?}", b.row, elsewhere(&a),
-                                self.place.boundaries.iter().filter(|o| o.row == b.row).map(|o| (o.leg.clone(), o.at.map(|l| format!("{l:?}")), o.effects.clone())).collect::<Vec<_>>());
-                        }
-                    }
                     let mut row_arrows: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| !elsewhere(a)).collect();
                     // (tr3: a part's loan is first said as lent to the call it
                     // is passed to, then the place that keeps the result.)
@@ -9983,10 +9966,6 @@ impl<'a> Ctx<'a> {
                                                     && e.holders.iter().any(|h| h.place.name == *name))
                                                 .filter_map(|e| call_of(e.loan).filter(|(a, _)| *a == at).map(|(_, l)| styled_name_html(&l))).collect();
                                         }
-                                    }
-                                    if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == *name) {
-                                        eprintln!("BDEBUG-TIED {name} L{} loan={} tied={tied_alternatives:?} recs={:?}", b.row, end.loan,
-                                            self.body.model.arrow_records.iter().filter(|r| r.loan == Some(end.loan)).map(|r| (r.arrow.clone(), r.tied_lenders.clone())).collect::<Vec<_>>());
                                     }
                                     let (possible, earlier) = if possible.is_empty() && tied_alternatives.len() > 1 {
                                         (tied_alternatives.into_iter().collect::<Vec<_>>(), earlier)
@@ -11855,9 +11834,6 @@ pub(super) fn placeless_columns(vd: &VisualizationData) -> BTreeSet<u64> {
     })
 }
 
-/// The columns of bindings that never get a value because every write of
-/// them lies past a call that never returns (`never_initialized`): they
-/// have no line and no mark, so no column; their rows' marks say why.
 thread_local! {
     /// lfM (D62): notes for column header labels, by column hash, from the
     /// last `render` (a never-runs note in a function that draws nothing).
@@ -11869,6 +11845,9 @@ pub(super) fn take_header_notes() -> BTreeMap<u64, Vec<String>> {
     HEADER_NOTES.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
 }
 
+/// The columns of bindings that never get a value because every write of
+/// them lies past a call that never returns (`never_initialized`): they
+/// have no line and no mark, so no column; their rows' marks say why.
 pub(super) fn hidden_columns(vd: &VisualizationData) -> BTreeSet<u64> {
     BODIES.with(|cell| {
         let bodies = cell.borrow();
@@ -12190,9 +12169,6 @@ fn render_with(
             let identity_ends = std::mem::take(&mut *ctx.identity_ends.borrow_mut());
             let stated_ends = std::mem::take(&mut *ctx.stated_ends.borrow_mut());
             let bare_exits = std::mem::take(&mut *ctx.bare_exits.borrow_mut());
-            if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == *rap.name()) {
-                eprintln!("BDEBUG {} L{} leg={:?} structure={} arms={:?} effects={:?} events={events:?} lines={lines:?}", rap.name(), b.row, b.leg, b.structure, b.arms, b.effects);
-            }
             if events.is_empty() { skipped(b, "no_clause"); continue; }
             // M0 (W1): a reference slot given a value by a store into the
             // place that contains it (`o.inner = other;` for `o.inner.r`)
