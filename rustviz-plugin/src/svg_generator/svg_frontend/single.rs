@@ -9777,6 +9777,23 @@ pub(super) fn column_extents(vd: &VisualizationData) -> BTreeMap<u64, (i64, i64)
     })
 }
 
+/// lfF: the columns the single renderer draws nothing for because the
+/// model has no place for them (a `static` the facts don't name, D40.3/D34:
+/// `let g = GREETING;` states the static on g's own mark). They get no
+/// layout slot and no header: a label over an empty column reads as a
+/// variable that exists and does nothing.
+pub(super) fn placeless_columns(vd: &VisualizationData) -> BTreeSet<u64> {
+    BODIES.with(|cell| {
+        let bodies = cell.borrow();
+        vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, t)| {
+            let start = vd.fn_source_lines.get(&hash)?;
+            let body = bodies.iter().find(|b| b.function.body == start.body)?;
+            body.model.column_place(t.resource_access_point.name(), vd.row_layout.column_locals.get(&hash), vd.row_layout.synthetic_places.get(&hash))
+                .is_none().then_some(hash)
+        }).collect()
+    })
+}
+
 /// The columns of bindings that never get a value because every write of
 /// them lies past a call that never returns (`never_initialized`): they
 /// have no line and no mark, so no column; their rows' marks say why.

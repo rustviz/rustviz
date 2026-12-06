@@ -967,8 +967,11 @@ fn compute_column_layout<'a>(
     // collide visually. Within a group, hashes are sorted to keep
     // declaration order.
     let mut by_fn: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+    // (lfF: no slot for a column the single renderer draws nothing for,
+    // `single::placeless_columns`.)
+    let placeless = if single::enabled() { single::placeless_columns(visualization_data) } else { BTreeSet::new() };
     for (hash, timeline) in visualization_data.timelines.iter() {
-        if matches!(timeline.resource_access_point, ResourceAccessPoint::Function(_)) {
+        if matches!(timeline.resource_access_point, ResourceAccessPoint::Function(_)) || placeless.contains(hash) {
             continue;
         }
         let fn_line = visualization_data.fn_start_lines.get(hash).copied().unwrap_or(0);
@@ -1117,7 +1120,7 @@ fn compute_column_layout<'a>(
         match timeline.resource_access_point {
             ResourceAccessPoint::Function(_) => {},
             _ => {
-                let root_data = resource_owners_layout.get(h).unwrap();
+                let Some(root_data) = resource_owners_layout.get(h) else { continue };
                 update_timeline_data(&mut timeline.history, &trees[h], root_data);
             }
         }
