@@ -7838,6 +7838,18 @@ impl<'a> Ctx<'a> {
                         let moved: Vec<String> = moved_parts.iter().map(|m| styled_name_html(m)).collect();
                         lines.push(format!("{} is given a new value. Its previous {} {} moved out earlier. The previous value needs no further drop at this store",
                             styled_name_html(&star), moved.join(" and "), if moved.len() > 1 { "were" } else { "was" }));
+                    } else if reassign_drops.iter().any(|d| d.how == "drops_rest" || d.how == "drops_if_init") {
+                        // lfJ (K15): parts of the old value may have been
+                        // moved out on a path into the store (drop
+                        // elaboration drops the rest, or a flag decides): only
+                        // the initialized parts are dropped, never "the old
+                        // value" as a whole.
+                        events.push("owner_drop_at_reassign");
+                        let flag = if reassign_drops.iter().any(|d| d.flag || d.how == "drops_if_init") {
+                            " A runtime drop flag tracks which parts still need to be dropped."
+                        } else { "" };
+                        lines.push(format!("{} acquires ownership of a new resource. Rust drops the initialized parts of its previous value.{flag}",
+                            styled_name_html(&self.body.deref_writes.get(&(name.to_owned(), b.row)).cloned().unwrap_or_else(|| star.clone()))));
                     } else {
                         if !reassign_drops.is_empty() {
                             events.push("owner_drop_at_reassign");
@@ -9669,7 +9681,9 @@ impl<'a> Ctx<'a> {
                         && i.from.starts_with(&format!("{name}.")) && i.row == b.row && self.body.model.exec_key(i.id.occurrence.at) < self.body.model.exec_key(at)
                         && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local)))
                         .map(|i| styled_name_html(&i.from)).fold(Vec::new(), |mut v, p| { if !v.contains(&p) { v.push(p); } v })).unwrap_or_default();
-                    events.push("owner_drop_at_reassign");
+                    // (lfJ, K15: a store that drops nothing is no drop mark,
+                    // as `rv_attrs` names it for the same event, mf7.)
+                    events.push("reassign_no_drop");
                     let text = if !read_out.is_empty() {
                         format!("The right-hand side moved {} out of {n}'s previous value before this assignment, so the assignment drops nothing", and_list(&read_out))
                     } else if !moved.is_empty() {
@@ -9690,7 +9704,18 @@ impl<'a> Ctx<'a> {
                     let moved_star_here = proj_moves.iter().any(|(f, _)| f == &format!("*{name}"));
                     if box_deref_overwrite {
                         events.push("owner_drop_at_reassign");
-                        lines.push(self.box_payload_overwrite(name, b.row));
+                        // (lfJ, K15: only the initialized parts, where parts
+                        // may have been moved out.)
+                        let rest: Vec<_> = b.drops.iter().filter(|d| d.at_reassign && (d.how == "drops_rest" || d.how == "drops_if_init")).collect();
+                        if rest.is_empty() {
+                            lines.push(self.box_payload_overwrite(name, b.row));
+                        } else {
+                            let flag = if rest.iter().any(|d| d.flag || d.how == "drops_if_init") {
+                                " A runtime drop flag tracks which parts still need to be dropped."
+                            } else { "" };
+                            let written = self.body.deref_writes.get(&(name.to_owned(), b.row)).cloned().unwrap_or_else(|| format!("*{name}"));
+                            lines.push(format!("{} acquires ownership of a new resource. Rust drops the initialized parts of its previous value.{flag}", styled_name_html(&written)));
+                        }
                         if before.is_some_and(|p| p.init == "own" && !p.partial) {
                             draw_drop = true;
                         }
@@ -9919,7 +9944,9 @@ impl<'a> Ctx<'a> {
                 // the Box itself wasn't moved, and its allocation is freed
                 // here, F024.)
                 lines.push(hm::event_dot_box_contents_moved_go_out_of_scope(name, true));
-                if dropped_fact && can_draw_drop { draw_drop = true; }
+                // (lfJ, K15/D42: its allocation is freed here, a drop of the
+                // partly moved Box, so its mark shows it, as below.)
+                if dropped_fact && (can_draw_drop || before.is_some_and(|p| p.init == "partly")) { draw_drop = true; }
             // An array some elements of which were moved out (the scope
             // end's `ScopeArray`): what each element still drops. (Whether
             // a maybe-moved element still holds its value is a drop flag's
@@ -9943,7 +9970,9 @@ impl<'a> Ctx<'a> {
                 });
                 // (The scope note still says the initialized parts remaining
                 // are dropped: these clauses name which.)
-                if drops && dropped_fact && can_draw_drop { draw_drop = true; }
+                // (lfJ, K15/D42: a partly moved array's remaining elements
+                // dropped here are a drop its mark shows, as for a struct.)
+                if drops && dropped_fact && (can_draw_drop || before.is_some_and(|p| p.init == "partly")) { draw_drop = true; }
             // Every payload the place still had was moved out on each path
             // that reaches here (the scope end's refined effect is empty).
             } else if let Some(split) = row_end.as_ref().filter(|e| e.effect == crate::facts::ScopeDrop::Empty && e.has_value && needs_drop)

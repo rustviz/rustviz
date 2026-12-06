@@ -6840,6 +6840,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         LookupResult::Exact(mpi) => rest_how(&mut rt, &runtime, false, mpi),
                         LookupResult::Parent(_) => "drops",
                     };
+                    // lfJ (K15): an Option overwritten where every path into
+                    // the store gives it None or a moved-out value
+                    // (`runtime::previous_option`, as the replacement's
+                    // `ReplacementDrop` reads it) drops nothing: its payload
+                    // is "maybe uninitialized" only because None has none,
+                    // not because a part is still held.
+                    let previous_none = at_reassign && how != "nothing_to_drop" && !runtime.is_empty() && runtime.iter()
+                        .all(|&site| super::runtime::previous_option(tcx, &rt_body, site, *place, &executes, &rt_md).is_some());
+                    let how = if previous_none { "nothing_to_drop" } else { how };
                     let also_on_exits: Vec<usize> = shared.iter().map(|(r, _)| *r).collect();
                     // A Box's contents are dropped before its allocation is
                     // freed; a struct's summary drop comes before its fields'.
@@ -6922,6 +6931,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             }
                         }
                         for (n, h, also, dropped) in items {
+                            // (lfJ: nor do its parts, where the previous value
+                            // is None or moved out on every path.)
+                            let h = if previous_none { "nothing_to_drop" } else { h };
                             let mut ev = cx.place_ev(loc, place.local, Fact::Drop { path: n, how: h, at_reassign, early_exit, also_on_exits: also });
                             ev.1.drop_route = route;
                             ev.1.drop_place = Some(TransientPlace::new(tcx, dropped));

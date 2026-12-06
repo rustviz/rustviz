@@ -52581,8 +52581,8 @@ fn scope_review_partial_field_drops_have_triangles() {
     let svg = run_with_local_backend("known_bugs/1711_struct_inner_moves").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     check_review_tip(&svg, "p.a@L6:dot:move", &["part of p.a", "p.a[0]"], &["p.a's resource is moved"]);
-    // D39/D57: R-required (left failing): p.a@L9 drops p.a[1] and p.q@L9
-    // frees p.q's heap allocation, but their scope-end dots have no drop
+    // D39/D57: R-required, fixed in lfJ (K15): p.a@L9 drops p.a[1] and p.q@L9
+    // frees p.q's heap allocation; their scope-end dots had no drop
     // triangle (D42: a dropped drop marker is a regression).
     for name in ["p.a", "p.q"] {
         let id = format!("{name}@L9:dot:owner_go_out_of_scope");
@@ -52674,7 +52674,7 @@ fn p4_write_replacement_drops_only_the_initialized_box_and_array_parts() {
     // the drop flag, boxed.1's drops its old value.
     check_review_tip(&svg, "boxed.0@L53:dot:", &["boxed.0 acquires ownership of a new resource", "runtime drop flag"], &[]);
     check_review_tip(&svg, "boxed.1@L53:dot:", &["the value held in the previous value of (*boxed).1 is dropped here"], &[]);
-    // D39/D57: F (left failing): boxed@L53 says "The old value at *boxed is
+    // D39/D57: F, fixed in lfJ (K15): boxed@L53 said "The old value at *boxed is
     // dropped and the replacement is stored there", and the nested fixture's
     // p.q@L22 says the same of *p.q. True: only the initialized parts of the
     // old value are dropped (boxed.0's only if the branch didn't move it,
@@ -52770,8 +52770,11 @@ fn p4_write_review_partial_replacements_drop_the_remaining_parts() {
         &["no branch above moved it", "moved out in at least one branch"]);
     let payload = rv_elements(&svg, "boxed_array@L49:dot:").into_iter().find(|(id, ..)| id.contains("owner_drop_at_reassign"))
         .expect("replacement drop on the Box payload");
+    // (lfJ, K15: was "The old value at *boxed_array is dropped and the
+    // replacement is stored there", false on the `take` path, which moved
+    // element 0 out: only the initialized parts are dropped, a flag decides.)
     assert_review_title(&payload.1, &["*boxed_array acquires ownership of a new resource",
-        "Rust drops the initialized parts of its previous value", "runtime drop flag"], &["frees its heap allocation"]);
+        "Rust drops the initialized parts of its previous value", "runtime drop flag"], &["frees its heap allocation", "The old value at *boxed_array is dropped and"]);
     let exhausted = rv_elements(&svg, "exhausted@L63:dot:");
     assert!(exhausted.iter().any(|(_, tip, ..)| tip.contains("exhausted acquires ownership")), "{exhausted:?}");
     assert!(exhausted.iter().all(|(id, ..)| !id.contains("owner_drop_at_reassign")), "{exhausted:?}");
