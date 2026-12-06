@@ -885,9 +885,9 @@ mod tests {
             format!("• {t} immutably borrows a value. {t} is bound to a copyable value. {t} is a shared reference to an element of {v}."),
             format!("• On the {some} path: Copy from the payload to {t}."),
             format!("• {t} is immutably borrowed by {p}; {t} is read-only while the borrow is live."),
-            format!("• {t} is no longer immutably borrowed. This borrow ends when {p} returns."),
             format!("• {t}'s immutable borrow ends; this is the borrow of {v}."),
             format!("• This is the last use of this reference in {t} on this path. {t} goes out of scope."),
+            format!("• {t} is no longer immutably borrowed. This borrow ends when {p} returns."),
         ]);
     }
 
