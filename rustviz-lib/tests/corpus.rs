@@ -31083,10 +31083,11 @@ fn closure_receiver_and_result_are_separate() {
     // Both Fn::call sites return separate Strings and borrow the same
     // receiver. They move neither the closure nor its captured reference.
     for (row, receiver) in [(123, "first"), (124, "second")] {
-        let received = format!("{receiver} acquires ownership of the resource c() returns");
-        for id in [format!("c>{receiver}@L{row}:arrow:move"), format!("{receiver}@L{row}:dot:acquire")] {
-            check_review_tip(&svg, &id, &[&received], &["Move from c to"]);
-        }
+        // (lfM: the dot names the callee as written, `c returns` (D17, as
+        // fnonce_result_dot_and_arrow_show_ownership pins it); the arrow, the
+        // call, `c() returns`, as the aggregate table's entry for this file.)
+        check_review_tip(&svg, &format!("c>{receiver}@L{row}:arrow:move"), &[&format!("{receiver} acquires ownership of the resource c() returns")], &["Move from c to"]);
+        check_review_tip(&svg, &format!("{receiver}@L{row}:dot:acquire"), &[&format!("{receiver} acquires ownership of the resource c returns")], &["Move from c to"]);
     }
 }
 
@@ -41007,7 +41008,10 @@ fn return_drops_what_the_branch_owns() {
 #[test]
 fn drops_at_exits_not_at_unreached_braces() {
     // Its wording at an exit ("at the end of the block") is #553's.
-    const TEMP: &str = "(temporary) goes out of scope …";
+    // (lfM, D27/D39: migrated; a temporary's drop doesn't say "goes out of
+    // scope": "…, the temporary created by String::from("c"), is dropped
+    // here", on each exit's row.)
+    const TEMP: &str = "the temporary created by String::from(\"c\"), is dropped here…";
     for (name, drop, rows) in [
         ("exit_branch_local_return", "x goes out of scope. Its resource is dropped.", &["return t.len() + x.len();"][..]),
         ("exit_arm_local_return", "s goes out of scope. Its resource is dropped.", &["return s.len() + y.len() + t.len();"][..]),
@@ -41015,11 +41019,9 @@ fn drops_at_exits_not_at_unreached_braces() {
         ("exit_branch_local_nested", "x goes out of scope. Its resource is dropped.", &["return x.len();", "return 2;"][..]),
         ("exit_branch_local_moved", "s goes out of scope. Its resource is dropped.", &["return u.len() + s.len();"][..]),
         ("exit_loop_body_all_exit", "w goes out of scope. Its resource is dropped.", &["break;", "continue;"][..]),
-        // D39: R-required (left failing); single states the continue path's
-        // drop of v on the loop's unreached `}` (L29), not on the `continue`
-        // row (contract Drop: exit path, a D10 dot on the exit row; f's w
-        // above gets it right). The L29 dot also restates the break path's
-        // drop "here", which already happened at L26 (single renderer).
+        // lfM (R3, D54.1 extended): fixed; the continue path's drop of v is
+        // on the `continue` row, and the unreached `}` (L29) restates
+        // nothing. (Was: both stated "here" on L29.)
         ("exit_loop_body_all_exit", "v goes out of scope. Its resource is dropped.", &["5 => break,", "_ => continue,"][..]),
         ("exit_loop_body_temporary", TEMP, &["break;", "continue;"][..]),
         ("exit_branch_local_panic", "t goes out of scope. Its resource is dropped.", &["panic!(\"bad {}\", t);"][..]),
@@ -41030,7 +41032,7 @@ fn drops_at_exits_not_at_unreached_braces() {
         let rv = run_with_local_backend(name);
         let (code, timeline) = (rv.code_panel_string(), rv.timeline_panel_string());
         let mut got: Vec<f64> = match drop.strip_suffix('…') {
-            Some(prefix) => dots_where(&timeline, |lines| lines.iter().any(|l| l.starts_with(prefix))),
+            Some(prefix) => dots_where(&timeline, |lines| lines.iter().any(|l| l.contains(prefix))),
             None => dots_listing_tooltip(&timeline, drop),
         }.into_iter().map(|(_, y)| y).collect();
         got.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -50022,20 +50024,26 @@ fn review_named_sequential_field_ends() {
         assert!(lender_dots.iter().position(|(_, _, tip)| tip.contains("no longer immutably borrowed")).is_none_or(|end| lent.unwrap() < end),
             "{lender}: {lender_dots:?}");
     }
-    let ends: Vec<_> = dots.iter().filter(|(_, _, t)| t.contains("borrow") && (t.contains("ends") || t.contains("no longer keeps")))
-        .map(|(_, _, t)| t.as_str()).collect();
+    // lfM (R1/G5, D39/D57: migrated). The L4 reference came from
+    // `longest(&s, &t)`, so it could refer to s or t: its two loans end
+    // together on one G5 line, never "this is the borrow of s" (definite).
+    // The count is of end statements, not of their reason sentences ("For
+    // the shared borrow of … : …", REL.C3), which the old pin counted with
+    // them.
+    let ends: Vec<_> = dots.iter().filter(|(_, _, t)| !t.starts_with("For the ") && t.contains("borrow")
+        && (t.contains(" ends") || t.contains("none of them stays borrowed"))).map(|(_, _, t)| t.as_str()).collect();
     assert_eq!(ends.len(), 3, "{ends:?}");
-    for expected in ["The reference in h.r no longer keeps its possible lenders borrowed (s or t)", "h.r's immutable borrow of t ends", "h.r's immutable borrow of u ends"] {
-        // D39: retired; contract fact REL.C3 is stated in other words (the count above still holds) (single renderer)
+    for expected in ["The earlier reference in h.r can refer to s or t; none of them stays borrowed through h.r after this",
+        "h.r's immutable borrow ends; this is the borrow of t", "h.r's immutable borrow ends; this is the borrow of u"] {
+        assert!(ends.iter().any(|t| t.contains(expected)), "{expected}: {ends:?}");
     }
-    // D39/D57: R-required (left failing): h.r>s@L6 (and h.r>u) say "If h.r
-    // holds a shared borrow affecting s, that borrow ends here", a hedge the
-    // contract forbids where G5 wording is wanted: the earlier reference
-    // could point to s or t (longest), and both stay restricted only while
-    // borrowed through other references.
+    assert!(!ends.iter().any(|t| t.contains("this is the borrow of s")), "{ends:?}");
+    // The arrows from h.r to s (and to t, for the L4 loan) state the end
+    // without claiming h.r holds that loan: the hedge (the earlier
+    // reference may have pointed there) or D2's lifetime reason.
     let arrow = tooltip_of_id(&svg, "h.r>s@L6:arrow:static_die").unwrap();
-    assert!(!arrow.contains("The reference may point into either"), "{arrow}");
-    assert!(arrow.contains("The earlier reference in h.r no longer keeps s or t borrowed. The borrow checker can still restrict both through other references"), "{arrow}");
+    assert!(!arrow.contains("h.r's shared borrow of s ends"), "{arrow}");
+    assert!(arrow.contains("If h.r holds a shared borrow affecting s") || arrow.contains("The borrow checker kept s borrowed until h's last use"), "{arrow}");
 }
 
 #[test]
@@ -52794,13 +52802,12 @@ fn scope_review_let_else_dots_describe_the_selected_pattern() {
         &["so only opts[1] is dropped", "drop flag", "payload of opts[0] was moved out"]);
     check_review_tip(&svg, "opts@L34:dot:owner_go_out_of_scope", &["payload of opts[0] was moved out"], &["opts[0] holds None"]);
     let svg = run_with_local_backend("let_else_exit_drops_906").timeline_panel_string();
-    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
-    check_review_tip(&svg, "o@L52:dot:owner_go_out_of_scope", &[retired("None carries no payload")], &["payload was moved out"]);
-    // D39/D57: R-required (left failing): the `continue` at L52 leaves the
-    // pass on the None path, but single states its scope end on the Some
-    // path's L54 dot ("If the loop goes on through the `continue` at L52, …
-    // None carries no payload"); D10/D47.1 put an exit's end on its own row
-    // (jg1's drops_at_exits_not_at_unreached_braces root cause).
+    // lfM (R3, D54.1 extended to `continue`): fixed. The `continue` at L52
+    // leaves the pass on the None path; its scope end is on L52 (one dot per
+    // spot: o's fork dot there, the one-line `let … else`'s), not on the Some
+    // path's L54 dot.
+    assert!(rv_elements(&svg, "o@L52:dot:").iter().any(|(_, t, ..)| t.contains("If the loop goes on through the `continue` at L52, o goes out of scope here")
+        && !t.contains("payload was moved out")), "{:?}", rv_elements(&svg, "o@L52:dot:"));
     // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
     check_review_tip(&svg, "o@L54:dot:owner_go_out_of_scope", &[retired("For Some, the String payload was moved out")], &["None carries no payload"]);
 }
@@ -62294,9 +62301,11 @@ fn single_n2_notes_follow_compiler_reachability() {
     // or a later one, the note isn't put on an earlier mark (G6). (D46.4,
     // migrated per D39: with no function header, it has no home: the census
     // lists it, `no_home`.)
-    assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
+    // (lfM, D62: b exists only in the dead `else`, so its column header,
+    // a label rv3 draws, carries the note; no timeline mark above it does.)
+    assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.kind != "header" && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
     assert!(common::marks::marks(&svg).iter().all(|m| m.kind != "note"), "D44: no margin glyphs");
-    assert!(stated_nowhere("n2_note_lanes", 69, &["the code from L68 to L69 never runs"]), "D46.4: L69's note not listed as no_home");
+    assert!(tooltip_of_id(&svg, "hdr:b").is_some_and(|t| t.contains("the code from L68 to L69 never runs")), "D62: L69's note on b's header");
 }
 
 // N2 censuses: a `let … else` binding's note is owed on the row its store
@@ -68961,4 +68970,39 @@ fn nh2_a_loop_that_draws_nothing_is_exempt_from_its_note() {
     forbid_on(&rv.timeline_panel_string(), "", &["Inside spin:"]);
     let judged = common::contract::check("never_fn_call_1553", &rv.timeline_panel_string(), &contract);
     assert!(judged.iter().filter(|j| j.kinds.iter().any(|k| k == "note:loop")).all(|j| j.missing.is_empty()), "NOTE.LOOP still missing");
+}
+
+/// cx-rv3-lfM: false text the lfM rules remove, each witnessed.
+/// - c10_01 (Book review): the comparison `item > largest` reborrows through
+///   largest for its evaluation only; largest keeps its own borrow until it
+///   is returned (probe c10_01_comparison_borrow.rs: a push before
+///   largest's last use is E0502). Never "no longer borrowed through
+///   largest". c4_07/c4_09: the `for` loop's iterator's borrow through s is
+///   named by D61's exhaustion sentence, not as s's.
+/// - 1529: `v.get(0)` takes `&self`; the mutable loan on that row is
+///   last_mut's.
+/// - 1482: r's scope end kills the `&mut *r` reborrow while v keeps the
+///   `&mut a` it was made through; nothing is released at r's `}`.
+#[test]
+fn lfm_wave1_states_no_false_text() {
+    let c10 = run_with_local_backend("book/c10_01_largest_generic").timeline_panel_string();
+    let tip = tooltip_of_id(&c10, "largest@L4:dot:static_lend+static_reacquire").unwrap_or_default();
+    assert!(!tip.contains("no longer borrowed through largest") && tip.contains("The borrow the comparison"), "{tip}");
+    for name in ["book/c4_07_first_word_loop", "book/c4_09_first_word_str"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        for (id, tip, ..) in rv_elements(&svg, "s@L7:dot:") {
+            assert!(!tip.contains("points to is no longer borrowed through s"), "{name} {id}: {tip}");
+        }
+    }
+    let v = run_with_local_backend("same_line_borrows_1529").timeline_panel_string();
+    for (id, tip, ..) in rv_elements(&v, "v@L35:") {
+        assert!(!tip.contains("v's resource is mutably borrowed by get") && !tip.contains("v is passed to get by mutable reference"), "{id}: {tip}");
+    }
+    let r = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
+    for row in [19, 22] {
+        for (id, tip, ..) in rv_elements(&r, &format!("r@L{row}:")) {
+            assert!(!tip.contains("borrow of the data behind r ends") && !tip.contains("its holder v doesn't use it again"), "{id}: {tip}");
+        }
+    }
+    assert!(rv_elements(&r, "v@L22:dot:mutable_die").is_empty(), "v keeps the `&mut a` it was given through r");
 }

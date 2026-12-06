@@ -2507,6 +2507,18 @@ pub(super) fn drop_target(id: &crate::facts::draw_model::EffectId, var: &str, li
     if enabled() { OUT.with(|cell| cell.borrow_mut().drop_targets.insert(id.clone(), (crate::expr_visitor_utils::display_text(var), line, None))); }
 }
 
+/// lfM (R3): the drops targeted at `var`'s mark on `from` that `to` maps
+/// to another line of `var` (an exit's own row) are stated there.
+pub(super) fn retarget_drops(var: &str, from: usize, to: &dyn Fn(&crate::facts::draw_model::EffectId) -> Option<usize>) {
+    if !enabled() { return; }
+    let var = crate::expr_visitor_utils::display_text(var);
+    OUT.with(|cell| for (id, target) in cell.borrow_mut().drop_targets.iter_mut() {
+        if target.0 == var && target.1 == from && target.2.is_none() {
+            if let Some(line) = to(id) { target.1 = line; }
+        }
+    });
+}
+
 /// D46: a note with no column beside it went to `home`.
 pub(super) fn note_home(fn_line: usize, kind: &'static str, home: Home) {
     if enabled() { OUT.with(|cell| cell.borrow_mut().note_homes.push((fn_line, kind, home))); }

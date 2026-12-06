@@ -4483,7 +4483,17 @@ fn model_arrow_events(
                 }
                 if let Some(f) = &callable {
                     let receiver = if is_caller(&to_name) { "The caller".to_owned() } else { styled_name_html(&to_name) };
-                    titles.insert(id, format!("{receiver} receives the value returned by {}", styled_name_html(f)));
+                    // (lfM, R7, D17: a closure call's whole result that needs
+                    // drop, moved into a binding, is owned by it: "first
+                    // acquires ownership of the resource c() returns".)
+                    // (Only the whole result into the column itself: not one
+                    // put in an array, an `Ok` or a field first, nor a `?`'s.)
+                    let owned = !is_caller(&to_name) && matches!(arrow, Arrow::Move { .. }) && !copied
+                        && recs.iter().all(|r| r.wrapped_in.is_none() && r.destination_part.is_none() && r.destination_label.is_none()
+                            && !r.staged_branch_result && r.source_place.as_ref().is_none_or(|p| !body.try_payloads.contains_key(&p.local)))
+                        && rec.is_some_and(|r| r.call_result.as_ref().is_none_or(|o| o.projection.is_empty()) && r.value_type.is_some_and(|t| t.resource && !t.copy));
+                    titles.insert(id, if owned { format!("{receiver} acquires ownership of the resource {} returns", styled_name_html(&format!("{f}()"))) }
+                        else { format!("{receiver} receives the value returned by {}", styled_name_html(f)) });
                 }
                 // (A closure moved into its own call, `f()` of an `FnOnce`.)
                 // (Not a call's result into a column of the same name, `let
@@ -4498,6 +4508,49 @@ fn model_arrow_events(
                 if try_call.is_some() {
                     if let Some(t) = body.model.transfers.iter().find(|t| t.column == to_name && t.row == row && recs.iter().any(|r| r.at.as_deref() == Some(&format!("{:?}", t.at)))) {
                         titles.insert(id, transfer_title(body, t, &t.leg, None));
+                    }
+                }
+                // (lfM, R7/D22: a closure call's result taken apart by `?`,
+                // `return c()?` or `let text = (|| Some(…))()?`: only the
+                // payload goes on, never "the result of c()" whole. The call
+                // as the walk's `callable_result` wording names it, `c()`, or
+                // "the inline closure" for one written in place.)
+                if std::env::var("RV3_ADEBUG").is_ok_and(|v| v == row.to_string()) {
+                    eprintln!("ADEBUG L{row} {arrow:?} callable={callable:?} try_call={try_call:?} srcs={:?}", recs.iter().map(|r| (r.source_place.clone(), r.at.clone(), r.wrapped_in.clone(), r.destination_label.clone(), r.destination_part.clone(), r.value_type)).collect::<Vec<_>>());
+                }
+                if let Some((variant, written)) = recs.iter().find_map(|r| r.source_place.as_ref().filter(|p| p.projection.is_empty())
+                        .and_then(|p| body.try_payloads.get(&p.local))).and_then(|(_, payload, call)| {
+                        let variant = match *payload { "Ok value" => "Ok", "Some value" => "Some", _ => return None };
+                        Some((variant, call.clone()?))
+                    }) {
+                    let inline = written.starts_with('(') && written.contains('|');
+                    let call = match &callable {
+                        Some(c) if !inline => Some(styled_name_html(&format!("{c}()"))),
+                        _ if inline => Some("the inline closure".to_owned()),
+                        // (A closure column called by name, `c()?`, whose
+                        // result the `?`'s binding returns.)
+                        _ if column(&written).and_then(|ty| ty.extract_rap().map(|r| r.is_closure())).unwrap_or(false) => Some(styled_name_html(&format!("{written}()"))),
+                        _ => None,
+                    };
+                    if let Some(call) = call {
+                        let caller = is_caller(&to_name);
+                        let receiver = if caller { "the caller".to_owned() } else { styled_name_html(&to_name) };
+                        let verb = if caller || copied || matches!(arrow, Arrow::Copy { .. }) { "receives" } else { "acquires ownership of" };
+                        let value = match recs.iter().find_map(|r| r.wrapped_in.clone()) {
+                            Some(w) => {
+                                let a = if w.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+                                format!("{a} {} value holding the value inside it", styled_name_html(&w))
+                            }
+                            // (Or a value built around it on the way to the caller,
+                            // `return Ok(c()?)`: "an Ok value returned to the caller".)
+                            None => match recs.iter().find_map(|r| r.destination_label.as_deref()?.strip_suffix(" returned to the caller").map(str::to_owned)) {
+                                Some(wrapper) if caller && (wrapper.starts_with("a ") || wrapper.starts_with("an ")) => format!("{wrapper} holding the value inside it"),
+                                _ => "the value inside it".to_owned(),
+                            },
+                        };
+                        // (ARROW.R1: the transfer's kind, of the payload only.)
+                        let kind = if copied || matches!(arrow, Arrow::Copy { .. }) { "copies" } else { "moves" };
+                        titles.insert(id, format!("If {call} returns {variant}, {receiver} {verb} {value}. Otherwise the `?` exits early. This {kind} the payload, not the whole result."));
                     }
                 }
                 let ats: BTreeSet<String> = recs.iter().filter_map(|r| r.at.clone()).collect();
@@ -9905,6 +9958,39 @@ impl<'a> Ctx<'a> {
                                     // lenders ends them together: one line names them as
                                     // possible, never one as the actual lender.)
                                     let possible = possible_lenders(self.body, self.table, name, self.rap.is_ref(), b.row, false);
+                                    // (lfM, R1/G5: or a loan the holder got through a call's
+                                    // result its signature ties to several lenders, `h.r =
+                                    // longest(&s, &t)`: what that reference could refer to.
+                                    // "The earlier reference" where the holder has been given
+                                    // another one since, `h.r = &t; …`.)
+                                    let earlier = end.why.iter().any(|w| matches!(w, EndWhy::Region(_) | EndWhy::Replaced(_))) || holder.reassigned_here;
+                                    let mut tied_alternatives: BTreeSet<String> = self.body.model.arrow_records.iter()
+                                        .filter(|r| r.loan == Some(end.loan) && r.tied_lenders.len() > 1
+                                            && matches!(&r.arrow, Arrow::Borrow { holder: h, .. } if h == name))
+                                        .flat_map(|r| r.tied_lenders.iter().map(|l| styled_name_html(l))).collect();
+                                    // (Or loans passed to one call occurrence that end
+                                    // together on this reference: it holds the one
+                                    // reference that call returned, from one of them.)
+                                    if tied_alternatives.is_empty() && self.rap.is_ref() {
+                                        let call_of = |loan: usize| self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
+                                            Arrow::Borrow { lender, holder: h, .. } if r.loan == Some(loan) && h.ends_with("()") =>
+                                                self.table.loan(self.body.function, loan).filter(|i| i.via_call.iter().any(|v| v == name))
+                                                    .map(|i| (format!("{h}@{}", i.line), lender.clone())),
+                                            _ => None,
+                                        });
+                                        if let Some((at, _)) = call_of(end.loan) {
+                                            tied_alternatives = self.body.model.ends.iter().filter(|e| e.row == end.row && e.reason == EndReason::LoanEnds
+                                                    && e.holders.iter().any(|h| h.place.name == *name))
+                                                .filter_map(|e| call_of(e.loan).filter(|(a, _)| *a == at).map(|(_, l)| styled_name_html(&l))).collect();
+                                        }
+                                    }
+                                    if std::env::var("RV3_BDEBUG").is_ok_and(|v| v == *name) {
+                                        eprintln!("BDEBUG-TIED {name} L{} loan={} tied={tied_alternatives:?} recs={:?}", b.row, end.loan,
+                                            self.body.model.arrow_records.iter().filter(|r| r.loan == Some(end.loan)).map(|r| (r.arrow.clone(), r.tied_lenders.clone())).collect::<Vec<_>>());
+                                    }
+                                    let (possible, earlier) = if possible.is_empty() && tied_alternatives.len() > 1 {
+                                        (tied_alternatives.into_iter().collect::<Vec<_>>(), earlier)
+                                    } else { (possible, false) };
                                     let tied = self.body.model.tied_only.contains(&(end.loan, name.to_string()));
                                     if tied && matches!(kind, LoanKind::Mutable | LoanKind::Shared) {
                                         // (K2, D2: a signature's tie, no reference: the
@@ -9917,7 +10003,7 @@ impl<'a> Ctx<'a> {
                                         end_lines.push(format!("{n} holds no reference to {lender}, but the borrow checker kept {lender} borrowed while {n} was in use; that ends here"));
                                     } else if !possible.is_empty() && matches!(kind, LoanKind::Mutable | LoanKind::Shared) && !holder.through_referent && overwritten.is_none() {
                                         let text = format!("{} can refer to {}; none of them stays borrowed through {n} after this",
-                                            if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, possible.join(" or "));
+                                            if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, possible.join(" or "));
                                         if !end_lines.contains(&text) && !lines.contains(&text) { end_lines.push(text); }
                                     } else { end_lines.push(match kind {
                                         // (It holds the loan only through its referent, which
@@ -10131,6 +10217,18 @@ impl<'a> Ctx<'a> {
                                     _ if part.is_some() => end_lines.push(format!("{} is no longer {} borrowed", styled_name_html(part.as_ref().expect("checked")),
                                         if mutable { "mutably" } else { "immutably" })),
                                     (BorrowTarget::Referent, Some(deep), Some(borrower)) => end_lines.push(hm::event_dot_reacquire_deep(&deep, borrower, value)),
+                                    // (lfM, Book c10_01/c4_07/c4_09: a reborrow through n
+                                    // that a temporary operation held, the comparison
+                                    // `item > largest`'s or the `for` loop's iterator's:
+                                    // named as that operation's, never as "no longer
+                                    // borrowed through n", which reads as n's own loan
+                                    // ending while n keeps it. The exhaustion's own
+                                    // sentence, D61, names the loop.)
+                                    (BorrowTarget::Referent, ..) if borrower.is_none() && end.why.iter().any(|w| matches!(w, EndWhy::Exhausted(_))) => {}
+                                    (BorrowTarget::Referent, ..) if borrower.is_none() && !mutable && end.why.iter().any(|w| matches!(w, EndWhy::CallReturns(_, Some(_)))) => {
+                                        let op = end.why.iter().find_map(|w| match w { EndWhy::CallReturns(_, Some(op)) => Some(op.clone()), _ => None }).unwrap_or_default();
+                                        end_lines.push(format!("The borrow {} took through {n} ends", with_code_spans(&op)));
+                                    }
                                     (BorrowTarget::Referent, ..) => end_lines.push(hm::event_dot_reacquire_through_ref(name, borrower.as_ref(), mutable, self.rap.is_mutref(),
                                         value)),
                                     (BorrowTarget::BindingSlot, ..) if mutable => end_lines.push(hm::event_dot_mut_reacquire_ref_var(name)),
@@ -11760,6 +11858,17 @@ pub(super) fn placeless_columns(vd: &VisualizationData) -> BTreeSet<u64> {
 /// The columns of bindings that never get a value because every write of
 /// them lies past a call that never returns (`never_initialized`): they
 /// have no line and no mark, so no column; their rows' marks say why.
+thread_local! {
+    /// lfM (D62): notes for column header labels, by column hash, from the
+    /// last `render` (a never-runs note in a function that draws nothing).
+    static HEADER_NOTES: std::cell::RefCell<BTreeMap<u64, Vec<String>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// lfM (D62): the header notes the last `render` left, taken.
+pub(super) fn take_header_notes() -> BTreeMap<u64, Vec<String>> {
+    HEADER_NOTES.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
+}
+
 pub(super) fn hidden_columns(vd: &VisualizationData) -> BTreeSet<u64> {
     BODIES.with(|cell| {
         let bodies = cell.borrow();
@@ -14807,12 +14916,160 @@ fn render_with(
             record_home(u.body, &u.stated, transfer, &inside_text, &[], homed, &mut result_homes);
             continue;
         }
+        // (lfM, D62: code that never runs in a function that draws nothing
+        // but columns of that code, `if true { return; } let p2 = …;`: the
+        // note goes on those columns' header labels, an element rv3 draws,
+        // since no mark of the function is drawn. The outermost of each
+        // struct's columns only.)
+        if class == NoHomeClass::Never {
+            let dead_only: Vec<(String, u64)> = columns.iter().filter(|((b, _), _)| *b == ix)
+                .filter(|(_, (hash, _))| !pending_dots.iter().any(|d| d.hash == *hash))
+                .map(|((_, name), (hash, _))| (name.clone(), *hash)).collect();
+            let outer: Vec<&(String, u64)> = dead_only.iter().filter(|(name, _)| !dead_only.iter()
+                .any(|(other, _)| name.strip_prefix(other.as_str()).is_some_and(|rest| rest.starts_with('.')))).collect();
+            if let Some((first, _)) = outer.first() {
+                let note = at_text.clone();
+                HEADER_NOTES.with(|cell| for (_, hash) in &outer {
+                    let mut notes = cell.borrow_mut();
+                    let entry = notes.entry(*hash).or_default();
+                    if !entry.contains(&note) { entry.push(note.clone()); }
+                });
+                let homed = contract::Home { elem: "header", var: crate::expr_visitor_utils::display_text(first), line: 0, at: Some(u.line), inside: None };
+                record_home(u.body, &u.stated, transfer, &note, &[], &homed, &mut result_homes);
+                continue;
+            }
+        }
         let why = if called {
             "its function draws nothing, and its calls have no mark in their callers: no ƒ and no dot of the call (D46.4's correction: no new ƒ)"
         } else {
             "its function draws nothing, and no function in this crate calls it (`main`, a function only called through a pointer or by the standard library, or one never called)"
         };
         record_no_home(u.body, &u.stated, transfer, u.line, &u.text, why);
+    }
+    // lfM (R3, D54.1 extended to `continue`): a loop body's closing brace
+    // that states a `continue`'s scope end there ("If the loop goes on
+    // through the `continue` at L27, v goes out of scope here") puts it on
+    // the `continue`'s own row, where rustc drops the local on that exit,
+    // as a `break`'s is (D54.1); and a `break`'s scope end already stated
+    // on its own row isn't restated at the brace ("here" would be false).
+    // A brace dot left with nothing to say is gone: no path reaches it.
+    {
+        let plain = |text: &str| -> String {
+            let mut out = String::new();
+            let mut rest = text;
+            while let Some(i) = rest.find("&lt;") {
+                out.push_str(&rest[..i]);
+                rest = rest[i..].find("&gt;").map_or("", |e| &rest[i + e + 4..]);
+            }
+            out.push_str(rest);
+            out.replace('`', "")
+        };
+        let exit_row = |line: &str, lead: &str| -> Option<usize> {
+            let p = plain(line);
+            let at = p.find(lead)? + lead.len();
+            p[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+        };
+        // (The texts name panel lines: back to display rows.)
+        let panel_rows: BTreeMap<usize, usize> = source_to_panel.iter().filter_map(|(src, panel)| Some((*panel, *display.get(src)?))).collect();
+        const CONTINUE: &str = "If the loop goes on through the continue at L";
+        const BREAK: &str = "If the loop ends through the break at L";
+        let mut added: Vec<SingleDot> = Vec::new();
+        let mut emptied: BTreeSet<usize> = BTreeSet::new();
+        let mut to_append: Vec<(usize, String)> = Vec::new();
+        for i in 0..pending_dots.len() {
+            let d = &pending_dots[i];
+            if d.dead || !d.events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop" | "exit_path_scope_end")) { continue; }
+            let mut keep: Vec<(String, Option<LineKey>)> = Vec::new();
+            let mut moved: Vec<(usize, String)> = Vec::new();
+            let mut restated_breaks: BTreeSet<usize> = BTreeSet::new();
+            for (j, line) in d.lines.iter().enumerate() {
+                let key = d.keys.get(j).copied().flatten();
+                let source_row = |r: usize| panel_rows.get(&r).copied();
+                if let Some(r) = exit_row(line, CONTINUE).filter(|_| plain(line).contains(" goes out of scope here")) {
+                    if source_row(r).is_some_and(|dr| dr != d.row) {
+                        let text = line.strip_prefix("On normal completion of this scope: ").unwrap_or(line).to_owned();
+                        moved.push((r, text));
+                        continue;
+                    }
+                }
+                if let Some(r) = exit_row(line, BREAK) {
+                    let body_text = plain(line);
+                    let clause = body_text.split_once(BREAK).map(|(_, rest)| format!("{BREAK}{rest}")).unwrap_or_default();
+                    let stated = source_row(r).filter(|dr| *dr != d.row).is_some_and(|dr| pending_dots.iter().any(|o| o.body == d.body && o.hash == d.hash
+                        && o.row == dr && o.lines.iter().any(|l| plain(l).contains(clause.trim_end_matches('.')))));
+                    if stated { restated_breaks.insert(r); continue; }
+                }
+                keep.push((line.clone(), key));
+            }
+            if moved.is_empty() && keep.len() == d.lines.len() { continue; }
+            let was_dropped = d.lines.iter().any(|l| plain(l).contains(" is dropped"));
+            let mut placed: BTreeSet<usize> = BTreeSet::new();
+            for (r, text) in moved {
+                let Some(&dr) = panel_rows.get(&r) else { keep.push((text, None)); continue };
+                // (The column's own dot on that row and lane, or on that row
+                // where no stroke crosses it (the fork of a one-line `let …
+                // else { continue; }`), says it: one mark per spot.)
+                let stroke = stroke_across(output, &d.var, dr);
+                let lane_x = stroke.and_then(|(_, _, x)| col_lanes.get(&d.hash).and_then(|lanes| lanes.iter().copied()
+                    .min_by(|a, b| (*a as f64 - x).abs().total_cmp(&(*b as f64 - x).abs()))));
+                let existing = pending_dots.iter().position(|o| o.body == d.body && o.hash == d.hash && o.row == dr && !o.dead
+                    && (stroke.is_none() || lane_x == Some(o.x)));
+                if let Some(j) = existing {
+                    to_append.push((j, text));
+                    placed.insert(r);
+                    continue;
+                }
+                let (Some((owner_key, is_member, _)), Some(lane_x)) = (stroke, lane_x) else { keep.push((text, None)); continue };
+                placed.insert(r);
+                if let Some(existing) = added.iter_mut().find(|o| o.hash == d.hash && o.row == dr) {
+                    if !existing.lines.contains(&text) { existing.lines.push(text); existing.keys.push(None); }
+                    continue;
+                }
+                let mut dot = d.clone();
+                dot.row = dr;
+                dot.x = lane_x;
+                dot.y = get_y_axis_pos(dr);
+                dot.owner_key = owner_key;
+                dot.is_member = is_member;
+                dot.events = vec!["exit_path_drop"];
+                dot.drop = plain(&text).contains(" is dropped here") && !text.contains("drop flag");
+                dot.lines = vec![text];
+                dot.keys = vec![None];
+                dot.notes = Vec::new();
+                dot.at = BTreeSet::new();
+                dot.stated_ends = Vec::new();
+                dot.exit_conditions = BTreeMap::new();
+                dot.drops = Vec::new();
+                added.push(dot);
+            }
+            // (The census's drop targets follow the statements: a `break`'s
+            // drop to its own row's mark, a `continue`'s to where it went.)
+            if let (Some(body), Some(latch)) = (bodies.iter().find(|b| b.function.body.index == d.body), rv_attrs::line_of(d.row, &vd.panel_lines)) {
+                let to = |id: &crate::facts::draw_model::EffectId| match id.occurrence.exit {
+                    Some(_) => body.drops.exit_position_of(id.occurrence).map(|(r, _)| r).filter(|r| restated_breaks.contains(r)),
+                    None => (placed.len() == 1 && keep.is_empty()).then(|| placed.first().copied()).flatten(),
+                };
+                contract::retarget_drops(&d.var, latch, &to);
+            }
+            let d = &mut pending_dots[i];
+            // (A brace no path reaches keeps its mark, the column's end, and
+            // says so: its scope ends are the exits'.)
+            if keep.is_empty() {
+                let n = styled_name_html(&d.var);
+                let dropped = if was_dropped { " and its resource is dropped" } else { "" };
+                keep.push((format!("No path reaches this closing brace: every pass leaves the loop body through the exits above, where {n} goes out of scope{dropped}"), None));
+                emptied.insert(i);
+            }
+            d.lines = keep.iter().map(|(l, _)| l.clone()).collect();
+            d.keys = keep.iter().map(|(_, k)| *k).collect();
+        }
+        let _ = emptied;
+        for (j, text) in to_append {
+            append_drop_note(&mut pending_dots, j, &text, &MarkIdentity::default(), None);
+            let d = &mut pending_dots[j];
+            if !d.events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) { d.events.push("exit_path_drop"); }
+        }
+        pending_dots.extend(added);
     }
     // Task C: scope ends of one column that land on one spot (each exit of
     // a row with two `?`s, drawn on lanes that share an x) are one painted

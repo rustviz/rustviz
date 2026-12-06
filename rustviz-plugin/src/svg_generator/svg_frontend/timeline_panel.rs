@@ -703,7 +703,13 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
     // (No header over a column with nothing drawn, `single::hidden_columns`.)
     let hidden = single::hidden_columns(visualization_data);
-    let labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().filter(|(h, _)| !hidden.contains(h)).map(|(h, c)| (*h, c.clone())).collect();
+    let mut labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().filter(|(h, _)| !hidden.contains(h)).map(|(h, c)| (*h, c.clone())).collect();
+    // (lfM, D62: a never-runs note whose function draws only these columns.)
+    for (hash, notes) in single::take_header_notes() {
+        if let Some(column) = labelled.get_mut(&hash) {
+            for note in notes { column.title = format!("{}. {note}", column.title.trim_end_matches('.')); }
+        }
+    }
     render_labels_string(&mut output, &labelled, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
     let mut output_string = String::new();
