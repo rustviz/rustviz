@@ -1667,8 +1667,7 @@ pub(crate) fn partly_moved_cell_title<'a>(
             return Some(if maybe.is_empty() {
                 // (The single renderer names the parts, OWN.C2; the default
                 // keeps its words until it is deleted, D38.)
-                if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() { hover_messages::state_box_parts_moved(rap.name(), &surely) }
-                else { hover_messages::state_box_contents_moved(rap.name(), false) }
+                hover_messages::state_box_parts_moved(rap.name(), &surely)
             } else {
                 hover_messages::state_box_fields_maybe_gone(rap.name(), &surely, &maybe)
             });
@@ -1780,7 +1779,7 @@ impl DotNote {
             DotNote::Other(t) => t.clone(),
             // (D41: in the single renderer, the unwind sentence is an
             // option, `RV_UNWIND_NOTES=1`.)
-            DotNote::UnreachedScopeExit if super::timeline_panel::single::enabled() && !super::timeline_panel::single::unwind_notes() =>
+            DotNote::UnreachedScopeExit if !super::timeline_panel::single::unwind_notes() =>
                 "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs.".to_owned(),
             DotNote::UnreachedScopeExit => "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs. If the call panics, values still owned at the call are dropped if unwinding reaches their cleanup.".to_owned(),
             DotNote::LetElseSuccess => LET_ELSE_SUCCESS_TOOLTIP.trim_end().to_owned(),

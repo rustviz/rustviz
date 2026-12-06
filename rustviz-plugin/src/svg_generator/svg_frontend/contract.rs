@@ -1,4 +1,4 @@
-//! `RV3_CONTRACT=1` (with `RV3_SINGLE=1`): the teaching-contract coverage
+//! `RV3_CONTRACT=1`: the teaching-contract coverage
 //! check's model side (cov1). For every mark the single-source renderer
 //! draws, the facts the teaching contract (`docs/rustviz3/teaching-contract.md`
 //! in the maintainer tools, adopted 12-02) requires it to state, and the
@@ -375,7 +375,7 @@ thread_local! {
 }
 
 pub(crate) fn enabled() -> bool {
-    super::enabled() && std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
+    std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
 }
 
 /// Indexes the crate's facts for the hooks (called once, before rendering).

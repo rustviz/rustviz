@@ -1566,7 +1566,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         // A scrutinee that is itself the reference, `match &o`, is followed
         // to the binding that reborrows through it, below.)
         // (The single renderer's facts only: the default output is 2.x's.)
-        let single = holder && crate::svg_generator::svg_frontend::timeline_panel::single::enabled();
+        let single = holder;
         let scrutinee = (single && part.is_some()).then(|| self.body.basic_blocks.iter().flat_map(|data| &data.statements)
             .find(|st| matches!(&st.kind, StatementKind::PlaceMention(p) if p.as_local() == Some(tmp)))
             .and_then(|st| self.scrutinee_holder(st.source_info.span))).flatten();
@@ -1604,7 +1604,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 // (A part of a temporary aggregate goes only where that field
                 // goes, a move's too: `let (x, _) = (s, q)` moves q into the
                 // tuple's unbound field 1, not into x.)
-                if let (Some(part), Rvalue::Use(o), true) = (part, rv, crate::svg_generator::svg_frontend::timeline_panel::single::enabled()) {
+                if let (Some(part), Rvalue::Use(o)) = (part, rv) {
                     if let Some((f, exact)) = field_read(o) {
                         if f != part { continue; }
                         if exact && best.is_none() {
@@ -2742,7 +2742,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // operand an instruction belongs to is its source scope's. (The
     // single-source renderer only: the default renderer keeps its own
     // short-circuit drawing, byte for byte.)
-    if !short_circuit_branches.is_empty() && crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
+    if !short_circuit_branches.is_empty() {
         use rustc_hir::{ExprKind, Node};
         // (The drawn short circuit whose operand `side` (0 left, 1 right)
         // contains the instruction at `at`, through no other conditional.)
@@ -3141,9 +3141,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // match's own temporary borrowed `opt`. It joins the holders
             // where its own store gives it the reference.)
             // (The single renderer's facts only: the default output is 2.x's.)
-            let single = crate::svg_generator::svg_frontend::timeline_panel::single::enabled();
             storage.seek_after_primary_effect(*loc);
-            let unbound: BTreeSet<String> = origins_of.keys().filter(|_| single)
+            let unbound: BTreeSet<String> = origins_of.keys()
                 .filter(|l| !storage.get().contains(**l) && cx.names.locals.contains_key(*l))
                 .map(|l| cx.names.locals[l].clone()).collect();
             let bound: BTreeSet<String> = origins_of.keys()
@@ -3431,7 +3430,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // The location-sensitive run above would end it there, as Polonius
     // would; rustc doesn't.)
     // (The single renderer's facts only: the default output is 2.x's.)
-    let outlives_body: BTreeSet<BorrowIndex> = pfacts.filter(|_| crate::svg_generator::svg_frontend::timeline_panel::single::enabled()).map(|f| {
+    let outlives_body: BTreeSet<BorrowIndex> = pfacts.map(|f| {
         let mut succ: BTreeMap<Origin, BTreeSet<Origin>> = BTreeMap::new();
         for (a, b, _) in &f.subset_base { succ.entry(*a).or_default().insert(*b); }
         let targets: BTreeSet<Origin> = f.universal_region.iter().copied()
@@ -8060,18 +8059,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
-        if std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
-            for (_, place, name) in columns.iter().chain(&synth) {
-                if st.locals.get(name) != Some(&Some(place.local)) { continue; }
-                st.value_types.insert(name.clone(), super::semantics::ValueType::of(tcx, body.typing_env(tcx), place.ty(body, tcx).ty));
-                if st.state.get(name) != Some(&"own") { continue; }
-                let restrictions = st.holder_sources.get(name).into_iter().flatten().copied()
-                    .chain(st.holds.get(name).into_iter().flatten().copied())
-                    .chain(st.option_holds.get(name).into_iter().flatten().copied())
-                    .chain(st.field_holds.get(name).into_iter().flatten().copied()).collect();
-                let occupancy = direct.occupancy(&boundaries, *place, &array_offsets, restrictions);
-                st.occupancy.insert(name.clone(), occupancy);
-            }
+        for (_, place, name) in columns.iter().chain(&synth) {
+            if st.locals.get(name) != Some(&Some(place.local)) { continue; }
+            st.value_types.insert(name.clone(), super::semantics::ValueType::of(tcx, body.typing_env(tcx), place.ty(body, tcx).ty));
+            if st.state.get(name) != Some(&"own") { continue; }
+            let restrictions = st.holder_sources.get(name).into_iter().flatten().copied()
+                .chain(st.holds.get(name).into_iter().flatten().copied())
+                .chain(st.option_holds.get(name).into_iter().flatten().copied())
+                .chain(st.field_holds.get(name).into_iter().flatten().copied()).collect();
+            let occupancy = direct.occupancy(&boundaries, *place, &array_offsets, restrictions);
+            st.occupancy.insert(name.clone(), occupancy);
         }
         // Use the same point's live holder origins. In particular, an
         // initialized local with a dead origin can remain in Lent::current.

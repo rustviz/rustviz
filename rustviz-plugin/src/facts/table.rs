@@ -9,7 +9,7 @@
 //! may belong to another arm.
 
 use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
-use super::legs::{Boundary as LegBoundary, LegMap};
+use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
@@ -141,12 +141,6 @@ impl Cell {
         }
     }
 
-    pub(crate) fn is_unrestricted_owner(&self) -> bool {
-        self.init == Init::Own && self.reference_type.is_none() && self.parts.is_none()
-            && !self.may && !self.borrowck_maybe && !self.may_lend && self.lent.is_empty()
-            && !self.unnamed_maybe && self.manually_taken.is_none()
-    }
-
     pub(crate) fn reference_live(&self) -> Option<bool> {
         // `live_reference` is set where a boundary state is built. A cell
         // copied from another snapshot keeps the loans it carries as the
@@ -222,26 +216,6 @@ impl<'a> ObservedCell<'a> {
             Err(cell) => cell.reference_type.map(|_| cell.live.0 || !cell.holds.is_empty()),
         }
     }
-}
-
-pub(crate) struct RowTransition<'a> {
-    pub row: usize,
-    pub point: SegmentPoint,
-    pub boundary: LegBoundary,
-    pub on_leg: bool,
-    /// This release follows a reference installation in the same
-    /// instruction. Its input is the installed value.
-    pub after_receipt: bool,
-    pub input: Option<ObservedCell<'a>>,
-    pub output: Option<ObservedCell<'a>>,
-    pub changed: bool,
-}
-
-pub(crate) struct CleanupBoundary<'a> {
-    pub exit_input: Option<ObservedCell<'a>>,
-    pub normal_input: Option<ObservedCell<'a>>,
-    pub continuation: Option<(usize, ObservedCell<'a>)>,
-    pub release: Option<(usize, SegmentPoint)>,
 }
 
 #[derive(Clone, Copy)]
@@ -896,181 +870,6 @@ impl StateTable {
         self.bodies.get(&function.body)?.point(point, column)
     }
 
-    /// All checked inputs on this leg must carry the cleanup place with
-    /// the same state. The display row is the shared suffix's entry.
-    fn cleanup_continuation<'a>(
-        body: &'a BodyTable, column: RowPlanColumn<'_>, leg: &[SourceArm], at: Location,
-    ) -> Option<(usize, ObservedCell<'a>)> {
-        let inputs = body.legs.cleanup.get(&at)?.iter().filter(|input| {
-            (leg.iter().all(|arm| input.leg.contains(arm)) || same_arm_path(leg, &input.history))
-                && column.accepts(input.place.local)
-                && column.synthetic.is_none_or(|place| place.local == input.place.local
-                    && place.projection.starts_with(&input.place.projection))
-        });
-        let row = inputs.clone().next()?.row;
-        let agreed = agree_cells(inputs.map(|input| {
-            if input.row != row { return None; }
-            let cell = RowSnapshot::Places(Some(&input.cells.0), Some(&input.cells.1)).select(column)?;
-            match cell.cell {
-                Ok(named) if named.local != Some(input.place.local) => None,
-                _ => Some(cell),
-            }
-        }))?;
-        Some((row, agreed))
-    }
-
-    pub(crate) fn cleanup_boundary(
-        &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm], scope: &super::ScopeEnd,
-    ) -> Option<CleanupBoundary<'_>> {
-        let body = self.bodies.get(&function.body)?;
-        let input = scope.input()?;
-        let exit_input = matches!(scope.single_input(), Some(super::ScopeInput::Exit(_)))
-            .then(|| body.point_on_leg(scope.display_input()?, column, leg)).flatten();
-        let normal_input = scope.normal_effect().and_then(|_| body.point(scope.display_input()?, column));
-        let continuation = scope.normal_effect().and_then(|effect| {
-            let (row, incoming) = Self::cleanup_continuation(body, column, leg, effect.at)?;
-            let cleanup = body.point(input, column)?;
-            let same_place = match (incoming.cell, cleanup.cell) {
-                (Ok(a), Ok(b)) => a.local == b.local,
-                (Err(_), Err(_)) => true,
-                _ => false,
-            };
-            (same_place && DrawKey::of(incoming.cell) == DrawKey::of(cleanup.cell)).then_some((row, incoming))
-        });
-        let release = (|| {
-            let point = column.local.and_then(|local| body.legs.cleanup_releases.get(&(local, input))).copied().or_else(|| {
-                let super::ScopeInput::Normal { incoming, .. } = scope.single_input()? else { return None };
-                incoming
-            })?;
-            let SegmentPoint::Edge { from, .. } = point else { return None };
-            let sample = body.legs.samples.iter().find(|sample| sample.output == point
-                && leg.iter().all(|arm| sample.leg.contains(arm)))?;
-            (body.point_on_leg(SegmentPoint::Before(from), column, leg)?.reference_live() == Some(true)
-                && body.point_on_leg(point, column, leg)?.reference_live() == Some(false)).then_some((sample.row, point))
-        })();
-        Some(CleanupBoundary { exit_input, normal_input, continuation, release })
-    }
-
-    /// Intra-row changes in MIR evaluation order. Entry and exit cells
-    /// for the row are aggregated separately over its selected leg.
-    pub(crate) fn transitions(
-        &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm],
-        marked: impl Fn(SegmentPoint) -> bool, receipt: impl Fn(SegmentPoint) -> bool,
-    ) -> Vec<RowTransition<'_>> {
-        let Some(body) = self.bodies.get(&function.body) else { return Vec::new() };
-        let mut rows = BTreeMap::<_, Vec<_>>::new();
-        for sample in &body.legs.samples {
-            let (row, path, point) = (sample.row, sample.leg.as_slice(), sample.output);
-            if !sample.effect { continue; }
-            let Some(cells) = body.rows.get(&row) else { continue };
-            let entry = cells.drawing_path(leg, false);
-            let exit = cells.drawing_path(leg, true);
-            let selected_entry = if let LegBoundary::ArmEntry(arm) = sample.boundary {
-                // A dedicated layout can omit a compiler arm higher in
-                // this path, for example an iterator's Some candidate.
-                // The entry still belongs to the same pictured fork.
-                if leg.last() != Some(&arm) || !leg.iter().all(|arm| path.contains(arm)) || !marked(point) {
-                    continue;
-                }
-                true
-            } else if !leg.is_empty() && !same_arm_path(path, leg) && (!same_arm_path(path, entry.or(exit).unwrap_or(leg))
-                || exit.is_some_and(|other| !same_arm_path(path, other))) {
-                continue;
-            } else { false };
-            let at = |point| body.point_on_leg(point, column, path);
-            let output = at(point);
-            let installed = match point {
-                SegmentPoint::Edge { from, to } if to == from.successor_within_block() && marked(point)
-                    && receipt(SegmentPoint::After(from)) && output.and_then(ObservedCell::reference_live) == Some(false) =>
-                    at(SegmentPoint::After(from)).filter(|cell| cell.reference_live() == Some(true)),
-                _ => None,
-            };
-            let input = installed.or_else(|| at(sample.input));
-            // Installing a new reference can keep the same permissions
-            // while changing which compiler loans the slot carries.
-            // Split an ongoing stroke when the new generation also
-            // reaches this leg's row exit. A receipt and its immediate
-            // release can instead share a boundary.
-            let replaces_reference = receipt(point)
-                && input.zip(output).zip(cells.cell_for_drawing(body, row, column, leg, true))
-                    .is_some_and(|((before, after), exit)| match (before.cell, after.cell, exit.cell) {
-                        (Ok(before), Ok(after), Ok(exit)) => before.reference_live() == Some(true)
-                            && after.reference_live() == Some(true) && before.holds != after.holds
-                            && after.holds == exit.holds,
-                        (Err(before), Err(after), Err(exit)) => before.reference_type.is_some()
-                            && !before.holds.is_empty() && !after.holds.is_empty() && before.holds != after.holds
-                            && after.holds == exit.holds,
-                        _ => false,
-                    });
-            let changed = replaces_reference
-                || input.map(|sample| DrawKey::of(sample.cell)) != output.map(|sample| DrawKey::of(sample.cell));
-            // A reborrow's displayed lend can leave the caller's access
-            // unchanged. Keep the mark so its approach and continuation
-            // meet on that boundary even when the fact cell has one state.
-            let caller_lend = output.is_some_and(|sample| sample.cell.is_ok_and(|cell| cell.caller_reborrow));
-            if changed || selected_entry || caller_lend && marked(point) {
-                let path = if selected_entry { leg } else { path };
-                rows.entry(row).or_default().push((path, RowTransition {
-                    row, point, boundary: sample.boundary, on_leg: same_arm_path(path, leg),
-                    after_receipt: installed.is_some(), input, output, changed,
-                }));
-            }
-        }
-        rows.into_values().flat_map(|changes| {
-            let path = changes.iter().find(|(path, _)| same_arm_path(path, leg)).map(|(path, _)| *path)
-                .or_else(|| agreed(changes.iter().map(|(path, _)| *path)));
-            changes.into_iter().filter_map(move |(other, change)|
-                path.is_some_and(|path| same_arm_path(path, other)).then_some(change))
-        }).collect()
-    }
-
-    pub(crate) fn arm_terminal(
-        &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm],
-    ) -> Option<(usize, Option<ObservedCell<'_>>)> {
-        let body = self.bodies.get(&function.body)?;
-        let mut exits = body.legs.terminals.iter()
-            .filter(|(_, path, _)| same_arm_path(path, leg));
-        let &(row, _, point) = exits.next()?;
-        let at = |point| body.point(point, column);
-        if exits.clone().any(|&(other_row, _, _)| other_row != row) { return None; }
-        let input = agree_cells(std::iter::once(point).chain(exits.map(|&(_, _, other)| other)).map(at));
-        Some((row, input))
-    }
-
-    pub(crate) fn row_plan_continuations<'a, 'b>(
-        &'a self, function: FunctionStart, column: RowPlanColumn<'b>, leg: &'b [SourceArm],
-        cleanup_only: bool,
-    ) -> impl Iterator<Item = (usize, usize, ObservedCell<'a>)> + 'b
-    where 'a: 'b {
-        self.bodies.get(&function.body).into_iter().flat_map(move |body| {
-            body.rows.iter().flat_map(move |(&from, row)| {
-                row.continuations.iter().filter_map(move |(&to, edges)| {
-                    let next = body.rows.get(&to)?;
-                    let source = row.drawing_path(leg, true).unwrap_or(leg);
-                    let target = next.drawing_path(leg, false).unwrap_or(leg);
-                    let cell = agree_cells(edges.iter().filter(|(from, to, ..)| {
-                        // At a seam, the edge itself can enter or leave
-                        // this leg. Both sides must belong to that edge.
-                        // Descendant edges can fill only a row pair on
-                        // the same unambiguously selected descendant.
-                        let selected = from.iter().chain(to).all(|arm| leg.contains(arm))
-                            && leg.iter().all(|arm| from.contains(arm) || to.contains(arm));
-                        if cleanup_only {
-                            // A scope end on an undivided column may be
-                            // reached by just one continuing arm.
-                            same_arm_path(from, to) && leg.iter().all(|arm| from.contains(arm))
-                        } else {
-                            selected || !leg.is_empty() && same_arm_path(source, target)
-                                && same_arm_path(from, source) && same_arm_path(to, target)
-                        }
-                    })
-                        .map(|(_, _, named, synthetic)| RowSnapshot::Places(Some(named), Some(synthetic)).select(column)))?;
-                    Some((from, to, cell))
-                })
-            })
-        })
-    }
-
     pub(crate) fn row_cells<'a, 'b>(
         &'a self, function: FunctionStart, column: RowPlanColumn<'b>, leg: &'b [SourceArm],
     ) -> impl Iterator<Item = (usize, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, bool)> + 'b
@@ -1133,18 +932,6 @@ impl StateTable {
         let body = self.bodies.get(&function.body)?;
         RowSnapshot::Places(body.branch_entries.get(&arm.branch), body.synthetic_branch_entries.get(&arm.branch))
             .select(column)
-    }
-
-    /// Each known loan has this one direct local carrier and no other
-    /// carrier through a reborrow or call. A slot's liveness alone does
-    /// not decide the end of a forwarded loan.
-    pub(crate) fn sole_reference_slot(&self, function: FunctionStart, cell: &Cell) -> bool {
-        let Some(body) = self.bodies.get(&function.body) else { return false };
-        // A returned value can carry a loan after its last local use.
-        if body.borrowed_result { return false; }
-        cell.local.is_some_and(|local| !cell.holds.is_empty() && cell.holds.iter().all(|&id|
-            body.loans.get(&id).is_some_and(|loan|
-                loan.holders.len() == 1 && loan.direct_locals.len() == 1 && loan.direct_locals.contains(&local))))
     }
 
     pub(crate) fn row_plan_arm(&self, function: FunctionStart, column: RowPlanColumn<'_>,
@@ -1374,47 +1161,6 @@ impl StateTable {
         (bounds.join_runs && cell.local == Some(column.scope_local()?)).then_some(cell)
     }
 
-    /// Whole-owner availability on this break's exits to the given
-    /// loop. Every MIR copy of the jump must agree about the same
-    /// local and preserve it through any shared storage cleanup.
-    pub(crate) fn whole_owner_on_break(
-        &self, function: FunctionStart, target: rustc_hir::HirId, jump: rustc_hir::HirId,
-        column: &crate::svg_generator::data::ResourceAccessPoint,
-    ) -> Option<bool> {
-        let local = column.scope_local()?;
-        agreed(self.owner_break_cells(function, target, jump, column.name(), local)
-            .map(|sample| sample.map(|(cell, _)| cell.init == Init::Own)))?
-    }
-
-    fn owner_break_cells<'a, 'b>(
-        &'a self, function: FunctionStart, target: rustc_hir::HirId, jump: rustc_hir::HirId,
-        name: &'b str, local: Local,
-    ) -> impl Iterator<Item = Option<(&'a Cell, Option<usize>)>> + 'b
-    where 'a: 'b {
-        self.bodies.get(&function.body).and_then(|body| body.loops.get(&target))
-            .into_iter().flat_map(|table| &table.breaks).filter(move |edge| edge.jump == jump).map(move |edge| {
-            let (storage_ends, cells) = edge.before_shared_storage_ends.as_ref()?;
-            let cell = cells.get(name)?;
-            if cell.local != Some(local) || cell.borrowck_maybe || storage_ends.contains(&local) {
-                return None;
-            }
-            (cell.init == Init::Moved || cell.is_unrestricted_owner()).then_some((cell, edge.landing_row))
-        })
-    }
-
-    pub(crate) fn row_plan_owner_break_join(
-        &self, function: FunctionStart, target: rustc_hir::HirId,
-        column: RowPlanColumn<'_>, jumps: impl Iterator<Item = rustc_hir::HirId>,
-    ) -> Option<(ObservedCell<'_>, usize)> {
-        let local = column.local?;
-        // The dots agree on availability. A stroke also describes the
-        // incoming value and the loans it carries, so compare those cells.
-        let mut incoming = jumps.flat_map(|jump| self.owner_break_cells(function, target, jump, column.name, local));
-        let (first, landing) = incoming.next()??;
-        (first.is_unrestricted_owner() && incoming.all(|sample| sample == Some((first, landing))))
-            .then_some((ObservedCell { cell: Ok(first), snapshot: RowSnapshot::Places(None, None) }, landing?))
-    }
-
     /// Every loan a `for` loop's hidden iterator releases on its loop's
     /// `None` edge, in any loop of the body: a loan that lasts until its
     /// loop ends.
@@ -1424,14 +1170,6 @@ impl StateTable {
         self.bodies.get(&function.body).map(|body| body.loops.values()
             .flat_map(|cells| cells.exhaustion_releases.iter().map(|r| r.loan))
             .filter(|id| self.loan(function, *id).is_some_and(|info| info.direct_holders.is_empty())).collect()).unwrap_or_default()
-    }
-
-    /// Loans the hidden iterator releases on this loop's `None` edge.
-    pub(crate) fn iterator_releases(
-        &self, function: FunctionStart, target: rustc_hir::HirId,
-    ) -> &[super::IteratorRelease] {
-        self.bodies.get(&function.body).and_then(|body| body.loops.get(&target))
-            .map(|cells| cells.exhaustion_releases.as_slice()).unwrap_or_default()
     }
 
     /// State where this specific arm starts, for a segment above its first MIR row.
@@ -1489,14 +1227,6 @@ impl StateTable {
             .is_some_and(|events| events.iter().any(|(_, why)| matches!(why,
                 Why::Dropped { local: l, at_reassign, early_exit: None, flag: true, .. }
                     if *at_reassign == reassign && (local.is_none() || *l == local))))
-    }
-
-    /// A flag guarding the entire old value also guards its fields.
-    pub(crate) fn uses_whole_reassignment_drop_flag(&self, function: FunctionStart, column: &str, row: usize, local: rustc_middle::mir::Local) -> bool {
-        self.bodies.get(&function.body).and_then(|b| b.rows.get(&row)).and_then(|r| r.why.get(column))
-            .is_some_and(|events| events.iter().any(|(_, why)| matches!(why,
-                Why::Dropped { local: Some(l), at_reassign: true, early_exit: None, whole_flag: true, .. }
-                    if *l == local)))
     }
 
     fn drop_kind(&self, function: FunctionStart, column: &str, row: usize, local: Option<rustc_middle::mir::Local>, reassign: bool) -> Option<&'static str> {

@@ -21,7 +21,7 @@
 //! instruction's input to its output, or two observations of the same MIR
 //! point) and which are only the leg's row-order adjacency.
 //!
-//! The renderer (`RV3_SINGLE=1`) writes the ids on every mark it paints
+//! The renderer writes the ids on every mark it paints
 //! (`data-rv-site`, `data-rv-effect`, `data-rv-loan`, `data-rv-from-site`,
 //! `data-rv-to-site`), and `RV3_SITE_DUMP=1` prints each body's arena as
 //! JSON on stderr, so a checker binds a mark to its exact sites, effects

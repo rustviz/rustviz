@@ -7,7 +7,7 @@
 //! A test must not pick a mark by its `data-rv-id`: the id spells out the
 //! renderer's own event names, segment splits and `#n` numbering, which
 //! differ between the default renderer and the single-source one
-//! (`RV3_SINGLE=1`) and are opaque by contract
+//! and are opaque by contract
 //! (`rustviz-plugin/docs/element-ids.md`, "Ids").
 //!
 //! Where one line of a place has several marks of one kind, a test narrows

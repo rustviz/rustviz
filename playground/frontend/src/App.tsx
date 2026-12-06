@@ -365,7 +365,9 @@ const Description: React.FC = () => (
         are handled; your own <code>macro_rules!</code> macros aren&apos;t.
       </li>
       <li>
-        Raw pointers and <code>async</code> code aren&apos;t modelled.
+        Raw pointers and <code>async</code> code aren&apos;t modelled: an{' '}
+        <code>async fn</code>&apos;s body and parameters aren&apos;t drawn (the
+        call that makes the future says so).
       </li>
       <li>
         Some drawings are known to be wrong in tricky cases (branches,

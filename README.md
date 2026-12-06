@@ -24,7 +24,10 @@ at the University of Michigan.
 > **Status:** 2.1.1 is the final 2.x release, a design checkpoint: it is `main`
 > as it stood, with no further 2.x fixes planned. RustViz 3, a rebuild that
 > reads MIR / borrow-checker facts and drives the renderer from a per-row state
-> table, is in progress. Some drawings are known to be wrong; each is tracked as
+> table, is in progress. On this branch the timeline is drawn by RustViz 3's
+> single-source renderer, from the fact layer's per-place model; the 2.x
+> drawing path is gone (there is no `RV3_SINGLE` switch any more). Some
+> drawings are known to be wrong; each is tracked as
 > a GitHub issue: [open `bug` issues](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Abug),
 > [open `needs-mir` issues](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Aneeds-mir)
 > (wrong in ways that need RustViz 3's MIR facts to fix).
@@ -319,7 +322,8 @@ handles a subset of Rust. The main gaps:
   runs isn't shown on the captured variables' timelines.
 - **Macros:** standard macros like `println!` and `vec!` are handled; your
   own `macro_rules!` macros aren't.
-- **Raw pointers and `async` code** aren't modelled.
+- **Raw pointers and `async` code** aren't modelled: an `async fn`'s body
+  and parameters aren't drawn (the call that makes the future says so).
 
 See the [full list of known
 limitations](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation)

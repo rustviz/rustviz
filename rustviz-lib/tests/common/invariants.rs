@@ -53,24 +53,35 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // Arrows fanned into one dot from below (#1312): one head still comes
     // in at 70-85 degrees along the column under the dot.
     // Programs kept from the closed 2.x fix PRs (known_bugs/README.md); each is tracked by the issue named.
-    ("known_bugs/1625_repoint_live_reborrow", "event-on-dead-column", 1625),
-    ("known_bugs/1645_move_then_two_reassigns", "drop-of-moved-value-at-reassign", 1645),
     // Ownership failures that predate the geometry fixes in #1907.
+    // The single-source renderer's own violations, listed when it became the only
+    // renderer (D38, flip2): its keys beyond rv3, judged in the line's key reviews (D54:
+    // the line's geometry is kept for 2.2; none judged false). Tracked under #1966.
+    ("assert_macro_args_817", "fork-without-dot", 1966),
+    ("edition2024/dead_else_review_1873", "line-ends-nowhere", 1966),
+    ("edition2024/if_let_chain_else_move", "drop-without-value", 1966),
+    ("edition2024/if_let_chain_no_else_move", "drop-without-value", 1966),
+    ("edition2024/progen_1906_1127_46_invalid_state", "line-starts-nowhere", 1966),
+    ("edition2024/progen_1906_2711_42_oracle_borrowed", "drop-without-value", 1966),
+    ("edition2024/progen_1906_2711_44_oracle_usable", "drop-without-value", 1966),
+    ("edition2024/scrutinee_temp_split_chain_1386", "line-ends-nowhere", 1966),
+    ("edition2024/temporary_let_chain_partly_moved", "line-ends-nowhere", 1966),
+    ("edition2024/two_ends_one_line_still_borrowed_1440", "line-ends-nowhere", 1966),
+    ("field_lenders_1354", "arrow-in-gutter", 1966),
+    ("if_let_temp_exit_fork_1360", "drop-without-value", 1966),
+    ("if_let_temp_exit_fork_1360", "fork-without-dot", 1966),
+    ("if_let_temp_exit_fork_1360", "line-ends-nowhere", 1966),
+    ("iter_mut_holder_1399", "arrow-near-dot", 1966),
+    ("let_else_temp_fork_1481", "column-ends-without-scope-end", 1966),
+    ("loop_back_edge_move_992", "line-starts-nowhere", 1966),
+    ("loop_break_join_1296", "line-ends-nowhere", 1966),
+    ("one_line_arm_rows_1187", "arrow-along-leg", 1966),
+    ("scope_drop_review", "line-ends-nowhere", 1966),
+    ("scrutinee_temp_split_1386", "line-after-column-ends", 1966),
+    ("scrutinee_temp_split_1386", "line-ends-nowhere", 1966),
+    ("temporary_scrutinee_partly_moved", "line-ends-nowhere", 1966),
+    ("wt1_destructuring_lets", "line-starts-nowhere", 1966),
 ];
-
-/// Listed violations the single-source renderer (`RV3_SINGLE=1`) no
-/// longer draws, though the default renderer still does: GONE under
-/// single, so the comparison leaves them out there. Verified on the
-/// single renders: 1625's event-on-dead-column and 1645's
-/// drop-of-moved-value-at-reassign no longer occur (gate report).
-pub const GONE_UNDER_SINGLE: &[(&str, &str)] = &[
-    ("known_bugs/1625_repoint_live_reborrow", "event-on-dead-column"),
-    ("known_bugs/1645_move_then_two_reassigns", "drop-of-moved-value-at-reassign"),
-];
-
-fn listed_for_this_renderer(snippet: &str, invariant: &str) -> bool {
-    !(std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") && GONE_UNDER_SINGLE.contains(&(snippet, invariant)))
-}
 
 /// Former replay diagnostic cases. Run the table boundary invariant on
 /// all six independently of the corpus filters used by the invariant gate.
@@ -1039,8 +1050,7 @@ fn loan_kinds_into(
 /// it, for the snippets in `checked`) and `KNOWN_INVARIANT_FAILURES`:
 /// one paragraph per new violation, and per listed one that's gone.
 pub fn report(found: &BTreeMap<(String, &'static str), Vec<String>>, checked: &HashSet<String>) -> String {
-    let known: BTreeMap<(&str, &str), u32> = KNOWN_INVARIANT_FAILURES.iter()
-        .filter(|(s, i, _)| listed_for_this_renderer(s, i)).map(|(s, i, n)| ((*s, *i), *n)).collect();
+    let known: BTreeMap<(&str, &str), u32> = KNOWN_INVARIANT_FAILURES.iter().map(|(s, i, n)| ((*s, *i), *n)).collect();
     let mut out = String::new();
     for ((snippet, inv), whats) in found {
         if known.contains_key(&(snippet.as_str(), *inv)) {

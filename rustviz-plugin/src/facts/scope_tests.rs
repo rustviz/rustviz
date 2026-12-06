@@ -480,37 +480,6 @@ fn with_fixture_layout(
     });
 }
 
-fn with_display_windows(
-    name: &str, column: &str,
-    check: impl Fn(&[(usize, usize, crate::svg_generator::data::State)], &[(usize, crate::svg_generator::data::Event)]) + Send,
-) {
-    with_fixture_layout("straight_display_windows_1966", name, column, move |vd, hash| {
-        let timeline = &vd.timelines[&hash];
-        use crate::svg_generator::data::{Event, State};
-        use crate::svg_generator::svg_frontend::row_plan;
-        let plan = row_plan::plan(&vd, timeline);
-        let (plan, history) = timeline.history.iter().find_map(|(_, event)| {
-            let Event::Branch { branch_history, id, .. } = event else { return None };
-            let (index, arm) = branch_history.iter().enumerate().find(|(_, arm)| !arm.e_data.is_empty())?;
-            Some((plan.arms.get(&(*id, index))?, arm.e_data.as_slice()))
-        }).unwrap_or((&plan, timeline.history.as_slice()));
-        let mut windows = Vec::new();
-        let mut end = 1;
-        for interval in &plan.intervals {
-            let (from, to) = (interval.from.row, interval.to.row);
-            if end < from { windows.push((end, from, State::OutOfScope)); }
-            let state = plan.cell(interval.cell).state();
-            match windows.last_mut() {
-                Some((_, end, previous)) if *end == from && *previous == state
-                    && interval.from.kind == row_plan::BoundaryKind::Continuation => *end = to,
-                _ => windows.push((from, to, state)),
-            }
-            end = to;
-        }
-        windows.push((end, timeline.history.last().map_or(end, |(row, _)| end.max(*row)), State::OutOfScope));
-        check(&windows, history);
-    });
-}
 
 #[test]
 fn issue_1966_synthetic_parameter_has_its_abi_projection() {
@@ -658,43 +627,7 @@ fn arm_with_a_nonreturning_call_has_a_terminal_boundary_1966() {
     });
 }
 
-#[test]
-fn owner_passive_arm_connects_its_own_boundaries_1966() {
-    use crate::svg_generator::data::{Event, LineState, State};
 
-    with_fixture_layout("arm_join_boundaries_1966", "owner_with_passive_arm", "value", |vd, hash| {
-        let history = &vd.timelines[&hash].history;
-        let fork = history.iter().position(|(_, event)| matches!(event, Event::Branch { .. })).unwrap();
-        let receipt = &history[fork - 1].1;
-        assert!(matches!(receipt, Event::Acquire { .. }));
-        let Event::Branch { branch_history, .. } = &history[fork].1
-            else { unreachable!() };
-        assert!(branch_history[1].e_data.is_empty());
-        let mut vd = vd;
-        vd.populate_arm_boundaries();
-        let timeline = &vd.timelines[&hash];
-        let Event::Branch { branch_history, id, .. } = &timeline.history[fork].1
-            else { unreachable!() };
-        let arm = &branch_history[1];
-        let full = State::FullPrivilege { s: LineState::Full };
-        assert_eq!(arm.entry_state, Some(full.clone()));
-        let plan = crate::svg_generator::svg_frontend::row_plan::plan(&vd, timeline);
-        let arm_plan = &plan.arms[&(*id, 1)];
-        assert!(arm_plan.intervals.iter().any(|interval| arm_plan.cell(interval.cell).state() == full));
-    });
-}
-
-fn check_owner_after_breaks(name: &str, expected: crate::svg_generator::data::State) {
-    use crate::svg_generator::data::Event;
-
-    with_fixture_layout("break_join_boundaries_1966", name, "text", move |vd, hash| {
-        let Event::Branch { id, branch_history, .. } = vd.timelines[&hash].history
-            .iter().find_map(|(_, event)| matches!(event, Event::Branch { .. }).then_some(event)).unwrap()
-            else { unreachable!() };
-        let rap = &vd.timelines[&hash].resource_access_point;
-        assert_eq!(vd.display_loop_exit_state(rap, *id, branch_history), expected);
-    });
-}
 
 #[test]
 fn iterator_exhaustion_preserves_the_hidden_storage_input_1884() {
@@ -728,223 +661,22 @@ fn iterator_exhaustion_preserves_the_hidden_storage_input_1884() {
     }
 }
 
-#[test]
-fn owner_continuation_follows_its_break_cleanup_1966() {
-    use crate::svg_generator::data::{LineState, State};
-    check_owner_after_breaks("owner_after_break_cleanup", State::FullPrivilege { s: LineState::Full });
-}
 
-#[test]
-fn owner_continuation_cannot_read_after_a_break_moves_it_1966() {
-    use crate::svg_generator::data::{ResourceTy, State};
-    check_owner_after_breaks("owner_moved_before_break_join",
-        State::ResourceMoved { move_at_line: 0, move_to: ResourceTy::Anonymous, dropped_by_hand: false });
-}
 
-fn check_owner_break_join(name: &str, span_tail: crate::svg_generator::data::State, expected: Option<(bool, Vec<usize>)>) {
-    use crate::svg_generator::data::Event;
-    use crate::svg_generator::svg_frontend::timeline_panel::break_join_dot;
 
-    with_fixture_layout("break_join_boundaries_1966", name, "text", move |vd, hash| {
-        let timeline = &vd.timelines[&hash];
-        let mut event = timeline.history.iter().find_map(|(_, event)| {
-            matches!(event, Event::Branch { .. }).then(|| event.clone())
-        }).expect("a fork on the owner's column");
-        let Event::Branch { branch_history, .. } = &mut event else { unreachable!() };
-        assert_eq!(branch_history.len(), 2);
-        // Replace the display spans with the opposite availability so
-        // only the compiler edges can give the dot the correct state.
-        for arm in branch_history {
-            arm.exit_state = Some(span_tail.clone());
-        }
-        assert_eq!(break_join_dot(&vd, &timeline.resource_access_point, &event), expected);
-    });
-}
 
-#[test]
-fn owner_break_join_follows_cleanup_1966() {
-    // Both breaks retain the String. The guard releases its borrow after
-    // running Drop, before the continuation appends 'c'.
-    check_owner_break_join("owner_after_break_cleanup", crate::svg_generator::data::State::OutOfScope, Some((false, vec![0, 1])));
-}
 
-#[test]
-fn owner_break_join_tracks_which_break_moved_the_value_1966() {
-    use crate::svg_generator::data::{LineState, State};
-    check_owner_break_join("owner_moved_before_break_join", State::FullPrivilege { s: LineState::Full }, None);
-}
 
-#[test]
-fn owner_break_join_does_not_combine_distinct_targets_1966() {
-    use crate::svg_generator::data::Event;
 
-    with_fixture_layout("break_join_boundaries_1966", "owner_at_two_break_targets", "text", |vd, hash| {
-        let timeline = &vd.timelines[&hash];
-        let (id, arms) = timeline.history.iter().find_map(|(_, event)| match event {
-            Event::Branch { id, branch_history, .. } => Some((*id, branch_history)),
-            _ => None,
-        }).expect("a fork on the owner's column");
-        let target = vd.row_layout.branch_loop_targets[&id];
-        let function = vd.fn_source_lines[&hash];
-        let (outer_jump, outer_target) = arms[0].break_jump.unwrap();
-        let (inner_jump, inner_target) = arms[1].break_jump.unwrap();
-        assert_eq!(target, inner_target);
-        assert_ne!(target, outer_target);
-        let on_break = |target, jump| vd.state_table.whole_owner_on_break(function, target,
-            jump, &timeline.resource_access_point);
-        assert_eq!(on_break(target, outer_jump), None);
-        assert_eq!(on_break(target, inner_jump), Some(true));
-        assert_eq!(on_break(outer_target, outer_jump), Some(true));
-    });
-}
 
-#[test]
-fn straight_display_keeps_two_owner_generations_on_a_stacked_row() {
-    use crate::svg_generator::data::{Event, LineState, State};
 
-    with_display_windows("successive_owner_windows", "text", |windows, history| {
-        // MIR moves the first string into consume and stores the new
-        // call result into text before the second move on the next row.
-        let moves: Vec<_> = history.iter().filter_map(|(row, event)|
-            matches!(event, Event::Move { .. }).then_some(*row)).collect();
-        let [first_move, second_move] = moves[..] else { panic!("{moves:?}") };
-        assert!(windows.iter().any(|&(_, end, ref state)| end == first_move
-            && matches!(state, State::FullPrivilege { s: LineState::Full })), "{windows:?}");
-        assert!(windows.iter().any(|&(start, end, ref state)| start == first_move && end == second_move
-            && matches!(state, State::FullPrivilege { s: LineState::Full })), "{windows:?}");
-    });
-}
 
-#[test]
-fn straight_display_keeps_two_reference_generations() {
-    use crate::svg_generator::data::{LineState, State};
 
-    with_display_windows("successive_reference_windows", "r", |windows, _| {
-        let [(first_start, first_end), (second_start, second_end)]: [_; 2] = windows.iter()
-            .filter_map(|(start, end, state)| matches!(state, State::PartialPrivilege { s: LineState::Full })
-                .then_some((*start, *end))).collect::<Vec<_>>().try_into().unwrap();
-        assert!(first_start < first_end && first_end < second_start && second_start < second_end);
-    });
-}
 
-#[test]
-fn straight_display_restores_the_lender_after_each_exact_loan() {
-    use crate::svg_generator::data::{LineState, State};
 
-    with_display_windows("lender_windows", "value", |windows, _| {
-        assert!(matches!(windows, [(_, _, State::OutOfScope),
-            (_, _, State::FullPrivilege { s: LineState::Full }),
-            (_, _, State::PartialPrivilege { s: LineState::Full }),
-            (_, _, State::FullPrivilege { s: LineState::Full }),
-            (_, _, State::RevokedPrivilege { .. }),
-            (_, _, State::FullPrivilege { s: LineState::Full }),
-            (_, _, State::OutOfScope)]));
-        assert!(windows[1..6].iter().all(|(start, end, _)| start < end));
-    });
-}
 
-#[test]
-fn straight_display_connects_a_temporary_to_its_drop() {
-    use crate::svg_generator::data::{Event, LineState, State};
 
-    with_display_windows("temporary_window", "(temporary)", |windows, history| {
-        // The return place of String::new is borrowed on the same row.
-        // Its destructor runs after see returns and ends the borrow.
-        let created = history.iter().find_map(|(row, event)| matches!(event, Event::Acquire { .. }).then_some(*row)).unwrap();
-        let call = history.iter().find_map(|(row, event)| matches!(event, Event::StaticReacquire { .. }).then_some(*row)).unwrap();
-        let dropped = history.iter().find_map(|(row, event)| matches!(event, Event::OwnerGoOutOfScope { .. }).then_some(*row)).unwrap();
-        assert!(windows.iter().any(|&(start, end, ref state)| (start, end) == (created, call)
-            && matches!(state, State::PartialPrivilege { s: LineState::Full })), "{windows:?}");
-        assert!(windows.iter().any(|&(start, end, ref state)| (start, end) == (call, dropped)
-            && matches!(state, State::FullPrivilege { s: LineState::Full })), "{windows:?}");
-    });
-}
 
-#[test]
-fn straight_display_follows_the_success_edge_to_the_temporary_drop() {
-    use crate::svg_generator::data::{Event, LineState, State};
-
-    with_display_windows("conditional_temporary_window", "(temporary 2)", |windows, history| {
-        let [(created, Event::Acquire { .. }), (lent, Event::StaticLend { .. }),
-            (released, Event::StaticReacquire { .. }), (dropped, Event::OwnerGoOutOfScope { .. })] = history
-            else { panic!("expected creation, loan, release and scope marks on the continuing path") };
-        assert!(created <= lent && lent < released && released < dropped);
-        // Only Some reaches see. Its field remains borrowed up to the
-        // call and the containing temporary is dropped after the return.
-        assert!(windows.iter().any(|&(start, end, ref state)| lent <= &start && &end == released
-            && matches!(state, State::PartialPrivilege { s: LineState::Full })), "{windows:?}");
-        assert!(windows.iter().any(|&(start, end, ref state)| (&start, &end) == (released, dropped)
-            && matches!(state, State::FullPrivilege { s: LineState::Full })), "{released}..{dropped}: {windows:?}");
-    });
-    with_display_windows("conditional_temporary_window", "kept", |windows, history| {
-        let call = history.iter().find_map(|(row, event)| matches!(event, Event::StaticDie { .. }).then_some(*row)).unwrap();
-        assert!(windows.iter().any(|&(start, end, ref state)| start < end && end == call
-            && matches!(state, State::PartialPrivilege { s: LineState::Full })), "{windows:?}");
-    });
-}
-
-#[test]
-fn straight_display_keeps_the_remainder_until_the_temporary_drop() {
-    use crate::svg_generator::data::{LineState, State};
-    use crate::svg_generator::svg_frontend::{row_plan, rv_attrs};
-
-    with_fixture_layout("straight_display_windows_1966", "partial_temporary_window", "(temporary)", |vd, hash| {
-        // MIR calls consume with field 0 and drops the remainder of the
-        // tuple afterwards. The call arrow can add a display row.
-        let plan = row_plan::plan(&vd, &vd.timelines[&hash]);
-        let source = |row| rv_attrs::line_of(row, &vd.row_lines).unwrap();
-        let owned: Vec<_> = plan.intervals.iter().filter_map(|interval| {
-            matches!(plan.cell(interval.cell).state(), State::FullPrivilege { s: LineState::Full })
-                .then(|| (source(interval.from.row), source(interval.to.row)))
-        }).collect();
-        assert_eq!(owned, [(104, 105), (105, 106)]);
-    });
-}
-
-#[test]
-fn straight_display_links_each_chained_reference_holder() {
-    for column in ["a", "b", "c"] {
-        with_display_windows("chained_reference_windows", column, check_shared_window);
-    }
-}
-
-#[test]
-fn straight_display_links_the_copied_reference_field() {
-    with_display_windows("projected_copy_windows", "h.r", check_shared_window);
-}
-
-#[test]
-fn straight_display_links_a_projected_copy_on_one_arm() {
-    use crate::svg_generator::data::Event;
-    with_display_windows("projected_copy_arm_windows", "copy.r", |windows, history| {
-        check_reference_window(windows, history, |event| matches!(event, Event::Copy { .. }));
-    });
-}
-
-#[test]
-fn straight_display_links_both_reference_fields_across_an_aggregate_move() {
-    use crate::svg_generator::data::Event;
-
-    with_display_windows("projected_aggregate_move_windows", "first.r", |windows, history| {
-        let received = history.iter().find_map(|(row, event)| matches!(event, Event::StaticBorrow { .. }).then_some(*row)).unwrap();
-        let transferred = history.iter().find_map(|(row, event)| matches!(event, Event::Move { .. }).then_some(*row)).unwrap();
-        // The Move operand transfers the whole Holder. Its reference
-        // field can be drawn live only before that transfer.
-        check_live_reference_span(windows, received, transferred);
-    });
-    with_display_windows("projected_aggregate_move_windows", "second.r", |windows, history| {
-        check_reference_window(windows, history, |event| matches!(event, Event::Acquire { .. }));
-    });
-}
-
-#[test]
-fn straight_display_ends_a_projected_copy_at_the_aggregate_call() {
-    use crate::svg_generator::data::Event;
-
-    with_display_windows("projected_copy_into_call_windows", "copy.r", |windows, history| {
-        check_reference_window(windows, history, |event| matches!(event, Event::Copy { .. }));
-    });
-}
 
 fn check_shared_window(
     windows: &[(usize, usize, crate::svg_generator::data::State)],

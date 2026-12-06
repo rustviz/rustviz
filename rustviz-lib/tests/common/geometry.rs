@@ -527,6 +527,12 @@ impl Geo {
             .map(|s| (s.a, s.b, s.arm_rows.as_deref()))
     }
 
+    /// Centre-line endpoints of branch (lane) segments in the given state.
+    pub fn branch_segments_in<'a>(&'a self, var: &'a str, state: &'a str) -> impl Iterator<Item = (Pt, Pt)> + 'a {
+        self.segs.iter().filter(move |s| !s.main && s.var == var && s.state == state)
+            .map(|s| (s.a, s.b))
+    }
+
     /// Centre-line endpoints of main column segments in the given state.
     pub fn main_segments<'a>(&'a self, var: &'a str, state: &'a str) -> impl Iterator<Item = (Pt, Pt)> + 'a {
         self.segs.iter().filter(move |s| s.main && s.var == var && s.state == state)

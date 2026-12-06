@@ -1,4 +1,4 @@
-//! `RV3_SINGLE=1`: the single-source renderer (#1966, round B2).
+//! The single-source renderer (#1966, round B2; the only renderer since the flip, D38).
 //!
 //! Draws a timeline panel from the fact layer's `DrawModel` alone (plus
 //! the walk's labels and annotations): strokes are the model's intervals,
@@ -968,10 +968,6 @@ fn is_unwind_note(text: &str) -> bool {
     // (Not a panic the student wrote, `panic!`: its path is ordinary
     // control flow, and its drops are its exit's marks, D41.)
     (text.contains("unwinds") || text.contains("unwind completes")) && !text.starts_with("As the panic unwinds")
-}
-
-pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1")
 }
 
 /// Hands the crate's models to the renderer (called once per crate,

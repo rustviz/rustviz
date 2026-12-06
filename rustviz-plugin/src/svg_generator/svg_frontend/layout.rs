@@ -31,7 +31,6 @@
 //!   with its state and title, and what painting them needs besides.
 //! * [`BracketInput`]: a reference's bracket over one span of rows.
 
-use std::collections::BTreeMap;
 
 use handlebars::Handlebars;
 use serde::Serialize;
@@ -40,7 +39,6 @@ use crate::svg_generator::data::{branch_is_collapsed, ResourceAccessPoint, State
 use crate::svg_generator::hover_messages;
 use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_styles, OwnerLine};
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
-use super::row_plan::{Boundary, BoundaryKind};
 
 /// A straight piece of an arrow's shaft, or of a mark an arrow must keep
 /// clear of.
@@ -231,19 +229,6 @@ impl ForkInput {
         branch_is_collapsed(self.split, self.merge)
     }
 
-    /// The fork dot and its incoming and outgoing strokes share this anchor.
-    /// An arm's layout can start below the decision, for example when a
-    /// multiline condition and its opening brace have separate rows.
-    pub(crate) fn anchor(&self) -> (usize, i64) {
-        if self.collapsed() {
-            (self.split, COLLAPSED_APEX)
-        } else if self.binds_at_split {
-            (self.split, self.rise())
-        } else {
-            (self.row, 0)
-        }
-    }
-
     /// How far above its row the split dot is raised (`binds_at_split`):
     /// `PATTERN_SPLIT_RISE`, or that above the raised fork of the
     /// conditional its first arm starts with (`lead_rise`).
@@ -276,67 +261,6 @@ impl ForkInput {
     }
 }
 
-/// How far above its merge row each conditional's join dot sits on a
-/// column, by (split, merge) line (#1294). An `else if` is a conditional
-/// nested in the outer one's `else` arm that ends on the same `}` row:
-/// the two joins would share that row, and the outer arm's leg, drawn
-/// from the row above, would start in mid-air beside the inner join. A
-/// chain of n conditionals ending on one row (`if … else if … else if …
-/// else`) spreads their joins over the row above it instead: the k-th
-/// from the outside sits k/n of a row up, and each `else` arm's leg runs
-/// from the join of the conditional nested in it. Conditionals whose arms
-/// share lines (`branch_is_collapsed`) keep their own joins.
-pub(crate) fn shared_merge_rises(branches: &[BranchTree]) -> BTreeMap<(usize, usize), i64> {
-    type Info = BTreeMap<(usize, usize), (usize, (usize, usize))>;
-    fn walk(branches: &[BranchTree], parent: Option<(usize, usize, (usize, usize))>, info: &mut Info) {
-        for branch in branches {
-            let key = (branch.split, branch.merge);
-            let collapsed = branch_is_collapsed(branch.split, branch.merge);
-            let (depth, root) = match parent {
-                Some((m, d, root)) if !collapsed && m == branch.merge => (d + 1, root),
-                _ => (0, key),
-            };
-            info.insert(key, (depth, root));
-            for arm in &branch.arms {
-                walk(&arm.nested, (!collapsed).then_some((branch.merge, depth, root)), info);
-            }
-        }
-    }
-    let mut info = Info::new();
-    walk(branches, None, &mut info);
-    let mut len: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    for (depth, root) in info.values() {
-        let n = len.entry(*root).or_insert(1);
-        *n = (*n).max(depth + 1);
-    }
-    info.iter()
-        .filter(|(_, (depth, _))| *depth > 0)
-        .map(|(key, (depth, root))| (*key, LINE_SPACE * *depth as i64 / len[root] as i64))
-        .collect()
-}
-
-/// One conditional's join on a column.
-pub(crate) struct JoinInput {
-    pub split: usize,
-    pub merge: usize,
-    /// The row of the compiler's continuation after the conditional, if
-    /// it has one.
-    pub compiler_row: Option<usize>,
-    /// Its `shared_merge_rises` on the column (0 if it has none).
-    pub rise: i64,
-}
-
-pub(crate) fn join_anchor(join: &JoinInput) -> Boundary {
-    let &JoinInput { split, merge, compiler_row, rise } = join;
-    if let Some(row) = compiler_row.filter(|&row| row > merge || row == merge && rise > 0) {
-        // Spread shared joins in the latter half of the gap before the
-        // continuation, after the last row on the incoming legs.
-        return Boundary::at(BoundaryKind::Join, row, -rise / 2);
-    }
-    let offset = if branch_is_collapsed(split, merge) { COLLAPSED_APEX } else { -rise };
-    Boundary::at(BoundaryKind::Join, merge, offset)
-}
-
 /// The offset from its row of an event's dot: on the split dot of a
 /// collapsed conditional that splits on its row after it
 /// (`before_collapsed_split`), on the raised split dot of one whose fork
@@ -357,99 +281,6 @@ pub(crate) fn event_offset(before_collapsed_split: bool, raised_fork_rise: Optio
 
 // ── An arm's geometry and its painted runs ─────────────────────────
 
-/// Where an arm's column leaves its parent's and comes back: its leg
-/// slants from the split dot `(parent_x, split_y)` to `(branch_x, top)`,
-/// runs down the arm's column, and slants from `(branch_x, bottom)` to the
-/// join dot `(parent_x, merge_y)`. `own_y` is the y range of the arm's
-/// own source rows.
-pub(crate) struct ArmGeometry {
-    pub parent_x: f64,
-    pub branch_x: f64,
-    pub split_y: f64,
-    pub top: f64,
-    pub bottom: f64,
-    pub merge_y: f64,
-    pub own_y: Option<(f64, f64)>,
-}
-
-impl ArmGeometry {
-    /// The arm's geometry, its column's first and last y (`top`,
-    /// `bottom`: its first and last mark or nested fork and join) kept
-    /// between the split and the merge.
-    pub(crate) fn clamped(
-        (parent_x, branch_x): (f64, f64), (split_y, merge_y): (f64, f64), (top, bottom): (f64, f64),
-        own_y: Option<(f64, f64)>,
-    ) -> Self {
-        let top = top.clamp(split_y, merge_y.max(split_y));
-        let bottom = bottom.clamp(top, merge_y.max(top));
-        Self { parent_x, branch_x, split_y, top, bottom, merge_y, own_y }
-    }
-
-    /// The y range of the arm's own rows, widened by half a row each way
-    /// (infinitely far down for an arm with no rows of its own).
-    fn own_band(&self) -> (f64, f64) {
-        self.own_y.map_or((f64::INFINITY, f64::INFINITY), |(top, bottom)| {
-            let half = LINE_SPACE as f64 / 2.0;
-            (top - half, bottom + half)
-        })
-    }
-
-    /// Split a proved interval from `y1` to `y2` on the arm only at
-    /// geometric corners and at the edges of the arm's own display rows.
-    /// Every piece still carries the same cell. `first_arm`: the arm is its
-    /// conditional's first (the others' split diagonals are passive).
-    pub(crate) fn pieces(&self, (y1, y2): (f64, f64), joins: bool, first_arm: bool) -> Vec<ArmPiece> {
-        let (own_top, own_bottom) = self.own_band();
-        let mut cuts = vec![y1, y2];
-        cuts.extend([self.top, self.bottom]
-            .into_iter().filter(|&y| y1 < y && y < y2));
-        cuts.extend([own_top, own_bottom].into_iter().filter(|&y|
-            y1.max(self.top) < y && y < y2.min(self.bottom)));
-        cuts.sort_by(f64::total_cmp);
-        cuts.dedup();
-        cuts.windows(2).map(|cut| {
-            let (start, end) = (cut[0], cut[1]);
-            let split = end <= self.top;
-            let join = joins && start >= self.bottom;
-            let passive = if split {
-                !first_arm
-            } else if join {
-                self.bottom >= own_bottom || self.own_y.is_none()
-            } else {
-                end <= own_top || start >= own_bottom
-            };
-            ArmPiece { start, end, split, join, passive }
-        }).collect()
-    }
-
-    /// The point at `y` on the arm's leg (`joins`: the leg returns to
-    /// the join; a diverging arm's column ends on the arm's column).
-    pub(crate) fn point(&self, y: f64, joins: bool) -> (f64, f64) {
-        let (a, b, start, end) = if y < self.top {
-            (self.parent_x, self.branch_x, self.split_y, self.top)
-        } else if joins && y > self.bottom {
-            (self.branch_x, self.parent_x, self.bottom, self.merge_y)
-        } else {
-            return (self.branch_x, y);
-        };
-        (a + (b - a) * ((y - start) / (end - start)), y)
-    }
-}
-
-/// One piece of an interval on an arm (`ArmGeometry::pieces`).
-pub(crate) struct ArmPiece {
-    pub start: f64,
-    pub end: f64,
-    /// On the split diagonal, into the arm's column.
-    pub split: bool,
-    /// On the join diagonal, out of it.
-    pub join: bool,
-    /// Drawn in the passive style when the place has a value: every split
-    /// diagonal but the first arm's, a join diagonal that leaves after the
-    /// arm's own rows (or from an arm with none), and a vertical stretch
-    /// beside the other arms' code.
-    pub passive: bool,
-}
 
 /// Half-width of a hollow strip — matches `compute_hollow_line_data`'s
 /// `w = 3.5 / 2`, so branch strips share endpoint coordinates with
@@ -784,32 +615,6 @@ pub(crate) struct ArmPaint<'a> {
     pub unreachable: bool,
 }
 
-/// A dashed stretch that underlines nothing mustn't say "the underlined
-/// code" (#843).
-pub(crate) fn unlit_inactive_titles(segs: &mut [BranchSeg], own_y: Option<(f64, f64)>, split_row: f64, row_lines: Option<&[Option<usize>]>) {
-    for seg in segs {
-        if let Some(arm) = &seg.inactive_arm {
-            if seg_underline_y(seg, own_y, split_row, row_lines).is_none() {
-                let lit = hover_messages::state_inactive_arm(arm);
-                let unlit = hover_messages::state_inactive_arm_unlit(arm);
-                if let Some(suffix) = seg.title.strip_prefix(&lit) {
-                    seg.title = unlit + suffix;
-                }
-            }
-        }
-    }
-}
-
-/// The arm's slanted legs (into a split's arm, out to a join).
-pub(crate) fn slanted_legs(segs: &[BranchSeg]) -> impl Iterator<Item = Piece> + Clone + '_ {
-    segs.iter().filter(|seg| (seg.p1.0 - seg.p2.0).abs() > 0.5).map(|seg| (seg.p1, seg.p2))
-}
-
-/// The arm's vertical stretches.
-pub(crate) fn vertical_stretches(segs: &[BranchSeg]) -> impl Iterator<Item = Piece> + Clone + '_ {
-    segs.iter().filter(|seg| (seg.p1.0 - seg.p2.0).abs() <= 0.5).map(|seg| (seg.p1, seg.p2))
-}
-
 /// Paint an arm's column. It is split into centerline-contiguous runs,
 /// and each run into stretches (see `render_branch_run`), each its own
 /// `branch-group` carrying `group_attrs`. `stop_bar` goes in the last.
@@ -940,40 +745,7 @@ mod tests {
         ForkInput { row: split + 1, split, merge, fork_above: false, binds_at_split, lead: lead.map(Box::new) }
     }
 
-    #[test]
-    fn a_fork_rises_above_the_fork_its_first_arm_starts_with() {
-        // Neither collapsed nor raised: on the conditional's own row.
-        assert_eq!(fork(4, 9, false, None).anchor(), (5, 0));
-        // An `if let` binding on the split row: half a row up.
-        assert_eq!(fork(4, 9, true, None).anchor(), (4, PATTERN_SPLIT_RISE));
-        // Its first arm starts with a one-line conditional (#1287) or a
-        // raised one (#1306): above that fork.
-        assert_eq!(fork(4, 9, true, Some(fork(4, 4, false, None))).rise(), COLLAPSED_APEX + PATTERN_SPLIT_RISE);
-        assert_eq!(fork(4, 9, true, Some(fork(4, 7, true, None))).rise(), 2 * PATTERN_SPLIT_RISE);
-        // An inner fork that isn't raised doesn't push it.
-        assert_eq!(fork(4, 9, true, Some(fork(4, 7, false, None))).rise(), PATTERN_SPLIT_RISE);
-        // A collapsed conditional's fork is a row up, whatever its arms do.
-        assert_eq!(fork(4, 5, true, None).anchor(), (4, COLLAPSED_APEX));
-        let above = ForkInput { fork_above: true, ..fork(4, 9, true, None) };
-        assert_eq!(above.rise(), COLLAPSED_APEX);
-    }
 
-    #[test]
-    fn joins_sharing_a_row_spread_over_the_row_above() {
-        // `if … else if … else`: the inner conditional ends on the outer
-        // one's merge row.
-        let inner = BranchTree { split: 6, merge: 9, arms: vec![ArmTree::new(Vec::new()), ArmTree::new(Vec::new())] };
-        let outer = vec![BranchTree { split: 4, merge: 9, arms: vec![ArmTree::new(Vec::new()), ArmTree::new(vec![inner])] }];
-        let rises = shared_merge_rises(&outer);
-        assert_eq!(rises, BTreeMap::from([((6, 9), LINE_SPACE / 2)]));
-        let join = |split, compiler_row| join_anchor(&JoinInput {
-            split, merge: 9, compiler_row, rise: rises.get(&(split, 9)).copied().unwrap_or(0),
-        });
-        assert_eq!(boundary_y(join(4, None)), get_y_axis_pos(9));
-        assert_eq!(boundary_y(join(6, None)), get_y_axis_pos(9) - LINE_SPACE / 2);
-        // A continuation on a later row takes the join, half the rise up.
-        assert_eq!(boundary_y(join(6, Some(10))), get_y_axis_pos(10) - LINE_SPACE / 4);
-    }
 
     #[test]
     fn middle_arm_with_nested_branch_pushes_neighbours_out() {

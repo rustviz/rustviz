@@ -29,7 +29,6 @@ impl Eq for Live {}
 
 pub(crate) struct Liveness<'mir, 'tcx> {
     body: &'mir Body<'tcx>,
-    single: bool,
     live: ResultsCursor<'mir, 'tcx, MaybeLiveLocals>,
     loans: ResultsCursor<'mir, 'tcx, Borrows<'mir, 'tcx>>,
     /// Base local of each loan's borrowed place, by loan index.
@@ -41,7 +40,6 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         let borrows = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set);
         Self {
             body,
-            single: std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1"),
             live: MaybeLiveLocals.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             loans: borrows.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             lenders: bwf.borrow_set.location_map().values().map(|borrow| borrow.borrowed_place().local).collect(),
@@ -174,9 +172,8 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
                     || st.caller_reborrow.contains(&slot.local) || st.lent_references.contains(*name)
                     // (A field holding a reference no local loan backs, a
                     // `&'static str`: in use where MIR reads it later. The
-                    // single model's, `RV3_SINGLE=1`: the default renderer's
-                    // output stays as it was.)
-                    || self.single && self.field_read_later(*slot, exits, after, edge_to)
+                    // single model's.)
+                    || self.field_read_later(*slot, exits, after, edge_to)
             };
             if live { st.live_references.insert((*name).clone()); }
         }

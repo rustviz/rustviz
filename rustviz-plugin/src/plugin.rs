@@ -179,8 +179,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // (`RV3_DRAW_MODEL_CENSUS`); nothing draws from it yet.
   let draw_model_census = crate::facts::draw_model::census_enabled();
   let mut draw_models: Vec<crate::facts::draw_model::BodyModel> = Vec::new();
-  // RV3_SINGLE=1: every body's model for the single-source renderer.
-  let single = crate::svg_generator::svg_frontend::timeline_panel::single::enabled();
+  // Every body's model for the single-source renderer.
   let mut single_bodies: Vec<crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody> = Vec::new();
 
   
@@ -290,7 +289,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             );
             visitor.facts = body_facts(local_def_id);
             visitor.visit_body(hir_body);
-            if let Some(facts) = body_facts(local_def_id).filter(|_| single) {
+            if let Some(facts) = body_facts(local_def_id){
               // (After the walk: the model binds the columns it registered.)
               let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
               let annotations = visitor.annotations.iter().cloned().collect();
@@ -365,7 +364,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
         );
         visitor.facts = body_facts(def_id);
         visitor.visit_body(hir_body);
-        if let Some(facts) = body_facts(def_id).filter(|_| single) {
+        if let Some(facts) = body_facts(def_id){
           // (After the walk: the model binds the columns it registered.)
           let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
           let annotations = visitor.annotations.iter().cloned().collect();
@@ -441,10 +440,8 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   let facts = crate::facts::dump(&crate_facts);
 
   // Pass information to svg-generator
-  if single {
-    crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
-    crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
-  }
+  crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
+  crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
   match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout, draw_models) {
     Ok(_) => {}
     Err(e) => {

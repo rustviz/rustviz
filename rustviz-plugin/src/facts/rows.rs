@@ -139,8 +139,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         // to the head: its block jumps back to a block that dominates it.
         // A `break` runs the same storage ends on its way out, rule 4.)
         // (The single renderer's rows: the default's are left as they are.)
-        let back_edge = crate::svg_generator::svg_frontend::timeline_panel::single::enabled()
-            && matches!(data.terminator().kind, TerminatorKind::Goto { target }
+        let back_edge = matches!(data.terminator().kind, TerminatorKind::Goto { target }
                 if self.body.basic_blocks.dominators().dominates(target, l.block));
         if back_edge && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop)
             && matches!(data.statements.get(l.statement_index).map(|s| &s.kind), Some(StatementKind::StorageDead(_))) {
@@ -180,8 +179,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                     // `a = lhs` spanned at the `a` it writes: it runs once
                     // the whole right-hand side is done, on the row where
                     // the lowered block ends. Single renderer only.)
-                    let whole = crate::svg_generator::svg_frontend::timeline_panel::single::enabled()
-                        .then(|| self.assign_desugar_block(e.hir_id)).flatten().unwrap_or(e.span);
+                    let whole = self.assign_desugar_block(e.hir_id).unwrap_or(e.span);
                     return self.line_hi(whole).max(self.line_lo(sp));
                 }
             }
@@ -293,7 +291,6 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
     /// and the path leaves the function from the `break`.
     fn returned_break(&self, e: &hir::Expr<'_>) -> bool {
         // (The single renderer's rows only: the default output is 2.x's.)
-        if !crate::svg_generator::svg_frontend::timeline_panel::single::enabled() { return false; }
         match e.kind {
             hir::ExprKind::Break(hir::Destination { target_id: Ok(target), .. }, Some(_)) =>
                 self.tcx.hir_parent_iter(target).map(|(_, n)| n).find(|n| !matches!(n,
@@ -1109,21 +1106,19 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         // the loop), spanned at the whole construct, runs after every path
         // that reaches it: never above the rows those paths leave from.
         // (Single renderer only.)
-        if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
-            let doms = body.basic_blocks.dominators();
-            for (bb, data) in body.basic_blocks.iter_enumerated() {
-                if data.is_cleanup || bb == rustc_middle::mir::START_BLOCK || !doms.is_reachable(bb) { continue; }
-                let l = Location { block: bb, statement_index: 0 };
-                let Some(StatementKind::StorageDead(local)) = data.statements.first().map(|st| &st.kind) else { continue };
-                if body.local_decls[*local].is_user_variable() || !self.span_of(l).from_expansion() { continue; }
-                let preds: Vec<Location> = preds[bb].iter().filter(|p| !body.basic_blocks[**p].is_cleanup && doms.is_reachable(**p))
-                    .map(|p| body.terminator_loc(*p)).collect();
-                if preds.is_empty() || preds.iter().any(|p| doms.dominates(bb, p.block)) { continue; }
-                let Some(from) = preds.iter().map(|p| row.get(p).copied()).collect::<Option<Vec<usize>>>().and_then(|r| r.into_iter().min()) else { continue };
-                if row.get(&l).is_some_and(|r| *r < from) {
-                    row.insert(l, from);
-                    event_row.insert(l, from);
-                }
+        let doms = body.basic_blocks.dominators();
+        for (bb, data) in body.basic_blocks.iter_enumerated() {
+            if data.is_cleanup || bb == rustc_middle::mir::START_BLOCK || !doms.is_reachable(bb) { continue; }
+            let l = Location { block: bb, statement_index: 0 };
+            let Some(StatementKind::StorageDead(local)) = data.statements.first().map(|st| &st.kind) else { continue };
+            if body.local_decls[*local].is_user_variable() || !self.span_of(l).from_expansion() { continue; }
+            let preds: Vec<Location> = preds[bb].iter().filter(|p| !body.basic_blocks[**p].is_cleanup && doms.is_reachable(**p))
+                .map(|p| body.terminator_loc(*p)).collect();
+            if preds.is_empty() || preds.iter().any(|p| doms.dominates(bb, p.block)) { continue; }
+            let Some(from) = preds.iter().map(|p| row.get(p).copied()).collect::<Option<Vec<usize>>>().and_then(|r| r.into_iter().min()) else { continue };
+            if row.get(&l).is_some_and(|r| *r < from) {
+                row.insert(l, from);
+                event_row.insert(l, from);
             }
         }
         // (And a temporary's storage statements, `temp_quiet`.)

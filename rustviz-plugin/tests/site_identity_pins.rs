@@ -1,6 +1,6 @@
 // Task A (geometry redesign): marks bind to their exact MIR sites,
 // effects and loans (`data-rv-site`, `data-rv-effect`, `data-rv-loan`,
-// `data-rv-from-site`, `data-rv-to-site`; `RV3_SINGLE=1` only). One
+// `data-rv-from-site`, `data-rv-to-site`). One
 // function per identity the row-keyed drawing used to merge.
 
 // Two conditionals on one source row; `s` is lent inside the second.

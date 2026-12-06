@@ -5,7 +5,7 @@ Reads the report `corpus_teaching_contract_coverage` writes (one JSON line
 per mark and per census item, in `$CARGO_TARGET_TMPDIR`, i.e.
 `target/tmp/contract-coverage.jsonl`). Produce it with
 
-    RV3_SINGLE=1 cargo test -p rustviz-lib --test corpus \\
+    cargo test -p rustviz-lib --test corpus \\
         corpus_teaching_contract_coverage -- --nocapture
     (add RV_INVARIANTS_ONLY=book/,foo to check some fixtures only)
 
@@ -109,7 +109,7 @@ def main():
     CONTEXT = a.context
     path = pathlib.Path(a.report)
     if not path.exists():
-        sys.exit(f"{path}: no report. Run RV3_SINGLE=1 cargo test -p rustviz-lib --test corpus corpus_teaching_contract_coverage first.")
+        sys.exit(f"{path}: no report. Run cargo test -p rustviz-lib --test corpus corpus_teaching_contract_coverage first.")
     marks = load(path)
     if a.fixture:
         marks = [m for m in marks if m['fixture'].startswith(a.fixture)]

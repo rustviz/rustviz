@@ -1,6 +1,6 @@
 //! The teaching-contract coverage check (cov1), test side.
 //!
-//! The plugin (`RV3_SINGLE=1 RV3_CONTRACT=1`) lists, for every mark the
+//! The plugin (`RV3_CONTRACT=1`) lists, for every mark the
 //! single-source renderer draws, the facts the teaching contract requires
 //! it to state and the claims it forbids, from the drawing model
 //! (`rustviz-plugin/src/svg_generator/svg_frontend/contract.rs`, in

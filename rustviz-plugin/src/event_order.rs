@@ -3119,10 +3119,6 @@ impl RowLayout {
         }
     }
 
-    pub(crate) fn name_lender(&self, id: usize) -> bool {
-        self.field_generations.contains_key(&id) || self.name_field_ends.contains(&id) || self.stored_field_ends.contains(&id)
-    }
-
     pub(crate) fn project(&self, history: &mut [(usize, crate::svg_generator::data::Event)]) {
         if self.projected.is_empty() {
             return;

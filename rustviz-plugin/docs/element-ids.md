@@ -204,7 +204,7 @@ On a `bracket`, the state where the reference's borrow starts:
 `full_privilege` (a `&mut` reference, or a `&` one the only reader) or
 `partial_privilege`.
 
-## Compiler identities (`RV3_SINGLE=1` only)
+## Compiler identities
 
 The single-source renderer also writes, on every mark it paints, the
 compiler identities the mark stands for, so a checker binds a mark to an
