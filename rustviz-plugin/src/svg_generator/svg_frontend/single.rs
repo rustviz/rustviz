@@ -1516,6 +1516,11 @@ struct DotEntry {
     /// Task C: each merged boundary's leg and the lines it gave the dot,
     /// for the boundaries that end the place's scope there.
     scope_legs: Vec<(String, Vec<String>)>,
+    /// R3 (lfD): its clauses that state only an early return's scope end of
+    /// a place with nothing to drop, each with its exit condition.
+    bare_exits: Vec<(String, String)>,
+    /// R2 (lfD): the loan ends (`BodyModel::ends`) it states.
+    ends: BTreeSet<usize>,
 }
 
 /// Task A: the model identities a painted mark stands for (written as
@@ -5267,6 +5272,87 @@ const COLUMN_ENDS: &[&str] = &[
     "closure_call", "loop_iterator_drop", "owner_drop_unless_returned", "loop_end", "tuple_temp_drop", "temporary_drop", "dead_else_note",
 ];
 
+/// R2, R3 (lfD): a mark left out because an early exit makes what it
+/// states true without anything after it telling (`exit_folds`): what it
+/// stated, said once on the exit row's marks, of the return's own column
+/// first (D46's homes).
+struct ExitFold {
+    body: rustc_hir::def_id::DefIndex,
+    /// The exit's row (model rows).
+    row: usize,
+    /// The exit's condition, "If the function returns through the `return` at L5".
+    cond: String,
+    name: String,
+    /// R2: the clause for the loan ends; `None` for an R3 scope end.
+    text: Option<String>,
+    identity: MarkIdentity,
+    /// R3: the scope ends the mark stated, which the scope notes then don't.
+    ends: Vec<crate::facts::ScopeEnd>,
+}
+
+/// R5 (lfD): a clause said twice, once with its names set as code and once
+/// without (or once as a sentence's start), is said once, as code. (The
+/// lines are escaped markup: `&lt;span …&gt;`.)
+fn without_quoting_repeats(lines: Vec<String>) -> Vec<String> {
+    let plain = |line: &str| {
+        let line = line.replace("&lt;", "<").replace("&gt;", ">");
+        let mut out = String::new();
+        let mut tag = false;
+        for c in line.chars() {
+            match c { '<' => tag = true, '>' if tag => tag = false, '`' => {}, _ if !tag => out.push(c), _ => {} }
+        }
+        lower_first(out.trim_end_matches(['.', ' ']))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for line in lines {
+        match out.iter().position(|o| plain(o) == plain(&line)) {
+            Some(i) => if line.len() > out[i].len() { out[i] = line; },
+            None => out.push(line),
+        }
+    }
+    out
+}
+
+/// R2, R3 (lfD): the column whose value the `return` on source `row`
+/// gives the caller (its `Arrow::Return`), as the drawing names it.
+fn return_column(body: &SingleBody, row: usize) -> Option<String> {
+    body.model.arrows.iter().find_map(|a| match a {
+        Arrow::Return { from, row: r } if *r == row => shown(from.trim_start_matches('*')),
+        _ => None,
+    })
+}
+
+/// R2 (lfD): what the loan ends `ends` of `name`'s mark state, as one
+/// clause for the exit they lead to: whose borrow of what ends, and for a
+/// caller's loan that the caller's borrow goes on (D14). `None` if an end
+/// has no lender or holder to name.
+fn exit_end_clause(body: &SingleBody, table: &StateTable, name: &str, ends: &BTreeSet<usize>) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let loop_long = table.loop_long_loans(body.function);
+    for &i in ends {
+        let end = &body.model.ends[i];
+        let info = table.loan(body.function, end.loan)?;
+        let part = if info.source == "caller" {
+            let holder = if end.hold_end { name.to_owned() } else { shown(&end_holder_names(body, table, end).into_iter().next()?)? };
+            format!("{} no longer uses the reference it got from the caller; the caller's borrow continues at least until the call returns", styled_name_html(&holder))
+        } else {
+            let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!("{k} "));
+            let target = match end.lender.as_ref()? {
+                Lender::Column(c) => styled_name_html(c),
+                Lender::Deref(c) => format!("the data behind {}", styled_name_html(c)),
+                _ => return None,
+            };
+            let held = end_holder_names(body, table, end).iter().filter_map(|h| shown(h)).map(|h| styled_name_html(&h)).collect::<Vec<_>>();
+            let by = if loop_long.contains(&end.loan) { format!(" that {} held", crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER) }
+                else if !held.is_empty() { format!(" that {} held", held.join(" or ")) }
+                else { return None };
+            format!("the {kind}borrow of {target}{by} ends on the way out")
+        };
+        if !parts.contains(&part) { parts.push(part); }
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
 #[derive(Clone)]
 /// Pending dot collected across all columns so `titles::apply_approx_notes`
 /// attaches loop one-pass notes and other `ApproxNote`s before SVG emission.
@@ -5408,6 +5494,12 @@ struct Ctx<'a> {
     /// the last `dot` call read for a scope-end clause, with their local:
     /// identity only (`stated_ends` is the drop notes' bookkeeping).
     identity_ends: std::cell::RefCell<Vec<(rustc_middle::mir::Local, crate::facts::ScopeEnd)>>,
+    /// R3 (lfD): the clauses the last `dot` call gave that state only a
+    /// `return`'s scope end of a place with nothing to drop (a reference
+    /// or a value that needs no drop), with the exit's condition. (Not a
+    /// `?`'s: its row's marks carry the `?`'s own transports, which the
+    /// census reads on the column's dot there.)
+    bare_exits: std::cell::RefCell<Vec<(String, String)>>,
     cols: &'a BodyColumns<'a>,
     /// The never-returning calls' cleanup drops (`EffectId` tokens) a dot
     /// states, so the drop reconciliation doesn't state them again.
@@ -9355,6 +9447,9 @@ impl<'a> Ctx<'a> {
                     _ => "On this exit path".to_owned(),
                 };
                 let text = format!("{cond}, {text}");
+                if (self.rap.is_ref() || !needs_drop) && matches!(self.body.exits.get(&end.row).map(Vec::as_slice), Some([Exit::Return])) {
+                    self.bare_exits.borrow_mut().push((text.clone(), cond.clone()));
+                }
                 if !lines.contains(&text) { lines.push(text); }
                 events.push(if !early_exit && !continues_on_drawing {
                     if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" }
@@ -9399,7 +9494,11 @@ impl<'a> Ctx<'a> {
             && before.is_some_and(|p| p.init != "unassigned")
         {
             let cond = Exit::Return.condition(b.row);
-            lines.push(format!("{cond}, {n} goes out of scope here"));
+            let text = format!("{cond}, {n} goes out of scope here");
+            if self.rap.is_ref() || !self.value_type(name, self.column_key().local).is_some_and(|t| t.needs_drop) {
+                self.bare_exits.borrow_mut().push((text.clone(), cond.clone()));
+            }
+            lines.push(text);
             events.push(if early_exit || continues_on_drawing { "exit_path_scope_end" }
                 else if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
         }
@@ -9836,6 +9935,9 @@ fn render_with(
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
     let mut pending_dots: Vec<SingleDot> = Vec::new();
+    // R2, R3 (lfD): marks an early exit makes redundant, left out; their
+    // statements go on the exit row's marks (`ExitFold`).
+    let mut exit_folds: Vec<ExitFold> = Vec::new();
     let stated_cleanup: std::cell::RefCell<BTreeSet<String>> = Default::default();
     // (N2: the regions that never run whose note a column's stroke carries.)
     let mut noted_regions: BTreeSet<(rustc_hir::def_id::DefIndex, (usize, usize))> = BTreeSet::new();
@@ -9893,7 +9995,7 @@ fn render_with(
         }
         let typed = typed_rap(rap, &vd.state_table, body, Some(place));
         let rap = &typed;
-        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), cols: &body_cols, stated_cleanup: &stated_cleanup, drop_notes: &drop_notes, part: Default::default() };
+        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), bare_exits: Default::default(), cols: &body_cols, stated_cleanup: &stated_cleanup, drop_notes: &drop_notes, part: Default::default() };
         let x0 = data.x_val as f64;
         // This place's branches and lanes: the model's plan decides which
         // branches divide it and which leg owns each row of each lane, in
@@ -10088,11 +10190,13 @@ fn render_with(
             ctx.stated_effects.borrow_mut().clear();
             ctx.identity_ends.borrow_mut().clear();
             ctx.stated_ends.borrow_mut().clear();
+            ctx.bare_exits.borrow_mut().clear();
             let (events, mut lines, draw_drop, keys) = ctx.dot(b, starts, before, continues, continues_on_drawing,
                 reassigned, leaves_undivided);
             let stated_effects = std::mem::take(&mut *ctx.stated_effects.borrow_mut());
             let identity_ends = std::mem::take(&mut *ctx.identity_ends.borrow_mut());
             let stated_ends = std::mem::take(&mut *ctx.stated_ends.borrow_mut());
+            let bare_exits = std::mem::take(&mut *ctx.bare_exits.borrow_mut());
             if events.is_empty() { skipped(b, "no_clause"); continue; }
             // M0 (W1): a reference slot given a value by a store into the
             // place that contains it (`o.inner = other;` for `o.inner.r`)
@@ -10236,6 +10340,8 @@ fn render_with(
                 entry.scope_legs.push((b.leg.clone(), lines.clone()));
             }
             for e in events { if !entry.events.contains(&e) { entry.events.push(e); } }
+            for bare in bare_exits { if !entry.bare_exits.contains(&bare) { entry.bare_exits.push(bare); } }
+            entry.ends.extend(b.ends.iter().copied());
             // (A loan clause is per loan, by id: the text alone never says
             // two loans are one. A clause's loan is the loan effect at its
             // own MIR occurrence (its `LineKey`) that restricts this
@@ -10369,6 +10475,13 @@ fn render_with(
             };
             let whose = named.map_or_else(|| "the".to_owned(), |holder| format!("{}'s", styled_name_html(holder)));
             let line = format!("{}, {whose}{kind} borrow of {target} ends, so that loan no longer restricts access. Ending the borrow does not move the borrowed data.", condition);
+            // R1 (lfD): an end another mark of this place states, by its
+            // effect (the same MIR edge, so the same path; a `for` loop's
+            // exit row for its `None` edge), gets no second mark.
+            let mut own = MarkIdentity::default();
+            for &index in &note.ends { own.end(&body.model, index); }
+            if !own.effects.is_empty() && at.iter().any(|((_, r), e)| r != row && !e.events.contains(&"conditional_release")
+                && own.effects.iter().all(|t| e.identity.effects.contains(t))) { continue; }
             let leg = lane_at(&note.leg, *row);
             let entry = at.entry((leg, *row)).or_default();
             // (Its identity: the loan ends it states, and the lender's own
@@ -10379,6 +10492,7 @@ fn render_with(
                 if let Some(&out) = body.model.sites.sample_sites(place.place_ix, sample).last() { entry.identity.site(out); }
             }
             if !entry.events.contains(&"conditional_release") { entry.events.push("conditional_release"); }
+            entry.ends.extend(note.ends.iter().copied());
             // (An end runs after the statement it follows, `LineKey`.)
             let key = note.ends.iter().map(|&i| { let (x, y) = body.model.exec_key(body.model.ends[i].occurrence.at); (x, y, 1) }).min();
             entry.add_line(line, key);
@@ -10643,6 +10757,8 @@ fn render_with(
         // `FieldPrep`): the field's mark on that row says what is prepared
         // for it, and a stroke in the no-value style runs to the store,
         // where the field gets the value (its dot there says so).
+        // (R4, lfD: not a constant operand, `active: true`: no value
+        // exists before the store, whose dot says what the field gets.)
         let mut prep_strokes: Vec<(String, usize, usize, String)> = Vec::new();
         for c in body.model.constructions.iter().filter(|c| place.locals.contains(&c.local)) {
             for prep in c.prepared.iter().filter(|p| p.column == *rap.name()) {
@@ -10652,8 +10768,6 @@ fn render_with(
                 let text = match &prep.part {
                     crate::facts::draw_model::transfers::Part::Returned { callee, .. } =>
                         format!("The value being prepared for {dest} receives the value returned by {}", styled_name_html(callee)),
-                    crate::facts::draw_model::transfers::Part::Constant(lit) =>
-                        format!("The value being prepared for {dest} is {}", styled_name_html(lit)),
                     crate::facts::draw_model::transfers::Part::Unknown => format!("The value being prepared for {dest} is computed here"),
                     _ => continue,
                 };
@@ -10687,6 +10801,55 @@ fn render_with(
             if !entry.events.contains(&"branch_join") { entry.events.push("branch_join"); }
             entry.add_line(line, None);
             if entry.mark.is_none() { entry.mark = Some((true, (*key).clone())); }
+        }
+        // R2, R3 (lfD): a mark that only states what an early `return`
+        // makes true, on a row where none of the place's
+        // drawn runs starts or ends (D29), is left out, and its statement
+        // goes on the exit row's marks (`ExitFold`):
+        // - R3: the exit's scope end of a place with nothing to drop, where
+        //   the column goes on (a later mark): "returning ends the scope of
+        //   …" is one clause on the return's own mark;
+        // - R2: loan ends on the exit's way out that nothing after them can
+        //   observe (`EndOccurrence::unblocked_exit`).
+        // (Nor a mark that carries a transport of its column: its exact dot,
+        // or the column's mark on the transport's row, D46's first home.)
+        let run_bound = |row: usize| place.plan.lanes.values().any(|l| l.spans.iter().any(|sp| sp.from == row || sp.to == row));
+        let carries = |e: &DotEntry, row: usize| body.model.transfers.iter().any(|t| t.column == *rap.name() && (t.row == row || e.at.contains(&t.at)));
+        let last_row = at.keys().map(|(_, r)| *r).max();
+        let folds: Vec<((String, usize), ExitFold)> = at.iter().filter(|((_, row), e)| !run_bound(*row) && !carries(e, *row)).filter_map(|((lane, row), e)| {
+            let key = (lane.clone(), *row);
+            let mut identity = e.identity.clone();
+            for end in &e.stated_ends { for &local in &place.locals { identity.extend(&scope_end_identity(&body.model, local, end)); } }
+            let fold = |cond: String, text: Option<String>, identity: MarkIdentity, ends: Vec<crate::facts::ScopeEnd>| ExitFold {
+                body: body.function.body.index, row: *row, cond, name: rap.name().clone(), text, identity, ends };
+            let scope_only = !e.drop && !e.bare_exits.is_empty() && last_row.is_some_and(|last| last > *row)
+                && e.events.iter().all(|ev| matches!(*ev, "exit_path_scope_end" | "owner_go_out_of_scope" | "ref_go_out_of_scope"))
+                && e.lines.iter().all(|l| e.bare_exits.iter().any(|(t, _)| t == l))
+                && e.bare_exits.iter().all(|(_, c)| *c == e.bare_exits[0].1);
+            if scope_only {
+                return Some((key, fold(e.bare_exits[0].1.clone(), None, identity, e.stated_ends.clone())));
+            }
+            let ends_only = !e.drop && !e.ends.is_empty()
+                && e.events.iter().all(|ev| matches!(*ev, "static_reacquire" | "mutable_reacquire" | "hold_end" | "conditional_release"))
+                && !e.identity.effects.is_empty() && e.identity.effects.iter().all(|t| t.starts_with("BorrowEnd@") || t.starts_with("HoldEnd@"));
+            if !ends_only { return None; }
+            let exits: BTreeSet<Option<usize>> = e.ends.iter().map(|&i| body.model.ends[i].unblocked_exit).collect();
+            let [Some(exit)] = exits.into_iter().collect::<Vec<_>>()[..] else { return None };
+            // (The exit's written row: its departure's drawn row can be a
+            // closing brace below it.)
+            let x = body.model.exit_points.get(exit)?;
+            let exit_row = x.written.0;
+            if exit_row < *row { return None; }
+            let cond = Exit::Return.condition(exit_row);
+            let text = exit_end_clause(body, &vd.state_table, rap.name(), &e.ends)?;
+            Some((key, ExitFold { row: exit_row, ..fold(cond, Some(text), identity, Vec::new()) }))
+        }).collect();
+        for (key, fold) in folds {
+            if census {
+                for t in &fold.identity.effects { eprintln!("RV3_ORIGIN\t{}\t{}\t{}\t{}\t{t}\tskipped:exit_fold\t{}", body.model.function, rap.name(), key.1, key.0, sites_token(body_ix, &fold.identity.sites)); }
+            }
+            at.remove(&key);
+            exit_folds.push(fold);
         }
         // The registry (`SiteLayout`), filled before anything is painted:
         // every dot at its band port, under its mark and every site it
@@ -11607,6 +11770,8 @@ fn render_with(
         let mut scope_targets = Vec::new();
         for (local, name, end) in &body.drops.scope_notes {
             let Some((display_row, _)) = y_of(end.row) else { continue };
+            // (R3: an end a left-out mark stated is its exit fold's.)
+            if exit_folds.iter().any(|f| f.body == body.function.body.index && f.name == *name && f.ends.contains(end)) { continue; }
             // (An exit taken before the binding's `let` finishes, `let n =
             // match … { Err(_) => continue }`: the binding never existed
             // on that path, so it has no scope to leave there.)
@@ -11901,6 +12066,34 @@ fn render_with(
             let identity = note_identity.remove(&(row, name.clone())).unwrap_or_default();
             margin.entry(row).or_default().push((name, texts, None, identity));
         }
+        // R2, R3 (lfD): what the left-out marks stated, once per exit, on
+        // the exit row's marks: the return's own column's first (its
+        // `Arrow::Return`), else D46's homes on the row. One clause names
+        // every place whose scope the exit ends with nothing to drop.
+        let folds: Vec<&ExitFold> = exit_folds.iter().filter(|f| f.body == body.function.body.index).collect();
+        let mut scopes: BTreeMap<(usize, String), (Vec<String>, MarkIdentity)> = BTreeMap::new();
+        for f in &folds {
+            match &f.text {
+                Some(text) => {
+                    let text = format!("{}, {text}", f.cond);
+                    let home = return_column(body, f.row).unwrap_or_else(|| f.name.clone());
+                    margin.entry(f.row).or_default().push((home, vec![text.clone()], None, f.identity.clone()));
+                    margin_kinds.insert(text, "note:exit_fold");
+                }
+                None => {
+                    let (names, identity) = scopes.entry((f.row, f.cond.clone())).or_default();
+                    if !names.contains(&f.name) { names.push(f.name.clone()); }
+                    identity.extend(&f.identity);
+                }
+            }
+        }
+        for ((row, cond), (names, identity)) in scopes {
+            let styled: Vec<String> = names.iter().map(|n| styled_name_html(n)).collect();
+            let (verb, nothing) = if styled.len() == 1 { ("goes", "it has nothing to drop") } else { ("go", "they have nothing to drop") };
+            let text = format!("{cond}, {} {verb} out of scope here; {nothing}", and_list(&styled));
+            margin.entry(row).or_default().push((return_column(body, row).unwrap_or_default(), vec![text.clone()], None, identity));
+            margin_kinds.insert(text, "note:exit_fold");
+        }
         // One attachment mechanism for every transport: its exact dot, else
         // a statement note anchored at the actual MIR occurrence. A note
         // has no ownership stroke and never borrows a nearby column's identity.
@@ -12013,7 +12206,8 @@ fn render_with(
         // D53: a loan's end no mark stands for (no dot's or arrow's effect
         // identity carries it) is stated where D46's homes put a statement
         // on its row, of the column it is about first.
-        let carried: BTreeSet<&String> = pending_dots.iter().filter(|d| d.body == body.function.body.index).flat_map(|d| &d.identity.effects).collect();
+        let carried: BTreeSet<&String> = pending_dots.iter().filter(|d| d.body == body.function.body.index).flat_map(|d| &d.identity.effects)
+            .chain(folds.iter().flat_map(|f| &f.identity.effects)).collect();
         for item in body.model.transfer_inventory.iter().filter(|i| i.how == "end" && i.runs) {
             let token = effect_token(&item.id);
             if carried.contains(&token) || arrows.identities.values().any(|attrs| attrs.split(['"', ' ']).any(|t| t == token)) { continue; }
@@ -12145,11 +12339,16 @@ fn render_with(
                         // (A drop needs a visible mark: the column's own, there.)
                         let model = pending_dots.iter().filter(|d| d.body == ix && d.var == column)
                             .min_by_key(|d| (d.row as i64 - display_row as i64).abs()).cloned();
+                        // (B1: on the centre line of the stroke's lane, from the
+                        // column's layout: the stroke's x is its first rail's,
+                        // which on a hollow stroke is left of the centre.)
+                        let lane_x = columns.get(&(ix, column.clone())).and_then(|(hash, _)| col_lanes.get(hash))
+                            .and_then(|lanes| lanes.iter().copied().min_by(|a, b| (*a as f64 - x).abs().total_cmp(&(*b as f64 - x).abs())));
                         // (D41: an unwind note adds no mark, only tooltip text.)
-                        match model.filter(|_| drop_note && !is_unwind_note(text) && columns.contains_key(&(ix, column.clone()))) {
-                            Some(mut dot) => {
+                        match model.zip(lane_x).filter(|_| drop_note && !is_unwind_note(text)) {
+                            Some((mut dot, lane_x)) => {
                                 dot.row = display_row;
-                                dot.x = x.round() as i64;
+                                dot.x = lane_x;
                                 dot.y = y;
                                 dot.owner_key = owner_key;
                                 dot.is_member = is_member;
@@ -12364,7 +12563,7 @@ fn render_with(
             let name = styled_name_html(&dot.var);
             format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop")
         } else {
-            let mut lines = collapse_path_clauses(exit_scope_subsumed(ordered_lines(dot.lines, &dot.keys)));
+            let mut lines = without_quoting_repeats(collapse_path_clauses(exit_scope_subsumed(ordered_lines(dot.lines, &dot.keys))));
             // D27: a temporary has no scope the student can see.
             if dot.var == "(temporary)" || (dot.var.starts_with("(temporary ") && dot.var.ends_with(')')) {
                 let creator = bodies.iter().find(|b| b.function.body.index == dot.body)

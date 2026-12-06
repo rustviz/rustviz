@@ -8853,6 +8853,9 @@ impl BodyModel {
             switches: facts.switches.iter().filter_map(|sw| Some((sw.edge.switch, sw.branch?, sw.arm))).collect() };
         let (mut exit_points, exits_unmapped, normal_paths) = exits::exit_points(&exit_inputs);
         let routed = exits::route_samples(&exit_inputs, &mut exit_points);
+        // R2 (lfD): which ends no later code can observe before an early exit.
+        let unblocked: Vec<Option<usize>> = end_occurrences.iter().map(|end| release_ends::end_before_exit(tcx, body, &exit_points, end)).collect();
+        for (end, exit) in end_occurrences.iter_mut().zip(unblocked) { end.unblocked_exit = exit; }
         // (Where a sample's code is written: an arm entry on its arm's entry
         // row, `place`'s `entry_row`.)
         let preferred_row = |sample: &Sample| match sample.boundary {

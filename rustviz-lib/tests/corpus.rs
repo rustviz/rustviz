@@ -36464,11 +36464,18 @@ fn single_source_text_port_pins_1966() {
             &["If q holds a borrow affecting p", "q's resource is immutably borrowed"]),
         // Loop one-pass ApproxNote + owner_loan_title stays-borrowed. it1's
         // borrow of q ends only when the loop exits (next returns None), so
-        // it1's dot doesn't say it ends; q's conditioned release note does,
-        // and carries the one-pass note (ast-guard).
+        // it1's dot doesn't say it ends; q's mark on the loop's exit row
+        // does (D39, lfD R1: that one end, on that path, has one mark, not
+        // a second conditioned one on the `while let` row; the one-pass
+        // note goes on the row's other mark).
         ("loop_var_name_reuse", "q", Some(52),
-            &["q stays borrowed while it1 is in use", "the shared borrow of q ends",
-              "(RustViz draws one pass through this loop"],
+            &["q stays borrowed while it1 is in use"],
+            &["the shared borrow of q ends"]),
+        ("loop_var_name_reuse", "q", Some(54),
+            &["On the path that leaves the loop", "no longer immutably borrowed", "last used at L52 by its holder it1"],
+            &[]),
+        ("loop_var_name_reuse", "it1", Some(52),
+            &["(RustViz draws one pass through this loop"],
             &[]),
         ("loop_var_name_reuse", "it1", Some(52),
             &[],
@@ -46192,7 +46199,12 @@ fn clearing_a_fork_leg_keeps_other_loan_arrows_separate() {
     ] {
         let rv = run_with_local_backend(name);
         if single_mode() && name.ends_with("1127_27_arrow_along_leg") {
-            check_review_tip(&rv.timeline_panel_string(), "s@L4:dot:conditional_release", &["On the If path", "m's mutable borrow of s ends", "no longer restricts access"], &[]);
+            // D39 (lfD R1): the If path's end of m's loan (one MIR edge) is
+            // marked once, on L3; L4's second, conditioned mark of the same
+            // end is gone. The fact is L3's.
+            let svg = rv.timeline_panel_string();
+            check_review_tip(&svg, "s@L3:dot:mutable_reacquire", &["On the If path", "no longer mutably borrowed", "its holder m doesn't use it again on this path"], &[]);
+            assert!(rv_elements_by_id(&svg, "s@L4:dot:conditional_release").is_empty(), "R1: one mark per end and path");
         }
         let (arrows, _) = arrows_and_logos(&rv.timeline_panel_string());
         let shaft = |id: &str| &arrows.iter().find(|a| a.0 == id).unwrap_or_else(|| panic!("{name}: missing {id}")).2;
@@ -50267,7 +50279,10 @@ fn field_holder_on_return_edge_1884() {
     if single_mode() {
         // (intU9: the end is on the `if c`'s true edge, the `return` path.)
         check_review_tip(&svg, "w.r@L52:dot:static_die", &["On the If path", "borrow of s"], &["On an outgoing branch"]);
-        check_review_tip(&svg, "w.r@L53:dot:ref_go_out_of_scope", &["return", "goes out of scope"], &[]);
+        // D39 (lfD R3): the `return`'s scope end of w.r, which holds
+        // nothing to drop, is one clause on that row's mark, not a dot.
+        assert!(rv_elements_by_id(&svg, "w.r@L53:dot:").is_empty(), "R3: no scope-end dot of its own");
+        check_review_tip(&svg, "s@L53:dot:", &["If the function returns through the `return` at L53, c, w.r and w.n go out of scope here; they have nothing to drop"], &[]);
     }
     assert!(!svg.contains("w2.r@L53:"));
 }
@@ -51313,7 +51328,11 @@ fn return_and_panic_keep_their_control_flow_lesson_1884() {
         check_review_tip(&svg, "t@L39-40:branch_line:partial_privilege", &["holds an immutable reference"], &[]);
         // D39: retired; contract fact G3 is stated in other words (single renderer)
         check_review_tip(&svg, "t@L37:dot:hold_end", &[retired("On an outgoing branch"), "caller's borrow continues"], &["t's immutable borrow ends"]);
-        check_review_tip(&svg, "t@L38:dot:ref_go_out_of_scope", &["return", "goes out of scope"], &[]);
+        // D39 (lfD R3): t, a reference, has nothing to drop, and its If
+        // lane ends at its last use (L37); the `return`'s scope end is a
+        // clause on L38's mark (no dot of t's is on that row: c's line).
+        assert!(rv_elements_by_id(&svg, "t@L38:dot:").is_empty(), "R3: no scope-end dot of its own");
+        check_review_tip(&svg, "c@L38-", &["if the function returns through the `return` at L38, c and t go out of scope here; they have nothing to drop"], &[]);
         // D39: retired; not in contract (marks carry no required join fact); not in contract (marks carry no required text fact) (single renderer)
         check_review_tip(&svg, "t@L40:dot:", &["caller's borrow continues", retired("This branch stops here"), retired("never reaches the end of the conditional")], &["reaches the join here"]);
         assert_contract_connectivity("inner_block_before_all_exit_1139", Some("t"));
@@ -68016,5 +68035,160 @@ fn lf2_a_closure_type_is_named_by_its_line_not_a_path() {
     }
     if !single_mode() {
         check_review_tip(&svg, "(temporary)@L36", &["This temporary closure at L36 is dropped at the end of this statement"], &["{closure@", "/"]);
+    }
+}
+
+/// cx-rv3-lfD (D56, H1): every hop arc an arrow draws is over a drawn dot,
+/// never over a column's stroke (a fork leg's end, a branch column), and no
+/// arrow's straight shaft runs through a dot other than its own two ends.
+/// Each `(arc chord midpoint, dot)` and `(dot, shaft piece)` is read from
+/// the SVG.
+fn hops_off_dots(svg: &str) -> Vec<String> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let dots: Vec<(f64, f64)> = doc.descendants().filter(|n| n.tag_name().name() == "circle" && n.attribute("r") == Some("5")
+            && !n.ancestors().any(|a| a.tag_name().name() == "defs"))
+        .filter_map(|n| Some((n.attribute("cx")?.parse().ok()?, n.attribute("cy")?.parse().ok()?))).collect();
+    let nums = |s: &str| s.split(|c: char| c == ',' || c.is_whitespace() || c.is_ascii_alphabetic()).filter_map(|w| w.parse::<f64>().ok()).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    for arrow in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")) {
+        let id = arrow.attribute("data-rv-id").unwrap_or_default();
+        let (mut pieces, mut ends) = (Vec::new(), Vec::new());
+        for shaft in arrow.descendants().filter(|n| n.attribute("class") == Some("arrow-shaft")) {
+            if let Some(points) = shaft.attribute("points") {
+                let v = nums(points);
+                let pts: Vec<(f64, f64)> = v.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect();
+                pieces.extend(pts.windows(2).map(|w| (w[0], w[1])));
+            }
+            if let Some(d) = shaft.attribute("d") {
+                // (M x y, L x y, A rx ry rotation large sweep x y: absolute.)
+                let mut at = (0.0, 0.0);
+                let tokens: Vec<&str> = d.split_whitespace().collect();
+                let mut i = 0;
+                while i < tokens.len() {
+                    let f = |k: usize| tokens.get(i + k).and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0);
+                    match tokens[i] {
+                        "M" => { at = (f(1), f(2)); i += 3; }
+                        "L" => { let to = (f(1), f(2)); pieces.push((at, to)); at = to; i += 3; }
+                        "A" => {
+                            let to = (f(6), f(7));
+                            let mid = ((at.0 + to.0) / 2.0, (at.1 + to.1) / 2.0);
+                            if !dots.iter().any(|d| (d.0 - mid.0).hypot(d.1 - mid.1) <= 1.5) {
+                                out.push(format!("{id}: hop at ({:.1}, {:.1}) is over no dot", mid.0, mid.1));
+                            }
+                            at = to; i += 8;
+                        }
+                        _ => i += 1,
+                    }
+                }
+            }
+        }
+        if let Some(first) = pieces.first() { ends.push(first.0); }
+        for head in arrow.descendants().filter(|n| n.attribute("class") == Some("arrow-head")) {
+            let v = nums(head.attribute("points").unwrap_or_default());
+            ends.extend(v.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])));
+        }
+        let off = |c: (f64, f64), (p, q): ((f64, f64), (f64, f64))| {
+            let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+            let l = dx * dx + dy * dy;
+            let t = if l == 0.0 { 0.0 } else { (((c.0 - p.0) * dx + (c.1 - p.1) * dy) / l).clamp(0.0, 1.0) };
+            (c.0 - p.0 - t * dx).hypot(c.1 - p.1 - t * dy)
+        };
+        for &d in dots.iter().filter(|d| !ends.iter().any(|e| (e.0 - d.0).hypot(e.1 - d.1) <= 8.0)) {
+            if pieces.iter().any(|&piece| off(d, piece) < 5.0) {
+                out.push(format!("{id}: its shaft runs through the dot at ({:.1}, {:.1}) with no hop", d.0, d.1));
+            }
+        }
+    }
+    out
+}
+
+/// cx-rv3-lfD (D56, H1): a level arrow on its event row crosses fork legs
+/// and branch columns straight; it hops only the dots between its ends
+/// (`s>r` at L6 of `chain_assigns_ref_603`; base hopped the legs' ends at
+/// x=120 and x=240 too, and `c4_02`'s level arrows still hop p.0's and
+/// p.1's dots).
+#[test]
+fn lfd_hops_only_over_dots() {
+    let mut bad = Vec::new();
+    for name in ["edition2024/chain_assigns_ref_603", "edition2024/chain_assigns_mut_ref_603", "edition2024/chain_assigns_call_ref_1068",
+        "edition2024/chain_last_use_borrow_end_1279", "edition2024/else_if_ended_borrow_join_1326", "edition2024/progen_1906_2711_44_oracle_usable",
+        "geometry_1907/rv3_1907_2711_05_arrow_along_leg", "book/c4_02_copy_tuple"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        bad.extend(hops_off_dots(&svg).into_iter().map(|b| format!("{name}: {b}")));
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    let svg = run_with_local_backend("book/c4_02_copy_tuple").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let copy = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("p>q@L3:arrow:copy")).expect("p>q copy arrow");
+    assert_eq!(copy.descendants().filter_map(|n| n.attribute("d")).map(|d| d.matches(" A ").count()).sum::<usize>(), 2, "p>q hops p.0's and p.1's dots");
+}
+
+/// cx-rv3-lfD (B1): a drop marker sits on its column's centre line, from
+/// the layout: c9_06's exit-path drop of v (the `panic!` arm at L4, MIR
+/// `Drop` on the cleanup edge) was drawn at v's hollow line's left rail,
+/// x=68, instead of 70, where v's other dots and header are.
+#[test]
+fn lfd_drop_marker_on_its_column_centre() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let header = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("hdr:v")).and_then(|n| n.attribute("x")?.parse::<f64>().ok()).expect("v's header");
+    let drop = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("v@L4:dot:exit_path_drop")).expect("v's L4 drop");
+    let cx: f64 = drop.descendants().find(|n| n.tag_name().name() == "circle").and_then(|n| n.attribute("cx")?.parse().ok()).unwrap();
+    assert!((cx - header).abs() <= 0.5, "v@L4's drop at x={cx}, v's column at x={header}");
+}
+
+/// cx-rv3-lfD (R1-R3, book audit 5): in `first_word` (c4_07, c4_09), one
+/// end of a loan has one mark per path (the loop exit row's, L7); the
+/// `return` path's loan ends at L4 and its scope ends at L5 change nothing
+/// any later code can see (`*s` is only read, and `s`, `bytes`, `item`
+/// hold nothing to drop), so they are no marks of their own. Each fact is
+/// said on the `return`'s own mark: `i`'s (copied to the caller) in c4_07,
+/// `s`'s (reborrowed by the indexing and returned) in c4_09.
+#[test]
+fn lfd_first_word_states_each_exit_fact_once() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c4_07_first_word_loop").timeline_panel_string();
+    for gone in ["s@L3:dot:", "s@L4:dot:", "s@L5:dot:", "bytes@L5:dot:", "item@L5:dot:"] {
+        assert!(rv_elements_by_id(&svg, gone).is_empty(), "c4_07 {gone}: a repeated mark");
+    }
+    check_review_tip(&svg, "i@L5:dot:", &[
+        "i's value is copied to the caller",
+        "If the function returns through the `return` at L5, s, bytes and item go out of scope here; they have nothing to drop",
+        "the shared borrow of the data behind s that the `for` loop's iterator held ends on the way out",
+        "s no longer uses the reference it got from the caller; the caller's borrow continues at least until the call returns",
+    ], &["s is dropped", "item is dropped"]);
+    check_review_tip(&svg, "s@L7:dot:", &["The borrow ended here; it was last used at L3 by its holder, the `for` loop's iterator"], &[]);
+    let svg = run_with_local_backend("book/c4_09_first_word_str").timeline_panel_string();
+    for gone in ["s@L3:dot:", "s@L4:dot:", "bytes@L5:dot:", "item@L5:dot:"] {
+        assert!(rv_elements_by_id(&svg, gone).is_empty(), "c4_09 {gone}: a repeated mark");
+    }
+    check_review_tip(&svg, "s@L5:dot:", &[
+        "If the function returns through the `return` at L5, bytes and item go out of scope here; they have nothing to drop",
+        "the shared borrow of the data behind s that the `for` loop's iterator held ends on the way out",
+    ], &[]);
+    check_review_tip(&svg, "i@L5:dot:", &["i's value is copied into the indexing"], &[]);
+}
+
+/// cx-rv3-lfD (R4, R5): a struct literal's constant operand (`active:
+/// true`) has no value before the aggregate's store at L14 (MIR: `const
+/// true` in `_1 = User { .. }`), so it gets no "being prepared" mark; the
+/// store's mark says what the field gets. A `String::from` operand's
+/// prepared value is said once, not once per quoting.
+#[test]
+fn lfd_struct_literal_fields_are_prepared_once() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c5_01_struct_field_read").timeline_panel_string();
+    for gone in ["user1.active@L10", "user1.sign_in_count@L13"] {
+        assert!(rv_elements_by_id(&svg, gone).is_empty(), "{gone}: no value is prepared for a constant");
+    }
+    check_review_tip(&svg, "user1@L14:dot:", &["Copy from true to field active of user1", "Copy from 1 to field sign_in_count of user1"], &[]);
+    for (name, id) in [("book/c5_01_struct_field_read", "user1.username@L11:dot:field_prepared"), ("book/c5_02_struct_field_assign", "user1.username@L8:dot:field_prepared")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let tips = rv_elements_by_id(&svg, id);
+        assert!(!tips.is_empty(), "{name}: {id}");
+        for (_, tip, ..) in tips {
+            assert_eq!(tip.matches("being prepared for field").count(), 1, "{name}: {tip}");
+        }
     }
 }

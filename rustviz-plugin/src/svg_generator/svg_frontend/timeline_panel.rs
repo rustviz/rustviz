@@ -6237,7 +6237,9 @@ fn tail_off_dot(tail: (f64, f64), next: (f64, f64), dots: &DotPositions) -> (f64
 /// Arrows are drawn after dots, so an arrow running straight through
 /// a dot covers it, and the arrow's tooltip wins the hover: the dot's
 /// own tooltip can't be reached. Each dot strictly between the two
-/// ends gets a half-circle hop around it instead.
+/// ends gets a half-circle hop around it instead. A column's stroke
+/// (a line, a fork or join leg) is crossed straight: only dots are
+/// hopped (D56).
 ///
 /// `x1` is where the head lands, `x2` the source column (the caller's
 /// convention). Returns `None` when there are no crossings; the caller
@@ -6252,7 +6254,6 @@ fn render_hopping_arrow(
     head_offset: f64,
     legs: &[Piece],
     turn: Option<i64>,
-    branch_hops: bool,
 ) -> Option<(String, Vec<Piece>, Vec<(f64, f64)>, Vec<Hop>)> {
     let (lo_x, hi_x) = if x1 < x2 { (x1, x2) } else { (x2, x1) };
     let dot_positions = &dots.positions;
@@ -6262,31 +6263,12 @@ fn render_hopping_arrow(
     // (at exactly lo_x or hi_x) aren't intervening — they're the
     // endpoints we're connecting. Ascending and duplicate-free,
     // since `DotPositions` is a set ordered by (x, y).
-    let mut overlap_xs: BTreeSet<i64> = dot_positions
+    let overlap_xs: BTreeSet<i64> = dot_positions
         .iter()
         .filter_map(|(dx, dy)| {
             if *dy == y && *dx > lo_x && *dx < hi_x { Some(*dx) } else { None }
         })
         .collect();
-    if branch_hops {
-        let y = y as f64;
-        let direction = (x1 - x2).signum() as f64;
-        let tail = x2 as f64 + TAIL_CLEARANCE * direction;
-        let base = x1 as f64 - head_offset * direction;
-        let shaft = ((tail, y), (base, y));
-        let crossings: BTreeSet<_> = dots.branch_stretches()
-            .filter_map(|leg| horizontal_crossing_x(shaft, leg))
-            .map(|x| x.round() as i64).collect();
-        for x in crossings {
-            // A hop needs its full diameter. Where crossings are close,
-            // keep the arc already protecting the event dot or leg.
-            let room = HOP_RADIUS as i64;
-            if direction * (x as f64 - tail) > HOP_RADIUS && direction * (base - x as f64) > HOP_RADIUS
-                && overlap_xs.range(x - 2 * room..=x + 2 * room).next().is_none() {
-                overlap_xs.insert(x);
-            }
-        }
-    }
     if overlap_xs.is_empty() { return None; }
 
     // The arrowhead is 12.75 units long and pulled back 18 from the
@@ -6488,8 +6470,9 @@ struct ArrowLanes {
     logo_rows: HashMap<(usize, usize), i64>,
     /// Vertical clearance for a local turn across a shallow fork leg.
     leg_turn: HashMap<ArrowKey, i64>,
-    /// Event-row routes that mark crossings of branch stretches.
-    branch_hops: BTreeSet<ArrowKey>,
+    /// Arrows the crossing repair put back on their event row, where they
+    /// cross branch stretches straight (D56: no hop over a stroke).
+    on_row: BTreeSet<ArrowKey>,
 }
 
 type ArrowKey = (usize, usize);
@@ -6882,7 +6865,7 @@ impl ArrowLanes {
             leg_dx: self.leg_dx.clone(), far: self.far.clone(), self_right: self.self_right.clone(),
             level_in: self.level_in.clone(),
             leg_turn: self.leg_turn.clone(),
-            branch_hops: self.branch_hops.clone(),
+            on_row: self.on_row.clone(),
         }
     }
 
@@ -6895,7 +6878,7 @@ impl ArrowLanes {
         self.self_right = s.self_right;
         self.level_in = s.level_in;
         self.leg_turn = s.leg_turn;
-        self.branch_hops = s.branch_hops;
+        self.on_row = s.on_row;
     }
 
     /// The other ways `untangle` may draw the arrow or logo `key`, given
@@ -7115,7 +7098,7 @@ impl ArrowLanes {
             }).collect();
         // One level head and up to two on either side fit in the
         // approach from one side without covering the vertical column.
-        if peers.is_empty() || peers.len() > 4 || peers.iter().any(|(_, k)| self.branch_hops.contains(k)) {
+        if peers.is_empty() || peers.len() > 4 || peers.iter().any(|(_, k)| self.on_row.contains(k)) {
             return Vec::new();
         }
         // A wider span takes the outer track, so the shorter tail does
@@ -7177,7 +7160,7 @@ struct LaneSettings {
     self_right: std::collections::HashSet<(usize, usize)>,
     level_in: HashMap<(usize, usize), i64>,
     leg_turn: HashMap<ArrowKey, i64>,
-    branch_hops: BTreeSet<ArrowKey>,
+    on_row: BTreeSet<ArrowKey>,
 }
 
 impl LaneSettings {
@@ -9036,7 +9019,6 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
                     &[]
                 },
                 dots.lanes.leg_turn.get(&key).copied(),
-                dots.lanes.branch_hops.contains(&key),
             )).flatten() {
                 dots.lanes.capture(Drawn {
                     key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
@@ -10159,7 +10141,7 @@ fn repair_arrow_routes(
         let original_shape = shape(&drawn, &dots.lanes.ends);
         let improves_route = |d: &[Drawn], dots: &DotLayer| {
             if crossing {
-                d.iter().any(|a| a.key == key && !a.arcs.is_empty() && !crosses_branches_off_row(a, dots))
+                d.iter().any(|a| a.key == key && !crosses_branches_off_row(a, dots))
             } else {
                 blocked || shape(d, &dots.lanes.ends) < original_shape
             }
@@ -10168,7 +10150,7 @@ fn repair_arrow_routes(
         let mut routes = Vec::new();
         if crossing {
             routes.extend(dots.lanes.local_routes(key).into_iter().map(|mut s| {
-                s.branch_hops.insert(key);
+                s.on_row.insert(key);
                 s
             }));
         } else if painted {
@@ -10215,7 +10197,7 @@ fn repair_arrow_routes(
                 break;
             }
             let can_move = |other: &ArrowKey| {
-                if now.branch_hops.contains(other) {
+                if now.on_row.contains(other) {
                     return false;
                 }
                 if crossing {
