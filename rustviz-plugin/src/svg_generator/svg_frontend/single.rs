@@ -113,6 +113,9 @@ pub(crate) struct SingleBody {
     /// mf7: each source conditional's keyword as the student wrote it
     /// (`if`, `match`), by its branch.
     pub branch_keywords: std::collections::HashMap<rustc_hir::HirId, &'static str>,
+    /// The rows a written `if` or `match` ends on (its last line), as HIR
+    /// spans give them: where "The conditional above ends here" is true.
+    pub conditional_ends: BTreeSet<usize>,
     /// The `match` arms whose pattern is a unit variant (`None`), by branch
     /// key and arm: that path's value has no payload to move.
     pub fieldless_arms: BTreeSet<(String, usize)>,
@@ -869,6 +872,28 @@ pub(crate) fn exit_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::d
         }
     }
     let mut v = V { tcx, out: BTreeMap::new() };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
+    v.out
+}
+
+/// The rows on which a written `if` or `match` ends (the line of its last
+/// character): not one a macro writes, nor the `if` a `while` loop or the
+/// `match` a `for` loop or `?` desugars to.
+pub(crate) fn conditional_end_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> BTreeSet<usize> {
+    struct V<'tcx> { tcx: rustc_middle::ty::TyCtxt<'tcx>, out: BTreeSet<usize> }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            use rustc_hir::ExprKind;
+            let written = !e.span.from_expansion() && e.span.desugaring_kind().is_none() && match e.kind {
+                ExprKind::If(..) => true,
+                ExprKind::Match(_, _, source) => source == rustc_hir::MatchSource::Normal,
+                _ => false,
+            };
+            if written { self.out.insert(self.tcx.sess.source_map().lookup_char_pos(e.span.hi()).line); }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    let mut v = V { tcx, out: BTreeSet::new() };
     rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
     v.out
 }
@@ -1845,6 +1870,7 @@ pub(crate) fn single_body<'tcx>(
             rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::If(..), .. }) => Some((branch, "if")),
             _ => None,
         }).collect(),
+        conditional_ends: conditional_end_rows(tcx, def_id),
         fieldless_arms: fieldless_arms(tcx, facts),
         loop_heads: model.loop_heads.clone(),
         exits: exit_rows(tcx, def_id),
@@ -9278,6 +9304,32 @@ impl<'a> Ctx<'a> {
                     // whose paths arrive here beside the code they skip.
                     let cell = b.point.and_then(|p| self.table.row_plan_cell(self.body.function, self.column_key(), p)).and_then(|o| o.cell.ok());
                     self.merge_title(cell, b, before)
+                } else if branch.is_none() && b.point.is_some() && !self.body.conditional_ends.contains(&b.row) {
+                    // (A merge mark no conditional of the place's owns, on a
+                    // row where no `if` or `match` ends: an or-pattern's
+                    // alternatives meeting, an arm entered from more than one
+                    // place, a loop's exits. "The conditional above ends
+                    // here" would be false: the merged cell at the mark's
+                    // point says what the place holds and why. Where an `if`
+                    // or `match` does end on the row the sentence is true and
+                    // stays.)
+                    // (Where that point still holds the value whole, the
+                    // change the mark stands for is the borrow checker's, on
+                    // the leg's next cell: `let ((y, _) | (_, y)) = u;` holds
+                    // u.1 at runtime, which the checker counts as maybe moved
+                    // from here on. That cell says so.)
+                    use crate::facts::table::Init;
+                    let cell = b.point.and_then(|p| self.table.row_plan_cell(self.body.function, self.column_key(), p)).and_then(|o| o.cell.ok());
+                    let points = self.place.observations.get(&b.leg).map(Vec::as_slice).unwrap_or(&[]);
+                    let whole = points.iter().filter(|o| o.row <= b.row && o.state.is_some()).last()
+                        .and_then(|o| o.state.as_ref()).is_some_and(|s| s.init == "own" && !s.partial);
+                    let next = whole.then(|| points.iter().find(|o| o.row > b.row && o.state.is_some()))
+                        .flatten().and_then(|o| self.table.row_plan_cell(self.body.function, self.column_key(), SegmentPoint::Before(o.at?)))
+                        .and_then(|o| o.cell.ok());
+                    match next {
+                        Some(c) if c.init == Init::Maybe => crate::svg_generator::hover_messages::state_maybe_init(name, c),
+                        _ => self.merge_title(cell, b, before),
+                    }
                 } else { self.join_title(branch, b.row, before) };
                 lines.push(text);
                 // (A loan that ended on an incoming path and is lent again
