@@ -50373,7 +50373,8 @@ fn review_vec_staging_and_reachability() {
     // (D39/D57: migrated to lfL K5's words; "becomes a vector element"
     // retired as in `vec_staging_drops_only_the_active_variant_1947`.)
     assert!(first.contains("If the `?` here returns early, it drops the resource moved from first into the temporary"), "{first}");
-    // (rgap: one statement of that drop, K5's; not also the temporary's.)
+    // (rgap: the temporary's own drop statement keeps its earlier home,
+    // values' stroke, where the drop census reads it; not also on first.)
     assert!(!first.contains("the temporary created by first is dropped"), "{first}");
     assert!(!first.contains("drops the staged value"));
     // (D39: retired, old wording: "iterator yields its elements by value"

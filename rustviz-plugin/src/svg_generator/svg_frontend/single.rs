@@ -6184,15 +6184,25 @@ fn stroke_cell<'a>(
         // another value on some path into the join, `r = &other` in a
         // one-line `if`: the joined cell says what the holder may refer to
         // there, the fall-through edge's only what it held before.)
-        // (rgap, #1869: nor where the loan moves to another holder on some
-        // path into the join, `if c { o4.inner = other; }` on one row: the
-        // joined cell names the holder the borrow checker keeps it for, o4;
-        // the fall-through edge's names the one it moved out of.)
+        // (rgap, #1869: nor where the holder's value moves on some path into
+        // the join, taking the loan to another holder, `if c { o4.inner =
+        // other; }` on one row: the joined cell names the holder the borrow
+        // checker keeps it for, o4; the fall-through edge's names the one it
+        // moved out of, other.)
         let holder_joins = |own: ObservedCell<'_>, joined: ObservedCell<'_>| {
             let (Ok(own), Ok(joined)) = (own.cell, joined.cell) else { return false };
             own.lent.iter().any(|l| joined.lent.iter().any(|j| j.loan == l.loan)
                 && (joined.holder_sources.get(&l.holder).is_some_and(|js| own.holder_sources.get(&l.holder).is_none_or(|os| !js.is_subset(os)))
-                    || joined.lent.iter().any(|j| j.loan == l.loan && j.holder != l.holder)))
+                    || {
+                        // (Only where the holder's value moves out on the
+                        // row, taking the loan with it on that path, and the
+                        // joined cell's one holder of it is another.)
+                        let held: Vec<_> = joined.lent.iter().filter(|j| j.loan == l.loan).collect();
+                        let moved = body.model.places.get(&l.holder).is_some_and(|p| p.boundaries.iter()
+                            .any(|b| b.row == row && b.effects.contains(&Fx::Move)));
+                        moved && held.len() == 1 && held[0].holder != l.holder
+                            && !joined.lent.iter().any(|j| j.holder == l.holder)
+                    }))
         };
         // (Only a conditional written on one row: a multi-line one's
         // stroke below its join reads the arms' own lanes.)
@@ -16431,17 +16441,13 @@ fn render_with(
                     // the resource moved from first into the temporary": a
                     // value being built, `vec![first, next?]`; K5 marks that
                     // dot `owner_drop_if_try_returns`.)
-                    let k5 = exit_only.then(|| pending_dots.iter().position(|d| d.body == body.function.body.index && !d.dead
+                    // (There it keeps its earlier home: the drop census
+                    // reads this statement, which names the temporary.)
+                    let k5 = exit_only && pending_dots.iter().any(|d| d.body == body.function.body.index && !d.dead
                         && Some(d.row) == y_of(row).map(|p| p.0) && d.locals.iter().any(|l| temp_operands.contains(l))
-                        && d.events.contains(&"owner_drop_if_try_returns"))).flatten();
-                    if let Some(index) = k5 {
-                        // (That mark states this drop: it carries its identity.)
-                        pending_dots[index].identity.extend(identity);
-                        let column = pending_dots[index].var.clone();
-                        for d in &temp_records { contract::drop_target(&d.id, &column, line); }
-                        continue;
-                    }
-                    let named_text: Option<String> = if exit_only && !temp_operands.is_empty() && !text.starts_with(ON_THIS_PATH) { Some(text.clone()) }
+                        && d.events.contains(&"owner_drop_if_try_returns"));
+                    let named_text: Option<String> = if exit_only && k5 { None }
+                        else if exit_only && !temp_operands.is_empty() && !text.starts_with(ON_THIS_PATH) { Some(text.clone()) }
                         else { text.strip_prefix(ON_THIS_PATH).filter(|_| !temp_operands.is_empty()).and_then(|rest| {
                         let words: BTreeSet<Option<String>> = temp_records.iter().map(|d| body.temp_drop_paths.get(&d.id.occurrence.at).cloned().flatten()).collect();
                         match words.into_iter().collect::<Vec<_>>().as_slice() {
@@ -16471,8 +16477,12 @@ fn render_with(
                         // nearest mark of an operand's column, "At L<n>: …",
                         // `unplaced`; never another column's mark of the row,
                         // nor a mark no line reaches.)
-                        no_home = true;
-                        break 'place None;
+                        // (rgap: an exit-only drop, whose text names its exit's
+                        // path, keeps the row's other homes below.)
+                        if !exit_only {
+                            no_home = true;
+                            break 'place None;
+                        }
                     }
                     let mut candidates: Vec<String> = Vec::new();
                     if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) {
