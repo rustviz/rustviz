@@ -5325,7 +5325,9 @@ fn model_arrow_events(
                     end_ys.retain(|(i, _), _| *i != id);
                     continue;
                 }
-                instances.insert(id, InstanceKey { body: body.function.body.index, exec });
+                instances.insert(id, InstanceKey { body: body.function.body.index, exec,
+                    records: indices.iter().copied().collect(),
+                    apart: indices.iter().filter_map(|&i| body.model.record_apart.get(i)).flatten().copied().collect() });
                 if from_fn {
                     // (D58.1: and the call whose result it carries, by MIR
                     // location, where the record's own is elsewhere.)

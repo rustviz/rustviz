@@ -1445,10 +1445,24 @@ fn given_arrow(id: usize) -> bool {
 /// D59 (lanerev §3.2): what the model says a given arrow is (one per
 /// distinct effect, `ArrowInstance`): its body, and where it runs there,
 /// in execution order (`ArrowInstance::exec`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct InstanceKey {
     pub body: rustc_hir::def_id::DefIndex,
     pub exec: Option<(usize, usize)>,
+    /// R9 (lfU): its records (`BodyModel::arrow_records`), and the records
+    /// of its row that run on a path exclusive of its own
+    /// (`BodyModel::record_apart`).
+    pub records: BTreeSet<usize>,
+    pub apart: BTreeSet<usize>,
+}
+
+/// R9 (lfU): whether two given arrows run on exclusive paths (the two
+/// arms of a one-line conditional): no execution draws both.
+fn exclusive_paths(a: usize, b: usize) -> bool {
+    ARROW_EXEC.with(|t| {
+        let t = t.borrow();
+        t.get(&a).zip(t.get(&b)).is_some_and(|(a, b)| a.body == b.body && !a.apart.is_disjoint(&b.records))
+    })
 }
 
 /// D50, D59 (lanerev §3.2): the arrows of one row that would lie on each
@@ -2236,6 +2250,8 @@ impl ArrowLanes {
             }
         }
 
+        self.rows_back(&mut items, dots);
+
         // #1299: results to the caller on one row, one below the other.
         let mut seen: HashMap<i64, i64> = HashMap::new();
         for it in items.iter_mut().filter(|it| matches!(it.kind, LaneKind::FnResult)) {
@@ -2371,6 +2387,53 @@ impl ArrowLanes {
         }
         self.spread_legs(&placed);
         self.recording = false;
+    }
+
+    /// R9 (lfU): the lane of each arrow that the line's order stacked whole
+    /// rows below its event row (`WholeRows`, `arrow_order_of`), keyed to
+    /// that row: an arrow whose two dots are on the row takes the row back
+    /// where nothing else of the row is in its way, so the line's arrows
+    /// are drawn side by side (#510: `if let Some(a) = &x && let Some(b) =
+    /// y`, x→a dipped under the line only because y→b came first in the
+    /// line's order). The stack is kept (the arrow stays a row lower) where
+    /// another arrow or logo of the row lies along its stretch, where
+    /// another arrow meets one of its dots (two arrows through one dot read
+    /// as one, #577), where a dot lies between its ends, which it would
+    /// hop (the rv3 Book convention, the narrowest of a fan into one dot on
+    /// the row and the wider ones nested below it, c4_06 and c4_08,
+    /// stands), and where another arrow of the line runs on a path
+    /// exclusive of its own (design Q1).
+    /// Narrowest first, each against the ones already back.
+    fn rows_back(&mut self, items: &mut [LaneItem], dots: &DotPositions) {
+        let mut order: Vec<usize> = (0..items.len()).filter(|&i| match items[i].kind {
+            LaneKind::WholeRows { line_y, dip } => dip > 0 && self.ends.get(&items[i].key)
+                .is_some_and(|&((_, head_y), (_, tail_y), row)| row == line_y && head_y == line_y && tail_y == line_y),
+            _ => false,
+        }).collect();
+        order.sort_by(|&a, &b| (items[a].hi - items[a].lo).total_cmp(&(items[b].hi - items[b].lo)).then(items[a].order.cmp(&items[b].order)));
+        for i in order {
+            let LaneKind::WholeRows { line_y, .. } = items[i].kind else { continue };
+            let it = &items[i];
+            let Some((_, to, from)) = it.ends else { continue };
+            let own_dot = |x: f64| (x - to).abs() < 0.5 || (x - from).abs() < 0.5;
+            let in_way = items.iter().enumerate().any(|(j, o)| j != i && (
+                // (Along its stretch on the row, its dots' clearance included.)
+                o.y == line_y && o.lo < it.hi + DOT_CLEARANCE && o.hi > it.lo - DOT_CLEARANCE
+                // (Or at one of its dots, wherever it runs.)
+                || o.ends.is_some_and(|(dot_y, oto, ofrom)| dot_y == line_y && (own_dot(oto) || own_dot(ofrom)))));
+            let hops = dots.iter().any(|&(dx, dy)| dy == line_y && (dx as f64) > it.lo + 0.5 && (dx as f64) < it.hi - 0.5 && !own_dot(dx as f64));
+            // (Nor where another arrow of its line runs on a path exclusive
+            // of its own, the other arm of a one-line conditional, `if c { a
+            // = f } else { b = h }`: design Q1 gives each arm a row of its
+            // own, and the dip is that row.)
+            let other_arm = items.iter().any(|o| o.key != it.key && o.key.1 == it.key.1 && exclusive_paths(it.key.0, o.key.0));
+            if in_way || hops || other_arm || given_arrow(it.key.0) && grazes_dot(it, line_y, dots) {
+                continue;
+            }
+            self.dip.insert(items[i].key, 0);
+            items[i].y = line_y;
+            items[i].kind = LaneKind::Movable { base: line_y, die: false };
+        }
     }
 
     /// D50, D59: how far along the row a bundle's member's leg runs from
