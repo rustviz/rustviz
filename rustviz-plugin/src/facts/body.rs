@@ -3115,6 +3115,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let push = |evs: &mut BTreeMap<usize, Vec<Ev>>, (row, ev): (usize, Ev)| evs.entry(row).or_default().push(ev);
     // Where each two-phase loan is activated.
     let mut activation: BTreeMap<usize, Location> = BTreeMap::new();
+    // Each two-phase loan's borrowed place (`reserved_uses`).
+    let mut reserved_places: BTreeMap<usize, Place<'tcx>> = BTreeMap::new();
     // Loans of temporaries, for `TempInfo::held_by`.
     let mut temp_holders: BTreeMap<Local, Vec<String>> = BTreeMap::new();
     // A live reborrow can keep its parent loan alive after the parent's
@@ -3170,6 +3172,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let at_issue = if holders.is_empty() { direct.clone() } else { holders.join("|") };
         if let TwoPhaseActivation::ActivatedAt(a) = bd.activation_location() {
             activation.insert(idx, a);
+            reserved_places.insert(idx, bp);
         }
         let lender_name = cx.name(bp);
         if let Some(hs) = holders_any.get(&bi) {
@@ -3306,6 +3309,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             kind,
             two_phase,
             reserved_uses: None,
+            reserved_repoint: None,
             through_raw: through_raw_pointer(tcx, body, bp),
             through: cx.names.through(tcx, body, bp),
             holders,
@@ -3388,6 +3392,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             kind: u.kind,
             two_phase: false,
             reserved_uses: None,
+            reserved_repoint: None,
             through_raw: u.place.is_some_and(|bp| through_raw_pointer(tcx, body, bp)),
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
             holders,
@@ -3406,7 +3411,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     // CR12: where a two-phase borrow's place is used while the borrow is
     // only reserved (after its issue, before its activation).
-    reserved_uses(body, &activation, &mut loans);
+    reserved_uses(body, &activation, &reserved_places, &mut loans);
     // The variable holding the loan (`h` for `h.r`): the one a column's
     // segment names. `LoanInfo::holders` keeps the field.
     let loan_holder = |l: &LoanInfo| -> String {
@@ -10823,26 +10828,49 @@ fn through_raw_pointer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<
 /// its place (the same MIR local) at locations its issue dominates and its
 /// activation doesn't, i.e. while it is only reserved: the other loans
 /// taken there, and plain reads (a copy or move operand of that local).
-fn reserved_uses(body: &Body<'_>, activation: &BTreeMap<usize, Location>, loans: &mut [LoanInfo]) {
+/// #1717: where the reference the loan goes through (`q` of `&mut *q`,
+/// `h.r` of `&mut *h.r`) is assigned there, `q.push({ q = &mut b; q.len() })`,
+/// that store is `LoanInfo::reserved_repoint` and only the uses before it
+/// are of the reserved place: later ones go through the new reference.
+fn reserved_uses<'tcx>(body: &Body<'tcx>, activation: &BTreeMap<usize, Location>, places: &BTreeMap<usize, Place<'tcx>>, loans: &mut [LoanInfo]) {
     let doms = body.basic_blocks.dominators();
     let within = |issue: Location, act: Location, at: Location| at != issue && issue.dominates(at, doms) && !act.dominates(at, doms);
     let reserved: Vec<(usize, Location, Location, Local)> = loans.iter().filter(|l| l.two_phase)
         .filter_map(|l| Some((l.loan, l.issue?, *activation.get(&l.loan)?, l.lender_local?))).collect();
     for (id, issue, act, local) in reserved {
+        let in_window = |f: &dyn Fn(&Place<'tcx>, &Rvalue<'tcx>) -> bool| body.basic_blocks.iter_enumerated()
+            .flat_map(|(bb, data)| data.statements.iter().enumerate().filter_map(move |(i, st)| match &st.kind {
+                StatementKind::Assign(a) => Some((Location { block: bb, statement_index: i }, a)),
+                _ => None,
+            }))
+            .filter(|(at, a)| within(issue, act, *at) && f(&a.0, &a.1)).map(|(at, _)| at).collect::<Vec<Location>>();
+        // (The reference the borrowed place is reached through: its
+        // prefix before the last `Deref`. A store to it, or to a place it
+        // is part of, gives it a new reference; a store through a `Deref`
+        // doesn't.)
+        let reference = places.get(&id).and_then(|bp| bp.projection.iter().rposition(|p| matches!(p, ProjectionElem::Deref))
+            .map(|i| &bp.projection[..i]));
+        // (The first such store: one no other dominates.)
+        // (Elements compared without their types, whose regions borrowck
+        // numbers apart: `_7.0` stored to and `*(_7.0)` borrowed.)
+        let same = |a: &rustc_middle::mir::PlaceElem<'tcx>, b: &rustc_middle::mir::PlaceElem<'tcx>| match (a, b) {
+            (ProjectionElem::Field(i, _), ProjectionElem::Field(j, _)) => i == j,
+            (ProjectionElem::Downcast(_, v), ProjectionElem::Downcast(_, w)) => v == w,
+            _ => a == b,
+        };
+        let stores = reference.map(|r| in_window(&|lhs, _| lhs.local == local && lhs.projection.len() <= r.len()
+            && lhs.projection.iter().zip(r).all(|(a, b)| same(&a, b))
+            && !lhs.projection.iter().any(|p| matches!(p, ProjectionElem::Deref)))).unwrap_or_default();
+        let repoint = stores.iter().copied().find(|&p| !stores.iter().any(|&o| o != p && o.dominates(p, doms)));
+        let before = |at: Location| repoint.is_none_or(|p| at != p && !p.dominates(at, doms));
         let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != "caller")
-            .filter(|o| o.issue.is_some_and(|at| within(issue, act, at))).map(|o| o.loan).collect();
-        let in_window = |f: &dyn Fn(&rustc_middle::mir::Place<'_>, &Rvalue<'_>) -> bool| body.basic_blocks.iter_enumerated()
-            .any(|(bb, data)| data.statements.iter().enumerate().any(|(i, st)| {
-                let StatementKind::Assign(a) = &st.kind else { return false };
-                within(issue, act, Location { block: bb, statement_index: i }) && f(&a.0, &a.1)
-            }));
-        // (A reference re-pointed there, `q.push({ q = &mut b; q.len() })`
-        // (#1717): later uses through it reach another place, not the
-        // reserved one.)
-        if in_window(&|lhs, _| lhs.local == local && lhs.projection.is_empty()) { continue; }
-        let read = in_window(&|_, rv| reads_local(rv, local));
-        if !during.is_empty() || read {
-            if let Some(l) = loans.iter_mut().find(|l| l.loan == id) { l.reserved_uses = Some(during); }
+            .filter(|o| o.issue.is_some_and(|at| within(issue, act, at) && before(at))).map(|o| o.loan).collect();
+        let read = in_window(&|_, rv| reads_local(rv, local)).into_iter().any(before);
+        if !during.is_empty() || read || repoint.is_some() {
+            if let Some(l) = loans.iter_mut().find(|l| l.loan == id) {
+                l.reserved_uses = Some(during);
+                l.reserved_repoint = repoint;
+            }
         }
     }
 }

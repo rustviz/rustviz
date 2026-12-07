@@ -1216,7 +1216,7 @@ pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: b
 /// `through`: the borrow is of what the reference column points to, through
 /// `pointer` (the column, or `*slot` for `(**slot).push(..)`; empty for a
 /// borrow of the reference variable itself).
-pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_value: bool, through: bool, readers: &[String]) -> String {
+pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_value: bool, through: bool, repointed: bool, readers: &[String]) -> String {
     let me = styled_name_html(my_name);
     let ptr = styled_name_html(pointer);
     let by = borrower_html(by);
@@ -1230,12 +1230,33 @@ pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_val
         // (The reference variable itself, `r.take(r.len())` with
         // `take(&mut self)` on `&mut Vec`: as `event_dot_mut_lend_ref_var`.)
         format!("{me} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live")
+    } else if through && repointed {
+        // (#1717: `q.push({ q = &mut b; q.len() })`. The arguments give
+        // the reference a new one before the call starts; after that, uses
+        // of it reach the new referent, not the reserved one. The store's
+        // own end says so, `event_dot_reserved_repoint_end`.)
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until {ptr} is given a new reference or that call starts, it can still be read through {ptr}{as_}, but not changed",
+            held(holds_value))
     } else if through {
         format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
             held(holds_value))
     } else {
         format!("{me}'s {} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live",
             held(holds_value))
+    }
+}
+
+/// #1717: where a reference reserved for a call's two-phase borrow is
+/// given a new reference before the call starts (`q = &mut b` inside
+/// `q.push({ q = &mut b; q.len() })`): borrowck stops checking the
+/// reservation against the reference (`by`: the call, styled).
+pub fn event_dot_reserved_repoint_end(ref_name: &str, by: Option<&str>, holds_value: bool) -> String {
+    let r = styled_name_html(ref_name);
+    let what = held(holds_value);
+    match by {
+        Some(by) => format!("{r} is given a new reference before {by} starts, so the reservation for {by} no longer restricts {r}; later uses of {r} go through the new reference. {} still gets a mutable reference to the {what} {r} pointed to before",
+            sentence_start(by)),
+        None => format!("{r} is given a new reference before the call starts, so the reservation for it no longer restricts {r}; later uses of {r} go through the new reference. The call still gets a mutable reference to the {what} {r} pointed to before"),
     }
 }
 
@@ -1886,6 +1907,12 @@ fn call_returns(f: &Function, noun: &str) -> String {
         Some(written) if !f.inline_closure => format!("{noun} returned by {}", styled_name_html(written)),
         _ => format!("{noun} {} returns", function_invocation(f)),
     }
+}
+
+/// D19: the words naming a call's result in a sentence, "the result of
+/// `s + "!"`" for an operator's (see `function_result`).
+pub(crate) fn function_result_words(f: &Function) -> String {
+    function_result(f, "value")
 }
 
 fn function_result(f: &Function, what: &str) -> String {
@@ -4492,11 +4519,12 @@ fn phrase_html(name: &str) -> Option<String> {
         return Some(format!("{head} on the successful `?` path"));
     }
     // Words, then a place: "a shared reference to REST".
-    const LEADS: [&str; 20] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
+    // (D19: an operator's construct, `operator_borrower`'s words.)
+    const LEADS: [&str; 23] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
         "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
         "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call ",
         "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index ",
-        "a reference in ", "the static ", "the indexing ", "the dereference "];
+        "a reference in ", "the static ", "the indexing ", "the dereference ", "the compound assignment ", "the comparison ", "the expression "];
     for lead in LEADS {
         if let Some(rest) = name.strip_prefix(lead) {
             if rest.is_empty() { return None; }
@@ -5139,6 +5167,9 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
     }
     let styled_fn_name = match &function.operator_phrase {
         Some(phrase) => phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect(),
+        // (D19: an operator named as one, "passed to the + operator", never
+        // as a call to its symbol.)
+        None if function.operator => format!("the {} operator", styled_name_html(&function.name)),
         None => styled_name_html(&function.name),
     };
     // (A sentence that starts with the operator's words: "The comparison ...".)

@@ -30672,6 +30672,69 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["element 1 from the end", "element 2 from the end"],
     },
+    // nrfix2 (#1717): a reference re-pointed while a two-phase borrow
+    // through it is only reserved (rustc accepts each: reads through it
+    // before the re-point, E0499 for a write, then free use). Its lend
+    // says what the reservation allows; the re-point is not the end of
+    // the call's borrow, which hasn't begun and still gets the old
+    // reference (the call pushes onto a, c, e, g).
+    TooltipExpect {
+        name: "nrfix2_twophase_repoint",
+        must_contain: &[
+            "The resource q points to is reserved for a mutable borrow by push through q: until q is given a new reference or that call starts, it can still be read through q, but not changed",
+            "q is given a new reference before push starts, so the reservation for push no longer restricts q; later uses of q go through the new reference. push still gets a mutable reference to the resource q pointed to before",
+            "The resource p points to is reserved for a mutable borrow by add through p: until p is given a new reference or that call starts, it can still be read through p, but not changed",
+            "p is given a new reference before add starts, so the reservation for add no longer restricts p",
+            "The resource h.r points to is reserved for a mutable borrow by push through h.r: until h.r is given a new reference or that call starts, it can still be read through h.r, but not changed",
+            "h.r is given a new reference before push starts, so the reservation for push no longer restricts h.r",
+            "The resource m points to is reserved for a mutable borrow by push through m: until m is given a new reference or that call starts, it can still be read through m (as len does here), but not changed",
+            "m is given a new reference before push starts, so the reservation for push no longer restricts m",
+        ],
+        must_not_contain: &[
+            "The resource q points to is mutably borrowed by push through q; q can't be used while the borrow is live",
+            "The resource p points to is mutably borrowed by add through p; p can't be used while the borrow is live",
+            "the reference m holds can't be used while the borrow is live",
+            // (len reads b through h.r, not the reserved e.)
+            "it can still be read through h.r (as len does here)",
+            "This is the end of the borrow push took",
+            "This is the end of the borrow add took",
+            "push no longer borrows the resource h.r points to",
+        ],
+    },
+    // nrfix2 (D19/D52): operators and desugared calls named as written.
+    TooltipExpect {
+        name: "nrfix2_operator_calls",
+        must_contain: &[
+            "The result of s + \"!\" is this branch's value",
+            "The compound assignment *r += \"c\" no longer borrows the resource r points to",
+            "slots stays borrowed while the indexing slots[ *slots[0] ] uses it",
+            "The String returned by String::from is passed to the + operator",
+            "t is passed to the + operator by shared reference",
+        ],
+        must_not_contain: &["The result of the call to +", "add_assign", "until index returns", "passed to +", "+ may read"],
+    },
+    // nrfix2: a binding the student named `_5` is not MIR's temporary `_5`
+    // (the `make("b")` temporary): the temporary's drop isn't `_5`'s.
+    TooltipExpect {
+        name: "nrfix2_underscore_temp",
+        must_contain: &["the temporary created by make(\"b\"), is dropped here"],
+        must_not_contain: &["The temporary value is dropped here"],
+    },
+    // nrfix2 (CR48): the student's own `w.deref()` beside `s.trim()`'s
+    // implicit `Deref::deref` on one row, told apart by MIR location.
+    TooltipExpect {
+        name: "nrfix2_protocol_by_location",
+        must_contain: &[
+            "w is passed to deref by shared reference (as self, implicitly borrowed). deref may read it",
+            "This is the end of the borrow deref took",
+            "The borrow goes through `Deref` to the str inside s",
+        ],
+        must_not_contain: &[
+            "Through a deref coercion, the reference passed on points to the data w dereferences to",
+            "This is the end of the borrow the implicit dereference took",
+            "w is passed to len by shared reference",
+        ],
+    },
 ];
 
 #[test]
@@ -49464,7 +49527,8 @@ fn mir_review_evaluates_arguments_before_receiver_activation() {
     let case = "known_bugs/1621_two_phase_reborrow";
     // Single states the order on q's one dot: push reserves q's reference first, the argument
     // reassigns q and reads it with len, and the borrow push took on `a` ends last.
-    assert_drawn_sequence(case, "q", "22", &["The resource q points to is mutably borrowed by push through q", "q mutably borrows a resource",
+    // (nrfix2, #1717: only reserved, so q can be given a new reference before push starts.)
+    assert_drawn_sequence(case, "q", "22", &["The resource q points to is reserved for a mutable borrow by push through q", "q mutably borrows a resource",
         "A shared reference through q is passed to len (as self). len may read through it", "q's mutable borrow ends; this is the borrow of a"]);
 }
 

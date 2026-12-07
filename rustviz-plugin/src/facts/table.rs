@@ -2026,6 +2026,7 @@ mod tests {
                 kind: "shared",
                 two_phase: false,
                 reserved_uses: None,
+                reserved_repoint: None,
                 through_raw: false,
                 through: None,
                 holders: vec!["r".into()],

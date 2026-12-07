@@ -1199,6 +1199,12 @@ pub struct LoanInfo {
     /// may be none where the place is only read (`s.set(s.n)`).
     #[serde(skip)]
     pub(crate) reserved_uses: Option<Vec<usize>>,
+    /// #1717: the store, while the two-phase borrow is only reserved, that
+    /// gives the reference it goes through a new reference (`q = &mut b`
+    /// in `q.push({ q = &mut b; q.len() })`). Borrowck kills the loan
+    /// there; the call still gets the reference reserved before it.
+    #[serde(skip)]
+    pub(crate) reserved_repoint: Option<Location>,
     /// CR13: the borrowed place is reached through a raw pointer's
     /// dereference (`&*p`): borrowck tracks no conflict with the pointer.
     #[serde(skip)]

@@ -1167,7 +1167,7 @@ fn set_arrow_row(arrow: &mut Arrow, to: usize) {
 }
 
 fn is_return(to: &str) -> bool {
-    matches!(to, "_0" | "return" | "<return>" | "the caller")
+    matches!(to, RETURN_PLACE_NAME | "return" | "<return>" | "the caller")
 }
 
 /// What a released loan restricted, as the drawing names it.
@@ -6473,8 +6473,13 @@ pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &T
     Some(ty)
 }
 
+/// The model's name for a compiler place, by its MIR local alone: `%5`,
+/// `*%5`, `%5.0`. `%` is no identifier character, so no binding the
+/// program declares (`let _5 = …` is one) can share a compiler place's
+/// name: a compiler place is told apart by its spelling (`compiler_place`),
+/// never by a lookup of the body's bindings.
 pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
-    let mut name = format!("_{}", place.local.index());
+    let mut name = format!("{COMPILER_PLACE}{}", place.local.index());
     for step in &place.projection {
         match step {
             EndProjection::Deref => name.insert(0, '*'),
@@ -6484,6 +6489,18 @@ pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
     }
     name
 }
+
+/// The first character of a compiler place's name (`synthetic_name`).
+pub(crate) const COMPILER_PLACE: char = '%';
+
+/// `name` is the model's name for a compiler place (`synthetic_name`),
+/// possibly behind dereferences: never a binding the program declares.
+pub(crate) fn compiler_place(name: &str) -> bool {
+    name.trim_start_matches('*').starts_with(COMPILER_PLACE)
+}
+
+/// The return place's name, `synthetic_name` of MIR's `_0`.
+pub(crate) const RETURN_PLACE_NAME: &str = "%0";
 
 /// How a drawn column is bound to its model place (`BodyModel::column_place`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -12700,8 +12717,11 @@ mod tests {
     fn arrows_follow_the_fact_kind() {
         let mv = Fact::Move { path: "s".into(), to: "t".into(), in_macro: None };
         assert_eq!(arrow(&mv, 3, || None, |_| None), Some(Arrow::Move { from: "s".into(), to: "t".into(), row: 3 }));
-        let ret = Fact::Move { path: "s".into(), to: "_0".into(), in_macro: None };
+        let ret = Fact::Move { path: "s".into(), to: RETURN_PLACE_NAME.into(), in_macro: None };
         assert_eq!(arrow(&ret, 4, || None, |_| None), Some(Arrow::Return { from: "s".into(), row: 4 }));
+        // (A binding the program named `_0` is no return place.)
+        let named = Fact::Move { path: "s".into(), to: "_0".into(), in_macro: None };
+        assert_eq!(arrow(&named, 4, || None, |_| None), Some(Arrow::Move { from: "s".into(), to: "_0".into(), row: 4 }));
         let end = Fact::BorrowEnd { loan: 2, lender: "x".into(), holder: "r".into(), why: String::new(), to_line: 0, to_col: 0 };
         assert_eq!(arrow(&end, 5, || Some("r".into()), |_| Some(Lender::Column("x".into()))),
             Some(Arrow::Release { holder: Some("r".into()), lender: Some(Lender::Column("x".into())), loan: 2, row: 5 }));
