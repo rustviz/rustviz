@@ -5324,10 +5324,14 @@ fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
     let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
     let mut prose = !facts.bindings.locals.contains_key(&place.local);
     let mut dereferenced = false;
-    for step in place.projection.iter() {
+    // (#2025: `b.s` for `b: &Box<P>`, as the student writes it, never
+    // `(**b).s`.)
+    let implicit = super::places::auto_derefs(tcx, body.local_decls[place.local].ty, place.projection, false);
+    for (i, step) in place.projection.iter().enumerate() {
         let base = ty;
         ty = base.projection_ty(tcx, step);
         match step {
+            ProjectionElem::Deref if implicit[i] && !prose => {}
             ProjectionElem::Deref => {
                 label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") };
                 dereferenced = true;

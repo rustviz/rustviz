@@ -507,6 +507,35 @@ pub fn column_projection<'tcx>(body: &Body<'tcx>, place: Place<'tcx>, skip: usiz
     true
 }
 
+/// #2025: which steps of `projection` (from a place of type `root`) are
+/// the source's auto-deref: a run of dereferences of references or Boxes
+/// that a field access or an index expression follows (`n.next` for MIR's
+/// `(*(*n)).next`, `n: &mut Box<Node>`; `s[i]` for `(*s)[i]`). The source
+/// writes none of them. A raw pointer has no auto-deref; a variant's
+/// payload (`match *r`) isn't a field access, and MIR's constant indices
+/// and subslices come from patterns, `let [a, b] = *arr;`, whose
+/// dereference the source can write. `index`: an index expression counts
+/// (for a formatter that writes `v[i]`; prose, "an element of *v", names
+/// what is indexed).
+pub(crate) fn auto_derefs<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, projection: &[PlaceElem<'tcx>], index: bool) -> Vec<bool> {
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(root);
+    let pointer: Vec<bool> = projection.iter().map(|&elem| {
+        let base = ty;
+        ty = base.projection_ty(tcx, elem);
+        elem == ProjectionElem::Deref && (base.ty.is_ref() || base.ty.is_box())
+    }).collect();
+    let mut implicit = vec![false; projection.len()];
+    for i in (0..projection.len()).rev() {
+        implicit[i] = pointer[i] && match projection.get(i + 1) {
+            Some(ProjectionElem::Field(..)) => true,
+            Some(ProjectionElem::Index(_)) => index,
+            Some(ProjectionElem::Deref) => implicit[i + 1],
+            _ => false,
+        };
+    }
+    implicit
+}
+
 /// CR74: the element `offset` places from the end of `of`, as MIR's
 /// `ConstantIndex { from_end: true }` counts it (1 is the last one), in
 /// words a student reads one way: "the last element of `v`", "the

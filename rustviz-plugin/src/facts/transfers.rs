@@ -760,9 +760,12 @@ impl<'tcx> Labels<'_, 'tcx> {
                 let callee = self.returned_by(call_at)?;
                 self.project(crate::facts::draw_model::result_label(&callee), destination.ty(self.body, tcx).ty, &projection, at, &seen)
             }
-            crate::facts::flow::Origin::Borrow { mutable, referent, .. } => {
+            crate::facts::flow::Origin::Borrow { at: issued, mutable, referent } => {
                 let place = match *referent {
-                    crate::facts::flow::Origin::Place(place) | crate::facts::flow::Origin::Temporary(place) => self.place(place, at, seen)?,
+                    crate::facts::flow::Origin::Place(place) | crate::facts::flow::Origin::Temporary(place) => match self.box_coercion(place, issued, at, &seen) {
+                        Some(inside) => inside,
+                        None => self.place(place, at, seen)?,
+                    },
                     crate::facts::flow::Origin::CallResult { call, projection } => {
                         let TerminatorKind::Call { destination, .. } = &self.body[call.block].terminator().kind else { return None };
                         let callee = self.returned_by(call)?;
@@ -782,14 +785,45 @@ impl<'tcx> Labels<'_, 'tcx> {
         }
     }
 
+    /// #2025: the borrow a deref coercion makes of a Box's contents, `cur =
+    /// next` for `next: &Box<List>` and `cur: &List` (MIR `&(*(*next))`),
+    /// which the source doesn't write: "the `List` inside next's Box", not
+    /// `**next`. `None` for a borrow the source writes (`&**next`) or of
+    /// anything but a whole Box's contents.
+    fn box_coercion(&self, place: Place<'tcx>, issued: Location, at: Location, seen: &BTreeSet<Local>) -> Option<String> {
+        let tcx = self.tcx;
+        let StatementKind::Assign(a) = &self.body[issued.block].statements.get(issued.statement_index)?.kind else { return None };
+        if !matches!(&a.1, Rvalue::Ref(_, _, borrowed) if *borrowed == place) || self.spelling.is_written(tcx, self.body, issued) { return None; }
+        let (ProjectionElem::Deref, rest) = place.projection.split_last()? else { return None };
+        let boxed = Place { local: place.local, projection: tcx.mk_place_elems(rest) };
+        if !boxed.ty(self.body, tcx).ty.is_box() { return None; }
+        let contents = student_type(tcx, place.ty(self.body, tcx).ty);
+        // (Through a reference to the Box, `next: &Box<List>`, it is the Box
+        // next refers to: "next's Box". Held directly, it is the Box itself.)
+        let owner = match rest.split_last() {
+            Some((ProjectionElem::Deref, inner)) => {
+                let pointer = Place { local: place.local, projection: tcx.mk_place_elems(inner) };
+                if !pointer.ty(self.body, tcx).ty.is_ref() { return None; }
+                format!("{}'s Box", self.place(pointer, at, seen.clone())?)
+            }
+            _ => self.place(boxed, at, seen.clone())?,
+        };
+        Some(format!("the `{contents}` inside {owner}"))
+    }
+
     fn project(&self, mut label: String, root_ty: rustc_middle::ty::Ty<'tcx>, projection: &[PlaceElem<'tcx>],
         at: Location, seen: &BTreeSet<Local>) -> Option<String> {
         let mut ty = PlaceTy::from_ty(root_ty);
         let mut variant = None;
-        for &elem in projection {
+        // (#2025: a field reached through references or Boxes as the student
+        // writes it, `n.next` for `n: &mut Box<Node>`, never MIR's
+        // `(*(*n)).next`: `*n.next` would dereference the field.)
+        let implicit = crate::facts::places::auto_derefs(self.tcx, root_ty, projection, true);
+        for (i, &elem) in projection.iter().enumerate() {
             let base = ty;
             ty = base.projection_ty(self.tcx, elem);
             label = match elem {
+                ProjectionElem::Deref if implicit[i] => continue,
                 ProjectionElem::Deref => format!("(*{label})"),
                 ProjectionElem::Downcast(_, v) => { variant = Some(v); continue; }
                 ProjectionElem::Field(field, _) => {
@@ -1019,6 +1053,14 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                             if p.projection.len() <= prefix.projection.len() || !p.projection.starts_with(&prefix.projection) { continue; }
                             let Some(target) = mir_place(tcx, body, p) else { continue };
                             let suffix = &target.projection[dest.projection.len()..];
+                            // (#2024: past a reference, the data is the
+                            // referent's, not part of the moved value: moving
+                            // `n: &mut Node` moves the reference, and n.next
+                            // stays where it is. A Box's payload is owned by
+                            // the Box, so it does travel with it.)
+                            let behind_reference = target.iter_projections().skip(dest.projection.len())
+                                .any(|(base, step)| step == ProjectionElem::Deref && !base.ty(body, tcx).ty.is_box());
+                            if behind_reference { continue; }
                             let from = source.project_deeper(suffix, tcx);
                             let mut proof = labels.proof(&Operand::Move(*source), at);
                             proof.selected = Some(TransientPlace::new(tcx, from));

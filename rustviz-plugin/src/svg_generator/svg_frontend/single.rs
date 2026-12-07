@@ -11360,6 +11360,15 @@ impl<'a> Ctx<'a> {
                                         value)),
                                     (BorrowTarget::BindingSlot, ..) if mutable => end_lines.push(hm::event_dot_mut_reacquire_ref_var(name)),
                                     (BorrowTarget::BindingSlot, ..) => end_lines.push(hm::event_dot_static_reacquire_ref_var(name)),
+                                    // (#2026: a loan of a part of the data this
+                                    // reference pointed to, `next` = `&(*cur as
+                                    // Cons).1` taken on some pass and kept through
+                                    // `cur = next`: MIR borrows no part of cur
+                                    // itself, and the place it names is behind an
+                                    // earlier value of cur. Nothing here is "a
+                                    // borrow of cur"; cur's own release is said by
+                                    // its holder sentences.)
+                                    (BorrowTarget::Projected, ..) if local.is_some() && info.and_then(|i| i.part_behind_reference) == local => {}
                                     _ => end_lines.push(format!("A borrow of {n} ends here")),
                                 }
                             } else if let Some(held) = self.reference_held_inside([end.loan]) {

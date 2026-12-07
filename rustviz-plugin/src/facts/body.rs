@@ -3270,6 +3270,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             region_holder: None,
             private_fields: private_scope_fields.iter().filter(|(_, field, _)| place_under(*field, bp))
                 .map(|(_, _, name)| name.clone()).collect(),
+            part_behind_reference: super::semantics::part_behind_reference(body, bp),
             reference_targets: reference_slots.iter().filter_map(|(slot, name, _)| {
                 let target = if place_under(*slot, bp) {
                     if !place_under(bp, *slot) { ReferenceTarget::Ancestor }
@@ -3379,6 +3380,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             inherited_holders: BTreeSet::new(),
             region_holder: None,
             reference_targets: BTreeMap::new(),
+            part_behind_reference: u.place.and_then(|p| super::semantics::part_behind_reference(body, p)),
             private_fields: BTreeSet::new(),
             loan: id,
             line,
