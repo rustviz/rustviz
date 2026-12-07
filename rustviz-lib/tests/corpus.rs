@@ -31872,6 +31872,41 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[],
         must_not_contain: &["borrow checker still checks", "still checks it", "This path never runs"],
     },
+    // vfix8: in `while true { if c { return; } }` the back edge runs
+    // whenever c is false (witness: a pass counter prints 1, 2, 3); only
+    // the loop's exit never runs, and rustc still borrow-checks it (two
+    // `take(s)` after the loop is E0382, unlike after `loop`). The exit's
+    // storage ends sit on the loop's `}` row, so vfix7 counted that row as
+    // code that never runs: the back-edge mark got the checked-only prefix,
+    // and the nested loop's region started at the outer `}` (L33).
+    TooltipExpect {
+        name: "vfix8_while_true_back_edge",
+        must_contain: &[
+            "s still holds its resource where the loop goes back to its start",
+            "r still holds its reference where the loop goes back to its start",
+            "The code just below this never runs: the condition at L12 is always `true`. The borrow checker still checks it as if it could run.",
+            "The code just below this never runs: the condition at L24 is always `true`. The borrow checker still checks it as if it could run.",
+            "The code just below this never runs: the condition at L42 is always `true`. The borrow checker still checks it as if it could run.",
+        ],
+        must_not_contain: &[
+            "This path never runs. Rust's borrow checker still checks it.",
+            "The code from L33 to L36 never runs",
+        ],
+    },
+    // vfix8 (D58.4): an `if false { … }` on one line with no mark of its
+    // own row: the partly-dead note now goes on the stroke across the row,
+    // "At L<n>: …"; vfix7 drew it nowhere. `take(s)` after the `return` is
+    // unreachable, not checked (the fixture compiles and prints `s`);
+    // `let r = &s` is checked.
+    TooltipExpect {
+        name: "vfix8_one_line_dead_row",
+        must_contain: &[
+            "At L11: some of the code on this line never runs: the condition at L11 is always `false`.",
+            "The borrow checker still checks it as if it could run, except the unreachable code on L11: no path can reach it, so the compiler doesn't borrow-check it.",
+            "At L17: some of the code on this line never runs: the condition at L17 is always `false`.",
+        ],
+        must_not_contain: &[],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -70802,6 +70837,42 @@ fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
     let svg = run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string();
     check_review_tip(&svg, "(parameter_1)@L7:dot:", &["A shared reference to GLOBAL is returned to the caller"], &[]);
     forbid_on(&svg, "", &["Inside opaque:"]);
+}
+
+/// vfix8: the marks where a `while true` loop goes back to its start run
+/// (only its exit never runs), and a one-line dead row's note is on the
+/// stroke across that row.
+#[test]
+fn vfix8_while_true_back_edge_and_one_line_dead_row() {
+    let svg = run_with_local_backend("vfix8_while_true_back_edge").timeline_panel_string();
+    for id in ["s@L16:dot:", "c@L16:dot:", "s@L33:dot:", "s@L47:dot:", "r@L47:dot:"] {
+        forbid_on(&svg, id, &["This path never runs", "The following describes the checked path only"]);
+    }
+    check_review_tip(&svg, "s@L16:dot:", &["s still holds its resource where the loop goes back to its start"], &["This path never runs"]);
+    check_review_tip(&svg, "s@L33:dot:", &["s still holds its resource where the loop goes back to its start"], &["This path never runs"]);
+    let svg = run_with_local_backend("vfix8_one_line_dead_row").timeline_panel_string();
+    check_review_tip(&svg, "s@L11-12:line:", &["At L11: some of the code on this line never runs"], &[]);
+    check_review_tip(&svg, "s@L17-18:line:", &["At L17: some of the code on this line never runs"], &[]);
+}
+
+/// vfix8 (D58.4 extended): a loop whose body lies wholly in code that never
+/// runs (`while false`, a loop inside `if false`) has no pass to draw, and
+/// NOTE.LOOP is exempt for it, `exempt:never_runs`. A `while true` loop
+/// whose passes run is not.
+#[test]
+fn vfix8_a_loop_in_code_that_never_runs_is_exempt_from_its_note() {
+    for fixture in ["vfix7_constant_dead_code_checked", "vfix7_unreachable_in_dead_region"] {
+        let rv = run_with_local_backend(fixture);
+        let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+        assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "NOTE.LOOP" && c["disposition"] == "exempt:never_runs"),
+            "{fixture}: no NOTE.LOOP exempt:never_runs");
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &contract);
+        assert!(judged.iter().filter(|j| j.kinds.iter().any(|k| k == "note:loop")).all(|j| j.missing.is_empty()), "{fixture}: NOTE.LOOP still missing");
+    }
+    let rv = run_with_local_backend("vfix8_while_true_back_edge");
+    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
+    assert!(!contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "NOTE.LOOP" && c["disposition"] == "exempt:never_runs"),
+        "a loop whose passes run is exempt");
 }
 
 /// cx-rv3-nh2 (D58.4): a loop that draws nothing (`fn spin() -> ! { loop

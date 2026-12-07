@@ -8906,7 +8906,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     // A line can have contributions from several paths. Only mark it
     // unreachable if none of its MIR locations execute.
-    let run_lines: BTreeSet<usize> = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block)).map(|(_, r)| *r).collect();
+    let mut run_lines: BTreeSet<usize> = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block)).map(|(_, r)| *r).collect();
+    // vfix8: a loop's back edge that runs jumps back at the loop's closing
+    // `}`: its `goto` (to a block that dominates it) spans the whole loop,
+    // and the drawing shows the jump there (the loop's end mark). The row
+    // model puts a jump on the row its path had reached (`is_jump`), so
+    // without this a `while true` whose exit never runs would count that
+    // `}` row as code that never runs, with the exit's own storage ends.
+    {
+        let dominators = body.basic_blocks.dominators();
+        run_lines.extend(body.basic_blocks.iter_enumerated()
+            .filter(|(bb, data)| !data.is_cleanup && executes_at(*bb))
+            .filter(|(bb, data)| matches!(data.terminator().kind, TerminatorKind::Goto { target } if dominators.dominates(target, *bb)))
+            .map(|(bb, _)| cx.r.line_hi(cx.r.span_of(body.terminator_loc(bb)))));
+    }
     // geoX (M3): the body's one dead-region set. The blocks the borrow
     // checker checks that never run: past a constant `switchInt` edge or a
     // pattern that can't fail (`FalseEdge`'s imaginary target), both left

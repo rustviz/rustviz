@@ -1135,7 +1135,8 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         // (D46.2: a store in code that never runs, `exempt:not_runtime`, is
         // no runtime transfer and requires nothing, as the transfer census's.)
         // (D58.4: likewise a loop that draws nothing, `exempt:draws_nothing`:
-        // no pass of it shows anything to qualify.)
+        // no pass of it shows anything to qualify. vfix8: and a loop whose
+        // body lies wholly in code that never runs, `exempt:never_runs`.)
         if matches!(rule.as_str(), "CENSUS.STORE" | "NOTE.LOOP") && c["disposition"].as_str().is_some_and(|d| d.starts_with("exempt:")) {
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: lines.last().copied().filter(|&l| l != line),

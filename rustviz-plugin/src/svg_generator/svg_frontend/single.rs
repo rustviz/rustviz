@@ -16066,15 +16066,30 @@ fn render_with(
             }
         }
         // lfI (K13): code that never runs on a row whose other code runs:
-        // its note on each dot of that row in this function (none: no
-        // home, the row's own marks are where it is read).
+        // its note on each dot of that row in this function. (vfix8, D58.4:
+        // a row with no dot, `if false { …; return; take(s); }` on one
+        // line: a statement note of the row, which the placement below
+        // homes on the row's other marks (a stroke across it), else on the
+        // nearest mark of the function, "At L<n>: …".)
         for region in &body.partly_dead {
             let row = region.rows.0;
             let within = region_owner(bodies, body, region);
             let note = crate::svg_generator::hover_messages::note_partly_dead(source_to_panel.get(&row).copied(),
                 dead_why(region.cause, &source_to_panel), within, &panel_runs(&region.unreachable, &source_to_panel));
+            let mut homed = false;
             for d in pending_dots.iter_mut().filter(|d| d.body == body.function.body.index && rv_attrs::line_of(d.row, &vd.row_lines) == Some(row)) {
                 d.push_note_once(titles::DotNote::Other(note.clone()));
+                homed = true;
+            }
+            if !homed {
+                // (Placed off its row, it reads "At L<n>: some of the code
+                // on this line never runs …".)
+                let note = crate::svg_generator::hover_messages::note_partly_dead(None,
+                    dead_why(region.cause, &source_to_panel), within, &panel_runs(&region.unreachable, &source_to_panel));
+                let notes = scope_notes.entry((row, String::new())).or_default();
+                if !notes.contains(&note) { notes.push(note.clone()); }
+                margin_kinds.insert(note, "note:unreachable");
+                note_identity.entry((row, String::new())).or_default().origin("unreachable_region");
             }
         }
         // geoX: a loop with code that never runs in it, none of whose rows

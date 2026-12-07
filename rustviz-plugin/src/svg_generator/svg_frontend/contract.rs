@@ -2691,11 +2691,18 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         let home = note_home(&["note:loop"], &lines);
         // (D58.4: a loop that draws nothing has nothing a pass of it shows.)
         let silent = home.is_none() && OUT.with(|cell| cell.borrow().silent_loops.contains(&(body.fn_line, a)));
+        // (vfix8, as D58.4's loops that draw nothing: a loop no pass of
+        // which runs, its body's rows (the rows between its head and its
+        // `}`, else all of it) wholly inside one region of code that never
+        // runs. No pass happens to draw; that region's note says so.)
+        let inner = if a + 1 < b { (a + 1, b - 1) } else { (a, b) };
+        let never_runs = home.is_none() && regions.iter().any(|&(lo, hi)| lo <= inner.0 && inner.1 <= hi);
+        let disposition = if silent { Some("exempt:draws_nothing".to_owned()) } else if never_runs { Some("exempt:never_runs".to_owned()) } else { None };
         let limitation = (home.is_none() && has_no_home(body.fn_line, &["note:loop"], Some(&lines))).then_some("no_home");
         push_census(Census {
             rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
-            effect: None, disposition: silent.then(|| "exempt:draws_nothing".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, fold_dest: None, roles: Vec::new(),
+            effect: None, disposition, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, fold_dest: None, roles: Vec::new(),
             });
     }
     for (line, names) in let_else {
