@@ -17447,6 +17447,19 @@ fn render_with(
                     ((distance > 0, distance > 0 && d.var != *label, distance, d.var != *label, line_of_row(d.row), d.x), i)
                 }).min_by_key(|(key, _)| *key);
             let Some(((off_row, ..), i)) = near else { continue };
+            // (On the place's own mark on the call's row, a bare "x goes
+            // out of scope" is false: no scope ends at a call that loops
+            // forever or ends the process. The statement replaces it.)
+            if !off_row && pending_dots[i].var == *label {
+                let bare = format!("{} goes out of scope", styled_name_html(label));
+                let key = { let d = &pending_dots[i]; (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y) };
+                for d in pending_dots.iter_mut().filter(|d| (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y) == key) {
+                    while let Some(k) = d.lines.iter().position(|l| l.trim_end_matches('.') == bare) {
+                        d.lines.remove(k);
+                        if k < d.keys.len() { d.keys.remove(k); }
+                    }
+                }
+            }
             let text = if off_row { format!("At L{line}: {}", lower_first(text)) } else { text.clone() };
             append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
         }
