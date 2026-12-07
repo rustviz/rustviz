@@ -198,6 +198,11 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             .or_else(|| self.inside_closure_built_later(l)) {
             return self.closure_head(aggregate).unwrap_or_else(|| self.line_lo(sp));
         }
+        // CR14: the receiver's autoref of an indexing (`v[i]` is
+        // `*Index::index(&v, i)`, `&v` spanned at `v`) is part of the
+        // indexing, which takes effect, as its call does, on its last row
+        // (`&v\n    [0]`): the lend and what holds it share that row.
+        if let Some(row) = self.index_receiver_row(l) { return row.max(self.line_lo(sp)); }
         let desugared = self.body.source_info(l).span.desugaring_kind().is_some();
         let effect_at_end = !desugared
             && match data.statements.get(l.statement_index) {
@@ -205,6 +210,22 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 None => matches!(data.terminator().kind, TerminatorKind::Call { .. } | TerminatorKind::Drop { .. }),
             };
         if effect_at_end { self.line_hi(sp) } else { self.line_lo(sp) }
+    }
+
+    /// CR14: for `l` the borrow (`_t = &v`) a call to `Index::index` /
+    /// `IndexMut::index_mut` in its block takes as its receiver (moved in
+    /// as its first argument), that call's row.
+    fn index_receiver_row(&self, l: Location) -> Option<usize> {
+        use rustc_middle::mir::{Operand, Rvalue};
+        let data = &self.body.basic_blocks[l.block];
+        let Some(StatementKind::Assign(assign)) = data.statements.get(l.statement_index).map(|s| &s.kind) else { return None };
+        let (lhs, Rvalue::Ref(..)) = &**assign else { return None };
+        let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { return None };
+        if !matches!(args.first().map(|a| &a.node), Some(Operand::Move(p)) if p == lhs) { return None; }
+        let (def_id, _) = func.const_fn_def()?;
+        let trait_id = self.tcx.trait_of_assoc(def_id)?;
+        if ![hir::LangItem::Index, hir::LangItem::IndexMut].into_iter().any(|item| self.tcx.is_lang_item(trait_id, item)) { return None; }
+        Some(self.raw_row(self.body.terminator_loc(l.block)))
     }
 
     /// For an assignment a destructuring assignment with a conditional

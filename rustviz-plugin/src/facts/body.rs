@@ -2673,8 +2673,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             let Some((root, _, _)) = cx.names.root(fp) else { continue };
             // (Two variables of one name in sibling scopes share a column
-            // name; each keeps its own places.)
-            if !column_info.iter().any(|c| c.name == n) {
+            // name; each keeps its own places, and its own record of the
+            // part, as each keeps its own record of the variable: lfR, R9,
+            // D29: the first `p`'s `p.name` got no init or drop mark.)
+            if !column_info.iter().any(|c| c.name == n && c.local == fp.local) {
                 let (copy, needs_drop, _) = ty_info(fty);
                 column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
             }
@@ -3115,6 +3117,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let push = |evs: &mut BTreeMap<usize, Vec<Ev>>, (row, ev): (usize, Ev)| evs.entry(row).or_default().push(ev);
     // Where each two-phase loan is activated.
     let mut activation: BTreeMap<usize, Location> = BTreeMap::new();
+    // Each two-phase loan's borrowed place (`reserved_uses`).
+    let mut reserved_places: BTreeMap<usize, Place<'tcx>> = BTreeMap::new();
     // Loans of temporaries, for `TempInfo::held_by`.
     let mut temp_holders: BTreeMap<Local, Vec<String>> = BTreeMap::new();
     // A live reborrow can keep its parent loan alive after the parent's
@@ -3170,6 +3174,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let at_issue = if holders.is_empty() { direct.clone() } else { holders.join("|") };
         if let TwoPhaseActivation::ActivatedAt(a) = bd.activation_location() {
             activation.insert(idx, a);
+            reserved_places.insert(idx, bp);
         }
         let lender_name = cx.name(bp);
         if let Some(hs) = holders_any.get(&bi) {
@@ -3305,6 +3310,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             part_of,
             kind,
             two_phase,
+            reserved_uses: None,
+            reserved_repoint: None,
+            through_raw: through_raw_pointer(tcx, body, bp),
             through: cx.names.through(tcx, body, bp),
             holders,
             to_call,
@@ -3377,7 +3385,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             temp_fields: None, temp_borrow: None,
             projected: u.place.and_then(|p| cx.names.projected(tcx, body, p)),
             payload: u.place.and_then(|p| cx.names.payload(tcx, body, p)),
-            columns: Vec::new(),
+            // (lfR, R4/R5: the reborrow lane. A shared reborrow of all a
+            // reference binding points to, `&*r` (`r.iter()`, `break r`
+            // into a `&T` parameter), is a loan of r's referent that can
+            // outlive r's own last use: r's column is lent while it lives,
+            // as `&mut *r` lends it, so its line reaches the loan's end and
+            // the end has a mark there. Only a binding nothing reassigns:
+            // a repointed r would picture the old referent as its own. One
+            // that ends on its own row is cleared below, with the ends.)
+            columns: u.place.filter(|p| u.source == "untracked" && u.kind == "shared"
+                    && p.projection.as_slice() == [ProjectionElem::Deref]
+                    && body.local_decls[p.local].mutability == rustc_middle::mir::Mutability::Not
+                    && body.local_decls[p.local].ty.is_ref())
+                .and_then(|p| columns.iter().find(|(_, cp, _)| cp.local == p.local && cp.projection.is_empty()))
+                .map(|(_, _, name)| vec![name.clone()]).unwrap_or_default(),
             whole: BTreeSet::new(),
             direct_holder: None,
             holds_ref_slot: false,
@@ -3385,6 +3406,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             part_of: Vec::new(),
             kind: u.kind,
             two_phase: false,
+            reserved_uses: None,
+            reserved_repoint: None,
+            through_raw: u.place.is_some_and(|bp| through_raw_pointer(tcx, body, bp)),
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
             holders,
             to_call,
@@ -3400,6 +3424,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             guard: None,
         });
     }
+    // CR12: where a two-phase borrow's place is used while the borrow is
+    // only reserved (after its issue, before its activation).
+    reserved_uses(body, &activation, &reserved_places, &mut loans);
     // The variable holding the loan (`h` for `h.r`): the one a column's
     // segment names. `LoanInfo::holders` keeps the field.
     let loan_holder = |l: &LoanInfo| -> String {
@@ -3697,8 +3724,33 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             push(&mut evs, (row, ev));
         }
     }
+    // (The rows each callee, by its item name, is called on.)
+    let call_rows = |name: &str| -> BTreeSet<usize> {
+        body.basic_blocks.iter_enumerated().filter(|(bb, _)| runs.contains(bb)).filter_map(|(bb, data)| match &data.terminator().kind {
+            TerminatorKind::Call { func, .. } => func.const_fn_def()
+                .filter(|(def, _)| tcx.item_name(*def).as_str() == name)
+                .map(|_| cx.row_of(body.terminator_loc(bb))),
+            _ => None,
+        }).collect()
+    };
     for l in loans.iter_mut() {
         l.end_lines.sort();
+        // (lfR, R5: the reborrow lane is for a reborrow made on an earlier
+        // row than the call it is passed to, held by no named place on the
+        // way: `look(loop { break r; })` reborrows `*r` on the `break` row
+        // and look runs, and the loan ends, on the loop's `});` row. One
+        // that ends on its own row, `r.len()`, is that call's; one a
+        // call's result carries on, `r.iter()` into a `for` loop, ends
+        // where its holder does, and is stated on that holder.)
+        if l.source == "untracked" && !l.columns.is_empty() {
+            let into_later_call = l.holders.is_empty() && !l.end_lines.is_empty()
+                && l.end_lines.iter().all(|&e| e > l.line)
+                && l.to_call.as_deref().is_some_and(|c| {
+                    let rows = call_rows(c.rsplit("::").next().unwrap_or(c).trim_end_matches("()"));
+                    l.end_lines.iter().all(|e| rows.contains(e))
+                });
+            if !into_later_call { l.columns.clear(); }
+        }
     }
 
     // ---- reborrow chains and direct holders -------------------------------------
@@ -4280,6 +4332,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let mut how: BTreeMap<Local, u8> = BTreeMap::new();
             // Where a call carrier got it (to name the fields that hold it).
             let mut got_at: BTreeMap<Local, Point> = BTreeMap::new();
+            // (lfS: the locals that carry it out of a std deref coercion's
+            // result, `let r: &str = &s`, and their copies: the holder
+            // facts (`direct_holders`) prove they hold it, and the call's
+            // carrier names them too, for the borrow's arrow.)
+            let mut deref_carried: BTreeSet<Local> = BTreeSet::new();
             how.insert(first, 0);
             let mut changed = true;
             let mut rounds = 0;
@@ -4325,6 +4382,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _) if !through_ref(lhs) => {
                                 if let Some(k) = carried(&how, p) {
                                     set(&mut how, lhs.local, k, t.mid_index(loc));
+                                    if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
                                 }
                             }
                             Rvalue::Aggregate(_, ops) if !through_ref(lhs) => {
@@ -4332,6 +4390,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                     if let Operand::Copy(p) | Operand::Move(p) = o {
                                         if let Some(k) = carried(&how, p) {
                                             set(&mut how, lhs.local, k, t.mid_index(loc));
+                                            if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
                                         }
                                     }
                                 }
@@ -4350,6 +4409,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                     // v.as_slice()`): no loan of its own.
                                     if let Some(k) = how.get(&p.local).copied() {
                                         set(&mut how, lhs.local, k, t.mid_index(loc));
+                                        if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
                                     }
                                 }
                             }
@@ -4390,6 +4450,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                         && held_by(src.local, t.start_index(loc)).contains(&l.loan)
                                 });
                             set(&mut how, destination.local, u8::from(!forwarded), t.start_index(after));
+                            if direct_holders::std_deref_argument(tcx, body, loc).is_some() { deref_carried.insert(destination.local); }
                         }
                         // Stored into a `&mut` argument's referent (`v.extend([&p.0])`,
                         // `v.push(r)`): the variable it points to holds it now.
@@ -4431,7 +4492,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             for (local, k) in &how {
                 let Some(n) = cx.names.locals.get(local) else { continue };
                 let root_direct = holder_places.get(&l.loan).is_some_and(|places|
-                    places.iter().any(|(p, _)| p.local == *local));
+                    places.iter().any(|(p, _)| p.local == *local)) && !deref_carried.contains(local);
                 if root_direct || *n == l.lender {
                     continue;
                 }
@@ -7665,6 +7726,39 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
+        // (lfR, R4/R5: the reborrow lane. An untracked loan that lends a
+        // column, a shared reborrow `&*r` of a reference binding, is live
+        // where the untracked loans' Polonius run keeps it in some origin,
+        // as a tracked loan is where borrowck keeps it in scope.)
+        if let Some(t) = table.filter(|_| loans.iter().any(|l| l.source == "untracked" && !l.columns.is_empty())) {
+            let laned = |b: &BorrowIndex| loans.iter().any(|l| l.loan == b.index() && l.source == "untracked" && !l.columns.is_empty());
+            for e in exits {
+                if !after {
+                    for b in untracked_at(t.start_index(*e)).iter().filter(|b| laned(b)) {
+                        live.entry(b.index()).or_default().insert((*e, false));
+                    }
+                    continue;
+                }
+                let line = cx.row_of(*e);
+                let succs = adjacent.map_or_else(|| cx.r.real_succs(*e), |next| vec![next[e]]);
+                let later: Vec<Location> = succs.iter().copied().filter(|s| cx.row_of(*s) > line).collect();
+                let at = match point {
+                    Some(SegmentPoint::Edge { to, .. }) => vec![to],
+                    Some(_) => Vec::new(),
+                    None if later.is_empty() => succs,
+                    None => later,
+                };
+                let here: BTreeSet<BorrowIndex> = untracked_at(t.mid_index(*e)).into_iter().filter(|b| laned(b)).collect();
+                if at.is_empty() {
+                    for b in &here { live.entry(b.index()).or_default().insert((*e, true)); }
+                }
+                for s in at {
+                    for b in untracked_at(t.start_index(s)).iter().filter(|b| here.contains(b)) {
+                        live.entry(b.index()).or_default().extend([(*e, true), (s, false)]);
+                    }
+                }
+            }
+        }
         for l in &loans {
             let Some(live_on) = live.get(&l.loan) else { continue };
             // Who holds it here (Polonius: whose origins contain it after
@@ -8909,6 +9003,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut input = state_at(&[from], false, false, None, None, Some(SegmentPoint::Before(from)));
         let mut output = state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to }));
         let Some((mut before, after)) = input.synthetic.remove(&storage).zip(output.synthetic.remove(&storage)) else { continue };
+        #[cfg(test)]
         let mut input_at = from;
         if iterator.slice_iter && before.init == super::table::Init::Own
             && !before.holds.contains(&loan) && end.end_places.is_empty() {
@@ -8920,13 +9015,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && borrow.borrowed_place().as_local() == Some(iterator.storage)).then_some(at)
             });
             let Some(receipt) = receipts.next().filter(|_| receipts.next().is_none()) else { continue };
-            input_at = receipt;
-            let Some(cell) = state_at(&[input_at], false, false, None, None, Some(SegmentPoint::Before(input_at)))
+            #[cfg(test)]
+            { input_at = receipt; }
+            let Some(cell) = state_at(&[receipt], false, false, None, None, Some(SegmentPoint::Before(receipt)))
                 .synthetic.remove(&storage) else { continue };
             before = cell;
         }
         if before.holds.contains(&loan) && !after.holds.contains(&loan) {
-            exhaustion_releases.entry(target).or_default().push(IteratorRelease { storage, loan, edge: end.occurrence, input_at, before, after });
+            exhaustion_releases.entry(target).or_default().push(IteratorRelease {
+                #[cfg(test)] storage, loan, edge: end.occurrence, #[cfg(test)] input_at, #[cfg(test)] before, #[cfg(test)] after,
+            });
         }
     }
     let mut loops = rustc_data_structures::fx::FxIndexMap::default();
@@ -8997,6 +9095,46 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 && real_successor_blocks(&drop_body, e.from.block).contains(&e.to.block));
         let next_iteration = (!executable_backedges.is_empty())
             .then(|| state_at(&executable_backedges, true, false, None, None, None));
+        // The first pass is certain when no running path from the loop's
+        // entry takes an exhaustion exit (a `for` loop's `None`, a `while`
+        // condition's `false`) before a back edge brings it round again.
+        // The runtime CFG already takes a constant condition's one edge
+        // (`while true`) and a constant nonempty range's first `Some`
+        // (`for _ in 0..2`, `runtime::enter_nonempty_ranges`).
+        let always_enters = {
+            let original = |b: rustc_middle::mir::BasicBlock| original_blocks.get(&b).copied().unwrap_or(b);
+            // (An exit inside a block, not on its terminator's edge, is
+            // taken whenever its block runs: blocks run straight through.)
+            let inside = |from: Location, b| original(b) == from.block && from != body.terminator_loc(from.block);
+            let edge_is = |from: Location, to: Location, b, t| original(b) == from.block
+                && from == body.terminator_loc(from.block) && original(t) == to.block;
+            let backedge_blocks: BTreeSet<_> = backedges.iter().map(|l| l.block).collect();
+            let mut work: Vec<_> = entries.iter().flat_map(|from| runtime_blocks(from.block))
+                .flat_map(|b| real_successor_blocks(&rt_body, b))
+                .filter(|t| executes.contains(t) && original(*t) == at.block).collect();
+            // (No entry edge into the head: the head is the body's first
+            // block, or the entry's effects were absorbed into it. Start at
+            // the head's first-pass copy, else at the head.)
+            if work.is_empty() {
+                work = runtime_copies.get(&at.block).filter(|c| !c.is_empty()).cloned()
+                    .unwrap_or_else(|| vec![at.block]).into_iter().filter(|b| executes.contains(b)).collect();
+            }
+            let mut seen = BTreeSet::new();
+            let mut skips = false;
+            while let Some(b) = work.pop() {
+                if skips || !seen.insert(b) { continue; }
+                if exits.iter().any(|e| e.exhaustion && inside(e.from, b)) { skips = true; }
+                if exits.iter().any(|e| inside(e.from, b)) { continue; }
+                for t in real_successor_blocks(&rt_body, b) {
+                    if !executes.contains(&t) { continue; }
+                    if exits.iter().any(|e| e.exhaustion && edge_is(e.from, e.to, b, t)) { skips = true; }
+                    let leaves = exits.iter().any(|e| edge_is(e.from, e.to, b, t));
+                    let round_again = t == at.block && backedge_blocks.contains(&original(b));
+                    if !leaves && !round_again { work.push(t); }
+                }
+            }
+            !skips
+        };
         let runtime_exits: Vec<_> = exits.iter().filter(|e| running(e.from, e.to)).map(|e| e.from).collect();
         let continuation = (!runtime_exits.is_empty()).then(|| {
             let first = &exits[0];
@@ -9158,7 +9296,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         loops.insert(id, LoopState {
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
             exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
-            constant_pruned_backedge, changes,
+            constant_pruned_backedge, always_enters, changes,
         });
     }
 
@@ -9533,13 +9671,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     replaced
                 };
                 let test_moves: BTreeSet<_> = moves.iter().copied().filter(|&at| in_test(at)).collect();
-                let test_move = test_moves.first().filter(|_| test_moves.len() == 1 && effect_on_every_path(&test_moves))
-                    .and_then(|&at| Some((at, *cx.rows.row.get(&at)?)));
                 let test_writes = writes.iter().copied().filter(|&at| in_test(at)).collect::<BTreeSet<_>>();
                 changes.insert(name.clone(), JoinChange {
                     moved, wrote, writes_on_all_paths, entry_maybe, replaces_moved, staged_result, result_store,
                     moves_on_all_paths: effect_on_every_path(&moves),
-                    test_moved: !test_moves.is_empty(), test_move,
+                    test_moved: !test_moves.is_empty(),
                     test_wrote: !test_writes.is_empty(),
                     test_writes_on_all_paths: writes_on_all_paths && effect_on_every_path(&test_writes),
                     writes_away,
@@ -10233,6 +10369,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         exact_reborrow_parents,
         usable_after_release,
         segment_points,
+        #[cfg(test)]
         synthetic_cleanup,
         row_plan_points: boundary_points,
         legs,
@@ -10805,4 +10942,72 @@ fn constant_ref_locals<'tcx>(body: &Body<'tcx>) -> BTreeSet<Local> {
         if tainted.len() == before { break; }
     }
     tainted
+}
+
+/// CR13: `place` is reached through the dereference of a raw pointer.
+fn through_raw_pointer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> bool {
+    place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_raw_ptr())
+}
+
+/// CR12: for each two-phase loan (`LoanInfo::reserved_uses`), the uses of
+/// its place (the same MIR local) at locations its issue dominates and its
+/// activation doesn't, i.e. while it is only reserved: the other loans
+/// taken there, and plain reads (a copy or move operand of that local).
+/// #1717: where the reference the loan goes through (`q` of `&mut *q`,
+/// `h.r` of `&mut *h.r`) is assigned there, `q.push({ q = &mut b; q.len() })`,
+/// that store is `LoanInfo::reserved_repoint` and only the uses before it
+/// are of the reserved place: later ones go through the new reference.
+fn reserved_uses<'tcx>(body: &Body<'tcx>, activation: &BTreeMap<usize, Location>, places: &BTreeMap<usize, Place<'tcx>>, loans: &mut [LoanInfo]) {
+    let doms = body.basic_blocks.dominators();
+    let within = |issue: Location, act: Location, at: Location| at != issue && issue.dominates(at, doms) && !act.dominates(at, doms);
+    let reserved: Vec<(usize, Location, Location, Local)> = loans.iter().filter(|l| l.two_phase)
+        .filter_map(|l| Some((l.loan, l.issue?, *activation.get(&l.loan)?, l.lender_local?))).collect();
+    for (id, issue, act, local) in reserved {
+        let in_window = |f: &dyn Fn(&Place<'tcx>, &Rvalue<'tcx>) -> bool| body.basic_blocks.iter_enumerated()
+            .flat_map(|(bb, data)| data.statements.iter().enumerate().filter_map(move |(i, st)| match &st.kind {
+                StatementKind::Assign(a) => Some((Location { block: bb, statement_index: i }, a)),
+                _ => None,
+            }))
+            .filter(|(at, a)| within(issue, act, *at) && f(&a.0, &a.1)).map(|(at, _)| at).collect::<Vec<Location>>();
+        // (The reference the borrowed place is reached through: its
+        // prefix before the last `Deref`. A store to it, or to a place it
+        // is part of, gives it a new reference; a store through a `Deref`
+        // doesn't.)
+        let reference = places.get(&id).and_then(|bp| bp.projection.iter().rposition(|p| matches!(p, ProjectionElem::Deref))
+            .map(|i| &bp.projection[..i]));
+        // (The first such store: one no other dominates.)
+        // (Elements compared without their types, whose regions borrowck
+        // numbers apart: `_7.0` stored to and `*(_7.0)` borrowed.)
+        let same = |a: &rustc_middle::mir::PlaceElem<'tcx>, b: &rustc_middle::mir::PlaceElem<'tcx>| match (a, b) {
+            (ProjectionElem::Field(i, _), ProjectionElem::Field(j, _)) => i == j,
+            (ProjectionElem::Downcast(_, v), ProjectionElem::Downcast(_, w)) => v == w,
+            _ => a == b,
+        };
+        let stores = reference.map(|r| in_window(&|lhs, _| lhs.local == local && lhs.projection.len() <= r.len()
+            && lhs.projection.iter().zip(r).all(|(a, b)| same(&a, b))
+            && !lhs.projection.iter().any(|p| matches!(p, ProjectionElem::Deref)))).unwrap_or_default();
+        let repoint = stores.iter().copied().find(|&p| !stores.iter().any(|&o| o != p && o.dominates(p, doms)));
+        let before = |at: Location| repoint.is_none_or(|p| at != p && !p.dominates(at, doms));
+        let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != "caller")
+            .filter(|o| o.issue.is_some_and(|at| within(issue, act, at) && before(at))).map(|o| o.loan).collect();
+        let read = in_window(&|_, rv| reads_local(rv, local)).into_iter().any(before);
+        if !during.is_empty() || read || repoint.is_some() {
+            if let Some(l) = loans.iter_mut().find(|l| l.loan == id) {
+                l.reserved_uses = Some(during);
+                l.reserved_repoint = repoint;
+            }
+        }
+    }
+}
+
+/// An rvalue that copies or moves out of `local` (or a place under it).
+fn reads_local(rv: &Rvalue<'_>, local: Local) -> bool {
+    let op = |o: &Operand<'_>| matches!(o, Operand::Copy(p) | Operand::Move(p) if p.local == local);
+    match rv {
+        Rvalue::Use(o) | Rvalue::Repeat(o, _) | Rvalue::Cast(_, o, _) | Rvalue::UnaryOp(_, o) => op(o),
+        Rvalue::BinaryOp(_, b) => op(&b.0) || op(&b.1),
+        Rvalue::Aggregate(_, ops) => ops.iter().any(op),
+        Rvalue::Discriminant(p) | Rvalue::CopyForDeref(p) => p.local == local,
+        _ => false,
+    }
 }

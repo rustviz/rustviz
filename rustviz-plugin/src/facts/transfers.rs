@@ -612,8 +612,25 @@ impl<'tcx> Labels<'_, 'tcx> {
                 let mir = c.const_.to_string();
                 Some(self.literal_as_written(c.span, &mir).unwrap_or(mir))
             }
+            // (bkfix 17, Book m_06: a float literal, `6.4`, as written, when
+            // the written text is the constant's own value; MIR prints
+            // `6.4000000000000004f64`.)
+            _ if c.const_.ty().is_floating_point() => self.float_as_written(c),
             _ => None,
         }
+    }
+
+    fn float_as_written(&self, c: &rustc_middle::mir::ConstOperand<'tcx>) -> Option<String> {
+        if c.span.from_expansion() { return None; }
+        let ty = c.const_.ty();
+        let bits = c.const_.try_eval_bits(self.tcx, self.body.typing_env(self.tcx))?;
+        let value = if ty == self.tcx.types.f32 { f64::from(f32::from_bits(u32::try_from(bits).ok()?)) }
+            else if ty == self.tcx.types.f64 { f64::from_bits(u64::try_from(bits).ok()?) } else { return None };
+        let written = self.tcx.sess.source_map().span_to_snippet(c.span).ok()?;
+        let written = written.trim();
+        let number: String = written.trim_end_matches("f32").trim_end_matches("f64").trim_end_matches('_').chars().filter(|c| *c != '_').collect();
+        let parsed = if ty == self.tcx.types.f32 { f64::from(number.parse::<f32>().ok()?) } else { number.parse::<f64>().ok()? };
+        (parsed.to_bits() == value.to_bits() && written.len() <= 24).then(|| written.to_owned())
     }
 
     /// A numeric literal as the source writes it (`1`, `5u8`, `-3`), not as
@@ -793,7 +810,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                 ProjectionElem::Index(local) => format!("{label}[{}]", self.place(Place::from(local), at, seen.clone())?),
                 ProjectionElem::ConstantIndex { offset, from_end: false, .. } if label.starts_with("the ") => format!("element {offset} of {label}"),
                 ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("{label}[{offset}]"),
-                ProjectionElem::ConstantIndex { offset, from_end: true, .. } => format!("element {offset} from the end of {label}"),
+                ProjectionElem::ConstantIndex { offset, from_end: true, .. } => crate::facts::places::from_end_element(offset, &label),
                 ProjectionElem::Subslice { from, to, from_end } => if from_end {
                     format!("the subslice of {label} excluding {from} leading and {to} trailing elements")
                 } else { format!("{label}[{from}..{to}]") },
@@ -850,6 +867,9 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 }
                 ResultDestination::Argument(call, arg, part) => {
                     let TerminatorKind::Call { fn_span, args, .. } = &body[call.block].terminator().kind else { continue };
+                    // (CR16, D13: a string literal pattern's comparison,
+                    // which the student never wrote, receives nothing.)
+                    if occurrence_protocol(tcx, body, *call) == Some("pattern") { continue; }
                     let Some(callee) = labels.call(*call) else { continue };
                     if fn_span.from_expansion() || occurrence_protocol(tcx, body, *call) == Some("closure-call") { (callee, false) }
                     // A written call's direct argument is its operand's own
@@ -967,12 +987,15 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             receipts.push((dest, at));
             // D36: `x = y;` of a shared reference, where MIR reborrows `*y`
             // at the coercion site: a copy of y, named so.
+            // (bkfix 11: and a whole shared reference returned as written,
+            // `largest` for `_0 = &(*largest)`: the copy of it the caller gets.)
             let copied = op.and_then(Operand::place).filter(|_| !returned && dest.projection.is_empty() && facts.bindings.locals.contains_key(&dest.local))
                 .and_then(|p| labels.flow.flow.value(p, at, crate::facts::flow::Stop::At(&labels.stop)).definite().cloned())
                 .and_then(|v| match v.origin {
                     crate::facts::flow::Origin::Borrow { at: issued, mutable: false, .. } => labels.spelling.implicit_shared_copy(tcx, body, issued),
                     _ => None,
                 })
+                .or_else(|| (returned && op.is_none() && dest.projection.is_empty()).then(|| labels.spelling.implicit_shared_copy(tcx, body, at)).flatten())
                 .filter(|y| *y != dest.local && facts.bindings.locals.contains_key(y))
                 .and_then(|y| Some((labels.place(Place::from(y), at, BTreeSet::new())?, y)));
             for (source, destination, ty, proof) in parts {
@@ -1215,6 +1238,23 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
     for transfer in &mut out {
         if let Some(&row) = built.get(&transfer.at) { transfer.row = transfer.row.max(row); }
     }
+    // CR30: `return S { a: s }` stages s in a temporary (`_4 = move s`)
+    // that the return store installs (`_0 = S { a: move _4 }`). The read's
+    // own transfer already says "Move from s to field a of the return value
+    // for the caller" for that store (its `final_at`); the store's receipt
+    // of "the value previously taken from s" into the same destination is
+    // the same move said again, when both are on one row. (A literal over
+    // several rows is built on its last operand's row, `built`: there the
+    // receipt of an operand moved on an earlier row says when the field is
+    // filled, c5_03's `username`, and stays. The rows are taken after
+    // `built`, which the dropped receipts help compute for the literal's
+    // other parts, `true` into `active`.)
+    let receipt_row = |t: &Transfer| built.get(&t.at).copied().unwrap_or_else(|| line(t.at));
+    let explained: BTreeSet<(String, String, String, usize)> = out.iter().filter(|t| t.source_side && t.returned)
+        .filter_map(|t| Some((t.proof.final_at.clone()?, format!("the value previously taken from {}", t.source), t.destination.clone(), line(t.at))))
+        .collect();
+    out.retain(|t| t.source_side || t.how != "return"
+        || !explained.contains(&(format!("{:?}", t.at), t.source.clone(), t.destination.clone(), receipt_row(t))));
     // The same transport at distinct positions on one row, each running
     // before the next: distinct occurrences, each said where it is. (Only on
     // its own row: a mark never names a later one, G6.)

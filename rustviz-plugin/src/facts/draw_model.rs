@@ -1,4 +1,4 @@
-//! Single-source drawing model, built in shadow (round A1 of
+//! Single-source drawing model (designed in round A1 of
 //! `docs/rustviz3/single-source-drawing.md`).
 //!
 //! For each function, place and control-flow leg, the model lists the
@@ -11,8 +11,8 @@
 //! `StateTable::transitions`, whose `marked` / `receipt` callbacks come
 //! from walk events.
 //!
-//! Nothing draws from the model yet. `RV3_DRAW_MODEL_CENSUS` compares it
-//! with the walk's dots (`census`), and reports the fact holes it finds.
+//! The single-source renderer (`svg_frontend/single.rs`) draws from it:
+//! `single_body` builds one model per drawn body.
 use super::legs::{Boundary as LegBoundary, Sample};
 use super::table::{DrawKey, FunctionStart, Init, RowCell, RowPlanColumn, StateTable};
 use super::{BodyFacts, DropRoute, EndPlace, EndProjection, Ev, Fact, LoanInfo, Occurrence, SegmentPoint, SourceArm, TransientPlace};
@@ -22,6 +22,40 @@ use rustc_middle::ty::TyCtxt;
 use rustc_utils::BodyExt;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The model's debugging switches, read from the environment once (they
+/// were read inside the per-place and per-switch loops): `RV3_LANE_DEBUG`,
+/// `RV3_*_DUMP` and `RV3_*_CENSUS` print to stderr; `RV3_DRAW_MODEL_DUMP`
+/// names a place (`name`, or `name*`).
+pub(crate) struct DebugSwitches {
+    pub lane: bool,
+    pub site_census: bool,
+    pub route_dump: bool,
+    pub flow_dump: bool,
+    pub arrow_dump: bool,
+    pub site_dump: bool,
+    pub instance_dump: bool,
+    pub seam_census: bool,
+    pub model_dump: Option<String>,
+}
+
+pub(crate) fn debug() -> &'static DebugSwitches {
+    static SWITCHES: std::sync::OnceLock<DebugSwitches> = std::sync::OnceLock::new();
+    SWITCHES.get_or_init(|| {
+        let on = |name: &str| std::env::var_os(name).is_some();
+        DebugSwitches {
+            lane: on("RV3_LANE_DEBUG"),
+            site_census: on("RV3_SITE_CENSUS"),
+            route_dump: on("RV3_ROUTE_DUMP"),
+            flow_dump: on("RV3_FLOW_DUMP"),
+            arrow_dump: on("RV3_ARROW_DUMP"),
+            site_dump: on("RV3_SITE_DUMP"),
+            instance_dump: on("RV3_INSTANCE_DUMP"),
+            seam_census: on("RV3_SEAM_CENSUS"),
+            model_dump: std::env::var("RV3_DRAW_MODEL_DUMP").ok(),
+        }
+    })
+}
 
 #[path = "transfers.rs"]
 pub(crate) mod transfers;
@@ -463,6 +497,19 @@ pub(crate) struct ArrowRecord {
     /// stays the borrow checker's. (y's name, y's local, the holder's local.)
     #[serde(skip)]
     pub copied_reference: Option<(String, Local, Local)>,
+    /// bkfix 1: a hand-off a macro's expansion makes to its own calls,
+    /// named by the enclosing value (`p` for `println!("{}", p.y)`): the
+    /// column of the place it refers to (`p.y`), which the renderer draws
+    /// instead, or names as the part passed where it has no column.
+    #[serde(skip)]
+    pub macro_alias: Option<String>,
+    /// bkfix 15 with lfS (D72.4): a method receiver's borrow drawn at its
+    /// issue row only, whose call runs on a later row (the call's
+    /// terminator, `list.sort_by_key(|r| { … })` closing at L7): that row,
+    /// for the issue row's ƒ to say the reference is made here for the
+    /// call, never that it is passed here.
+    #[serde(skip)]
+    pub receiver_call_row: Option<usize>,
     /// The same place in source terms (`*list[_]`, `pair.0`, `*b`).
     pub place_label: Option<String>,
     /// A typed enum projection in teaching language. The MIR spelling in
@@ -646,6 +693,10 @@ pub(crate) fn call_protocol<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::O
 pub(crate) fn occurrence_protocol<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<&'static str> {
     use rustc_hir::ExprKind;
     let TerminatorKind::Call { func, fn_span, call_source, .. } = &body[at.block].terminator().kind else { return None };
+    // (CR16, D13/D19: the `PartialEq::eq` call MIR makes to compare the
+    // scrutinee with a string literal pattern, `"a" => …`, which the
+    // student never wrote.)
+    if *call_source == rustc_middle::mir::CallSource::MatchCmp { return Some("pattern"); }
     let tag = call_protocol(tcx, func)?;
     if *call_source == rustc_middle::mir::CallSource::Normal && fn_span.desugaring_kind().is_none() {
         struct WrittenCall<'tcx> { tcx: TyCtxt<'tcx>, target: rustc_hir::def_id::DefId, span: rustc_span::Span, found: bool }
@@ -1099,11 +1150,13 @@ fn arrow_instances(
         _ => true,
     };
     let mut out: Vec<ArrowInstance> = Vec::new();
+    // (Each record's release kind, once: not per arrow.)
+    let record_kinds: Vec<_> = records.iter().map(|r| release_kind(records, ends, &r.arrow)).collect();
     for (index, arrow) in arrows.iter().enumerate() {
         let kind = release_kind(records, ends, arrow);
         let mine: Vec<usize> = (0..records.len()).filter(|&i| match (&records[i].arrow, arrow) {
             (Arrow::Release { holder: h1, lender: l1, row: r1, .. }, Arrow::Release { holder: h2, lender: l2, row: r2, .. }) =>
-                h1 == h2 && l1 == l2 && r1 == r2 && release_kind(records, ends, &records[i].arrow) == kind,
+                h1 == h2 && l1 == l2 && r1 == r2 && record_kinds[i] == kind,
             (a, b) => a == b,
         }).collect();
         // (Components of the `one` relation; the instances in execution order.)
@@ -1163,7 +1216,7 @@ fn set_arrow_row(arrow: &mut Arrow, to: usize) {
 }
 
 fn is_return(to: &str) -> bool {
-    matches!(to, "_0" | "return" | "<return>" | "the caller")
+    matches!(to, RETURN_PLACE_NAME | "return" | "<return>" | "the caller")
 }
 
 /// What a released loan restricted, as the drawing names it.
@@ -1600,6 +1653,9 @@ pub(crate) struct Routes {
     /// The `for` loops' heads (`MatchSource::ForLoopDesugar` branches), by
     /// key: one pass of the body is drawn, so no place forks there.
     pub loop_heads: BTreeSet<String>,
+    /// The loop tests (`loop_branches`: a branch whose switch decides each
+    /// pass of a loop, a `while`'s condition), by key.
+    pub loop_tests: BTreeSet<String>,
     /// The drawn short circuits (`c && { … }`), by key: the operand that may
     /// be skipped is an arm, but the boolean result is the expression's own.
     pub short_circuits: BTreeSet<String>,
@@ -1689,7 +1745,7 @@ impl Routes {
         // (A returning arm of a `?`'s own match is that `?`'s early return:
         // the exit written is the `?`, task C.)
         let tried: Vec<usize> = (0..self.exits.len()).filter(|&i| returning && self.exits[i].0.kind == ExitKind::Try
-            && arm.rsplit_once('.').is_some_and(|(branch, _)| format!("{:?}", self.exits[i].0.hir.local_id) == branch)).collect();
+            && arm.rsplit_once('.').is_some_and(|(branch, _)| crate::facts::draw_model::branch_key(self.exits[i].0.hir) == branch)).collect();
         match (&written[..], &tried[..]) {
             ([exit], _) | ([], [exit]) => Some(self.route_of(*exit)),
             _ if returning => Some(Route { kind: None, site: None, row, written: None, leaves_fn: true, leaves: Vec::new(), outlived: false }),
@@ -1924,7 +1980,7 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
         return Some(head);
     }
     let receiver = sm.span_to_snippet(span.with_hi(fn_span.lo())).ok()?;
-    let receiver = receiver.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".");
+    let receiver = crate::utils::one_line(&receiver).replace(" .", ".");
     // (A path call the span reaches past, `(String::from("ab"))`, has no
     // receiver: only a method call's text before `fn_span` ends with `.`.)
     let Some(receiver) = receiver.trim_end().strip_suffix('.') else { return Some(head) };
@@ -1945,7 +2001,7 @@ pub(crate) fn chained_method_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     let span = terminator.source_info.span;
     if fn_span.from_expansion() || span.from_expansion() || span.lo() >= fn_span.lo() || span.hi() < fn_span.hi() || span.ctxt() != fn_span.ctxt() { return false; }
     let Ok(receiver) = tcx.sess.source_map().span_to_snippet(span.with_hi(fn_span.lo())) else { return false };
-    let receiver = receiver.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".");
+    let receiver = crate::utils::one_line(&receiver).replace(" .", ".");
     receiver.trim_end().strip_suffix('.').is_some_and(|r| written_chain(r.trim_end()))
 }
 
@@ -2008,7 +2064,7 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
     // expression the HIR writes around them is the whole `v[i]`.)
     let span = if symbol == "[]" { index_expression_span(tcx, body, *fn_span).unwrap_or(*fn_span) } else { *fn_span };
     let snippet = tcx.sess.source_map().span_to_snippet(span).ok()?;
-    let expression = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+    let expression = crate::utils::one_line(&snippet);
     let written = match symbol {
         "[]" => expression.contains('['),
         // (lfJ, K14: `*` is a dereference only for `deref`; `mul`'s is the
@@ -2427,7 +2483,7 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
     // (tr2: the replacement as written: a call's result by its callee, a
     // variable by its name.)
     let snippet = |span: rustc_span::Span| (!span.from_expansion()).then(|| tcx.sess.source_map().span_to_snippet(span).ok()).flatten()
-        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "));
+        .map(|s| crate::utils::one_line(&s));
     let value = rhs.and_then(|r| match r.kind {
         rustc_hir::ExprKind::Call(func, _) => snippet(func.span).map(|f| format!("the value {f} returns")),
         rustc_hir::ExprKind::MethodCall(seg, ..) => Some(format!("the value {} returns", seg.ident)),
@@ -2447,7 +2503,7 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
     };
     let value = value.or_else(stored);
     if lhs_span.from_expansion() { return None; }
-    let place = tcx.sess.source_map().span_to_snippet(lhs_span).ok()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let place = crate::utils::one_line(&tcx.sess.source_map().span_to_snippet(lhs_span).ok()?);
     let ty = lhs.ty(body, tcx).ty;
     let drops_old = tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, body.typing_env(tcx)) && body.basic_blocks.iter().any(|bb| {
         !bb.is_cleanup && matches!(bb.terminator().kind, TerminatorKind::Drop { place, target, .. }
@@ -2731,6 +2787,11 @@ pub(crate) struct DropRecord {
     /// A projection covered by the containing scope end's proven outcome.
     #[serde(skip)]
     pub scope: Option<super::schema::ScopeEnd>,
+    /// bkfix 16 (Book c13_06): for a temporary, the columns lent beside it,
+    /// whose references MIR passes in the same aggregate or call as the
+    /// temporary's own reference (`assert_eq!(v2, vec![2, 3, 4])` builds
+    /// `(&v2, &temp)`): the drawing's marks for that hand-off.
+    pub lent_with: Vec<String>,
 }
 
 fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
@@ -2787,8 +2848,41 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
                 .or_else(|| (candidates.len() == 1).then(|| candidates[0])).cloned()
         });
     if scope.as_ref().is_some_and(|end| !end.effect.runs()) { how = "nothing_to_drop"; }
+    let lent_with = if temporary && column.is_none() { lent_beside(tcx, body, facts, typed.local) } else { Vec::new() };
     Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
-        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope })
+        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope, lent_with })
+}
+
+/// The columns whose references are operands of the same aggregate or call
+/// as a reference to `temp` (each reference a local assigned `&place`).
+fn lent_beside<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, temp: rustc_middle::mir::Local) -> Vec<String> {
+    let mut refs: BTreeMap<rustc_middle::mir::Local, Place<'tcx>> = BTreeMap::new();
+    for data in body.basic_blocks.iter() {
+        for st in &data.statements {
+            if let StatementKind::Assign(a) = &st.kind {
+                if let (Some(r), Rvalue::Ref(_, _, place)) = (a.0.as_local(), &a.1) { refs.insert(r, *place); }
+            }
+        }
+    }
+    let of = |op: &rustc_middle::mir::Operand<'tcx>| op.place().and_then(|p| p.as_local()).and_then(|l| refs.get(&l).copied());
+    let mut groups: Vec<Vec<Place<'tcx>>> = Vec::new();
+    for data in body.basic_blocks.iter() {
+        for st in &data.statements {
+            if let StatementKind::Assign(a) = &st.kind {
+                if let Rvalue::Aggregate(_, ops) = &a.1 { groups.push(ops.iter().filter_map(of).collect()); }
+            }
+        }
+        if let TerminatorKind::Call { args, .. } = &data.terminator().kind {
+            groups.push(args.iter().filter_map(|a| of(&a.node)).collect());
+        }
+    }
+    let mut out = Vec::new();
+    for group in groups.iter().filter(|g| g.iter().any(|p| p.local == temp && p.projection.is_empty())) {
+        for p in group.iter().filter(|p| p.local != temp) {
+            if let Some(column) = column_of_place(tcx, facts, *p) { if !out.contains(&column) { out.push(column); } }
+        }
+    }
+    out
 }
 
 /// D25 (cx-rv3-lfC): temporaries one row makes from the same expression,
@@ -2993,6 +3087,10 @@ pub(crate) struct ModelBoundary {
     /// every pass, not once after the loop.
     #[serde(skip)]
     pub pass_scope: bool,
+    /// CR24: those bindings of the loop's body (the place's locals whose
+    /// declaration is inside it), when `pass_scope`.
+    #[serde(skip)]
+    pub pass_scope_locals: BTreeSet<Local>,
     /// geoM: a `break` whose path is drawn beside the code it skips
     /// (`break_jump`): the row of the join where it goes on.
     pub jumps_to: Option<usize>,
@@ -3040,7 +3138,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, guard_uses: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, guard_uses: None, sites: Vec::new() }
     }
 }
 
@@ -3048,7 +3146,9 @@ impl Default for ModelBoundary {
 /// (`{:?}` of the branch's local id), as leg labels and `branch_rows` name
 /// it. Only branches of two arms or more (`decided_sample`).
 pub(crate) fn branch_key(branch: rustc_hir::HirId) -> String {
-    format!("{:?}", branch.local_id)
+    // (The local id's number, not its `Debug` text, which a nightly may
+    // change; `arm_branch_id` reads it back.)
+    branch.local_id.as_u32().to_string()
 }
 
 /// A compiler arm as the model's typed arm.
@@ -3273,6 +3373,9 @@ pub(crate) struct PlaceBranch {
     pub fork_cell: Option<Permission>,
     /// geoX (M3): the one arm that runs, where the others never do.
     pub live_arm: Option<usize>,
+    /// The branch is a loop's test (`Routes::loop_tests`): an arm that runs
+    /// the body goes round to the test again, never on to the join.
+    pub loop_test: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -3533,7 +3636,7 @@ pub(crate) fn plan_branches(
         }).collect();
         out.insert(key.clone(), PlaceBranch { forks, why, parent, fork, join, deferred, arms: place_arms, join_cell: join_cells.get(&key).cloned(),
             compiler_join: routes.compiler_joins.get(&key).copied(), binds_at_split, lead, lane: None, fork_cell: fork_cells.get(&key).cloned(),
-            live_arm });
+            live_arm, loop_test: routes.loop_tests.contains(&key) });
     }
     out
 }
@@ -3799,7 +3902,7 @@ pub(crate) fn lane_plan(
         lanes_of.push((key, lane));
     }
     let branches: &BTreeMap<String, PlaceBranch> = branches;
-    if std::env::var_os("RV3_LANE_DEBUG").is_some() {
+    if debug().lane {
         let st = |p: &Option<Permission>| p.as_ref().map_or("-".to_string(), |p| format!("{}{}{}{}{}", p.init, if p.partial { "P" } else { "" }, if p.shared { "S" } else { "" }, if p.mutable { "M" } else { "" },
             match p.reference_live { Some(true) => "+", Some(false) => "~", None => "" }));
         for (leg, points) in per_leg {
@@ -4125,7 +4228,7 @@ pub(crate) fn lane_plan(
         // to the arm's first. (Not for a guarded arm's attempt reached
         // through a sibling of the same branch, `k.0/k.1`: its edge leaves
         // that sibling's test, not the sibling's rows.)
-        let (key, _) = leg_arm_list(leg).last().cloned().expect("an arm");
+        let Some((key, _)) = leg_arm_list(leg).last().cloned() else { continue };
         let through_sibling = leg_arm_list(leg).iter().filter(|(b, _)| *b == key).count() > 1;
         let fork = branches.get(&key).and_then(|b| b.fork).filter(|f| *f <= first.row).unwrap_or(first.row.saturating_sub(1));
         if let Some(prev) = ancestors.iter().filter(|_| !through_sibling).find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= fork && o.row < first.row.max(1))) {
@@ -4448,7 +4551,7 @@ pub(crate) fn lane_plan(
         }
         let tied: Vec<usize> = held_by.iter().copied().filter(|&i| rank(i, *row, held_by) == best).collect();
         let chosen = tied.iter().copied().find(|&i| held.get(lane).is_some_and(|&h| runs[h].leg == runs[i].leg)).unwrap_or(tied[0]);
-        if std::env::var_os("RV3_LANE_DEBUG").is_some() {
+        if debug().lane {
             let st = |p: &Permission| format!("{}{}{}{}{}", p.init, if p.partial { "P" } else { "" }, if p.shared { "S" } else { "" }, if p.mutable { "M" } else { "" },
                 match p.reference_live { Some(true) => "+", Some(false) => "~", None => "" });
             let r = &runs[chosen];
@@ -4779,30 +4882,6 @@ pub(crate) struct IdentityCensus {
     pub endpoints_unresolved: usize,
 }
 
-impl IdentityCensus {
-    pub(crate) fn add(&mut self, other: &Self) {
-        self.effects += other.effects;
-        self.with_place += other.with_place;
-        self.with_loan += other.with_loan;
-        self.untyped += other.untyped;
-        self.with_edge += other.with_edge;
-        self.checked_only += other.checked_only;
-        self.cleanup += other.cleanup;
-        self.with_cells += other.with_cells;
-        self.without_cells += other.without_cells;
-        self.structural_boundaries += other.structural_boundaries;
-        self.arrows += other.arrows;
-        self.arrows_with_effect += other.arrows_with_effect;
-        self.call_parts += other.call_parts;
-        self.call_parts_described += other.call_parts_described;
-        self.alternatives += other.alternatives;
-        for (why, n) in &other.contents { *self.contents.entry(why.clone()).or_default() += n; }
-        for (class, n) in &other.provenance { *self.provenance.entry(*class).or_default() += n; }
-        for (class, n) in &other.reference_provenance { *self.reference_provenance.entry(*class).or_default() += n; }
-        self.endpoints_unresolved += other.endpoints_unresolved;
-    }
-}
-
 #[derive(Debug, Serialize)]
 pub(crate) struct ReleaseNote {
     pub ends: Vec<usize>,
@@ -4853,6 +4932,11 @@ pub(crate) struct BodyModel {
     pub function: String,
     /// Every drop outcome, including hidden projections and unwind routes.
     pub drop_records: Vec<DropRecord>,
+    /// CR21: per named local, the note a drop of its value appends, from
+    /// the local's MIR type (`ty_notes::drop_note`): the reference-count
+    /// note of an `Rc`, or what else it drops. Absent when it has none.
+    #[serde(skip)]
+    pub drop_notes: BTreeMap<Local, String>,
     /// The exact places represented by each column, including Box fields.
     pub column_places: BTreeMap<String, BTreeSet<TransientPlace>>,
     pub call_kinds: BTreeMap<String, super::semantics::CallKind>,
@@ -4909,6 +4993,12 @@ pub(crate) struct BodyModel {
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
     pub transfers: Vec<transfers::Transfer>,
+    /// lfS (R8, K9): the staged transfers, by index in `transfers`, that
+    /// write an arm's value into a conditional's result temporary, which
+    /// MIR stores in the destination after the branches join (`result =
+    /// if c { String::from(..) } else { .. }`), as `staged_branch_result`
+    /// marks arrow records: a call's result has no arrow.
+    pub branch_result_transfers: BTreeSet<usize>,
     /// Bindings given a newly built aggregate, with its operands.
     pub constructions: Vec<transfers::Construction>,
     /// D13's operator/condition-copy exemptions, decided at MIR occurrences.
@@ -5250,7 +5340,7 @@ fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
                 label = format!("element {offset} of {label}"); prose = true;
             }
             ProjectionElem::ConstantIndex { offset, from_end: true, .. } => {
-                label = format!("element {offset} from the end of {label}"); prose = true;
+                label = super::places::from_end_element(offset, &label); prose = true;
             }
             ProjectionElem::Index(_) => { label = format!("an element of {label}"); prose = true; }
             ProjectionElem::Subslice { .. } => { label = format!("a slice of {label}"); prose = true; }
@@ -6025,8 +6115,7 @@ fn describe_call_part<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: rustc_mi
                 format!("field {name} of {phrase}")
             }
             ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("element {offset} of {phrase}"),
-            ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => format!("the last element of {phrase}"),
-            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => format!("the element {offset} places from the end of {phrase}"),
+            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => super::places::from_end_element(offset, &phrase),
             ProjectionElem::Index(_) => format!("an element of {phrase}"),
             ProjectionElem::Subslice { from, to: 0, from_end: true } => format!("the part of {phrase} from element {from} on"),
             ProjectionElem::Subslice { from, to, from_end: true } => format!("the part of {phrase} from element {from}, without its last {to}"),
@@ -6470,8 +6559,13 @@ pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &T
     Some(ty)
 }
 
+/// The model's name for a compiler place, by its MIR local alone: `%5`,
+/// `*%5`, `%5.0`. `%` is no identifier character, so no binding the
+/// program declares (`let _5 = …` is one) can share a compiler place's
+/// name: a compiler place is told apart by its spelling (`compiler_place`),
+/// never by a lookup of the body's bindings.
 pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
-    let mut name = format!("_{}", place.local.index());
+    let mut name = format!("{COMPILER_PLACE}{}", place.local.index());
     for step in &place.projection {
         match step {
             EndProjection::Deref => name.insert(0, '*'),
@@ -6481,6 +6575,18 @@ pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
     }
     name
 }
+
+/// The first character of a compiler place's name (`synthetic_name`).
+pub(crate) const COMPILER_PLACE: char = '%';
+
+/// `name` is the model's name for a compiler place (`synthetic_name`),
+/// possibly behind dereferences: never a binding the program declares.
+pub(crate) fn compiler_place(name: &str) -> bool {
+    name.trim_start_matches('*').starts_with(COMPILER_PLACE)
+}
+
+/// The return place's name, `synthetic_name` of MIR's `_0`.
+pub(crate) const RETURN_PLACE_NAME: &str = "%0";
 
 /// How a drawn column is bound to its model place (`BodyModel::column_place`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -6885,7 +6991,7 @@ impl BodyModel {
                 arrow: arrow.clone(), ends: Vec::new(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
                 place: moved.map(|(p, _)| format!("{p:?}")),
                 source_place: moved.zip(at).map(|((p, _), at)| source_place(p, at)),
-                coercion_input: false, copied_reference: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+                coercion_input: false, copied_reference: None, macro_alias: None, receiver_call_row: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
                 // A call may have several operands. Its individual argument
                 // records below supply the operand; the first argument alone
                 // cannot identify a fact's payload.
@@ -6939,7 +7045,7 @@ impl BodyModel {
         // (RV3_SITE_CENSUS: every fact effect, with its source row, so the
         // census can tell an effect no mark binds from a clause with no
         // MIR effect.)
-        let census = std::env::var_os("RV3_SITE_CENSUS").is_some();
+        let census = debug().site_census;
         let mut drop_records = Vec::new();
         for row in &facts.rows {
             for ev in &row.facts {
@@ -7351,6 +7457,13 @@ impl BodyModel {
                     }
                     if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
                         rec.copy_value = Some(true);
+                        // (bkfix 11, D36: a whole shared reference returned as
+                        // written, `largest`, where MIR reborrows `*largest`:
+                        // the caller gets a copy of it.)
+                        if rec.transfer == "shared" {
+                            rec.copied_reference = spelling.implicit_shared_copy(tcx, body, ev.occurrence.at)
+                                .and_then(|y| Some((facts.bindings.locals.get(&y)?.clone(), y, rustc_middle::mir::RETURN_PLACE)));
+                        }
                     }
                     // (bk1 W4: a loan a `match`'s or `if let`'s scrutinee takes,
                     // `match &opt`: each arm binding that reborrows through it
@@ -7401,18 +7514,36 @@ impl BodyModel {
         // `into_iter` and `next`, are the desugaring's (D13), so no fact
         // arrow is drawn; the transfer the student wrote is drawn from the
         // collection's column, as a `for` over `&v` draws its borrow.)
+        // (The loop iterators the elements are drawn from, by model name.)
+        let mut element_sources: BTreeSet<String> = BTreeSet::new();
         for t in transfers.iter().filter(|t| matches!(t.how, "move" | "copy") && !t.staged && !t.reference) {
             let Some(head) = t.source.strip_prefix("each element of ") else { continue };
             if column_of(facts, head).as_deref() != Some(head) || !runs.contains(&t.at.block) { continue; }
             let Some(&sample) = sample_of.get(&SegmentPoint::After(t.at)).and_then(|f| f.first()) else { continue };
             let row = samples[sample].row;
-            let arrow = if t.how == "copy" { Arrow::Copy { from: head.to_owned(), to: t.column.clone(), row } }
-                else { Arrow::Move { from: head.to_owned(), to: t.column.clone(), row } };
+            // (The elements come out of the loop's iterator, which the
+            // collection was moved into: where the iterator has a column,
+            // the arrow leaves it, not the collection's column, which no
+            // longer holds them. The record's source place is the
+            // iterator's, which the renderer draws on its column.)
+            let iterator = facts.iterators.iter().find(|it| it.bindings.iter().any(|b| b.at == t.at && b.local == t.local))
+                .map(|it| TransientPlace { local: it.storage, projection: Vec::new() })
+                .filter(|iterator| facts.temps.iter().any(|temp| temp.local == iterator.local && temp.has_cells())
+                    && facts.temporary_places().contains(iterator));
+            let from = iterator.as_ref().map_or_else(|| head.to_owned(), synthetic_name);
+            let arrow = if t.how == "copy" { Arrow::Copy { from: from.clone(), to: t.column.clone(), row } }
+                else { Arrow::Move { from: from.clone(), to: t.column.clone(), row } };
             if arrows.iter().any(|a| matches!(a, Arrow::Move { to, row: r, .. } | Arrow::Copy { to, row: r, .. } if *to == t.column && *r == row)) { continue; }
             let mut rec = record(&arrow, Some(t.at), None, Some(t.how));
             rec.projected = true;
             rec.payload_label = Some(t.source.clone());
-            rec.from_columns = vec![head.to_owned()];
+            match iterator {
+                Some(iterator) => {
+                    element_sources.insert(from);
+                    rec.source_place = Some(iterator);
+                }
+                None => rec.from_columns = vec![from],
+            }
             arrow_records.push(rec);
             record_locs.push(Some(t.at));
             arrows.push(arrow);
@@ -7768,6 +7899,16 @@ impl BodyModel {
                 }
               }
               for (name, how, alternative, origin, loan_at) in operand_names(tcx, body, facts, &flow, &arg.node, at) {
+                // (bkfix 1: a reference a macro's expansion hands to its own
+                // calls, `Argument::new_display(&*args.1)` for
+                // `println!("{}", p.x(), p.y)`, refers to the place the macro
+                // borrowed, `p.y`; MIR names it by the enclosing value, `p`,
+                // whose own reference no argument is. Where that place's own
+                // column has its hand-off to the call on the row, this one
+                // is dropped below; a place with no hand-off of its own,
+                // `self.data` through `self`, keeps it.)
+                let alias = (fn_span.from_expansion() && callee.ends_with('!') && matches!(how, "Lend" | "LendMut"))
+                    .then(|| origin.and_then(|p| column_of_place(tcx, facts, p))).flatten().filter(|c| *c != name);
                 // (The operand as MIR passes it: a temporary's defining
                 // borrow or move names the projected place, `*b`, `v[_]`.)
                 let passed = match &arg.node {
@@ -7831,9 +7972,34 @@ impl BodyModel {
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, p);
                     }
+                    // (bkfix 1: the column of the place a macro's own call is
+                    // handed, `p.y`, `h7.r`.)
+                    rec.macro_alias = alias.clone();
+                    // (bkfix 15: the borrow a method's receiver passes, already
+                    // drawn where it is made, from its loan, `list.sort_by_key(|r| ..)`'s
+                    // `&mut list` on the call's first row: not again on the
+                    // row the call's terminator is filed on.)
+                    // (Only a method's receiver, the borrow its call makes of
+                    // `self`, by the callee's signature: a reference made in an
+                    // argument, `take(loop { break ra; })`, is drawn where the
+                    // call gets it.)
+                    let receiver = operand == 0 && func.const_fn_def().is_some_and(|(def, _)|
+                        matches!(tcx.def_kind(def), rustc_hir::def::DefKind::AssocFn) && tcx.associated_item(def).is_method());
+                    let issued: Vec<usize> = if receiver && matches!(arrow, Arrow::Borrow { .. }) { passed.map(|p| arrow_records.iter().enumerate().filter(|(_, r)| matches!((&r.arrow, &arrow),
+                            (Arrow::Borrow { lender: l1, holder: h1, kind: k1, row: r1 }, Arrow::Borrow { lender: l2, holder: h2, kind: k2, row: r2 })
+                                if l1 == l2 && h1 == h2 && k1 == k2 && r1 != r2)
+                        && r.loan.and_then(|l| facts.loans.iter().find(|i| i.loan == l)).and_then(|i| i.issue)
+                            .is_some_and(|issue| flow.flow.carries(p, at, issue, super::flow::Stop::At(&flow.displayed))))
+                        .map(|(i, _)| i).collect()).unwrap_or_default() } else { Vec::new() };
+                    let drawn_at_issue = !issued.is_empty();
+                    // (lfS, D72.4: the issue row's ƒ then names the row the
+                    // call runs on, this terminator's.)
+                    if let (true, Arrow::Borrow { row: call_row, .. }) = (call_runs && !macro_made, &arrow) {
+                        for i in issued { arrow_records[i].receiver_call_row = Some(*call_row); }
+                    }
                     // (D13: a call a macro makes internally, `format_args!`'s
                     // `Argument::new_display`, is not one the student wrote.)
-                    if call_runs && !macro_made {
+                    if call_runs && !macro_made && !drawn_at_issue {
                         arrow_records.push(rec);
                         record_locs.push(Some(at));
                         arrows.push(arrow);
@@ -8766,6 +8932,7 @@ impl BodyModel {
             rows
         };
         let mut routes = Routes::default();
+        routes.loop_tests = loop_branches.iter().map(|b| branch_key(*b)).collect();
         for (to, ..) in &targets {
             let span = body.source_info(*to).span.source_callsite();
             routes.target_rows.insert(*to, tcx.sess.source_map().lookup_char_pos(span.hi()).line);
@@ -9129,7 +9296,7 @@ impl BodyModel {
             if data.is_cleanup { continue; }
             let TerminatorKind::SwitchInt { .. } = data.terminator().kind else { continue };
             let at = body.terminator_loc(block);
-            let dbg = std::env::var("RV3_DRAW_MODEL_DUMP").is_ok();
+            let dbg = debug().model_dump.is_some();
             if facts.switches.iter().any(|s| s.edge.switch == at && s.branch.is_some()) { continue; }
             let hir = body.location_to_hir_id(at);
             let short = std::iter::once((hir, tcx.hir_node(hir))).chain(tcx.hir_parent_iter(hir)).take(4).find_map(|(_, node)| match node {
@@ -9424,7 +9591,7 @@ impl BodyModel {
             let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some());
             let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end).filter(|_| !cut)
                 .map(|join| join_below_arms(*branch, join, &arm_ends, &end_rows));
-            branch_rows.insert(format!("{:?}", branch.local_id), (Some(*fork), join));
+            branch_rows.insert(crate::facts::draw_model::branch_key(*branch), (Some(*fork), join));
         }
         for (branch, _) in &fork_rows {
             let arms = match tcx.hir_node(*branch) {
@@ -9533,7 +9700,7 @@ impl BodyModel {
         for e in &mut exit_points {
             if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(exec::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
         }
-        if std::env::var_os("RV3_ROUTE_DUMP").is_some() {
+        if debug().route_dump {
             let loc = |l: &rustc_middle::mir::Location| format!("{l:?}");
             let locs = |ls: &BTreeSet<rustc_middle::mir::Location>| ls.iter().map(loc).collect::<Vec<_>>().join(",");
             eprintln!("RV3_ROUTE fn {body_name} line {} acyclic {} loops {}", function.line, exec_order.acyclic,
@@ -9719,7 +9886,7 @@ impl BodyModel {
             };
             let mut contents: BTreeMap<_, _> = observations.iter().map(|(key, points)| {
                 let (contents, targets, raw) = resolve(points);
-                if std::env::var_os("RV3_FLOW_DUMP").is_some() {
+                if debug().flow_dump {
                     eprintln!("FLOW {} {key:?} at {points:?} {column:?} -> {contents:?} {raw:?}", model.name);
                 }
                 *identity.contents.entry(contents.as_ref().err().copied().unwrap_or("known").to_owned()).or_default() += 1;
@@ -9934,6 +10101,31 @@ impl BodyModel {
             });
             if staged { rec.staged_branch_result = true; }
         }
+        // (lfS, R8, K9: the same for a staged transfer into a column, by its
+        // MIR occurrence's LHS: a call's destination, `_5 = String::from(..)`,
+        // or an assignment's.)
+        let mut branch_result_transfers = BTreeSet::new();
+        for (index, t) in transfers.iter().enumerate().filter(|(_, t)| t.staged) {
+            let Some(dest_col) = column_of(facts, t.destination.trim_start_matches('*')) else { continue };
+            let at = t.at;
+            let data = &body.basic_blocks[at.block];
+            let lhs = match data.statements.get(at.statement_index).map(|s| &s.kind) {
+                Some(StatementKind::Assign(a)) => a.0.local,
+                Some(_) => continue,
+                None => match &data.terminator().kind { TerminatorKind::Call { destination, .. } => destination.local, _ => continue },
+            };
+            let in_sample_branch = |branch: rustc_hir::HirId| sample_of.get(&SegmentPoint::After(at)).into_iter().flatten()
+                .chain(sample_of.get(&SegmentPoint::Before(at)).into_iter().flatten())
+                .any(|&idx| samples[idx].leg.iter().any(|arm| arm.branch == branch));
+            let staged = join_regions.iter().any(|&(branch, switch_block, join_loc)| {
+                let in_arm = in_sample_branch(branch)
+                    || (dominates(switch_block, at.block) && at.block != switch_block && !after_join(at, join_loc));
+                if !in_arm { return false; }
+                let Some(store) = facts.joins.get(&branch).and_then(|j| j.changes.get(&dest_col)).and_then(|c| c.result_store) else { return false };
+                staged_cache.entry(store).or_insert_with(|| compute_staged_temps(store)).contains(&lhs)
+            });
+            if staged { branch_result_transfers.insert(index); }
+        }
         for (&record, &sample) in &release_samples {
             arrow_records[record].release_leg = Some(leg_label(&canonical_sample_leg(
                 &samples[sample], sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm)));
@@ -10146,7 +10338,7 @@ impl BodyModel {
         }
         writes.sort();
         writes.dedup();
-        if std::env::var_os("RV3_ARROW_DUMP").is_some() {
+        if debug().arrow_dump {
             for end in &end_occurrences {
                 if let Ok(json) = serde_json::to_string(end) { eprintln!("END {json}"); }
             }
@@ -10255,7 +10447,7 @@ impl BodyModel {
             rec.edge = edge;
         }
         let displayed = |name: &str| name.ends_with("()") || is_return(name) || name == "caller"
-            || facts.columns.iter().any(|c| c.name == name.trim_start_matches('*'));
+            || facts.columns.iter().any(|c| c.name == name.trim_start_matches('*')) || element_sources.contains(name);
         identity.endpoints_unresolved = arrow_records.iter().filter(|r| match &r.arrow {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => !(displayed(from) || r.from_call.is_some() || r.call.is_some()) || !displayed(to),
             Arrow::Borrow { lender, holder, .. } => !displayed(lender) || !displayed(holder),
@@ -10296,7 +10488,7 @@ impl BodyModel {
             if let Ok(all) = definitions.as_mut() { all.sort(); all.dedup(); }
             arena.sites[i].value = Some(sites::ValueId { place, definitions });
         }
-        if std::env::var_os("RV3_SITE_DUMP").is_some() {
+        if debug().site_dump {
             eprintln!("RV3_SITE_DUMP {}:{} {}", function.body.index.as_u32(), tcx.def_path_str(function.body), serde_json::to_string(&arena).unwrap_or_default());
         }
         // Task E: each record's source stores (`ArrowRecord::source_stores`):
@@ -10369,7 +10561,7 @@ impl BodyModel {
         let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &locations, &rpo);
         let record_exec = arrow_records.iter().map(|r| r.at.as_ref().and_then(|a| locations.get(a))
             .map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index))).collect();
-        if std::env::var_os("RV3_INSTANCE_DUMP").is_some() {
+        if debug().instance_dump {
             for i in &arrow_instances {
                 let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
                 eprintln!("RV3_INSTANCE {} {:?} {}/{} {ats:?}", tcx.def_path_str(function.body), arrows[i.arrow], i.slot, i.of);
@@ -10431,12 +10623,16 @@ impl BodyModel {
                 }
                 columns
             },
+            drop_notes: facts.bindings.locals.keys()
+                .map(|&l| (l, crate::ty_notes::drop_note(tcx, body.local_decls[l].ty)))
+                .filter(|(_, note)| !note.is_empty())
+                .collect(),
             drop_records, call_kinds, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
-            transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
+            transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
@@ -10936,12 +11132,12 @@ impl BodyModel {
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
             let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
             if content_changed && matches!(selection, Selection::SamePermission | Selection::Unchanged | Selection::Lifetime) { selection = Selection::Unexplained; }
-            if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == format!("{name}*")) {
+            if debug().model_dump.as_deref().is_some_and(|v| v.strip_suffix('*') == Some(&name[..])) {
                 eprintln!("DUMPALL {name} #{index} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?}->{:?} {:?} content {:?} -> {:?} effect {}", sample.row,
                     sample.boundary, sample.input, sample.output, before.as_ref().map(|p| p.init), after.as_ref().map(|p| p.init), effects,
                     input.map(|a| content(a.cell)), output.map(|b| content(b.cell)), sample.effect);
             }
-            if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) && (key_changed || !effects.is_empty()) {
+            if debug().model_dump.as_deref().is_some_and(|v| v == &name[..]) && (key_changed || !effects.is_empty()) {
                 eprintln!("DUMP {name} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?} {:?}", sample.row,
                     sample.boundary, sample.input, sample.output, effects, selection);
             }
@@ -10996,7 +11192,7 @@ impl BodyModel {
         // before): their leg, row and route.
         let mut passing: Vec<(String, usize, Route)> = Vec::new();
         // A function exit ends every place that still has a cell there.
-        if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == format!("{name}*")) {
+        if debug().model_dump.as_deref().is_some_and(|v| v.strip_suffix('*') == Some(&name[..])) {
             for (row, leg, point) in terminals {
                 eprintln!("DUMPALL {name} terminal row {row} leg [{}] {point:?} cell {}", leg_label(leg), table.row_plan_cell(function, column, *point).is_some());
             }
@@ -11191,13 +11387,13 @@ impl BodyModel {
                 forked_keys.insert(branch_key(*branch));
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
                 joins.push(join);
-                arm_joins.push(join.or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(_, j)| *j)));
+                arm_joins.push(join.or_else(|| branch_rows.get(&crate::facts::draw_model::branch_key(*branch)).and_then(|(_, j)| *j)));
                 // The fork and join are dots of this place's own.
                 // (lfN, R9/D29: a branch with no switch fact of its own, a
                 // `?`'s match, forks on the row the branch's rows give it, as
                 // its join falls back to them: a fork is a mark.)
                 let fork = fork_rows.iter().find(|(b, _)| b == branch).map(|(_, row)| *row)
-                    .or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(f, _)| *f));
+                    .or_else(|| branch_rows.get(&crate::facts::draw_model::branch_key(*branch)).and_then(|(f, _)| *f));
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
@@ -11401,7 +11597,7 @@ impl BodyModel {
             points.insert(at, Observation { row, state: cell, at: point_locations(point).first().copied(), site });
             cell_after.entry((label, row)).or_insert(CellRef::Point(point));
         }
-        if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) {
+        if debug().model_dump.as_deref().is_some_and(|v| v == &name[..]) {
             for (label, points) in &per_leg {
                 eprintln!("DUMP {name} leg [{label}] points {:?}", points.iter().map(|o| (o.row, o.state.as_ref().map(|p| p.init))).collect::<Vec<_>>());
             }
@@ -11681,7 +11877,10 @@ impl BodyModel {
                             if let Some(fs) = first_state.filter(|fs| fork_cell.as_ref().is_none_or(|fc| !gains(fs, fc))) {
                                 let later = points.iter().filter(|o| o.row > first).find(|o| o.state.as_ref().is_some_and(|s| gains(s, &fs)));
                                 let borrowed = |row: usize| boundaries.iter().any(|b| b.leg == *leg && b.row >= first && b.row <= row && b.effects.contains(&EffectKind::Borrow));
-                                if let Some(ls) = later.filter(|o| !borrowed(o.row) && fork_cell.as_ref().is_none_or(|fc| !gains(o.state.as_ref().unwrap(), fc) || true))
+                                // (Where the later state gains a loan over the fork's too:
+                                // the borrow checker's imaginary way in from the earlier
+                                // guard brings it even then; `match_guard_assigns_ref_603`.)
+                                if let Some(ls) = later.filter(|o| !borrowed(o.row))
                                     .and_then(|o| o.state.clone()).filter(|ls| (ls.init, ls.partial) == (fs.init, fs.partial)) {
                                     entering = vec![fs, ls];
                                     imaginary = true;
@@ -11716,7 +11915,7 @@ impl BodyModel {
                 }
             }
         }
-        if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LANE_PLACE {name} {} body {}", function.line, function.body.index.as_u32()); }
+        if debug().lane { eprintln!("RV3_LANE_PLACE {name} {} body {}", function.line, function.body.index.as_u32()); }
         // (D15: the rows whose code never runs, `BodyFacts::dead_lines`,
         // and those with code that runs.)
         let span = lane_points.values().flatten().map(|o| o.row).min().zip(lane_points.values().flatten().map(|o| o.row).max());
@@ -11952,8 +12151,9 @@ impl BodyModel {
                 // pattern or a `let` in the block: its storage ends with
                 // each pass. A temporary, or a place declared before the
                 // loop, goes round with the loop.)
-                let pass_scope = locals.iter().any(|l| routes.bindings.contains(l)
-                    && routes.decl_spans.get(l).is_some_and(|d| lp.span.contains(*d)));
+                let pass_scope_locals: BTreeSet<Local> = locals.iter().copied().filter(|l| routes.bindings.contains(l)
+                    && routes.decl_spans.get(l).is_some_and(|d| lp.span.contains(*d))).collect();
+                let pass_scope = !pass_scope_locals.is_empty();
                 // (A place declared before a loop no normal path leaves has
                 // no scope end at the loop's closing brace: the pass goes
                 // round there, and the code after the loop never runs. A
@@ -11985,17 +12185,17 @@ impl BodyModel {
                 // brace (D13, D30), so only where the run reaching the brace
                 // owns a whole value: not a temporary whose payload a pattern
                 // moved out.)
-                if std::env::var_os("RV3_LANE_DEBUG").is_some() {
+                if debug().lane {
                     eprintln!("RV3_LOOP_END {name} lane {lane:?} end {} span {}..{} {} marked {marked} ended {ended} ends {}", lp.end, span.from, span.to, span.state.init, lp.ends);
                 }
                 if marked || ended || span.state.init != "own" { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
                 if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
-                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, sites: vec![site], ..Default::default() });
+                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, pass_scope_locals, sites: vec![site], ..Default::default() });
             }
         }
-        if std::env::var_os("RV3_SEAM_CENSUS").is_some() {
+        if debug().seam_census {
             for (lane, l) in &lanes {
                 for (i, sp) in l.spans.iter().enumerate() {
                     if sp.arrival != Arrival::Seam || i > 0 && l.spans[i - 1].to == sp.from { continue; }
@@ -12070,130 +12270,6 @@ pub(crate) fn plan_gaps(place: &PlaceModel) -> Vec<(&'static str, &'static str, 
         }
     }
     out
-}
-
-// ---------------------------------------------------------------------------
-// The shadow comparator (`RV3_DRAW_MODEL_CENSUS`).
-// ---------------------------------------------------------------------------
-
-pub(crate) fn census_enabled() -> bool {
-    std::env::var_os("RV3_DRAW_MODEL_CENSUS").is_some()
-}
-
-#[derive(Default, Serialize)]
-struct Census {
-    /// Walk dots on a model place's row with no model boundary there, by
-    /// the dot's kinds.
-    walk_only: BTreeMap<String, usize>,
-    /// Model boundaries with no walk dot, by the boundary's effects (or
-    /// "state" for a state change with no effect).
-    model_only: BTreeMap<String, usize>,
-    matched: usize,
-    /// Walk dots on a row where the place has no model cell at all.
-    holes_under_walk_dots: usize,
-    /// Rows where a place's cell vanishes between two cells with a value.
-    fact_holes: usize,
-    /// Unobserved ranges inside places' extents, over every leg.
-    unobserved: usize,
-    unplaced: BTreeMap<String, usize>,
-    /// Samples per selection class, over every place.
-    selections: BTreeMap<Selection, usize>,
-    /// Changed samples each attachment rule made effects.
-    attachments: BTreeMap<Attachment, usize>,
-    effects: usize,
-    placed: usize,
-    not_drawn: usize,
-    items: Vec<(&'static str, String, usize, String)>,
-    /// M0's identity census, summed over the bodies.
-    identity: IdentityCensus,
-}
-
-/// Compare the models with the walk's dots in the rendered timeline and
-/// print one JSON line to stderr. Rows are source lines; a dot's column is
-/// its ID's name without the `#n` of a repeated column.
-pub(crate) fn census(models: &[BodyModel], timeline_svg: &str, synthetic_places: &BTreeMap<u64, TransientPlace>) {
-    let mut dots: BTreeMap<(String, usize), BTreeSet<String>> = BTreeMap::new();
-    for id in timeline_svg.split("data-rv-id=\"").skip(1).filter_map(|rest| rest.split('"').next()) {
-        let Some((column, rest)) = id.split_once("@L") else { continue };
-        let Some((row, rest)) = rest.split_once(':') else { continue };
-        let Some(kinds) = rest.strip_prefix("dot:") else { continue };
-        let Ok(row) = row.parse::<usize>() else { continue };
-        let column = column.split_once('#').map_or(column, |(name, _)| name);
-        dots.entry((column.to_owned(), row)).or_default().insert(kinds.to_owned());
-    }
-    let mut out = Census::default();
-    for model in models {
-        out.identity.add(&model.identity);
-        out.effects += model.coverage.effects;
-        out.placed += model.coverage.placed;
-        out.not_drawn += model.coverage.not_drawn;
-        for u in &model.coverage.unplaced {
-            *out.unplaced.entry(format!("{:?}: {}", u.kind, u.reason)).or_default() += 1;
-            out.items.push(("unplaced", u.place.clone(), u.row, format!("{:?}: {}", u.kind, u.reason)));
-        }
-        for (name, place) in &model.places {
-            for (selection, n) in &place.selections { *out.selections.entry(*selection).or_insert(0) += n; }
-            for (rule, n) in &place.attachments { *out.attachments.entry(*rule).or_insert(0) += n; }
-            for row in &place.unexplained {
-                out.items.push(("unexplained", name.clone(), *row, String::new()));
-            }
-            out.fact_holes += place.holes.len();
-            out.unobserved += place.unobserved.values().map(Vec::len).sum::<usize>();
-            for row in &place.holes {
-                out.items.push(("fact_hole", name.clone(), *row, String::new()));
-            }
-            let boundary_rows: BTreeMap<usize, &ModelBoundary> = place.boundaries.iter().map(|b| (b.row, b)).collect();
-            let cell_rows: BTreeSet<usize> = place.legs.values().flatten().flat_map(|i| i.from..=i.to)
-                .chain(place.boundaries.iter().map(|b| b.row)).collect();
-            for ((column, row), kinds) in dots.range((name.clone(), model.first_line)..=(name.clone(), model.last_line)) {
-                debug_assert_eq!(column, name);
-                let kinds = kinds.iter().cloned().collect::<Vec<_>>().join("|");
-                if boundary_rows.contains_key(row) {
-                    out.matched += 1;
-                } else if !cell_rows.contains(row) {
-                    out.holes_under_walk_dots += 1;
-                    out.items.push(("hole_under_walk_dot", name.clone(), *row, kinds));
-                } else {
-                    *out.walk_only.entry(kinds.clone()).or_default() += 1;
-                    out.items.push(("walk_only", name.clone(), *row, kinds));
-                }
-            }
-            for (row, boundary) in boundary_rows {
-                if dots.contains_key(&(name.clone(), row)) { continue; }
-                let kind = if boundary.selection == Selection::Unexplained { "unexplained".to_owned() }
-                    else if boundary.effects.is_empty() { boundary.structure.to_owned() }
-                    else { boundary.effects.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join("+") };
-                *out.model_only.entry(kind.clone()).or_default() += 1;
-                out.items.push(("model_only", name.clone(), row, format!("{kind} ({})", boundary.structure)));
-            }
-        }
-    }
-    if let Ok(json) = serde_json::to_string(&out) {
-        eprintln!("RV3_DRAW_MODEL_CENSUS {json}");
-    }
-    // The model's effects in the annotation census's `RV3_EFF` layout, for
-    // the clause-coverage report run over the model instead of raw facts.
-    if std::env::var_os("RV3_DRAW_MODEL_EFF").is_some() {
-        // A synthetic column's label, as the walk registered it (the
-        // header's `data-hash` names the column; the row layout its place).
-        let labels: BTreeMap<String, String> = header_labels(timeline_svg).into_iter()
-            .filter_map(|(hash, label)| Some((synthetic_name(synthetic_places.get(&hash)?), label))).collect();
-        for model in models {
-            for e in &model.effects {
-                let place = labels.get(&e.place).or_else(|| labels.get(e.place.split(['.', '[']).next().unwrap_or(&e.place)))
-                    .unwrap_or(&e.place);
-                eprintln!("RV3_MEFF\t{}\t{}\t{}\t{}\t{}\t{}", model.fn_line, e.row, place, e.kind, e.hir, e.ancestors.join(","));
-            }
-        }
-    }
-}
-
-/// Column headers in a timeline SVG: `data-hash` to `data-rv-var`.
-fn header_labels(svg: &str) -> Vec<(u64, String)> {
-    svg.split('<').filter(|tag| tag.contains("data-rv-kind=\"header\"")).filter_map(|tag| {
-        let attr = |name: &str| tag.split(&format!("{name}=\"")).nth(1)?.split('"').next().map(str::to_owned);
-        Some((attr("data-hash")?.parse().ok()?, attr("data-rv-var")?))
-    }).collect()
 }
 
 #[cfg(test)]
@@ -12505,7 +12581,7 @@ mod tests {
             ("7.0".to_owned(), vec![Interval { from: 3, to: 5, state: own.clone() }]),
         ]);
         let branch = |forks| PlaceBranch { forks, why: "", parent: String::new(), fork: Some(3), join: Some(6), deferred: false, arms: Vec::new(), join_cell: None,
-            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None };
+            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None, loop_test: false };
         let spans = |forks| cover_spans(&legs, &BTreeMap::from([("7".to_owned(), branch(forks))]), &BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new())
             .into_iter().map(|c| (c.leg, c.from, c.to)).collect::<Vec<_>>();
         assert_eq!(spans(true), vec![(String::new(), 1, 3), (String::new(), 6, 9), ("7.0".to_owned(), 3, 5)]);
@@ -12519,7 +12595,7 @@ mod tests {
 
     fn dividing_branch(fork: usize, join: Option<usize>, arms: Vec<PlaceArm>) -> PlaceBranch {
         PlaceBranch { forks: true, why: "", parent: String::new(), fork: Some(fork), join, deferred: false, arms, join_cell: None,
-            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None }
+            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None, loop_test: false }
     }
 
     fn arm(index: usize, rows: Option<(usize, usize)>, exits: Vec<usize>, exit: Option<Permission>) -> PlaceArm {
@@ -12697,8 +12773,11 @@ mod tests {
     fn arrows_follow_the_fact_kind() {
         let mv = Fact::Move { path: "s".into(), to: "t".into(), in_macro: None };
         assert_eq!(arrow(&mv, 3, || None, |_| None), Some(Arrow::Move { from: "s".into(), to: "t".into(), row: 3 }));
-        let ret = Fact::Move { path: "s".into(), to: "_0".into(), in_macro: None };
+        let ret = Fact::Move { path: "s".into(), to: RETURN_PLACE_NAME.into(), in_macro: None };
         assert_eq!(arrow(&ret, 4, || None, |_| None), Some(Arrow::Return { from: "s".into(), row: 4 }));
+        // (A binding the program named `_0` is no return place.)
+        let named = Fact::Move { path: "s".into(), to: "_0".into(), in_macro: None };
+        assert_eq!(arrow(&named, 4, || None, |_| None), Some(Arrow::Move { from: "s".into(), to: "_0".into(), row: 4 }));
         let end = Fact::BorrowEnd { loan: 2, lender: "x".into(), holder: "r".into(), why: String::new(), to_line: 0, to_col: 0 };
         assert_eq!(arrow(&end, 5, || Some("r".into()), |_| Some(Lender::Column("x".into()))),
             Some(Arrow::Release { holder: Some("r".into()), lender: Some(Lender::Column("x".into())), loan: 2, row: 5 }));

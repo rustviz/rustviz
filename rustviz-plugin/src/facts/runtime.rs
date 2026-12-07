@@ -110,7 +110,7 @@ pub(super) fn previous_option<'tcx>(
 }
 
 /// The first call to `next` on a freshly constructed nonempty integer
-/// range returns Some. Give that call its own path. Its original block and
+/// range (`a..b`, `a..=b`, constant bounds) returns Some. Give that call its own path. Its original block and
 /// switch still serve subsequent iterations, which can return None.
 pub(super) fn enter_nonempty_ranges<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, body: &mut Body<'tcx>) -> BTreeMap<BasicBlock, Vec<BasicBlock>> {
     let entries: Vec<_> = body.basic_blocks.iter_enumerated()
@@ -150,20 +150,39 @@ fn range_entry<'tcx>(
     if Some(func.const_fn_def()?.0) != lang.into_iter_fn() { return None; }
     if body.basic_blocks.predecessors()[*entry].as_slice() != [construct] { return None; }
     let [arg] = &**args else { return None };
-    let StatementKind::Assign(range) = &data.statements.last()?.kind else { return None };
-    let Rvalue::Aggregate(kind, bounds) = &range.1 else { return None };
-    let AggregateKind::Adt(def, _, _, None, None) = **kind else { return None };
-    if arg.node.place()? != range.0 || Some(def) != lang.range_struct() { return None; }
-    let [Operand::Constant(start), Operand::Constant(end)] = bounds.raw.as_slice() else { return None };
+    let range = arg.node.place()?;
+    let (start, end, inclusive) = match data.statements.last().map(|s| &s.kind) {
+        // `a..b`: a `Range` built just before the call.
+        Some(StatementKind::Assign(built)) if built.0 == range => {
+            let Rvalue::Aggregate(kind, bounds) = &built.1 else { return None };
+            let AggregateKind::Adt(def, _, _, None, None) = **kind else { return None };
+            if Some(def) != lang.range_struct() { return None; }
+            let [Operand::Constant(start), Operand::Constant(end)] = bounds.raw.as_slice() else { return None };
+            (start, end, false)
+        }
+        // `a..=b`: `RangeInclusive::new(a, b)` returning into this block.
+        _ if !data.statements.iter().any(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0.local == range.local)) => {
+            let [pred] = body.basic_blocks.predecessors()[construct].as_slice() else { return None };
+            let TerminatorKind::Call { func, args, destination, target: Some(target), .. } = &body.basic_blocks[*pred].terminator().kind
+                else { return None };
+            if *target != construct || *destination != range
+                || Some(func.const_fn_def()?.0) != lang.range_inclusive_new_method() { return None; }
+            let [start, end] = &**args else { return None };
+            let (Operand::Constant(start), Operand::Constant(end)) = (&start.node, &end.node) else { return None };
+            (start, end, true)
+        }
+        _ => return None,
+    };
     if start.const_.ty() != end.const_.ty() { return None; }
     let lo = start.const_.try_eval_bits(tcx, env)?;
     let hi = end.const_.try_eval_bits(tcx, env)?;
+    let below = |a: std::cmp::Ordering| if inclusive { a.is_le() } else { a.is_lt() };
     let nonempty = match start.const_.ty().kind() {
         TyKind::Int(_) => {
             let size = tcx.layout_of(env.as_query_input(start.const_.ty())).ok()?.size;
-            size.sign_extend(lo) < size.sign_extend(hi)
+            below(size.sign_extend(lo).cmp(&size.sign_extend(hi)))
         }
-        TyKind::Uint(_) => lo < hi,
+        TyKind::Uint(_) => below(lo.cmp(&hi)),
         _ => false,
     };
     if !nonempty { return None; }

@@ -50,6 +50,7 @@ pub mod ref_flow;
 pub mod rustviz_library;
 pub mod svg_generator;
 pub mod portable;
+pub mod ty_notes;
 
 
 pub struct RVPlugin;
@@ -66,23 +67,45 @@ pub struct RVPluginArgs {
 }
 
 
-/// Cargo doesn't know the plugin's arguments (they reach the driver in an
-/// environment variable), so after a run with different arguments, such as
-/// another `--file`, `cargo check` would call the build fresh and never run
-/// the driver. Remember the last arguments next to the build and, when they
-/// change, drop cargo's fingerprints so the next check re-runs the driver.
-fn forget_cached_check_if_args_changed(target_dir: &Utf8Path, args: &RVPluginArgs) {
-  let Ok(now) = serde_json::to_string(args) else { return };
-  // The fact dump is asked for by environment (`RV3_FACTS`), which cargo's
-  // freshness check doesn't see: a change of it reruns the driver too.
-  let now = format!("{now} RV3_FACTS={:?}", env::var_os("RV3_FACTS"));
-  let stamp = target_dir.join("rv-last-args");
-  if std::fs::read_to_string(&stamp).ok().as_deref() == Some(now.as_str()) {
-    return;
+/// Every `cargo rv-plugin` run re-runs the driver on the crate's own
+/// packages. Cargo's freshness check sees neither the plugin's arguments
+/// (they reach the driver in an environment variable) nor the environment
+/// variables that change the output (`RV_UNWIND_NOTES`, `RV3_FACTS`,
+/// `RV3_CONTRACT`, ...), and a check it calls fresh doesn't run the driver
+/// at all: the run would print nothing and exit 0 (cx-rv3-crtri CR09).
+/// So drop the fingerprints of the workspace members (the crates the
+/// driver visualizes) before cargo looks at them. Dependencies keep theirs:
+/// cargo only runs the driver on workspace members, so they stay checked.
+fn forget_cached_check(target_dir: &Utf8Path) {
+  let fingerprints = target_dir.join("debug").join(".fingerprint");
+  let Ok(entries) = std::fs::read_dir(&fingerprints) else { return };
+  let members = workspace_member_names();
+  for entry in entries.flatten() {
+    let name = entry.file_name();
+    let Some(name) = name.to_str() else { continue };
+    // `<package name>-<16 hex digits>`.
+    let Some((package, hash)) = name.rsplit_once('-') else { continue };
+    if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && members.iter().any(|m| m == package) {
+      let _ = std::fs::remove_dir_all(entry.path());
+    }
   }
-  let _ = std::fs::remove_dir_all(target_dir.join("debug").join(".fingerprint"));
-  let _ = std::fs::create_dir_all(target_dir);
-  let _ = std::fs::write(&stamp, now);
+}
+
+/// The package names of the workspace `cargo rv-plugin` runs in (all of
+/// them, from `cargo metadata`; none if it fails, in which case `cli_main`
+/// fails on the same command right after).
+fn workspace_member_names() -> Vec<String> {
+  let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+  let Ok(out) = std::process::Command::new(cargo)
+    .args(["metadata", "--no-deps", "--offline", "--format-version", "1"])
+    .stderr(std::process::Stdio::null())
+    .output() else { return Vec::new() };
+  let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { return Vec::new() };
+  let members: Vec<&str> = meta["workspace_members"].as_array().into_iter().flatten().filter_map(|m| m.as_str()).collect();
+  meta["packages"].as_array().into_iter().flatten()
+    .filter(|p| p["id"].as_str().is_some_and(|id| members.contains(&id)))
+    .filter_map(|p| p["name"].as_str().map(str::to_owned))
+    .collect()
 }
 
 // https://github.com/cognitive-engineering-lab/rustc_plugin
@@ -99,7 +122,7 @@ impl RustcPlugin for RVPlugin {
 
   fn args(&self, target_dir: &Utf8Path) -> RustcPluginArgs<Self::Args> {
     let args = RVPluginArgs::parse_from(env::args().skip(1));//read command line arguments
-    forget_cached_check_if_args_changed(target_dir, &args);
+    forget_cached_check(target_dir);
     let filter = CrateFilter::AllCrates; //decide which crate to compile
     RustcPluginArgs { args, filter }
   }
@@ -161,6 +184,53 @@ impl rustc_driver::Callbacks for RVCallbacks {
 pub const UNSUPPORTED_PREFIX: &str = "rustviz: unsupported: ";
 
 const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
+
+/// A body RustViz couldn't draw: the fact layer, the drawing model or the
+/// renderer panicked on it. The render then fails with a message naming
+/// the function (`UNSUPPORTED_PREFIX`); a body is never left out silently
+/// (cx-rv3-crtri CR04/CR05).
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(into = "String")]
+pub struct BodyFailure {
+  /// The body's def path (`main`, `<P as Greet>::greet`).
+  pub func: String,
+  /// The panic's `file:line: message`.
+  pub detail: String,
+}
+
+impl From<BodyFailure> for String {
+  fn from(f: BodyFailure) -> String { format!("{}: {}", f.func, f.detail) }
+}
+
+impl BodyFailure {
+  /// After a caught panic in `func`'s body: the panic the hook recorded.
+  pub fn caught(func: &str, payload: &(dyn std::any::Any + Send)) -> Self {
+    let recorded = LAST_PANIC.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let detail = recorded.unwrap_or_else(|| payload.downcast_ref::<String>().cloned()
+      .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+      .unwrap_or_else(|| "panic".into()));
+    BodyFailure { func: func.to_owned(), detail }
+  }
+
+  /// Fail the render with this failure (`catch_plugin_panic` words it).
+  pub fn fail(self) -> ! {
+    std::panic::panic_any(self)
+  }
+}
+
+/// A test-only way to make a body fail (`BodyFailure`): set
+/// `(phase, def path)`, and `maybe_fail(phase, func)` panics there.
+#[cfg(test)]
+pub(crate) static FAIL_BODY: std::sync::Mutex<Option<(&'static str, String)>> = std::sync::Mutex::new(None);
+
+/// See `FAIL_BODY`. (No-op outside unit tests.)
+#[inline]
+pub(crate) fn maybe_fail(_phase: &'static str, _func: &str) {
+  #[cfg(test)]
+  if FAIL_BODY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|(p, f)| *p == _phase && f == _func) {
+    panic!("injected failure in {_phase}");
+  }
+}
 
 /// Panic message and location captured by the hook in `catch_plugin_panic`.
 static LAST_PANIC: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -236,18 +306,29 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
   let result = panic::catch_unwind(panic::AssertUnwindSafe(f));
   panic::set_hook(Box::new(move |info| prev(info)));
 
-  result.map_err(|_| {
+  result.map_err(|payload| {
+    let one_line = |detail: &str| {
+      // Keep it on one line: rustviz-lib looks for the prefix line-wise.
+      let detail: String = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+      match detail.char_indices().nth(300) {
+        Some((i, _)) => format!("{}...", &detail[..i]),
+        None => detail,
+      }
+    };
+    if let Some(failure) = payload.downcast_ref::<BodyFailure>() {
+      forget_last_panic();
+      return format!(
+        "{}RustViz can't visualize this program yet: it couldn't draw `{}` (internal error at {}). \
+         Please report it at {} with your snippet.",
+        UNSUPPORTED_PREFIX, failure.func, one_line(&failure.detail), ISSUES_URL
+      );
+    }
     let detail = LAST_PANIC
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .take()
       .unwrap_or_else(|| "unknown panic".to_string());
-    // Keep it on one line: rustviz-lib looks for the prefix line-wise.
-    let detail: String = detail.split_whitespace().collect::<Vec<_>>().join(" ");
-    let detail = match detail.char_indices().nth(300) {
-      Some((i, _)) => format!("{}...", &detail[..i]),
-      None => detail,
-    };
+    let detail = one_line(&detail);
     format!(
       "{}RustViz can't visualize this program yet (internal error at {}). \
        Please report it at {} with your snippet.",
@@ -258,3 +339,49 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
 
 
  
+#[cfg(test)]
+mod body_failure_tests {
+  use super::*;
+
+  /// Render `tests/<fixture>.rs` the way the driver does, returning
+  /// `catch_plugin_panic`'s result.
+  fn render(fixture: &str) -> Result<(), String> {
+    struct Run(Option<Result<(), String>>);
+    impl rustc_driver::Callbacks for Run {
+      fn config(&mut self, cfg: &mut rustc_interface::Config) {
+        cfg.override_queries = Some(portable::override_queries);
+      }
+      fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>) -> rustc_driver::Compilation {
+        let args = RVPluginArgs::parse_from(["rv-plugin"]);
+        self.0 = Some(catch_plugin_panic(|| plugin::rv_visitor(tcx, &args)));
+        rustc_driver::Compilation::Stop
+      }
+    }
+    let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+    let path = format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR"));
+    let args = ["rustc", &path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2021",
+      "-Awarnings", "-Zidentify-regions", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
+    let mut run = Run(None);
+    rustc_driver::run_compiler(&args, &mut run);
+    run.0.expect("after_analysis ran")
+  }
+
+  /// cx-rv3-crtri CR04/CR05: a body whose facts or drawing model panics
+  /// fails the whole render with the `UNSUPPORTED_PREFIX` message naming
+  /// it; it used to be left out of the picture with no word (CR04: the
+  /// fact layer's `errors` were never read; CR05: the model's panic was
+  /// caught and the body skipped).
+  #[test]
+  fn a_failing_body_fails_the_render_and_is_named() {
+    let fixture = "trait_default_method_drawn";
+    assert_eq!(render(fixture), Ok(()));
+    for phase in ["facts", "model"] {
+      *FAIL_BODY.lock().unwrap() = Some((phase, "Greet::greet".to_owned()));
+      let got = render(fixture);
+      FAIL_BODY.lock().unwrap().take();
+      let msg = got.expect_err(phase);
+      assert!(msg.starts_with(UNSUPPORTED_PREFIX), "{phase}: {msg}");
+      assert!(msg.contains("it couldn't draw `Greet::greet`"), "{phase}: {msg}");
+    }
+  }
+}

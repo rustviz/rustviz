@@ -26,8 +26,9 @@ pub struct CrateFacts {
     pub version: u32,
     pub bodies: Vec<BodyFacts>,
     /// Bodies the fact layer failed on (a panic caught per body), as
-    /// "<def path>: <message>". Empty in a healthy run.
-    pub errors: Vec<String>,
+    /// "<def path>: <file:line>: <message>". Empty in a healthy run (a
+    /// render with one fails, naming the body).
+    pub errors: Vec<crate::BodyFailure>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -282,7 +283,9 @@ pub struct BodyFacts {
     #[serde(skip)]
     pub(crate) window_only_points: BTreeSet<SegmentPoint>,
     /// Executable inputs to a shared destructor, keyed by the dropped
-    /// place and the compiler edge that enters its common cleanup.
+    /// place and the compiler edge that enters its common cleanup (read by
+    /// the shared-cleanup unit test, `scope_tests`).
+    #[cfg(test)]
     #[serde(skip)]
     pub(crate) synthetic_cleanup: SyntheticCleanup,
     /// Compiler places behind projected columns, keyed by their
@@ -711,17 +714,29 @@ pub struct LoopState {
     pub(crate) exhaustion_releases: Vec<IteratorRelease>,
     #[serde(skip)]
     pub constant_pruned_backedge: bool,
+    /// Every run of the loop makes its first pass (`loop`, `while true`,
+    /// a constant nonempty range): on the runtime CFG no path from its
+    /// entry leaves through an exhaustion exit before a back edge.
+    #[serde(skip)]
+    pub always_enters: bool,
     #[serde(skip)]
     pub changes: BTreeMap<String, LoopChange>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct IteratorRelease {
+    /// (The iterator's storage, the state where its input is read and the
+    /// cells either side of the release are read only by the #1884 unit
+    /// test, `scope_tests`.)
+    #[cfg(test)]
     pub storage: TransientPlace,
     pub loan: usize,
     pub edge: Occurrence,
+    #[cfg(test)]
     pub input_at: Location,
+    #[cfg(test)]
     pub before: SyntheticCell,
+    #[cfg(test)]
     pub after: SyntheticCell,
 }
 
@@ -880,9 +895,6 @@ pub struct JoinChange {
     pub(crate) result_store: Option<Location>,
     /// The condition or match guard itself moved this place.
     pub test_moved: bool,
-    /// A single test move crossed by every continuing path, and its source row.
-    #[serde(skip)]
-    pub(crate) test_move: Option<(Location, usize)>,
     pub test_wrote: bool,
     pub test_writes_on_all_paths: bool,
     pub writes_away: bool,
@@ -1192,6 +1204,23 @@ pub struct LoanInfo {
     /// A two-phase borrow (`v.push(v.len())`: reserved first, activated
     /// at the call).
     pub two_phase: bool,
+    /// CR12: a two-phase borrow whose place is used while the borrow is
+    /// only reserved, after its issue and before its activation (rustc's
+    /// `TwoPhaseActivation` location), by MIR dominance: the other loans
+    /// of that place taken there (`v.len()` in `v.push(v.len())`), which
+    /// may be none where the place is only read (`s.set(s.n)`).
+    #[serde(skip)]
+    pub(crate) reserved_uses: Option<Vec<usize>>,
+    /// #1717: the store, while the two-phase borrow is only reserved, that
+    /// gives the reference it goes through a new reference (`q = &mut b`
+    /// in `q.push({ q = &mut b; q.len() })`). Borrowck kills the loan
+    /// there; the call still gets the reference reserved before it.
+    #[serde(skip)]
+    pub(crate) reserved_repoint: Option<Location>,
+    /// CR13: the borrowed place is reached through a raw pointer's
+    /// dereference (`&*p`): borrowck tracks no conflict with the pointer.
+    #[serde(skip)]
+    pub(crate) through_raw: bool,
     /// The reference the place is reached through (`r` for `&mut *r`,
     /// i.e. a reborrow): the presentation says "through r".
     pub through: Option<String>,

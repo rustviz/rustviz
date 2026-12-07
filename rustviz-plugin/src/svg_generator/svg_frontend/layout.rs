@@ -53,10 +53,8 @@ pub(crate) fn get_y_axis_pos(line_number : usize) -> i64 {
 /// Horizontal distance between neighbouring arms, per width unit.
 pub(crate) const BRANCH_WEIGHT: i64 = 25;
 
-/// A conditional on a column: its split and merge rows, and its arms.
+/// A conditional on a column: its arms.
 pub(crate) struct BranchTree {
-    pub split: usize,
-    pub merge: usize,
     pub arms: Vec<ArmTree>,
 }
 
@@ -208,9 +206,6 @@ const PATTERN_SPLIT_RISE: i64 = 15;
 
 /// One conditional's fork on a column, with its placement decisions made.
 pub(crate) struct ForkInput {
-    /// The row the conditional is recorded on: where a fork that is
-    /// neither collapsed nor raised goes.
-    pub row: usize,
     pub split: usize,
     pub merge: usize,
     /// A one-line conditional whose arms got rows of their own (Q9).
@@ -725,7 +720,7 @@ mod tests {
     use crate::svg_generator::svg_frontend::row_plan::boundary_y;
 
     fn leaves(n: usize) -> Vec<BranchTree> {
-        vec![BranchTree { split: 0, merge: 0, arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect() }]
+        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect() }]
     }
 
     #[test]
@@ -742,7 +737,7 @@ mod tests {
     }
 
     fn fork(split: usize, merge: usize, binds_at_split: bool, lead: Option<ForkInput>) -> ForkInput {
-        ForkInput { row: split + 1, split, merge, fork_above: false, binds_at_split, lead: lead.map(Box::new) }
+        ForkInput { split, merge, fork_above: false, binds_at_split, lead: lead.map(Box::new) }
     }
 
 
@@ -751,7 +746,7 @@ mod tests {
     fn middle_arm_with_nested_branch_pushes_neighbours_out() {
         // 3 arms, the middle one holding an if/else (leaves at -1, +1
         // around it): the outer arms clear its leaves by 2 units.
-        let branches = vec![BranchTree { split: 0, merge: 0, arms: vec![
+        let branches = vec![BranchTree { arms: vec![
             ArmTree::new(Vec::new()), ArmTree::new(leaves(2)), ArmTree::new(Vec::new()),
         ] }];
         assert_eq!(branch_centers(&branches[0].arms), vec![-3, 0, 3]);

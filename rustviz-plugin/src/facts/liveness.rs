@@ -50,7 +50,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
     /// `&(*slot).f`) is in scope at the boundary.
     pub(crate) fn lent_under(&mut self, local: Local, exits: &[Location], after: bool, edge_to: Option<Location>) -> bool {
         let lenders = &self.lenders;
-        let mut lent = |cursor: &mut ResultsCursor<'mir, 'tcx, Borrows<'mir, 'tcx>>| cursor.get().iter()
+        let lent = |cursor: &mut ResultsCursor<'mir, 'tcx, Borrows<'mir, 'tcx>>| cursor.get().iter()
             .any(|loan| lenders.get(loan.index()) == Some(&local));
         if let Some(to) = edge_to {
             self.loans.seek_before_primary_effect(to);

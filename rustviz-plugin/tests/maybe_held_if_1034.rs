@@ -1,9 +1,9 @@
-// #1034: a variable that may hold no value where a conditional starts
-// (a branch above may have moved it), given a new value in only some of
-// its branches. After the conditional it may hold the new value, the
-// old one, or nothing, and only a drop flag knows. Checked with rustc
-// and a `Drop`-printing type (each branch outcome, loops run 0, 1 and
-// 2 times).
+// #1034: a variable that may hold no value where a conditional starts (a
+// branch above may have moved it), given a new value in only some of its
+// branches. After the conditional it may hold the new value, the old one,
+// or nothing, and only a drop flag knows. Checked with rustc and a `Drop`-
+// printing type (each branch outcome, loops run 0, 1 and 2 times). This
+// fixture pins known-imperfect geometry; text is true (#2021, D73.4).
 
 // c = false, x = false: "a" is dropped at the scope end, not at an
 // assignment. c = true, x = false: s holds nothing there, and nothing

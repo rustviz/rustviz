@@ -2607,11 +2607,15 @@ pub fn render_svg(
         .render("timeline_svg_template", &svg_data)
         .unwrap();
 
-    // Prose in tooltips may quote `&&` / `<` (#1049): make every
-    // attribute value valid XML before the SVG leaves the plugin.
+    // A column of a variable of the same name as another in a separate
+    // scope is named with marks the output doesn't show (#598). Prose in
+    // tooltips may quote `&&` / `<` (#1049): make every attribute value
+    // valid XML before the SVG leaves the plugin (`finish_tooltips` also
+    // checks, CR39, that no mark or control character is left).
+    use crate::expr_visitor_utils::display_text;
     (
-        finish_tooltips(&final_code_svg_content),
-        finish_tooltips(&final_timeline_svg_content),
+        finish_tooltips(&display_text(&final_code_svg_content)),
+        finish_tooltips(&display_text(&final_timeline_svg_content)),
         svg_data.height,
     )
 }

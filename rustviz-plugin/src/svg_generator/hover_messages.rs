@@ -57,6 +57,12 @@ pub fn finish_tooltips(svg: &str) -> String {
         let (head, tail) = rest.split_at(i + KEY.len());
         out.push_str(head);
         let end = tail.find('"').unwrap_or(tail.len());
+        // CR39: what reaches the attribute is shown text. A control
+        // character is invalid in XML 1.0 (`\x01`-`\x04` are internal
+        // separators), and a `SCOPE_MARK` is a column-name disambiguator the
+        // student must never see; either one is a producer bug.
+        assert!(!tail[..end].chars().any(|c| c < '\u{20}' || c == crate::expr_visitor_utils::SCOPE_MARK),
+            "a tooltip leaks a control character or SCOPE_MARK: {:?}", &tail[..end]);
         out.push_str(&capitalize_note_starts(&tail[..end]));
         rest = &tail[end..];
     }
@@ -946,7 +952,13 @@ pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
 /// A borrower's name as a clause says it: a place or call in code font,
 /// the `for` loop's iterator as words (D22).
 pub(crate) fn borrower_html(name: &str) -> String {
-    if name == LOOP_ITERATOR_HOLDER { name.to_owned() } else { styled_name_html(name) }
+    if name == LOOP_ITERATOR_HOLDER { return name.to_owned(); }
+    // (CR31: a slot the facts don't index, `arr[_]`, isn't Rust: "an
+    // element of `arr`".)
+    if let Some(base) = name.strip_suffix("[_]").filter(|b| !b.is_empty() && !b.contains(['[', ' '])) {
+        return styled_name_html(&format!("an element of {base}"));
+    }
+    styled_name_html(name)
 }
 
 pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_only: bool, holds_value: bool) -> String {
@@ -975,7 +987,7 @@ pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_o
 pub(crate) fn event_dot_lend_typed(
     name: &str, dest: &str, kind: crate::facts::semantics::LoanKind,
     target: crate::facts::semantics::BorrowTarget,
-    value_type: Option<crate::facts::semantics::ValueType>, staged: bool,
+    value_type: Option<crate::facts::semantics::ValueType>, staged: bool, part: Option<&str>, through_ref: bool,
 ) -> String {
     use crate::facts::semantics::{BorrowTarget, LoanKind};
     let n = styled_name_html(name);
@@ -987,7 +999,15 @@ pub(crate) fn event_dot_lend_typed(
     let what = match target {
         BorrowTarget::BindingSlot => format!("The reference stored in {n}"),
         BorrowTarget::Referent => format!("The {noun} behind {n}"),
-        BorrowTarget::Projected => format!("A projected place of {n}"),
+        // (bkfix 6: the part as the loan's place names it, "The `Write`
+        // payload of `*self`", "An element of `*list`", `**b`; else part of
+        // the column's value, or, through a reference, which owns nothing,
+        // data behind it.)
+        BorrowTarget::Projected => part.map_or_else(|| if through_ref { format!("Data behind {n}") } else { format!("Part of {n}") }, |p| {
+            let p = styled_name_html(p);
+            let mut c = p.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+        }),
         BorrowTarget::Value => format!("{n}'s {noun}"),
         BorrowTarget::Unknown => n.clone(),
     };
@@ -1202,6 +1222,61 @@ pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: b
     )
 }
 
+/// CR12: the lend of a two-phase mutable borrow whose place is used before
+/// the borrow is activated (`v.push(v.len())`: rustc reserves `&mut v`,
+/// evaluates the arguments, then activates it at the call). While only
+/// reserved, the place can still be read (`readers`, those that borrow it
+/// there), but not changed or moved; from the call on it can't be used.
+/// `through`: the borrow is of what the reference column points to, through
+/// `pointer` (the column, or `*slot` for `(**slot).push(..)`; empty for a
+/// borrow of the reference variable itself).
+pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_value: bool, through: bool, repointed: bool, readers: &[String]) -> String {
+    let me = styled_name_html(my_name);
+    let ptr = styled_name_html(pointer);
+    let by = borrower_html(by);
+    let readers: Vec<String> = readers.iter().map(|r| borrower_html(r)).collect();
+    let as_ = match readers.as_slice() {
+        [] => String::new(),
+        [one] => format!(" (as {one} does here)"),
+        many => format!(" (as {} do here)", join_names(many)),
+    };
+    if through && pointer.is_empty() {
+        // (The reference variable itself, `r.take(r.len())` with
+        // `take(&mut self)` on `&mut Vec`: as `event_dot_mut_lend_ref_var`.)
+        format!("{me} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live")
+    } else if through && repointed {
+        // (#1717: `q.push({ q = &mut b; q.len() })`. The arguments give
+        // the reference a new one before the call starts; after that, uses
+        // of it reach the new referent, not the reserved one. The store's
+        // own end says so, `event_dot_reserved_repoint_end`.)
+        // (`me`: the reference that is given a new one, the column, `r` of
+        // a reservation through `*r`.)
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until {me} is made to point elsewhere or that call starts, it can still be read through {ptr}{as_}, but not changed",
+            held(holds_value))
+    } else if through {
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
+            held(holds_value))
+    } else {
+        format!("{me}'s {} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live",
+            held(holds_value))
+    }
+}
+
+/// #1717: where a reference reserved for a call's two-phase borrow is
+/// given a new reference before the call starts (`q = &mut b` inside
+/// `q.push({ q = &mut b; q.len() })`): borrowck stops checking the
+/// reservation against the reference (`by`: the call, styled).
+pub fn event_dot_reserved_repoint_end(ref_name: &str, pointer: &str, by: Option<&str>, holds_value: bool) -> String {
+    let r = styled_name_html(ref_name);
+    let ptr = styled_name_html(pointer);
+    let what = held(holds_value);
+    match by {
+        Some(by) => format!("{r} is given a new reference before {by} starts, so the reservation for {by} no longer restricts {r}; later uses of {r} go through the new reference. {} still gets a mutable reference to the {what} {ptr} pointed to before",
+            sentence_start(by)),
+        None => format!("{r} is given a new reference before the call starts, so the reservation for it no longer restricts {r}; later uses of {r} go through the new reference. The call still gets a mutable reference to the {what} {ptr} pointed to before"),
+    }
+}
+
 fn mutable_receiver_call(f: &Function) -> String {
     let callee = styled_name_html(&f.name);
     if f.receiver_has_empty_args { format!("the call {callee}()") } else { format!("the call to {callee}") }
@@ -1290,7 +1365,7 @@ pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&Stri
         return event_dot_mut_reacquire_ref_var(ref_name);
     }
     match borrower {
-        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r, borrower_html(b), noun),
+        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r, sentence_start(&borrower_html(b)), noun),
         None => format!("the {1} {0} points to is no longer borrowed through {0}", r, noun),
     }
 }
@@ -1326,7 +1401,12 @@ pub fn event_dot_lend_deep(ref_name: &String, pointer: &str, via: &str, target_n
 // Where the borrow of event_dot_lend_deep ends.
 pub fn event_dot_reacquire_deep(pointer: &str, borrower: &String, holds_value: bool) -> String {
     let place = styled_name_html(pointer);
-    format!("{1} no longer borrows the {2} {0} points to", place, borrower_html(borrower), held(holds_value))
+    format!("{1} no longer borrows the {2} {0} points to", place, sentence_start(&borrower_html(borrower)), held(holds_value))
+}
+
+/// A phrase that starts a sentence: "The pattern comparison …" (CR16).
+pub(crate) fn sentence_start(phrase: &str) -> String {
+    phrase.strip_prefix("the ").map_or_else(|| phrase.to_owned(), |rest| format!("The {rest}"))
 }
 
 /// A dot where one reference's borrow ends and a copy of it takes the
@@ -1844,6 +1924,12 @@ fn call_returns(f: &Function, noun: &str) -> String {
         Some(written) if !f.inline_closure => format!("{noun} returned by {}", styled_name_html(written)),
         _ => format!("{noun} {} returns", function_invocation(f)),
     }
+}
+
+/// D19: the words naming a call's result in a sentence, "the result of
+/// `s + "!"`" for an operator's (see `function_result`).
+pub(crate) fn function_result_words(f: &Function) -> String {
+    function_result(f, "value")
 }
 
 fn function_result(f: &Function, what: &str) -> String {
@@ -2475,17 +2561,99 @@ fn arm_name_html(label: &str) -> String {
 
 /// A dashed arm stretch that has no other arm's code to underline.
 pub fn state_inactive_arm_unlit(label: &str) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { return format!("This segment is for the path where {case}."); }
     format!("This segment is for the {} branch.", arm_name_html(label))
 }
 
 /// The diagonal from the parent's column into an arm's column. It
 /// underlines nothing (#843).
 pub fn state_arm_split(label: &str) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { return format!("This segment leads into the path where {case}."); }
     format!("This segment leads into the {} branch.", arm_name_html(label))
+}
+
+/// D71.3: "On the X path" for an arm's label (`labels` joined by " / ",
+/// each rendered by `name`), and for the path of an `if` with no `else`
+/// (`NO_ELSE_ARM`) "If the condition is false" (an `if let`'s,
+/// `NO_ELSE_LET_ARM`: "If the pattern doesn't match").
+pub fn on_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+    let mut out = String::new();
+    for part in no_else_parts(labels) {
+        match (out.is_empty(), part) {
+            (true, PathPart::Written(w)) => out = format!("On the {} path", name(&w)),
+            (false, PathPart::Written(w)) => out += &format!(", on the {} path", name(&w)),
+            (true, PathPart::Case(c)) => out = format!("If {c}"),
+            (false, PathPart::Case(c)) => out += &format!(", if {c}"),
+        }
+    }
+    out
+}
+
+/// D71.3: "the X path" inside a sentence ("on the X path"), as
+/// `on_arm_path`: "the path where the condition is false", "the X path
+/// where the condition is false", "the path where the condition is
+/// false, then the If path".
+pub fn the_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+    let mut out = String::new();
+    for part in no_else_parts(labels) {
+        match (out.is_empty(), part) {
+            (true, PathPart::Written(w)) => out = format!("the {} path", name(&w)),
+            (false, PathPart::Written(w)) => out += &format!(", then the {} path", name(&w)),
+            (true, PathPart::Case(c)) => out = format!("the path where {c}"),
+            (false, PathPart::Case(c)) => out += &format!(" where {c}"),
+        }
+    }
+    out
+}
+
+/// The implicit-else label (`data::NO_ELSE_ARM`, `NO_ELSE_LET_ARM`) whose
+/// `on_arm_path` words, "If the condition is false: ", start `line`, and
+/// what follows them.
+pub fn no_else_lead(line: &str) -> Option<(&'static str, &str)> {
+    use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
+    [NO_ELSE_ARM, NO_ELSE_LET_ARM].into_iter().find_map(|label| {
+        let rest = line.strip_prefix("If ")?.strip_prefix(no_else_case(label)?)?.strip_prefix(": ")?;
+        Some((label, rest))
+    })
+}
+
+/// One run of a path's labels: written arm labels (rejoined by " / ")
+/// or the implicit-else paths between them, said as a clause.
+enum PathPart { Written(String), Case(String) }
+
+/// `labels` (joined by " / ") as runs of written labels and of
+/// implicit-else labels (`data::no_else_case`). A run of several
+/// implicit-else labels, nested `if`s without `else`, is one clause:
+/// "both conditions are false", "neither pattern matches".
+fn no_else_parts(labels: &str) -> Vec<PathPart> {
+    use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
+    fn case(run: &[&str]) -> String {
+        let conds = run.iter().filter(|l| **l == NO_ELSE_ARM).count();
+        let pats = run.iter().filter(|l| **l == NO_ELSE_LET_ARM).count();
+        let cond = match conds { 0 => None, 1 => Some("the condition is false".to_owned()), 2 => Some("both conditions are false".to_owned()), n => Some(format!("all {n} conditions are false")) };
+        let pat = match pats { 0 => None, 1 => Some("the pattern doesn't match".to_owned()), 2 => Some("neither pattern matches".to_owned()), _ => Some("none of the patterns match".to_owned()) };
+        match (cond, pat) {
+            (Some(c), Some(p)) => format!("{c} and {p}"),
+            (Some(c), None) => c,
+            (None, Some(p)) => p,
+            (None, None) => no_else_case(run[0]).unwrap_or_default().to_owned(),
+        }
+    }
+    let mut parts = Vec::new();
+    let segs: Vec<&str> = labels.split(" / ").collect();
+    let mut i = 0;
+    while i < segs.len() {
+        let implicit = no_else_case(segs[i]).is_some();
+        let j = (i..segs.len()).find(|&j| no_else_case(segs[j]).is_some() != implicit).unwrap_or(segs.len());
+        parts.push(if implicit { PathPart::Case(case(&segs[i..j])) } else { PathPart::Written(segs[i..j].join(" / ")) });
+        i = j;
+    }
+    parts
 }
 
 /// The diagonal from an arm's column to the join (#843).
 pub fn state_arm_join(label: &str) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { return format!("This segment leads from the path where {case} to where the paths join."); }
     format!(
         "This segment leads from the {} branch to where the branches join.",
         arm_name_html(label)
@@ -4450,13 +4618,19 @@ fn phrase_html(name: &str) -> Option<String> {
         return Some(format!("{head} on the successful `?` path"));
     }
     // Words, then a place: "a shared reference to REST".
-    const LEADS: [&str; 20] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
+    // (D19: an operator's construct, `operator_borrower`'s words.)
+    const OPERATOR_LEADS: [&str; 3] = ["the compound assignment ", "the comparison ", "the expression "];
+    // (bkfix 8: "the call to " before "the call ": "the call to `add_one`",
+    // never "the call `to add_one`".)
+    const LEADS: [&str; 24] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
         "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
-        "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call ",
+        "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call to ", "the call ",
         "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index ",
-        "a reference in ", "the static ", "the indexing ", "the dereference "];
+        "a reference in ", "the static ", "the indexing ", "the dereference ", "the compound assignment ", "the comparison ", "the expression "];
     for lead in LEADS {
         if let Some(rest) = name.strip_prefix(lead) {
+            // (An operator's expression may come in backticks, `operator_phrase`.)
+            let rest = if OPERATOR_LEADS.contains(&lead) { rest.trim_matches('`') } else { rest };
             if rest.is_empty() { return None; }
             // (A `for` loop's iterator: "the for loop over v".)
             return Some(format!("{lead}{}", phrase_or_code(rest)));
@@ -5097,6 +5271,9 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
     }
     let styled_fn_name = match &function.operator_phrase {
         Some(phrase) => phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect(),
+        // (D19: an operator named as one, "passed to the + operator", never
+        // as a call to its symbol.)
+        None if function.operator => format!("the {} operator", styled_name_html(&function.name)),
         None => styled_name_html(&function.name),
     };
     // (A sentence that starts with the operator's words: "The comparison ...".)
@@ -5132,6 +5309,11 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
         let reborrow_suffix: String = match external_event {
             ExternalEvent::PassByMutableReference { is_reborrow: true, terminal: Some(_), .. } => format!(
                 " (mutable reborrow — {} cannot be used while the reborrow is live)", styled_from_name,
+            ),
+            // (D19: an operator's expression doesn't return; it is evaluated.)
+            ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } if function.operator || function.operator_phrase.is_some() => format!(
+                " (mutable reborrow — {} can't be used until {} has been evaluated)",
+                styled_from_name, styled_fn_name,
             ),
             ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } => format!(
                 " (mutable reborrow — {} can't be used until {} returns)",
@@ -5643,7 +5825,7 @@ pub(crate) fn projected_call_result(
             }
             ResultProjection::Field(name) => format!("field {} of {value}", styled_name_html(name)),
             ResultProjection::Element { offset: Some(offset), from_end: false } => format!("element {offset} of {value}"),
-            ResultProjection::Element { offset: Some(offset), from_end: true } => format!("element {offset} from the end of {value}"),
+            ResultProjection::Element { offset: Some(offset), from_end: true } => crate::facts::places::from_end_element(*offset, &value),
             ResultProjection::Element { offset: None, .. } => format!("an element of {value}"),
             ResultProjection::Subslice { from, to, from_end } => {
                 let end = if *from_end { if *to == 0 { String::new() } else { format!("len - {to}") } } else { to.to_string() };
@@ -5657,5 +5839,32 @@ pub(crate) fn projected_call_result(
         Some(_) => format!("{destination} receives a shared reference to {value}; the data is not copied"),
         None if copied => format!("Copy of {value} to {destination}"),
         None => format!("Move of {value} to {destination}"),
+    }
+}
+
+#[cfg(test)]
+mod implicit_else_path_tests {
+    use super::{on_arm_path, the_arm_path};
+    use crate::svg_generator::data::{NO_ELSE_ARM, NO_ELSE_LET_ARM};
+
+    fn n(s: &str) -> String { s.to_owned() }
+
+    // D71.3 (crfix3): an implicit-else label anywhere in a path is said
+    // as its clause, never by its internal token ("condition false").
+    #[test]
+    fn implicit_else_labels_are_said_as_clauses_wherever_they_sit() {
+        let path = |ls: &[&str]| ls.join(" / ");
+        assert_eq!(on_arm_path(NO_ELSE_ARM, n), "If the condition is false");
+        assert_eq!(on_arm_path(NO_ELSE_LET_ARM, n), "If the pattern doesn't match");
+        assert_eq!(on_arm_path(&path(&["If", NO_ELSE_ARM]), n), "On the If path, if the condition is false");
+        assert_eq!(on_arm_path(&path(&[NO_ELSE_ARM, "If"]), n), "If the condition is false, on the If path");
+        assert_eq!(on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM]), n), "If both conditions are false");
+        assert_eq!(on_arm_path(&path(&["Else", "If"]), n), "On the Else / If path");
+        assert_eq!(the_arm_path(&path(&["If let", NO_ELSE_ARM]), n), "the If let path where the condition is false");
+        assert_eq!(the_arm_path(&path(&[NO_ELSE_ARM, "If let"]), n), "the path where the condition is false, then the If let path");
+        assert_eq!(the_arm_path(&path(&[NO_ELSE_LET_ARM, NO_ELSE_LET_ARM]), n), "the path where neither pattern matches");
+        for s in [on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM, "If"]), n), the_arm_path(&path(&["Else", NO_ELSE_LET_ARM, "0"]), n)] {
+            assert!(!s.contains(NO_ELSE_ARM) && !s.contains(NO_ELSE_LET_ARM), "{s}");
+        }
     }
 }

@@ -337,6 +337,14 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                 if !value_path {
                     continue;
                 }
+                // (lfS: a std deref coercion's result, `Two { a: &s1 }`
+                // with a `&str` field: it holds what its argument holds.)
+                if slot.projection.is_empty() {
+                    if let Some(source) = std_deref_argument(tcx, body, at) {
+                        work.push((at, source, None, path));
+                        continue;
+                    }
+                }
                 // For variant results, keep the borrowck candidates used
                 // by the call/variant renderer. They do not prove a lender.
                 if slot.projection.is_empty()
@@ -396,6 +404,31 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         }
         out
     }
+}
+
+/// The reference argument of a call to std's `Deref::deref` /
+/// `DerefMut::deref_mut` for a `String`, `Vec` or `Box` (a deref
+/// coercion, `&s` passed as a `&str`). `fn deref(&self) -> &Target` ties
+/// the result to its one argument, and these impls return a reference
+/// into what the argument points to: the result is a reborrow of the
+/// argument's referent, so it holds the argument's loan as `&*r` would.
+/// (As `flow::reference_targets` reads the same calls.)
+pub(super) fn std_deref_argument<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option<Place<'tcx>> {
+    use rustc_middle::mir::{Operand, TerminatorKind};
+    if at.statement_index != body[at.block].statements.len() { return None; }
+    let TerminatorKind::Call { func, args, destination, .. } = &body[at.block].terminator().kind else { return None };
+    if super::draw_model::call_protocol(tcx, func) != Some("deref") || !destination.projection.is_empty() { return None; }
+    let (def, generics) = func.const_fn_def()?;
+    let instance = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def,
+        tcx.erase_and_anonymize_regions(generics)).ok().flatten()?;
+    let id = instance.def_id();
+    if id.is_local() || !matches!(tcx.crate_name(id.krate).as_str(), "core" | "alloc" | "std") { return None; }
+    let [arg] = &**args else { return None };
+    let (Operand::Copy(p) | Operand::Move(p)) = &arg.node else { return None };
+    let pointee = decl_place_ty(tcx, body, *p).builtin_deref(true)?;
+    let known = pointee.is_box() || pointee.ty_adt_def().is_some_and(|d|
+        tcx.is_lang_item(d.did(), rustc_hir::LangItem::String) || tcx.is_diagnostic_item(rustc_span::sym::Vec, d.did()));
+    known.then_some(*p)
 }
 
 /// Positions exposed by constructors and by the MIR's own uses of places.

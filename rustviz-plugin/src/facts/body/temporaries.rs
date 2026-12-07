@@ -485,7 +485,7 @@ fn has_glue<'tcx>(
 /// when it is long, its callee with the arguments elided (`f(…)`), never
 /// cut inside a token or a string literal.
 fn shorten_expression(text: &str) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".").replace("( ", "(").replace(" )", ")");
+    let text = crate::utils::one_line(&text).replace(" .", ".").replace("( ", "(").replace(" )", ")");
     if text.chars().count() <= 60 { return text; }
     match text.find('(') {
         Some(open) if text[..open].chars().count() <= 55
@@ -600,8 +600,10 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
     let running = crate::facts::draw_model::running_blocks(tcx, body);
     let sm = tcx.sess.source_map();
     let user = |l: Local| facts.bindings.locals.get(&l);
-    // Every binding's move or copy out of a field path of a temporary, at runtime.
-    let mut takes: Vec<(Local, Vec<rustc_abi::FieldIdx>, String)> = Vec::new();
+    // Every binding's move or copy out of a field path of a temporary, at
+    // runtime. A path into an enum temporary's payload starts with its
+    // variant (`((tmp as Some).0).a` for `Some(Pair { a, .. }) = Some(p)`).
+    let mut takes: Vec<(Local, Option<rustc_abi::VariantIdx>, Vec<rustc_abi::FieldIdx>, String)> = Vec::new();
     for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, d)| !d.is_cleanup && running.contains(bb)) {
         let _ = bb;
         for st in &data.statements {
@@ -612,8 +614,12 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
             let Some(name) = lhs.as_local().and_then(user) else { continue };
             let name = if matches!(asg.1, Rvalue::Ref(..)) { format!("&{name}") } else { name.clone() };
             if user(q.local).is_some() || q.projection.is_empty() { continue; }
-            let Some(path) = q.projection.iter().map(|e| match e { ProjectionElem::Field(f, _) => Some(f), _ => None }).collect::<Option<Vec<_>>>() else { continue };
-            takes.push((q.local, path, name));
+            let (variant, fields) = match q.projection.as_slice() {
+                [ProjectionElem::Downcast(_, v), rest @ ..] => (Some(*v), rest),
+                all => (None, all),
+            };
+            let Some(path) = fields.iter().map(|e| match e { ProjectionElem::Field(f, _) => Some(*f), _ => None }).collect::<Option<Vec<_>>>() else { continue };
+            takes.push((q.local, variant, path, name));
         }
     }
     let mut out = Vec::new();
@@ -624,6 +630,13 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
             let Some(tmp) = lhs.as_local().filter(|l| user(*l).is_none()) else { continue };
             let tuple = matches!(**kind, rustc_middle::mir::AggregateKind::Tuple);
             if !tuple && !matches!(**kind, rustc_middle::mir::AggregateKind::Adt(..)) { continue; }
+            // The variant an enum aggregate builds: the takes out of its payload.
+            let variant = match **kind {
+                rustc_middle::mir::AggregateKind::Adt(def, v, ..) if tcx.adt_def(def).is_enum() => Some(v),
+                _ => None,
+            };
+            let takes: Vec<(Local, &Vec<rustc_abi::FieldIdx>, &String)> = takes.iter()
+                .filter(|(l, v, ..)| *l == tmp && *v == variant).map(|(l, _, p, b)| (*l, p, b)).collect();
             let temp = facts.temps.iter().find(|t| t.local == tmp);
             let what = temp.map(|t| t.what.clone()).unwrap_or_else(|| sm.span_to_snippet(st.source_info.span).unwrap_or_default());
             let residue_line = temp.and_then(|t| t.drop_lines.first().copied());
@@ -672,7 +685,7 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
                     k += 1;
                 }
                 for ((path, name), glue) in parts.iter().zip(glue) {
-                    let mut exact: Vec<String> = takes.iter().filter(|(l, p, b)| *l == tmp && p == path && !b.starts_with('&')).map(|(_, _, b)| b.clone()).collect();
+                    let mut exact: Vec<String> = takes.iter().filter(|(l, p, b)| *l == tmp && *p == path && !b.starts_with('&')).map(|(_, _, b)| (*b).clone()).collect();
                     exact.dedup();
                     let borrowed = takes.iter().any(|(l, p, b)| *l == tmp && b.starts_with('&') && (p.starts_with(path) || path.starts_with(p)));
                     let around = takes.iter().any(|(l, p, b)| *l == tmp && !b.starts_with('&') && p.len() < path.len() && path.starts_with(p));

@@ -345,6 +345,8 @@ fn place_ty_prefix<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tc
 pub(super) fn project_ty<'tcx>(ty: Ty<'tcx>, e: &PlaceElem<'tcx>) -> Ty<'tcx> {
     match e {
         ProjectionElem::Field(_, fty) => *fty,
+        // (These name the type the place has from here on.)
+        ProjectionElem::OpaqueCast(t) | ProjectionElem::UnwrapUnsafeBinder(t) => *t,
         ProjectionElem::Deref => ty.builtin_deref(true).unwrap_or(ty),
         ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => match ty.kind() {
             TyKind::Array(t, _) | TyKind::Slice(t) => *t,
@@ -376,7 +378,8 @@ pub(super) fn payload_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, root: St
                     prose = true;
                 } else {
                     let field = match base.ty.kind() {
-                        TyKind::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
+                        TyKind::Adt(adt, _) if !adt.is_enum() => adt.non_enum_variant().fields.get(field)?.name.to_string(),
+                        TyKind::Adt(..) => return None,
                         _ => field.index().to_string(),
                     };
                     label = if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") };
@@ -470,4 +473,18 @@ pub fn column_projection<'tcx>(body: &Body<'tcx>, place: Place<'tcx>, skip: usiz
         ty = project_ty(ty, &e);
     }
     true
+}
+
+/// CR74: the element `offset` places from the end of `of`, as MIR's
+/// `ConstantIndex { from_end: true }` counts it (1 is the last one), in
+/// words a student reads one way: "the last element of `v`", "the
+/// second-to-last element of `v`", never "element 1 from the end".
+pub(crate) fn from_end_element(offset: u64, of: &str) -> String {
+    let ordinal = match offset {
+        0 | 1 => return format!("the last element of {of}"),
+        2 => "second".to_owned(),
+        3 => "third".to_owned(),
+        n => format!("{n}{}", if (11..=13).contains(&(n % 100)) { "th" } else { match n % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" } }),
+    };
+    format!("the {ordinal}-to-last element of {of}")
 }

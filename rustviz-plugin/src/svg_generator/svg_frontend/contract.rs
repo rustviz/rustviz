@@ -113,6 +113,7 @@ pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("CENSUS.DROP", "census:drop", "every drop that drops something is stated on some mark"),
     ("CENSUS.TRANSFER", "census:transfer", "every true transfer is drawn or deliberately folded (D13)"),
     ("CENSUS.RESULT", "census:result", "every call result's transport is drawn or stated where it goes (T2)"),
+    ("CENSUS.FOLD", "census:fold_target", "a transfer or result folded into a mark is folded where that mark is: the written place's own borrow on the desugared call's row, the destination's dot on the result's row (CR14)"),
     ("CENSUS.STORE", "census:receipt", "a transport the flow service names (selected operand, call or iterator result) is stated on its exact receiving mark"),
     ("INIT.F1", "*", "no binding claim inside its unfinished initializer (D1)"),
     ("INIT.F2", "dot:init", "an aggregate is not a copy of one of its operands"),
@@ -242,6 +243,13 @@ pub(crate) struct Census {
     /// tr2: the roles of the effect a sentence tagged with its token must
     /// name (`Statement`), each by the names that may stand for it. Empty:
     /// the item is drawn, exempt or checked another way.
+    /// CR14: for a transfer folded into a mark (`folded:*`) whose
+    /// destination is a drawn place: that place and the panel line the
+    /// fold states it on. The destination's own mark must be on that row
+    /// (a fold into a mark on another place's column or row leaves the
+    /// destination unstated); the coverage check verifies it on the SVG.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fold_dest: Option<(String, usize)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<RoleReq>,
 }
@@ -528,7 +536,7 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                     effect: Some(effect), disposition: Some(disposition),
                     target: None, producer: None, home: None, token: None,
                     // (D46.4: its statement has no home in the enclosing body.)
-                    limitation: no_home.then_some("no_home"), roles: Vec::new() });
+                    limitation: no_home.then_some("no_home"), fold_dest: None, roles: Vec::new() });
             }
         }
     });
@@ -683,12 +691,22 @@ pub(crate) fn root_of(path: &str) -> String {
 /// How a text names a fact endpoint: a column by its name, a call by its
 /// function (`f` for `f()`, `println!` for `println!()`), the caller.
 /// `None` for an endpoint the program never names (`<temp>`, a MIR local).
+/// G1: the body's bindings the student spelled like a MIR local (`_0`,
+/// `_1`): G1's `mir_name` doesn't forbid them as words (a compiler place
+/// is spelled `%N`, `draw_model::synthetic_name`, which it forbids).
+pub(crate) fn mir_spelled_bindings(body: &SingleBody) -> Vec<String> {
+    let names: BTreeSet<&str> = body.model.places_by_local.keys().filter_map(|k| k.rsplit_once('@').map(|(n, _)| n)).collect();
+    names.into_iter().filter(|n| n.strip_prefix('_').is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))).map(str::to_owned).collect()
+}
+
+/// A compiler place (`draw_model::compiler_place`) is no endpoint the
+/// program names; the return place is the caller.
 pub(crate) fn endpoint(name: &str) -> Option<String> {
     let name = name.strip_prefix("closure ").unwrap_or(name);
     match name {
-        "<return>" | "the caller" | "caller" | "Caller" | "_0" => Some("<caller>".to_owned()),
+        "<return>" | "the caller" | "caller" | "Caller" | crate::facts::draw_model::RETURN_PLACE_NAME => Some("<caller>".to_owned()),
         _ if name.starts_with('<') => None,
-        _ if name.starts_with('_') && name[1..].chars().all(|c| c.is_ascii_digit()) => None,
+        _ if crate::facts::draw_model::compiler_place(name) => None,
         _ if name.ends_with("()") => Some(name.trim_end_matches("()").rsplit('.').next().unwrap_or(name).to_owned()),
         _ => Some(crate::expr_visitor_utils::display_text(&root_of(name)))
             .filter(|r| !r.is_empty() && !r.contains(['(', ' ', '{', '"'])),
@@ -805,11 +823,23 @@ pub(super) fn construct_holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeMap<String, 
 
 /// The OWN.C1 requirement for holder `h`: its name, or the construct that
 /// holds the scrutinee's loan (fx9).
+/// (D19/D52: or a desugared call's construct, "the indexing `v[0]`", which
+/// the text names instead of its method, `index`.)
 pub(super) fn holder_req(ctx: &Ctx<'_>, cell: Option<&Cell>, kind: &'static str, h: &str) -> Req {
-    match cell.and_then(|c| construct_holders(ctx, c).get(h).copied()) {
-        Some(w) => req("OWN.C1", kind, "holder_name", &[h, w]),
+    if let Some(w) = cell.and_then(|c| construct_holders(ctx, c).get(h).copied()) {
+        return req("OWN.C1", kind, "holder_name", &[h, w]);
+    }
+    match cell.and_then(|c| c.lent.iter().filter(|l| endpoint(&l.holder).as_deref() == Some(h)).find_map(|l| construct_words(ctx.body, l.loan))) {
+        Some(w) => req("OWN.C1", kind, "holder_name", &[h, &w]),
         None => req("OWN.C1", kind, "name", &[h]),
     }
+}
+
+/// D52: the words of the construct a desugared call that took `loan` is
+/// (`super::protocol_construct`), without its expression: "the indexing".
+fn construct_words(body: &SingleBody, loan: usize) -> Option<String> {
+    let c = super::protocol_construct(body, loan)?;
+    Some(c.split('`').next().unwrap_or(&c).trim().to_owned()).filter(|w| !w.is_empty())
 }
 
 fn holders(ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
@@ -884,7 +914,7 @@ pub(super) fn stroke(
     if let Some(label) = inactive_label {
         m.kinds.push("lane:inactive");
         m.required.push(req("LANE.R1", "lane:inactive", "path", &[label]));
-        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
         push_mark(m);
         return;
     }
@@ -913,11 +943,11 @@ pub(super) fn stroke(
         m.kinds.push("lane:inactive");
         for (branch, arm) in leg_arms(leg) {
             if let Some(label) = ctx.body.path_labels.get(&branch).and_then(|labels| labels.get(arm)) {
-                m.required.push(req("LANE.R1", "lane:inactive", "exact_path", &[label]));
+                m.required.push(req("LANE.R1", "lane:inactive", "exact_path", &[path_label_words(label)]));
             }
         }
         m.info.push("routing after the compiler temporary ceased to hold a value".to_owned());
-        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
         push_mark(m);
         return;
     }
@@ -1044,13 +1074,13 @@ pub(super) fn stroke(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
     let kind = m.kinds[0];
     evidence::stroke(ctx, &mut m, cell, leg, row, source_end.saturating_sub(row));
-    general_forbidden(&mut m, kind, lines.1, Some(ctx.body.function.body));
+    general_forbidden(&mut m, kind, lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     push_mark(m);
 }
 
 /// G1 and G6, on every mark.
-fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: Option<rustc_hir::def_id::DefId>) {
-    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: Option<rustc_hir::def_id::DefId>, bindings: &[String]) {
+    m.forbidden.push(req("G1", kind, "mir_name", &bindings.iter().map(String::as_str).collect::<Vec<_>>()));
     if let Some(body) = body { enum_forbidden(m, kind, body); }
     m.forbidden.push(req("G6", kind, "later_row", &[&last_line.to_string()]));
 }
@@ -1066,7 +1096,8 @@ fn macro_panic_end(body: &SingleBody, end: &crate::facts::draw_model::EndOccurre
         .any(|n| n.ends.iter().any(|&i| std::ptr::eq(&body.model.ends[i], end)) && matches!(n.condition, crate::facts::draw_model::ReleaseCondition::MacroAlternative)))
 }
 
-fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, m: &mut Mark, kind: &'static str) {
+fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, m: &mut Mark, kind: &'static str,
+    own_mark: &dyn Fn(&crate::facts::draw_model::EndHolder) -> bool) {
     if with_index(body.function.body, |ix| ix.evidence.unrun_blocks.contains(&end.occurrence.at.block)).unwrap_or(false) { return; }
     end_path_requirements(body, end, m, kind);
     if let Some(region) = &end.region_holder {
@@ -1084,6 +1115,8 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
         if let Some(call) = &call { m.required.push(req("REL.C3", kind, "end_reason", &[call])); }
     }
     for h in &end.holders {
+        // (bkfix 10: owed on that holder's own mark, never this one.)
+        if own_mark(h) { continue; }
         if h.last_use.is_some() && (h.proven || h.live) && end.region_holder.is_none() {
             let last = format!("last_use:{}", h.place.name);
             let mut alternatives = vec![last.as_str()];
@@ -1156,11 +1189,18 @@ fn end_path_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndO
             if !ambiguous { labels = vec![label.clone()]; }
         }
         if !labels.is_empty() {
-            m.required.push(req("G3", kind, "end_path", &labels.iter().map(String::as_str).collect::<Vec<_>>()));
+            m.required.push(req("G3", kind, "end_path", &labels.iter().map(|l| path_label_words(l)).collect::<Vec<_>>()));
         } else {
             m.info.push("G3: outgoing edge has no source path label".to_owned());
         }
     }
+}
+
+/// What a sentence names an arm's path by: its label, or for an `if` with
+/// no `else` (D71.3) its clause, "If the condition is false" ("If the
+/// pattern doesn't match" for an `if let`).
+fn path_label_words(label: &str) -> &str {
+    crate::svg_generator::data::no_else_case(label).map_or(label, |case| case.strip_prefix("the ").unwrap_or(case))
 }
 
 // ---------------------------------------------------------------------------
@@ -1536,7 +1576,7 @@ pub(super) fn dot(
             // (Folded off this row's path: the lender's note states it.)
             let folded = end.folded && b.row == end.row;
             if !folded && (holder.is_some() || lender || end.columns.contains(&name)) {
-                end_requirements(ctx.body, end, &mut m, kind);
+                end_requirements(ctx.body, end, &mut m, kind, &|h| ctx.holder_states_its_own_end(end, lender, b.row, &b.ends, h));
             }
             if let Some(h) = holder.filter(|_| !folded) {
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
@@ -1611,7 +1651,11 @@ pub(super) fn dot(
                         // loop may be named by that iterator, as OWN.C1's.)
                         let iterator = with_index(ctx.body.function.body,
                             |ix| ix.evidence.iterator_loans.contains(&l.loan) && ix.evidence.in_iterator_rows(l.loan, row)).unwrap_or(false);
-                        m.required.push(if iterator { req("REL.C1", kind, "names_any", &[&h, "<iterator>"]) } else { req("REL.C1", kind, "name", &[&h]) });
+                        // (D52: a desugared call by its construct, as the text names it.)
+                        let construct = construct_words(ctx.body, l.loan);
+                        m.required.push(if iterator { req("REL.C1", kind, "names_any", &[&h, "<iterator>"]) }
+                            else if let Some(w) = &construct { req("REL.C1", kind, "holder_name", &[&h, w]) }
+                            else { req("REL.C1", kind, "name", &[&h]) });
                     }
                 }
             } else if !folded && end.columns.contains(&name) {
@@ -1804,7 +1848,7 @@ pub(super) fn dot(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
     if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
     evidence::dot(ctx, &mut m, leg, row, members, before, after);
-    general_forbidden(&mut m, kind, line, Some(ctx.body.function.body));
+    general_forbidden(&mut m, kind, line, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     m.required.sort();
     m.required.dedup();
     push_mark(m);
@@ -1838,7 +1882,7 @@ pub(super) fn stop_bar(ctx: &Ctx<'_>, line: usize, hash: u64) {
     let var = crate::expr_visitor_utils::display_text(ctx.rap.name());
     let mut m = Mark { elem: rv_attrs::STOP_BAR, var: var.clone(), line, hash: Some(hash), fn_line: ctx.body.fn_line, ..Default::default() };
     m.kinds.push("exit_bar");
-    general_forbidden(&mut m, "exit_bar", line, Some(ctx.body.function.body));
+    general_forbidden(&mut m, "exit_bar", line, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     push_mark(m);
 }
 
@@ -1893,7 +1937,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
     }
     match arrow {
         Arrow::Release { holder, lender, .. } => {
-            if let Some(h) = holder.as_deref().and_then(endpoint) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
+            if let Some(h) = holder.as_deref().and_then(|h| endpoint(h)) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
             use crate::facts::draw_model::Lender;
             let lender = match lender {
                 Some(Lender::Column(c) | Lender::Deref(c)) => endpoint(c),
@@ -1928,7 +1972,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
             m.required.push(req("ARROW.R3", kind, "name", &[&operator_destination(body, rec, into).unwrap_or_default()])),
         _ => if let Some(e) = endpoint(to) { m.required.push(req("ARROW.R3", kind, "name", &[&e])); },
     }
-    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+    m.forbidden.push(req("G1", kind, "mir_name", &mir_spelled_bindings(body).iter().map(String::as_str).collect::<Vec<_>>()));
     enum_forbidden(&mut m, kind, body.function.body);
     m.forbidden.push(req("G6", kind, "later_row", &[&line.to_string()]));
     evidence::arrow(body, arrow, rec, table, &mut m);
@@ -1942,7 +1986,7 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
     m.kinds.push("arrow:param");
     m.required.push(req("ARROW.R2", "arrow:param", "name", &["<caller>"]));
     m.required.push(req("ARROW.R3", "arrow:param", "name", &[&var]));
-    m.forbidden.push(req("G1", "arrow:param", "mir_name", &[]));
+    m.forbidden.push(req("G1", "arrow:param", "mir_name", &mir_spelled_bindings(body).iter().map(String::as_str).collect::<Vec<_>>()));
     push_mark(m);
 }
 
@@ -1984,7 +2028,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             push_census(Census {
                 rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: String::new(), lines: panel(row).into_iter().collect(), required: None,
                 from: None, to: endpoint(to), status: Some(format!("{class} exempt:temporary_source")), effect: Some(id.clone()),
-                disposition: Some("exempt:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None, roles: Vec::new(),
+                disposition: Some("exempt:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(),
                 });
             continue
         };
@@ -2164,11 +2208,25 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             else if body.model.union_reads.contains(&id.occurrence.at) { Some("union_field") }
             else { None }
         }).flatten();
+        // CR14 (O23): a transfer folded into a mark (the indexing's ƒ, a
+        // protocol's source dot) whose destination is a drawn place is
+        // stated where that place is: its own mark on the transfer's row.
+        // A fold whose destination has no mark there (`&v\n[0]`, whose
+        // `[]` ƒ was on v's column a row above first's) is unresolved.
+        let fold_dest = (status.starts_with("folded:") && !matches!(status.as_str(), "folded:self_call" | "folded:unit_return" | "folded:transport"))
+            .then(|| t.clone()).flatten()
+            .filter(|t| body.model.places.contains_key(t) && !undrawn(t))
+            .and_then(|t| Some((t, panel(row)?)));
+        let off_target = fold_dest.as_ref().is_some_and(|(t, _)| !body.model.places[t].boundaries.iter().any(|b| b.row == row));
+        let disposition = if status == "drawn" { "emitted".to_owned() }
+            else if off_target { format!("unresolved:fold_target({status})") }
+            else if status.starts_with("folded:") || status.starts_with("exempt:") { status.clone() }
+            else { format!("unresolved:{status}") };
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: drawn_at.or(panel(row)).into_iter().collect(), required: None,
             from: Some(f), to: t, status: Some(format!("{class} {status}")),
-            effect: Some(id.clone()), disposition: Some(if status == "drawn" { "emitted".to_owned() } else if status.starts_with("folded:") || status.starts_with("exempt:") { status } else { format!("unresolved:{status}") }),
-            why, targets, target: None, producer: None, home: None, token: None, limitation, roles,
+            effect: Some(id.clone()), disposition: Some(disposition),
+            why, targets, target: None, producer: None, home: None, token: None, limitation, fold_dest, roles,
             });
     }
     // (D53: a parameter the drawing shows whole has its own arrow from the
@@ -2192,7 +2250,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: vec![line], required: None,
             from: Some("<caller>".to_owned()), to: Some(var.clone()), status: Some(format!("param {status}")), effect: None,
-            disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, token: Some(format!("param:{var}")), limitation: None, roles,
+            disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, token: Some(format!("param:{var}")), limitation: None, fold_dest: None, roles,
             });
     }
     // (tr2: a `_` parameter's argument arrives from the caller with no
@@ -2205,7 +2263,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: "_".to_owned(), lines: vec![body.fn_line], required: None,
             from: Some("<caller>".to_owned()), to: Some("_".to_owned()), status: Some("param folded:statement".to_owned()), effect: None,
             disposition: Some(implied.as_ref().map_or_else(|| "folded:statement".to_owned(), Home::implied_by)), why: Some("wildcard parameter".to_owned()), targets: Vec::new(), target: None, producer: None, home: implied.clone(),
-            token: Some(format!("wild:{position}")), limitation: (implied.is_none() && has_no_home(body.fn_line, &["note:wild"], None)).then_some("no_home"), roles,
+            token: Some(format!("wild:{position}")), limitation: (implied.is_none() && has_no_home(body.fn_line, &["note:wild"], None)).then_some("no_home"), fold_dest: None, roles,
             });
     }
     // Call results (the model's T1 transport, with no fact of their own):
@@ -2231,8 +2289,12 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             else if macro_name(&callee) && macro_name(&to) { "folded:macro_internal".to_owned() }
             else if let Some(p) = r.from_protocol.filter(|p| *p != "closure-call") { format!("folded:{p}") }
             else if r.staged_branch_result { "folded:staged".to_owned() }
+            // (CR16, D13: a result handed to a string literal pattern's
+            // comparison, `s.as_str()` into MIR's `eq`: the construct, not
+            // a call, receives it.)
+            else if r.protocol == Some("pattern") { "folded:pattern".to_owned() }
             else { format!("not_drawn:{}", skipped.get(&r.arrow).copied().unwrap_or("not_converted")) };
-        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try");
+        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try" | "folded:pattern");
         let mut targets = Vec::new();
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();
@@ -2269,6 +2331,29 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             Some((d, by)) if home.is_none() && !exempt => (d, Some(by)),
             _ => (status.clone(), home),
         };
+        // CR14 (O23): a desugared call's result folds into the written
+        // place's own transfer (`&v[0]`: v's borrow, which MIR takes in the
+        // call's block for its receiver). That fold is resolved only where
+        // the borrow is on the call's row, so the two are one statement
+        // (a borrow on another row, `&v` and `[0]` on two lines, leaves the
+        // call's result stated nowhere). The result's destination may be
+        // bound on a later row (a slice pattern's `[x, rest @ ..]` in its
+        // arm); its dot must be on the result's row (`fold_dest`, judged by
+        // the test checker).
+        let fold_target = matches!(status.as_str(), "folded:index" | "folded:deref").then(|| {
+            let block = r.call_result.as_ref().and_then(|o| o.at.split('[').next().map(str::to_owned));
+            let row_lines: Vec<usize> = r.call_result.as_ref().and_then(|o| panel(o.row)).into_iter().collect();
+            let rows: Vec<Vec<usize>> = OUT.with(|cell| cell.borrow().census.iter()
+                .filter(|c| c.rule == "CENSUS.TRANSFER" && c.fn_line == body.fn_line && c.status.as_deref().is_some_and(|s| s.starts_with("borrow"))
+                    && c.effect.as_ref().is_some_and(|e| block.as_deref() == Some(format!("{:?}", e.occurrence.at.block).as_str())))
+                .map(|c| c.lines.clone()).collect());
+            // (A deref's result goes to the call it autoderefs for, `v.first()`:
+            // its destination is that call, not a binding with a dot.)
+            (!rows.is_empty() && !rows.contains(&row_lines), t.as_ref().filter(|t| status == "folded:index" && body.model.places.contains_key(*t))
+                .and_then(|t| Some((t.clone(), panel(row)?))))
+        });
+        let disposition = match &fold_target { Some((true, _)) => format!("unresolved:fold_target({status})"), _ => disposition };
+        let fold_dest = fold_target.and_then(|(_, d)| d);
         push_census(Census {
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(disposition), why: None, targets, target: None, producer: None,
@@ -2277,7 +2362,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             // (D46.4: or the receipt it folds into has none.)
             limitation: OUT.with(|cell| { let out = cell.borrow(); out.no_home_results.contains(&(body.fn_line, r.arrow.clone()))
                 || r.call_result.as_ref().is_some_and(|o| out.census.iter().any(|c| c.rule == "CENSUS.STORE" && c.limitation == Some("no_home") && c.producer.as_deref() == Some(o.at.as_str()))) })
-                .then_some("no_home"), roles: Vec::new(),
+                .then_some("no_home"), fold_dest, roles: Vec::new(),
             });
     }
 }
@@ -2419,7 +2504,7 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: h.clone(), lines: panel(end_row).into_iter().collect(), required: None,
             from: Some(h.clone()), to: lender.clone(), status: Some("end folded:statement".to_owned()), effect: Some(id.clone()),
-            disposition: Some("folded:statement".to_owned()), why: Some("unused co-holder".to_owned()), targets, target: None, producer: None, home: None, token: None, limitation: None, roles,
+            disposition: Some("folded:statement".to_owned()), why: Some("unused co-holder".to_owned()), targets, target: None, producer: None, home: None, token: None, limitation: None, fold_dest: None, roles,
         });
     }
     // (Named as its release arrow is drawn: from the holder to the lender.)
@@ -2428,7 +2513,7 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
         from: holder.or_else(|| endpoint(to)), to: lender, status: Some(format!("end {status}")), effect: Some(id.clone()),
         disposition: Some(if status == "drawn" { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, token: None,
         limitation: unmarked.then_some("caller_hold_unmarked")
-            .or(OUT.with(|cell| cell.borrow().no_home_transfers.contains(id)).then_some("no_home")), roles,
+            .or(OUT.with(|cell| cell.borrow().no_home_transfers.contains(id)).then_some("no_home")), fold_dest: None, roles,
         });
 }
 
@@ -2446,7 +2531,7 @@ fn param_arrival(body: &SingleBody, panel: &dyn Fn(usize) -> Option<usize>, row:
     push_census(Census {
         rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: panel(row).into_iter().collect(), required: None,
         from: Some("<caller>".to_owned()), to: Some(var), status: Some("param folded:statement".to_owned()), effect: Some(id.clone()),
-        disposition: Some("folded:statement".to_owned()), why: None, targets, target: None, producer: None, home: None, token: None, limitation: None, roles,
+        disposition: Some("folded:statement".to_owned()), why: None, targets, target: None, producer: None, home: None, token: None, limitation: None, fold_dest: None, roles,
         });
 }
 
@@ -2582,7 +2667,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             lines: panel_lines(vec![drop.row]), required, targets,
             from: None, to: None, status: None, effect: Some(drop.id.clone()),
             disposition: Some(disposition), why: Some(format!("route:{route};flag:{};projection:{:?}", drop.flag, drop.place.projection)), target: None, producer: None, home: None, token: None,
-            limitation: OUT.with(|cell| cell.borrow().no_home_drops.contains(&drop.id)).then_some("no_home"), roles: Vec::new(),
+            limitation: OUT.with(|cell| cell.borrow().no_home_drops.contains(&drop.id)).then_some("no_home"), fold_dest: None, roles: Vec::new(),
             });
     }
     // Dead regions: each connected region of checked code that never runs,
@@ -2598,7 +2683,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, roles: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, fold_dest: None, roles: Vec::new(),
             });
     }
     for (a, b) in loops {
@@ -2610,7 +2695,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
-            effect: None, disposition: silent.then(|| "exempt:draws_nothing".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, roles: Vec::new(),
+            effect: None, disposition: silent.then(|| "exempt:draws_nothing".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, fold_dest: None, roles: Vec::new(),
             });
     }
     for (line, names) in let_else {
@@ -2618,7 +2703,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             push_census(Census {
                 rule: "NOTE.CHECKED", fn_line: body.fn_line, var: n, lines: panel_lines(vec![line]),
                 required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["let_else"])), from: None, to: None, status: None,
-                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None, roles: Vec::new(),
+                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(),
                 });
         }
     }
@@ -2637,7 +2722,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, roles: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, token: None, limitation, fold_dest: None, roles: Vec::new(),
             });
     }
 }
@@ -2650,7 +2735,7 @@ pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'sta
     // effects each states.)
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
         kinds: vec![kind], ident: detail.to_owned(), ..Default::default() };
-    general_forbidden(&mut mark, kind, line, None);
+    general_forbidden(&mut mark, kind, line, None, &[]);
     push_mark(mark);
 }
 
@@ -2716,7 +2801,7 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
         disposition: Some(if !runs { "exempt:not_runtime" } else if target.is_some() { "verify:carrying_mark" } else { "unresolved:no_target" }.to_owned()),
         why: None, targets: Vec::new(),
         target: target.map(|(_, _, hash, events)| (if hash.is_some() { "dot" } else { "note" }, hash, events.join(" "))),
-        producer: transfer.producer.clone(), home: None, token: None, limitation: None, roles: Vec::new(),
+        producer: transfer.producer.clone(), home: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(),
         });
 }
 

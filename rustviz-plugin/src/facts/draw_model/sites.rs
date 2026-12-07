@@ -165,7 +165,7 @@ pub(crate) struct Site {
 }
 
 /// How two sites of one place are connected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum FlowRole {
     /// Within one instruction: its input, its effects in MIR order, its
     /// output.
@@ -212,6 +212,8 @@ pub(crate) struct SiteArena {
     site_index: BTreeMap<(PlaceIx, SiteOrigin, RouteId, usize), SiteId>,
     #[serde(skip)]
     sample_index: BTreeMap<(PlaceIx, usize), Vec<SiteId>>,
+    #[serde(skip)]
+    edge_index: BTreeMap<(SiteId, SiteId, FlowRole), EdgeId>,
 }
 
 impl SiteArena {
@@ -281,9 +283,10 @@ impl SiteArena {
     }
 
     pub(crate) fn edge(&mut self, from: SiteId, to: SiteId, role: FlowRole, proven: bool) -> EdgeId {
-        if let Some(e) = self.edges.iter().find(|e| e.from == from && e.to == to && e.role == role) { return e.id; }
+        if let Some(&id) = self.edge_index.get(&(from, to, role)) { return id; }
         let id = EdgeId(self.edges.len() as u32);
         self.edges.push(FlowEdge { id, from, to, role, proven });
+        self.edge_index.insert((from, to, role), id);
         id
     }
 

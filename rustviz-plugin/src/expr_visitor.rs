@@ -567,6 +567,10 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   pub body_facts: Option<&'a crate::facts::BodyFacts>,
   effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
   pub bwf: &'a BodyWithBorrowckFacts<'tcx>,
+  /// Polonius' output for `bwf`, computed on first use (`polonius()`):
+  /// the queries in `mir_data.rs` each recomputed it, which made a
+  /// body's time grow about cubically with its length.
+  pub(crate) polonius: std::cell::OnceCell<Option<polonius_engine::Output<rustc_borrowck::consumers::RustcFacts>>>,
 
   // Data structure used to represent active loans
   // borrower name -> RefData
@@ -1347,6 +1351,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let reference_effects = crate::facts::repoints::ReferenceEffects::new(tcx, mir_body, body_facts);
     let release_owners = crate::end_placement::Owners::new(tcx, mir_body, bwf, body_facts, &reference_effects);
     ExprVisitor {
+      polonius: std::cell::OnceCell::new(),
       pattern_loans: BTreeMap::new(),
       body_facts,
       effects,
@@ -1665,11 +1670,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// up). A union, a `ManuallyDrop` and a closure keep the resource
   /// wording: they have their own handling.
   ///
-  /// A type that is, or contains, a std `Mutex` / `RwLock` / `Condvar` /
-  /// `Barrier` is a resource here (#813, #822). (`needs_drop` itself is
-  /// host-independent: see `portable::override_queries`.) A closure
-  /// is classified separately (it can be Copy and still plain), but by
-  /// the same rule: it is a resource if it captures such a type by value.
+  /// D70: a std `Mutex` / `RwLock` / `Condvar` / `Barrier` follows its
+  /// drop glue like any other type, as Linux's (futex) locks have none: a
+  /// `Mutex<i32>` holds a value, a `Mutex<String>` a resource (it needs
+  /// drop for the String). (`needs_drop` is host-independent: see
+  /// `portable::override_queries`. #813 / #822 had made every lock a
+  /// resource, which "resource means needs-drop" (#484) contradicts.) A
+  /// closure is classified separately (it can be Copy and still plain),
+  /// but by the same rule.
   pub fn ty_is_plain(&self, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
     ty_is_plain(self.tcx, ty, owner)
   }
@@ -1741,204 +1749,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     self.add_rap(ResourceAccessPoint::Owner(Owner{name: name, hash: self.rap_hashes as u64, is_mut: mutability, is_copy, is_plain_value, interior_mut, is_union: true, ..Default::default()}), scope, is_global);
   }
 
-  /// `Some(kind)` iff `ty` is `Rc<T>`, `Arc<T>` or one of their
-  /// `Weak<T>`s, identified by std diagnostic item (not by name).
-  pub fn rc_kind(&self, ty: Ty<'tcx>) -> Option<RcKind> {
-    let did = ty.ty_adt_def()?.did();
-    let tcx = self.tcx;
-    if tcx.is_diagnostic_item(rustc_span::sym::Rc, did) { Some(RcKind::Rc) }
-    else if tcx.is_diagnostic_item(rustc_span::sym::Arc, did) { Some(RcKind::Arc) }
-    else if tcx.is_diagnostic_item(rustc_span::sym::RcWeak, did) { Some(RcKind::RcWeak) }
-    else if tcx.is_diagnostic_item(rustc_span::sym::ArcWeak, did) { Some(RcKind::ArcWeak) }
-    else { None }
-  }
-
-  /// `Some(k)` iff `ty` is a struct without a `Drop` impl whose fields
-  /// that need drop are all `Rc`/`Arc`/`Weak`s of one kind `k` (at least
-  /// one), so dropping it only lowers counts (#373).
-  pub fn rc_fields_kind(&self, ty: Ty<'tcx>) -> Option<RcKind> {
-    let adt = ty.ty_adt_def().filter(|d| d.is_struct())?;
-    if adt.has_dtor(self.tcx) || adt.is_manually_drop() { return None; }
-    let rustc_middle::ty::TyKind::Adt(_, args) = ty.kind() else { return None };
-    let mut kind = None;
-    for field in adt.all_fields() {
-      let fty = field.ty(self.tcx, args);
-      if !self.needs_drop_mono(fty) { continue; }
-      let k = self.rc_kind(fty)?;
-      if kind.is_some_and(|o| o != k) { return None; }
-      kind = Some(k);
-    }
-    kind
-  }
-
-  /// `Some(Inside { .. })` iff `ty` is not itself an `Rc`/`Arc`/`Weak` but
-  /// every part of it that needs drop is one, of a single kind, reached
-  /// only through std containers whose drop just drops their elements:
-  /// `Option`, `Box`, `Cell`, `RefCell`, tuples, arrays (no allocation of
-  /// their own, apart from `Box`) and `Vec`, `VecDeque`, `HashMap`,
-  /// `BTreeMap` (which also free a buffer). Any other type that needs
-  /// drop (a `String`, a user type, which may have its own `Drop`, a
-  /// trait object, ...) makes the answer `None` (#373).
-  pub fn rc_inside_kind(&self, ty: Ty<'tcx>) -> Option<RcDrop> {
-    use rustc_span::sym;
-    use rustc_middle::ty::TyKind;
-    struct Acc { kind: Option<RcKind>, count: usize, buffer: bool }
-    fn go<'tcx>(me: &ExprVisitor<'_, 'tcx>, ty: Ty<'tcx>, acc: &mut Acc, depth: usize) -> bool {
-      let tcx = me.tcx;
-      if !me.needs_drop_mono(ty) { return true; }
-      if depth > 8 { return false; }
-      if let Some(k) = me.rc_kind(ty) {
-        if acc.kind.is_some_and(|o| o != k) { return false; }
-        acc.kind = Some(k);
-        acc.count += 1;
-        return true;
-      }
-      match ty.kind() {
-        TyKind::Tuple(ts) => ts.iter().all(|t| go(me, t, acc, depth + 1)),
-        TyKind::Array(t, _) => { acc.count += 1; go(me, *t, acc, depth + 1) }
-        TyKind::Adt(def, args) => {
-          let did = def.did();
-          let item = |s| tcx.is_diagnostic_item(s, did);
-          let buffer = item(sym::Vec) || (!did.is_local() && tcx.crate_name(did.krate) == sym::alloc && tcx.item_name(did).as_str() == "VecDeque") || item(sym::HashMap) || item(sym::BTreeMap);
-          if !(ty.is_box() || buffer || item(sym::Option) || item(sym::Cell) || item(sym::RefCell)) {
-            return false;
-          }
-          if buffer { acc.buffer = true; }
-          // Allocator / hasher arguments that need drop make it `Other`.
-          args.types().all(|t| go(me, t, acc, depth + 1))
-        }
-        _ => false,
-      }
-    }
-    if self.rc_kind(ty).is_some() { return None; }
-    let mut acc = Acc { kind: None, count: 0, buffer: false };
-    if !go(self, ty, &mut acc, 0) { return None; }
-    Some(RcDrop::Inside { kind: acc.kind?, many: acc.count > 1 || acc.buffer, buffer: acc.buffer })
-  }
-
-  /// `ty` as a student would write it: short std names (`Vec<String>`,
-  /// not `alloc::vec::Vec<alloc::string::String>`) (#542).
-  pub fn short_ty_name(&self, ty: Ty<'tcx>) -> String {
-    use rustc_middle::ty::TyKind;
-    let tcx = self.tcx;
-    match ty.kind() {
-      TyKind::Adt(def, args) => {
-        let name = tcx.item_name(def.did()).to_string();
-        let targs: Vec<String> = args.types().map(|t| self.short_ty_name(t)).collect();
-        // Allocator / hasher parameters are not written by the user.
-        let shown: Vec<String> = match name.as_str() {
-          "Vec" | "VecDeque" | "Box" | "Rc" | "Arc" | "BinaryHeap" | "LinkedList" => targs.into_iter().take(1).collect(),
-          "HashMap" | "BTreeMap" => targs.into_iter().take(2).collect(),
-          "HashSet" | "BTreeSet" => targs.into_iter().take(1).collect(),
-          _ => targs,
-        };
-        if shown.is_empty() { name } else { format!("{}<{}>", name, shown.join(", ")) }
-      }
-      TyKind::Tuple(ts) => {
-        let v: Vec<String> = ts.iter().map(|t| self.short_ty_name(t)).collect();
-        if v.len() == 1 { format!("({},)", v[0]) } else { format!("({})", v.join(", ")) }
-      }
-      TyKind::Array(t, _) => format!("[{}; _]", self.short_ty_name(*t)),
-      TyKind::Slice(t) => format!("[{}]", self.short_ty_name(*t)),
-      TyKind::Ref(_, t, m) => format!("&{}{}", if m.is_mut() { "mut " } else { "" }, self.short_ty_name(*t)),
-      TyKind::Dynamic(preds, ..) => match preds.principal_def_id() {
-        Some(did) => format!("dyn {}", tcx.item_name(did)),
-        None => String::from("dyn Trait"),
-      },
-      // rustc prints `{closure@src/main.rs:5:13: 5:20}`: no name a
-      // student wrote or can read.
-      TyKind::Closure(..) => String::from("closure"),
-      _ => crate::expr_visitor_utils::without_closure_paths(tcx, ty, rustc_middle::ty::print::with_no_trimmed_paths!(ty.to_string())),
-    }
-  }
-
-  /// For `ty` a std collection, `Option` or `Box` whose elements need
-  /// drop: what dropping it also drops, as `every String it holds` /
-  /// `the String it holds, if any` / `every key and value it holds`
-  /// (#542). `None` for anything else, including a collection of
-  /// elements that need no drop (`Vec<i32>`). The count isn't known
-  /// statically, so none is given.
-  pub fn holds_phrase(&self, ty: Ty<'tcx>) -> Option<String> {
-    use rustc_span::sym;
-    use rustc_middle::ty::TyKind;
-    let tcx = self.tcx;
-    let needs = |t: Ty<'tcx>| self.needs_drop_mono(t);
-    if !needs(ty) { return None; }
-    let TyKind::Adt(def, args) = ty.kind() else {
-      return match ty.kind() {
-        TyKind::Array(t, _) if needs(*t) => Some(format!("every {} it holds", self.short_ty_name(*t))),
-        _ => None,
-      };
-    };
-    let did = def.did();
-    let std_item = |n: &str| !did.is_local()
-      && matches!(tcx.crate_name(did.krate).as_str(), "alloc" | "std")
-      && tcx.item_name(did).as_str() == n;
-    if ty.is_box() {
-      let inner = args.type_at(0);
-      if !needs(inner) { return None; }
-      return match inner.kind() {
-        TyKind::Slice(t) => Some(format!("every {} it holds", self.short_ty_name(*t))),
-        TyKind::Dynamic(..) => Some(format!("the {} value it holds", self.short_ty_name(inner))),
-        _ => Some(format!("the {} it holds", self.short_ty_name(inner))),
-      };
-    }
-    if tcx.is_diagnostic_item(sym::Option, did) {
-      let inner = args.type_at(0);
-      return Some(format!("the {} it holds, if any", self.short_ty_name(inner)));
-    }
-    if ["Vec", "VecDeque", "LinkedList", "BinaryHeap", "HashSet", "BTreeSet"].iter().any(|n| std_item(n)) {
-      let t = args.type_at(0);
-      return needs(t).then(|| format!("every {} it holds", self.short_ty_name(t)));
-    }
-    if ["HashMap", "BTreeMap"].iter().any(|n| std_item(n)) {
-      let (k, v) = (args.type_at(0), args.type_at(1));
-      return match (needs(k), needs(v)) {
-        (true, true) => Some(String::from("every key and value it holds")),
-        (true, false) => Some(String::from("every key it holds")),
-        (false, true) => Some(String::from("every value it holds")),
-        _ => None,
-      };
-    }
-    if def.is_enum() { return self.enum_holds_phrase(ty); }
-    None
-  }
-
-  /// `holds_phrase` for an enum with no field columns of its own
-  /// (`Result<T, E>`, `Cow`, a local enum): the distinct types of the
-  /// variants' fields that need drop. Which variant a value is isn't
-  /// known statically, so say `, if any` when some variant holds none,
-  /// and `, whichever variant it is` when every variant holds exactly
-  /// one value of the same type. (#684)
-  fn enum_holds_phrase(&self, ty: Ty<'tcx>) -> Option<String> {
-    let tcx = self.tcx;
-    let env = rustc_middle::ty::TypingEnv::fully_monomorphized();
-    let rustc_middle::ty::TyKind::Adt(def, args) = ty.kind() else { return None };
-    let mut names: Vec<String> = Vec::new();
-    let mut some_variant_empty = false;
-    let mut some_variant_many = false;
-    for v in def.variants() {
-      let held: Vec<String> = v.fields.iter()
-        .map(|f| tcx.normalize_erasing_regions(env, rustc_middle::ty::Unnormalized::new(f.ty(tcx, args))))
-        .filter(|t| self.needs_drop_mono(*t))
-        .map(|t| self.short_ty_name(t))
-        .collect();
-      if held.is_empty() { some_variant_empty = true; }
-      if held.len() > 1 { some_variant_many = true; }
-      for n in held { if !names.contains(&n) { names.push(n); } }
-    }
-    if names.is_empty() { return None; }
-    let list = match names.len() {
-      1 => names[0].clone(),
-      2 => format!("{} or {}", names[0], names[1]),
-      _ => format!("{}, or {}", names[..names.len() - 1].join(", "), names[names.len() - 1]),
-    };
-    let det = if some_variant_many { "every" } else { "the" };
-    let tail = if some_variant_empty { ", if any" }
-      else if names.len() == 1 && !some_variant_many { ", whichever variant it is" }
-      else { "" };
-    Some(format!("{det} {list} it holds{tail}"))
-  }
+  pub fn rc_kind(&self, ty: Ty<'tcx>) -> Option<RcKind> { crate::ty_notes::rc_kind(self.tcx, ty) }
+  pub fn rc_fields_kind(&self, ty: Ty<'tcx>) -> Option<RcKind> { crate::ty_notes::rc_fields_kind(self.tcx, ty) }
+  pub fn rc_inside_kind(&self, ty: Ty<'tcx>) -> Option<RcDrop> { crate::ty_notes::rc_inside_kind(self.tcx, ty) }
+  pub fn short_ty_name(&self, ty: Ty<'tcx>) -> String { crate::ty_notes::short_ty_name(self.tcx, ty) }
+  pub fn holds_phrase(&self, ty: Ty<'tcx>) -> Option<String> { crate::ty_notes::holds_phrase(self.tcx, ty) }
 
   // Marks the owner (or struct field) just registered as `name` from
   // its type: as a `ManuallyDrop<T>` so its scope end and
@@ -5481,7 +5296,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let text = if callee.span.from_expansion() { None } else {
       self.tcx.sess.source_map().span_to_snippet(callee.span).ok()
     };
-    text.map(|t| unwrap_parens(&t).split_whitespace().collect::<Vec<_>>().join(" "))
+    text.map(|t| crate::utils::one_line(&unwrap_parens(&t)))
       .filter(|t| !t.is_empty())
       .unwrap_or_else(|| "callee".to_owned())
   }
@@ -11150,7 +10965,7 @@ pub fn retarget_tuple_borrow(&mut self, scrutinee: &'tcx Expr<'tcx>, binding: &R
 /// too long to quote).
 pub fn tuple_scrutinee_target(&self, scrutinee: &'tcx Expr<'tcx>) -> ResourceTy {
   let text = self.tcx.sess.source_map().span_to_snippet(scrutinee.span).ok()
-    .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+    .map(|t| crate::utils::one_line(&t))
     .filter(|t| t.chars().count() <= 32);
   // A constructor (`Some(f)`, #807) is named by its path when it's too
   // long to quote: `Some(..)`. Its text tells it from a tuple's.
@@ -15689,35 +15504,10 @@ pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rus
 pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
   !tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty)
     && !needs_drop(tcx, ty, owner)
-    && !ty_has_std_sync_primitive(tcx, ty)
     && !ty.is_union()
     && !ty.is_closure()
     && !ty.ty_adt_def().map_or(false, |d| d.is_manually_drop())
     && !ty.is_ref()
-}
-
-fn ty_has_std_sync_primitive<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-  fn go<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, depth: usize, seen: &mut HashSet<Ty<'tcx>>) -> bool {
-    if depth > 8 || !seen.insert(ty) { return false; }
-    match ty.kind() {
-      rustc_middle::ty::Adt(def, args) => {
-        let did = def.did();
-        if crate::facts::value_flow::is_std_sync_primitive(tcx, *def) {
-          return true;
-        }
-        args.types().any(|t| go(tcx, t, depth + 1, seen))
-          || (did.is_local()
-              && def.all_fields().any(|f| go(tcx, f.ty(tcx, args), depth + 1, seen)))
-      }
-      rustc_middle::ty::Array(t, _) => go(tcx, *t, depth + 1, seen),
-      rustc_middle::ty::Tuple(ts) => ts.iter().any(|t| go(tcx, t, depth + 1, seen)),
-      // A closure holds what it captures by value (by reference, the
-      // upvar is a `Ref`, which this doesn't look through).
-      rustc_middle::ty::Closure(_, args) => go(tcx, args.as_closure().tupled_upvars_ty(), depth + 1, seen),
-      _ => false,
-    }
-  }
-  go(tcx, ty, 0, &mut HashSet::new())
 }
 
 /// The `&` pattern a binding is under, inside the pattern it is part of

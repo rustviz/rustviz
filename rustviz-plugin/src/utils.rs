@@ -243,7 +243,7 @@ impl RV1Helper {
     return Ok(line_map);
   }
 
-  pub fn generate_vis(& mut self,
+  pub(crate) fn generate_vis(& mut self,
     mut line_map: BTreeMap<usize, Vec<ExternalEvent>>,
     p_events: Vec<(usize, ExternalEvent)>,
     a_map: & mut BTreeMap<usize, Vec<String>>,
@@ -256,8 +256,7 @@ impl RV1Helper {
     approx_notes: Vec<ApproxNote>,
     write_to_cwd: bool,
     facts: Option<serde_json::Value>,
-    state_table: crate::facts::table::StateTable, row_layout: crate::event_order::RowLayout,
-    draw_models: Vec<crate::facts::draw_model::BodyModel>) -> Result<()> {
+    state_table: crate::facts::table::StateTable, row_layout: crate::event_order::RowLayout) -> Result<()> {
     let mut keys_to_remove: Vec<usize> = Vec::new();
     for (k, v) in line_map.iter() {
       if v.is_empty() {
@@ -274,12 +273,7 @@ impl RV1Helper {
 
 
     // send stuff to RV1
-    // (The census names synthetic columns as the walk registered them.)
-    let synthetic_places = if draw_models.is_empty() { Default::default() } else { row_layout.synthetic_places.clone() };
     let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, num_raps, fn_start_lines, shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, state_table, row_layout)?;
-    if !draw_models.is_empty() {
-      crate::facts::draw_model::census(&draw_models, &rv.timeline_panel, &synthetic_places);
-    }
     // RV3_CONTRACT: the coverage check's records, beside the facts.
     let mut facts = facts;
     if let (Some(contract), Some(serde_json::Value::Object(f))) =
@@ -437,4 +431,39 @@ pub fn generate_annotated_src(annotated_line_map: & mut BTreeMap<usize, Vec<Stri
   annotated_str = annotated_str.replace(MARK_CLOSE, ">");
 
   annotated_str
+}
+/// Written code (a snippet of the student's source) on one line, as a
+/// sentence quotes it: each run of whitespace becomes one space, and a run
+/// that breaks a line next to a bracket or a dot goes (`&v\n    [0]` is
+/// `&v[0]`, `Some(\n    s\n)` is `Some(s)`, `x\n    .len()` is `x.len()`),
+/// so a pattern or an expression split over lines reads as it would on one
+/// line (CR18).
+pub fn one_line(text: &str) -> String {
+  let mut out = String::with_capacity(text.len());
+  let mut chars = text.trim().chars().peekable();
+  while let Some(c) = chars.next() {
+    if !c.is_whitespace() { out.push(c); continue; }
+    let mut breaks = c == '\n';
+    while let Some(&n) = chars.peek().filter(|n| n.is_whitespace()) { breaks |= n == '\n'; chars.next(); }
+    let prev = out.chars().last();
+    let next = chars.peek().copied();
+    let glued = breaks && (prev.is_some_and(|p| "([{.&*!".contains(p))
+      || next.is_some_and(|n| ")]},;.?".contains(n))
+      || next.is_some_and(|n| n == '[' || n == '(') && prev.is_some_and(|p| p.is_alphanumeric() || "_)]".contains(p)));
+    if !glued { out.push(' '); }
+  }
+  out
+}
+
+#[cfg(test)]
+mod one_line_tests {
+  use super::one_line;
+  #[test]
+  fn joins_written_line_breaks() {
+    assert_eq!(one_line("&v\n        [0]"), "&v[0]");
+    assert_eq!(one_line("Some(\n            s\n        )"), "Some(s)");
+    assert_eq!(one_line("x\n    .len()"), "x.len()");
+    assert_eq!(one_line("a  +\n  b"), "a + b");
+    assert_eq!(one_line("Some(s) if s.len() > 3"), "Some(s) if s.len() > 3");
+  }
 }

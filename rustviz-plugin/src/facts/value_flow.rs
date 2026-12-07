@@ -416,26 +416,15 @@ impl ValueFlow {
     }
 }
 
-/// std's synchronization types are resources even on targets where their
-/// implementations do not need drop glue.
-pub(crate) fn is_std_sync_primitive<'tcx>(
-    tcx: TyCtxt<'tcx>, def: rustc_middle::ty::AdtDef<'tcx>,
-) -> bool {
-    let did = def.did();
-    !did.is_local()
-        && matches!(tcx.crate_name(did.krate).as_str(), "std" | "alloc" | "core")
-        && matches!(tcx.item_name(did).as_str(), "Mutex" | "RwLock" | "Condvar" | "Barrier")
-}
-
 /// A call's destination type can prove cleanup only if every value of
 /// that type owns a resource. `needs_drop` alone also admits an empty
 /// variant and unknown generic payloads.
-fn type_owns_resource<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, include_sync_primitives: bool) -> bool {
+fn type_owns_resource<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     use rustc_middle::ty::TyKind;
-    let owns_resource = |ty| type_owns_resource(tcx, ty, include_sync_primitives);
+    let owns_resource = |ty| type_owns_resource(tcx, ty);
     match *ty.kind() {
         TyKind::Adt(def, args) => {
-            (include_sync_primitives && is_std_sync_primitive(tcx, def)) || def.has_dtor(tcx)
+            def.has_dtor(tcx)
                 || (!def.is_manually_drop() && !def.is_union() && !def.variants().is_empty()
                     && def.variants().iter().all(|variant| {
                         variant.fields.iter().any(|field| owns_resource(field.ty(tcx, args)))
@@ -450,7 +439,7 @@ fn type_owns_resource<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, include_sync_primit
 }
 
 pub(crate) fn always_needs_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: TypingEnv<'tcx>) -> bool {
-    ty.needs_drop(tcx, env) && type_owns_resource(tcx, ty, false)
+    ty.needs_drop(tcx, env) && type_owns_resource(tcx, ty)
 }
 
 fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
@@ -1073,7 +1062,7 @@ fn collect_blocks<'tcx>(
             returns_reference: ty.is_ref(),
             returns_unit: ty.is_unit(),
             copyable,
-            result_is_resource: type_owns_resource(tcx, ty, true),
+            result_is_resource: type_owns_resource(tcx, ty),
             result_needs_drop: ty.needs_drop(tcx, body.typing_env(tcx)),
             drops_arg: def.is_some_and(|id| tcx.is_diagnostic_item(sym::mem_drop, id)),
             try_branch,

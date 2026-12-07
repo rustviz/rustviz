@@ -154,8 +154,9 @@ pub(crate) struct LoopNote {
     pub nested: Vec<(usize, usize)>,
     /// No back edge runs: every pass leaves the loop.
     pub at_most_once: bool,
-    /// Every run enters the body: a `loop`, or a `while let` whose pattern
-    /// always matches.
+    /// Every run enters the body: a `loop`, a `while let` whose pattern
+    /// always matches, or a loop whose first pass the runtime CFG makes
+    /// certain (`while true`, `for _ in 0..2`; `LoopState::always_enters`).
     pub always_enters: bool,
     pub constant_pruned_backedge: bool,
 }
@@ -200,7 +201,10 @@ pub(crate) fn loop_notes<'tcx>(
         // loop's iterator is made or a `loop`'s value is bound, nor its
         // last, where what leaves the loop is drawn. A `while` loop's
         // condition is checked on every pass.
+        // (A loop on one or two lines has no such inner rows: its pass is
+        // on all of them.)
         let from = if source == LoopSource::While { head } else { head + 1 };
+        let pass = if from < end { (from, end - 1) } else { (head, end) };
         let mut bindings = Bindings(Vec::new());
         rustc_hir::intravisit::Visitor::visit_block(&mut bindings, block);
         let mut pattern = Bindings(Vec::new());
@@ -216,14 +220,14 @@ pub(crate) fn loop_notes<'tcx>(
             }
         }
         Some(LoopNote {
-            head, end, pass: (from, end.saturating_sub(1)),
+            head, end, pass,
             declared: bindings.0.iter().filter_map(|p| local(p)).collect(),
             pattern: pattern.0.iter().filter_map(|p| local(p)).collect(),
             declares: !bindings.0.is_empty(),
             nested: found.iter().filter(|(o, _)| o.hir_id != l.hir_id && l.span.contains(o.span))
                 .map(|(o, s)| (s.row, end_line(o.span))).collect(),
             at_most_once,
-            always_enters: source == LoopSource::Loop || always_matches,
+            always_enters: source == LoopSource::Loop || always_matches || state.always_enters,
             constant_pruned_backedge: state.constant_pruned_backedge,
         })
     }).collect()

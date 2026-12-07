@@ -109,9 +109,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     })
   }
 
-  /// The source text of `e`, for a note that names a place.
+  /// The source text of `e`, for a note that names a place, on one line
+  /// (CR39: `slots[\n *slots[0]\n ]` kept its line breaks in the tooltip).
   fn snippet(&self, e: &Expr) -> Option<String> {
-    self.tcx.sess.source_map().span_to_snippet(e.span).ok()
+    self.tcx.sess.source_map().span_to_snippet(e.span).ok().map(|s| crate::utils::one_line(&s))
   }
 
   /// `RefCell::borrow` / `borrow_mut`, `Mutex::lock`, `RwLock::read` /

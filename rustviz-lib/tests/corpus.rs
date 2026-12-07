@@ -45,6 +45,22 @@ use rustviz_lib::Rustviz;
 /// entry here naming it.
 const SKIP_WELL_FORMED: &[(&str, &str)] = &[];
 
+/// Known limitations of the well-formedness test (D73.4): (fixture, the
+/// check it fails, `limitation` issue). It works the way
+/// `KNOWN_INVARIANT_FAILURES` does: the fixture is still rendered and every
+/// other check runs on it; the listed check must still fail there (an entry
+/// that passes is stale and fails the test). Every other fixture must pass
+/// every check. Each entry pins known-imperfect geometry whose text is true.
+const KNOWN_WELL_FORMED_FAILURES: &[(&str, &str, u32)] = &[
+    // The `for` loop's `while` body lane runs on past its rows (L85) to the
+    // outer `}` (L89), on the track the `if x` below also draws q's lanes on:
+    // two lanes over the same rows, each true for its own path (nrfix1), so
+    // the hover regions overlap. geo7 (draw strokes only on the rows some
+    // route runs) is the fix. #2021.
+    ("maybe_held_if_1034", STACKED_SEGMENTS, 2021),
+];
+const STACKED_SEGMENTS: &str = "column segments with different tooltips drawn over the same rows";
+
 /// Stems of every fixture, sorted; `edition2024/x` for the subdirectory.
 fn all_fixtures() -> Vec<String> {
     let mut names = Vec::new();
@@ -158,7 +174,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // through s, not s's own reference (#1071).
         must_contain: &[
             // D39: migrated; the returned reference is named by its referent, "into *s (from [])".
-            "A reference into *s (from []), reborrowed through s, is returned to the caller; the data it points to is not copied. The caller receives a reference, so the borrow continues.",
+            // intR10 (bkfix 7, D52): the protocol call by the construct
+            // written, "the indexing s[..1]", never its operator "[]".
+            "A reference into *s (from the indexing s[..1]), reborrowed through s, is returned to the caller; the data it points to is not copied. The caller receives a reference, so the borrow continues.",
             "The reference from r is returned to the caller; the data it points to is not copied. The caller receives a reference, so the borrow continues.",
             "t's resource is moved to the caller",
             // D39: migrated; the signature tie in D2 wording (contract: borrow start, Via).
@@ -166,6 +184,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from owned to p (via pick)",
         ],
         must_not_contain: &[
+            // (intR10, bkfix 7: the operator, not the construct.)
+            "(from [])",
             "a reference from s is returned to the caller",
             ", through the reference first_word returned",
             ", through the reference pick returned",
@@ -767,9 +787,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from String::from to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s to e.p"
-            "If e.p holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfS (item 1): migrated from the hedge "If e.p holds …": the `&s` stored in the field is
+            // coerced through `Deref` (`&String` -> `&str`), whose result still holds s's loan, so the facts
+            // prove e.p the holder; was "If e.p holds a shared borrow affecting s, that borrow ends here"
+            "e.p's shared borrow of s ends. This borrow no longer restricts access to s",
         ],
-        must_not_contain: &[],
+        must_not_contain: &["If e.p holds"],
     },
 
     // ─── Generics ───────────────────────────────────────────────────
@@ -4258,7 +4281,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c is passed to incr by mutable reference (as self, implicitly borrowed). incr may read or write it",
             "c is passed to Counter::get by shared reference. Counter::get may read it",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from p to nm: name's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
-            "If nm holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p",
+            // intR10 (bkfix 2): migrated from the hedge "If nm holds …": nm still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If nm holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p"
+            "nm's shared borrow of p ends. This borrow no longer restricts access to p",
             "pair is passed to first by shared reference (as self, implicitly borrowed). first may read it",
             "pair.0 goes out of scope. Its resource is dropped.",
             "pt is passed to x by shared reference (as self, implicitly borrowed). x may read it",
@@ -5278,8 +5302,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     // std's lock types own an OS synchronization object. Their drop glue
     // depends on the host's std (pthread on macOS, futex / SRW on Linux
-    // and Windows), so this wording must be the same on every platform:
-    // always "resource", never "value". CI runs Linux, Windows and macOS.
+    // and Windows), so this wording must be the same on every platform.
+    // D70 (lfR): it is Linux's, no drop glue, so a lock of a plain value
+    // is a value under "resource means needs-drop" (#484), never a
+    // resource. CI runs Linux, Windows and macOS.
     TooltipExpect {
         name: "sync_lock_resource",
         must_contain: &[
@@ -5290,13 +5316,23 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "cv acquires ownership of a resource"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1): "sh acquires ownership of a resource"
             // The scope end follows the target std library's drop glue (pinned below).
+            // D70 (lfR): a lock of a plain value holds a value.
+            "sh holds a value",
+            "sh.count is bound to a value",
         ],
         must_not_contain: &[
             // D39/D57: forbid removed, the text is true: Mutex<i32> needs no drop on this target, so G2 says value (supersedes #484's resource wording) (witness: probes/fh/needs_drop.rs: Mutex<i32> false): "m is bound to a value"
             // D39/D57: forbid removed, the text is true: as 25 (witness: probes/fh/needs_drop.rs): "m's value is immutably borrowed by lock"
             // D39/D57: forbid removed, the text is true: RwLock<i32> needs no drop (witness: probes/fh/needs_drop.rs: RwLock<i32> false): "rw's value is immutably borrowed by read"
             // D39/D57: forbid removed, the text is true: Condvar needs no drop (witness: probes/fh/needs_drop.rs: Condvar false): "cv is bound to a value"
-            "sh is bound to a value",
+            // D70 (lfR): forbid removed, the text is true: a struct holding
+            // only a Mutex<i32> needs no drop either (witness:
+            // probes/fh/needs_drop.rs, Mutex<i32> false on Linux): "sh is bound to a value"
+            // D70 (lfR): the older v2 wording that made every lock a resource.
+            "sh is the owner of the resource",
+            "sh.count acquires ownership of a resource",
+            "m acquires ownership of a resource",
+            "cv acquires ownership of a resource",
         ],
     },
     TooltipExpect {
@@ -5861,7 +5897,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // has no column, and the result may point into it instead.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments (the other is a value with no column here), so string1 stays borrowed while result is in use"
-            "If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1",
+            // intR10 (bkfix 2): migrated from the hedge "If result holds …": result still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1"
+            "result's shared borrow of string1 ends. This borrow no longer restricts access to string1",
         ],
         must_not_contain: &[
             ", through the reference longest returned",
@@ -5897,7 +5934,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from v to x: first_mut's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "v's resource is mutably borrowed by x; v can't be used while the borrow is live"
             "x mutably borrows a resource",
-            "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // intR10 (bkfix 2): migrated from the hedge "If x holds …": x still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "x's mutable borrow of v ends. This borrow no longer restricts access to v",
         ],
         must_not_contain: &[
             ", through the reference first_mut returned",
@@ -11263,14 +11301,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "x's resource is mutably borrowed by as_mut; x can't be used while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "x's resource is mutably borrowed by a; x can't be used while the borrow is live"
-            "If a holds a mutable borrow affecting x, that borrow ends here. It no longer restricts access to x",
+            // intR10 (bkfix 2): migrated from the hedge "If a holds …": a still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If a holds a mutable borrow affecting x, that borrow ends here. It no longer restricts access to x"
+            "a's mutable borrow of x ends. This borrow no longer restricts access to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "x isn't moved in any of the branches above"
             "x goes out of scope. Its resource is dropped (including the String it holds, if any).",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "v's resource is mutably borrowed by b; v can't be used while the borrow is live"
-            "If b holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // intR10 (bkfix 2): migrated from the hedge "If b holds …": b still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If b holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "b's mutable borrow of v ends. This borrow no longer restricts access to v",
             "v goes out of scope. Its resource is dropped (including every String it holds).",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "w's resource is mutably borrowed by c; w can't be used while the borrow is live"
-            "If c holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w",
+            // intR10 (bkfix 2): migrated from the hedge "If c holds …": c still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If c holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w"
+            "c's mutable borrow of w ends. This borrow no longer restricts access to w",
             "w goes out of scope. Its resource is dropped (including every String it holds).",
             "t goes out of scope. Its resource is dropped (including the String it holds, if any).",
         ],
@@ -11285,12 +11326,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "match_call_borrow_arms",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "x's resource is mutably borrowed by a; x can't be used while the borrow is live"
-            "If a holds a mutable borrow affecting x, that borrow ends here. It no longer restricts access to x",
+            // intR10 (bkfix 2): migrated from the hedge "If a holds …": a still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If a holds a mutable borrow affecting x, that borrow ends here. It no longer restricts access to x"
+            "a's mutable borrow of x ends. This borrow no longer restricts access to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "x isn't moved in any of the branches above"
             "x goes out of scope. Its resource is dropped (including the String it holds, if any).",
-            "If b holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // intR10 (bkfix 2): migrated from the hedge "If b holds …": b still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If b holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "b's mutable borrow of v ends. This borrow no longer restricts access to v",
             "v goes out of scope. Its resource is dropped (including every String it holds).",
-            "If c holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w",
+            // intR10 (bkfix 2): migrated from the hedge "If c holds …": c still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If c holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w"
+            "c's mutable borrow of w ends. This borrow no longer restricts access to w",
             "w goes out of scope. Its resource is dropped (including every String it holds).",
             // lfG1 (K10): migrated from the hedge "If d holds …": d's value can carry no loan but this one (the facts' holders), so the end is stated; was "If d holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t"
             "d's shared borrow of t ends. This borrow no longer restricts access to t",
@@ -11307,7 +11351,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/if_let_chain_call_borrow_else",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "x's resource is mutably borrowed by a; x can't be used while the borrow is live"
-            "If a holds a mutable borrow affecting x, that borrow ends here. It no longer restricts access to x",
+            // intR10 (bkfix 2): migrated from the hedge "If a holds …": a still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If a holds a mutable borrow affecting x, that borrow ends here. It no longer restricts access to x"
+            "a's mutable borrow of x ends. This borrow no longer restricts access to x",
             "x goes out of scope. Its resource is dropped (including the String it holds, if any).",
         ],
         must_not_contain: &[
@@ -12243,13 +12288,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; REF.R1,R2): "Immutable borrow from s to w.l: w.l is a reference that came with the value moved out of p into w"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from t to w.r: w.r is a reference that came with the value moved out of p into w"
             // D39/D57: retired; covered by the contract census (REL.C3,H2,R1,R2): "If w.l holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
-            "If w.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t",
+            // lfS (item 1): migrated from the hedge "If w.r holds …": the `&t` stored in the field is
+            // coerced through `Deref` (`&String` -> `&str`), whose result still holds t's loan, so the facts
+            // prove w.r the holder; was "If w.r holds a shared borrow affecting t, that borrow ends here"
+            "w.r's shared borrow of t ends. This borrow no longer restricts access to t",
         ],
         must_not_contain: &[
             // The fields' lenders used to be left out.
             "x.part holds an immutable reference (it came with the value matched into x)",
             "m.part holds an immutable reference (it came with the value matched into m)",
             "w.l holds an immutable reference (it came with the value matched into w)",
+            "If w.r holds",
             "w.r holds an immutable reference (it came with the value matched into w)",
             // Each field has its own lifetime.
             "Immutable borrow from t to w.l",
@@ -12427,12 +12476,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // borrows end is pinned by `loop_call_arg_borrows_end_at_the_call`.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "the resource ra points to is mutably borrowed by take through ra, if the loop ended with break ra; ra can't be used while the borrow is live"
-            "A mutable reference through ra is passed to take, if the loop ended with break ra. take may read or write through it (mutable reborrow — ra can't be used while the reborrow is live)",
+            // (lfS, D72.4: the `break` row's mark is where the reborrow is
+            // made, for take's argument; take is called on the `});` row,
+            // whose mark says it is passed. It read "is passed to take, if
+            // the loop ended with break ra" on the `break` row too.)
+            "A mutable reference through ra is made here for take's argument. take is called at L16 and may read or write through it (mutable reborrow — ra can't be used while the reborrow is live)",
+            "A mutable reference through ra is passed to take, if the loop ended with break ra. take may read or write through it",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "the resource rb points to is mutably borrowed by take through rb, if the loop ended with break rb; rb can't be used while the borrow is live"
-            "A mutable reference through rb is passed to take, if the loop ended with break rb. take may read or write through it (mutable reborrow — rb can't be used while the reborrow is live)",
+            "A mutable reference through rb is made here for take's argument. take is called at L16 and may read or write through it (mutable reborrow — rb can't be used while the reborrow is live)",
+            "A mutable reference through rb is passed to take, if the loop ended with break rb. take may read or write through it",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "the resource re points to is immutably borrowed by look, if the loop ended with break re"
+            "A shared reference through re is made here for look's argument. look is called at L32 and may read through it",
             "A shared reference through re is passed to look, if the loop ended with break re. look may read through it",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "the resource rf points to is immutably borrowed by look, if the loop ended with break rf"
+            "A shared reference through rf is made here for look's argument. look is called at L32 and may read through it",
             "A shared reference through rf is passed to look, if the loop ended with break rf. look may read through it",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "take no longer borrows the resource ra points to, if the loop ended with break ra"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "take no longer borrows the resource rb points to, if the loop ended with break rb"
@@ -12440,15 +12497,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "look no longer borrows the resource rf points to, if the loop ended with break rf"
             // A single `break`: the call always gets rg.
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "the resource rg points to is mutably borrowed by take through rg; rg can't be used while the borrow is live"
-            "A mutable reference through rg is passed to take. take may read or write through it (mutable reborrow — rg can't be used while the reborrow is live)",
+            "A mutable reference through rg is made here for take's argument. take is called at L42 and may read or write through it (mutable reborrow — rg can't be used while the reborrow is live)",
+            "A mutable reference through rg is passed to take. take may read or write through it",
         ],
         must_not_contain: &[
             "=the resource ra points to is mutably borrowed by take through ra; ra can't be used while the borrow is live",
             "=A mutable reference through ra is passed to take. take may read or write through it (mutable reborrow — ra can't be used until take returns)",
             "=A mutable reference through ra is passed to take. take may read or write through it (mutable reborrow — ra can't be used while the reborrow is live)",
+            // (lfS: the call row's pass without its `break`, D72.4.)
+            "=A mutable reference through ra is passed to take. take may read or write through it",
             "=the resource rb points to is mutably borrowed by take through rb; rb can't be used while the borrow is live",
             "=A mutable reference through rb is passed to take. take may read or write through it (mutable reborrow — rb can't be used until take returns)",
             "=A mutable reference through rb is passed to take. take may read or write through it (mutable reborrow — rb can't be used while the reborrow is live)",
+            "=A mutable reference through rb is passed to take. take may read or write through it",
             "=the resource re points to is immutably borrowed by look",
             "=A shared reference through re is passed to look. look may read through it",
             "=the resource rf points to is immutably borrowed by look",
@@ -12999,11 +13060,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "pattern_let_else_struct_ref",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1; INIT.R2): "The following applies only if the pattern matches. Immutable borrow from s to y.part: y.part is a reference that came with the value moved out of o into y"
-            "If y.part holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // lfS (item 1): migrated from the hedge "If y.part holds …": the `&s` stored in the field is
+            // coerced through `Deref` (`&String` -> `&str`), whose result still holds s's loan, so the facts
+            // prove y.part the holder; was "If y.part holds a shared borrow affecting s, that borrow ends here"
+            "y.part's shared borrow of s ends. This borrow no longer restricts access to s",
             "On this path, r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             "y.part's immutable borrow ends (what it borrows from isn't shown)",
+            "If y.part holds",
             "y.part holds an immutable reference (it came with the value matched into y)",
         ],
     },
@@ -16277,12 +16342,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from words to r",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R3): "words's resource is immutably borrowed by r; words is read-only while the borrow is live"
             "r immutably borrows a value",
-            "If r holds a shared borrow affecting words, that borrow ends here. It no longer restricts access to words",
+            // intR10 (bkfix 2): migrated from the hedge "If r holds …": r still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If r holds a shared borrow affecting words, that borrow ends here. It no longer restricts access to words"
+            "r's shared borrow of words ends. This borrow no longer restricts access to words",
             "words's resource is no longer immutably borrowed",
             "words goes out of scope. Its resource is dropped.",
             "Immutable borrow from names to e",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R3): "names's resource is immutably borrowed by e; names is read-only while the borrow is live"
-            "If e holds a shared borrow affecting names, that borrow ends here. It no longer restricts access to names",
+            // intR10 (bkfix 2): migrated from the hedge "If e holds …": e still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If e holds a shared borrow affecting names, that borrow ends here. It no longer restricts access to names"
+            "e's shared borrow of names ends. This borrow no longer restricts access to names",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from arr to a"
             "arr's value is immutably borrowed by a; arr is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If a holds a shared borrow affecting arr, that borrow ends here. It no longer restricts access to arr"
@@ -17680,6 +17747,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[
             "p goes out of scope. No resource is dropped.",
+            // (lfS: the second `let p` (L78) is a new variable sharing the
+            // column; its p.n is bound, not "assigned a new value": the
+            // first p's storage ended at L75.)
+            "=p.n is assigned a new value",
         ],
     },
     TooltipExpect {
@@ -22547,13 +22618,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Immutable borrow from s to x.part: x.part is a reference that came with the value moved out of o into x"
             // lfG1 (K10): migrated from the hedge "If q holds …": q's value can carry no loan but this one (the facts' holders), so the end is stated; was "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
             "q's shared borrow of s ends. This borrow no longer restricts access to s",
-            "If y.part holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            // lfS (item 1): migrated from the hedge "If y.part holds …": the `&s2` stored in the field is
+            // coerced through `Deref` (`&String` -> `&str`), whose result still holds s2's loan, so the facts
+            // prove y.part the holder; was "If y.part holds a shared borrow affecting s2, that borrow ends here"
+            "y.part's shared borrow of s2 ends. This borrow no longer restricts access to s2",
             "If x holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the resource",
             // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
             "o.inner.r is assigned other.r's immutable reference",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If o.inner.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t"
         ],
-        must_not_contain: &[],
+        must_not_contain: &["If y.part holds"],
     },
     TooltipExpect {
         name: "stored_borrow_moved_in_arm_1198",
@@ -22601,7 +22675,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "rb holds an immutable reference; it can read the borrowed resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from c to rc: bump's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
             "c's value is mutably borrowed; c can't be used until the borrow ends. c stays borrowed while rc is in use",
-            "If rc holds a mutable borrow affecting c, that borrow ends here. It no longer restricts access to c",
+            // intR10 (bkfix 2): migrated from the hedge "If rc holds …": rc still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If rc holds a mutable borrow affecting c, that borrow ends here. It no longer restricts access to c"
+            "rc's mutable borrow of c ends. This borrow no longer restricts access to c",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from d to rd: downgrade's signature gives the reference it returns the same lifetime as its argument"
             "rd's mutable borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Mutable borrow from v to x: x is a reference copied out of the value first returned"
@@ -27390,7 +27465,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,H2,R1): "it's immutable borrow ends"
             // `used_after`: it2 still holds v after e's end (#575).
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,R1,R2): "v's resource is no longer borrowed by e, but is still mutably borrowed by it2"
-            "If it2 holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // intR10 (bkfix 2): migrated from the hedge "If it2 holds …": it2 still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If it2 holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "it2's mutable borrow of v ends. This borrow no longer restricts access to v",
         ],
         must_not_contain: &[
             "it's mutable borrow of v ends",
@@ -27410,7 +27486,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // lfG1 (K10): migrated from the hedge "If c holds …": c's value can carry no loan but this one (the facts' holders), so the end is stated; was "If c holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
             "c's shared borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; MOVE.R1,R3): "Move from o to unwrap"
-            "If e holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            // intR10 (bkfix 2): migrated from the hedge "If e holds …": e still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If e holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
+            "e's mutable borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Move from it to copied"
             // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
             "Immutable borrow from a1 to c: next's signature gives the value it returns the same lifetime as the references stored in the value it was called on; unwrap passes the borrow on",
@@ -30546,6 +30623,531 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "Depending on which alternative matched, (temporary) either has nothing left to drop or still owns part of its value, which is dropped with it"
         ],
         must_not_contain: &[],
+    },    TooltipExpect {
+        name: "shared_column_let_new_binding",
+        // lfS: each later `let` (k, t, p) is a new variable sharing the
+        // earlier one's column, after that one's storage ended (MIR: a
+        // separate local, StorageDead before it). Its first value is a
+        // binding. The first `let` of each name says the same; only m's
+        // `m = 2` assigns a new value.
+        must_contain: &[
+            "k is bound to a copyable value",
+            "t.1 is bound to a copyable value",
+            "p.n is bound to a copyable value",
+            "m is assigned a new value",
+        ],
+        must_not_contain: &[
+            "=k is assigned a new value",
+            "=t.1 is assigned a new value",
+            "=p.n is assigned a new value",
+        ],
+    },
+    TooltipExpect {
+        name: "deref_coercion_holders",
+        // lfS: std's `Deref::deref` result, a deref coercion's, holds the
+        // loan its argument holds (`fn deref(&self) -> &Target`; String,
+        // Vec and Box return a reference into what the argument points
+        // to). The field, binding or tuple part it is stored in holds the
+        // borrow: no "If t holds" hedge, and v's lend names t.b, which
+        // holds `&v`, not t.a.
+        must_contain: &[
+            "t.a's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "t.b's shared borrow of v ends. This borrow no longer restricts access to v. Ending the borrow doesn't move the resource",
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "p.0's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "p.1's shared borrow of v ends. This borrow no longer restricts access to v. Ending the borrow doesn't move the resource",
+            "r's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "Immutable borrow from s to r",
+            "Mutable borrow from s to r",
+        ],
+        must_not_contain: &[
+            "If t holds",
+            "If r holds",
+            "If p.0 holds",
+            "If p.1 holds",
+            "v's resource is immutably borrowed by t.a",
+        ],
+    },
+    TooltipExpect {
+        name: "field_lenders_1354",
+        // lfS: `Two { a: &s1, b: &s1 }` with `&str` fields stores each
+        // deref coercion's result in its field, which holds that loan, so
+        // each field's borrow end is its own (was "If d holds …").
+        must_contain: &[
+            "d.a's shared borrow of s1 ends. This borrow no longer restricts access to s1. Ending the borrow doesn't move the resource",
+            "d.b's shared borrow of s1 ends. This borrow no longer restricts access to s1. Ending the borrow doesn't move the resource",
+            "e.a's shared borrow of s1 ends. This borrow no longer restricts access to s1. Ending the borrow doesn't move the resource",
+            "e.b's shared borrow of s1 ends. This borrow no longer restricts access to s1. Ending the borrow doesn't move the resource",
+        ],
+        must_not_contain: &["If d holds", "If e holds"],
+    },
+    // crfix2 (CR11): a call mark under shadowing names the column's label,
+    // `a₂`, not the moved-from `a` (rustc: the first `a` is moved at L4).
+    TooltipExpect {
+        name: "crfix2_shadow_swap",
+        must_contain: &[
+            "println! borrows a₂ for formatting through an implicit shared reference, so a₂ isn't moved",
+            "println! borrows b₂ for formatting through an implicit shared reference, so b₂ isn't moved",
+        ],
+        must_not_contain: &["so a isn't moved", "so b isn't moved", "println! borrows a for", "println! borrows b for"],
+    },
+    TooltipExpect {
+        name: "crfix2_shadow_clone",
+        must_contain: &[
+            "s₂ is passed to clone by shared reference (as self, implicitly borrowed). clone may read it",
+            "println! borrows s₂ for formatting through an implicit shared reference, so s₂ isn't moved",
+            "println! borrows t₂ for formatting through an implicit shared reference, so t₂ isn't moved",
+        ],
+        must_not_contain: &["^s is passed to clone", "so s isn't moved", "so t isn't moved"],
+    },
+    // crfix2 (CR12): a two-phase borrow is only reserved until its call
+    // starts (MIR's activation point); the place can still be read then.
+    TooltipExpect {
+        name: "crfix2_twophase_push_len",
+        must_contain: &[
+            "v's resource is reserved for a mutable borrow by push: until that call starts, v can still be read (as len does here), but not changed or moved; once it starts, v can't be used while the borrow is live",
+            "v stays reserved for a mutable borrow by push",
+            "The resource r points to is reserved for a mutable borrow by push through r: until that call starts, it can still be read through r (as len does here), but not changed; once it starts, r can't be used while the borrow is live",
+            "*r stays reserved for a mutable borrow by push",
+            // (The control: nothing reads u before push starts.)
+            "u's resource is mutably borrowed by push; u can't be used while the borrow is live",
+        ],
+        must_not_contain: &[
+            "v's resource is mutably borrowed by push; v can't be used while the borrow is live",
+            "The borrow checker keeps v borrowed while push is in use",
+            "The resource r points to is mutably borrowed by push through r; r can't be used while the borrow is live",
+            "The borrow checker keeps r borrowed while push is in use",
+            // (The end of push's loan is not len's.)
+            "no longer mutably borrowed. This borrow ends when len returns",
+        ],
+    },
+    TooltipExpect {
+        name: "crfix2_twophase_index",
+        must_contain: &[
+            "v's resource is reserved for a mutable borrow by push: until that call starts, v can still be read (as the indexing v[0] does here), but not changed or moved; once it starts, v can't be used while the borrow is live",
+            "v stays reserved for a mutable borrow by push",
+        ],
+        must_not_contain: &[
+            "v's resource is mutably borrowed by push; v can't be used while the borrow is live",
+            "The borrow checker keeps v borrowed while push is in use",
+        ],
+    },
+    TooltipExpect {
+        name: "crfix2_twophase_multirow",
+        must_contain: &[
+            "v's resource is reserved for a mutable borrow by insert: until that call starts, v can still be read (as len does here), but not changed or moved; once it starts, v can't be used while the borrow is live",
+            "v stays reserved for a mutable borrow by insert",
+        ],
+        must_not_contain: &[
+            "v's resource is mutably borrowed by insert; v can't be used while the borrow is live",
+            "The borrow checker keeps v borrowed while insert is in use",
+        ],
+    },
+    // crfix2 (CR13): `&*p` borrows what the raw pointer points to, not p.
+    TooltipExpect {
+        name: "crfix2_rawptr_len",
+        must_contain: &["*p is immutably borrowed by len through the raw pointer p; p itself isn't borrowed"],
+        must_not_contain: &[
+            "p's value is immutably borrowed by len",
+            "p is read-only while the borrow is live",
+            "p's value is no longer immutably borrowed",
+            "borrow of p that len took",
+        ],
+    },
+    // crfix2 (CR16, D13/D19): a literal pattern's desugared `eq` isn't named.
+    TooltipExpect {
+        name: "crfix2_strlit_arm",
+        must_contain: &[
+            "A shared reference through w is passed to the pattern comparison. The pattern comparison may read through it",
+            "The string slice returned by s.as_str is compared with the string literal in the pattern",
+        ],
+        must_not_contain: &["eq receives", "by eq", "passed to eq", "eq no longer borrows"],
+    },
+    TooltipExpect {
+        name: "crfix2_strlit_arm_ref",
+        must_contain: &["This borrow ends when the pattern comparison has been evaluated"],
+        must_not_contain: &["eq receives", "by eq", "passed to eq", "eq no longer borrows"],
+    },
+    // crfix2 (CR20): `_0` and `_1` are the student's variables.
+    TooltipExpect {
+        name: "crfix2_underscore_names",
+        must_contain: &[
+            "Immutable borrow from _0 to _1",
+            "_0's resource is immutably borrowed by _1; _0 is read-only while the borrow is live",
+            "The resource _1 points to is immutably borrowed by len",
+        ],
+        must_not_contain: &["_0 is borrowed here", "_1 is immutably borrowed by len", "_1 is read-only while the borrow is live"],
+    },
+    // crfix2 (CR25): the guard passes a reference to o's payload.
+    TooltipExpect {
+        name: "crfix2_guard_payload_len",
+        must_contain: &["A shared reference to the Some payload of o is passed to len. len may read it"],
+        must_not_contain: &["o is passed to len by shared reference"],
+    },
+    // crfix2 (CR26): the `Iter` v.iter returned holds the borrow, not iter.
+    TooltipExpect {
+        name: "crfix2_iter_chain_holder",
+        must_contain: &["The Iter returned by v.iter holds a shared borrow"],
+        must_not_contain: &["variables. iter holds a shared borrow", "until iter returns"],
+    },
+    // crfix2 (CR31): no `arr[_]`.
+    TooltipExpect {
+        name: "crfix2_repeat_array_slot",
+        must_contain: &["t's resource is immutably borrowed by an element of arr; t is read-only while the borrow is live"],
+        must_not_contain: &["arr[_]"],
+    },
+    // crfix2 (CR74): MIR's "1 from the end" is the last element.
+    TooltipExpect {
+        name: "crfix2_slice_from_end",
+        must_contain: &[
+            "z is a shared reference to the caller's value (initially the last element of *v)",
+            "p is a shared reference to the caller's value (initially the second-to-last element of *v)",
+            "q is a shared reference to the caller's value (initially the last element of *v)",
+        ],
+        must_not_contain: &["element 1 from the end", "element 2 from the end"],
+    },
+    // nrfix2 (#1717): a reference re-pointed while a two-phase borrow
+    // through it is only reserved (rustc accepts each: reads through it
+    // before the re-point, E0499 for a write, then free use). Its lend
+    // says what the reservation allows; the re-point is not the end of
+    // the call's borrow, which hasn't begun and still gets the old
+    // reference (the call pushes onto a, c, e, g).
+    TooltipExpect {
+        name: "nrfix2_twophase_repoint",
+        must_contain: &[
+            "The resource q points to is reserved for a mutable borrow by push through q: until q is made to point elsewhere or that call starts, it can still be read through q, but not changed",
+            "q is given a new reference before push starts, so the reservation for push no longer restricts q; later uses of q go through the new reference",
+            "push still gets a mutable reference to the resource q pointed to before",
+            "The resource p points to is reserved for a mutable borrow by add through p: until p is made to point elsewhere or that call starts, it can still be read through p, but not changed",
+            "p is given a new reference before add starts, so the reservation for add no longer restricts p; later uses of p go through the new reference",
+            "The resource h.r points to is reserved for a mutable borrow by push through h.r: until h.r is made to point elsewhere or that call starts, it can still be read through h.r, but not changed",
+            "h.r is given a new reference before push starts, so the reservation for push no longer restricts h.r; later uses of h.r go through the new reference",
+            "The resource m points to is reserved for a mutable borrow by push through m: until m is made to point elsewhere or that call starts, it can still be read through m (as len does here), but not changed",
+            "m is given a new reference before push starts, so the reservation for push no longer restricts m; later uses of m go through the new reference",
+        ],
+        must_not_contain: &[
+            "The resource q points to is mutably borrowed by push through q; q can't be used while the borrow is live",
+            "The resource p points to is mutably borrowed by add through p; p can't be used while the borrow is live",
+            "the reference m holds can't be used while the borrow is live",
+            // (len reads b through h.r, not the reserved e.)
+            "it can still be read through h.r (as len does here)",
+            "This is the end of the borrow push took",
+            "This is the end of the borrow add took",
+            "push no longer borrows the resource h.r points to",
+        ],
+    },
+    // nrfix2 (D19/D52): operators and desugared calls named as written.
+    TooltipExpect {
+        name: "nrfix2_operator_calls",
+        must_contain: &[
+            "The result of s + \"!\" is this branch's value; it is stored in r after the branches join",
+            "The compound assignment *r += \"c\" no longer borrows the resource r points to",
+            // (intR10: crfix3's `one_line` writes the multi-line index as
+            // the student would on one line, no space inside the brackets.)
+            "slots stays borrowed while the indexing slots[*slots[0]] uses it",
+            "The + operator: The String returned by String::from is passed to the + operator",
+            "t is passed to the + operator by shared reference",
+            "The compound assignment *r += \"c\" may read or write through it (mutable reborrow — r can't be used until the compound assignment *r += \"c\" has been evaluated)",
+        ],
+        must_not_contain: &["The result of the call to +", "add_assign", "until index returns", "passed to +", "+ may read", "+= \"c\" returns", "slots[ *slots[0] ]"],
+    },
+    // nrfix2: a binding the student named `_5` is not MIR's temporary `_5`
+    // (the `make("b")` temporary): the temporary's drop isn't `_5`'s.
+    TooltipExpect {
+        name: "nrfix2_underscore_temp",
+        must_contain: &["(temporary), the temporary created by make(\"b\"), is dropped here"],
+        must_not_contain: &["The temporary value is dropped here"],
+    },
+    // ─── crfix1 ───────────────────────────────────────────────────────
+    // #2018 (CR01): a Box-linked list walked in a loop used to recurse
+    // forever in Flow::value (stack overflow after minutes). The pins are
+    // true texts of the render: n.next is moved out, so only n.val and the
+    // Box's allocation are dropped at the end of each pass.
+    TooltipExpect {
+        name: "box_list_while_let_2018",
+        must_contain: &[
+            "Part of n's resource (n.next) is moved to cur",
+            "n goes out of scope at the end of each pass. n.next was moved out earlier, so only n.val is dropped. The Box's heap allocation is freed.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "box_list_while_let_link_only_2018",
+        must_contain: &[
+            "n goes out of scope at the end of each pass. n.next was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cons_list_while_let_2018",
+        must_contain: &[
+            "Part of rest's resource (*rest) is moved to list",
+            "rest goes out of scope at the end of each pass. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
+        ],
+        must_not_contain: &[],
+    },
+    // CR17: a trait's provided method is drawn (greet's n and self).
+    TooltipExpect {
+        name: "trait_default_method_drawn",
+        must_contain: &[
+            "n receives the value returned by self.name",
+            "n goes out of scope. No resource is dropped: its value was moved into n + \"!\" at L6.",
+        ],
+        must_not_contain: &[],
+    },
+    // CR19: `if let Some(Pair { a, b: _ }) = Some(p)`: a takes p.a from the
+    // `Some(p)` temporary (component_dests didn't look through the
+    // `Downcast` of `(tmp as Some).0.a`); `b: _` binds nothing, so p.b is
+    // dropped with the temporary.
+    TooltipExpect {
+        name: "enum_payload_destructure_temp",
+        must_contain: &[
+            "p.a goes into the temporary created by Some(p), and a takes it from there.",
+            "p.b goes into the temporary created by Some(p); no binding takes it, so it is dropped with the temporary.",
+        ],
+        must_not_contain: &["p.a goes into the temporary created by Some(p); no binding takes it"],
+    },
+    // CR22: a loop over a constant non-empty range is certain to run its
+    // first pass; with the `break` it runs exactly once.
+    TooltipExpect {
+        name: "const_range_loop_enters",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
+    TooltipExpect {
+        name: "const_range_loop_enters_second",
+        must_contain: &[
+            "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)",
+            "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
+        ],
+        must_not_contain: &["may not run at all"],
+    },
+    // CR22: `1..=1` is `RangeInclusive::new(1, 1)`, non-empty; s is moved on
+    // every path, so nothing is left for its scope end.
+    TooltipExpect {
+        name: "inclusive_range_loop_enters",
+        must_contain: &[
+            "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)",
+            "s goes out of scope. No resource is dropped: its value was moved out earlier.",
+        ],
+        must_not_contain: &["may not run at all", "s may have been moved out", "runtime drop flag"],
+    },
+    // CR22 control: `0..n` may be empty.
+    TooltipExpect {
+        name: "param_range_loop_may_skip",
+        must_contain: &["(RustViz draws one pass through this loop, which may not run at all.)"],
+        must_not_contain: &["it never runs a second"],
+    },
+    // CR22: `for _ in 0..1 { ..; break; }` (in_loop) and `while true { if c
+    // { ..; break; } else { break; } }` (while_both_break) both enter.
+    TooltipExpect {
+        name: "one_line_join_below_1392",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
+    // CR22: first_iteration's `for _ in 0..2 { s = String::new(); break; }`
+    // assigns s on its one pass.
+    TooltipExpect {
+        name: "issue_1909_review_drop",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
+    TooltipExpect {
+        name: "loop_break_join_1296",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
+    // crfix3 (CR24): the dot's own local decides "at the end of each
+    // pass": the block's g is dropped once; the loop's g each pass.
+    TooltipExpect {
+        name: "crfix3_scope_end_same_name_loop",
+        must_contain: &[
+            "g goes out of scope. Its resource is dropped.",
+            "g goes out of scope at the end of each pass. Its resource is dropped.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "crfix3_scope_end_refcell_arms",
+        must_contain: &[
+            "g goes out of scope. Its resource is dropped, but not the data it borrowed.",
+            "g goes out of scope at the end of each pass. Its resource is dropped, but not the data it borrowed.",
+        ],
+        // (The arms' guards are dropped once, at their arm's end, L10 and L13;
+        // the base said "each pass" for both.)
+        must_not_contain: &[],
+    },
+    // crfix3 (CR21): each Rc<String> local's drop says what dropping an Rc
+    // does; a plain String's drop doesn't.
+    TooltipExpect {
+        name: "crfix3_rc_drop_note_sibling",
+        must_contain: &["s goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc)."],
+        must_not_contain: &["=s goes out of scope. Its resource is dropped."],
+    },
+    // (A control as much as a pin: the base passes it too, since c()'s
+    // String s line is the one the base wrongly gave b's else-arm s. The
+    // else arm's missing note is pinned by crfix3_rc_drop_note_sibling.)
+    TooltipExpect {
+        name: "crfix3_rc_drop_note_clone_sibling",
+        must_contain: &[
+            "s goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
+            // c()'s s is a String: its drop frees it.
+            "s goes out of scope. Its resource is dropped.",
+        ],
+        must_not_contain: &[],
+    },
+    // crfix3 (CR15): a labeled exit leaves the inner loop for the outer.
+    TooltipExpect {
+        name: "crfix3_labeled_continue_break",
+        must_contain: &[
+            "If the outer loop `'rows` goes on through the `continue` at L9 (leaving this loop), j goes out of scope here.",
+            "If the outer loop `'rows` ends through the `break` at L10 (leaving this loop too), j goes out of scope here.",
+            // (i and row belong to 'rows itself: "the loop" is theirs.)
+            "If the loop goes on through the `continue` at L9, i goes out of scope here.",
+            "If the loop ends through the `break` at L10, row goes out of scope here; row's resource is dropped here",
+        ],
+        must_not_contain: &[
+            "If the loop goes on through the `continue` at L9, j goes out of scope here.",
+            "If the loop ends through the `break` at L10, j goes out of scope here.",
+        ],
+    },
+    // crfix3 (CR23): `s.value == "a"` only runs when `y.len() < 10` is true.
+    // (The qualified lines read "If `y.len() < 10` is true: …", which this
+    // harness's tag stripping cuts at the `<`; the false unqualified and
+    // If-path forms are forbidden instead.)
+    TooltipExpect {
+        name: "crfix3_cond_and_legs",
+        must_contain: &[],
+        must_not_contain: &[
+            "=s.value's resource is immutably borrowed by ==; s.value is read-only while the borrow is live.",
+            "^On the If path: s.value's resource is no longer immutably borrowed",
+            "^On the If path: This borrow ends when the comparison",
+        ],
+    },
+    // crfix3 (CR18): a guarded arm's label carries its guard.
+    TooltipExpect {
+        name: "crfix3_guard_arm_label",
+        must_contain: &[
+            "On the Some(s) if s.len() > 3 path, the Some payload of o was moved to s at L6; on the Some(s) path, the Some payload of o was moved to s at L7; on the None path, nothing was moved out of o: None carries no payload. The borrow checker treats o as partly moved after the branches join, so o can't be used as a whole",
+        ],
+        must_not_contain: &["On the Some(s) path, the Some payload of o was moved to s at L6"],
+    },
+    TooltipExpect {
+        name: "match_guard_reads_binding",
+        must_contain: &["On the Some(t) if t.len() > 2 path: Move from the Some payload of opt to t."],
+        must_not_contain: &["On the Some(t) path, the Some payload of opt was moved to t at L4"],
+    },
+    TooltipExpect {
+        name: "match_guard_temporary_1167",
+        must_contain: &[
+            // (The guard's temporary is dropped once the guard has run,
+            // whether it was true or false: on both Some(c) arms' paths.)
+            "On the Some(c) and Some(c) if c.to_lowercase() == \"quit\" paths: (temporary), the temporary created by c.to_lowercase(), is dropped here.",
+        ],
+        must_not_contain: &["On the Some(c) path, the Some payload of cmd was moved to c at L8"],
+    },
+    // crfix3 (CR18): a pattern over several lines is labelled on one line.
+    TooltipExpect {
+        name: "crfix3_multiline_pattern_label",
+        must_contain: &["On the Some(s) path: Move from the Some payload of o to s."],
+        must_not_contain: &["Some(\n"],
+    },
+    // crfix3 (CR14, CR18b): `&v\n[0]` borrows v for first on the
+    // statement's last row, with the borrow arrow, as `&v[0]` does.
+    TooltipExpect {
+        name: "crfix3_index_borrow_two_lines",
+        must_contain: &[
+            "Immutable borrow from v to first",
+            "v is passed to the indexing v[0] by shared reference. The indexing v[0] may read it",
+        ],
+        must_not_contain: &["v [0]"],
+    },
+    // crfix3 (D71.3): an `if` without `else` has no Else path.
+    TooltipExpect {
+        name: "crfix3_if_no_else_label",
+        must_contain: &[
+            "If the condition is false: Move from s to t.",
+            "This segment is for the path where the condition is false.",
+        ],
+        must_not_contain: &["the Else path", "the else branch"],
+    },
+    // crfix3 (D71.3): an `if let` without `else` is where the pattern
+    // doesn't match (it has no condition to be false, and no Else path).
+    TooltipExpect {
+        name: "crfix3_if_let_no_else_label",
+        must_contain: &[
+            "On the If let path, field 1 of the Cons payload of list was moved to rest at L8; on the path where the pattern doesn't match, nothing was moved out of list. The borrow checker treats list as partly moved after the branches join, so list can't be used as a whole",
+            "This segment is for the path where the pattern doesn't match.",
+        ],
+        must_not_contain: &["the Else path", "the else branch", "the condition is false"],
+    },
+    // crfix3 (CR27): one period where the dead-loan note ("On this path,
+    // …") is joined to the scope end's sentence, not "at L5..".
+    TooltipExpect {
+        name: "box_rebox_contents_1423",
+        must_contain: &["s goes out of scope. No resource is dropped: its value was moved to Box::new() at L5. On this path, *b's value is dropped here."],
+        must_not_contain: &["at L5.."],
+    },
+    TooltipExpect {
+        name: "tuple_scrutinee_var_field_977",
+        must_contain: &["x goes out of scope. No resource is dropped: its value was moved out at L13. On this path, the initialized parts remaining in *b are dropped here."],
+        must_not_contain: &["at L13.."],
+    },
+    // crfix3 (CR30): `return S { a: s }` is one move of s, said once.
+    TooltipExpect {
+        name: "crfix3_return_struct_field_move",
+        must_contain: &["If the function returns through the `return` at L7: Move from s to field a of the return value for the caller."],
+        must_not_contain: &["the value previously taken from s is returned to"],
+    },
+    // crfix3 (D71.3): two `if`s without `else` in a row: the path where both
+    // are false is said by its clause, not by "Else / Else" nor the
+    // internal "condition false" token.
+    TooltipExpect {
+        name: "block_break_and_tail_move_1504",
+        must_contain: &["If both conditions are false: the value being prepared for t4 receives the value returned by String::from."],
+        must_not_contain: &["On the Else / Else path", "condition false /", "/ condition false"],
+    },
+    // crfix3 (D71.3): "(on the path where the condition is false)" is a path,
+    // and merges with "(on the If path)" for the same note.
+    TooltipExpect {
+        name: "edition2024/temporary_drop_if_let_no_else",
+        must_contain: &["On the If path and the path where the condition is false: (temporary 3), the temporary created by boxed(), is dropped here."],
+        must_not_contain: &["On the If and Else paths: (temporary 3)", "is dropped here (on the path where the condition is false)."],
+    },
+    // ─── intR10 (merge) ───────────────────────────────────────────────
+    // bkfix 2's definite release ("x's shared borrow of v ends") only for a
+    // holder that still refers to the lender where the loan ends. These
+    // holders were given another reference after the lend, by a call that
+    // may store one into them (`point(&mut hold, &t)`, `h2.set(&s)`,
+    // `put(&mut m, x)`: their signatures tie the new reference to the
+    // holder's lifetime), by a store into the struct around them
+    // (`o.inner = other`), or bound on either of two or-pattern
+    // alternatives (`Ok(t) | Err(t)`): the old loan lasts only through the
+    // holder's lifetime (D2), so "hold.r's shared borrow of s ends" is
+    // false (or not known) there. The hedge stays. Fails on bkfix.
+    TooltipExpect {
+        name: "borrow_stored_by_call",
+        must_contain: &["If hold.r holds a shared borrow affecting s, that borrow ends here"],
+        must_not_contain: &["hold.r's shared borrow of s ends", "h2.r's shared borrow of u ends", "m.r's mutable borrow of a ends"],
+    },
+    TooltipExpect {
+        name: "holder_moved_borrow_1198_1199",
+        must_contain: &[],
+        must_not_contain: &["o.inner.r's shared borrow of s ends"],
+    },
+    TooltipExpect {
+        name: "or_pattern_arms",
+        must_contain: &[],
+        must_not_contain: &["t's shared borrow of the Err payload of r ends"],
+    },
+    // (And bkfix 2's true definite releases stay: a binding the match
+    // gives the scrutinee's reference to, `Some(a) => a.push('!')` of
+    // `match x.as_mut()`, whose reborrow `&mut *a` for push gives a no
+    // other value.)
+    TooltipExpect {
+        name: "match_call_borrow_arms",
+        must_contain: &["a's mutable borrow of x ends", "b's mutable borrow of v ends", "c's mutable borrow of w ends"],
+        must_not_contain: &[],
     },
 ];
 
@@ -31593,22 +32195,6 @@ fn assert_loop_exhaustion_path(body_end: usize, close: usize, break_ends: &[usiz
     }
 }
 
-fn assert_iterator_exhaustion_connector(tl: &str, body_end: usize, close: usize) {
-    // The MIR passes a copy of xs to IntoIterator. The None successor
-    // exits with the iterator's loan, long after that last read of xs.
-    let start = format!("xs@L{body_end}:dot:branch_join");
-    let end = format!("xs@L{close}:dot:");
-    let [(_, _, (x, _), (start_y, _))] = rv_elements(tl, &start).try_into().unwrap_or_else(|dots: Vec<_>|
-        panic!("expected one exhaustion marker, got {dots:?}"));
-    let end = rv_elements(tl, &end).into_iter().find(|d| d.1.contains("its shared borrow ends"))
-        .expect("the iterator releases the shared borrow at the close");
-    assert!(!end.1.contains("xs's immutable borrow ends"));
-    let pieces = rv_elements(tl, &format!("xs@L{body_end}-{close}:line:partial_privilege"));
-    assert!(pieces.iter().any(|p| p.2.0 <= x && x <= p.2.1 && p.3 == (start_y, end.3.0)
-        && p.1.contains("iterator carries the borrow") && !p.1.contains("xs holds")), "{pieces:?}");
-    assert!(rv_elements(tl, "xs@").iter().all(|e| !e.0.contains(":bracket:") || e.3.1 <= start_y || e.3.0 >= end.3.0));
-}
-
 /// #1866's review, after design Q1 (P1-6B): `let maybe = if choose {
 /// v.first() } else { None };` gets a row per arm, and the `if choose`
 /// arm's leg reads its own cell after the arm's code: v stays borrowed
@@ -31888,7 +32474,7 @@ fn enum_payload_drop_flags_follow_the_exit_1904() {
     // The residual and success exits both test the remaining Some payload's
     // flag in ElaborateDrops.
     check_review_tip(&svg, "maybe@L18:dot:exit_path_drop", &[
-        "On the early-return path through the `?` expression at L18:C5, maybe goes out of scope. A value inside maybe may have been moved out above. Rust uses drop flags to drop the values that are still there.",
+        "On the early-return path through the `?` expression at L18, maybe goes out of scope. A value inside maybe may have been moved out above. Rust uses drop flags to drop the values that are still there.",
         "For Some, a runtime drop flag tracks whether maybe still holds its String payload.",
     ], &["maybe's resource (including the String it holds, if any) is dropped."]);
 }
@@ -32221,7 +32807,7 @@ fn one_line_arms_review_1871() {
     check_review_tip(&tl, residual,
         // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
         &[retired("If the `?` here returns early, s's resource is dropped"), retired("If the `?` succeeds, s's resource isn't dropped here"),
-          "On the early-return path through the `?` expression at L37:C20, s goes out of scope here; s's resource is dropped here"],
+          "On the early-return path through the `?` expression at L37, s goes out of scope here; s's resource is dropped here"],
         &[]);
     assert!(y_of("s@L37:dot:branch") <= y_of(residual));
     check_review_tip(&tl, "s@L37-38:line:partial_privilege", &["r holds a shared borrow"], &["no longer immutably borrowed"]);
@@ -33168,12 +33754,19 @@ fn assert_well_formed(name: &str, rv: &Rustviz) {
         crossed
     );
     let stacked = stacked_segments(&timeline);
-    assert!(
-        stacked.is_empty(),
-        "{}: column segments with different tooltips drawn over the same rows: {:?}",
-        name,
-        stacked
-    );
+    // (D73.4: a fixture listed for this check still runs every other one,
+    // and must still fail this one, else its entry is stale.)
+    match KNOWN_WELL_FORMED_FAILURES.iter().find(|(n, what, _)| *n == name && *what == STACKED_SEGMENTS) {
+        Some((_, _, issue)) => assert!(!stacked.is_empty(),
+            "{name}: no longer draws stacked segments; remove it from KNOWN_WELL_FORMED_FAILURES (and close #{issue} if it is fixed)"),
+        None => assert!(
+            stacked.is_empty(),
+            "{}: {}: {:?}",
+            name,
+            STACKED_SEGMENTS,
+            stacked
+        ),
+    }
     let shared = shared_dot_points(&timeline);
     assert!(
         shared.is_empty(),
@@ -34422,11 +35015,13 @@ fn is_end_qualifier(line: &str) -> bool {
     // (Each may carry the end's path qualifier, G3: "On the Else path: ",
     // "On the path that leaves the loop: ", "If the pattern doesn't
     // match: ", "On one path inside this macro invocation: ".)
-    let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern"))
+    let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern") || *q == "If the condition is false")
         .map_or(line, |(_, rest)| rest);
     // (cx-rv3-ends1: REL.C3's reason clauses, one per template, `end_why_line`.)
     line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
         || line.starts_with("The borrow ended here; ")
+        // (bkfix 13: `EndWhy::LastUsedAt`, "The borrow ended after h's last use at L4 on this path.")
+        || line.starts_with("The borrow ended after ")
         || line.ends_with(" uses this borrow for the last time here.")
         || line.ends_with(" isn't used while it holds this borrow, so the borrow ends right away.")
         || line.starts_with("This borrow was last used at L")
@@ -34474,6 +35069,8 @@ fn names_in(text: &str, name: &str) -> bool {
 fn lifecycle_clause_is(line: &str, text: &str) -> bool {
     let line = if line.starts_with("On the path that leaves the loop: ") {
         &line["On the path that leaves the loop: ".len()..]
+    } else if let Some(clause) = no_else_clause(line) {
+        clause
     } else if line.starts_with("On the ") {
         line.split_once(" path: ").map_or(line, |(_, clause)| clause)
     } else { line.strip_prefix("On an outgoing branch: ")
@@ -34494,10 +35091,17 @@ fn dots_listing_lifecycle(svg: &str, text: &str) -> Vec<(f64, f64)> {
 
 // A recovery-only dot may add its proven previous holder. A call dot
 // which also starts and ends another borrow is a different event.
+/// D71.3: the clause after the path qualifier of an `if` without `else`
+/// ("If the condition is false: …", "If the pattern doesn't match: …"),
+/// which names its path as "On the Else path: …" did.
+fn no_else_clause(line: &str) -> Option<&str> {
+    line.strip_prefix("If the condition is false: ").or_else(|| line.strip_prefix("If the pattern doesn't match: "))
+}
+
 fn dots_with_lifecycle(svg: &str, text: &str) -> Vec<(f64, f64)> {
     dots_where(svg, |lines| lines.iter().any(|line| lifecycle_clause_is(line, text))
         && lines.iter().filter(|line| !is_approx_note(line)).all(|line| {
-            let clause = if line.starts_with("On the ") {
+            let clause = if let Some(clause) = no_else_clause(line) { clause } else if line.starts_with("On the ") {
                 line.split_once(" path: ").map_or(line.as_str(), |(_, clause)| clause)
             } else { line.as_str() };
             lifecycle_clause_is(line, text) || clause.starts_with("This loan was held in ")
@@ -34693,7 +35297,7 @@ fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
             "the G6 head-row wording is back for {lender}");
     }
     // D39: migrated; the `break` arm's end names the iterator as the holder last used at the head (D12).
-    let d_ends: Vec<f64> = dots_with_all(&timeline, &["v's resource is no longer immutably borrowed", "it was last used at L19 by its holder, the `for` loop's iterator, on this path"])
+    let d_ends: Vec<f64> = dots_with_all(&timeline, &["v's resource is no longer immutably borrowed", "The borrow ended after the `for` loop's iterator's last use at L19 on this path"])
         .into_iter().map(|p| p.1).collect();
     let (brk, cont) = (code_row_y(&code, "0 => break,"), code_row_y(&code, "1 => continue,"));
     assert!(d_ends.iter().any(|y| (y - brk).abs() < 1.0), "d's borrow doesn't end in the `break` arm (y={brk}): {d_ends:?}");
@@ -34755,7 +35359,7 @@ fn a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm() {
     // D39: migrated; the iterator's loan ends on the leaving path as soon as the `if` arm is
     // entered (the iterator's last use is the loop head), so it is stated on the `if` row for
     // that path (D12 wording).
-    let loop_ends = dots_with_all(&timeline, &["On the If path: v's resource is no longer immutably borrowed", "by its holder, the `for` loop's iterator, on this path"]);
+    let loop_ends = dots_with_all(&timeline, &["On the If path: v's resource is no longer immutably borrowed", "ended after the `for` loop's iterator's last use at"]);
     for row in [code_row_y(&code, "if v.len() > 1 {"), code_row_y(&code, "if d.len() > 1 {")] {
         assert!(loop_ends.iter().any(|p| p.1 > row - 1.0 && p.1 < row + 20.0), "missing iterator release at {row}: {loop_ends:?}");
     }
@@ -34886,10 +35490,11 @@ fn a_reused_name_keeps_the_earlier_borrows_end() {
         let ends = dots_listing_lifecycle(&timeline, &format!("{var}'s resource is no longer immutably borrowed"));
         assert!(ends.iter().any(|d| (d.1 - end_row).abs() < 1.0),
             "{var}: the earlier borrow doesn't end on its row (y={end_row}): {ends:?}");
-        // The renderer also ends the `if let` scrutinee's loan on the Else
-        // path at the join, labelled with that path: a different path's
-        // end, not a second one.
-        let other_path = dots_where(&timeline, |l| l.iter().any(|t| *t == format!("On the Else path: {var}'s resource is no longer immutably borrowed")));
+        // The renderer also ends the `if let` scrutinee's loan on the
+        // implicit-else path at the join, labelled with that path (D71.3:
+        // "If the pattern doesn't match: …"): a different path's end, not
+        // a second one.
+        let other_path = dots_where(&timeline, |l| l.iter().any(|t| *t == format!("If the pattern doesn't match: {var}'s resource is no longer immutably borrowed")));
         let early: Vec<_> = ends.iter().filter(|d| d.1 > end_row + 1.0 && d.1 < next_row - 1.0)
             .filter(|d| !(other_path.contains(d))).collect();
         assert!(early.is_empty(), "{var}: unborrowed again at {early:?}, between the borrow's end (y={end_row}) and the next event (y={next_row})");
@@ -34924,14 +35529,11 @@ fn each_variable_sharing_a_column_goes_out_of_scope() {
             ("u goes out of scope. Its resource is dropped.", &["println!(\"first {}\", u);", "println!(\"second {}\", u);"][..]),
             ("q goes out of scope. Its resource is dropped.", &["println!(\"first {}\", q);", "println!(\"second {}\", q);"][..]),
             ("p goes out of scope. Its resource is dropped.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
-            // D39: migrated; the first p's drop at L75 is stated on p's own
-            // dot ("p goes out of scope. Its resource is dropped.", above),
-            // which drops its fields: #931's fact holds. Single gives that
-            // p's field columns no scope-end dot of their own; their strokes
-            // ending with no mark are a geometry gap (R-required, listed under
-            // corpus_trunk_row_plan_geometry_1966, D29) (single renderer).
-            ("p.name goes out of scope. Its resource is dropped.", &["println!(\"second {} {}\", p.name, p.n);"][..]),
-            ("p.n goes out of scope", &["println!(\"second {} {}\", p.name, p.n);"][..]),
+            // lfR (R9, D29): each p keeps its own part columns' records, so
+            // the first p's fields get their scope-end dots too (they were a
+            // geometry gap under corpus_trunk_row_plan_geometry_1966).
+            ("p.name goes out of scope. Its resource is dropped.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
+            ("p.n goes out of scope", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
         ][..]),
         ("shared_column_match_arm", &[
             ("w goes out of scope", &["let w = &a;", "let w = &a;"][..]),
@@ -35415,7 +36017,8 @@ fn pattern_bound_references_keep_their_lenders_borrowed() {
     let used = code_row_y(&code, "println!(\"{}\", q);");
     // moving o's payload into x moves the reference (no new
     // loan of s); o's dot says s stays borrowed while x.part is in use.
-    let lent = dots_where(&timeline, |l| l.iter().any(|t| t == "s stays borrowed while x.part is in use."));
+    // (bkfix 3: in its hold-end bullet, said once.)
+    let lent = dots_where(&timeline, |l| l.iter().any(|t| t == "o stops using this reference; the borrow continues: s stays borrowed while x.part is in use."));
     // (The renderer draws the arm's move just below the row's fork dot.)
     let tolerance = 15.0;
     assert!(lent.len() == 1 && (lent[0].1 - bind).abs() < tolerance, "s isn't lent to x.part on the if-let row (y={bind}): {lent:?}");
@@ -37152,7 +37755,7 @@ fn single_source_text_port_pins_1966() {
             &["q stays borrowed while it1 is in use"],
             &["the shared borrow of q ends"]),
         ("loop_var_name_reuse", "q", Some(54),
-            &["On the path that leaves the loop", "no longer immutably borrowed", "last used at L52 by its holder it1"],
+            &["On the path that leaves the loop", "no longer immutably borrowed", "ended after it1's last use at L52"],
             &[]),
         ("loop_var_name_reuse", "it1", Some(52),
             &["(RustViz draws one pass through this loop"],
@@ -39052,13 +39655,16 @@ fn progen_1906_review_nested_iterator_return_keeps_item_column_open() {
     let svg = run_with_local_backend("approx_loop_nested_853").timeline_panel_string();
     check_review_tip(&svg, "row@L12:dot:static_lend", &["the resource row points to is immutably borrowed by iter"],
         &["has no further use of this reference"]);
-    // D39/D57: R-required (left failing): the inner iterator's loan of *row
-    // ends when it runs out at the inner loop's end (L14); single states only
-    // that it is kept "until the loop ends" (row@L12) and marks no end at L14.
-    // (lfG2: row's line ends at its last use, L12, so a mark at L14 would be
-    // an event on a dead column; the end needs a D46 home there.)
-    // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
-    check_review_tip(&svg, "row@L14:dot:static_reacquire", &[retired("iterator no longer borrows")], &[]);
+    // (D72.5, lfS re-judged: the inner iterator keeps what row points to
+    // borrowed until it runs out, and row@L12 says so ("keeps this borrow
+    // live until the loop ends"); the referent, an element of grid, is
+    // grid's column, which stays borrowed to L15. row itself isn't
+    // restricted: overwriting a `&T` while a reborrow of its referent is
+    // live is allowed, so its line ends at its last use (lfG2) and no
+    // mark at L14 says row is given back. The old R-required demand for a
+    // row@L14 reacquire is dropped.)
+    check_review_tip(&svg, "row@L12:dot:static_lend", &["The for loop's iterator keeps this borrow live until the loop ends"], &[]);
+    assert!(rv_elements(&svg, "row@L14:dot:static_reacquire").is_empty(), "row's own column is not lent to the inner iterator's exhaustion (D72.5)");
     check_review_tip(&svg, "grid@L15:dot:static_reacquire", &[
         // D39: retired; not in contract (marks carry no required release fact) (single renderer)
         retired("When the iterator runs out of items, its shared borrow of grid ends."),
@@ -39412,7 +40018,7 @@ fn issue_1955_handoff_and_release_tooltips() {
           "If the ? succeeds, m keeps this borrow: v stays borrowed while m is in use"],
         &["m's mutable borrow of v ends."]);
     check_review_tip(&residual, "v@L15:dot:owner_go_out_of_scope",
-        &["On the early-return `?` at L15:C17 path, the mutable borrow of v ends"], &["m's mutable borrow of v ends."]);
+        &["On the early-return `?` at L15 path, the mutable borrow of v ends"], &["m's mutable borrow of v ends."]);
 
     let parameter = run_with_local_backend("edition2024/progen_1906_1127_01_copied_parameter").timeline_panel_string();
     check_review_tip(&parameter, "s2@L28:dot:static_lend+static_reacquire",
@@ -39452,7 +40058,7 @@ fn issue_1955_copied_holder_releases_on_both_sibling_arms() {
     let bypass = rv_elements(&svg, "r>s@");
     assert!(bypass.iter().all(|(id, ..)| id.starts_with("r>s@L13:")), "{bypass:?}");
     check_review_tip(&svg, "r@L13:dot:", &["On the Else path: r's immutable borrow ends; this is the borrow of s"], &[]);
-    check_review_tip(&svg, "s@L13:dot:", &["On the Else path: s's resource is no longer immutably borrowed", "last used at L6 by its holder r"], &[]);
+    check_review_tip(&svg, "s@L13:dot:", &["On the Else path: s's resource is no longer immutably borrowed", "ended after r's last use at L6"], &[]);
     // D39: retired; contract fact REL.C2 is stated in other words (single renderer)
     check_review_tip(&svg, "r@L7:dot:", &[retired("r stops using its shared reference. The shared borrow of s remains live."),
         // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
@@ -39972,15 +40578,8 @@ fn facts_pin_guard_binding_and_let_else() {
 
 #[test]
 fn corpus_all_fixtures_produce_well_formed_svg() {
-    // D39: R-required (left failing; jg1 judged the remainder flip2 left):
-    // 17 fixtures whose branch hover polygon shows a different tooltip from
-    // its line, because the line also carries a D46 home statement ("At
-    // L12: on this path, … is dropped here", the for-loop iterator drops)
-    // that the polygon, the element a student hovers, lacks: the drop is
-    // then not visibly stated (every drop stated, D46); and 3 fixtures
-    // (destructuring_assign_block_1253, joined_call_histories_1884,
-    // maybe_held_if_1034) drawing two segments with different tooltips
-    // over the same rows of a column (single renderer).
+    // (D73.4: every fixture is checked; a failure of one listed in
+    // `KNOWN_WELL_FORMED_FAILURES` is accepted only as the listed one.)
     let skipped: Vec<&str> = SKIP_WELL_FORMED.iter().map(|(n, _)| *n).collect();
     let names: Vec<String> = all_fixtures().into_iter().filter(|n| !skipped.contains(&n.as_str())).collect();
     prerender(names.iter().map(|n| n.as_str()));
@@ -40020,6 +40619,10 @@ fn every_fixture_is_run_by_some_test() {
     for (name, why) in SKIP_WELL_FORMED {
         assert!(all.iter().any(|n| n == name), "SKIP_WELL_FORMED names {:?}, which is not a fixture", name);
         assert!(!why.trim().is_empty(), "SKIP_WELL_FORMED entry {:?} has no reason", name);
+    }
+    for (name, what, issue) in KNOWN_WELL_FORMED_FAILURES {
+        assert!(all.iter().any(|n| n == name), "KNOWN_WELL_FORMED_FAILURES names {:?}, which is not a fixture", name);
+        assert!(!what.trim().is_empty() && *issue > 0, "KNOWN_WELL_FORMED_FAILURES entry {:?} needs a failure and an issue", name);
     }
 }
 
@@ -42855,7 +43458,8 @@ fn a_column_lent_out_mutably_is_dotted_until_the_borrow_ends() {
         ("match_mut_ref_param_reborrow", &[
             // D39: migrated; the lender's dot says o's referent is borrowed by s (its arrow names
             // the Some payload of *o, G4).
-            ("A projected place of o is mutably borrowed by s; the borrowed place cannot be used while the borrow is live", "Some(s) => {", 0),
+            // (bkfix 6: the part named, never "A projected place of o".)
+            ("The Some payload of *o is mutably borrowed by s; the borrowed place cannot be used while the borrow is live", "Some(s) => {", 0),
             ("s no longer borrows the resource o points to", "s.push('!');", 0),
         ][..]),
     ] {
@@ -43744,7 +44348,8 @@ fn a_reference_out_of_a_loop_is_returned_at_the_receivers_last_use() {
     // end shares the join's mark; geoC words the release by its holder.)
     let end = rv_elements(&tl, "d@L42:dot:branch_join+conditional_release");
     assert_eq!(end.len(), 1);
-    assert_review_title(&end[0].1, &["On the Else path", "k's mutable borrow of d ends"], &["On the If path"]);
+    // (D71.3: the `if` has no `else`: "If the condition is false".)
+    assert_review_title(&end[0].1, &["If the condition is false", "k's mutable borrow of d ends"], &["On the If path", "On the Else path"]);
     assert_eq!(rv_elements(&tl, "d@L45:dot:mutable_reacquire")[0].3.0,
         code_row_y(&code, "println!(\"in loop: {}\", r);"));
 }
@@ -43976,14 +44581,14 @@ fn call_sites(tl: &str, call: &str) -> Vec<(f64, f64)> {
 /// on the `break` row, a row above the call that uses what it lent.
 #[test]
 fn loop_call_arg_borrows_end_at_the_call() {
-    // D39: R-required (left failing) for the shared cases (e, f): single
-    // marks the call to look only on the `break` row ("A shared reference
-    // through re is passed to look"), a row before the call runs, and not on
-    // the loop's `});` row where look runs and where e's borrow correctly
-    // ends (contract G6: a mark never anticipates a later effect; D42 call
-    // markers). The mutable cases pass: their break-row marker is the
-    // reborrow made for the argument, and the call is marked on `});`
-    // (single renderer).
+    // lfR (R5): the shared cases (e, f) were R-required: single marked the
+    // call to look only on the `break` row, a row before the call runs.
+    // The shared reborrow `&*re` made on the `break` row lives on to the
+    // call on the loop's `});` row (probes/r5_loop_arg.mir: `_4 =
+    // &(*_2)` at the break, `look(move _4)` spanning to the close), so re's
+    // column keeps a lane to that row (the reborrow lane) and the call's
+    // mark sits on re's dot there, with e's end (G6, D42). The mutable
+    // cases were already drawn so (single renderer).
     let rv = run_with_local_backend("loop_break_call_arg");
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     for (lender, kind, brk, call) in [
@@ -44001,9 +44606,9 @@ fn loop_call_arg_borrows_end_at_the_call() {
             .into_iter().map(|d| d.1).fold(f64::MIN, f64::max);
         // D39: migrated; single also marks the `break` row, where the
         // reborrow passed to the call is made ("A mutable reference through
-        // ra is passed to take, if the loop ended with break ra (mutable
-        // reborrow …)"); the call itself is the last marker, on the loop's
-        // `});` row, and the lender's end is on that row (single renderer).
+        // ra is made here for take's argument …", D72.4); the call itself
+        // is the last marker, on the loop's `});` row, and the lender's end
+        // is on that row (single renderer).
         let calls = call_sites(&tl, call);
         let last = calls.iter().map(|c| c.1).fold(f64::MIN, f64::max);
         assert!(
@@ -44040,7 +44645,7 @@ fn loop_break_row_returns_only_the_lenders_the_break_doesnt_carry() {
         for (l, r, bypass, carry) in [(l1, r1, "Else", "If"), (l2, r2, "If", "Else")] {
             check_review_tip(&tl, &format!("{l}@L{row}:dot:conditional_release"),
                 &[&format!("On the {bypass} path, {r}'s {kind} borrow of {l} ends"),
-                  &format!("On the {bypass} path, the borrow ended here")],
+                  &format!("On the {bypass} path, the borrow ended ")],
                 &["if the loop ended", "remains live", "is moved", &format!("On the {carry} path, {r}'s")]);
             check_review_tip(&tl, &format!("{r}@L{row}:dot:"),
                 &[&format!("On the {carry} path: {r} stops using its"), &format!("the borrow continues: {l} stays borrowed")],
@@ -44058,14 +44663,14 @@ fn loop_break_row_returns_only_the_lenders_the_break_doesnt_carry() {
 /// `break` row, a row above where the lender's borrow ends.
 #[test]
 fn loop_call_arg_unbranched_call_and_borrow_end_share_a_row() {
-    // D39: R-required (left failing) for the shared cases (e, f): single
-    // marks the call to look only on the `break` row ("A shared reference
-    // through re is passed to look"), a row before the call runs, and not on
-    // the loop's `});` row where look runs and where e's borrow correctly
-    // ends (contract G6: a mark never anticipates a later effect; D42 call
-    // markers). The mutable cases pass: their break-row marker is the
-    // reborrow made for the argument, and the call is marked on `});`
-    // (single renderer).
+    // lfR (R5): the shared cases (e, f) were R-required: single marked the
+    // call to look only on the `break` row, a row before the call runs.
+    // The shared reborrow `&*re` made on the `break` row lives on to the
+    // call on the loop's `});` row (probes/r5_loop_arg.mir: `_4 =
+    // &(*_2)` at the break, `look(move _4)` spanning to the close), so re's
+    // column keeps a lane to that row (the reborrow lane) and the call's
+    // mark sits on re's dot there, with e's end (G6, D42). The mutable
+    // cases were already drawn so (single renderer).
     let rv = run_with_local_backend("loop_break_call_arg_unbranched");
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     for (lender, kind, brk, call) in [
@@ -44077,9 +44682,9 @@ fn loop_call_arg_unbranched_call_and_borrow_end_share_a_row() {
             .into_iter().map(|d| d.1).fold(f64::MIN, f64::max);
         // D39: migrated; single also marks the `break` row, where the
         // reborrow passed to the call is made ("A mutable reference through
-        // ra is passed to take, if the loop ended with break ra (mutable
-        // reborrow …)"); the call itself is the last marker, on the loop's
-        // `});` row, and the lender's end is on that row (single renderer).
+        // ra is made here for take's argument …", D72.4); the call itself
+        // is the last marker, on the loop's `});` row, and the lender's end
+        // is on that row (single renderer).
         let calls = call_sites(&tl, call);
         let last = calls.iter().map(|c| c.1).fold(f64::MIN, f64::max);
         assert!(
@@ -44087,6 +44692,40 @@ fn loop_call_arg_unbranched_call_and_borrow_end_share_a_row() {
             "{lender}'s borrow should end on the call's row (call dots {:?}), below `{brk}` (y={brk_row}), found y={}",
             calls, back
         );
+    }
+}
+
+/// lfS (P-lfR-4, D72.4): a reference made on an earlier row for the
+/// argument of a call that runs on a later row (`take(loop { … break ra;
+/// … })`, MIR: `_4 = &mut (*_2)` at the `break`, `take(move _4)` on the
+/// `});` row) is made on that row, not passed there: its mark says it is
+/// made for the call's argument and names the call's row, whose own mark
+/// says it is passed. Mutable and shared, branched and not, a `&mut
+/// third` written at the `break`, and a call whose result keeps it.
+#[test]
+fn earlier_row_argument_mark_says_the_reference_is_made_for_the_call() {
+    for (fixture, id, made) in [
+        ("loop_break_call_arg", "ra@L15:call:", "A mutable reference through ra is made here for take's argument. take is called at L16"),
+        ("loop_break_call_arg", "rb@L15:call:", "A mutable reference through rb is made here for take's argument. take is called at L16"),
+        ("loop_break_call_arg", "re@L31:call:", "A shared reference through re is made here for look's argument. look is called at L32"),
+        ("loop_break_call_arg", "rf@L31:call:", "A shared reference through rf is made here for look's argument. look is called at L32"),
+        ("loop_break_call_arg", "rg@L41:call:", "A mutable reference through rg is made here for take's argument. take is called at L42"),
+        ("loop_break_call_arg_unbranched", "r@L17:call:", "A mutable reference through r is made here for take's argument. take is called at L18"),
+        ("loop_break_call_arg_unbranched", "re@L26:call:", "A shared reference through re is made here for look's argument. look is called at L27"),
+        ("joined_call_histories_1884", "third@L14:call:", "A mutable reference to third is made here for take's argument. take is called at L15"),
+        ("p4_reference_segments", "call_left@L148:call:", "A mutable reference through call_left is made here for take's argument. take is called at L149"),
+        // (An autoref'd receiver keeps "implicitly borrowed"; `r.take(..)` on
+        // `r: &mut Vec<usize>` with `impl Slot for &mut Vec<usize>` takes
+        // `&mut r`, a reference to r, not a reborrow through it.)
+        ("rv3_issues/1717_two_phase_multiline_remove", "v@L3:call:", "A mutable reference to v is made here for remove's argument (as self, implicitly borrowed). remove is called at L5"),
+        ("reference_two_phase_reservation_1861", "r@L33:call:", "A mutable reference to r is made here for take's argument (as self, implicitly borrowed). take is called at L35"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("{fixture}: no {id}"));
+        assert!(tip.contains(made), "{fixture} {id}: {tip}");
+        assert!(!tip.contains(" is passed to ") && !tip.contains("if the loop ended with"), "{fixture} {id}: {tip}");
+        // (`&mut r`, not a reborrow through r.)
+        assert!(fixture != "reference_two_phase_reservation_1861" || !tip.contains(" through r "), "{fixture} {id}: {tip}");
     }
 }
 
@@ -44496,7 +45135,8 @@ fn write_through_mut_ref_to_ref_ends_its_line_at_the_last_use() {
     // dead on that path, D12).
     let write_end = rv_elements(&timeline, "p@L57:dot:acquire+mutable_die");
     assert_eq!(write_end[0].3.0, code_row_y(&code, "*p = &e;"));
-    check_review_tip(&timeline, "o@L58:dot:conditional_release", &["On the Else path, p's mutable borrow of o ends"], &[]);
+    // (D71.3: the `if` has no `else`.)
+    check_review_tip(&timeline, "o@L58:dot:conditional_release", &["If the condition is false, p's mutable borrow of o ends"], &["On the Else path"]);
     assert!(rv_elements(&timeline, "p@L59").iter().all(|(id, ..)| !id.contains(":line:")));
 }
 
@@ -46354,7 +46994,9 @@ fn a_ref_field_ends_where_its_struct_is_moved_into_a_call() {
         assert_eq!(ys(&format!("{field} stops using its shared reference; the borrow continues: {lender} stays borrowed while {copy} is in use.")),
             vec![row(drop)], "{field}");
         assert!(ys(&format!("{field} stops using its shared reference; the borrow continues.")).is_empty(), "{field}: the bullet names who keeps the loan");
-        assert_eq!(ys(&format!("{lender} stays borrowed while {copy} is in use.")), vec![row(drop)], "{field}");
+        // (bkfix 3: said once, in the hold-end bullet above, never again
+        // as a bullet of its own.)
+        assert!(ys(&format!("{lender} stays borrowed while {copy} is in use.")).is_empty(), "{field}");
         assert!(ys(&format!("{field}'s immutable borrow ends")).is_empty(), "{field}: the loan goes on in {copy}");
     }
     return;
@@ -48151,7 +48793,7 @@ fn holder_local_ref_borrow_ends() {
                 // lender's dot R1/R2) (single renderer).
                 let _ = retired_fmt(format!("{holder}'s lifetime ends here, so its borrow of {lender} ends. On this path {holder} is None and held no reference."));
                 check_review_tip(&tl, &format!("{lender}@L{none_row}:dot:"),
-                    &[&format!("{lender}'s resource is no longer mutably borrowed"), &format!("its holder {holder}")],
+                    &[&format!("{lender}'s resource is no longer mutably borrowed"), &format!("ended after {holder}'s last use")],
                     &[&format!("If {holder} holds")]);
                 forbid_on(&tl, &format!("{holder}>{lender}@L{none_row}:"), &[&format!("If {holder} holds")]);
             }
@@ -49339,7 +49981,8 @@ fn mir_review_evaluates_arguments_before_receiver_activation() {
     let case = "known_bugs/1621_two_phase_reborrow";
     // Single states the order on q's one dot: push reserves q's reference first, the argument
     // reassigns q and reads it with len, and the borrow push took on `a` ends last.
-    assert_drawn_sequence(case, "q", "22", &["The resource q points to is mutably borrowed by push through q", "q mutably borrows a resource",
+    // (nrfix2, #1717: only reserved, so q can be given a new reference before push starts.)
+    assert_drawn_sequence(case, "q", "22", &["The resource q points to is reserved for a mutable borrow by push through q", "q mutably borrows a resource",
         "A shared reference through q is passed to len (as self). len may read through it", "q's mutable borrow ends; this is the borrow of a"]);
 }
 
@@ -50086,7 +50729,8 @@ fn nested_pattern_returns_from_its_live_holder_1392() {
     // "moved in at least one branch" (single renderer).
     let _ = retired("may be partially moved above");
     check_review_tip(&svg, "k2@L34:dot:loan_end+move+branch_join",
-        &["Part of k2's value (the Some payload of k2) is moved to x", "On the Else path: This mutable borrow ends here"],
+        // (D71.3: the `if let` has no `else`.)
+        &["Part of k2's value (the Some payload of k2) is moved to x", "If the pattern doesn't match: This mutable borrow ends here"],
         &["moved in at least one branch"]);
     check_review_tip(&svg, "k2@L35-37:line:", &["Part of k2 may have been moved out, so k2 can't be used as a whole"], &[]);
     forbid_on(&svg, "k2@L35", &["moved in at least one branch"]);
@@ -50207,7 +50851,8 @@ fn review_skipped_constructor_does_not_return_a_loan() {
     // the paths where the loan exists (the Else path's holder h, the If let
     // path's m), and b's stroke after it holds a copyable value.
     let _ = &doc;
-    check_review_tip(&svg, "b@L6:dot:mutable_reacquire", &["On the Else and If let paths: b's value is no longer mutably borrowed"], &[]);
+    // (D71.3: the `if let` has no `else`; the two paths' ends merge.)
+    check_review_tip(&svg, "b@L6:dot:mutable_reacquire", &["On the If let path and the path where the pattern doesn't match: b's value is no longer mutably borrowed"], &["On the Else"]);
     check_review_tip(&svg, "b@L6-7:line:full_privilege", &["b holds a copyable value"], &["borrowed"]);
 }
 
@@ -50431,8 +51076,10 @@ fn lfo_crowded_marks_state_each_role_once_and_fields_are_code() {
     // continues through another holder". Each role is one note now, every
     // sentence kept.
     for (fixture, id, most, keep) in [
+        // (bkfix 10: "A reference here is no longer used, but the borrow goes
+        // on through another reference" is self's hand-off, on self@L10.)
         ("book/c6_11_enum_method", "s@L10:dot:", 5, &["s is a shared reference to the caller's value", "borrow ends when println! returns",
-            "the borrow goes on through another reference", "s's immutable borrow ends; this is the borrow of the data behind self", "s goes out of scope"][..]),
+            "s's immutable borrow ends; this is the borrow of the data behind self", "s goes out of scope"][..]),
         ("book/c8_03_vec_get_match", "third₂@L5:dot:", 6, &["third₂ is a shared reference to an element of v", "third₂ is bound to a copyable value",
             "This borrow ends when println! returns", "third₂'s immutable borrow ends; this is the borrow of v", "third₂ goes out of scope"][..]),
     ] {
@@ -50443,6 +51090,9 @@ fn lfo_crowded_marks_state_each_role_once_and_fields_are_code() {
         assert!(tip.matches('•').count() <= most, "{fixture} {id}: {tip}");
         for k in keep { assert!(tip.contains(k), "{fixture} {id}: {k}: {tip}"); }
         assert!(!tip.contains("A holder stops keeping this loan live"), "{tip}");
+        if fixture == "book/c6_11_enum_method" {
+            assert!(!tip.contains("the borrow goes on through another reference") && !tip.contains("self uses this borrow for the last time"), "{tip}");
+        }
     }
     // Field names are code, as "field `username`" was: "field `active` of
     // `user1`", never "field active of user1".
@@ -51758,15 +52408,16 @@ fn panic_and_iterator_exhaustion_have_separate_ends_1884() {
     // D39: retired; not in contract (marks carry no required release fact) (single renderer)
     check_review_tip(&svg, "xs@L5:dot:", &[retired("The borrow of this slice element through x ends here")],
         &["When the iterator runs out of items"]);
-    // D39/D57: R-required (left failing): the `for` loop's iterator keeps
-    // *xs borrowed until it runs out at the loop's end (L8-9); single ends
-    // xs's column at the copy into the iterator (L3) and states no
-    // exhaustion end (the census lists it as limitation:caller_hold_unmarked).
-    assert_iterator_exhaustion_connector(&svg, 8, 9);
-    check_review_tip(&svg, "xs@L9:dot:",
-        // D39: retired; not in contract (marks carry no required lend fact); teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
-        &[retired("When the iterator runs out of items"), retired("the borrow checker no longer restricts access to what xs points to through this iterator")],
-        &["panics", "unwinds", "xs's immutable borrow ends"]);
+    // (D72.5, lfS re-judged: the `for` loop's iterator holds a copy of xs,
+    // and the caller's value xs points to stays borrowed until it runs out
+    // and past it, for the whole call. That stays demanded, on the copy
+    // into the iterator. xs's own column isn't lent to the iterator's
+    // exhaustion: the old R-required demand that xs's line carry the
+    // borrow over L8-9 to an end at L9 (its helper, an exhaustion
+    // connector on xs's column, is deleted) is dropped. A mark at L9, if any, still mustn't call the exit a panic.)
+    check_review_tip(&svg, "xs@L3:dot:", &["xs's reference is copied into the for loop's iterator (not the value it points to)",
+        "the caller's borrow continues at least until the call returns"], &[]);
+    forbid_on(&svg, "xs@L9:dot:", &["panics", "unwinds", "xs's immutable borrow ends"]);
 }
 
 /// panic_display receives &x. The formatting read precedes the end of x's
@@ -51889,7 +52540,8 @@ fn pattern_return_and_empty_arm_end_separately_1884() {
         // (intU9: the `if let`'s non-matching edge, ends1's Else label.)
         // (lfO: the hand-off in plain words, never the jargon "A holder stops
         // keeping this loan live".)
-        check_review_tip(&svg, "o@L184:dot:borrow_end+hold_end", &["On the Else path", "the borrow goes on through another reference", "caller's borrow continues at least until the call returns"],
+        // (D71.3: an `if let` without `else`.)
+        check_review_tip(&svg, "o@L184:dot:borrow_end+hold_end", &["If the pattern doesn't match", "the borrow goes on through another reference", "caller's borrow continues at least until the call returns"],
             &["On an outgoing branch", "holder stops keeping this loan live"]);
         check_review_tip(&svg, "s@L180:dot:", &["after passing it to m", "borrow continues"], &["s's immutable borrow ends"]);
         return;
@@ -52508,7 +53160,8 @@ fn p4_review_guarded_arms_leave_different_values() {
     // D39: retired; geometry (old layout): a one-line match gets one
     // path-labelled dot per column on its row (D40.2), not a row per arm.
     // The differing exits are stated with their paths instead.
-    check_review_tip(&svg, "s@L45:dot:acquire+move", &["On the Some(s) path: Move from the Some payload of v to s"], &[]);
+    // (CR18: the guarded arm's label carries its guard.)
+    check_review_tip(&svg, "s@L45:dot:acquire+move", &["On the Some(s) if c path: Move from the Some payload of v to s"], &[]);
     check_review_tip(&svg, "other@L45:dot:move", &["other's resource is moved into drop, which drops it (on the _ path)"], &[]);
 }
 
@@ -52926,6 +53579,14 @@ fn scope_end_of_a_lock_uses_the_targets_drop_glue() {
         let (yes, no) = ("Its 1 captured resource is dropped.", "Its captures need no drop glue.");
         let (want, forbid) = if needs_drop { (yes, no) } else { ("goes out of scope", yes) };
         check_review_tip(&svg, "g@L15:dot:owner_go_out_of_scope", &[want], &[forbid]);
+        // D70 (lfR): a closure that captures a lock of a plain value by
+        // value owns a value, not a "captured resource" (#484). The old
+        // v2 count made every captured lock a resource.
+        for (_, tip, ..) in rv_elements(&svg, "") {
+            assert!(!tip.contains("captured resource"), "{fixture}: {tip}");
+            assert!(!tip.contains("No resource is dropped: its value was moved"), "{fixture}: {tip}");
+        }
+        check_review_tip(&svg, "f@L9-12:line:", &["The closure captures m by value"], &["resource"]);
     }
 }
 
@@ -53227,7 +53888,8 @@ fn p4_write_review_untaken_destructuring_arm_keeps_field_ownership() {
         // explains the still-held value on paths that did not move it.
         let fork = row - 2;
         check_review_tip(&svg, &format!("r.a@L{fork}-{row}:branch_line:full_privilege_gray"),
-            &["else branch"], &["moved out"]);
+            // (D71.3: the arm's `if` has no `else`.)
+            &["the path where the condition is false"], &["moved out", "else branch"]);
         check_review_tip(&svg, &format!("r.a@L{row}:dot:branch_join"),
             &["If the branch that ran didn't move it", "resource still held", "it is dropped there"], &[]);
     }
@@ -54162,7 +54824,8 @@ fn fieldless_join_keeps_ownership_explanation_1884() {
         check_review_tip(&svg, "v@L6-7:branch_line:full_privilege#2", &["leads from the None branch", "v is the owner of the resource"], &["mutably borrowed by y"]);
         check_review_tip(&svg, "third@L6-7:line:full_privilege", &["third isn't a reference itself", "third holds a copyable value"], &["mutably borrowed by y"]);
         let svg = run_with_local_backend("assign_branch_vec_holder_1477").timeline_panel_string();
-        check_review_tip(&svg, "s1@L55-57:branch_line:full_privilege_gray", &["else branch"], &["mutably borrowed by y"]);
+        // (D71.3: an `if let` without `else`.)
+        check_review_tip(&svg, "s1@L55-57:branch_line:full_privilege_gray", &["the path where the pattern doesn't match"], &["mutably borrowed by y", "else branch"]);
         check_review_tip(&svg, "s1@L57-58:line:full_privilege", &["s1 is the owner of the resource"], &["mutably borrowed by y"]);
         return;
     }
@@ -54642,7 +55305,7 @@ fn aggregate_hold_end_1941_joined_origins() {
         for row in [84, 102] {
             check_review_tip(&svg, &format!("pair@L{row}:dot:"), &["Copy from pair to copy"], &["borrow of a remains live", "borrow of b remains live", "borrows of a", "borrows of b"]);
             check_review_tip(&svg, &format!("pair.0@L{row}:dot:"), &["stops using its shared reference", "the borrow continues", "a stays borrowed while copy.0 is in use"], &["borrow of a remains live", "borrow of b remains live", "borrows of a", "borrows of b"]);
-            check_review_tip(&svg, &format!("pair.0@L{row}:dot:"), &["stops using its shared reference", "the borrow continues", "The data behind rb stays borrowed while copy.0 is in use"], &["borrow of a remains live", "borrow of b remains live", "borrows of a", "borrows of b"]);
+            check_review_tip(&svg, &format!("pair.0@L{row}:dot:"), &["stops using its shared reference", "the borrow continues", "the borrow continues: the data behind rb stays borrowed while copy.0 is in use"], &["borrow of a remains live", "borrow of b remains live", "borrows of a", "borrows of b"]);
             check_review_tip(&svg, &format!("pair.1@L{row}:dot:"), &["stops using its shared reference", "the borrow continues", "c stays borrowed while copy.1 is in use"], &["borrow of a remains live", "borrow of b remains live", "borrows of a", "borrows of b"]);
         }
         return;
@@ -54718,7 +55381,7 @@ fn aggregate_hold_end_1941_opaque_reborrow() {
         let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
         for row in [174] {
             check_review_tip(&svg, &format!("pair@L{row}:dot:"), &["Copy from pair to copy"], &["borrow of a remains live", "borrows of a"]);
-            check_review_tip(&svg, &format!("pair.0@L{row}:dot:"), &["stops using its shared reference", "the borrow continues", "The data behind source stays borrowed while copy.0 is in use"], &["borrow of a remains live", "borrows of a"]);
+            check_review_tip(&svg, &format!("pair.0@L{row}:dot:"), &["stops using its shared reference", "the borrow continues", "the borrow continues: the data behind source stays borrowed while copy.0 is in use"], &["borrow of a remains live", "borrows of a"]);
             check_review_tip(&svg, &format!("pair.1@L{row}:dot:"), &["stops using its shared reference", "the borrow continues", "c stays borrowed while copy.1 is in use"], &["borrow of a remains live", "borrows of a"]);
         }
         return;
@@ -57867,23 +58530,36 @@ fn issue_1966_tuple_move_reaches_its_mark_before_the_pattern_test() {
     assert!(geometry.main_segments("z", "full_privilege").any(|(_, end)|
         common::geometry::near(end, (f64::from(x), f64::from(y)))),
         "z owns the value up to the scrutinee move");
-    let drop = drawn_clauses(&svg, "z", "4");
-    // D39: R-required (left failing): on the failed-pattern path the tuple
-    // (z, 1), which owns z's resource, is dropped; single states a drop of
-    // "the initialized parts remaining in the temporary created by (z, 1)"
-    // only on c's scope-end dot ("On this path"), i.e. on the matching path,
-    // where nothing of z remains in it. The failed path's drop is stated
-    // nowhere (contract: every drop stated, G3) (single renderer).
-    // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
-    let (_, _, tip) = drop.iter().find(|(_, _, tip)| tip.contains(retired("temporary tuple (z, 1) is dropped")))
+    // lfS (R8, D58.4): on the failed-pattern path the tuple (z, 1), which
+    // owns what z held, is dropped at the `if let`'s end (MIR: the
+    // `otherwise` edges' `drop(_2)`, L4). Base stated it on c's L4
+    // scope-end dot as "On this path, …", i.e. on the matching path, where
+    // nothing of z remains in the tuple: false (G3). D58.4 homes a
+    // temporary's drop on a mark of its operand's column (z), its path
+    // named, "At L4: …" off its row: z has no mark on L4 (its line ended
+    // with the move at L2), so it goes on z's nearest mark, its scope end
+    // at L5, never on a dot no line reaches (`no_join_dot_floats_…`).
+    // "If the pattern doesn't match" (D75.4), not the old pin's "The pattern didn't
+    // match": the clause sits on a mark of every path, so it must say it
+    // is conditional. (The old pin's id, `z@L4:dot:scrutinee_transfer+
+    // tuple_temp_drop`, was v2's dot for the retired "Before this arm, z's
+    // resource is moved into the temporary tuple"; the move is z's own dot
+    // at L2, required above.)
+    let drop = drawn_clauses(&svg, "z", "5");
+    let (_, _, tip) = drop.iter().find(|(_, _, tip)| tip.contains("the temporary created by (z, 1) are dropped"))
         .expect("the tuple's drop is stated on the failed pattern path");
     // D39: retired; not in contract (marks carry no required init fact) (single renderer)
-    assert_review_title(tip, &["The pattern didn't match", retired("with it z's resource")], &[]);
-    check_review_tip(&svg, "z@L4:dot:scrutinee_transfer+tuple_temp_drop",
-        // D39: retired; not in contract (marks carry no required move fact) (single renderer)
-        &[retired("Before this arm, z's resource is moved into the temporary tuple")], &[]);
+    assert_review_title(tip, &["At L4: if the pattern doesn't match, the initialized parts remaining in the temporary created by (z, 1) are dropped",
+        retired("with it z's resource")], &["On this path", "on this path"]);
+    check_review_tip(&svg, "c@L4:dot:owner_go_out_of_scope", &["c goes out of scope"], &["temporary created by (z, 1)"]);
     assert!(!moves.iter().chain(&drop).any(|(_, _, tip)| tip.contains("separate timeline path")),
         "z has already moved before the paths split");
+    // (lfS: the same for `if let (Some(a), Some(b)) = (x, y)`, whose failed
+    // path's drop base stated on a's scope end, on the matching path.)
+    let svg = run_with_local_backend("iflet_tuple_pattern").timeline_panel_string();
+    forbid_on(&svg, "a@L6", &["temporary created by (x, y)"]);
+    check_review_tip(&svg, "x@L4:dot:move",
+        &["At L6: if the pattern doesn't match, the initialized parts remaining in the temporary created by (x, y) are dropped"], &[]);
 }
 
 #[test]
@@ -58067,16 +58743,32 @@ fn nested_arms_keep_the_result_store_in_the_continuation_1966() {
             // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
             &[retired("assignment to result takes place after the branches join")], &["acquires ownership"]);
     }
+    // lfS (R8, K9): a call's result as the arm's value is the value being
+    // prepared for result, on result's own mark; base put it on a's stroke
+    // ("a holds a copyable value. At L9: …"), a column it has nothing to do with.
+    for (row, path) in [(9, "On the If / If path"), (15, "On the Else path")] {
+        check_review_tip(&svg, &format!("result@L{row}:dot:branch_result"),
+            &[&format!("{path}: the value being prepared for result receives the value returned by String::from")], &[]);
+    }
+    for row in [7, 10, 12, 13, 16] {
+        forbid_on(&svg, &format!("a@L{row}"), &["the value being prepared for result"]);
+    }
     check_review_tip(&svg, "original>result@L11:arrow:move",
         // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
         &[retired("original is moved into the branch result"), retired("assignment to result takes place after the branches join")],
         &["Move from original to result"]);
-    check_review_tip(&svg, "result@L16:dot:branch_join",
-        // D39: retired; not in contract (marks carry no required join fact) (single renderer)
-        &[retired("assignment stores it in result after the branches join")], &["in all branches above"]);
+    // lfS (R8, K9): the store after the join is result's acquisition (MIR:
+    // `result = move _5` after the arms join), stated per path. The old id,
+    // `branch_join`, was for the retired "assignment stores it in result
+    // after the branches join"; result's column has no arm legs to join
+    // (the arms' marks are staged values, no strokes), so the store's mark
+    // is its acquisition.
+    check_review_tip(&svg, "result@L16:dot:acquire",
+        &["result acquires ownership of a resource", "Move from the value returned by String::from to result",
+          "Move from the value previously taken from original to result"], &["in all branches above"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
-    let join = rv_elements(&svg, "result@L16:dot:branch_join");
+    let join = rv_elements(&svg, "result@L16:dot:acquire");
     let [(_, _, (x, _), (y, _))] = join.as_slice() else { panic!("{join:?}") };
     assert!(geometry.main_segments("result", "full_privilege")
         .any(|(start, _)| common::geometry::near(start, (*x, *y))));
@@ -58420,7 +59112,8 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     // On c's true successor the inner else-if test still reads r.
     // (Single mode draws no hover underlines: its skip stroke names the
     // branch only, and must not mention underlined code, gd1.)
-    let skip = "This segment is for the else branch.";
+    // (D71.3: the inner `else if` has no final `else`.)
+    let skip = "This segment is for the path where the condition is false.";
     let forbidden: &[&str] = &["underlined code"];
     check_review_tip(&svg, "e@L38-43:branch_line:full_privilege_gray", &[skip], forbidden);
     check_review_tip(&svg, "e@L38-39:branch_line:partial_privilege#2",
@@ -58712,8 +59405,9 @@ fn single_exit_cleanup_is_not_reassignment() {
         ("rv3_review_value_results", "b", "38", "On the early-return path through the `?` expression at"),
         // P5 draws this MIR cleanup on the source `?` exit itself;
         // preserve that link instead of inventing a replacement.
-        ("edition2024/progen_1906_2711_42_oracle_borrowed", "s", "28", "expression at L28:C22"),
-        ("edition2024/progen_1906_2711_44_oracle_usable", "s", "20", "expression at L20:C22"),
+        // (bkfix 14: one `?` on the row, so no column.)
+        ("edition2024/progen_1906_2711_42_oracle_borrowed", "s", "28", "expression at L28, s goes out of scope"),
+        ("edition2024/progen_1906_2711_44_oracle_usable", "s", "20", "expression at L20, s goes out of scope"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let text = drawn_clauses(&svg, variable, row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
@@ -59783,8 +60477,9 @@ fn single_returned_references_keep_the_callers_borrow() {
     // `_2 = &(*_1)` then `Holder { r: move _2, n: const 0 }`;
     // it never copies the String.
     let svg = run_with_local_backend("edition2024/progen_1968_6607_projected_copy_release").timeline_panel_string();
+    // (bkfix 11, D36: the shared reference `s` returned is worded as a copy of it.)
     check_review_tip(&svg, "s>caller@L7:arrow:",
-        &["reference", "data it points to is not copied"], &["Copy from *s"]);
+        &["A copy of s is returned to the caller; it refers to the same data as s", "data it points to is not copied"], &["Copy from *s"]);
 }
 
 /// NLL keeps each loan live after its current holder's last use: through a
@@ -60751,7 +61446,7 @@ fn single_release_occurrences_use_the_exact_edge() {
     }
     let svg = run_with_local_backend("borrow_end_nll").timeline_panel_string();
     let text = rv_elements(&svg, "z@L60:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("it was last used at L58 by its holder n"), "{text}");
+    assert!(text.contains("ended after n's last use at L58"), "{text}");
     assert!(!rv_elements(&svg, "n>z@L60:").iter().any(|(id, ..)| id.contains(":arrow:")), "an arrow acts from a dead holder");
     // MIR reads r again only on the If successor. Its copy into q before
     // the fork is r's last read only on the Else successor.
@@ -60761,7 +61456,7 @@ fn single_release_occurrences_use_the_exact_edge() {
     assert!(!text.contains("last use of this reference in r on this path"), "{text}");
     let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
     let text = rv_elements(&svg, "a@L22:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("it was last used at L21 by its holder copy.0"), "{text}");
+    assert!(text.contains("ended after copy.0's last use at L21"), "{text}");
     assert!(!rv_elements(&svg, "copy.0>a@L22:").iter().any(|(id, ..)| id.contains(":arrow:")), "a sibling field cannot keep this holder alive");
     // Removing sibling-cell fallback must not let an older uninitialized
     // ancestor cell describe a later initialized scope end.
@@ -60892,7 +61587,8 @@ fn single_m0_value_identity() {
         ("rv3_m0_value_identity", "r@L34-35:line:partial_privilege",
             "r can refer to a or b", "r is a shared reference to"),
         ("book/c4_09_first_word_str", "s>caller@L5:arrow:copy",
-            "a reference into *s (from [])", "the value"),
+            // (bkfix 7, D52: the indexing named as written.)
+            "a reference into *s (from the indexing s[0..i])", "the value"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let titles: Vec<String> = rv_elements(&svg, id).into_iter().filter(|(i, ..)| i == id).map(|(_, t, ..)| t).collect();
@@ -61508,7 +62204,8 @@ fn single_l1_contract_keeps_successors_on_mixed_ends() {
 fn single_l1_holder_stop_keeps_its_continuation_clause() {
     for (fixture, holder, phrase) in [
         ("known_bugs/call_slot_transfers_1898", "r", "borrow continues"),
-        ("try_in_loop_two_on_a_line", "pair", "The data behind items stays borrowed while the `for` loop's iterator is in use"),
+        // (bkfix 3: stated once, in the hold-end clause.)
+        ("try_in_loop_two_on_a_line", "pair", "the borrow continues: the data behind items stays borrowed while the `for` loop's iterator is in use"),
     ] {
         let row = if holder == "r" { 55 } else { 13 };
         let rv = run_with_local_backend(fixture);
@@ -63125,7 +63822,7 @@ fn single_ends1_end_reasons_and_paths() {
             "The borrow checker keeps this loan live until o2's last use, because o2's single lifetime also covers the reference o2 held before."],
             &["The borrow checker kept it borrowed until"]),
         // A caller's loan goes on (D14), on the `?`'s early return.
-        ("book/x15_question_in_main_style", "b@L4:dot:", &["On the early-return `?` at L4:C18 path: b doesn't use this borrow again on this path; the caller's value stays borrowed."],
+        ("book/x15_question_in_main_style", "b@L4:dot:", &["On the early-return `?` at L4 path: b doesn't use this borrow again on this path; the caller's value stays borrowed."],
             &["If the `?` here returns early, on the"]),
         // Paths. An arm, from the switch edge's committed arm.
         // (bk1 W5: this entry pinned "On the If path: largest's immutable
@@ -63150,7 +63847,7 @@ fn single_ends1_end_reasons_and_paths() {
         // location the `?`'s Continue edge dominates says so. The effects
         // before the `?`, the call's own borrow, never do: see
         // `single_fx4_question_mark_success_qualifier`.)
-        ("book/c9_04_question_option", "x@L2:dot:", &["x is bound to a copyable value (on the successful `?` at L2:C13 path)"], &["(on this control-flow path)", "(on the early-return"]),
+        ("book/c9_04_question_option", "x@L2:dot:", &["x is bound to a copyable value (on the successful `?` at L2 path)"], &["(on this control-flow path)", "(on the early-return", "L2:C13"]),
         // One release arrow for ends on both arms of a one-line `if`.
         ("rv3_facts_review_1833", "r>x@L20:arrow:", &["On the If and Else paths: r's mutable borrow of x ends."], &[]),
     ] {
@@ -64362,9 +65059,10 @@ fn single_terminal_clauses_bind_their_exit() {
     // a is dropped; if the body runs, a was moved into consume (Drop
     // control: "drop a" without "consume" when the test fails). Each is
     // stated on its own path, not as two contradicting unconditional ends.
-    for (fixture, row, call) in [("edition2024/if_let_chain_no_else_move", 12, 11), ("edition2024/if_let_chain_else_move", 16, 15)] {
+    // (D71.3: a chain without `else` says "If the condition is false".)
+    for (fixture, row, call, other) in [("edition2024/if_let_chain_no_else_move", 12, 11, "If the condition is false"), ("edition2024/if_let_chain_else_move", 16, 15, "On the Else path")] {
         let marks = dot_clauses(&svg(fixture), "a", row);
-        assert!(any(&marks, "On the Else path, a goes out of scope. Its resource is dropped."), "{fixture}: {marks:?}");
+        assert!(any(&marks, &format!("{other}, a goes out of scope. Its resource is dropped.")), "{fixture}: {marks:?}");
         assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume() at L{call}.")), "{fixture}: {marks:?}");
         assert!(!any(&marks, "a goes out of scope. Its resource is dropped."), "{fixture}: an unconditional drop contradicts the move: {marks:?}");
     }
@@ -64525,12 +65223,12 @@ fn single_fx4_question_mark_success_qualifier() {
     const OK: &str = "(on the successful `?` at ";
     for (fixture, id, must, must_not) in [
         // The four Book figures: the binding's dot, after the `?`.
-        ("book/c9_04_question_option", "x@L2:dot:acquire", &["x is bound to a copyable value (on the successful `?` at L2:C13 path)"][..], &["(on this control-flow path)"][..]),
-        ("book/c9_07_question_result_string", "n@L2:dot:acquire", &["n is bound to a copyable value (on the successful `?` at L2:C13 path)"], &[]),
-        ("book/x10_existing_question_mark", "n@L2:dot:acquire", &["n is bound to a copyable value (on the successful `?` at L2:C18 path)"], &[]),
-        ("book/x15_question_in_main_style", "x@L4:dot:acquire", &["x is bound to a copyable value (on the successful `?` at L4:C18 path)"], &[]),
+        ("book/c9_04_question_option", "x@L2:dot:acquire", &["x is bound to a copyable value (on the successful `?` at L2 path)"][..], &["(on this control-flow path)"][..]),
+        ("book/c9_07_question_result_string", "n@L2:dot:acquire", &["n is bound to a copyable value (on the successful `?` at L2 path)"], &[]),
+        ("book/x10_existing_question_mark", "n@L2:dot:acquire", &["n is bound to a copyable value (on the successful `?` at L2 path)"], &["L2:C18"]),
+        ("book/x15_question_in_main_style", "x@L4:dot:acquire", &["x is bound to a copyable value (on the successful `?` at L4 path)"], &["L4:C18"]),
         // Two `?` in a row: y is bound only if both succeeded, so both are named.
-        ("book/x15_question_in_main_style", "y@L5:dot:acquire", &["y is bound to a copyable value (on the successful `?` at L5:C18 path)"], &["L4:C18 and"]),
+        ("book/x15_question_in_main_style", "y@L5:dot:acquire", &["y is bound to a copyable value (on the successful `?` at L5 path)"], &["L4:C18 and", "at L4 and", "L5:C18"]),
         // Before the `?`: the call's own borrow of s is not on the success path.
         ("book/c9_07_question_result_string", "s@L2:dot:static_lend", &["The value s points to is immutably borrowed by parse"], &[OK]),
         // Before the `?`: `take(s, bar()?)` moves s before `bar()?` runs.
@@ -64644,7 +65342,9 @@ fn single_fx2_item10_constructs_and_method_results_are_named_as_written() {
     // (D46.4: a hand-off names the result by callee and type.)
     fx2_says(&tips, "the Result returned by a.parse is passed to the ? operator");
     fx2_never_says(&tips, "passed to branch");
-    fx2_says(&tips, "is passed to the for loop");
+    // (bkfix 4: the `for` loop's receipt is stated once, as the move it is.)
+    fx2_says(&tips, "v's resource is moved into the `for` loop's iterator");
+    fx2_never_says(&tips, "The value previously taken from v is passed to the for loop");
     fx2_never_says(&tips, "passed to into_iter");
     fx2_never_says(&tips, "iterator (into_iter)");
     fx2_never_says(&tips, "created by into_iter(");
@@ -64903,7 +65603,10 @@ fn single_fx5_prose_is_never_in_code_font() {
     // (vis3, D41: the unwind note that read "… over «v» is dropped here" is
     // off by default; the iterator's own drop dot names it the same way.)
     assert!(has("(the temporary created by the «for» loop over «v»), is dropped"), "{tips:?}");
-    assert!(has("The value previously taken from «v» is passed to the «for» loop"), "{tips:?}");
+    // (bkfix 4: the move is stated once, never again as "The value
+    // previously taken from v is passed to the for loop".)
+    assert!(has("«v»'s resource is moved into the ") && has("loop's iterator"), "{tips:?}");
+    assert!(!has("The value previously taken from «v»"), "{tips:?}");
     assert!(has("the «Some» payload of «o»"), "{tips:?}");
     assert!(!tips.iter().any(|(_, t)| t.contains("«the temporary created by") || t.contains("«the value previously")), "{tips:?}");
 }
@@ -64917,10 +65620,11 @@ fn single_fx5_question_mark_in_a_head_does_not_qualify_the_body() {
     let svg = run_with_local_backend("fx5_try_in_heads").timeline_panel_string();
     for (id, must, must_not) in [
         // The binding the head's `?` feeds.
-        ("m@L4:dot:", &["(on the successful `?` at L4:C27 path)"][..], &["L6:C17"][..]),
-        ("n@L9:dot:", &["(on the successful `?` at L9:C11 path)"], &[]),
+        ("m@L4:dot:", &["(on the successful `?` at L4 path)"][..], &["L6:C17", "at L6"][..]),
+        // (bkfix 14: one `?` on each of these rows, so no column.)
+        ("n@L9:dot:", &["(on the successful `?` at L9 path)"], &["L9:C11"]),
         // A `?` inside the body is qualified by its own `?` only.
-        ("a@L6:dot:", &["(on the successful `?` at L6:C17 path)"], &["L4:C27"]),
+        ("a@L6:dot:", &["(on the successful `?` at L6 path)"], &["L4", "L6:C17"]),
         // The body's later statements run only if the head's `?` succeeded,
         // but are not that `?`'s statement.
         ("m@L5:dot:", &["m is read-only while the borrow is live"], &[OK]),
@@ -66259,8 +66963,10 @@ fn single_bk1_w6_moved_out_owner_has_no_line() {
 fn single_bk1_lost_arrow_for_element_move() {
     // Lost arrows: `for s in v` gives s each element of v (D13 folds the
     // desugaring's `into_iter`/`next`, not the transfer the student wrote).
+    // (nrfix1: from the loop's iterator, which v was moved into and which
+    // holds the elements: `for_element_arrow_leaves_the_loops_iterator`.)
     let svg = bk1_book("c8_15_vec_for_by_value");
-    let arrow = rv_elements_by_id(&svg, "v>s@L3:arrow:move");
+    let arrow = rv_elements_by_id(&svg, "(temporary)>s@L3:arrow:move");
     assert!(arrow.iter().any(|(_, tip, ..)| tip.contains("each element of v")), "{arrow:?}");
 }
 
@@ -66275,7 +66981,8 @@ fn single_bk1_margin_diamonds_themed() {
     for svg in [&fx, &svg] {
         assert!(!svg.contains("◆"));
     }
-    check_review_tip(&svg, "v@L3:dot:", &["The value previously taken from v is passed to the for loop"], &[]);
+    // (bkfix 4: the receipt once, as the move it is.)
+    check_review_tip(&svg, "v@L3:dot:", &["v's resource is moved into the `for` loop's iterator"], &["The value previously taken from v"]);
 }
 
 /// D39: a positive pin the single renderer doesn't draw and the teaching
@@ -66914,7 +67621,7 @@ fn t5a_merges_and_loops_end_their_lines_at_marks() {
     // (D12); no end dot floats on q's dead `else` lane.
     let svg = run_with_local_backend("edition2024/chain_assigns_ref_no_else_603").timeline_panel_string();
     assert!(rv_elements_by_id(&svg, "q@L22:dot:").is_empty(), "no end dot on q's dead else lane");
-    assert!(tip(&svg, "a@L22:dot:").is_some_and(|t| t.contains("last used at L20 by its holder q")));
+    assert!(tip(&svg, "a@L22:dot:").is_some_and(|t| t.contains("ended after q's last use at L20")));
     let svg = run_with_local_backend("edition2024/if_let_chain").timeline_panel_string();
     assert!(tip(&svg, "a@L14:dot:").is_some_and(|t| !t.contains("a's immutable borrow ends")), "a's line ended at L12");
     // A guarded arm's attempt runs before its own bindings: the Some(x)
@@ -67149,8 +67856,10 @@ fn mf8_imprecise_templates_say_what_is_known() {
 #[test]
 fn intp_a_statement_on_a_multi_row_stroke_names_its_line() {
     let svg = run_with_local_backend("book/c13_06_iter_map_collect").timeline_panel_string();
-    check_review_tip(&svg, "v1@L4-5:line:", &["At L4: on this path, the temporary created by vec![2, 3, 4] is dropped here"],
-        &["resource. On this path, the temporary"]);
+    // (bkfix 16: c13_06's temporary is lent beside v2 to `assert_eq!`, so
+    // its drop is now homed on v2's mark of L4, never on v1's stroke.)
+    check_review_tip(&svg, "v2@L4:dot:", &["On this path, the temporary created by vec![2, 3, 4] is dropped here"], &[]);
+    check_review_tip(&svg, "v1@L4-5:line:", &["v1 is the owner of the resource"], &["the temporary"]);
     let svg = run_with_local_backend("call_arg_before_try_1195").timeline_panel_string();
     check_review_tip(&svg, "q@L17-18:line:", &["On the early-return path through the `?` expression at L17:C14", "At L17: if the `?` succeeds"],
         &["At L17: on the early-return path"]);
@@ -67190,7 +67899,8 @@ fn cn1_census_producers_state_their_facts() {
     check_review_tip(&svg, "take>n@L14:fn:", &["The value created by vec! is passed to take"], &[]);
     // (REL.R2: the call's borrow ends on the path where the pattern doesn't
     // match; the binding y is never bound there.)
-    check_review_tip(&svg, "v@L21:dot:static_reacquire", &["On the Else path: This is the end of the borrow get took"], &["borrow y took"]);
+    // (D71.3: an `if let` without `else`: "If the pattern doesn't match".)
+    check_review_tip(&svg, "v@L21:dot:static_reacquire", &["If the pattern doesn't match: This is the end of the borrow get took"], &["borrow y took", "On the Else path"]);
     // (A tuple's parts go only where each field goes.)
     check_review_tip(&svg, "x>s@L25:arrow:", &["Move from x to s"], &[]);
     check_review_tip(&svg, "y>t@L25:arrow:", &["Move from y to t"], &[]);
@@ -67400,7 +68110,8 @@ fn cn2_a_guards_false_edge_and_its_binding_are_named() {
 // .. }" into "P { a, . }"); the doubled period it removes follows a word.
 #[test]
 fn cn2_a_patterns_rest_survives_the_sentence_joiner() {
-    cn2_pin("partial_move_one_arm_struct", "p.a@L18:dot", &["On the P { a, .. } path: p.a's resource is no longer immutably borrowed"],
+    // (CR18: the guarded arm's label carries its guard, `if c`.)
+    cn2_pin("partial_move_one_arm_struct", "p.a@L18:dot", &["On the P { a, .. } if c path: p.a's resource is no longer immutably borrowed"],
         &["P { a, . }"]);
 }
 
@@ -67527,7 +68238,15 @@ fn cn2w2_a_ref_parameter_names_the_callers_argument() {
 #[test]
 fn cn2w2_a_call_result_passed_into_a_multiline_call_is_stated() {
     let svg = run_with_local_backend("reference_two_phase_reservation_1861").timeline_panel_string();
-    check_review_tip(&svg, "r@L35:call:pass_by_mutable_reference", &["The usize returned by r.len is passed to take"], &["The value returned by r.len"]);
+    // (bkfix 15: take's ƒ is drawn once, where its two-phase borrow is
+    // issued at L33; the L35 row, where the call runs, has no second one,
+    // and its dot states the hand-off.)
+    check_review_tip(&svg, "r@L35:dot:", &["The usize returned by r.len is passed to take"], &["The value returned by r.len"]);
+    // (intR10, lfS's D72.4: that ƒ says the reference is made at L33 for
+    // the call that runs at L35, never that r is passed at L33.)
+    check_review_tip(&svg, "r@L33:call:pass_by_mutable_reference",
+        &["A mutable reference to r is made here for take's argument (as self, implicitly borrowed). take is called at L35"], &["r is passed to take"]);
+    assert!(rv_elements(&svg, "r@L35:call:").is_empty(), "a second take ƒ on L35");
 }
 
 /// cx-rv3-lf1 (K05): `(a, _) = if c { (make(), make()) } else { .. };`
@@ -67713,6 +68432,47 @@ fn tr1_the_transfer_census_types_each_class() {
         assert!(!items.is_empty(), "{fixture}: no {class} census item for {var}");
         assert!(items.iter().all(|j| j.missing.is_empty()), "{fixture}: {class} transfer of {var} unstated: {items:#?}");
     }
+}
+
+/// crfix3 (CR14, O23): a desugared call's result folded into the written
+/// place's own transfer (`&v[0]`'s `Index::index` result into v's borrow
+/// for first) is resolved only where that borrow is on the result's row and
+/// the destination's dot is there (`fold_dest`, judged as
+/// `census:fold_target`). The base split `&v\n[0]` over two rows (v's lend
+/// at L6, first's acquire at L7) and still counted the fold as stated; it
+/// also recorded no `fold_dest`. Mutation controls: the same records
+/// against an SVG whose first@L7 dot is moved off L7, and with the plugin's
+/// disposition flagged, must both be missing.
+#[test]
+fn crfix3_census_fold_target_is_on_the_borrows_row() {
+    use common::contract::check;
+    let fixture = "crfix3_index_borrow_two_lines";
+    let rv = run_with_local_backend(fixture);
+    let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
+    let item = contract["census"].as_array().into_iter().flatten()
+        .find(|c| c["rule"] == "CENSUS.RESULT" && c["status"].as_str().is_some_and(|s| s.ends_with("folded:index")))
+        .unwrap_or_else(|| panic!("{fixture}: no folded:index result census item"));
+    assert_eq!(item["fold_dest"], serde_json::json!(["first", 7]), "{fixture}: fold destination: {item:#}");
+    assert_eq!(item["disposition"], "folded:index", "{fixture}: the borrow and the result are on one row: {item:#}");
+    let fold_items = |svg: &str, contract: &serde_json::Value| -> Vec<common::contract::Judged> {
+        check(fixture, svg, contract).into_iter().filter(|j| j.kinds.iter().any(|k| k == "census:fold_target")).collect()
+    };
+    let svg = rv.timeline_panel_string();
+    let judged = fold_items(&svg, contract);
+    assert!(!judged.is_empty() && judged.iter().all(|j| j.missing.is_empty()), "{fixture}: fold target unstated: {judged:#?}");
+    // (Control 1: first's dot moved off the fold's row.)
+    let id = svg.find("data-rv-id=\"first@L7:dot").expect("first@L7 dot");
+    let (open, close) = (svg[..id].rfind('<').unwrap(), id + svg[id..].find('>').unwrap());
+    let tag = svg[open..close].replacen("data-rv-line=\"7\"", "data-rv-line=\"6\"", 1);
+    assert_ne!(tag, svg[open..close], "the dot carries data-rv-line=\"7\"");
+    let moved = format!("{}{}{}", &svg[..open], tag, &svg[close..]);
+    assert!(fold_items(&moved, contract).iter().any(|j| !j.missing.is_empty()), "{fixture}: a fold whose destination has no dot on its row passed");
+    // (Control 2: the plugin's own verdict, as the base layout gets it.)
+    let mut flagged = contract.clone();
+    for c in flagged["census"].as_array_mut().unwrap().iter_mut().filter(|c| c["fold_dest"].is_array()) {
+        c["disposition"] = serde_json::json!("unresolved:fold_target(folded:index)");
+    }
+    assert!(fold_items(&svg, &flagged).iter().any(|j| !j.missing.is_empty()), "{fixture}: an unresolved fold target passed");
 }
 
 /// The arrows of a timeline whose id starts with `prefix` (`#n` suffixes
@@ -68206,8 +68966,11 @@ fn lfb_a_struct_literal_is_built_after_its_operands() {
     for owner in ["email@L7-10:line:", "username@L7-10:line:"] {
         check_review_tip(&svg, owner, &["is the owner of the resource"], &["At L8", "previously taken", "returned to field"]);
     }
+    // (bkfix 4: each field's hand-off once, on its own mark, as the Move it
+    // is: never again as "the value previously taken from …".)
     check_review_tip(&svg, "email@L11:dot:", &["true is returned to field active of the return value for the caller",
-        "the value previously taken from username is returned to field username"], &["At L8"]);
+        "Move from email to field email of the return value for the caller"], &["At L8", "previously taken"]);
+    check_review_tip(&svg, "username@L10:dot:", &["Move from username to field username of the return value for the caller"], &["previously taken"]);
 }
 
 /// cx-rv3-lfB (D19/D52): a value copied into a protocol's call the student
@@ -68942,7 +69705,8 @@ fn geow2_a_panic_arm_departs_with_its_drop_on_its_own_lane() {
     let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
     check_review_tip(&svg, "v@L3:dot:", &["v has a separate timeline path for each branch of this conditional"], &[]);
     check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"], &[]);
-    check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the else branch."], &["panic"]);
+    // (D71.3: `if v.len() > 100 { panic!(..) }` has no `else`.)
+    check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the path where the condition is false."], &["panic", "else branch"]);
     check_review_tip(&svg, "v@L5:dot:", &["A branch exits without reaching this join"], &[]);
     assert!(rv_elements_by_id(&svg, "v@L4-").is_empty(), "no stroke of v goes on below its drop at L4");
     for fixture in ["book/c9_06_panic_branch", "exit_panic_drops", "match_diverging_arm", "assign_diverging_rhs_1142", "exit_if_no_else_panic"] {
@@ -69229,4 +69993,126 @@ fn lfm_wave1_states_no_false_text() {
         }
     }
     assert!(rv_elements(&r, "v@L22:dot:mutable_die").is_empty(), "v keeps the `&mut a` it was given through r");
+}
+
+/// cx-rv3-nrfix1 (research gallery, loop-then-branch): a track that carries
+/// several lanes over the same rows states only what holds on every path
+/// drawn there. 1034's after_inner_loop: the `while` loop's two lanes run on
+/// past its end (L85) to the outer loop's `}` (L89), and the `if x` below
+/// divides q on the same two tracks. The body lane's padding said "q is the
+/// owner of the resource" from L85 to L89. Past the loop q may hold nothing
+/// (c = true, i = 0), and the `if x` arm on that track says so at L86-87.
+/// Checked with rustc and a `Drop`-printing type (c, i, x): `println!("{}",
+/// q.0)` after the `while` is E0382; (true, 0, false) drops nothing after
+/// "a". Now the padding is in the loop's joined state, "may have been moved
+/// out", except at L87-88, where the track is the `if x` arm's path after
+/// `q = String::from("c")` (q owns "c" there; rustc accepts a use). The
+/// body lane's path goes round to the `while`'s test, so past the body's
+/// rows the lane shows the path that leaves the loop.
+/// Fails on intR9, where the padding claims ownership from L85.
+#[test]
+fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
+    let svg = run_with_local_backend("maybe_held_if_1034").timeline_panel_string();
+    let after_loop = rv_elements_by_id(&svg, "q@L85-");
+    assert!(!after_loop.is_empty(), "q's lanes past the `while` loop are drawn");
+    for (id, tip, ..) in &after_loop {
+        assert!(!tip.contains("q is the owner of the resource"), "{id}: {tip}");
+        assert!(tip.contains("q may have been moved out, so it can't be used here"), "{id}: {tip}");
+    }
+    for (id, tip, ..) in rv_elements_by_id(&svg, "q@L88-89:") {
+        assert!(!tip.contains("q is the owner of the resource"), "{id}: {tip}");
+    }
+    // (After `q = String::from("c")`, on the `if x` arm's track, q owns
+    // "c": the arm's stroke and the loop lane's piece beside it say so.)
+    let assigned = rv_elements_by_id(&svg, "q@L87-88:branch_line:");
+    assert!(assigned.iter().any(|(id, ..)| id.contains("_gray")), "the loop lane's piece at L87-88: {assigned:?}");
+    for (id, tip, ..) in &assigned {
+        assert!(tip.contains("q is the owner of the resource"), "{id}: {tip}");
+    }
+    // (The same loop, then `s = String::from("c")` on every path (1026's
+    // nested_after): the body lane past the `while` is maybe-moved up to
+    // that assignment, and owns "c" after it.)
+    let svg = run_with_local_backend("loop_drop_flags_1026").timeline_panel_string();
+    check_review_tip(&svg, "s@L20-21:branch_line:full_privilege_gray", &["s may have been moved out, so it can't be used here"], &["s is the owner"]);
+    check_review_tip(&svg, "s@L21-22:branch_line:full_privilege_gray", &["s is the owner of the resource"], &["moved out"]);
+    // The whole case: no vertical stroke on a track another lane shares
+    // over the same rows says the place owns its resource where the other
+    // says it may have been moved out.
+    let names = property_snippets();
+    prerender(names.iter().map(String::as_str));
+    let mut found = Vec::new();
+    for name in names {
+        let svg = run_with_local_backend(&name).timeline_panel_string();
+        let strokes: Vec<_> = rv_elements_by_id(&svg, "").into_iter()
+            .filter(|(id, _, xs, ys)| id.contains(":branch_line:") && (xs.0 - xs.1).abs() <= 0.5 && ys.1 - ys.0 > 0.5).collect();
+        for (i, a) in strokes.iter().enumerate() {
+            for b in &strokes[i + 1..] {
+                let var = |id: &str| id.split('@').next().unwrap_or("").to_owned();
+                if var(&a.0) != var(&b.0) || (a.2.0 - b.2.0).abs() > 0.5 || a.3.1.min(b.3.1) - a.3.0.max(b.3.0) <= 0.5 { continue; }
+                let owner = |t: &str| t.contains(" is the owner of the resource");
+                let maybe = |t: &str| t.contains(" may have been moved out");
+                if (owner(&a.1) && maybe(&b.1)) || (maybe(&a.1) && owner(&b.1)) {
+                    found.push(format!("{name}: {} | {}", a.0, b.0));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "one track, two claims:\n{}", found.join("\n"));
+}
+
+/// cx-rv3-nrfix1 (research gallery's should-fix table): `for s in v` moves
+/// v into the loop's iterator (L3), which then holds the elements; each
+/// pass's `next` moves one out of it into s. The element arrow started on
+/// v's column, which holds nothing once v is moved, and detoured under the
+/// iterator's column. It leaves the iterator's column now, and says so (the
+/// contract's ARROW.R2: an arrow names its source). Fails on intR9.
+#[test]
+fn for_element_arrow_leaves_the_loops_iterator() {
+    let svg = bk1_book("c8_15_vec_for_by_value");
+    check_review_tip(&svg, "(temporary)>s@L3:arrow:move", &["Move of each element of v from (temporary), the `for` loop's iterator, to s"], &[]);
+    assert!(rv_elements_by_id(&svg, "v>s@").is_empty(), "no arrow from v's column to s");
+    check_review_tip(&svg, "v>(temporary)@L3:arrow:", &["Move from v into (temporary), the `for` loop's iterator"], &[]);
+}
+
+/// cx-rv3-bkfix 1: a `println!` argument that only reads a field or a
+/// method's result, `println!("{}", h7.r)`, `println!("{} {}", p.x(), p.y)`,
+/// passes `println!` a reference to that field or result, never one to the
+/// whole variable: no ƒ says "h7 is passed to println! by shared
+/// reference". (The base drew one on the variable's column beside the
+/// field's own.) A place whose own reference is the argument keeps it:
+/// Book c15_09's `self.data` (through `self`).
+#[test]
+fn bkfix_a_macro_argument_names_the_place_it_borrows() {
+    for (fixture, var, row) in [
+        ("arm_binding_value_1327", "h7", 57),
+        ("copied_ref_field_end_1568", "c", 34),
+        ("pattern_struct_ref_field", "m", 21),
+        ("pattern_struct_ref_field", "w", 28),
+        ("book/c10_02_generic_struct_method", "p", 14),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips: Vec<String> = rv_elements(&svg, &format!("{var}@L{row}:")).into_iter().map(|(_, t, ..)| t).collect();
+        assert!(!tips.iter().any(|t| t.contains(&format!("{var} is passed to println! by shared reference"))), "{fixture}: {tips:?}");
+    }
+    let svg = run_with_local_backend("book/c10_02_generic_struct_method").timeline_panel_string();
+    check_review_tip(&svg, "p@L14:call:", &["p is passed to x by shared reference (as self, implicitly borrowed)"], &["println!"]);
+    let svg = run_with_local_backend("book/c15_09_drop_early").timeline_panel_string();
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("is passed to println! by shared reference")), "c15_09 keeps its true hand-off");
+}
+
+/// cx-rv3-bkfix 8, 12: only names are in code font. "the call to
+/// «add_one»", never "the call «to add_one»"; "field «active» of
+/// «user1»", never a bare struct name.
+#[test]
+fn bkfix_call_and_struct_names_are_code_font() {
+    for (fixture, must, must_not) in [
+        ("book/c13_01_closure_param", "the call to «add_one»", "«to add_one»"),
+        ("book/c5_01_struct_field_read", "field «active» of «user1» is", "of user1 is"),
+        ("book/c5_04_struct_update", "field «active» of «user1» is", "of user1 is"),
+        ("book/c5_12_dbg_macro", "field «height» of «rect1» is", "of rect1 is"),
+    ] {
+        let tips = code_marked_tips(fixture);
+        assert!(tips.iter().any(|(_, t)| t.contains(must)), "{fixture}: {tips:?}");
+        assert!(!tips.iter().any(|(_, t)| t.contains(must_not)), "{fixture}: {tips:?}");
+    }
 }

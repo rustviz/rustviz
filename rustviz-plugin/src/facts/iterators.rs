@@ -164,9 +164,14 @@ pub(super) fn preserves_items<'tcx>(
             && name.as_str() == "iter_mut" { return true; }
     }
     let Some(tr) = tcx.trait_of_assoc(callee) else {
-        // The free function has the same item mapping as Iterator::zip.
-        return tcx.crate_name(callee.krate) == rustc_span::sym::core
-            && tcx.def_path(callee).to_string_no_crate_verbose() == "::iter::adapters::zip::zip";
+        // The free function `iter::zip` has the same item mapping as
+        // Iterator::zip: it is core's free function that returns that
+        // method's adapter (by the adapter's type, not a module path).
+        let returned = |def| tcx.fn_sig(def).skip_binder().output().skip_binder().ty_adt_def().map(|adt| adt.did());
+        let zip_adapter = tcx.lang_items().iterator_trait()
+            .and_then(|iterator| tcx.associated_items(iterator).filter_by_name_unhygienic(Symbol::intern("zip")).next())
+            .and_then(|zip| returned(zip.def_id));
+        return tcx.crate_name(callee.krate) == rustc_span::sym::core && zip_adapter.is_some() && returned(callee) == zip_adapter;
     };
     if tcx.is_lang_item(tr, LangItem::Index) || tcx.is_lang_item(tr, LangItem::IndexMut) {
         // A range of a standard slice or Vec borrows its elements. An

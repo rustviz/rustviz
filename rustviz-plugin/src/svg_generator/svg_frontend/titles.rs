@@ -65,6 +65,11 @@ pub(crate) struct SideFacts<'a> {
     /// RV3: the calls the compiler's desugaring makes in the body (`index`,
     /// `deref`, `next`, …), by callee name: never named as a holder (D13).
     pub protocol_calls: Option<&'a BTreeSet<String>>,
+    /// CR26: for a loan passed to a call whose result keeps it after the
+    /// call returns (`v.iter()` feeding `.map(..).sum()`), that result by
+    /// its callee (D46.4, "the `Iter` returned by `v.iter`"), already styled:
+    /// it holds the borrow, not the call.
+    pub call_result_holder: Option<&'a dyn Fn(usize) -> Option<String>>,
 }
 
 impl<'a> SideFacts<'a> {
@@ -86,6 +91,7 @@ impl<'a> SideFacts<'a> {
             reference_break_alt: None,
             fallback_owner_title,
             protocol_calls: None,
+            call_result_holder: None,
         }
     }
 }
@@ -483,6 +489,11 @@ pub(crate) fn owner_value_title(
     (side.fallback_owner_title)(&State::FullPrivilege { s: LineState::Full }, with_row)
 }
 
+/// The region-only clause's hedge on what a holder's value contains. A
+/// title that also names the contents (`stored_reference_title`: "`v1_iter`
+/// is an iterator over data within `v1`") drops it (bkfix 9).
+pub(crate) const REFERENCES_UNKNOWN: &str = "; this does not establish which references it contains";
+
 /// Contents and lifetime restrictions have separate evidence in the cell.
 /// Use the same clause at initialization and on the following stroke.
 pub(crate) fn model_holder_title(
@@ -510,7 +521,7 @@ pub(crate) fn model_holder_title(
         if sources.iter().all(Option::is_some) && !sources.is_empty() {
             let names: Vec<_> = sources.into_iter().flatten().collect();
             if matches!(cell.occupancy, Occupancy::RegionRestrictionOnly(_)) {
-                title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}; this does not establish which references it contains", names.join(" and ")));
+                title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}{REFERENCES_UNKNOWN}", names.join(" and ")));
             } else {
                 title.push_str(&format!(". The borrow checker keeps {} borrowed while {n} is in use", names.join(" and ")));
                 kept.extend(names);
@@ -752,6 +763,9 @@ pub(crate) fn owner_loan_title(
             let (closure, call) = match h.strip_prefix("closure ") { Some(c) => (true, c), None => (false, h.as_str()) };
             let callee = call.strip_suffix("()").filter(|c| !c.is_empty() && !c.starts_with('<'))?;
             if side.protocol_calls.is_some_and(|p| p.contains(callee.rsplit("::").next().unwrap_or(callee))) { return None; }
+            // (CR26: once the call has returned, its result holds the loan.)
+            let results: BTreeSet<Option<String>> = loans.iter().map(|l| side.call_result_holder.and_then(|f| f(l.loan))).collect();
+            if let (false, [Some(result)]) = (closure, results.iter().collect::<Vec<_>>().as_slice()) { return Some(result.clone()); }
             let callee = styled_name_html(callee);
             Some(if closure { format!("the closure passed to {callee}") } else { callee })
         });
@@ -918,6 +932,8 @@ pub(crate) fn owner_loan_title(
     } else if let Some((holders, exact)) = &several_holders {
         hover_messages::state_shared_by_several(name, holders, *exact, rap.holds_value())
     } else if let Some(phrase) = call_holder.as_deref().filter(|_| exact_holder.is_none()) {
+        // (A sentence's start: "The `Iter` returned by …", CR26.)
+        let phrase = phrase.strip_prefix("the ").map_or_else(|| phrase.to_owned(), |rest| format!("The {rest}"));
         format!("{}. {phrase} holds a shared borrow", hover_messages::state_partial_privilege(name, rap.holds_value()))
     } else {
         hover_messages::state_shared_by(name, exact_holder, rap.holds_value())

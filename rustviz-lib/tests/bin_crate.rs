@@ -144,3 +144,73 @@ fn changing_the_file_flag_re_renders_in_the_same_crate_dir() {
     assert!(stdout.contains("moved_shapes"), "stale cached run: {stdout}");
     assert!(!stdout.contains("moved_main"));
 }
+
+/// Write a bin crate whose `src/` holds `files` (name, contents).
+fn write_crate(dir: &Path, files: &[(&str, &str)]) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"user-code\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let toolchain = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");
+    fs::copy(toolchain, dir.join("rust-toolchain.toml")).unwrap();
+    for (name, code) in files {
+        fs::write(dir.join("src").join(name), code).unwrap();
+    }
+}
+
+fn rv_plugin(dir: &Path, env: &[(&str, &str)]) -> std::process::Output {
+    let mut cmd = Command::new("cargo");
+    cmd.arg("rv-plugin").env("CARGO_TERM_COLOR", "never").current_dir(dir);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("run cargo rv-plugin")
+}
+
+/// cx-rv3-crfix1 CR09 (D71.4): every run re-runs the plugin. Cargo's check
+/// cache used to be kept unless the arguments changed, so a second run in
+/// the same crate dir printed nothing (exit 0), and a run with a different
+/// `RV_*` variable printed nothing either.
+#[test]
+fn every_run_in_the_same_crate_dir_renders_and_reads_the_env() {
+    let dir = tempdir().unwrap();
+    write_crate(dir.path(), &[(
+        "main.rs",
+        "fn main() {\n    let s = String::from(\"a\");\n    let r = std::panic::catch_unwind(|| {\n        let t = String::from(\"b\");\n        if t.len() > 10 { panic!(\"no\"); }\n        t.len()\n    });\n    println!(\"{:?} {}\", r.is_ok(), s);\n}\n",
+    )]);
+    let runs: Vec<String> = [&[][..], &[], &[("RV_UNWIND_NOTES", "1")], &[]]
+        .iter()
+        .map(|env| {
+            let out = rv_plugin(dir.path(), env);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        })
+        .collect();
+    assert!(runs[0].contains("timeline_panel"), "first run: {}", runs[0]);
+    assert_eq!(runs[1], runs[0], "an identical second run prints the same render");
+    assert!(runs[2].contains("timeline_panel") && runs[2] != runs[0], "RV_UNWIND_NOTES=1 must re-render with the unwind notes");
+    assert_eq!(runs[3], runs[0], "unsetting it again renders without them");
+}
+
+/// cx-rv3-crfix1 CR03 (#2019): an impl method a macro from another file of
+/// the crate writes has its ident on a line of that file; the annotator
+/// looked that line up in main.rs's line map and panicked ("no entry found
+/// for key"). The method is generated, so it isn't annotated; the rest of
+/// the program renders.
+#[test]
+fn a_macro_written_method_from_another_file_renders() {
+    let dir = tempdir().unwrap();
+    let mut mac = (1..=20).map(|i| format!("// padding line {i}\n")).collect::<String>();
+    mac.push_str("#[macro_export]\nmacro_rules! mk_method {\n    () => {\n        fn get(&self) -> &String { &self.x }\n    };\n}\n");
+    write_crate(dir.path(), &[
+        ("mac.rs", &mac),
+        ("main.rs", "#[macro_use]\nmod mac;\nstruct Foo { x: String }\nimpl Foo { mk_method!(); }\nfn main() {\n    let f = Foo { x: String::from(\"a\") };\n    println!(\"{}\", f.get());\n}\n"),
+    ]);
+    let out = rv_plugin(dir.path(), &[]);
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stdout.contains("internal error") && !stderr.contains("internal error"), "{stdout}{stderr}");
+    assert!(stdout.contains("timeline_panel"), "{stdout}");
+}
