@@ -474,7 +474,6 @@ rv3_issues/1823_choose_mixed_kinds	LEND.R2	1	0
 rv3_issues/1823_explicit_reborrow_of_mut	CENSUS.TRANSFER	1	0
 rv3_iterator_item_1972	OWN.C1	2	0
 rv3_iterator_item_1972	REL.R2	1	0
-rv3_mf2_staging_occurrences	CENSUS.TRANSFER	1	0
 rv3_part_loan_titles	LEND.R2	1	0
 rv3_return_provenance	CENSUS.TRANSFER	3	0
 rv3_review_value_arguments	CENSUS.TRANSFER	1	0
@@ -514,3 +513,9 @@ try_reassign_1151	REASSIGN.R1	3	0
 tuple_scrutinee_nested	MOVE.R3	1	0
 two_field_borrow_through_ref_1080	REL.H1	1	0
 value_if_arm_reads_then_yields_1410	CENSUS.RESULT	1	0
+# vfix5 (cx-rv3-vfix5): rv3_mf2_staging_occurrences CENSUS.TRANSFER 1 -> 0 (t's end in the `&&` part is now stated with its
+# condition). New fixture vfix5_chain_operand_conditions carries pre-existing gaps, the same shapes on intR12: OWN.C3 x3, the
+# maybe-moved stroke after a conditional move (L27, L32, L37) says the borrow checker can't prove s/t holds a value without the
+# 'moved' reason; CENSUS.TRANSFER x2, the match guard's RefForGuard borrow of o (L54) and its end. Counted debt, not text it adds.
+vfix5_chain_operand_conditions	CENSUS.TRANSFER	2	0
+vfix5_chain_operand_conditions	OWN.C3	3	0

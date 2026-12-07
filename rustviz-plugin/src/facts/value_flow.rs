@@ -226,6 +226,13 @@ pub(crate) struct ReferenceWrite {
     pub whole_referent: bool,
     pub update: bool,
     pub drops_old: bool,
+    /// vfix5 (NC4): the store goes through two references or more (`**r`
+    /// with `r` from `slot.as_mut()` of an `Option<&mut i32>`, `***r` of a
+    /// `&mut Box<&mut i32>`): it lands behind the reference the writer's own
+    /// borrow reaches, so the place that borrow borrows (`slot`, which
+    /// stores that reference) is not written; what the stored reference
+    /// points to is. By the MIR place's dereferences of reference types.
+    pub through_stored_reference: bool,
 }
 
 impl ValueFlow {
@@ -847,9 +854,24 @@ fn collect_blocks<'tcx>(
             if !dominates(*defined, input_at) || !inputs.insert(*defined) { break; }
             input_at = *defined;
         }
+        // (vfix5, NC4: the dereferences of references or raw pointers on
+        // the way to the written place, through the compiler temporaries
+        // MIR copies an inner reference into, `_42 = copy (*_10); (*_42) =
+        // …` for `**r = …`.)
+        let reference_derefs = |p: Place<'tcx>| p.iter_projections().filter(|(base, step)| *step == ProjectionElem::Deref
+            && { let ty = base.ty(body, tcx).ty; ty.is_ref() || ty.is_raw_ptr() }).count();
+        let mut derefs = reference_derefs(destination);
+        let mut staged = destination.local;
+        let mut seen_staged = BTreeSet::new();
+        while let Some([(_, Rvalue::CopyForDeref(p) | Rvalue::Use(Operand::Copy(p)))]) = definitions.get(&staged).map(Vec::as_slice) {
+            if !seen_staged.insert(staged) || names.root(Place::from(staged)).is_some() || p.projection.is_empty() { break; }
+            derefs += reference_derefs(*p);
+            staged = p.local;
+        }
         Some(ReferenceWrite { site: site(at, 0), inputs, local: written.local, column: written.column,
             reference, place, referent, caller_referent, passed_as,
-            whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old })
+            whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old,
+            through_stored_reference: derefs >= 2 })
     };
     let continuation_bindings: BTreeSet<_> = definitions.iter().filter_map(|(&local, defs)| {
         let [(_, Rvalue::Use(op))] = defs.as_slice() else { return None };

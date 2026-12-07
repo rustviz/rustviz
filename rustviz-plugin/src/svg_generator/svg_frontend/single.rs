@@ -14293,6 +14293,20 @@ fn render_with(
                 .map(|c| c.holds.iter().copied().collect()).unwrap_or_default();
             let exclusive: Vec<&crate::facts::LoanInfo> = held.iter().filter_map(|&id| vd.state_table.loan(body.function, id))
                 .filter(|info| matches!(info.source, "borrow" | "caller") && matches!(info.kind, "mut" | "unique")).collect();
+            // (vfix5, NC4: a store through a reference stored in the
+            // borrowed place, `**r += 1` with `r` from `slot.as_mut()`,
+            // changes what that stored reference points to, not the place
+            // that stores it: a loan of a place that, as the row begins,
+            // holds another of the writer's loans (`slot` holds `&mut a`),
+            // or that the writer holds directly (`rr = &mut rx; **rr = 5`),
+            // is passed through, not written.)
+            let exclusive: Vec<&crate::facts::LoanInfo> = if write.through_stored_reference {
+                let lender_root = |info: &crate::facts::LoanInfo| info.part_of.first().cloned().or_else(|| shown(&info.lender));
+                let passed = |info: &crate::facts::LoanInfo| info.direct_holders.contains(&write.column) || lender_root(info)
+                    .and_then(|l| vd.state_table.cell(body.function, &l, row.saturating_sub(1), 0))
+                    .is_some_and(|cell| exclusive.iter().any(|m| m.loan != info.loan && cell.holds.contains(&m.loan)));
+                exclusive.iter().copied().filter(|info| !passed(info)).collect()
+            } else { exclusive };
             // (Where the value flow resolves the written place to a named
             // place, the write lands there alone: `alias = &mut item;
             // *alias = …` changes item, never what item's loans borrow,

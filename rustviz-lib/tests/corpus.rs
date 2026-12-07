@@ -31767,6 +31767,35 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "is true: Move from x",
         ],
     },
+    // vfix5 (ver13b NC4): a store through a reference another place stores
+    // (`**r += 1`, `r` from `slot.as_mut()`) writes what that reference
+    // points to, never the place storing it: `slot` keeps the same
+    // reference (the fixture's `main` checks it), `a` is written. Through
+    // `Option<&mut T>`, `&mut &mut T`, `&mut Box<&mut T>`, a struct's `&mut`
+    // field, a `Vec<&mut T>`; an owned `Box` is written (control). intR12
+    // said the storing place "is modified through r when r points into it".
+    TooltipExpect {
+        name: "vfix5_write_through_stored_reference",
+        must_contain: &[
+            "a's value is modified through r",
+            "**rr is assigned a new value through rr; this changes x's value.",
+            "c's value is modified through q",
+            "d's value is modified through p",
+            "e's value is modified through w when w points into it (w points into e's or g's value)",
+            "own's resource is modified through k.",
+        ],
+        must_not_contain: &[
+            "slot's value is modified through r",
+            "bx's resource is modified through q",
+            "refs's resource is modified through w",
+            "h's value is modified through p",
+            "or slot's value",
+            "bx's resource or c's value",
+            "or refs's resource",
+            "or h's value",
+            "the value rx points to or x's value",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -37937,7 +37966,12 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // `sum`, new to the corpus, which vfix3 draws the same: next's loan of
 // `(*cur as Cons).1` (L21) and the coercion `cur = next` (L21) have no
 // drawn endpoint. Not text: the census of drawn arrows.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 85), ("copy", 10), ("end", 135), ("move", 1)];
+// (vfix5: borrow 85 -> 86, one transfer of a program new to the corpus,
+// `vfix5_chain_operand_conditions`'s `guard` (L54, `Some(n) if n > 0 &&
+// check(&v)`): the match guard's own borrow of o for n (MIR's `RefForGuard`
+// local) has no named destination, as for every guard binding. Not text:
+// the census of drawn arrows.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 86), ("copy", 10), ("end", 135), ("move", 1)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For

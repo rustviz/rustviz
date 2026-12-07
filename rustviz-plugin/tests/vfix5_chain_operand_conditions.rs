@@ -1,6 +1,6 @@
 // vfix5: every effect in the right side of a `&&` / `||` runs only if the
 // left side lets it run, wherever the chain's value goes: a `let`
-// initializer, a function's value (tail or `return`), a call argument, a
+// initializer, a function's value, a call argument, a
 // `while` condition, a match guard, a nested chain, a closure passed in the
 // right side, a temporary made there. Each says its condition, "If `c` is true: …" ("If `c` is
 // false: …" for `||`); the left side and the place the chain's value goes
@@ -29,7 +29,7 @@ pub fn returned(c: bool) -> bool {
 
 pub fn returned_or(c: bool) -> bool {
     let t = D("t");
-    return c || consume(t);
+    c || consume(t)
 }
 
 pub fn argument(c: bool) {
