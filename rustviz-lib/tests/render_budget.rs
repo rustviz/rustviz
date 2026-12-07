@@ -16,7 +16,12 @@
 //! shared runner doesn't fail it; a real slowdown does. The measured times
 //! are written to the GitHub job summary (`$GITHUB_STEP_SUMMARY`) on every
 //! CI run, and to stderr (`--nocapture`), so the margin can be watched.
-//! Measured on 2026-12-07 at intR12 (`aaec22d1`): see the S0 report.
+//! Measured on 2026-12-07 at intR12 (`aaec22d1`), release plugin, Linux
+//! (Threadripper 3970X): p27_big 13.5-13.6 s idle (load 1.5), 13.5-13.9 s
+//! pinned to 4 cores (`taskset -c 0-3`, like a CI runner), 14.4 s during a
+//! full gate at load 57; s39_big150 0.8 s throughout. So p27_big has about
+//! 25% headroom; s39's budget is loose on purpose (a blow-up detector for
+//! a many-function program, with room for slower Windows/macOS runners).
 //!
 //! The budgets hold for a release build of the plugin (what `cargo install`
 //! and `cargo xtask setup` make). The test skips itself, saying why, when
