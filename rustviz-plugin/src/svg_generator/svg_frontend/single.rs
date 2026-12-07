@@ -6739,6 +6739,29 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
     Some(Keeper::Place(name))
 }
 
+/// rgap2: who keeps `lent`'s loan on `row`, where a conditional written
+/// on that one row joins and the holder's value moves out there, taking the
+/// loan to another holder on that path (`let Some(f) = p else { return };`):
+/// the joined cell's one holder of it, f, as the stroke's own cell says
+/// (`stroke_cell`'s K3 rule); the fall-through edge's, p, is the one it
+/// moved out of. Elsewhere `lent` itself. (The stroke's text and its
+/// contract, OWN.C1, read the same holder.)
+pub(super) fn one_row_join_keeper<'a>(body: &SingleBody, table: &'a StateTable, column: RowPlanColumn<'_>,
+    lent: &'a crate::facts::schema::Lent, row: usize) -> &'a crate::facts::schema::Lent {
+    let moves_on = body.model.places.get(&lent.holder).is_some_and(|p| p.boundaries.iter()
+        .any(|b| b.row == row && b.effects.contains(&Fx::Move)));
+    if !moves_on { return lent; }
+    let joined = body.branches.iter().find(|(_, (fork, join))| *join == Some(row) && *fork == Some(row))
+        .and_then(|(key, _)| body.branch_hirs.get(key))
+        .and_then(|&branch| table.row_plan_join(body.function, column, branch)).and_then(|o| o.cell.ok());
+    let Some(joined) = joined else { return lent };
+    let held: Vec<_> = joined.lent.iter().filter(|j| j.loan == lent.loan).collect();
+    match held[..] {
+        [one] if one.holder != lent.holder && !joined.lent.iter().any(|j| j.holder == lent.holder) => one,
+        _ => lent,
+    }
+}
+
 /// sk1: the clauses an owner's stroke over `rows` (the rows it stands for,
 /// the cells after each on `lane`) owes the loans live anywhere on it that
 /// `title` doesn't state: every holder of a loan of it (OWN.C1) and every
@@ -6780,29 +6803,10 @@ fn stroke_loan_lines(
     let (mut holders, mut calls, mut seen, mut named, mut some_paths) = (Vec::new(), Vec::new(), Vec::<String>::new(), false, false);
     let mut constructs: Vec<String> = Vec::new();
     let mut drops: Vec<crate::facts::schema::DropLoanHolder> = Vec::new();
-    // (rgap2: on a row a one-row conditional joins on, a holder whose value
-    // moves out there, taking the loan to another holder on that path, `let
-    // Some(f) = p else { return };`: the joined cell's one holder of it is
-    // who keeps it, f, as the stroke's own cell says (`stroke_cell`'s K3
-    // rule); the fall-through edge's, p, is the one it moved out of.)
-    let joined_at = |r: usize| body.branches.iter().find(|(_, (fork, join))| *join == Some(r) && *fork == Some(r))
-        .and_then(|(key, _)| body.branch_hirs.get(key))
-        .and_then(|&branch| table.row_plan_join(body.function, column, branch)).and_then(|o| o.cell.ok());
-    let moves_on = |holder: &str, r: usize| body.model.places.get(holder).is_some_and(|p| p.boundaries.iter()
-        .any(|b| b.row == r && b.effects.contains(&Fx::Move)));
     for (row, cell) in &cells {
         some_paths |= cell.may_lend && !cell.lent.is_empty();
         for lent in &cell.lent {
-            let lent = match joined_at(*row).filter(|_| moves_on(&lent.holder, *row)) {
-                Some(joined) => {
-                    let held: Vec<_> = joined.lent.iter().filter(|j| j.loan == lent.loan).collect();
-                    match held[..] {
-                        [one] if one.holder != lent.holder && !joined.lent.iter().any(|j| j.holder == lent.holder) => one,
-                        _ => lent,
-                    }
-                }
-                None => lent,
-            };
+            let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
                 Some(Keeper::Place(h)) => { let s = styled_name_html(&h); (&mut holders, h, s) }
                 Some(Keeper::Staged(h)) => { let s = format!("the value being prepared for {}", styled_name_html(&h)); (&mut holders, h, s) }

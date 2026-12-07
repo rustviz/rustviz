@@ -845,6 +845,9 @@ fn construct_words(body: &SingleBody, loan: usize) -> Option<String> {
 fn holders(ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for lent in &cell.lent {
+        // (rgap2: on a one-row conditional's join row, the holder the loan
+        // moved to, as the stroke's text reads it.)
+        let lent = super::one_row_join_keeper(ctx.body, ctx.table, ctx.column_key(), lent, row);
         let info = ctx.table.loan(ctx.body.function, lent.loan);
         // (The `for` loop's iterator holds it only inside the loop.)
         let iterator = with_index(ctx.body.function.body, |ix| ix.evidence.iterator_names.get(&lent.loan).cloned()

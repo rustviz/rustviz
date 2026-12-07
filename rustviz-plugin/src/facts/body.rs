@@ -4981,6 +4981,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // ---- per-holder ends ---------------------------------------------------------
     // Where a direct or via-call holder stops holding a loan that goes on.
     let mut definite_hold_origins = BTreeMap::<_, BTreeSet<_>>::new();
+    // (rgap2: built only for a holder end drawn beside a row's named end.)
+    let mut holder_live: Option<super::liveness::Liveness<'_, 'tcx>> = None;
     if let Some(t) = table {
         let killed: BTreeSet<_> = pfacts.into_iter().flat_map(|f| f.loan_killed_at.iter().copied()).collect();
         let succs_of = |loc: Location| -> Vec<Location> {
@@ -5143,14 +5145,21 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         // through a reference to it, `c = &b` after `b = &a`:
                         // the row's end names the outermost; nor a hand-off,
                         // a holder whose value is copied or moved on into
-                        // another place here, `Some(third) => …`.)
+                        // another place here, `Some(third) => …`; nor beside
+                        // an end on a path a call that never returns takes,
+                        // `assert_eq!`'s failing one.)
                         let beside_named_end = hp.projection.is_empty() && decl_place_ty(tcx, body, hp).is_ref()
                             && l.direct_holders.iter().any(|x| x == h)
                             && evs.get(&row).is_some_and(|row_evs| row_evs.iter().any(|e| matches!(&e.fact,
-                                Fact::BorrowEnd { loan, holder, .. } if *loan == l.loan && holder != h
+                                Fact::BorrowEnd { loan, holder, why, .. } if *loan == l.loan && holder != h && why != "non-returning call"
                                     && l.via_call.iter().any(|x| x == holder) && !l.direct_holders.iter().any(|x| x == holder))))
                             && !body[loc.block].statements.get(loc.statement_index).is_some_and(|st| matches!(&st.kind,
-                                StatementKind::Assign(a) if matches!(&a.1, Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.local == hp.local)));
+                                StatementKind::Assign(a) if matches!(&a.1, Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.local == hp.local)))
+                            // (Its own last use: nothing reads it later, not a
+                            // holder whose reference is swapped out here and
+                            // that is read again with another one.)
+                            && !holder_live.get_or_insert_with(|| super::liveness::Liveness::new(tcx, body, bwf))
+                                .read_later(hp.local, &[], true, Some(s));
                         if ends_on_row(s, row, l.loan) && !beside_named_end {
                             inline_holder_ends.push(f);
                         } else {
