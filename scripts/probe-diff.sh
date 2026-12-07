@@ -7,8 +7,10 @@
 #
 # A plugin root is the `--root` of `cargo install --locked --path
 # rustviz-plugin --root <dir>` (it holds bin/cargo-rv-plugin and
-# bin/rv-plugin-driver). Inputs: rustviz-plugin/tests/*.rs,
-# rustviz-plugin/tests/*/*.rs (edition2024/) and rustviz-plugin/tests/book/*.rs.
+# bin/rv-plugin-driver). Inputs: rustviz-plugin/tests/*.rs and every
+# rustviz-plugin/tests/*/*.rs: edition2024/, book/, known_bugs/, rv3_issues/,
+# geometry_1907/ and the shapes corpus shapes/ (S0; the structural rounds'
+# identity gate must cover it). A new subdirectory is included automatically.
 #
 # For each snippet and each build it records, per snippet:
 #   * the sorted `data-tooltip-text` attributes of the timeline SVG (order
