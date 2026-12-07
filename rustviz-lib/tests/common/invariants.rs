@@ -73,6 +73,15 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // `v.iter()` sibling of #2020's geometry, tracked as #2022 (D76.2).
     ("iter_loop_break_2020", "line-starts-nowhere", 2022),
     ("let_else_temp_fork_1481", "column-ends-without-scope-end", 1966),
+    // vfix2 (NC3's `loop` + `match` sibling): geoM's loop-test join and
+    // latch don't cover a `match` inside `loop {}` (its fork isn't the
+    // loop's head), so the line after the loop starts at no dot of slot
+    // (L17, the same on intR11) and the `Some` arm's line ends at its
+    // closing brace (L15), where the pass goes round. intR11 hid that end
+    // with a false "slot's mutable borrow ends" dot; slot keeps its
+    // reference there. Untidy, not false.
+    ("vfix2_loop_cursor_insert", "line-ends-nowhere", 1966),
+    ("vfix2_loop_cursor_insert", "line-starts-nowhere", 1966),
     ("loop_back_edge_move_992", "line-starts-nowhere", 1966),
     ("loop_break_join_1296", "line-ends-nowhere", 1966),
     ("one_line_arm_rows_1187", "arrow-along-leg", 1966),

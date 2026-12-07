@@ -42,6 +42,7 @@ pub(crate) mod legs;
 mod liveness;
 pub(crate) mod notes;
 pub(crate) mod places;
+pub(crate) mod polonius_share;
 pub(crate) mod repoints;
 mod direct_holders;
 mod rows;

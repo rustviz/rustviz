@@ -576,7 +576,8 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// Polonius' output for `bwf`, computed on first use (`polonius()`):
   /// the queries in `mir_data.rs` each recomputed it, which made a
   /// body's time grow about cubically with its length.
-  pub(crate) polonius: std::cell::OnceCell<Option<polonius_engine::Output<rustc_borrowck::consumers::RustcFacts>>>,
+  /// (D76.4: the fact layer's, where `polonius_share` kept it.)
+  pub(crate) polonius: std::cell::OnceCell<Option<std::rc::Rc<crate::facts::polonius_share::PoloniusOutput>>>,
 
   // Data structure used to represent active loans
   // borrower name -> RefData
