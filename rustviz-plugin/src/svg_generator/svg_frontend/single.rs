@@ -668,6 +668,13 @@ impl Exit {
     }
 }
 
+/// Whether scope ends leave different things (what they drop, whether the
+/// value was moved, what part remains).
+fn ends_differ(ends: &[&crate::facts::ScopeEnd]) -> bool {
+    let leaves = |end: &crate::facts::ScopeEnd| (end.effect, end.moved, end.partial.clone());
+    ends.first().is_some_and(|first| ends.iter().any(|end| leaves(end) != leaves(first)))
+}
+
 /// cn2 F7: what tells an exit apart from another of its kind written on
 /// its row: its kind, where it goes, and its arm's test where that arm is
 /// an `if` on a plain boolean place (the place as written, and its value).
@@ -702,9 +709,30 @@ impl SingleBody {
         let outcomes: BTreeSet<_> = ends.iter().map(|end| self.exit_test(end)).collect();
         // (Only where they leave different things: a `Copy` place's ends
         // read alike on every outcome.)
-        let leaves = |end: &crate::facts::ScopeEnd| (end.effect, end.moved, end.partial.clone());
-        let differ = ends.first().is_some_and(|first| ends.iter().any(|end| leaves(end) != leaves(first)));
-        outcomes.len() > 1 && !outcomes.contains(&None) && differ
+        outcomes.len() > 1 && !outcomes.contains(&None) && ends_differ(&ends)
+    }
+
+    /// vfix6: the scope ends of a place, `name` of `locals`, at the exit
+    /// `end` is one of (its row and site): one per MIR edge into the
+    /// exit's cleanup, also those that drop nothing. `return c ||
+    /// consume(t);` reaches its drop of t from the short-circuit, where t
+    /// still holds its value, and from the call, where t was moved.
+    fn exit_group<'e>(&'e self, locals: impl IntoIterator<Item = &'e rustc_middle::mir::Local>, name: &str,
+        end: &'e crate::facts::ScopeEnd) -> Vec<&'e crate::facts::ScopeEnd> {
+        // (An end with no exit site is its own: a scope's normal end.)
+        if end.site.is_none() { return vec![end]; }
+        let group: Vec<_> = locals.into_iter().flat_map(|&local| self.scope_ends.for_place(local, name))
+            .filter(|e| e.row == end.row && e.site == end.site).collect();
+        if group.is_empty() { vec![end] } else { group }
+    }
+
+    /// vfix6: one exit's ends that leave different things where no boolean
+    /// test tells them apart (`split` false, `tests_split`), as one end
+    /// (`ScopeEnd::across`): the exit drops the value on some of its paths
+    /// only, so none of them is stated alone. `None` where they leave the
+    /// same thing, or a test tells them apart.
+    fn exit_merged(&self, group: &[&crate::facts::ScopeEnd], split: bool) -> Option<crate::facts::ScopeEnd> {
+        (!split && group.len() > 1 && ends_differ(group)).then(|| crate::facts::ScopeEnd::across(group)).flatten()
     }
 
     /// An exit's words, `cond`, with the test outcome its end is reached by
@@ -12819,7 +12847,22 @@ impl<'a> Ctx<'a> {
         // before-row permission to claim an unconditional destructor.
         if !exit_ends.is_empty() && !temporary_exit && (b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
             || b.structure == "fn_exit") {
+            // (vfix6: an exit's ends no test tells apart that leave
+            // different things are stated as one, `exit_merged`; each
+            // stands for the ends it states.)
+            let mut statements: Vec<(crate::facts::ScopeEnd, bool, Vec<crate::facts::ScopeEnd>)> = Vec::new();
             for end in &exit_ends {
+                let group = self.body.exit_group(self.place.locals.iter(), name, end);
+                let split = self.body.tests_split(group.iter().copied());
+                match self.body.exit_merged(&group, split) {
+                    Some(merged) => if !statements.iter().any(|(e, _, _)| *e == merged) {
+                        statements.push((merged, false, group.iter().map(|e| (*e).clone()).collect()));
+                    },
+                    None => statements.push(((*end).clone(), split, vec![(*end).clone()])),
+                }
+            }
+            for (end, split, stated) in &statements {
+                let split = *split;
                 // cx-rv3-lfL K5: the half-built values this `?` early
                 // return drops that hold what was moved from this column.
                 let staged: Vec<&StagedResidual> = match end.site.and_then(|site| self.body.exit_positions.get(&site)) {
@@ -12839,7 +12882,7 @@ impl<'a> Ctx<'a> {
                 }
                 let needs_drop = self.value_type(name, self.column_key().local).is_some_and(|t| t.needs_drop);
                 let (text, drops) = exit_scope_title(self.rap, &self.drop_note_for(local), end, needs_drop, generic_drop, moved);
-                self.stated_ends.borrow_mut().push((*end).clone());
+                self.stated_ends.borrow_mut().extend(stated.iter().cloned());
                 let cond = match self.body.exits.get(&end.row).map(Vec::as_slice) {
                     Some([Exit::Try]) => match end.site.and_then(|site| self.body.exit_positions.get(&site)) {
                         // (bkfix 14: the column only where the line has another exit, by
@@ -12858,9 +12901,8 @@ impl<'a> Ctx<'a> {
                 };
                 // (cx-rv3-lfC N8: the place's ends at one exit reached by
                 // different arms of a boolean test, `break if d { a } else
-                // { b }`, drop different things: each says which outcome.)
-                let split = self.body.tests_split(self.place.locals.iter().flat_map(|&local| self.body.scope_ends.for_place(local, name))
-                    .filter(|e| e.row == end.row && e.site == end.site));
+                // { b }`, drop different things: each says which outcome,
+                // `split` above.)
                 let cond = self.body.with_exit_test(cond, end, split);
                 let mut text = format!("{cond}, {text}");
                 if let Some(first) = staged.first() {
@@ -13877,8 +13919,18 @@ fn render_with(
                 if let (Some(words), true) = (chain.first(), chain.len() == 1 && !acting.is_empty()
                     && acting.iter().all(|o| body.condition_parts.contains_key(&o.id.occurrence.at))) {
                     let cond = with_code_spans(&format!("If {words}"));
-                    lines = lines.into_iter().map(|line| if line.starts_with("If ") || (line.starts_with("On ") && line.contains(" path")) { line }
-                        else { format!("{cond}: {line}") }).collect();
+                    // (vfix6: a line under the exit condition of a path the
+                    // place leaves by, `return c || consume(t)` in an arm,
+                    // takes the part's test too: returning there doesn't
+                    // make consume run.)
+                    let exit = b.at.and_then(|at| ctx.exit_conditions.borrow().get(&at).cloned());
+                    lines = lines.into_iter().map(|line| {
+                        let under_exit = exit.as_ref().and_then(|e| line.strip_prefix(e.as_str())?.strip_prefix(", ")
+                            .map(|rest| format!("{e} and {}, {rest}", with_code_spans(words))));
+                        if let Some(composed) = under_exit { composed }
+                        else if line.starts_with("If ") || (line.starts_with("On ") && line.contains(" path")) { line }
+                        else { format!("{cond}: {line}") }
+                    }).collect();
                 }
             }
             // D26: an effect that runs only after a `?` succeeded says so:
@@ -14300,12 +14352,22 @@ fn render_with(
             // holds another of the writer's loans (`slot` holds `&mut a`),
             // or that the writer holds directly (`rr = &mut rx; **rr = 5`),
             // is passed through, not written.)
+            // (vfix6: the places those passed-through loans borrow store the
+            // reference the write goes through, `refs` for `**w += 10` with
+            // `w` from `refs.iter_mut()`.)
+            let mut stored_in: BTreeSet<String> = BTreeSet::new();
             let exclusive: Vec<&crate::facts::LoanInfo> = if write.through_stored_reference {
                 let lender_root = |info: &crate::facts::LoanInfo| info.part_of.first().cloned().or_else(|| shown(&info.lender));
-                let passed = |info: &crate::facts::LoanInfo| info.direct_holders.contains(&write.column) || lender_root(info)
-                    .and_then(|l| vd.state_table.cell(body.function, &l, row.saturating_sub(1), 0))
-                    .is_some_and(|cell| exclusive.iter().any(|m| m.loan != info.loan && cell.holds.contains(&m.loan)));
-                exclusive.iter().copied().filter(|info| !passed(info)).collect()
+                // (vfix6: or a place another of those loans names as its
+                // direct holder, `arr` for `[&mut e, &mut g]`, whose state
+                // cell lists no holds.)
+                let passed = |info: &crate::facts::LoanInfo| info.direct_holders.contains(&write.column) || lender_root(info).is_some_and(|l|
+                    vd.state_table.cell(body.function, &l, row.saturating_sub(1), 0)
+                        .is_some_and(|cell| exclusive.iter().any(|m| m.loan != info.loan && cell.holds.contains(&m.loan)))
+                    || exclusive.iter().any(|m| m.loan != info.loan && m.direct_holders.iter().any(|h| contract::root_of(h) == l)));
+                let (passed, written): (Vec<_>, Vec<_>) = exclusive.iter().copied().partition(|info| passed(info));
+                stored_in = passed.into_iter().filter_map(lender_root).collect();
+                written
             } else { exclusive };
             // (Where the value flow resolves the written place to a named
             // place, the write lands there alone: `alias = &mut item;
@@ -14358,10 +14420,17 @@ fn render_with(
                     let other = body_cols.column_in_body(body.function.body, l);
                     (l.clone(), other.is_some_and(|r| r.is_ref()), other.is_some_and(|r| if r.is_ref() { r.points_to_copy() } else { r.holds_value() }))
                 }).collect();
+                // (vfix6: through a stored reference, it is that reference,
+                // not the writer, that points into one of them: `w` points
+                // into refs, whose element points into e or g.)
+                let via = write.through_stored_reference.then(|| match stored_in.iter().collect::<Vec<_>>().as_slice() {
+                    [container] => format!("a reference stored in {}", styled_name_html(container)),
+                    _ => format!("a reference {r} reaches"),
+                });
                 if write.update {
-                    crate::svg_generator::hover_messages::event_dot_write_element_one_of(rap.name(), &reference, rap.is_ref(), holds_value, &reference, &alts)
+                    crate::svg_generator::hover_messages::event_dot_write_element_one_of(rap.name(), &reference, rap.is_ref(), holds_value, &reference, &alts, via.as_deref())
                 } else {
-                    crate::svg_generator::hover_messages::event_dot_write_one_of(assignment, rap.name(), rap.is_ref(), holds_value, &reference, &alts)
+                    crate::svg_generator::hover_messages::event_dot_write_one_of(assignment, rap.name(), rap.is_ref(), holds_value, &reference, &alts, via.as_deref())
                 }
             } else if !write.update && !(rap.is_ref() && label == *rap.name()) {
                 format!("{assignment}; this changes {what}")
@@ -15780,11 +15849,31 @@ fn render_with(
                 scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(end.row), None));
                 continue;
             }
+            // (vfix6: every end of the place at this exit, also one that
+            // drops nothing and so has no note of its own, `exit_group`:
+            // told apart by their tests where those tell them apart, else
+            // stated as one, `exit_merged`. `return c || consume(t);`
+            // drops t only when c is true.)
+            let original = end;
+            let group = body.exit_group(std::iter::once(local), name, end);
+            let exit = end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice);
+            let split = matches!(exit, Some([_])) && body.tests_split(group.iter().copied());
+            let merged = body.exit_merged(&group, split);
+            let end = merged.as_ref().unwrap_or(end);
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
-            let split = body.tests_split(body.drops.scope_notes.iter().filter(|(l, n, e)| l == local && n == name && e.row == end.row && e.site == end.site).map(|(_, _, e)| e));
-            let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
-                Some([exit]) => format!("{}, {}", body.with_exit_test(body.exit_condition(*exit, end.row, end.site.and_then(|s| body.exit_positions.get(&s).copied()),
-                    *source_to_panel.get(&end.row).unwrap_or(&end.row), &BTreeSet::from([*local])), end, split), lower_first(&text)),
+            let exit_words = |exit: Exit, end: &crate::facts::ScopeEnd| body.with_exit_test(body.exit_condition(exit, end.row, end.site.and_then(|s| body.exit_positions.get(&s).copied()),
+                *source_to_panel.get(&end.row).unwrap_or(&end.row), &BTreeSet::from([*local])), end, split);
+            // (With the split, the ends that drop nothing say so under
+            // their own test.)
+            let empties: Vec<String> = match exit {
+                Some([exit]) if split => group.iter().filter(|e| !e.effect.runs()).map(|e| {
+                    let moved = e.moved.then(|| body.drops.moved_site(Some(*local), name, e.effect_locations.iter().next().copied(), &source_to_panel)).flatten();
+                    format!("{}, {}", exit_words(*exit, e), lower_first(&scope::nothing_dropped_text(name, e, moved)))
+                }).collect(),
+                _ => Vec::new(),
+            };
+            let text = match exit {
+                Some([exit]) => format!("{}, {}", exit_words(*exit, end), lower_first(&text)),
                 // (fx8: the cleanup of an exit written on another row.)
                 _ => match end.site.and_then(|site| body.exit_positions.get(&site)).and_then(|(row, _)| match body.exits.get(row).map(Vec::as_slice) {
                     Some([exit]) => exit.path_words(*source_to_panel.get(row).unwrap_or(row)),
@@ -15796,8 +15885,10 @@ fn render_with(
             };
             let identity = scope_end_identity(&body.model, *local, end);
             let line_key = end.effect_locations.iter().map(|&at| { let (x, y) = body.model.exec_key(at); (x, y, 2) }).min();
+            let end = original;
             if let Some(index) = dot {
                 append_drop_note(&mut pending_dots, index, &text, &identity, line_key);
+                for empty in &empties { append_drop_note(&mut pending_dots, index, empty, &identity, line_key); }
                 let d = &pending_dots[index];
                 if contract::enabled() {
                     // (Each coincident copy the note reached, `append_drop_note`.)
@@ -15809,7 +15900,7 @@ fn render_with(
                 scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(end.row), None));
             } else {
                 let lines = scope_notes.entry((end.row, name.clone())).or_default();
-                if !lines.contains(&text) { lines.push(text.clone()); }
+                for text in std::iter::once(&text).chain(&empties) { if !lines.contains(text) { lines.push(text.clone()); } }
                 note_identity.entry((end.row, name.clone())).or_default().extend(&identity);
                 // (The statement's own text: the drops it folds follow it
                 // to its home, `note_drops`.)

@@ -31781,10 +31781,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "**rr is assigned a new value through rr; this changes x's value.",
             "c's value is modified through q",
             "d's value is modified through p",
-            "e's value is modified through w when w points into it (w points into e's or g's value)",
+            // (vfix6: the stored reference, not w, points into e or g.)
+            "e's value is modified through w via a reference stored in refs, when that reference points into it (that reference points into e's or g's value)",
             "own's resource is modified through k.",
         ],
         must_not_contain: &[
+            "when w points into it",
             "slot's value is modified through r",
             "bx's resource is modified through q",
             "refs's resource is modified through w",
@@ -31794,6 +31796,70 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "or refs's resource",
             "or h's value",
             "the value rx points to or x's value",
+        ],
+    },
+    // vfix6: an exit right after a `||` / `&&` whose right side moves the
+    // value (`return c || consume(t);`) drops it only on the short-circuit
+    // path; on the other, consume dropped it. Told apart by the test where
+    // it is a plain boolean (also `&&`, a String, a nested chain, a value
+    // `break`), else one drop that runs only if the value is still there
+    // (`x > 0`). A `return` in an arm keeps its move's part condition.
+    // intR12 and vfix5 said "t's value is dropped here" on that exit with
+    // no condition, and the arm's move only "If the function returns
+    // through the `return` at L48" (the fixture's `main` is the witness).
+    TooltipExpect {
+        name: "vfix6_exit_drop_after_short_circuit",
+        must_contain: &[
+            "If the function returns through the `return` at L19 when c is true, t's value is dropped here.",
+            "If the function returns through the `return` at L19 when c is false, t goes out of scope here; nothing is dropped because its value was moved out.",
+            "If the function returns through the `return` at L24 when c is false, u's value is dropped here.",
+            "If the function returns through the `return` at L24 when c is true, u goes out of scope here; nothing is dropped because its value was moved out.",
+            "If the function returns through the `return` at L29 when c is true, s's value is dropped here.",
+            "If the function returns through the `return` at L29 when c is false, s goes out of scope here; nothing is dropped because its value was moved out.",
+            "If the function returns through the `return` at L34 when a is false, n's value is dropped here.",
+            "If the function returns through the `return` at L34 when b is true, n's value is dropped here.",
+            "If the function returns through the `return` at L34 when b is false, n goes out of scope here; nothing is dropped because its value was moved out.",
+            "If the loop ends through the `break` at L40 when c is true, k's value is dropped here.",
+            "If the loop ends through the `break` at L40 when c is false, k goes out of scope here; nothing is dropped because its value was moved out.",
+            "If the function returns through the `return` at L48 and c is false, m's resource is moved to consume.",
+            "If the function returns through the `return` at L48 when c is true, m goes out of scope here; m's resource is dropped here.",
+            "If the function returns through the `return` at L55, any initialized value still held by q is dropped here.",
+        ],
+        must_not_contain: &[
+            "If the function returns through the `return` at L19, t's value is dropped here",
+            "If the function returns through the `return` at L24, u's value is dropped here",
+            "If the function returns through the `return` at L29, s's value is dropped here",
+            "If the function returns through the `return` at L34, n's value is dropped here",
+            "If the loop ends through the `break` at L40, k's value is dropped here",
+            "=If the function returns through the `return` at L48, m's resource is moved to consume.",
+            "If the function returns through the `return` at L55, q's value is dropped here",
+        ],
+    },
+    // vfix6: a store through a reference stored in another place, where the
+    // stored reference is one of several: it is that reference, not the
+    // writer, that points into e or g (`**w += 10` for each `w` of
+    // `refs.iter_mut()`; an assignment; an `Option<&mut T>` holding either
+    // loan; an array of references). vfix5 said "when w points into it (w
+    // points into e's or g's value)" and, for an array, "pair's value is
+    // modified through i"; the fixture's `main` shows the stored references
+    // unchanged and only their referents written.
+    TooltipExpect {
+        name: "vfix6_stored_reference_alternatives",
+        must_contain: &[
+            "e's value is modified through w via a reference stored in refs, when that reference points into it (that reference points into e's or g's value)",
+            "**v is assigned a new value through v, via a reference stored in list, when that reference points into h's value (that reference points into h's or j's value)",
+            "a's value is modified through r via a reference stored in slot, when that reference points into it (that reference points into a's or b's value)",
+            "x's value is modified through z via a reference stored in arr, when that reference points into it (that reference points into x's or y's value)",
+            "p's value is modified through i via a reference stored in pair, when that reference points into it (that reference points into o's or p's value)",
+        ],
+        must_not_contain: &[
+            "when w points into it",
+            "when v points into h's value",
+            "when r points into it",
+            "when z points into it",
+            "when i points into it",
+            "pair's value is modified through i",
+            "or pair's value",
         ],
     },
 ];
