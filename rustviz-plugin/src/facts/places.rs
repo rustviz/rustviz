@@ -471,3 +471,17 @@ pub fn column_projection<'tcx>(body: &Body<'tcx>, place: Place<'tcx>, skip: usiz
     }
     true
 }
+
+/// CR74: the element `offset` places from the end of `of`, as MIR's
+/// `ConstantIndex { from_end: true }` counts it (1 is the last one), in
+/// words a student reads one way: "the last element of `v`", "the
+/// second-to-last element of `v`", never "element 1 from the end".
+pub(crate) fn from_end_element(offset: u64, of: &str) -> String {
+    let ordinal = match offset {
+        0 | 1 => return format!("the last element of {of}"),
+        2 => "second".to_owned(),
+        3 => "third".to_owned(),
+        n => format!("{n}{}", if (11..=13).contains(&(n % 100)) { "th" } else { match n % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" } }),
+    };
+    format!("the {ordinal}-to-last element of {of}")
+}

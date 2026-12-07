@@ -1192,6 +1192,23 @@ pub struct LoanInfo {
     /// A two-phase borrow (`v.push(v.len())`: reserved first, activated
     /// at the call).
     pub two_phase: bool,
+    /// CR12: a two-phase borrow whose place is used while the borrow is
+    /// only reserved, after its issue and before its activation (rustc's
+    /// `TwoPhaseActivation` location), by MIR dominance: the other loans
+    /// of that place taken there (`v.len()` in `v.push(v.len())`), which
+    /// may be none where the place is only read (`s.set(s.n)`).
+    #[serde(skip)]
+    pub(crate) reserved_uses: Option<Vec<usize>>,
+    /// #1717: the store, while the two-phase borrow is only reserved, that
+    /// gives the reference it goes through a new reference (`q = &mut b`
+    /// in `q.push({ q = &mut b; q.len() })`). Borrowck kills the loan
+    /// there; the call still gets the reference reserved before it.
+    #[serde(skip)]
+    pub(crate) reserved_repoint: Option<Location>,
+    /// CR13: the borrowed place is reached through a raw pointer's
+    /// dereference (`&*p`): borrowck tracks no conflict with the pointer.
+    #[serde(skip)]
+    pub(crate) through_raw: bool,
     /// The reference the place is reached through (`r` for `&mut *r`,
     /// i.e. a reborrow): the presentation says "through r".
     pub through: Option<String>,

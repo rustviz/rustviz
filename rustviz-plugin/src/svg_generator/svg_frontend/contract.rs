@@ -683,12 +683,22 @@ pub(crate) fn root_of(path: &str) -> String {
 /// How a text names a fact endpoint: a column by its name, a call by its
 /// function (`f` for `f()`, `println!` for `println!()`), the caller.
 /// `None` for an endpoint the program never names (`<temp>`, a MIR local).
+/// G1: the body's bindings the student spelled like a MIR local (`_0`,
+/// `_1`): G1's `mir_name` doesn't forbid them as words (a compiler place
+/// is spelled `%N`, `draw_model::synthetic_name`, which it forbids).
+pub(crate) fn mir_spelled_bindings(body: &SingleBody) -> Vec<String> {
+    let names: BTreeSet<&str> = body.model.places_by_local.keys().filter_map(|k| k.rsplit_once('@').map(|(n, _)| n)).collect();
+    names.into_iter().filter(|n| n.strip_prefix('_').is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))).map(str::to_owned).collect()
+}
+
+/// A compiler place (`draw_model::compiler_place`) is no endpoint the
+/// program names; the return place is the caller.
 pub(crate) fn endpoint(name: &str) -> Option<String> {
     let name = name.strip_prefix("closure ").unwrap_or(name);
     match name {
-        "<return>" | "the caller" | "caller" | "Caller" | "_0" => Some("<caller>".to_owned()),
+        "<return>" | "the caller" | "caller" | "Caller" | crate::facts::draw_model::RETURN_PLACE_NAME => Some("<caller>".to_owned()),
         _ if name.starts_with('<') => None,
-        _ if name.starts_with('_') && name[1..].chars().all(|c| c.is_ascii_digit()) => None,
+        _ if crate::facts::draw_model::compiler_place(name) => None,
         _ if name.ends_with("()") => Some(name.trim_end_matches("()").rsplit('.').next().unwrap_or(name).to_owned()),
         _ => Some(crate::expr_visitor_utils::display_text(&root_of(name)))
             .filter(|r| !r.is_empty() && !r.contains(['(', ' ', '{', '"'])),
@@ -805,11 +815,23 @@ pub(super) fn construct_holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeMap<String, 
 
 /// The OWN.C1 requirement for holder `h`: its name, or the construct that
 /// holds the scrutinee's loan (fx9).
+/// (D19/D52: or a desugared call's construct, "the indexing `v[0]`", which
+/// the text names instead of its method, `index`.)
 pub(super) fn holder_req(ctx: &Ctx<'_>, cell: Option<&Cell>, kind: &'static str, h: &str) -> Req {
-    match cell.and_then(|c| construct_holders(ctx, c).get(h).copied()) {
-        Some(w) => req("OWN.C1", kind, "holder_name", &[h, w]),
+    if let Some(w) = cell.and_then(|c| construct_holders(ctx, c).get(h).copied()) {
+        return req("OWN.C1", kind, "holder_name", &[h, w]);
+    }
+    match cell.and_then(|c| c.lent.iter().filter(|l| endpoint(&l.holder).as_deref() == Some(h)).find_map(|l| construct_words(ctx.body, l.loan))) {
+        Some(w) => req("OWN.C1", kind, "holder_name", &[h, &w]),
         None => req("OWN.C1", kind, "name", &[h]),
     }
+}
+
+/// D52: the words of the construct a desugared call that took `loan` is
+/// (`super::protocol_construct`), without its expression: "the indexing".
+fn construct_words(body: &SingleBody, loan: usize) -> Option<String> {
+    let c = super::protocol_construct(body, loan)?;
+    Some(c.split('`').next().unwrap_or(&c).trim().to_owned()).filter(|w| !w.is_empty())
 }
 
 fn holders(ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
@@ -884,7 +906,7 @@ pub(super) fn stroke(
     if let Some(label) = inactive_label {
         m.kinds.push("lane:inactive");
         m.required.push(req("LANE.R1", "lane:inactive", "path", &[label]));
-        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
         push_mark(m);
         return;
     }
@@ -917,7 +939,7 @@ pub(super) fn stroke(
             }
         }
         m.info.push("routing after the compiler temporary ceased to hold a value".to_owned());
-        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
         push_mark(m);
         return;
     }
@@ -1044,13 +1066,13 @@ pub(super) fn stroke(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
     let kind = m.kinds[0];
     evidence::stroke(ctx, &mut m, cell, leg, row, source_end.saturating_sub(row));
-    general_forbidden(&mut m, kind, lines.1, Some(ctx.body.function.body));
+    general_forbidden(&mut m, kind, lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     push_mark(m);
 }
 
 /// G1 and G6, on every mark.
-fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: Option<rustc_hir::def_id::DefId>) {
-    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: Option<rustc_hir::def_id::DefId>, bindings: &[String]) {
+    m.forbidden.push(req("G1", kind, "mir_name", &bindings.iter().map(String::as_str).collect::<Vec<_>>()));
     if let Some(body) = body { enum_forbidden(m, kind, body); }
     m.forbidden.push(req("G6", kind, "later_row", &[&last_line.to_string()]));
 }
@@ -1611,7 +1633,11 @@ pub(super) fn dot(
                         // loop may be named by that iterator, as OWN.C1's.)
                         let iterator = with_index(ctx.body.function.body,
                             |ix| ix.evidence.iterator_loans.contains(&l.loan) && ix.evidence.in_iterator_rows(l.loan, row)).unwrap_or(false);
-                        m.required.push(if iterator { req("REL.C1", kind, "names_any", &[&h, "<iterator>"]) } else { req("REL.C1", kind, "name", &[&h]) });
+                        // (D52: a desugared call by its construct, as the text names it.)
+                        let construct = construct_words(ctx.body, l.loan);
+                        m.required.push(if iterator { req("REL.C1", kind, "names_any", &[&h, "<iterator>"]) }
+                            else if let Some(w) = &construct { req("REL.C1", kind, "holder_name", &[&h, w]) }
+                            else { req("REL.C1", kind, "name", &[&h]) });
                     }
                 }
             } else if !folded && end.columns.contains(&name) {
@@ -1804,7 +1830,7 @@ pub(super) fn dot(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
     if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
     evidence::dot(ctx, &mut m, leg, row, members, before, after);
-    general_forbidden(&mut m, kind, line, Some(ctx.body.function.body));
+    general_forbidden(&mut m, kind, line, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     m.required.sort();
     m.required.dedup();
     push_mark(m);
@@ -1838,7 +1864,7 @@ pub(super) fn stop_bar(ctx: &Ctx<'_>, line: usize, hash: u64) {
     let var = crate::expr_visitor_utils::display_text(ctx.rap.name());
     let mut m = Mark { elem: rv_attrs::STOP_BAR, var: var.clone(), line, hash: Some(hash), fn_line: ctx.body.fn_line, ..Default::default() };
     m.kinds.push("exit_bar");
-    general_forbidden(&mut m, "exit_bar", line, Some(ctx.body.function.body));
+    general_forbidden(&mut m, "exit_bar", line, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     push_mark(m);
 }
 
@@ -1893,7 +1919,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
     }
     match arrow {
         Arrow::Release { holder, lender, .. } => {
-            if let Some(h) = holder.as_deref().and_then(endpoint) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
+            if let Some(h) = holder.as_deref().and_then(|h| endpoint(h)) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
             use crate::facts::draw_model::Lender;
             let lender = match lender {
                 Some(Lender::Column(c) | Lender::Deref(c)) => endpoint(c),
@@ -1928,7 +1954,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
             m.required.push(req("ARROW.R3", kind, "name", &[&operator_destination(body, rec, into).unwrap_or_default()])),
         _ => if let Some(e) = endpoint(to) { m.required.push(req("ARROW.R3", kind, "name", &[&e])); },
     }
-    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+    m.forbidden.push(req("G1", kind, "mir_name", &mir_spelled_bindings(body).iter().map(String::as_str).collect::<Vec<_>>()));
     enum_forbidden(&mut m, kind, body.function.body);
     m.forbidden.push(req("G6", kind, "later_row", &[&line.to_string()]));
     evidence::arrow(body, arrow, rec, table, &mut m);
@@ -1942,7 +1968,7 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
     m.kinds.push("arrow:param");
     m.required.push(req("ARROW.R2", "arrow:param", "name", &["<caller>"]));
     m.required.push(req("ARROW.R3", "arrow:param", "name", &[&var]));
-    m.forbidden.push(req("G1", "arrow:param", "mir_name", &[]));
+    m.forbidden.push(req("G1", "arrow:param", "mir_name", &mir_spelled_bindings(body).iter().map(String::as_str).collect::<Vec<_>>()));
     push_mark(m);
 }
 
@@ -2231,8 +2257,12 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             else if macro_name(&callee) && macro_name(&to) { "folded:macro_internal".to_owned() }
             else if let Some(p) = r.from_protocol.filter(|p| *p != "closure-call") { format!("folded:{p}") }
             else if r.staged_branch_result { "folded:staged".to_owned() }
+            // (CR16, D13: a result handed to a string literal pattern's
+            // comparison, `s.as_str()` into MIR's `eq`: the construct, not
+            // a call, receives it.)
+            else if r.protocol == Some("pattern") { "folded:pattern".to_owned() }
             else { format!("not_drawn:{}", skipped.get(&r.arrow).copied().unwrap_or("not_converted")) };
-        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try");
+        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try" | "folded:pattern");
         let mut targets = Vec::new();
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();
@@ -2650,7 +2680,7 @@ pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'sta
     // effects each states.)
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
         kinds: vec![kind], ident: detail.to_owned(), ..Default::default() };
-    general_forbidden(&mut mark, kind, line, None);
+    general_forbidden(&mut mark, kind, line, None, &[]);
     push_mark(mark);
 }
 

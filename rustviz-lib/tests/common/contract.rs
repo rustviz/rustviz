@@ -526,9 +526,14 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             && !any(&lc, &["payload", "field", "element", "subslice", "[", "points to", "pointed to", "referent"])) .then(|| text.to_owned()),
         "mir_name" => {
             let words: Vec<&str> = text.split(|c: char| !ident(c)).collect();
-            words.iter().find(|w| (w.starts_with('_') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()))
-                    || (w.starts_with("bb") && w.len() > 2 && w[2..].chars().all(|c| c.is_ascii_digit())))
-                .map(|w| (*w).to_owned())
+            // (The model spells a compiler place `%5` (`synthetic_name`),
+            // which no binding can be. A word `_5` is a MIR local too,
+            // unless it is one of the args: the body's own bindings spelled
+            // like one, `let _0 = …`, CR20.)
+            text.match_indices('%').find(|(i, _)| text[i + 1..].starts_with(|c: char| c.is_ascii_digit()))
+                .map(|(i, _)| text[i..].split(|c: char| c != '%' && !c.is_ascii_digit()).next().unwrap_or("%").to_owned())
+                .or_else(|| words.iter().find(|w| (w.starts_with('_') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()) && !args.iter().any(|a| a == *w))
+                    || (w.starts_with("bb") && w.len() > 2 && w[2..].chars().all(|c| c.is_ascii_digit()))).map(|w| (*w).to_owned()))
                 .or_else(|| [" as Some)", " as Ok)", " as Err)", " as None)", "<return>", "<temp>"].iter().find(|p| text.contains(*p)).map(|p| (*p).to_owned()))
         }
         "later_row" => {

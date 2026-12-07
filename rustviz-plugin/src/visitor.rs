@@ -1693,7 +1693,24 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     };
     let operand = crate::facts::call_wording::macro_operand(self.tcx, self.mir_body, borrow,
       arg.span, typeck.expr_ty(arg), binding);
-    let place = operand.and_then(|_| self.tcx.sess.source_map().span_to_snippet(arg.span).ok());
+    // (CR11: its root binding as that binding's column is labelled, `a₂`
+    // where a later `let` shadows `a`: the root resolved through HIR to
+    // its MIR local, never by spelling.)
+    let root_column = {
+      let mut root = arg;
+      while let ExprKind::Field(base, _) | ExprKind::Index(base, _, _) | ExprKind::Unary(UnOp::Deref, base)
+        | ExprKind::AddrOf(_, _, base) = root.kind { root = base; }
+      match root.kind {
+        ExprKind::Path(ref path) => match typeck.qpath_res(path, root.hir_id) {
+          rustc_hir::def::Res::Local(id) => self.raps.bindings.declarations.get(&id)
+            .and_then(|l| self.raps.bindings.locals.get(l)).cloned(),
+          _ => None,
+        },
+        _ => None,
+      }
+    };
+    let place = operand.and_then(|_| self.tcx.sess.source_map().span_to_snippet(arg.span).ok())
+      .map(|p| root_column.as_deref().map_or_else(|| p.clone(), |c| crate::facts::call_wording::with_column_root(&p, c)));
     let slot = operand == Some(true);
     let implicit = if formatting { ImplicitRef::FormatArg { place } } else { ImplicitRef::MacroArg { place } };
     let already = self.preprocessed_events.iter().any(|(l, e)| {

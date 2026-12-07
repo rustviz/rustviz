@@ -646,6 +646,10 @@ pub(crate) fn call_protocol<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::O
 pub(crate) fn occurrence_protocol<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<&'static str> {
     use rustc_hir::ExprKind;
     let TerminatorKind::Call { func, fn_span, call_source, .. } = &body[at.block].terminator().kind else { return None };
+    // (CR16, D13/D19: the `PartialEq::eq` call MIR makes to compare the
+    // scrutinee with a string literal pattern, `"a" => …`, which the
+    // student never wrote.)
+    if *call_source == rustc_middle::mir::CallSource::MatchCmp { return Some("pattern"); }
     let tag = call_protocol(tcx, func)?;
     if *call_source == rustc_middle::mir::CallSource::Normal && fn_span.desugaring_kind().is_none() {
         struct WrittenCall<'tcx> { tcx: TyCtxt<'tcx>, target: rustc_hir::def_id::DefId, span: rustc_span::Span, found: bool }
@@ -1163,7 +1167,7 @@ fn set_arrow_row(arrow: &mut Arrow, to: usize) {
 }
 
 fn is_return(to: &str) -> bool {
-    matches!(to, "_0" | "return" | "<return>" | "the caller")
+    matches!(to, RETURN_PLACE_NAME | "return" | "<return>" | "the caller")
 }
 
 /// What a released loan restricted, as the drawing names it.
@@ -4909,6 +4913,12 @@ pub(crate) struct BodyModel {
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
     pub transfers: Vec<transfers::Transfer>,
+    /// lfS (R8, K9): the staged transfers, by index in `transfers`, that
+    /// write an arm's value into a conditional's result temporary, which
+    /// MIR stores in the destination after the branches join (`result =
+    /// if c { String::from(..) } else { .. }`), as `staged_branch_result`
+    /// marks arrow records: a call's result has no arrow.
+    pub branch_result_transfers: BTreeSet<usize>,
     /// Bindings given a newly built aggregate, with its operands.
     pub constructions: Vec<transfers::Construction>,
     /// D13's operator/condition-copy exemptions, decided at MIR occurrences.
@@ -5250,7 +5260,7 @@ fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
                 label = format!("element {offset} of {label}"); prose = true;
             }
             ProjectionElem::ConstantIndex { offset, from_end: true, .. } => {
-                label = format!("element {offset} from the end of {label}"); prose = true;
+                label = super::places::from_end_element(offset, &label); prose = true;
             }
             ProjectionElem::Index(_) => { label = format!("an element of {label}"); prose = true; }
             ProjectionElem::Subslice { .. } => { label = format!("a slice of {label}"); prose = true; }
@@ -6025,8 +6035,7 @@ fn describe_call_part<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: rustc_mi
                 format!("field {name} of {phrase}")
             }
             ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("element {offset} of {phrase}"),
-            ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => format!("the last element of {phrase}"),
-            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => format!("the element {offset} places from the end of {phrase}"),
+            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => super::places::from_end_element(offset, &phrase),
             ProjectionElem::Index(_) => format!("an element of {phrase}"),
             ProjectionElem::Subslice { from, to: 0, from_end: true } => format!("the part of {phrase} from element {from} on"),
             ProjectionElem::Subslice { from, to, from_end: true } => format!("the part of {phrase} from element {from}, without its last {to}"),
@@ -6470,8 +6479,13 @@ pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &T
     Some(ty)
 }
 
+/// The model's name for a compiler place, by its MIR local alone: `%5`,
+/// `*%5`, `%5.0`. `%` is no identifier character, so no binding the
+/// program declares (`let _5 = …` is one) can share a compiler place's
+/// name: a compiler place is told apart by its spelling (`compiler_place`),
+/// never by a lookup of the body's bindings.
 pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
-    let mut name = format!("_{}", place.local.index());
+    let mut name = format!("{COMPILER_PLACE}{}", place.local.index());
     for step in &place.projection {
         match step {
             EndProjection::Deref => name.insert(0, '*'),
@@ -6481,6 +6495,18 @@ pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
     }
     name
 }
+
+/// The first character of a compiler place's name (`synthetic_name`).
+pub(crate) const COMPILER_PLACE: char = '%';
+
+/// `name` is the model's name for a compiler place (`synthetic_name`),
+/// possibly behind dereferences: never a binding the program declares.
+pub(crate) fn compiler_place(name: &str) -> bool {
+    name.trim_start_matches('*').starts_with(COMPILER_PLACE)
+}
+
+/// The return place's name, `synthetic_name` of MIR's `_0`.
+pub(crate) const RETURN_PLACE_NAME: &str = "%0";
 
 /// How a drawn column is bound to its model place (`BodyModel::column_place`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -9934,6 +9960,31 @@ impl BodyModel {
             });
             if staged { rec.staged_branch_result = true; }
         }
+        // (lfS, R8, K9: the same for a staged transfer into a column, by its
+        // MIR occurrence's LHS: a call's destination, `_5 = String::from(..)`,
+        // or an assignment's.)
+        let mut branch_result_transfers = BTreeSet::new();
+        for (index, t) in transfers.iter().enumerate().filter(|(_, t)| t.staged) {
+            let Some(dest_col) = column_of(facts, t.destination.trim_start_matches('*')) else { continue };
+            let at = t.at;
+            let data = &body.basic_blocks[at.block];
+            let lhs = match data.statements.get(at.statement_index).map(|s| &s.kind) {
+                Some(StatementKind::Assign(a)) => a.0.local,
+                Some(_) => continue,
+                None => match &data.terminator().kind { TerminatorKind::Call { destination, .. } => destination.local, _ => continue },
+            };
+            let in_sample_branch = |branch: rustc_hir::HirId| sample_of.get(&SegmentPoint::After(at)).into_iter().flatten()
+                .chain(sample_of.get(&SegmentPoint::Before(at)).into_iter().flatten())
+                .any(|&idx| samples[idx].leg.iter().any(|arm| arm.branch == branch));
+            let staged = join_regions.iter().any(|&(branch, switch_block, join_loc)| {
+                let in_arm = in_sample_branch(branch)
+                    || (dominates(switch_block, at.block) && at.block != switch_block && !after_join(at, join_loc));
+                if !in_arm { return false; }
+                let Some(store) = facts.joins.get(&branch).and_then(|j| j.changes.get(&dest_col)).and_then(|c| c.result_store) else { return false };
+                staged_cache.entry(store).or_insert_with(|| compute_staged_temps(store)).contains(&lhs)
+            });
+            if staged { branch_result_transfers.insert(index); }
+        }
         for (&record, &sample) in &release_samples {
             arrow_records[record].release_leg = Some(leg_label(&canonical_sample_leg(
                 &samples[sample], sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm)));
@@ -10436,7 +10487,7 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
-            transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
+            transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
@@ -12697,8 +12748,11 @@ mod tests {
     fn arrows_follow_the_fact_kind() {
         let mv = Fact::Move { path: "s".into(), to: "t".into(), in_macro: None };
         assert_eq!(arrow(&mv, 3, || None, |_| None), Some(Arrow::Move { from: "s".into(), to: "t".into(), row: 3 }));
-        let ret = Fact::Move { path: "s".into(), to: "_0".into(), in_macro: None };
+        let ret = Fact::Move { path: "s".into(), to: RETURN_PLACE_NAME.into(), in_macro: None };
         assert_eq!(arrow(&ret, 4, || None, |_| None), Some(Arrow::Return { from: "s".into(), row: 4 }));
+        // (A binding the program named `_0` is no return place.)
+        let named = Fact::Move { path: "s".into(), to: "_0".into(), in_macro: None };
+        assert_eq!(arrow(&named, 4, || None, |_| None), Some(Arrow::Move { from: "s".into(), to: "_0".into(), row: 4 }));
         let end = Fact::BorrowEnd { loan: 2, lender: "x".into(), holder: "r".into(), why: String::new(), to_line: 0, to_col: 0 };
         assert_eq!(arrow(&end, 5, || Some("r".into()), |_| Some(Lender::Column("x".into()))),
             Some(Arrow::Release { holder: Some("r".into()), lender: Some(Lender::Column("x".into())), loan: 2, row: 5 }));

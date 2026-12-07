@@ -1665,11 +1665,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// up). A union, a `ManuallyDrop` and a closure keep the resource
   /// wording: they have their own handling.
   ///
-  /// A type that is, or contains, a std `Mutex` / `RwLock` / `Condvar` /
-  /// `Barrier` is a resource here (#813, #822). (`needs_drop` itself is
-  /// host-independent: see `portable::override_queries`.) A closure
-  /// is classified separately (it can be Copy and still plain), but by
-  /// the same rule: it is a resource if it captures such a type by value.
+  /// D70: a std `Mutex` / `RwLock` / `Condvar` / `Barrier` follows its
+  /// drop glue like any other type, as Linux's (futex) locks have none: a
+  /// `Mutex<i32>` holds a value, a `Mutex<String>` a resource (it needs
+  /// drop for the String). (`needs_drop` is host-independent: see
+  /// `portable::override_queries`. #813 / #822 had made every lock a
+  /// resource, which "resource means needs-drop" (#484) contradicts.) A
+  /// closure is classified separately (it can be Copy and still plain),
+  /// but by the same rule.
   pub fn ty_is_plain(&self, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
     ty_is_plain(self.tcx, ty, owner)
   }
@@ -15689,35 +15692,10 @@ pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rus
 pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
   !tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty)
     && !needs_drop(tcx, ty, owner)
-    && !ty_has_std_sync_primitive(tcx, ty)
     && !ty.is_union()
     && !ty.is_closure()
     && !ty.ty_adt_def().map_or(false, |d| d.is_manually_drop())
     && !ty.is_ref()
-}
-
-fn ty_has_std_sync_primitive<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-  fn go<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, depth: usize, seen: &mut HashSet<Ty<'tcx>>) -> bool {
-    if depth > 8 || !seen.insert(ty) { return false; }
-    match ty.kind() {
-      rustc_middle::ty::Adt(def, args) => {
-        let did = def.did();
-        if crate::facts::value_flow::is_std_sync_primitive(tcx, *def) {
-          return true;
-        }
-        args.types().any(|t| go(tcx, t, depth + 1, seen))
-          || (did.is_local()
-              && def.all_fields().any(|f| go(tcx, f.ty(tcx, args), depth + 1, seen)))
-      }
-      rustc_middle::ty::Array(t, _) => go(tcx, *t, depth + 1, seen),
-      rustc_middle::ty::Tuple(ts) => ts.iter().any(|t| go(tcx, t, depth + 1, seen)),
-      // A closure holds what it captures by value (by reference, the
-      // upvar is a `Ref`, which this doesn't look through).
-      rustc_middle::ty::Closure(_, args) => go(tcx, args.as_closure().tupled_upvars_ty(), depth + 1, seen),
-      _ => false,
-    }
-  }
-  go(tcx, ty, 0, &mut HashSet::new())
 }
 
 /// The `&` pattern a binding is under, inside the pattern it is part of
