@@ -31693,6 +31693,150 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If c is true: ok is bound",
         ],
     },
+    // ─── nfix1: Neon's red-team findings on intR12 ───
+    // Each expectation was read against rustc (witnesses in the fixture
+    // headers and the nfix1 report), never copied from the plugin. Every
+    // `must_not_contain` line is the false text intR12 printed.
+    // F2: one column, `let label` in one arm and `let mut label` in the
+    // other: the header can't call both immutable (E0596 without `mut`).
+    TooltipExpect {
+        name: "nfix1_neon_p11_shadow_mut",
+        must_contain: &[
+            "label₂. label₂ shadows label: it is a new variable named label, declared immutable on line 8 and mutable on line 12 (in different branches or blocks, so only one exists at a time)",
+        ],
+        must_not_contain: &["label₂, immutable", "label₂, mutable"],
+    },
+    TooltipExpect {
+        name: "nfix1_mixed_mut_header",
+        must_contain: &[
+            "label₂. label₂ shadows label: it is a new variable named label, declared immutable on line 7 and mutable on line 11 (in different branches or blocks, so only one exists at a time)",
+            "x. Declared mutable on line 21 and immutable on line 25 (in different branches or blocks, so only one exists at a time)",
+            "y. Declared immutable on lines 33 and 42, and mutable on line 37 (in different branches or blocks, so only one exists at a time)",
+            // (Declarations that agree keep the one word.)
+            "z, mutable",
+        ],
+        must_not_contain: &["label₂, immutable", "=x, mutable", "=x, immutable", "=y, immutable", "=y, mutable"],
+    },
+    // F3: `&self -> &'a str` returns a copy of `self.part`, which borrows
+    // `novel`, not `*self`: rustc lets `excerpt` be dropped while
+    // `extracted` is used. (Per-signature siblings:
+    // `nfix1_returned_borrow_follows_the_signature`.)
+    TooltipExpect {
+        name: "nfix1_neon_p23_excerpt_region",
+        must_contain: &[
+            "self's last use of the caller's shared reference in this function; the caller's borrow continues at least until the call returns.",
+            "excerpt's value is no longer immutably borrowed. This borrow ends when announce_and_return returns.",
+        ],
+        must_not_contain: &[
+            "self passes its reference to the caller",
+            // (novel's loan went on in excerpt.part and extracted to L22.)
+            "The borrow ended after first_sentence's last use",
+        ],
+    },
+    // F4: `pair[0].len()` passes the element to `String::len`; passing
+    // `pair` would call `<[String]>::len` (rustc witness: 2 vs 12).
+    TooltipExpect {
+        name: "nfix1_neon_p36_element_receiver",
+        must_contain: &[
+            "pair[0] is passed to len by shared reference (as self, implicitly borrowed).",
+        ],
+        must_not_contain: &["pair is passed to len"],
+    },
+    TooltipExpect {
+        name: "nfix1_receiver_element",
+        must_contain: &[
+            "pair[0] is passed to len by shared reference (as self, implicitly borrowed).",
+            "*boxed is passed to len by shared reference (as self, implicitly borrowed).",
+            // (The whole Vec is `len`'s receiver: unchanged.)
+            "v is passed to len by shared reference (as self, implicitly borrowed). len may read it",
+        ],
+        must_not_contain: &["pair is passed to len"],
+    },
+    // F5: `copy` is passed to `push_str`; `v[0]` (`index_mut`) has
+    // returned before `&copy` is evaluated (rustc witness prints the order).
+    TooltipExpect {
+        name: "nfix1_neon_p40_argument_owner",
+        must_contain: &["copy is passed to push_str by shared reference. push_str may read it"],
+        must_not_contain: &["passed to the expression v[0] by"],
+    },
+    TooltipExpect {
+        name: "nfix1_argument_owner",
+        must_contain: &[
+            "copy is passed to push_str by shared reference. push_str may read it",
+            "t is passed to push_str by shared reference. push_str may read it",
+            // (An operator that takes the argument keeps its expression.)
+            "s2 is passed to the expression s1 + &s2 by shared reference. The expression s1 + &s2 may read it",
+            "t is passed to the expression v[0] += &t by shared reference. The expression v[0] += &t may read it",
+        ],
+        must_not_contain: &["passed to the expression v[0] by"],
+    },
+    // Neon's leak: the closure's callee is named as written (D17).
+    TooltipExpect {
+        name: "nfix1_neon_p03_callee_name",
+        must_contain: &["fallback's resource is moved into the closure passed to or_insert_with"],
+        must_not_contain: &["std::collections", "::<"],
+    },
+    TooltipExpect {
+        name: "nfix1_callee_short_names",
+        must_contain: &[
+            "s's resource is moved into the closure passed to or_insert_with",
+            "t's resource is moved into the closure passed to thread::spawn",
+            "u's resource is moved into the closure passed to Box::new",
+            "w's resource is moved into the closure passed to unwrap_or_else",
+        ],
+        must_not_contain: &["std::", "::<"],
+    },
+    // Neon imprecise note, false: a holder that handed the loan on (`r` to
+    // `r2` through `identity`; `first_sentence` into `excerpt.part`) isn't
+    // where the borrow ended. rustc: text is mutably borrowed until r2's
+    // push at L19 (a read of text between them is E0502).
+    TooltipExpect {
+        name: "nfix1_neon_p24_handed_on",
+        must_contain: &["text's resource is no longer mutably borrowed.", "This borrow ends when push returns."],
+        must_not_contain: &["The borrow ended after r's last use"],
+    },
+    TooltipExpect {
+        name: "nfix1_ended_after_handed_on",
+        must_contain: &["r2 uses this borrow for the last time here."],
+        must_not_contain: &["The borrow ended after r's last use", "The borrow ended after first's last use"],
+    },
+    // Neon imprecise note, false: rec.name was refilled at L15, and rec
+    // was moved whole at L16: that move is why nothing is dropped.
+    TooltipExpect {
+        name: "nfix1_neon_p18_whole_move",
+        must_contain: &["rec goes out of scope. No resource is dropped: its value was moved to consume_record at L16."],
+        must_not_contain: &["rec.name was moved out earlier, so no resource is dropped"],
+    },
+    TooltipExpect {
+        name: "nfix1_whole_move_scope_end",
+        must_contain: &[
+            "rec goes out of scope. No resource is dropped: its value was moved to consume_record at L15.",
+            // (Moved only on the `if` path: the flag decides, as before.)
+            "rec goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized. On this path, any initialized value still held by rec is dropped here.",
+        ],
+        must_not_contain: &["rec.name was moved out earlier, so no resource is dropped"],
+    },
+    // Neon imprecise note, false: `try_build` moves self whole in one arm
+    // and both fields in the other; rustc's elaborated MIR has no drop of
+    // self (and no flag test) on the normal return (MIR in the report).
+    TooltipExpect {
+        name: "nfix1_neon_p07_opened_drop",
+        must_contain: &["self goes out of scope. No resource is dropped: its value was moved out earlier."],
+        must_not_contain: &["any initialized value still held by self is dropped here"],
+    },
+    TooltipExpect {
+        name: "nfix1_opened_drop",
+        must_contain: &[
+            "self goes out of scope. No resource is dropped: its value was moved out earlier.",
+            "t goes out of scope. No resource is dropped: its value was moved out earlier.",
+            // (x.c is left on the else path: dropped behind the flag.)
+            "x goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized. On this path, any initialized value still held by x is dropped here.",
+        ],
+        must_not_contain: &[
+            "any initialized value still held by self is dropped here",
+            "any initialized value still held by t is dropped here",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -71009,4 +71153,24 @@ fn bkfix2_each_fix_holds_beyond_its_book_figure() {
     // 10: a call by its name, as its move arrow names it.
     let tl = run_with_local_backend("edition2024/progen_1906_1127_51_oracle_moved").timeline_panel_string();
     check_review_tip(&tl, "tp@L13:dot:", &["its value was moved to split at L11"], &["split()"]);
+}
+
+/// nfix1 (F3): whether a reference parameter's borrow continues in the
+/// returned value follows the signature's regions, per function. rustc
+/// (fixture header): `explicit`, `sliced`, `mutable`, `wrapped`, `free` and
+/// `inner` results outlive the struct or outer reference; `elided`, `tied`,
+/// `free_tied` (and `bound`) keep it borrowed (E0505).
+#[test]
+fn nfix1_returned_borrow_follows_the_signature() {
+    let svg = run_with_local_backend("nfix1_returned_signature_region").timeline_panel_string();
+    let passes = "passes its reference to the caller; the borrow continues in the returned value";
+    for id in ["self@L11:dot:", "self@L23:dot:", "e@L31:dot:", "x@L43:dot:", "self@L48:dot:", "self@L52:dot:"] {
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no dot {id}"));
+        assert!(!tip.contains(passes), "{id} (untied: the caller's borrow ends with the call): {tip}");
+        assert!(tip.contains("last use of the caller's"), "{id}: {tip}");
+    }
+    for id in ["self@L14:dot:", "self@L17:dot:", "e@L35:dot:"] {
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no dot {id}"));
+        assert!(tip.contains(passes), "{id} (tied by the signature): {tip}");
+    }
 }

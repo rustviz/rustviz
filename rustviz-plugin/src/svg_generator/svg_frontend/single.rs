@@ -4037,9 +4037,13 @@ fn model_arrow_events(
                 // (Lent through a deref coercion to an operator, `s1 + &s2`:
                 // the operator's expression as written, where the coerced
                 // reference goes into it.)
+                // (nfix1, F5: the call the moved value goes into, its
+                // consumer, is the one named: never the call that produced
+                // it, `v[0]` in `v[0].push_str(&copy)`, which receives
+                // nothing of `copy`.)
                 if f.operator_phrase.is_none() && to != *holder {
                     f.operator_phrase = body.model.arrows.iter().filter(|a| matches!(a, Arrow::Move { to: t, row: r, .. } if *t == to && *r == row))
-                        .flat_map(|a| body.model.records_of(a)).flat_map(|r| r.at.iter().chain(r.consumer.iter()))
+                        .flat_map(|a| body.model.records_of(a)).flat_map(|r| r.consumer.iter())
                         .find_map(|at| body.model.written_calls.get(at)).and_then(|w| crate::facts::draw_model::operator_written(w))
                         .map(|e| format!("the expression `{e}`"));
                 }
@@ -10968,7 +10972,7 @@ impl<'a> Ctx<'a> {
                                                 lines.push(format!("{} borrows {n} for formatting through an implicit shared reference, so {n} isn't moved", styled_name_html(m)));
                                             }
                                         }
-                                        crate::svg_generator::data::ImplicitRef::Receiver { autoref, .. } => {
+                                        crate::svg_generator::data::ImplicitRef::Receiver { autoref, place } => {
                                             if let Some(c) = &callee {
                                                 let how = if mutable { "mutable" } else { "shared" };
                                                 // (CALL: a loan of the data behind the reference
@@ -10984,7 +10988,11 @@ impl<'a> Ctx<'a> {
                                                     let via = held.unwrap_or_else(|| n.clone());
                                                     format!("A {how} reference through {via} is passed to {c}{receiver}. {c} may {access} through it")
                                                 } else {
-                                                    format!("{n} is passed to {} by {how} reference (as self, implicitly borrowed)", styled_name_html(c))
+                                                    // (nfix1, F4: the receiver as the call takes it, an
+                                                    // element `pair[0]` or a field, not the whole column.)
+                                                    let receiver = place.as_deref().filter(|p| !p.is_empty() && *p != name.as_str())
+                                                        .map(styled_name_html).unwrap_or_else(|| n.clone());
+                                                    format!("{receiver} is passed to {} by {how} reference (as self, implicitly borrowed)", styled_name_html(c))
                                                 });
                                             }
                                         }
@@ -12410,6 +12418,11 @@ impl<'a> Ctx<'a> {
                     matches!(i, crate::facts::ScopeInput::Normal { effect, .. } if effect.at == at)))
                     && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
                     && !o.drops.iter().any(|d| d.at_reassign) && !o.reassigned_value));
+            // (nfix1: a place moved as a whole drops nothing because of that
+            // move, never because of a part moved before it, which may have
+            // been given a value again: p18's `rec.name`. No split names a
+            // part as the reason.)
+            let whole_moved = scope_end.as_ref().or(row_end.as_ref()).is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == "moved");
             if self.rap.is_static() {
                 lines.push(hm::event_dot_static(name));
             } else if self.rap.is_ref() {
@@ -12472,7 +12485,10 @@ impl<'a> Ctx<'a> {
                 } else {
                     ": no initialized payload remains on this path".to_owned()
                 };
-                if let Some(split) = local.and_then(|l| self.table.partial_drop(self.body.function, name, b.row, l, None)).filter(|p| !p.drops_resource) {
+                // (nfix1: a place moved as a whole drops nothing because of
+                // that move, never because of a part moved before it, which
+                // may have been given a value again: p18's `rec.name`.)
+                if let Some(split) = local.filter(|_| !whole_moved).and_then(|l| self.table.partial_drop(self.body.function, name, b.row, l, None)).filter(|p| !p.drops_resource) {
                     lines.push(hm::event_dot_partial_scope_drop(name, split, self.rap.drops_nothing(), self.boxed_allocation(name)));
                 } else if !restated {
                     lines.push(format!("{base}. No resource is dropped{reason}."));
@@ -12508,7 +12524,7 @@ impl<'a> Ctx<'a> {
                 } else {
                     lines.push(hm::event_dot_owner_go_out_of_scope(name));
                 }
-            } else if let Some(split) = local.and_then(|l| self.table.partial_drop(self.body.function, name, b.row, l, None)) {
+            } else if let Some(split) = local.filter(|_| !whole_moved).and_then(|l| self.table.partial_drop(self.body.function, name, b.row, l, None)) {
                 lines.push(hm::event_dot_partial_scope_drop(
                     name, split, self.rap.drops_nothing(), self.boxed_allocation(name),
                 ));

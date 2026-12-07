@@ -1085,7 +1085,15 @@ pub(super) fn resolve<'tcx>(
             // integer, and the caller's borrow ends when `get` returns.)
             let carries = |ty: rustc_middle::ty::Ty<'tcx>| ty.walk().any(|g| matches!(g.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)));
             if a.0.local == RETURN_PLACE && from_holder {
-                if carries(body.local_decls[RETURN_PLACE].ty) || matches!(&a.1, Rvalue::Ref(..)) { return Some(EndReason::Returned); }
+                // (nfix1, F3: a caller's loan goes on in the returned value
+                // only where the signature makes the caller keep it: some
+                // region of the return type that the parameter's region
+                // must outlive, as borrowck's region relations say. `&self
+                // -> &'a str` returning `self.part` copies a reference
+                // `*self` only stores; the caller's borrow of `*self` ends
+                // with the call. `&self -> &str`, by elision, keeps it.)
+                let tied = !caller_loan || caller_loan_tied_to_result(bwf, info.lender_local);
+                if tied && (carries(body.local_decls[RETURN_PLACE].ty) || matches!(&a.1, Rvalue::Ref(..))) { return Some(EndReason::Returned); }
                 return None;
             }
             if !ev.end_places.iter().any(|p| p.matches(tcx, source)) { return None; }
@@ -1146,6 +1154,15 @@ pub(super) fn resolve<'tcx>(
             }
         }
     }
+    // (nfix1: a holder that handed this loan on, its `HoldEnd` while
+    // another holder went on with it, `let r2 = identity(r)` or a
+    // reference stored in a struct, isn't why the loan ends: the loan was
+    // used after its last use. The borrow didn't end "after r's last use".)
+    if let Fact::BorrowEnd { holder: end_holder, .. } = &ev.fact {
+        let handed_on = |p: &EndPlace| p.name != *end_holder && facts.rows.iter().flat_map(|r| &r.facts).any(|e|
+            e.occurrence.at != at && matches!(&e.fact, Fact::HoldEnd { loan: l, holder: h, .. } if *l == loan && *h == p.name));
+        why.retain(|w| !matches!(w, EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) if handed_on(p)));
+    }
     // (An arm this row shares with a sibling names the path already; the
     // chain part's words are for an end nothing else qualifies.)
     let qualify_path = facts.legs.samples.iter().any(|other| other.row == row
@@ -1174,6 +1191,30 @@ pub(super) fn resolve<'tcx>(
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: String::new(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None })
+}
+
+/// nfix1 (F3): whether the signature makes the caller keep the loan a
+/// reference parameter (`param`) holds while it uses the function's result:
+/// some region of the return type that the parameter's own region outlives,
+/// in borrowck's solved region relations (the signature's lifetimes, its
+/// `where` bounds and implied bounds). True where that can't be told (no
+/// reference parameter, a region that isn't a variable).
+fn caller_loan_tied_to_result<'tcx>(bwf: &BodyWithBorrowckFacts<'tcx>, param: Option<Local>) -> bool {
+    use rustc_middle::ty::{GenericArgKind, RegionKind, TyKind};
+    let decls = &bwf.body.local_decls;
+    let Some(param) = param.filter(|p| p.index() < decls.len()) else { return true };
+    let TyKind::Ref(region, ..) = decls[param].ty.kind() else { return true };
+    let RegionKind::ReVar(param_region) = region.kind() else { return true };
+    let mut output = decls[RETURN_PLACE].ty.walk().filter_map(|g| match g.kind() {
+        GenericArgKind::Lifetime(r) => Some(r),
+        _ => None,
+    }).peekable();
+    if output.peek().is_none() { return false; }
+    output.any(|r| match r.kind() {
+        RegionKind::ReVar(out) => bwf.region_inference_context.eval_outlives(param_region, out),
+        // ('static or an unnamed region: as before, kept.)
+        _ => true,
+    })
 }
 
 /// REL.C3's reasons for one end (`EndWhy`): D2's region holder when
