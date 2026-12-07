@@ -26892,8 +26892,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to k, if the loop ended with break Some(&s): Some's signature gives the value it returns the same lifetime as its argument; k isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from u to k, if the loop ended with break Some(&u): Some's signature gives the value it returns the same lifetime as its argument; k isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "k holds a value that immutably borrows s's resource (k isn't a reference itself), if the loop ended with break Some(&s)"
-            "If k holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If k holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            // (lfT, R5/G3: each `break` makes its own loan; at k's last use the
+            // end is the one of the `break` that ran, named, not hedged.)
+            "k's shared borrow of s ends when println! returns, if the loop ended with break Some(&s). This borrow no longer restricts access to s",
+            "k's shared borrow of u ends when println! returns, if the loop ended with break Some(&u). This borrow no longer restricts access to u",
         ],
         must_not_contain: &[
             "t is initialized with a Some value",
