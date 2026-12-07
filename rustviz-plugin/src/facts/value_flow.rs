@@ -2,6 +2,7 @@
 //! Source spans anchor occurrences to the source visitor. They do not identify
 //! an operand: the MIR location and operand index do.
 
+use crate::row_space::RowOf;
 use super::places::Names;
 use super::TransientPlace;
 use crate::svg_generator::data::TryMove;
@@ -631,7 +632,7 @@ fn collect_blocks<'tcx>(
         operand,
         result: false,
         row: rows.get(&at).copied().unwrap_or_else(|| {
-            tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line
+            tcx.row_of(body.source_info(at).span.source_callsite()).0
         }),
     };
     let span_at = |at| body.source_info(at).span.with_parent(None);

@@ -12,6 +12,7 @@
 //! `return` (`return`, `?`). Nothing here reads a row: the routes are MIR
 //! paths, and their rows come from the row plan (`exec::DrawnRows`).
 
+use crate::row_space::RowOf;
 use super::super::legs::Sample;
 use super::super::schema::SegmentPoint;
 use super::super::SourceArm;
@@ -277,8 +278,8 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
         let hir = body.location_to_hir_id(at);
         let mut route: Vec<SourceArm> = departure_samples.iter().flat_map(|&i| x.samples[i].leg.iter().copied()).collect();
         sort_leg(tcx, &mut route);
-        let pos = tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo());
-        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: ExitKind::Diverge, hir: Some(hir), written: (pos.line, pos.col.0 + 1), route, own: BTreeSet::from([at]),
+        let (written_row, written_col) = tcx.start_of(body.source_info(at).span.source_callsite());
+        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: ExitKind::Diverge, hir: Some(hir), written: (written_row.0, written_col), route, own: BTreeSet::from([at]),
             departure: vec![(at, at)], departure_samples, row, tail: BTreeSet::new(), stops: BTreeSet::new(), target: ExitTarget::Diverge, stopped_at_code: false });
     }
     (out, unmapped, normal)

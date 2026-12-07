@@ -1,5 +1,6 @@
 //! Extra compiler evidence for measurement. Nothing here selects or titles a
 //! drawing mark. Keep places and occurrences until a rule needs display words.
+use crate::row_space::RowOf;
 use super::*;
 use crate::facts::schema::{BodyFacts, Ev, Occurrence, TransientPlace};
 use rustc_middle::mir::{Local, Location, ProjectionElem};
@@ -492,7 +493,7 @@ impl Evidence {
             columns: facts.projected_columns.clone(),
             return_shared: body.local_decls[rustc_middle::mir::RETURN_PLACE].ty.ref_mutability().is_some_and(|m| !m.is_mut()),
             parameters: body.args_iter().collect(),
-            return_rows: BTreeSet::from([tcx.sess.source_map().lookup_char_pos(body.span.source_callsite().hi()).line]),
+            return_rows: BTreeSet::from([tcx.end_row_of(body.span.source_callsite()).0]),
             ..Self::default()
         };
         for place in facts.temps.iter().map(|t| TransientPlace { local: t.local, projection: Vec::new() })
@@ -541,7 +542,7 @@ impl Evidence {
                     if let Some(init) = stmt.init.filter(|_| binds_this) {
                         let span = init.span.source_callsite();
                         let sm = tcx.sess.source_map();
-                        out.initializer_rows.insert(local, (sm.lookup_char_pos(span.lo()).line, sm.lookup_char_pos(span.hi()).line));
+                        out.initializer_rows.insert(local, (sm.row_of(span).0, sm.end_row_of(span).0));
                         let sites = out.initializer_effects.entry(local).or_default();
                         for (bb, data) in body.basic_blocks.iter_enumerated() {
                             for i in 0..=data.statements.len() {
@@ -564,7 +565,7 @@ impl Evidence {
             for loan in &iterator.loans { out.iterator_names.entry(*loan).or_default().insert(name.clone()); }
             let sm = tcx.sess.source_map();
             let site = iterator.site.source_callsite();
-            let rows = (sm.lookup_char_pos(site.lo()).line, sm.lookup_char_pos(site.hi()).line);
+            let rows = (sm.row_of(site).0, sm.end_row_of(site).0);
             for loan in &iterator.loans { out.iterator_rows.entry(*loan).or_default().push(rows); }
             // A written iterator moved into the for-loop's hidden storage
             // is still its named holder before that move. A collection
@@ -619,8 +620,7 @@ impl Evidence {
                 }
             }
             let TerminatorKind::SwitchInt { discr, targets } = &data.terminator().kind else { continue };
-            out.decision_rows.insert(body.terminator_loc(switch), tcx.sess.source_map()
-                .lookup_char_pos(data.terminator().source_info.span.source_callsite().lo()).line);
+            out.decision_rows.insert(body.terminator_loc(switch), tcx.row_of(data.terminator().source_info.span.source_callsite()).0);
             let Some(place) = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool()) else { continue };
             // (`if d` tests a temporary copy of `d`, assigned in the
             // switch's own block: the condition is the copied place.)
@@ -694,14 +694,14 @@ impl Evidence {
         for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
             if matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::Return
                 | rustc_middle::mir::TerminatorKind::Call { target: None, .. }) {
-                out.return_rows.insert(tcx.sess.source_map().lookup_char_pos(data.terminator().source_info.span.source_callsite().hi()).line);
+                out.return_rows.insert(tcx.end_row_of(data.terminator().source_info.span.source_callsite()).0);
             }
             for (i, stmt) in data.statements.iter().enumerate() {
                 if let rustc_middle::mir::StatementKind::Assign(a) = &stmt.kind {
                     if a.0.as_local() != Some(rustc_middle::mir::RETURN_PLACE) { continue; }
                     if let rustc_middle::mir::Rvalue::Use(op) = &a.1 {
                         if let Some(p) = op.place() {
-                            let row = tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.source_callsite().lo()).line;
+                            let row = tcx.row_of(stmt.source_info.span.source_callsite()).0;
                             returns.entry(row).or_default().push((Location { block: bb, statement_index: i }, p.local));
                         }
                     }
@@ -765,7 +765,7 @@ impl Evidence {
             if !running.contains(&bb) { continue; }
             for statement_index in 0..=data.statements.len() {
                 let at = Location { block: bb, statement_index };
-                let row = sm.lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+                let row = sm.row_of(body.source_info(at).span.source_callsite()).0;
                 let places = out.borrowed_rows.entry(row).or_default();
                 loans.seek_before_primary_effect(at);
                 places.extend(loans.get().iter().map(|l| TransientPlace::new(tcx, bwf.borrow_set[l].borrowed_place())));

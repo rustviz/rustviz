@@ -3652,10 +3652,8 @@ pub struct VisualizationData {
     /// order the plugin found them.
     pub approx_notes: Vec<ApproxNote>,
 
-    /// Original source line for each visual row. Synthetic rows have no line.
-    pub row_lines: Vec<Option<usize>>,
-    /// The corresponding line numbers in the code panel, after hiding source.
-    pub panel_lines: Vec<Option<usize>>,
+    /// Each SVG row's model row and code-panel line (`svg_rows`).
+    pub rows: Option<crate::row_space::SvgRows>,
 
     /// Columns (rap.hash()) of fns whose column headers go two rows above
     /// the signature instead of one, set by `render_svg`: a conditional
@@ -3681,6 +3679,14 @@ pub struct VisualizationData {
 }
 
 impl VisualizationData {
+    /// Each SVG row's model row and code-panel line. `render_svg` sets
+    /// them once the code panel is laid out, before anything on the
+    /// timeline is drawn, and `render_timeline_panel` draws nothing
+    /// without them, so every drawing step has them.
+    pub fn svg_rows(&self) -> &crate::row_space::SvgRows {
+        self.rows.as_ref().expect("the timeline is drawn after the code panel is laid out")
+    }
+
     pub(crate) fn populate_arm_boundaries(&mut self) {
         let mut timelines = std::mem::take(&mut self.timelines);
         for timeline in timelines.values_mut() {

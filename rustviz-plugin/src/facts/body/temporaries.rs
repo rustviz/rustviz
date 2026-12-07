@@ -1,5 +1,6 @@
 //! MIR identities and effects for temporary columns, including places with no column.
 
+use crate::row_space::RowOf;
 use super::*;
 use rustc_hir::{intravisit, Expr, ExprKind, HirId, Node, StmtKind};
 use rustc_middle::middle::region::ScopeData;
@@ -261,7 +262,7 @@ pub(super) fn collect<'tcx>(
         let source = if for_iter(local) { span } else { span.source_callsite() };
         let text = sm.span_to_snippet(source).unwrap_or_else(|_| "?".into());
         let what = if for_iter(local) { format!("into_iter({})", text.trim()) } else { text };
-        let created_line = sm.lookup_char_pos(source.hi()).line;
+        let created_line = sm.end_row_of(source).0;
         let mut held_by = holders.remove(&local).unwrap_or_default();
         held_by.sort();
         held_by.dedup();

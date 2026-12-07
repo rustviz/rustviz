@@ -32,6 +32,7 @@
 //! * [`BracketInput`]: a reference's bracket over one span of rows.
 
 
+use crate::row_space::SvgRows;
 use handlebars::Handlebars;
 use serde::Serialize;
 
@@ -310,7 +311,7 @@ fn perp_unit(p1: (f64, f64), p2: (f64, f64)) -> (f64, f64) {
     (-dy / len, dx / len)
 }
 
-pub(crate) fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_row: f64, row_lines: Option<&[Option<usize>]>) -> Option<(f64, f64)> {
+pub(crate) fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_row: f64, rows: Option<&SvgRows>) -> Option<(f64, f64)> {
     if (seg.p1.0 - seg.p2.0).abs() > 1e-6 { return None; }
     let (top, bot) = (seg.p1.1.min(seg.p2.1), seg.p1.1.max(seg.p2.1));
     if seg.inactive_arm.is_some() || state_is_dashed(&seg.state) {
@@ -328,11 +329,11 @@ pub(crate) fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_
                 top = top.max(own_bot + 3.0);
             }
         }
-        let has_code = row_lines.is_none_or(|row_lines| {
+        let has_code = rows.is_none_or(|rows| {
             let row_zero = get_y_axis_pos(0) as f64;
             let first = ((top - 2.0 - row_zero) / LINE_SPACE as f64).ceil() as usize;
             let last = ((bot + 2.0 - row_zero) / LINE_SPACE as f64).floor() as usize;
-            row_lines.get(first..=last).is_some_and(|rows| rows.iter().any(Option::is_some))
+            rows.any_numbered(first..=last)
         });
         return (top < bot && has_code).then_some((top, bot));
     }
@@ -357,8 +358,8 @@ fn state_is_dashed(state: &State) -> bool {
 
 /// ` data-underline-y` / ` data-underline="none"` for one drawn line of
 /// a segment (read by `insertUnderline` in helpers.js).
-fn underline_attr(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_row: f64, row_lines: Option<&[Option<usize>]>) -> String {
-    match seg_underline_y(seg, own_y, split_row, row_lines) {
+fn underline_attr(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_row: f64, rows: Option<&SvgRows>) -> String {
+    match seg_underline_y(seg, own_y, split_row, rows) {
         Some((t, b)) => format!(" data-underline-y=\"{} {}\"", t, b),
         None => " data-underline=\"none\"".to_owned(),
     }
@@ -390,7 +391,7 @@ fn split_centerline_runs<'a>(segs: &'a [BranchSeg]) -> Vec<Vec<&'a BranchSeg>> {
 /// (e.g. diagonal leading meeting vertical body), plus a transparent
 /// hover polygon per segment.
 fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> (String, Vec<String>) {
-    let ArmPaint { rap, hash, branch, arm, own_y, split_row, row_lines, stop_at, unreachable } = *paint;
+    let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable } = *paint;
     let mut svg = String::new();
 
     // Classify each segment up front so the bevel pass can
@@ -429,7 +430,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
         match style {
             OwnerLine::Solid => svg.push_str(&format!(
                 "            <line data-hash=\"{}\" class=\"solid tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
-                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, seg.title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, row_lines) + &seg.provenance, dasharray,
+                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, seg.title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
             )),
             OwnerLine::Hollow => {
                 let perp = perp_unit(seg.p1, seg.p2);
@@ -438,7 +439,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
                     let oy = perp.1 * sign * BRANCH_HALF_W;
                     svg.push_str(&format!(
                         "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
-                        hash, seg.p1.0 + ox, seg.p1.1 + oy, seg.p2.0 + ox, seg.p2.1 + oy, seg.title, seg_rv(seg, i).part(part).attrs(), underline_attr(seg, own_y, split_row, row_lines) + &seg.provenance, dasharray,
+                        hash, seg.p1.0 + ox, seg.p1.1 + oy, seg.p2.0 + ox, seg.p2.1 + oy, seg.title, seg_rv(seg, i).part(part).attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
                     ));
                 }
             }
@@ -446,7 +447,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
             // takes the hover.
             OwnerLine::Dotted => svg.push_str(&format!(
                 "            <line data-hash=\"{}\" class=\"lent tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{}/>\n",
-                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, seg.title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, row_lines) + &seg.provenance,
+                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, seg.title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance,
             )),
             OwnerLine::Empty => {} // unreachable: filtered before push
         }
@@ -556,7 +557,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
             .map(|p| format!("{},{}", p.0, p.1))
             .collect::<Vec<_>>()
             .join(" ");
-        let underline = underline_attr(seg, own_y, split_row, row_lines);
+        let underline = underline_attr(seg, own_y, split_row, rows);
         svg.push_str(&format!(
             "            <polygon data-hash=\"{}\" class=\"tooltip-trigger\" points=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
             hash, pts_str, seg.title, seg_rv(seg, si).attrs(), underline + &seg.provenance,
@@ -603,7 +604,7 @@ pub(crate) struct ArmPaint<'a> {
     pub split_row: f64,
     /// For nested forks with separate arm rows: which display rows carry
     /// code (a dashed stretch between code rows underlines nothing).
-    pub row_lines: Option<&'a [Option<usize>]>,
+    pub rows: Option<&'a SvgRows>,
     /// Where the arm's stop bar is, if it has one.
     pub stop_at: Option<(f64, f64)>,
     /// The arm never runs: every segment is dashed.

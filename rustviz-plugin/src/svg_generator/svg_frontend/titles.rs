@@ -19,7 +19,6 @@ use crate::svg_generator::data::{
     StaticRef, Struct,
 };
 use crate::svg_generator::hover_messages::{self, styled_name_html};
-use crate::svg_generator::svg_frontend::rv_attrs;
 
 pub(crate) const CHECKED_PATH_TOOLTIP: &str = "This path never runs. Rust's borrow checker still checks it. The following describes the checked path only.&lt;br&gt;";
 pub(crate) const UNREACHED_CODE_TOOLTIP: &str = "This code never runs. If execution reached it, the following would apply. ";
@@ -1830,20 +1829,19 @@ pub(crate) trait ApproxDot {
 }
 
 /// Puts each approximation note on the event dots it belongs to
-/// (see `ApproxNote`). `row_lines` maps a dot's display row to its source line.
+/// (see `ApproxNote`). `rows` gives a dot's SVG row's model row.
 pub(crate) fn apply_approx_notes<D: ApproxDot>(
     dots: &mut [D],
     notes: &[ApproxNote],
-    row_lines: &[Option<usize>],
+    rows: &crate::row_space::SvgRows,
 ) {
     let mut by_col: BTreeMap<u64, Vec<(usize, usize)>> = BTreeMap::new();
     for (i, dot) in dots.iter().enumerate() {
         if !dot.is_event() {
             continue;
         }
-        if let Some(line) = rv_attrs::line_of(dot.row(), row_lines) {
-            by_col.entry(dot.hash()).or_default().push((line, i));
-        }
+        let line = rows.model_row(crate::row_space::SvgRow(dot.row())).0;
+        by_col.entry(dot.hash()).or_default().push((line, i));
     }
     let first_in = |col: &[(usize, usize)], lo: usize, hi: usize| -> Vec<usize> {
         let Some(first) = col.iter().map(|(l, _)| *l).filter(|l| (lo..=hi).contains(l)).min() else {

@@ -1,4 +1,5 @@
 
+use crate::row_space::RowOf;
 use std::collections::{HashMap, HashSet, VecDeque};
 use log::warn;
 use rustc_hir::Mutability;
@@ -299,8 +300,8 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
   // marks on that row merged into one dot that described both as one
   // variable (lfN, #41).
   let sm = tcx.sess.source_map();
-  let rows = |b: &Binding| (sm.lookup_char_pos(rustc_span::BytePos(b.scope.0.min(b.span.lo().0))).line,
-    sm.lookup_char_pos(rustc_span::BytePos(b.scope.1)).line);
+  let rows = |b: &Binding| (sm.row_at(rustc_span::BytePos(b.scope.0.min(b.span.lo().0))).0,
+    sm.row_at(rustc_span::BytePos(b.scope.1)).0);
   let mut kinds_seen: HashMap<(&str, usize), Vec<(&Option<ColumnKind>, Option<usize>)>> = HashMap::new();
   let mut members: HashMap<(&str, usize, usize), Vec<(usize, usize)>> = HashMap::new();
   // The captured binding precedes the closure's own shadows. Number all
@@ -331,7 +332,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     col_names.push(numbered_name(&marked, captured.get(ident).copied().unwrap_or(0) + depth[i] + 1));
   }
   // Second pass: names and header notes.
-  let line_of = |i: usize| tcx.sess.source_map().lookup_char_pos(c.out[i].span.lo()).line;
+  let line_of = |i: usize| tcx.row_of(c.out[i].span).0;
   // nfix1 (F2): a column whose declarations differ in mutability (`let
   // label` in one arm, `let mut label` in another) can't be called one
   // or the other in its header: its note names each declaration's.
@@ -632,12 +633,12 @@ pub fn bool_of_mut (m: Mutability) -> bool {
 /// them back to the macro call the user wrote; plain spans are
 /// returned unchanged.
 pub fn span_to_line(span:&Span, tcx: &TyCtxt) -> usize{
-  tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line
+  tcx.row_of(span.source_callsite()).0
 }
 
 /// Line (in the user's file) where `span` ends; see `span_to_line`.
 pub fn span_end_line(span:&Span, tcx: &TyCtxt) -> usize{
-  tcx.sess.source_map().lookup_char_pos(span.source_callsite().hi()).line
+  tcx.end_row_of(span.source_callsite()).0
 }
 
 pub fn expr_to_line(expr:&Expr, tcx: &TyCtxt) -> usize{
@@ -2337,7 +2338,7 @@ pub fn without_closure_paths<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, printed: Str
   for part in ty.walk().filter_map(|arg| arg.as_type()) {
     let (TyKind::Closure(did, _) | TyKind::Coroutine(did, _) | TyKind::CoroutineClosure(did, _)) = *part.kind() else { continue };
     if !did.is_local() { continue; }
-    let line = tcx.sess.source_map().lookup_char_pos(tcx.def_span(did).lo()).line;
+    let line = tcx.row_of(tcx.def_span(did)).0;
     let forms = [part.to_string(), rustc_middle::ty::print::with_forced_trimmed_paths!(part.to_string()),
       rustc_middle::ty::print::with_no_trimmed_paths!(part.to_string())];
     for form in forms {

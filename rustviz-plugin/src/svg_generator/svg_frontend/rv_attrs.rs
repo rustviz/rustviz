@@ -15,6 +15,7 @@
 
 use crate::expr_visitor_utils::display_text;
 use crate::svg_generator::data::{AltRuntime, BreakAlt, Event, ExternalEvent, LineState, MaybeMovedAt, ResourceAccessPoint, ResourceTy, State, VisualizationData};
+use crate::row_space::{PanelLine, SvgRow, SvgRows};
 use std::collections::HashMap;
 
 /// Element kinds (`data-rv-kind`).
@@ -372,9 +373,10 @@ pub fn code_line_attrs(line: usize) -> String {
 }
 
 /// Rewrites the internal attributes `Rv::attrs` wrote into the final
-/// ones, in place. `row_lines[r]` is the line the code panel numbers
-/// visual row `r` with, `None` for a row it adds (blank rows around a
-/// conditional or before a function, rows arrows are stacked on).
+/// ones, in place. `rows` gives the line the code panel numbers each SVG
+/// row with (for a row it adds, the nearest numbered row's: blank rows
+/// around a conditional or before a function, rows arrows are stacked
+/// on); a figure with no numbered row gets no line numbers.
 ///
 /// Each element gets `data-rv-id`:
 ///
@@ -386,7 +388,7 @@ pub fn code_line_attrs(line: usize) -> String {
 /// appended, the third `#3`, in document order (so the same program
 /// gives the same ids every time). A node that is part of an element
 /// (`data-rv-part`) gets `/<part>` after that.
-pub fn finalize(svg: &str, row_lines: &[Option<usize>]) -> String {
+pub fn finalize(svg: &str, rows: Option<&SvgRows>) -> String {
     const KEY: &str = " data-rv-kind=\"";
     let mut out = String::with_capacity(svg.len() + svg.len() / 4);
     let mut rest = svg;
@@ -411,7 +413,8 @@ pub fn finalize(svg: &str, row_lines: &[Option<usize>]) -> String {
         let lines = get("row").and_then(|r| {
             let mut it = r.split(' ').filter_map(|x| x.parse::<usize>().ok());
             let (a, b) = (it.next()?, it.next()?);
-            Some((line_of(a, row_lines)?, line_of(b, row_lines)?))
+            let rows = rows?;
+            Some((rows.panel_line(SvgRow(a)).0, rows.panel_line(SvgRow(b)).0))
         });
         let detail = get("event").map(|e| e.replace(' ', "+")).or_else(|| get("state").map(str::to_owned));
         let base = if kind == HEADER {
@@ -489,16 +492,16 @@ pub fn finalize(svg: &str, row_lines: &[Option<usize>]) -> String {
 /// Report an exact receipt or transfer whose recorded MIR point cannot
 /// resolve the pictured place in the table. Ambiguous marks carry no
 /// exact link and make no claim under this check.
-pub fn fact_boundaries_attr(vd: &VisualizationData, row_lines: &[Option<usize>]) -> String {
+pub fn fact_boundaries_attr(vd: &VisualizationData, rows: Option<&SvgRows>) -> String {
     fn walk(vd: &VisualizationData, rap: &ResourceAccessPoint, history: &[(usize, Event)],
-        row_lines: &[Option<usize>], out: &mut Vec<String>,
+        rows: Option<&SvgRows>, out: &mut Vec<String>,
     ) {
         let Some(&function) = vd.fn_source_lines.get(rap.hash()) else { return };
         let synthetic = vd.row_layout.synthetic_places.get(rap.hash());
         for (row, event) in history {
             if let Event::Branch { branch_history, .. } = event {
                 for arm in branch_history {
-                    walk(vd, rap, &arm.e_data, row_lines, out);
+                    walk(vd, rap, &arm.e_data, rows, out);
                 }
                 continue;
             }
@@ -520,7 +523,7 @@ pub fn fact_boundaries_attr(vd: &VisualizationData, row_lines: &[Option<usize>])
                     .is_some_and(|cell| local.is_none_or(|local| cell.local == Some(local)))
             };
             if !found {
-                if let Some(line) = line_of(*row, row_lines) {
+                if let Some(PanelLine(line)) = rows.map(|rows| rows.panel_line(SvgRow(*row))) {
                     let name = escape(&display_text(rap.name()));
                     out.push(format!("{name}@L{line}:{kind}"));
                 }
@@ -529,7 +532,7 @@ pub fn fact_boundaries_attr(vd: &VisualizationData, row_lines: &[Option<usize>])
     }
     let mut missing = Vec::new();
     for timeline in vd.timelines.values().filter(|t| !t.resource_access_point.is_fn()) {
-        walk(vd, &timeline.resource_access_point, &timeline.history, row_lines, &mut missing);
+        walk(vd, &timeline.resource_access_point, &timeline.history, rows, &mut missing);
     }
     missing.sort();
     missing.dedup();
@@ -546,25 +549,18 @@ pub fn fact_boundaries_attr(vd: &VisualizationData, row_lines: &[Option<usize>])
 /// still unique.
 const BASE_MAX: usize = 112;
 
-/// The code panel's line number for visual row `r`: its own, or for a
-/// row the renderer added, the nearest numbered row above it (below it,
-/// above the first line).
-pub fn line_of(r: usize, row_lines: &[Option<usize>]) -> Option<usize> {
-    if row_lines.is_empty() {
-        return None;
-    }
-    let r = r.min(row_lines.len() - 1);
-    row_lines[..=r].iter().rev().find_map(|l| *l)
-        .or_else(|| row_lines[r..].iter().find_map(|l| *l))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::row_space::ModelRow;
+
+    fn test_rows(lines: &[Option<usize>]) -> Option<SvgRows> {
+        SvgRows::new(lines.iter().map(|l| l.map(|l| (ModelRow(l), PanelLine(l)))).collect())
+    }
 
     #[test]
     fn ids_are_built_and_made_unique() {
-        let rows = vec![None, Some(1), Some(2), None, Some(3)];
+        let rows = test_rows(&[None, Some(1), Some(2), None, Some(3)]);
         let svg = format!(
             "<circle{}/><circle{}/><g{}/><line{}/><polygon{}/><polygon{}/><text{}/>",
             Rv::new(DOT).event("move").var("s").row(2).attrs(),
@@ -575,7 +571,7 @@ mod tests {
             Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).var("s").rows(1, 4).at("b".into()).attrs(),
             Rv::new(HEADER).var("s").attrs(),
         );
-        let out = finalize(&svg, &rows);
+        let out = finalize(&svg, rows.as_ref());
         let ids: Vec<&str> = out.split("data-rv-id=\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
         assert_eq!(ids, [
             "s@L2:dot:move",
@@ -592,11 +588,11 @@ mod tests {
 
     #[test]
     fn long_ids_are_cut_and_stay_unique() {
-        let rows = vec![None, Some(1)];
+        let rows = test_rows(&[None, Some(1)]);
         let many = ["static_lend", "static_reacquire", "mutable_lend", "mutable_reacquire",
                     "owner_drop_at_reassign", "acquire", "pass_by_mutable_reference"];
         let dot = Rv::new(DOT).events(&many).var("a very_long_name<T>").row(1).attrs();
-        let out = finalize(&format!("<circle{}/><circle{}/>", dot, dot), &rows);
+        let out = finalize(&format!("<circle{}/><circle{}/>", dot, dot), rows.as_ref());
         let ids: Vec<&str> = out.split("data-rv-id=\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);

@@ -1,6 +1,7 @@
 //! Copy receipts and returned operands, retaining their MIR occurrence and
 //! aggregate component. These are explanations on existing model boundaries;
 //! they do not introduce a second set of drawing events.
+use crate::row_space::RowOf;
 use super::*;
 use crate::facts::value_flow::{OperandEffect, ResultDestination, ReturnPart};
 use crate::facts::schema::IteratorInput;
@@ -457,9 +458,9 @@ impl<'tcx> Labels<'_, 'tcx> {
             _ => false,
         };
         if !plain { return Default::default(); }
-        let line = |sp: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(sp.source_callsite().lo()).line;
+        let line = |sp: rustc_span::Span| tcx.row_of(sp.source_callsite()).0;
         // (The store takes effect on its expression's last row, rows' rule 2.)
-        let store_row = tcx.sess.source_map().lookup_char_pos(self.body.source_info(built).span.source_callsite().hi()).line;
+        let store_row = tcx.end_row_of(self.body.source_info(built).span.source_callsite()).0;
         let Some(name) = self.place(place, built, BTreeSet::new()) else { return Default::default() };
         let mut fed = Vec::new();
         let prepared = ops.iter_enumerated().filter_map(|(f, op)| {
@@ -1257,7 +1258,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             _ => None,
         };
         }
-        transfer.row = tcx.sess.source_map().lookup_char_pos(body.source_info(transfer.at).span.source_callsite().lo()).line;
+        transfer.row = tcx.row_of(body.source_info(transfer.at).span.source_callsite()).0;
         if let Some(leg) = leg_at(transfer.at) { transfer.leg = leg; }
     }
     // An aggregate is built after the operands it reads are evaluated: a
@@ -1267,7 +1268,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
     // the moves they carry (D46). The row is the latest of the reaching
     // definitions of its operands that lie in its own span and run before
     // it on every path.
-    let line = |at: Location| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+    let line = |at: Location| tcx.row_of(body.source_info(at).span.source_callsite()).0;
     let by_name: BTreeMap<String, Location> = body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
         .map(move |statement_index| Location { block, statement_index })).map(|at| (format!("{at:?}"), at)).collect();
     let mut built: BTreeMap<Location, usize> = BTreeMap::new();
@@ -1275,7 +1276,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         let Some(StatementKind::Assign(a)) = body[transfer.at.block].statements.get(transfer.at.statement_index).map(|s| &s.kind) else { continue };
         if !matches!(a.1, Rvalue::Aggregate(..)) { continue; }
         let span = body.source_info(transfer.at).span.source_callsite();
-        let last = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+        let last = tcx.end_row_of(span).0;
         let row = transfer.proof.definitions.iter().filter_map(|d| by_name.get(d)).copied()
             .filter(|&d| d.dominates(transfer.at, dominators) && span.contains(body.source_info(d).span.source_callsite()))
             .map(line).filter(|&r| r <= last).max();
@@ -1309,8 +1310,8 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
     // its own row: a mark never names a later one, G6.)
     let site = |t: &Transfer| {
         let at = t.producer.as_ref().and_then(|p| calls.get(p)).copied().unwrap_or(t.at);
-        let pos = tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo());
-        (pos.line, pos.col.0 + 1)
+        let (row, col) = tcx.start_of(body.source_info(at).span.source_callsite());
+        (row.0, col)
     };
     let mut same: BTreeMap<_, Vec<usize>> = BTreeMap::new();
     for (i, t) in out.iter().enumerate() {

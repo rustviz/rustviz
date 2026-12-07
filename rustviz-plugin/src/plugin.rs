@@ -1,3 +1,4 @@
+use crate::row_space::RowOf;
 use std::collections::{HashMap, BTreeMap, HashSet};
 use simplelog::*;
 use std::fs::OpenOptions;
@@ -213,8 +214,8 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     // or anywhere else hides nothing.
     if !matches!(item.kind, ItemKind::Fn { .. } | ItemKind::Mod(..)) {
       let sm = tcx.sess.source_map();
-      let first = sm.lookup_char_pos(item.span.lo()).line;
-      let last = sm.lookup_char_pos(item.span.hi()).line;
+      let first = sm.row_of(item.span).0;
+      let last = sm.end_row_of(item.span).0;
       let mut start = first;
       while start >= 2
         && a_map.get(&(start - 1)).map(|l| l.trim_start().starts_with("#[")).unwrap_or(false)
@@ -248,7 +249,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
         // annotate all the struct fields (not one a macro wrote: its
         // line is the macro's, maybe in another file)
         for field in fields.iter().filter(|f| !f.span.from_expansion()) {
-          let line = tcx.sess.source_map().lookup_char_pos(field.span.lo()).line;
+          let line = tcx.row_of(field.span).0;
           let Some(line_str) = a_map.get(&line) else { continue };
           annotate_struct_field(line_str, &mut owner_to_hash, &mut a_line_map, &mut rap_hash_num, field, &tcx);
         }
@@ -259,7 +260,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     };
     let Some(fn_sig) = tcx.hir_node_by_def_id(def_id).fn_sig() else { continue };
     let hir_body = tcx.hir_body_owned_by(def_id);
-    let fn_start_line = tcx.sess.source_map().lookup_char_pos(fn_sig.span.lo()).line;
+    let fn_start_line = tcx.row_of(fn_sig.span).0;
 
     // Marker on the fn signature line — leave the body un-traced. Call
     // sites in non-skipped fns will still emit events whose endpoint is
@@ -267,8 +268,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     // visited), so moves into / out of it still appear.
     if skip_lines.contains(&fn_start_line) {
       if hide_marker_lines.contains(&fn_start_line) {
-        let body_end_line = tcx.sess.source_map()
-          .lookup_char_pos(hir_body.value.span.hi()).line;
+        let body_end_line = tcx.end_row_of(hir_body.value.span).0;
         for l in fn_start_line..=body_end_line {
           hidden_source_lines.insert(l);
         }
@@ -341,7 +341,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
       if line_span.from_expansion() || fn_ident.span.from_expansion() {
         return;
       }
-      let line = tcx.sess.source_map().lookup_char_pos(line_span.lo()).line;
+      let line = tcx.row_of(line_span).0;
       if let Some(line_str) = a_map.get(&line) {
         annotate_toplevel_fn(fn_ident, line_str, &columns.functions, &mut a_line_map, &mut rap_hash_num, &tcx);
       }

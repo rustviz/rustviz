@@ -13,6 +13,7 @@
 //!
 //! The single-source renderer (`svg_frontend/single.rs`) draws from it:
 //! `single_body` builds one model per drawn body.
+use crate::row_space::RowOf;
 use super::legs::{Boundary as LegBoundary, Sample};
 use super::table::{DrawKey, FunctionStart, Init, RowCell, RowPlanColumn, StateTable};
 use super::{BodyFacts, DropRoute, EndPlace, EndProjection, Ev, Fact, LoanInfo, Occurrence, SegmentPoint, SourceArm, TransientPlace};
@@ -1460,7 +1461,7 @@ pub(crate) fn for_loop_heads(tcx: TyCtxt<'_>, decided: &[rustc_hir::HirId]) -> B
             Node::Expr(rustc_hir::Expr { kind: ExprKind::Loop(_, _, LoopSource::ForLoop, _), span, .. }) => Some(*span),
             _ => None,
         })?;
-        Some((branch_key(branch), (tcx.sess.source_map().lookup_char_pos(span.source_callsite().hi()).line, body_arm)))
+        Some((branch_key(branch), (tcx.end_row_of(span.source_callsite()).0, body_arm)))
     }).collect()
 }
 
@@ -1559,7 +1560,7 @@ pub(crate) fn cond_falls(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId
     impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
         fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
             if let ExprKind::Closure(..) = e.kind { return; }
-            let line = |pos| self.tcx.sess.source_map().lookup_char_pos(pos).line;
+            let line = |pos| self.tcx.row_at(pos).0;
             match e.kind {
                 ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => {
                     for pair in arms.windows(2) {
@@ -1638,7 +1639,7 @@ pub(crate) fn body_loops(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId
                 if !span.from_expansion() {
                     let mut exits = Exits { target: e.hir_id, breaks: false, returns: false };
                     rustc_hir::intravisit::Visitor::visit_block(&mut exits, block);
-                    let line = |pos| self.tcx.sess.source_map().lookup_char_pos(pos).line;
+                    let line = |pos| self.tcx.row_at(pos).0;
                     // (The desugared `if cond { body } else { break }` of a
                     // `while`, the `match next(..) { None => break, Some(x)
                     // => body }` of a `for`: the arm that isn't the break.)
@@ -1708,7 +1709,7 @@ pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId,
             // (Only exits the student wrote: not the `break` a `while` or
             // `for` loop's head desugars to.)
             if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
-                let pos = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo());
+                let (line, col) = self.tcx.start_of(e.span.source_callsite());
                 // (A `return` or `break` with a value leaves once its value
                 // is evaluated: `return loop { break b; };` runs the loop's
                 // rows first, so its path departs on the value's last row,
@@ -1717,9 +1718,9 @@ pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId,
                     ExprKind::Ret(Some(v)) | ExprKind::Break(_, Some(v)) if !v.span.from_expansion() && !e.span.from_expansion() => Some(v.span),
                     _ => None,
                 };
-                let row = operand.map_or(pos.line, |v| pos.line.max(self.tcx.sess.source_map().lookup_char_pos(v.hi()).line));
+                let row = operand.map_or(line.0, |v| line.0.max(self.tcx.end_row_of(v).0));
                 let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
-                self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, at: (pos.line, pos.col.0 + 1), target, arm });
+                self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, at: (line.0, col), target, arm });
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }
@@ -2459,7 +2460,7 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
     };
     let TerminatorKind::Call { fn_span, .. } = &body[bb].terminator().kind else { return None };
     let site = outer(*fn_span);
-    let line = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.lo()).line;
+    let line = |span: rustc_span::Span| tcx.row_of(span).0;
     // (Whether `bb` is reachable from `from`.)
     let reaches = |from: rustc_middle::mir::BasicBlock| {
         let mut seen = BTreeSet::new();
@@ -5133,7 +5134,7 @@ fn staged_takes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, m
         }
         if words.is_empty() { continue; }
         let rest = om.enclosing.iter().find(|(p, _)| p.local == outer && p.projection == path).map(|(_, r)| *r).unwrap_or(TempValue::Empty);
-        let row = sm.lookup_char_pos(body.source_info(om.at).span.source_callsite().lo()).line;
+        let row = sm.row_of(body.source_info(om.at).span.source_callsite()).0;
         let part = format!("field {}", words.join("."));
         out.push(StagedTake { at: om.at, row, part, to, rest });
     }
@@ -5454,8 +5455,8 @@ pub(crate) fn same_name_bindings<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, fac
     let mut out: BTreeMap<String, Vec<(Local, (usize, usize))>> = BTreeMap::new();
     for v in facts.vars.iter().filter(|v| v.capture.is_none()) {
         let local = Local::from_usize(v.local);
-        let at = tcx.sess.source_map().lookup_char_pos(body.local_decls[local].source_info.span.source_callsite().lo());
-        out.entry(crate::expr_visitor_utils::display_text(&v.name)).or_default().push((local, (at.line, at.col.0 + 1)));
+        let (row, col) = tcx.start_of(body.local_decls[local].source_info.span.source_callsite());
+        out.entry(crate::expr_visitor_utils::display_text(&v.name)).or_default().push((local, (row.0, col)));
     }
     out.retain(|_, bindings| { bindings.sort(); bindings.dedup(); bindings.len() > 1 });
     out
@@ -5990,7 +5991,7 @@ pub(crate) fn arm_entry_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<usize> {
         Node::LetStmt(stmt) => if arm.index == 0 { stmt.els.map(|e| e.span) } else { Some(stmt.pat.span) },
         _ => None,
     }?;
-    (!span.from_expansion()).then(|| tcx.sess.source_map().lookup_char_pos(span.lo()).line)
+    (!span.from_expansion()).then(|| tcx.row_of(span).0)
 }
 
 /// Whether an arm's code leaves only by returning: it contains a `return`
@@ -6046,7 +6047,7 @@ pub(crate) fn arm_end_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<usize> {
     // ends where the call does: its rows are the arm's, and its join is
     // below them.)
     let span = span.source_callsite();
-    (!span.from_expansion()).then(|| tcx.sess.source_map().lookup_char_pos(span.hi()).line)
+    (!span.from_expansion()).then(|| tcx.end_row_of(span).0)
 }
 
 /// An arm's own source rows, first to last (`Routes::arm_rows`): as
@@ -6066,7 +6067,7 @@ pub(crate) fn arm_own_rows(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<(usize, us
     }?;
     let (first, last) = (first.source_callsite(), last.source_callsite());
     if first.from_expansion() || last.from_expansion() { return None; }
-    let line = |pos| tcx.sess.source_map().lookup_char_pos(pos).line;
+    let line = |pos| tcx.row_at(pos).0;
     Some((line(first.lo()), line(last.hi()).max(line(first.lo()))))
 }
 
@@ -6101,7 +6102,7 @@ pub(crate) fn arm_jump_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<(usize, ru
             Some(rustc_span::DesugaringKind::ForLoop | rustc_span::DesugaringKind::WhileLoop)) => dest.target_id.ok(),
         _ => None,
     }?;
-    (!expr.span.from_expansion()).then(|| (tcx.sess.source_map().lookup_char_pos(expr.span.lo()).line, tcx.hir_span(target)))
+    (!expr.span.from_expansion()).then(|| (tcx.row_of(expr.span).0, tcx.hir_span(target)))
 }
 
 /// The labelled block an arm leaves through the `break` it ends with
@@ -7166,7 +7167,7 @@ impl BodyModel {
                 let Some((_, rustc_hir::Node::LetStmt(stmt))) = tcx.hir_parent_iter(binding).next() else { continue };
                 let (Some(init), None) = (stmt.init, stmt.els) else { continue };
                 let span = init.span.source_callsite();
-                let row = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+                let row = tcx.end_row_of(span).0;
                 let done = let_bindings.completions.entry(local).or_insert_with(|| BindingCompletion { reads: Vec::new(), row, init: init_kind(init),
                     pattern: None, whole: whole_of(span), inner: BTreeSet::new() });
                 done.reads.push(at);
@@ -7196,7 +7197,7 @@ impl BodyModel {
             stmt.pat.each_binding(|_, id, _, _| order.push(id));
             bindings.sort_by_key(|(local, _)| order.iter().position(|id| facts.bindings.declarations.get(id) == Some(local)));
             let span = init.span.source_callsite();
-            let row = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+            let row = tcx.end_row_of(span).0;
             let pattern = LetPattern(let_bindings.patterns.len());
             let whole = whole_of(span);
             let inner = inner_of(init);
@@ -7393,7 +7394,7 @@ impl BodyModel {
         let synthetic_locals: BTreeSet<Local> = facts.rows.iter().flat_map(|row| &row.facts)
             .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.local), _ => None })
             .chain(facts.temps.iter().map(|t| t.local)).collect();
-        let line_of = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line;
+        let line_of = |span: rustc_span::Span| tcx.row_of(span.source_callsite()).0;
         let label_of = |location: rustc_middle::mir::Location| {
             let hir = body.location_to_hir_id(location);
             (hir_label(hir), crate::annotations::effect_ancestors(tcx, hir).into_iter().map(hir_label).collect::<Vec<_>>())
@@ -8212,7 +8213,7 @@ impl BodyModel {
             }) else { continue };
             let row = facts.call_relationships.call(at).map(|call| call.row)
                 .or_else(|| sample_of.get(&SegmentPoint::After(at)).map(|found| samples[found[0]].row))
-                .unwrap_or_else(|| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
+                .unwrap_or_else(|| tcx.row_of(body.source_info(at).span.source_callsite()).0);
             let (hir, ancestors) = label_of(at);
             let to = format!("{callee}()");
             // (A call that never runs, reached only through an imaginary
@@ -8957,7 +8958,7 @@ impl BodyModel {
         for switch in &facts.switches {
             let Some(branch) = switch.branch else { continue };
             let span = body.source_info(switch.edge.switch).span.source_callsite();
-            let line = tcx.sess.source_map().lookup_char_pos(span.lo()).line;
+            let line = tcx.row_of(span).0;
             match fork_rows.iter_mut().find(|(b, _)| *b == branch) {
                 Some((_, row)) => *row = (*row).min(line),
                 None => fork_rows.push((branch, line)),
@@ -9295,7 +9296,7 @@ impl BodyModel {
         routes.loop_tests = loop_branches.iter().map(|b| branch_key(*b)).collect();
         for (to, ..) in &targets {
             let span = body.source_info(*to).span.source_callsite();
-            routes.target_rows.insert(*to, tcx.sess.source_map().lookup_char_pos(span.hi()).line);
+            routes.target_rows.insert(*to, tcx.end_row_of(span).0);
         }
         for sample in samples {
             let SegmentPoint::Edge { to, .. } = sample.output else { continue };
@@ -9768,7 +9769,7 @@ impl BodyModel {
             let (ra, rb) = (reach(*a), reach(*b));
             let Some(&join) = ra.iter().filter(|x| rb.contains(x)).min_by_key(|x| rpo[x.index()]) else { if dbg { eprintln!("DUMP short {at:?}: no join"); } continue };
             // (Drawn where the operator expression ends.)
-            let end_row = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+            let end_row = tcx.end_row_of(span).0;
             // (Only where the operands meet within the expression: in an
             // `if` or `while` condition they meet after the whole branch.)
             let join_data = &body.basic_blocks[join];
@@ -9862,7 +9863,7 @@ impl BodyModel {
                     || facts.short_circuit_branches.contains(branch))
                     && !expr.span.from_expansion()
                 {
-                    end_rows.push((*branch, tcx.sess.source_map().lookup_char_pos(expr.span.hi()).line));
+                    end_rows.push((*branch, tcx.end_row_of(expr.span).0));
                 }
             }
         }
@@ -10581,7 +10582,7 @@ impl BodyModel {
                     Some(_) => return None,
                     None => match &data.terminator().kind { TerminatorKind::Call { destination, .. } => *destination, _ => return None },
                 };
-                let row = tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+                let row = tcx.row_of(body.source_info(at).span.source_callsite()).0;
                 let sb = lhs.as_local().and_then(|l| let_bindings.staged(l, at, row))?;
                 Some((compute_staged_temps(at), sb))
             }).collect();

@@ -1,5 +1,6 @@
 //! Release semantics, resolved once at the fact's actual CFG occurrence.
 //! Display rows and intervals never prove that a holder is alive.
+use crate::row_space::RowOf;
 use super::*;
 use crate::facts::liveness::Liveness;
 use crate::facts::schema::HolderEndProof;
@@ -226,7 +227,7 @@ pub(crate) fn loop_exit_words(tcx: TyCtxt<'_>, jump: rustc_hir::HirId, exhaustio
         .filter(|t| t.len() <= 30 && !t.contains('`'));
     Some(match snippet {
         Some(text) => format!("the loop ended with `{text}`"),
-        None => format!("the loop ended with the `break` at L{}", tcx.sess.source_map().lookup_char_pos(brk.span.lo()).line),
+        None => format!("the loop ended with the `break` at L{}", tcx.row_of(brk.span).0),
     })
 }
 
@@ -975,7 +976,7 @@ pub(super) fn resolve<'tcx>(
                 if *holder == place.name && old.contains(&loan) && !new.contains(&loan))
                 && before_loc(e.occurrence.at, read) && before_loc(e.occurrence.at, at)));
         let last_at = last.filter(|_| !read_after && !repointed_away);
-        let last_use = last_at.map(|at| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
+        let last_use = last_at.map(|at| tcx.row_of(body.source_info(at).span.source_callsite()).0);
         let available = available && !repointed_away;
         // (Replacing: the holder's value before the store carries the loan,
         // the stored one doesn't, through any call either.)
@@ -1141,7 +1142,7 @@ pub(super) fn resolve<'tcx>(
             let join = facts.joins.iter().find(|(_, j)| j.at == point);
             Rejoin {
                 row: join.and_then(|(_, j)| j.continuation_row).unwrap_or_else(||
-                    tcx.sess.source_map().lookup_char_pos(body.source_info(point).span.source_callsite().lo()).line),
+                    tcx.row_of(body.source_info(point).span.source_callsite()).0),
                 branch: join.map(|(id, _)| crate::facts::draw_model::branch_key(*id)),
             }
         }).collect()).unwrap_or_default(),

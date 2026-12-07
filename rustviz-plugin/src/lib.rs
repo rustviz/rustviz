@@ -50,6 +50,7 @@ pub mod ref_flow;
 pub mod rustviz_library;
 pub mod svg_generator;
 pub mod portable;
+pub mod row_space;
 pub mod ty_notes;
 
 

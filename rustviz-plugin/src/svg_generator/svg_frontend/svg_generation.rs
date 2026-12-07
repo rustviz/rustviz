@@ -2,6 +2,7 @@ extern crate handlebars;
 
 use crate::svg_generator::data::{branch_is_collapsed, is_param_value_line, note_member_borrows, returned_closure, ExtBranchData, ExternalEvent, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, StaticLender, Visualizable, VisualizationData, FIRST_ROW_Y, OLD_FIRST_ROW_Y, LINE_SPACE};
 use crate::svg_generator::svg_frontend::{code_panel, rv_attrs, timeline_panel};
+use crate::row_space::{ModelRow, PanelLine, SvgRows};
 use handlebars::Handlebars;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2553,17 +2554,22 @@ pub fn render_svg(
     let num_lines = line_of_code;
 
     // data for tl panel
-    visualization_data.row_lines = row_lines.iter()
-        .map(|line| line.and_then(|line| visible_lines.get(line - 1).copied()))
-        .collect();
-    visualization_data.panel_lines = row_lines;
+    visualization_data.rows = SvgRows::new(row_lines.iter()
+        .map(|line| line.and_then(|line| Some((ModelRow(*visible_lines.get(line - 1)?), PanelLine(line)))))
+        .collect());
     visualization_data.populate_arm_boundaries();
     note_member_borrows(visualization_data);
     visualization_data.field_lenders = timeline_panel::field_lender_groups(visualization_data);
-    let (timeline_panel_string, max_width, min_height) = timeline_panel::render_timeline_panel(visualization_data);
+    // (With no row showing a line of the source, `// rustviz: hide` having
+    // hidden them all, there is no code to draw a timeline beside.)
+    let (timeline_panel_string, max_width, min_height) = if visualization_data.rows.is_some() {
+        timeline_panel::render_timeline_panel(visualization_data)
+    } else {
+        (String::new(), 0, 0)
+    };
     // Each element's `data-rv-id`, and its rows as code-panel lines.
-    let timeline_panel_string = rv_attrs::finalize(&timeline_panel_string, &visualization_data.panel_lines);
-    let mut tl_rv = rv_attrs::fact_boundaries_attr(visualization_data, &visualization_data.panel_lines);
+    let timeline_panel_string = rv_attrs::finalize(&timeline_panel_string, visualization_data.rows.as_ref());
+    let mut tl_rv = rv_attrs::fact_boundaries_attr(visualization_data, visualization_data.rows.as_ref());
     let unreachable = visualization_data.state_table.unreachable_rows()
         .filter_map(|((line, col), row)| {
             let line = visible_lines.binary_search(&line).ok()? + 1;

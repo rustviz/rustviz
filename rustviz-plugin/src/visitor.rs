@@ -5,6 +5,7 @@
 //! See StmtKind at : https://doc.rust-lang.org/stable/nightly-rustc/rustc_hir/hir/enum.StmtKind.html
 //! See tcx: https://doc.rust-lang.org/nightly/nightly-rustc/rustc_middle/ty/struct.TyCtxt.html
 
+use crate::row_space::RowOf;
 use log::warn;
 use rustc_hir::{StmtKind, Stmt, Expr, ExprKind, PathSegment, UnOp, Param, QPath, Pat, PatKind, BindingMode, HirId, Mutability, LetStmt, Block, def::*};
 use rustc_hir::intravisit::{self, Visitor};
@@ -214,8 +215,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     if span.from_expansion() { return None; }
     let sm = self.tcx.sess.source_map();
     let pos = |p| {
-      let loc = sm.lookup_char_pos(p);
-      (loc.line, loc.col.0 + 1)
+      let (row, col) = sm.row_col_at(p);
+      (row.0, col + 1)
     };
     Some(crate::facts::table::ArmSpan { start: pos(span.lo()), end: pos(span.hi()) })
   }
@@ -1089,8 +1090,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // The release planner ends the loans it owns; their lender's dot on
       // this path still says why the loan was counted.
       let sm = self.tcx.sess.source_map();
-      let part_rows = part.map(|part| (sm.lookup_char_pos(part.lo()).line, sm.lookup_char_pos(part.hi()).line));
-      let whole_hi = sm.lookup_char_pos(whole.hi()).line;
+      let part_rows = part.map(|part| (sm.row_of(part).0, sm.end_row_of(part).0));
+      let whole_hi = sm.end_row_of(whole).0;
       for (l, loan, ..) in new.iter().chain(old.iter()).filter(|(_, loan, ..)| self.release_owners.releases(loan.0)) {
         self.chain_released.entry(loan.0).or_insert_with(|| (*l.hash(), r.rap.name().to_owned(), r.mutable, chain.clone(),
           part_rows, whole_hi));
@@ -1140,7 +1141,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// their own events (`chain_fail_events`).
   fn note_chain_then(&mut self, fail: &ChainFail, then: rustc_span::Span, whole: rustc_span::Span) {
     let sm = self.tcx.sess.source_map();
-    let line = |p: rustc_span::BytePos| sm.lookup_char_pos(p).line;
+    let line = |p: rustc_span::BytePos| sm.row_at(p).0;
     for r in &fail.refs {
       self.chain_then.push((r.rap.name().to_owned(), (line(then.lo()), line(then.hi())), line(whole.hi())));
     }
@@ -3589,7 +3590,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         ExitFrame::Loop { id, .. } => Some(self.tcx.hir_span(*id)),
         ExitFrame::Branch { .. } => None,
       })
-      .map(|sp| (sm.lookup_char_pos(sp.lo()).line, sm.lookup_char_pos(sp.hi()).line));
+      .map(|sp| (sm.row_of(sp).0, sm.end_row_of(sp).0));
     #[expect(clippy::disallowed_methods, reason = "if_decl is only tested with any; order doesn't matter")]
     let candidates: Vec<(&String, &RefData)> = self.in_scope.iter()
       .filter_map(|n| self.borrow_map.get(n).map(|rd| (n, rd)))
@@ -4713,7 +4714,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
 impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
   // A fn body
   fn visit_body(&mut self, body: &rustc_hir::Body<'tcx>) -> Self::Result {
-    self.current_scope = self.tcx.sess.source_map().lookup_char_pos(body.value.span.hi()).line;
+    self.current_scope = self.tcx.end_row_of(body.value.span).0;
     if crate::annotations::census_enabled() {
       if let Some(facts) = self.facts {
         crate::annotations::census_effects(self.tcx, self.current_fn_start, self.mir_body, facts);
@@ -5049,7 +5050,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
       }
       return;
     }
-    let local_line = self.tcx.sess.source_map().lookup_char_pos(local.span.lo()).line;
+    let local_line = self.tcx.row_of(local.span).0;
     let is_skipped = self.skip_lines.contains(&local_line);
     if let Some(init) = local.init {
       self.process_let_binding(local.pat, init, is_skipped, local.els);
@@ -5727,7 +5728,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         }
         // this scoping logic isn't necessary except for when defining functions inside of functions
         let prev_scope = self.current_scope;
-        let new_scope = self.tcx.sess.source_map().lookup_char_pos(expr.span.hi()).line;
+        let new_scope = self.tcx.end_row_of(expr.span).0;
         self.current_scope = new_scope;
         let before = label.map(|_| self.rap_names());
         let entry_len = self.in_scope.len();
@@ -5920,8 +5921,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 // (`x goes out of scope. No resource is dropped.` for an
                 // i32 `x`, #261).
                 let mut bindings = HashSet::new();
-                let body_end = self.tcx.sess.source_map()
-                  .lookup_char_pos(then_body.span.hi()).line;
+                let body_end = self.tcx.end_row_of(then_body.span).0;
                 // The loop ends when the condition turns out false, which
                 // may be after it moved a variable declared before the
                 // loop (#968): `while let Some(x) = it.next() && { let w
@@ -6043,8 +6043,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             self.inside_branch = prev;
             // Same as the while arm: the body's `let`s end at its
             // closing brace (#256).
-            let body_end = self.tcx.sess.source_map()
-              .lookup_char_pos(block.span.hi()).line;
+            let body_end = self.tcx.end_row_of(block.span).0;
             let decls = get_decl_of_block(block, &self.tcx, &self.raps);
             // Not where every path breaks or continues first (#631).
             let decls = &decls - &self.left_at_exits(self.block_ends_at_exits(block, false), &decls);
@@ -8000,8 +7999,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut arm_borrows = self.arm_borrows_begin();
     let arm_lines = |this: &Self, e: &Expr<'_>| {
       let sm = this.tcx.sess.source_map();
-      (sm.lookup_char_pos(expr.span.lo()).line, sm.lookup_char_pos(expr.span.hi()).line,
-       sm.lookup_char_pos(e.span.lo()).line, sm.lookup_char_pos(e.span.hi()).line)
+      (sm.row_of(expr.span).0, sm.end_row_of(expr.span).0,
+       sm.row_of(e.span).0, sm.end_row_of(e.span).0)
     };
     self.arm_frames.push(arm_lines(self, if_expr));
     self.visit_expr(&if_expr);
@@ -8035,8 +8034,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // It's drawn on the `} else {` line; without an `else`, on the
     // `if` line, where the condition fails and the body is skipped.
     let fail_line = match else_expr {
-      Some(_) => self.tcx.sess.source_map().lookup_char_pos(if_expr.span.hi()).line,
-      None => self.tcx.sess.source_map().lookup_char_pos(if_expr.span.lo()).line,
+      Some(_) => self.tcx.end_row_of(if_expr.span).0,
+      None => self.tcx.row_of(if_expr.span).0,
     };
     let path = if else_expr.is_some() { FailPath::Else } else { FailPath::NoElse };
     // Borrows it made that have ended by then (#688) come last.
@@ -8151,7 +8150,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // A dead `else`'s notes (#987), on its own lines, after the `if`
     // as it is drawn. (Not on a line the if branch ends on, `} else {
     // take(g); }`, where the column may have a dot of the if branch's.)
-    let if_end_line = self.tcx.sess.source_map().lookup_char_pos(if_expr.span.hi()).line;
+    let if_end_line = self.tcx.end_row_of(if_expr.span).0;
     for (line, ro) in std::mem::take(&mut dead_else_notes).into_iter().filter(|(l, _)| *l > if_end_line) {
       self.preprocessed_events.push((line, ExternalEvent::DeadElseNote { ro, id: *self.unique_id }));
       *self.unique_id += 1;
@@ -8163,11 +8162,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
 
     // compute split and merge points
     let line_num = expr_to_line(&guard_expr, &self.tcx);
-    let split = self.tcx.sess.source_map().lookup_char_pos(if_expr.span.lo()).line;
-    let if_end = self.tcx.sess.source_map().lookup_char_pos(if_expr.span.hi()).line;
+    let split = self.tcx.row_of(if_expr.span).0;
+    let if_end = self.tcx.end_row_of(if_expr.span).0;
     let merge = match else_expr {
-      Some(e) => self.tcx.sess.source_map().lookup_char_pos(e.span.hi()).line,
-      None => self.tcx.sess.source_map().lookup_char_pos(if_expr.span.hi()).line
+      Some(e) => self.tcx.end_row_of(e.span).0,
+      None => self.tcx.end_row_of(if_expr.span).0
     };
 
     // Bindings declared by an `if let` guard belong in the if
@@ -8266,7 +8265,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             || assigns_maybe_init || assigns_then_exits || assigns_maybe_held
             || (self.expr_diverges(if_expr) && {
               let sm = self.tcx.sess.source_map();
-              let (split, if_end) = (sm.lookup_char_pos(if_expr.span.lo()).line, sm.lookup_char_pos(if_expr.span.hi()).line);
+              let (split, if_end) = (sm.row_of(if_expr.span).0, sm.end_row_of(if_expr.span).0);
               self.borrow_may_end_at_exit(BranchBody::Expr(if_expr), if_expr, split, if_end, &if_scope)
             }));
         // A tuple scrutinee's variables are moved whether or not the
@@ -8513,7 +8512,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let short_circuit = matches!(expr.kind, ExprKind::Binary(..));
     let else_slice = match else_expr {
       Some(e) if imaginary_else.is_some() => (span_to_line(&e.span, &self.tcx), merge),
-      Some(e) if collapsed => (self.tcx.sess.source_map().lookup_char_pos(e.span.lo()).line, merge),
+      Some(e) if collapsed => (self.tcx.row_of(e.span).0, merge),
       None if short_circuit => (split, merge),
       _ if collapsed => (if_end, merge),
       _ => (if_end, merge_minus_one),
@@ -8697,7 +8696,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let typeck_res = self.tcx.typeck(guard_expr.hir_id.owner);
 
     let split = span_end_line(&guard_expr.span, &self.tcx); // TODO: might need to alter this
-    let merge = self.tcx.sess.source_map().lookup_char_pos(expr.span.hi()).line;
+    let merge = self.tcx.end_row_of(expr.span).0;
 
     let mut b_ty_names: Vec<String> = Vec::new();
     let mut b_slices: Vec<(usize, usize)> = Vec::new();
@@ -10003,8 +10002,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // body's closing brace (#205, #256). They're registered
         // with is_global = false, so print_out_of_scope won't
         // emit this for them.
-        let body_end = self.tcx.sess.source_map()
-          .lookup_char_pos(body_expr.span.hi()).line;
+        let body_end = self.tcx.end_row_of(body_expr.span).0;
         // A body that can run to its end goes round again there:
         // `next()` runs on the loop's iterator, so the loan the loop
         // holds is live to the loop's closing brace, even if a
@@ -11333,7 +11331,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // split, so it isn't inside them (#469).
         rustc_hir::Node::Expr(e) if matches!(e.kind, ExprKind::Match(s, ..) | ExprKind::If(s, ..) if s.hir_id == from) => false,
         rustc_hir::Node::Expr(e) if matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..)) && !e.span.from_expansion() => {
-          sm.lookup_char_pos(e.span.lo()).line == sm.lookup_char_pos(e.span.hi()).line
+          sm.row_of(e.span).0 == sm.end_row_of(e.span).0
         }
         _ => false,
       }
@@ -12011,7 +12009,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
 
     {
       let lo = span_to_line(&local.span, &self.tcx);
-      let hi = self.tcx.sess.source_map().lookup_char_pos(local.span.hi()).line;
+      let hi = self.tcx.end_row_of(local.span).0;
       for d in writes.iter().filter_map(|w| w.and_then(|w| w.dest.as_ref())) {
         if writes.iter().any(|w| w.and_then(|w| w.staged_move.as_ref()) == Some(d)) {
           self.destructure_swapped.push((d.name.clone(), lo, hi));
@@ -12524,9 +12522,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// the successful path resumes on, when it needs a separate drawing row.
   fn visit_let_else(&mut self, pat: &'tcx Pat<'tcx>, init: &'tcx Expr<'tcx>, els: &'tcx rustc_hir::Block<'tcx>, init_len: usize) -> Option<usize> {
     let sm = self.tcx.sess.source_map();
-    let split = sm.lookup_char_pos(pat.span.lo()).line;
-    let merge = sm.lookup_char_pos(els.span.hi()).line;
-    let block_lo = sm.lookup_char_pos(els.span.lo()).line;
+    let split = sm.row_of(pat.span).0;
+    let merge = sm.end_row_of(els.span).0;
+    let block_lo = sm.row_of(els.span).0;
     let saved_scope = self.in_scope.clone();
     let mut idx = 0;
     self.in_scope.retain(|n| {
