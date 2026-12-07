@@ -10991,8 +10991,11 @@ impl<'a> Ctx<'a> {
                                                     format!("A {how} reference through {via} is passed to {c}{receiver}. {c} may {access} through it")
                                                 } else {
                                                     // (nfix1, F4: the receiver as the call takes it, an
-                                                    // element `pair[0]` or a field, not the whole column.)
-                                                    let receiver = place.as_deref().filter(|p| !p.is_empty() && *p != name.as_str())
+                                                    // element `pair[0]` or the Box's contents `*b`, not the
+                                                    // whole column. Only those exact forms of the column's
+                                                    // own name: any other operand text keeps the column.)
+                                                    let receiver = place.as_deref().filter(|p| *p == format!("*{name}")
+                                                        || p.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('[') && rest.ends_with(']')))
                                                         .map(styled_name_html).unwrap_or_else(|| n.clone());
                                                     format!("{receiver} is passed to {} by {how} reference (as self, implicitly borrowed)", styled_name_html(c))
                                                 });
