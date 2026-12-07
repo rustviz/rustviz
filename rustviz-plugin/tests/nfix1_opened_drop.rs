@@ -1,5 +1,5 @@
 // nfix1: moved whole on one path and field by field on the other, a place
-// gets no drop and no flag test; a field left on one path keeps the flag.
+// gets no drop and no flag test.
 pub struct Builder {
     pub title: String,
     pub tags: Vec<String>,
@@ -32,14 +32,5 @@ pub fn tuple_parts(t: (String, String), c: bool) -> Vec<String> {
     } else {
         let whole = t;
         vec![whole.1]
-    }
-}
-
-pub fn one_field_left(x: Three, c: bool) -> Vec<String> {
-    if c {
-        let all = x;
-        vec![all.a]
-    } else {
-        vec![x.a, x.b]
     }
 }

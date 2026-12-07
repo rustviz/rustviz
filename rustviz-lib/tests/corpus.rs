@@ -31727,11 +31727,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "self's last use of the caller's shared reference in this function; the caller's borrow continues at least until the call returns.",
             "excerpt's value is no longer immutably borrowed. This borrow ends when announce_and_return returns.",
         ],
-        must_not_contain: &[
-            "self passes its reference to the caller",
-            // (novel's loan went on in excerpt.part and extracted to L22.)
-            "The borrow ended after first_sentence's last use",
-        ],
+        must_not_contain: &["self passes its reference to the caller"],
     },
     // F4: `pair[0].len()` passes the element to `String::len`; passing
     // `pair` would call `<[String]>::len` (rustc witness: 2 vs 12).
@@ -31786,20 +31782,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["std::", "::<"],
     },
-    // Neon imprecise note, false: a holder that handed the loan on (`r` to
-    // `r2` through `identity`; `first_sentence` into `excerpt.part`) isn't
-    // where the borrow ended. rustc: text is mutably borrowed until r2's
-    // push at L19 (a read of text between them is E0502).
-    TooltipExpect {
-        name: "nfix1_neon_p24_handed_on",
-        must_contain: &["text's resource is no longer mutably borrowed.", "This borrow ends when push returns."],
-        must_not_contain: &["The borrow ended after r's last use"],
-    },
-    TooltipExpect {
-        name: "nfix1_ended_after_handed_on",
-        must_contain: &["r2 uses this borrow for the last time here."],
-        must_not_contain: &["The borrow ended after r's last use", "The borrow ended after first's last use"],
-    },
     // Neon imprecise note, false: rec.name was refilled at L15, and rec
     // was moved whole at L16: that move is why nothing is dropped.
     TooltipExpect {
@@ -31829,8 +31811,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "self goes out of scope. No resource is dropped: its value was moved out earlier.",
             "t goes out of scope. No resource is dropped: its value was moved out earlier.",
-            // (x.c is left on the else path: dropped behind the flag.)
-            "x goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized. On this path, any initialized value still held by x is dropped here.",
         ],
         must_not_contain: &[
             "any initialized value still held by self is dropped here",

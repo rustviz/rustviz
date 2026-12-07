@@ -1154,15 +1154,6 @@ pub(super) fn resolve<'tcx>(
             }
         }
     }
-    // (nfix1: a holder that handed this loan on, its `HoldEnd` while
-    // another holder went on with it, `let r2 = identity(r)` or a
-    // reference stored in a struct, isn't why the loan ends: the loan was
-    // used after its last use. The borrow didn't end "after r's last use".)
-    if let Fact::BorrowEnd { holder: end_holder, .. } = &ev.fact {
-        let handed_on = |p: &EndPlace| p.name != *end_holder && facts.rows.iter().flat_map(|r| &r.facts).any(|e|
-            e.occurrence.at != at && matches!(&e.fact, Fact::HoldEnd { loan: l, holder: h, .. } if *l == loan && *h == p.name));
-        why.retain(|w| !matches!(w, EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) if handed_on(p)));
-    }
     // (An arm this row shares with a sibling names the path already; the
     // chain part's words are for an end nothing else qualifies.)
     let qualify_path = facts.legs.samples.iter().any(|other| other.row == row
