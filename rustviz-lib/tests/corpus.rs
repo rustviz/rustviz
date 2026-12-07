@@ -38523,18 +38523,13 @@ fn issue_1926_gutter_repair_keeps_the_return_clear_of_branch_legs() {
     assert!(common::geometry::parse(&doc).return_clears_off_row_legs("x", "o", "7", "s3"));
 }
 
-#[test]
-fn issue_1926_literal_borrow_ends_point_away_from_the_next_column() {
-    for (name, var, row) in [
-        ("c4_10_str_literal_copy", "s", "4"),
-        ("c8_14_hashmap_entry", "text", "9"),
-        ("m_01_shadow_type_change", "spaces", "3"),
-    ] {
-        let svg = run_with_local_backend(&format!("book/{name}")).timeline_panel_string();
-        let doc = roxmltree::Document::parse(&svg).unwrap();
-        assert!(common::geometry::parse(&doc).has_leftward_borrow_end_stub(var, row), "{name}");
-    }
-}
+// `issue_1926_literal_borrow_ends_point_away_from_the_next_column` is
+// retired (D77, under D34). It asked for a leftward `static_die` release
+// stub on a borrow of a string literal (Book c4_10 s@L4, c8_14 text@L9,
+// m_01 spaces@L3). A reference to a constant or literal holds no loan
+// (D34; intU8/mf4), so there is no borrow to end, and a stub would show
+// one ending that never existed. It had no forbidden texts to keep; its
+// geometry helper (`has_leftward_borrow_end_stub`) went with it.
 
 #[test]
 fn shared_row_reservations_keep_the_join_at_the_closing_brace() {

@@ -601,16 +601,6 @@ impl Geo {
         })
     }
 
-    pub fn has_leftward_borrow_end_stub(&self, var: &str, line: &str) -> bool {
-        self.arrows.iter().any(|a| {
-            let ([(start, base)], Some(head)) = (a.pieces.as_slice(), a.head) else { return false };
-            a.var == var && a.to == var && a.line == line && a.event == "static_die" && a.hops.is_empty()
-                && head.0 < base.0 && base.0 < start.0 && start.1 == base.1 && base.1 == head.1
-                && self.dots.iter().any(|d| d.var == var && d.line == line && d.y == start.1
-                    && d.x > start.0 && d.x - start.0 <= ARROW_REACH && d.x - head.0 <= 30.75)
-        })
-    }
-
     /// Keep every route between the columns it connects, with room for a
     /// short head approach from the far side.
     pub fn arrows_stay_between_columns(&self, from: &str, to: &str, line: &str, jog: f64) -> bool {
