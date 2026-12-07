@@ -2673,8 +2673,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             let Some((root, _, _)) = cx.names.root(fp) else { continue };
             // (Two variables of one name in sibling scopes share a column
-            // name; each keeps its own places.)
-            if !column_info.iter().any(|c| c.name == n) {
+            // name; each keeps its own places, and its own record of the
+            // part, as each keeps its own record of the variable: lfR, R9,
+            // D29: the first `p`'s `p.name` got no init or drop mark.)
+            if !column_info.iter().any(|c| c.name == n && c.local == fp.local) {
                 let (copy, needs_drop, _) = ty_info(fty);
                 column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
             }

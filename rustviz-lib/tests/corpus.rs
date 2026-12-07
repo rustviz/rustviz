@@ -5278,8 +5278,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     // std's lock types own an OS synchronization object. Their drop glue
     // depends on the host's std (pthread on macOS, futex / SRW on Linux
-    // and Windows), so this wording must be the same on every platform:
-    // always "resource", never "value". CI runs Linux, Windows and macOS.
+    // and Windows), so this wording must be the same on every platform.
+    // D70 (lfR): it is Linux's, no drop glue, so a lock of a plain value
+    // is a value under "resource means needs-drop" (#484), never a
+    // resource. CI runs Linux, Windows and macOS.
     TooltipExpect {
         name: "sync_lock_resource",
         must_contain: &[
@@ -5290,13 +5292,23 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "cv acquires ownership of a resource"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1): "sh acquires ownership of a resource"
             // The scope end follows the target std library's drop glue (pinned below).
+            // D70 (lfR): a lock of a plain value holds a value.
+            "sh holds a value",
+            "sh.count is bound to a value",
         ],
         must_not_contain: &[
             // D39/D57: forbid removed, the text is true: Mutex<i32> needs no drop on this target, so G2 says value (supersedes #484's resource wording) (witness: probes/fh/needs_drop.rs: Mutex<i32> false): "m is bound to a value"
             // D39/D57: forbid removed, the text is true: as 25 (witness: probes/fh/needs_drop.rs): "m's value is immutably borrowed by lock"
             // D39/D57: forbid removed, the text is true: RwLock<i32> needs no drop (witness: probes/fh/needs_drop.rs: RwLock<i32> false): "rw's value is immutably borrowed by read"
             // D39/D57: forbid removed, the text is true: Condvar needs no drop (witness: probes/fh/needs_drop.rs: Condvar false): "cv is bound to a value"
-            "sh is bound to a value",
+            // D70 (lfR): forbid removed, the text is true: a struct holding
+            // only a Mutex<i32> needs no drop either (witness:
+            // probes/fh/needs_drop.rs, Mutex<i32> false on Linux): "sh is bound to a value"
+            // D70 (lfR): the older v2 wording that made every lock a resource.
+            "sh is the owner of the resource",
+            "sh.count acquires ownership of a resource",
+            "m acquires ownership of a resource",
+            "cv acquires ownership of a resource",
         ],
     },
     TooltipExpect {
@@ -34924,14 +34936,11 @@ fn each_variable_sharing_a_column_goes_out_of_scope() {
             ("u goes out of scope. Its resource is dropped.", &["println!(\"first {}\", u);", "println!(\"second {}\", u);"][..]),
             ("q goes out of scope. Its resource is dropped.", &["println!(\"first {}\", q);", "println!(\"second {}\", q);"][..]),
             ("p goes out of scope. Its resource is dropped.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
-            // D39: migrated; the first p's drop at L75 is stated on p's own
-            // dot ("p goes out of scope. Its resource is dropped.", above),
-            // which drops its fields: #931's fact holds. Single gives that
-            // p's field columns no scope-end dot of their own; their strokes
-            // ending with no mark are a geometry gap (R-required, listed under
-            // corpus_trunk_row_plan_geometry_1966, D29) (single renderer).
-            ("p.name goes out of scope. Its resource is dropped.", &["println!(\"second {} {}\", p.name, p.n);"][..]),
-            ("p.n goes out of scope", &["println!(\"second {} {}\", p.name, p.n);"][..]),
+            // lfR (R9, D29): each p keeps its own part columns' records, so
+            // the first p's fields get their scope-end dots too (they were a
+            // geometry gap under corpus_trunk_row_plan_geometry_1966).
+            ("p.name goes out of scope. Its resource is dropped.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
+            ("p.n goes out of scope", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
         ][..]),
         ("shared_column_match_arm", &[
             ("w goes out of scope", &["let w = &a;", "let w = &a;"][..]),
@@ -52926,6 +52935,14 @@ fn scope_end_of_a_lock_uses_the_targets_drop_glue() {
         let (yes, no) = ("Its 1 captured resource is dropped.", "Its captures need no drop glue.");
         let (want, forbid) = if needs_drop { (yes, no) } else { ("goes out of scope", yes) };
         check_review_tip(&svg, "g@L15:dot:owner_go_out_of_scope", &[want], &[forbid]);
+        // D70 (lfR): a closure that captures a lock of a plain value by
+        // value owns a value, not a "captured resource" (#484). The old
+        // v2 count made every captured lock a resource.
+        for (_, tip, ..) in rv_elements(&svg, "") {
+            assert!(!tip.contains("captured resource"), "{fixture}: {tip}");
+            assert!(!tip.contains("No resource is dropped: its value was moved"), "{fixture}: {tip}");
+        }
+        check_review_tip(&svg, "f@L9-12:line:", &["The closure captures m by value"], &["resource"]);
     }
 }
 

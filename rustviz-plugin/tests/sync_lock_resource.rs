@@ -1,6 +1,6 @@
-// std's lock types own an OS synchronization object. Whether they have
-// drop glue depends on the target. Acquiring and borrowing a lock use
-// resource wording (#484); only an actual destructor gets a drop triangle.
+// std's lock types own an OS synchronization object. RustViz analyzes
+// them as on Linux, with no drop glue (D70): a lock of a plain value is a
+// value, not a resource (#484); only an actual destructor gets a triangle.
 
 use std::sync::{Condvar, Mutex, RwLock};
 
