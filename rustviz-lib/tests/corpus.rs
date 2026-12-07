@@ -31573,8 +31573,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If the pattern matches, n keeps this borrow: the resource cur points to stays borrowed while n is in use.",
             "cur still holds its reference where the loop goes back to its start",
             "On the None path: This is the end of the borrow as_mut took.",
-            "On the Some(n) path: Copy from n.val to the value being prepared for last",
-            "On the Some(n) path: Move from a mutable reference to n.next to cur. The reference itself is transferred; the data it points to is not copied.",
+            // (intR12: bkfix2 5 says a transfer on a row strictly inside
+            // its arm's braces without the arm's label, as the drawing puts
+            // it on the arm's own line: L10/L11 run on the Some(n) path only.)
+            "Copy from n.val to the value being prepared for last",
+            "Move from a mutable reference to n.next to cur. The reference itself is transferred; the data it points to is not copied.",
         ],
         must_not_contain: &["travels with the moved value", "*n.next", "*n.val", "=cur's mutable borrow ends"],
     },
