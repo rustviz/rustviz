@@ -396,6 +396,13 @@ rv3_1957_shared_payload_swap	HOLD.R2	3	0
 # caller's mark for the call implies are `omitted:implied_by <mark>`, checked against that drawn mark; no other row moves.
 # crfix3 (cx-rv3-crfix3): new fixture crfix3_guard_arm_label (CR18) carries one pre-existing gap, the same on intR9: the arm
 # value arrow of `s + "!"` names its call "+", not the expression (ARROW.R2 +1). Missing 238 -> 238 otherwise; CENSUS.FOLD 139 / 0 (Book 4 / 0).
+# nrfix3 (#2020): new control fixture iter_loop_break_2020 adds CENSUS.TRANSFER 1 and REL.R2 2 (also missing on crfix1's plugin) and
+# OWN.C1 1; p4_owner_segments_review OWN.C1 +1 (items@L19-21). Both OWN.C1 rows are head-row strokes now split at the loop's end row;
+# their text is unchanged from crfix1 and true, but the cell holds the item's reborrow so the title doesn't name the iterator. Needs a decision.
+iter_loop_break_2020	CENSUS.TRANSFER	1	0
+iter_loop_break_2020	OWN.C1	1	0
+iter_loop_break_2020	REL.R2	2	0
+p4_owner_segments_review	OWN.C1	1	0
 rv3_1957_shared_payload_swap	OWN.C4	1	0
 rv3_1957_shared_payload_swap	REL.C2	5	0
 rv3_1957_shared_payload_swap	REL.H1	3	0

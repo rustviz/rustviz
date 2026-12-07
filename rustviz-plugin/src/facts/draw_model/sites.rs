@@ -214,6 +214,9 @@ pub(crate) struct SiteArena {
     sample_index: BTreeMap<(PlaceIx, usize), Vec<SiteId>>,
     #[serde(skip)]
     edge_index: BTreeMap<(SiteId, SiteId, FlowRole), EdgeId>,
+    /// Each place's sites, in arena order (`of_place`).
+    #[serde(skip)]
+    place_sites: BTreeMap<PlaceIx, Vec<SiteId>>,
 }
 
 impl SiteArena {
@@ -256,8 +259,14 @@ impl SiteArena {
             self.sample_index.entry((place, sample)).or_default().push(id);
         }
         self.sites.push(Site { id, place, value: None, origin: key.1.clone(), route, effects, before, after, preferred_row: row });
+        self.place_sites.entry(place).or_default().push(id);
         self.site_index.insert(key, id);
         id
+    }
+
+    /// The place's sites, in arena order (as filtering `sites` by place).
+    pub(crate) fn of_place(&self, place: PlaceIx) -> impl Iterator<Item = &Site> + '_ {
+        self.place_sites.get(&place).into_iter().flatten().map(|id| &self.sites[id.0 as usize])
     }
 
     /// The place's sites at a `LegMap` sample (its input, effects and
