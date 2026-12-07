@@ -5938,6 +5938,13 @@ fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &str, holder_
         let others_ok = ending.iter().filter(|&&l| l != id && !made.contains(&l))
             .all(|&l| table.loan(body.function, l).is_some_and(|o| o.lender == info.lender));
         if made.len() < 2 || !made.is_subset(&ending) || !others_ok { return None; }
+        // (Its sources are alternatives one call chose between, each an
+        // argument of the call whose result it reborrows through, never a
+        // chain of reborrows, `&mut (*q).v` with `q = &mut r.inner`.)
+        let through = info.lender.trim_start_matches('*');
+        let chosen = made.iter().all(|&l| table.loan(body.function, l)
+            .is_some_and(|m| m.via_call.iter().any(|h| h == through)));
+        if !chosen { return None; }
         let mut lenders: Vec<String> = Vec::new();
         for e in ends.iter().filter(|e| made.contains(&e.loan)) {
             let words = match &e.lender {
@@ -8482,8 +8489,14 @@ impl<'a> Ctx<'a> {
                         // `downgrade(&mut s)`'s result: it doesn't immutably
                         // borrow anything; the mutable borrow it relies on
                         // stays live while it is in use, E0502 on reading s.)
-                        let downgraded = !self.rap.is_mutref() && after_cell.is_some_and(|c| c.holds.iter()
-                            .any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.kind == "mut")));
+                        // (Only where every loan it holds is mutable: a shared
+                        // reborrow through a `&mut`, `&r[0]`, does immutably
+                        // borrow what r points to.)
+                        let downgraded = !self.rap.is_mutref() && after_cell.is_some_and(|c| {
+                            let held: Vec<_> = c.holds.iter().filter(|&&l| !self.table.static_data(self.body.function, l))
+                                .filter_map(|&l| self.table.loan(self.body.function, l)).collect();
+                            !held.is_empty() && held.iter().all(|i| i.kind == "mut")
+                        });
                         lines.push(match pointee_value {
                             _ if constant => format!("{n} holds a {} reference to a constant; no variable is borrowed",
                                 if self.rap.is_mutref() { "mutable" } else { "shared" }),
