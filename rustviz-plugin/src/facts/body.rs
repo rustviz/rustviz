@@ -4320,6 +4320,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let mut how: BTreeMap<Local, u8> = BTreeMap::new();
             // Where a call carrier got it (to name the fields that hold it).
             let mut got_at: BTreeMap<Local, Point> = BTreeMap::new();
+            // (lfS: the locals that carry it out of a std deref coercion's
+            // result, `let r: &str = &s`, and their copies: the holder
+            // facts (`direct_holders`) prove they hold it, and the call's
+            // carrier names them too, for the borrow's arrow.)
+            let mut deref_carried: BTreeSet<Local> = BTreeSet::new();
             how.insert(first, 0);
             let mut changed = true;
             let mut rounds = 0;
@@ -4365,6 +4370,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _) if !through_ref(lhs) => {
                                 if let Some(k) = carried(&how, p) {
                                     set(&mut how, lhs.local, k, t.mid_index(loc));
+                                    if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
                                 }
                             }
                             Rvalue::Aggregate(_, ops) if !through_ref(lhs) => {
@@ -4372,6 +4378,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                     if let Operand::Copy(p) | Operand::Move(p) = o {
                                         if let Some(k) = carried(&how, p) {
                                             set(&mut how, lhs.local, k, t.mid_index(loc));
+                                            if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
                                         }
                                     }
                                 }
@@ -4390,6 +4397,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                     // v.as_slice()`): no loan of its own.
                                     if let Some(k) = how.get(&p.local).copied() {
                                         set(&mut how, lhs.local, k, t.mid_index(loc));
+                                        if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
                                     }
                                 }
                             }
@@ -4430,6 +4438,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                         && held_by(src.local, t.start_index(loc)).contains(&l.loan)
                                 });
                             set(&mut how, destination.local, u8::from(!forwarded), t.start_index(after));
+                            if direct_holders::std_deref_argument(tcx, body, loc).is_some() { deref_carried.insert(destination.local); }
                         }
                         // Stored into a `&mut` argument's referent (`v.extend([&p.0])`,
                         // `v.push(r)`): the variable it points to holds it now.
@@ -4471,7 +4480,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             for (local, k) in &how {
                 let Some(n) = cx.names.locals.get(local) else { continue };
                 let root_direct = holder_places.get(&l.loan).is_some_and(|places|
-                    places.iter().any(|(p, _)| p.local == *local));
+                    places.iter().any(|(p, _)| p.local == *local)) && !deref_carried.contains(local);
                 if root_direct || *n == l.lender {
                     continue;
                 }

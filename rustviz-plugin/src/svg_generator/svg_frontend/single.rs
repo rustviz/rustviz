@@ -3805,6 +3805,48 @@ fn model_arrow_events(
                         call_titles.insert(id, format!("A {how} reference through {held} is passed to {callee}{receiver}. {callee} may {access} through it"));
                     }
                 }
+                // (lfS, P-lfR-4, D72.4: a reference made on an earlier row
+                // for an argument of a call that runs on a later row, `look(loop
+                // { break re; })`: every record of this arrow is the loan's
+                // issue, and the loan reaches the call on a later row, whose
+                // own arrow says it is passed. This row's mark says the
+                // reference is made here for the call's argument.)
+                if let (Arrow::Borrow { lender, holder, kind, row: made_row }, true, Some(column_name)) = (arrow, to_fn, shown(&from_name)) {
+                    let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
+                    let call_row = (!loans.is_empty() && recs.iter().all(|r| r.call.is_none())).then(|| body.model.arrow_records.iter()
+                        .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender: l, holder: h, row: rr, .. } if l == lender && h == holder && rr > made_row)
+                            // (The call's operand record names no loan, `look(move
+                            // _5)`: it reads the reference the issue stored,
+                            // `one_transfer`'s `source_stores`.)
+                            && r.call.is_some() && (r.loan.is_some_and(|l| loans.contains(&l))
+                                || recs.iter().any(|issue| crate::facts::draw_model::one_transfer(issue, r))))
+                        .filter_map(|r| match &r.arrow { Arrow::Borrow { row, .. } => Some(*row), _ => None }).min()).flatten();
+                    let kind = LoanKind::from_fact(kind);
+                    let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: kind.exclusive() });
+                    // (Not a shared borrow of a value with interior
+                    // mutability, whose icon says what the call may do to
+                    // it, `cell.borrow()`, and says nothing is passed.)
+                    let interior = !kind.exclusive() && (from.extract_rap().is_some_and(|r| r.has_interior_mut())
+                        || has_flag(&anns, "pointee_interior_mut"));
+                    if let Some(call_row) = call_row.filter(|_| !interior) {
+                        // (A reborrow through the column's reference, `&mut *r`,
+                        // as the loan says; an autoref of the column itself,
+                        // `r.take(..)` taking `&mut r`, is a reference to it.)
+                        let is_ref = from.extract_rap().is_some_and(|r| r.is_ref())
+                            && loans.iter().filter_map(|&l| vd.state_table.loan(body.function, l)).any(|i| i.through.is_some());
+                        let receiver = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::Implicit(crate::svg_generator::data::ImplicitRef::Receiver { autoref: true, .. }) => Some(" (as self, implicitly borrowed)"),
+                            Ingredient::Implicit(crate::svg_generator::data::ImplicitRef::Receiver { .. }) => Some(" (as self)"),
+                            _ => None,
+                        }).unwrap_or("");
+                        let n = styled_name_html(&column_name);
+                        let via = if is_ref { format!("through {n}") } else { format!("to {}", styled_name_html(named.as_deref().unwrap_or(&column_name))) };
+                        let callee = styled_name_html(holder.trim_end_matches("()"));
+                        let (how, access) = if kind.exclusive() { ("mutable", "read or write") } else { ("shared", "read") };
+                        let reborrow = if kind.exclusive() && is_ref { format!(" (mutable reborrow — {n} can't be used while the reborrow is live)") } else { String::new() };
+                        call_titles.insert(id, format!("A {how} reference {via} is made here for {callee}'s argument{receiver}. {callee} is called at L{call_row} and may {access} through it{reborrow}"));
+                    }
+                }
                 // Task E: each column end at the dot of its exact sites
                 // (`painted_end`).
                 for (side, name, rap, sites) in [("from", &from_name, from.extract_rap(), &from_sites), ("to", &to_name, to.extract_rap(), &to_sites)] {
@@ -10460,6 +10502,19 @@ impl<'a> Ctx<'a> {
                                 let word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
                                 events.push("loan_end");
                                 end_lines.push(format!("This{word} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."));
+                            } else if b.ends.iter().any(|&other| other != index && {
+                                // (lfS: a sibling end of the same mark, where this column
+                                // is a live holder, already says this
+                                // column stops and whose borrow goes on, `Part { part:
+                                // &s }` through `Deref`: the reborrow and the loan it is
+                                // made through hand off together. A second, generic
+                                // copy of the sentence adds nothing.)
+                                let other = &self.body.model.ends[other];
+                                other.reason != EndReason::LoanEnds
+                                    && other.holders.iter().any(|h| h.live && h.place.name == *name
+                                        && self.place.locals.contains(&rustc_middle::mir::Local::from_usize(h.place.local)))
+                                    && goes_on(other) == goes_on(end)
+                            }) {
                             } else {
                                 events.push("borrow_end");
                                 // (lfO: in plain words, never "A holder stops keeping this
@@ -12450,11 +12505,6 @@ fn render_with(
             let canon = |l: &str| { let mut c: Vec<String> = l.split('/').filter(|c| !c.is_empty()).map(str::to_owned).collect(); c.sort_unstable(); c };
             let path: Vec<&Interval<Permission>> = place.legs.iter().filter(|(l, _)| canon(l) == canon(&b.leg)).flat_map(|(_, ivs)| ivs).collect();
             let starts = path.iter().any(|iv| iv.from == b.row && has_value(&iv.state));
-            // Before the row: on the boundary's path, else (an arm that
-            // starts on this row) on the legs it branches from.
-            let enclosing: Vec<&Interval<Permission>> = place.legs.iter()
-                .filter(|(l, _)| { let c = canon(l); c.len() < canon(&b.leg).len() && c.iter().all(|x| canon(&b.leg).contains(x)) })
-                .flat_map(|(_, ivs)| ivs).collect();
             // (The model's cover first: the boundary's path's span reaching
             // the row from above, `PlacePlan::cover`; the path's intervals
             // only where the cover cuts the row, an arm's region.)
@@ -12464,8 +12514,18 @@ fn render_with(
             // `StorageDead` between it and the row: the column's earlier
             // variable of the same name, `let s = 5;` in a block before
             // this `let s = 6;`. The new variable starts with no value.)
-            let ended = |iv: &&Interval<Permission>| iv.to < b.row && place.boundaries.iter()
-                .any(|o| o.leg == b.leg && o.row >= iv.to && o.row < b.row && o.effects.contains(&Fx::StorageDead));
+            // (lfS: also an interval of an enclosing leg, whose storage end
+            // is on that leg: the column's earlier `let p` in a block
+            // before an `if` whose arm holds this `let p`.)
+            let storage_ended = |legs: &[&str], from: usize| place.boundaries.iter()
+                .any(|o| legs.contains(&o.leg.as_str()) && o.row >= from && o.row < b.row && o.effects.contains(&Fx::StorageDead));
+            let ended = |iv: &&Interval<Permission>| iv.to < b.row && storage_ended(&[b.leg.as_str()], iv.to);
+            // Before the row: on the boundary's path, else (an arm that
+            // starts on this row) on the legs it branches from.
+            let enclosing: Vec<&Interval<Permission>> = place.legs.iter()
+                .filter(|(l, _)| { let c = canon(l); c.len() < canon(&b.leg).len() && c.iter().all(|x| canon(&b.leg).contains(x)) })
+                .flat_map(|(l, ivs)| ivs.iter().filter(move |iv| !(iv.to < b.row && storage_ended(&[b.leg.as_str(), l.as_str()], iv.to))))
+                .collect();
             let before = covered.or_else(|| path.iter().filter(|iv| iv.from < b.row && !ended(iv)).max_by_key(|iv| iv.from)
                 .or_else(|| enclosing.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| (iv.from, iv.to)))
                 // A place given its value on an earlier row and first
@@ -12477,7 +12537,7 @@ fn render_with(
                 .or_else(|| (lane_at(&b.leg, b.row) == b.leg && place.boundaries.iter().any(|o| o.row < b.row && o.effects.contains(&Fx::Init)
                         && canon(&o.leg).iter().all(|x| canon(&b.leg).contains(x))
                         // (lfN: whose storage hasn't ended since, as above.)
-                        && !place.boundaries.iter().any(|sd| sd.leg == b.leg && sd.row >= o.row && sd.row < b.row && sd.effects.contains(&Fx::StorageDead)))
+                        && !place.boundaries.iter().any(|sd| (sd.leg == b.leg || sd.leg == o.leg) && sd.row >= o.row && sd.row < b.row && sd.effects.contains(&Fx::StorageDead)))
                     ).then(|| path.iter().find(|iv| iv.from == b.row)).flatten())
                 .map(|iv| &iv.state));
             // The place keeps a value on this leg past the row (a point
@@ -15011,12 +15071,51 @@ fn render_with(
                     // (Likewise a transport past a call that never returns.)
                     let dead_row = dead_row || transfer.is_some_and(|t| body.model.never_returning.cuts_transfer(&body.model.transfers[t]));
                     if is_unwind_note(text) && !unwind_notes() { continue; }
+                    // (lfS, R8, D58.4: a temporary's drop on the normal route
+                    // that says "On this path, …": its path named by the branch
+                    // that tells it apart (`temp_drop_paths`), on a mark of its
+                    // operands' columns, `z` for the `(z, 1)` of `if let (Some(c),
+                    // 0) = (z, 1)`, whose failed pattern drops the tuple. Never on
+                    // the mark of another path's column, c's on the matching path,
+                    // where "On this path" would name c's path, G3.)
+                    let temp_records: Vec<&crate::facts::draw_model::DropRecord> = note_drops.get(&(row, name.clone(), text.clone())).into_iter().flatten()
+                        .filter_map(|id| body.model.drop_records.iter().find(|d| d.id == *id)).collect();
+                    let temp_operands: BTreeSet<rustc_middle::mir::Local> = if transfer.is_none() && !temp_records.is_empty()
+                        && temp_records.iter().all(|d| d.temporary && d.route == crate::facts::schema::DropRoute::Normal) {
+                        temp_records.iter().flat_map(|d| body.temp_operands.get(&d.place.local).into_iter().flatten().copied()).collect()
+                    } else { BTreeSet::new() };
+                    let named_text: Option<String> = text.strip_prefix(ON_THIS_PATH).filter(|_| !temp_operands.is_empty()).and_then(|rest| {
+                        let words: BTreeSet<Option<String>> = temp_records.iter().map(|d| body.temp_drop_paths.get(&d.id.occurrence.at).cloned().flatten()).collect();
+                        match words.into_iter().collect::<Vec<_>>().as_slice() {
+                            [Some(w)] if w.is_empty() => Some(upper_first(rest)),
+                            [Some(w)] => Some(format!("{w}, {rest}")),
+                            _ => None,
+                        }
+                    });
+                    let said: &String = named_text.as_ref().unwrap_or(text);
                     // (A column as the drawing names it, `data-rv-var`.)
                     let at_home = |elem: &'static str, var: &str| contract::Home { elem, var: crate::expr_visitor_utils::display_text(var), line, at: None, inside: None };
                     let mut no_home = false;
                     // (D58.1: the columns it is about, for a mark of another row.)
                     let mut about: Vec<String> = Vec::new();
                     let homed: Option<contract::Home> = 'place: {
+                    let ops = |d: &SingleDot| d.body == ix && !d.dead && d.locals.iter().any(|l| temp_operands.contains(l));
+                    // (Only where an operand's column has a mark in code that
+                    // runs, D58.4's home: `bar()?`'s operand, the `?`'s `val`,
+                    // has no column, and its drop stays where it was.)
+                    if let Some(said) = named_text.as_ref().filter(|_| pending_dots.iter().any(ops)) {
+                        if let Some(index) = pending_dots.iter().position(|d| ops(d) && d.row == display_row) {
+                            let var = pending_dots[index].var.clone();
+                            append_drop_note(&mut pending_dots, index, said, identity, None);
+                            break 'place Some(at_home("dot", &var));
+                        }
+                        // (No mark of theirs on the row: D58.4's home, the
+                        // nearest mark of an operand's column, "At L<n>: …",
+                        // `unplaced`; never another column's mark of the row,
+                        // nor a mark no line reaches.)
+                        no_home = true;
+                        break 'place None;
+                    }
                     let mut candidates: Vec<String> = Vec::new();
                     if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) {
                         if !transfer.column.is_empty() { candidates.push(transfer.column.clone()); }
@@ -15072,6 +15171,35 @@ fn render_with(
                         append_drop_note(&mut pending_dots, index, text, identity, None);
                         if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { carried_receipt_gives_value(&mut pending_dots[index], transfer); }
                         break 'place Some(at_home("dot", &var));
+                    }
+                    // (lfS, R8, K9: an arm's value written into the
+                    // conditional's result temporary, a call's result with no
+                    // arrow, `String::from(..)` as the arm's value: the
+                    // destination's own branch-result mark on the arm's row,
+                    // as an arm's moved value has (`staged_branch_result`),
+                    // never another column's stroke. MIR stores it in the
+                    // destination after the branches join, whose mark says so.)
+                    if let Some(t) = transfer.filter(|t| body.model.branch_result_transfers.contains(t)).map(|t| &body.model.transfers[t]).filter(|_| !dead_row) {
+                        let model = pending_dots.iter().filter(|d| d.body == ix && !d.dead && d.var == t.destination)
+                            .min_by_key(|d| (d.row.abs_diff(display_row), d.x)).cloned();
+                        if let Some(mut dot) = model {
+                            dot.row = display_row;
+                            dot.y = y;
+                            dot.events = vec!["branch_result"];
+                            dot.lines = vec![text.clone()];
+                            dot.keys = vec![None];
+                            dot.drop = false;
+                            dot.notes = Vec::new();
+                            dot.at = BTreeSet::from([t.at]);
+                            dot.stated_ends = Vec::new();
+                            dot.exit_conditions = BTreeMap::new();
+                            dot.drops = Vec::new();
+                            dot.identity = identity.clone();
+                            dot.never_initialized = false;
+                            let var = dot.var.clone();
+                            pending_dots.push(dot);
+                            break 'place Some(at_home("dot", &var));
+                        }
                     }
                     if dead_row && !matches!(margin_kinds.get(text), Some(&("note:unreachable" | "note:loop" | "note:checked"))) {
                         let Some(index) = pending_dots.iter().enumerate().filter(|(_, d)| on_row(d)).min_by_key(|(_, d)| (crate::svg_generator::hover_messages::is_temporary_name(&d.var), d.x)).map(|(i, _)| i) else { break 'place None };
@@ -15224,7 +15352,7 @@ fn render_with(
                         if contract::enabled() { if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { contract::transport(body, transfer, None); } }
                         continue;
                     };
-                    record_home(body, &stated, transfer.map(|t| &body.model.transfers[t]), text, &identity.effects, &homed, &mut result_homes);
+                    record_home(body, &stated, transfer.map(|t| &body.model.transfers[t]), said, &identity.effects, &homed, &mut result_homes);
                 }
                 let _ = effects;
             }
@@ -15969,7 +16097,13 @@ fn temp_drop_paths(tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::
         let named: Vec<&String> = arms.iter().map(|a| names.get(*a)).collect::<Option<_>>()?;
         if named.is_empty() { return None; }
         let is_match = hirs.get(branch).is_some_and(|hir| matches!(tcx.hir_node(*hir), rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(..), .. })));
-        Some(if is_match {
+        // (lfS, R8: the failure arm of an `if let` with no `else` written,
+        // whose one pattern is the condition: the path where it didn't match.)
+        let if_let_failed = arms.iter().eq([1].iter()) && hirs.get(branch).is_some_and(|hir| matches!(tcx.hir_node(*hir),
+            rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::If(cond, _, None), .. }) if matches!(cond.kind, rustc_hir::ExprKind::Let(..))));
+        Some(if if_let_failed {
+            "If the pattern didn't match".to_owned()
+        } else if is_match {
             with_code_spans(&format!("On the `{}` arm", named.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("` or `")))
         } else {
             let [one] = named.as_slice() else { return None };
