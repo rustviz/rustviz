@@ -57,10 +57,8 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // The single-source renderer's own violations, listed when it became the only
     // renderer (D38, flip2): its keys beyond rv3, judged in the line's key reviews (D54:
     // the line's geometry is kept for 2.2; none judged false). Tracked under #1966.
-    ("edition2024/dead_else_review_1873", "line-ends-nowhere", 1966),
     ("edition2024/if_let_chain_else_move", "drop-without-value", 1966),
     ("edition2024/if_let_chain_no_else_move", "drop-without-value", 1966),
-    ("edition2024/progen_1906_1127_46_invalid_state", "line-starts-nowhere", 1966),
     ("edition2024/progen_1906_2711_42_oracle_borrowed", "drop-without-value", 1966),
     ("edition2024/progen_1906_2711_44_oracle_usable", "drop-without-value", 1966),
     ("edition2024/scrutinee_temp_split_chain_1386", "line-ends-nowhere", 1966),
@@ -107,7 +105,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("scrutinee_temp_split_1386", "line-after-column-ends", 1966),
     ("scrutinee_temp_split_1386", "line-ends-nowhere", 1966),
     ("temporary_scrutinee_partly_moved", "line-ends-nowhere", 1966),
-    ("wt1_destructuring_lets", "line-starts-nowhere", 1966),
 ];
 
 /// Former replay diagnostic cases. Run the table boundary invariant on
