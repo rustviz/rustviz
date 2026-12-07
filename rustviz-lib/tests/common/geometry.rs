@@ -590,7 +590,10 @@ impl Geo {
         self.arrows.iter().any(|a| {
             if a.var != var || a.to != to || a.line != line || a.event != "static_die" { return false }
             let Some((source, target)) = self.endpoint_dots(a) else { return false };
-            if source.y != target.y { return false }
+            // (lfU: the target may be an arm's dot a fork's port, 10 px,
+            // below its fork on the event row: a borrow that ends on one
+            // path of the `if let` ends on that arm's dot, never on the fork.)
+            if (target.y - source.y).abs() > 10.0 + TOL { return false }
             let mut legs = self.segs.iter().filter(|s| !s.main && s.var == branch).peekable();
             legs.peek().is_some() && legs.all(|s| a.pieces.iter().all(|&(p, q)| {
                 if p.1 == source.y || p.1 != q.1 || s.a.1 == s.b.1 { return true }

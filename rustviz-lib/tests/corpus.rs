@@ -36539,7 +36539,10 @@ fn two_bindings_on_one_let_chain_line_are_drawn_side_by_side() {
     for (name, line, arrows, next, binds) in [
         ("edition2024/if_let_chain", "if let Some(a) = &x && let Some(b) = y {",
          ["Partial immutable borrow from x to a", "Partial copy from y to b"], "show(a);",
-         ["x's resource is immutably borrowed by a; x is read-only while the borrow is live", "a value inside y is copied"]),
+         // (lfU: D39, migrated: the copy's dot says "On the If path: Copy
+         // from the Some payload of y to b", true: b is a copy of the i32 in
+         // y's Some; v2's "a value inside y is copied" is retired.)
+         ["x's resource is immutably borrowed by a; x is read-only while the borrow is live", "Copy from the Some payload of y to b"]),
         ("edition2024/else_if_let_chain_two_bindings", "} else if let Some(a) = &x && let Some(b) = &y {",
          ["Partial immutable borrow from x to a", "Partial immutable borrow from y to b"], "show(a);",
          ["x's resource is immutably borrowed by a; x is read-only while the borrow is live",
@@ -36550,12 +36553,27 @@ fn two_bindings_on_one_let_chain_line_are_drawn_side_by_side() {
         let xs: Vec<f64> = ["x", "a", "y", "b"].iter().map(|l| label_x(&timeline, l)).collect();
         assert!(xs.windows(2).all(|w| w[0] < w[1]), "{}: columns x, a, y, b at {:?}", name, xs);
         let row = code_row_y(&code, line);
+        // lfU (R9): in `} else if let Some(a) = &x && let Some(b) = &y {`,
+        // `&y` runs only on the path where `&x` matched (MIR: the borrow of
+        // y is in the block the first `let`'s match leads to), so y's lend
+        // is drawn on y's arm dot, a fork's port (10 px) below the row, not
+        // on the fork: that arrow can't be level with the row, and the pin
+        // that it was encoded the pre-fork geometry. It leaves that arm dot
+        // and comes to b's dot on the row (its shaft ends at the head's base,
+        // within 20 px of that dot). Every other arrow here runs
+        // straight along the row (failing on intR10b: if_let_chain's x -> a
+        // dipped a whole row for the line's order, #510's regression).
+        let on_arm = |name: &str, text: &str| name.starts_with("edition2024/else_if") && text.contains("from y");
         for text in arrows {
             let arrow = arrow_points(&timeline, &single_arrow_text(text));
             assert_eq!(arrow.len(), 1, "{}: {:?}", name, text);
-            // D39/D57: R-required (left failing): if_let_chain's x -> a arrow
-            // detours through the row below the `if let` line (#510's
-            // regression; D42 visual element).
+            if on_arm(name, text) {
+                let ends = (arrow[0].first().unwrap(), arrow[0].last().unwrap());
+                let (tail, head) = if (ends.0.1 - row).abs() < (ends.1.1 - row).abs() { (ends.1, ends.0) } else { ends };
+                assert!(tail.1 > row && tail.1 - row <= 15.0 && (head.1 - row).abs() <= 20.0,
+                    "{}: {:?} doesn't run from y's arm dot to b's dot on the row y={}: {:?}", name, text, row, arrow[0]);
+                continue;
+            }
             assert!(arrow[0].len() == 2 && arrow[0].iter().all(|p| p.1 == row),
                 "{}: {:?} isn't a straight arrow along the `if let` row y={}: {:?}", name, text, row, arrow[0]);
         }
@@ -36568,9 +36586,18 @@ fn two_bindings_on_one_let_chain_line_are_drawn_side_by_side() {
         // No row added below the line: the body stays on the rows of its code.
         assert_eq!(code_row_y(&code, next), row + 30.0, "{}: a row is added below the `if let` line", name);
         for text in binds {
-            let bind = dots_with_tooltip(&timeline, text);
-            assert_eq!(bind.len(), 1, "{}: {}", name, text);
-            assert_eq!(bind[0].1, row, "{}: {:?} isn't on the `if let` row", name, text);
+            // (lfU: the dot that states the binding's lend or copy; it also
+            // carries the fork's notes, so not a one-note dot.)
+            // (Both ends' dots can state a copy.)
+            let bind = dots_where(&timeline, |lines| lines.iter().any(|l| l.contains(text)));
+            assert!(!bind.is_empty(), "{}: {}", name, text);
+            // (lfU: y's lend in the `else if` chain is on its arm's dot, a
+            // fork's port below the row; see above.)
+            if name.starts_with("edition2024/else_if") && text.starts_with("y's") {
+                assert!(bind.iter().all(|d| d.1 > row && d.1 - row <= 15.0), "{}: {:?} isn't on y's arm just under the `if let` row", name, text);
+                continue;
+            }
+            assert!(bind.iter().all(|d| d.1 == row), "{}: {:?} isn't on the `if let` row: {:?}", name, text, bind);
         }
     }
 }
@@ -38387,9 +38414,40 @@ fn issue_1926_outer_field_return_uses_its_event_row() {
 #[test]
 fn issue_1926_gutter_repair_keeps_the_return_clear_of_branch_legs() {
     // MIR binds x to a shared reference into o in the let-chain.
+    // lfU (re-judged, not a fix): on the path where `&o` matches, x's
+    // borrow ends when `len` returns (o@L7 static_reacquire, "If &o matches
+    // Some(x)"), on o's If arm dot 10 px under the fork; the else path's end
+    // is on the other arm's dot. The pin required the return to land level
+    // with x's dot, which only the pre-fork geometry drew: it now lets the
+    // head's dot be that arm's dot, and still requires the off-row track to
+    // clear s3's branch legs (it does on intR10b: the return runs on the
+    // track above the row, over the trunk strokes, D56).
     let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_05_arrow_along_leg").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     assert!(common::geometry::parse(&doc).return_clears_off_row_legs("x", "o", "7", "s3"));
+}
+
+/// R9 (lfU): an arrow the line's order stacked a whole row below its event
+/// row, with both its dots on that row, takes the row back where nothing
+/// else on it lies along its stretch, no other arrow of the row meets one
+/// of its dots and it would hop no dot. Each of these was drawn as a dip
+/// (a trapezoid a row or more below) for nothing: the row between its dots
+/// was free. (The arms of a one-line conditional keep theirs, design Q1:
+/// `one_line_arms_whose_arrows_overlap_get_rows_of_their_own`.)
+#[test]
+fn stacked_arrows_take_their_free_event_row_lfu() {
+    for (name, var, to, line, event) in [
+        ("cond_last_use_ends_borrow_1409", "r", "s", "76", "static_die"),
+        ("edition2024/assignment_replacements_p4", "copied", "n", "66", "copy"),
+        ("edition2024/chain_last_use_borrow_end_1279", "p", "y", "45", "copy"),
+        ("known_bugs/1715_nested_downgrade", "r", "items", "28", "static_borrow"),
+        ("struct_after_fn_panic", "u", "t", "24", "static_die"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        assert!(common::geometry::parse(&doc).arrow_stays_on_row(var, to, line, event, &[]),
+            "{name}: {var} -> {to} at L{line} isn't straight along its event row");
+    }
 }
 
 #[test]

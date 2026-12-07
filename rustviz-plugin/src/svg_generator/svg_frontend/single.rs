@@ -133,6 +133,9 @@ pub(crate) struct SingleBody {
     /// cx-rv3-lfL K5: the half-built values a `?` early return drops
     /// (`staged_residuals`).
     pub staged_residuals: Vec<StagedResidual>,
+    /// lfU: elements `vec![x; n]` takes whose count can be zero
+    /// (`zero_count_elements`).
+    pub zero_counts: Vec<ZeroCount>,
     /// cx-rv3-lfL K3: the rows an or-pattern is written on (`(Some(x), _) |
     /// (_, Some(x))`): its arm is entered from each alternative.
     pub or_pattern_rows: BTreeSet<usize>,
@@ -539,14 +542,78 @@ pub(crate) fn staged_residuals(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate:
     for d in &facts.residual_drops {
         let (Some((staging, kind)), Some(column), Some(temp)) = (&d.staged, &d.path, d.staged_temp) else { continue };
         if d.how == "nothing_to_drop" { continue; }
-        // (Only a value being built: a temporary that is the moved value
-        // itself, an argument of `take(s, bar()?)`, is stated by its own
-        // drop statement, "the temporary created by s is dropped here".)
-        if *staging != crate::facts::ResidualStaging::Constructed { continue; }
+        // (A temporary that is the moved value itself, a call's operand
+        // that a later `?` leaves unconsumed (`take(s, bar()?)`, `vec![s;
+        // count?]`'s `from_elem` argument, MIR `_4 = move _1` dropped on
+        // the residual edge), is stated on the source's dot too (lfU): the
+        // early return drops the resource moved from the source, which
+        // otherwise only a stroke of an unrelated column stated.)
+        let _ = staging;
         let at = tcx.sess.source_map().lookup_char_pos(d.site.source_callsite().lo());
         let pos = (at.line, at.col.0 + 1);
         if out.iter().any(|s| s.pos == pos && s.source == d.local && s.column == *column && s.temp == temp) { continue; }
         out.push(StagedResidual { pos, source: d.local, column: column.clone(), temp, kind: kind.clone() });
+    }
+    out
+}
+
+/// lfU: a value moved into `vec![x; n]`'s element, the first argument of
+/// the call MIR makes to `alloc::vec::from_elem` (by its diagnostic item,
+/// `vec_from_elem`). With `n == 0` the call drops the element and returns
+/// an empty vector; with any other count the element (or its clones)
+/// becomes the vector's elements. `definite`: the count is the constant 0.
+pub(crate) struct ZeroCount {
+    /// The move's source row.
+    pub row: usize,
+    pub source: rustc_middle::mir::Local,
+    pub column: String,
+    pub definite: bool,
+    /// Every value of the element's type owns a resource (G2's noun).
+    pub resource: bool,
+}
+
+pub(crate) fn zero_count_elements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts) -> Vec<ZeroCount> {
+    use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind, TerminatorKind};
+    let from_elem = rustc_span::Symbol::intern("vec_from_elem");
+    let mut out = Vec::new();
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { continue };
+        if !func.const_fn_def().is_some_and(|(def, _)| tcx.is_diagnostic_item(from_elem, def)) { continue; }
+        let [elem, count] = &args[..] else { continue };
+        let definite = match &count.node {
+            Operand::Constant(c) => match c.const_.try_eval_target_usize(tcx, body.typing_env(tcx)) {
+                Some(0) => true,
+                Some(_) => continue,
+                None => false,
+            },
+            _ => false,
+        };
+        let (Operand::Move(arg) | Operand::Copy(arg)) = &elem.node else { continue };
+        let Some(arg) = arg.as_local() else { continue };
+        let ty = body.local_decls[arg].ty;
+        if !ty.needs_drop(tcx, body.typing_env(tcx)) { continue; }
+        let resource = crate::facts::value_flow::always_needs_drop(tcx, tcx.erase_and_anonymize_regions(ty), body.typing_env(tcx));
+        // (The argument's own move, or the move into the temporary MIR
+        // passes: `_4 = move _1`.)
+        let call = Location { block, statement_index: data.statements.len() };
+        let mut sites = vec![(arg, call)];
+        for (b, d) in body.basic_blocks.iter_enumerated() {
+            for (i, st) in d.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &st.kind else { continue };
+                let Rvalue::Use(Operand::Move(src)) = &a.1 else { continue };
+                if a.0.as_local() != Some(arg) { continue; }
+                if let Some(src) = src.as_local() { sites.push((src, Location { block: b, statement_index: i })); }
+            }
+        }
+        for row in &facts.rows {
+            for ev in &row.facts {
+                let crate::facts::Fact::Move { path, .. } = &ev.fact else { continue };
+                if !sites.iter().any(|&(l, at)| ev.place_local == Some(l) && ev.occurrence.at == at) { continue; }
+                let source = ev.place_local.unwrap();
+                if out.iter().any(|z: &ZeroCount| z.row == row.line && z.source == source && z.column == *path) { continue; }
+                out.push(ZeroCount { row: row.line, source, column: path.clone(), definite, resource });
+            }
+        }
     }
     out
 }
@@ -1615,6 +1682,7 @@ pub(crate) fn single_body<'tcx>(
         exit_scope_locals: exit_scope_locals(tcx, facts, def_id),
         labeled_exits: labeled_exits(tcx, facts, def_id),
         staged_residuals: staged_residuals(tcx, facts),
+        zero_counts: zero_count_elements(tcx, body, facts),
         or_pattern_rows: or_pattern_rows(tcx, def_id),
         rhs_moved_stores: rhs_moved_stores(tcx, body, facts, def_id),
         index_stores: index_stores(tcx, def_id),
@@ -5035,7 +5103,8 @@ fn model_arrow_events(
                     end_ys.retain(|(i, _), _| *i != id);
                     continue;
                 }
-                instances.insert(id, InstanceKey { body: body.function.body.index, exec });
+                instances.insert(id, InstanceKey { body: body.function.body.index, exec, records: indices.iter().copied().collect(),
+                    apart: indices.iter().flat_map(|&i| body.model.record_apart.get(i).into_iter().flatten().copied()).collect() });
                 if from_fn {
                     // (D58.1: and the call whose result it carries, by MIR
                     // location, where the record's own is elsewhere.)
@@ -12263,6 +12332,16 @@ impl<'a> Ctx<'a> {
                 };
                 let mut moved = end.moved.then(|| self.body.drops.moved_site(drop_local, name,
                     end.effect_locations.iter().next().copied().or(b.at), self.source_to_panel)).flatten();
+                // (lfU: a call's operand temporary whose drop the moved
+                // clause already names, `f(arg?)`'s "the temporary holding
+                // it is dropped at L50": not stated twice.)
+                let told = end.moved.then(|| self.body.drops.staged_temp_stated(drop_local, name,
+                    end.effect_locations.iter().next().copied().or(b.at))).flatten();
+                let staged: Vec<&StagedResidual> = staged.into_iter().filter(|s| {
+                    let skip = Some(s.temp) == told;
+                    if skip { self.stated_staged.borrow_mut().sources.insert((self.body.function.body.index, s.pos, s.source, s.column.clone())); }
+                    !skip
+                }).collect();
                 // (The value being built never gets it on this path: the
                 // move went into the temporary the `?` drops.)
                 if !staged.is_empty() && moved.as_deref().is_some_and(|m| m.starts_with(": its value was moved to ")) {
@@ -15250,6 +15329,21 @@ fn render_with(
             let d = &mut pending_dots[index];
             if !d.events.contains(&"owner_drop_if_try_returns") { d.events.push("owner_drop_if_try_returns"); }
             stated_staged.borrow_mut().sources.insert(key);
+        }
+        // lfU: what `vec![x; n]` does with the element moved from this
+        // column when the count is zero (`zero_count_elements`).
+        for z in &body.zero_counts {
+            let Some((display_row, _)) = y_of(z.row) else { continue };
+            let Some(index) = pending_dots.iter().position(|d| d.body == body.function.body.index && d.var == z.column
+                && d.locals.contains(&z.source) && d.row == display_row) else { continue };
+            let noun = if z.resource { "resource" } else { "value" };
+            let n = styled_name_html(&z.column);
+            let text = if z.definite {
+                format!("The count is zero, and a zero count drops the element: vec! drops the {noun} moved from {n} and leaves the vector empty.")
+            } else {
+                format!("If the count is zero, vec! drops the {noun} moved from {n}: a zero count drops the element and leaves the vector empty.")
+            };
+            append_drop_note(&mut pending_dots, index, &text, &MarkIdentity::default(), None);
         }
         // One reconciliation path for named, projected and temporary drops.
         // The selected column is a compiler-place prefix; a hidden subject

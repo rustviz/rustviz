@@ -1119,6 +1119,41 @@ pub(crate) fn transfer_components(records: &[ArrowRecord]) -> Vec<usize> {
 /// one `n`) are two values, each instance naming its own call (D25). A
 /// release is one per holder, lender, row and loan kind (arrj1,
 /// `records_of`), and per distinct borrow behind it (D50).
+/// R9 (lfU): `BodyModel::record_apart`. Two records of one row are apart
+/// when their blocks differ and neither reaches the other in the CFG.
+fn records_apart(body: &Body<'_>, records: &[ArrowRecord], locations: &BTreeMap<String, rustc_middle::mir::Location>) -> Vec<BTreeSet<usize>> {
+    let row = |a: &Arrow| match a {
+        Arrow::Move { row, .. } | Arrow::Copy { row, .. } | Arrow::Borrow { row, .. }
+        | Arrow::Release { row, .. } | Arrow::Return { row, .. } => *row,
+    };
+    let block = |r: &ArrowRecord| r.at.as_ref().and_then(|a| locations.get(a)).map(|l| l.block);
+    let mut reach: BTreeMap<rustc_middle::mir::BasicBlock, Vec<bool>> = BTreeMap::new();
+    let mut reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| {
+        reach.entry(from).or_insert_with(|| {
+            let mut seen = vec![false; body.basic_blocks.len()];
+            let mut stack = vec![from];
+            while let Some(b) = stack.pop() {
+                for next in body[b].terminator().successors() {
+                    if !seen[next.index()] { seen[next.index()] = true; stack.push(next); }
+                }
+            }
+            seen
+        })[to.index()]
+    };
+    let mut out = vec![BTreeSet::new(); records.len()];
+    for i in 0..records.len() {
+        let Some(a) = block(&records[i]) else { continue };
+        for j in i + 1..records.len() {
+            let Some(b) = block(&records[j]) else { continue };
+            if a != b && row(&records[i].arrow) == row(&records[j].arrow) && !reaches(a, b) && !reaches(b, a) {
+                out[i].insert(j);
+                out[j].insert(i);
+            }
+        }
+    }
+    out
+}
+
 fn arrow_instances(
     body: &Body<'_>, arrows: &[Arrow], records: &[ArrowRecord], ends: &[EndOccurrence],
     effect_ids: &[(EffectId, EdgeKind)], locations: &BTreeMap<String, rustc_middle::mir::Location>, rpo: &[usize],
@@ -4989,6 +5024,13 @@ pub(crate) struct BodyModel {
     /// by its index in `arrow_records`.
     #[serde(skip)]
     pub record_exec: Vec<Option<(usize, usize)>>,
+    /// R9 (lfU): for each arrow record, the records of its row that run on
+    /// a path exclusive of its own (neither MIR location's block reaches the
+    /// other's): the arms of a one-line conditional, `if c { a = f } else
+    /// { b = h }`. The renderer keeps such arrows on separate tracks
+    /// (`ArrowLanes::resolve`).
+    #[serde(skip)]
+    pub record_apart: Vec<BTreeSet<usize>>,
     /// Ends on a different path from the holder's drawn continuation (D10/D12).
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
@@ -10561,6 +10603,7 @@ impl BodyModel {
         let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &locations, &rpo);
         let record_exec = arrow_records.iter().map(|r| r.at.as_ref().and_then(|a| locations.get(a))
             .map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index))).collect();
+        let record_apart = records_apart(body, &arrow_records, &locations);
         if debug().instance_dump {
             for i in &arrow_instances {
                 let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
@@ -10630,7 +10673,7 @@ impl BodyModel {
             drop_records, call_kinds, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows,
+            ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
             transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),

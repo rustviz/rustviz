@@ -13,7 +13,7 @@ use crate::facts::draw_model::ModelBoundary;
 /// on a path where the call doesn't run: the temporary, not the call,
 /// has the value there, and the row its normal drop on that path is on.
 #[derive(Clone, Copy)]
-struct Staged { dropped: Option<usize> }
+struct Staged { dropped: Option<usize>, temp: Local }
 
 pub(crate) struct DropFacts {
     ends: ScopeEnds,
@@ -106,7 +106,7 @@ impl DropFacts {
                     // (Where the call doesn't run on the way here, its
                     // temporary is dropped instead: the elaborated drop of
                     // it that this path runs.)
-                    let staged = staged_into.filter(|&(_, call)| !dominators.dominates(call, at.block)).map(|(temp, call)| Staged {
+                    let staged = staged_into.filter(|&(_, call)| !dominators.dominates(call, at.block)).map(|(temp, call)| Staged { temp,
                         dropped: facts.rows.iter().find_map(|r| r.facts.iter().any(|ev| ev.drop_route != DropRoute::Unwind
                             && ev.place_local == Some(temp) && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. })
                             && dominates(*moved_at, ev.occurrence.at) && !dominators.dominates(call, ev.occurrence.at.block)
@@ -254,6 +254,13 @@ impl DropFacts {
     pub(super) fn moved_row(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<usize> {
         let (row, _, _) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
         source_to_panel.get(row).copied()
+    }
+
+    /// The call operand temporary whose drop `moved_site` already states
+    /// ("the temporary holding it is dropped at L<n>"), where it does.
+    pub(super) fn staged_temp_stated(&self, local: Option<Local>, name: &str, at: Option<Location>) -> Option<Local> {
+        let (_, _, staged) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
+        staged.as_ref().filter(|s| s.dropped.is_some()).map(|s| s.temp)
     }
 
     /// `moved`, when the place's one move site is known.

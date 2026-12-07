@@ -1362,6 +1362,9 @@ thread_local! {
     static ARROW_IDENTITY: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// G3: a given release arrow's path qualifier, by event id.
     static ARROW_PATHS: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// R9 (lfU): each given arrow's instance (`InstanceKey`), for the
+    /// arrows of a row on exclusive paths (`ArrowLanes::resolve`).
+    static ARROW_INSTANCES: std::cell::RefCell<BTreeMap<usize, InstanceKey>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 /// Task A: the identity attributes of a given arrow (empty for the walk's).
@@ -1440,10 +1443,22 @@ fn given_arrow(id: usize) -> bool {
 /// D59 (lanerev §3.2): what the model says a given arrow is (one per
 /// distinct effect, `ArrowInstance`): its body, and where it runs there,
 /// in execution order (`ArrowInstance::exec`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct InstanceKey {
     pub body: rustc_hir::def_id::DefIndex,
     pub exec: Option<(usize, usize)>,
+    /// R9 (lfU): its records (`BodyModel::arrow_records`), and the records
+    /// of its row on a path exclusive of its own (`BodyModel::record_apart`).
+    pub records: BTreeSet<usize>,
+    pub apart: BTreeSet<usize>,
+}
+
+impl InstanceKey {
+    /// R9 (lfU): the two arrows run on exclusive paths, the two arms of a
+    /// one-line conditional.
+    fn apart_from(&self, other: &InstanceKey) -> bool {
+        self.body == other.body && !self.apart.is_disjoint(&other.records)
+    }
 }
 
 /// D50, D59 (lanerev §3.2): the arrows of one row that would lie on each
@@ -1696,6 +1711,7 @@ pub(super) fn render_given_arrows(
     ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
     ARROW_IDENTITY.with(|t| *t.borrow_mut() = identities);
     ARROW_PATHS.with(|t| *t.borrow_mut() = paths);
+    ARROW_INSTANCES.with(|t| *t.borrow_mut() = instances.clone());
     ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
     let PaintedMarks { positions, dots: painted_dots, glyphs, bars, legs, branch_cols, cols, brackets } = marks;
     // (The painter's dots go after what it put in each panel's layer, its
@@ -1724,6 +1740,7 @@ pub(super) fn render_given_arrows(
     ARROW_LOGO_NOTES.with(|t| t.borrow_mut().clear());
     ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
     ARROW_PATHS.with(|t| t.borrow_mut().clear());
+    ARROW_INSTANCES.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
     ARROW_NAMED_ENDS.with(|t| t.borrow_mut().clear());
     ARROW_END_YS.with(|t| t.borrow_mut().clear());
@@ -2279,10 +2296,26 @@ impl ArrowLanes {
         // where that lies on nothing placed; then each of the others on
         // the first track of its row (half a row apart) where it lies on
         // nothing placed and passes no dot.
+        // R9 (lfU): then the arrows between two dots of one row that the
+        // line's order stacked a whole row or more below it (`WholeRows`,
+        // `arrow_order_of`) take that event row back, where nothing placed
+        // is drawn along it, no other arrow of the row meets one of their
+        // dots (two arrows through one dot read as one) and they would hop
+        // no dot: `if let Some(a) =
+        // &x && let Some(b) = y`'s two bindings, side by side (#510). Each
+        // keeps its dip otherwise. (Not the outermost of arrows into one dot
+        // first, #1926: on its row it hops the inner ones' call marks and
+        // squeezes their tracks under it, c4_06 / c4_08 / c10_07; lfU report.)
         let (bundled, items): (Vec<LaneItem>, Vec<LaneItem>) =
             items.into_iter().partition(|it| matches!(it.kind, LaneKind::Bundled { .. }));
+        // (Both its dots on the row. Not one on an arm's dot a fork's port
+        // below it, `&y` lent only on the path where the chain's first
+        // `let` matched: drawn level from there, it would run up across
+        // the fork's legs or hop the other arm's dot; its dip stays.)
+        let level = |it: &LaneItem| self.ends.get(&it.key).is_some_and(|&((_, head_y), (_, tail_y), line_y)| head_y == line_y && tail_y == line_y);
         let (mut movable, mut placed): (Vec<LaneItem>, Vec<LaneItem>) =
             items.into_iter().partition(|it| matches!(it.kind, LaneKind::Movable { .. }));
+        let rowable: Vec<ArrowKey> = placed.iter().filter(|it| matches!(it.kind, LaneKind::WholeRows { .. }) && level(it)).map(|it| it.key).collect();
         // D50, D59: each bundle as a block, before the arrows that move one
         // at a time: as it falls (its first member level with its dots,
         // or as many whole rows below as the line's arrows before it), or
@@ -2318,6 +2351,19 @@ impl ArrowLanes {
             .then(a.order.cmp(&b.order)));
         let lies_on = |it: &LaneItem, y: i64, placed: &[LaneItem]| {
             placed.iter().any(|o| o.y == y && stretches_overlap((it.lo, it.hi), (o.lo, o.hi)))
+        };
+        // (Another arrow of the row at one of `it`'s dots, level or on a
+        // track, or a dot between them it would hop: the dot of another
+        // arrow's head or tail, which it would seem to run on through.)
+        let meets = |it: &LaneItem, row: i64, placed: &[LaneItem]| {
+            let Some((_, to, from)) = it.ends else { return false };
+            placed.iter().any(|o| o.ends.is_some_and(|(dot_y, oto, ofrom)| dot_y == row
+                && [oto, ofrom].iter().any(|&x| (x - to).abs() < 0.5 || (x - from).abs() < 0.5)))
+                || dots.iter().any(|&(dx, dy)| dy == row && (dx as f64) > it.lo + 0.5 && (dx as f64) < it.hi - 0.5)
+                // (Or a call's logo, or anything else drawn along the row,
+                // that reaches one of its dots: `s` passed on to a call
+                // where its borrow comes back, the two read as one arrow.)
+                || placed.iter().any(|o| o.y == row && [to, from].iter().any(|&x| o.lo - DOT_CLEARANCE <= x && x <= o.hi + DOT_CLEARANCE))
         };
         let mut left = Vec::new();
         for it in movable {
@@ -2356,6 +2402,30 @@ impl ArrowLanes {
                 placed.insert(j, b);
             }
             placed.push(it);
+        }
+        // (The arrows the line's order stacked: last, onto a row the others
+        // left free, narrowest first.)
+        let mut rowable: Vec<usize> = rowable.iter().filter_map(|k| placed.iter().position(|it| it.key == *k)).collect();
+        rowable.sort_by(|&a, &b| (placed[a].hi - placed[a].lo).total_cmp(&(placed[b].hi - placed[b].lo)).then(placed[a].order.cmp(&placed[b].order)));
+        for i in rowable {
+            let LaneKind::WholeRows { line_y, .. } = placed[i].kind else { continue };
+            let mut it = placed.swap_remove(i);
+            // (Nor an arrow on a path exclusive of another of its line's,
+            // the other arm of a one-line conditional, `if c { a = f } else
+            // { b = h }` (design Q1): the dip keeps the arms apart.)
+            let apart = ARROW_INSTANCES.with(|t| {
+                let t = t.borrow();
+                t.get(&it.key.0).is_some_and(|own| placed.iter().any(|o| o.key.1 == it.key.1
+                    && t.get(&o.key.0).is_some_and(|other| own.apart_from(other))))
+            });
+            if !apart && !lies_on(&it, line_y, &placed) && !meets(&it, line_y, &placed) && !(given_arrow(it.key.0) && grazes_dot(&it, line_y, dots)) {
+                self.dip.insert(it.key, 0);
+                it.y = line_y;
+                it.kind = LaneKind::Movable { base: line_y, die: false };
+            }
+            placed.push(it);
+            let last = placed.len() - 1;
+            placed.swap(i, last);
         }
         self.spread_legs(&placed);
         self.recording = false;
