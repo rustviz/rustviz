@@ -94,8 +94,6 @@ impl ApproxDot for PendingDot {
 /// icons and need the dot positions) are done.
 #[derive(Default)]
 struct DotLayer {
-    /// Event glyphs already emitted by the model painter.
-    painted_dots: BTreeSet<(u64, i64, i64)>,
     /// The model painter's dots, written out with the call icons
     /// (`flush`), each at its place in its panel's layer (`glyph_at`).
     glyphs: Vec<PaintedGlyph>,
@@ -348,7 +346,9 @@ fn merged_dot_title(lines: &[(Option<usize>, String)]) -> String {
     if let Some(i) = texts.iter().position(|t| t.starts_with(hover_messages::DEAD_LOAN_NOTE_START)) {
         let note = texts.remove(i);
         match texts.as_mut_slice() {
-            [only] => *only = format!("{}. {}", only, note),
+            // (CR27: one period between the sentences, also after one
+            // that ends with a row, "moved out at L4.")
+            [only] => *only = format!("{}. {}", only.trim_end().trim_end_matches('.'), note),
             _ => texts.push(note),
         }
     }
@@ -513,7 +513,7 @@ pub struct TimelineColumnData {
 }
 
 #[derive(Serialize)]
-struct TimelinePanelData {
+pub(super) struct TimelinePanelData {
     labels: String,
     dots: String,
     timelines: String,
@@ -875,9 +875,7 @@ fn prepare_registry(registry: &mut Handlebars) {
 /// the order the column meets them, for `layout`.
 fn branch_tree(history: &[(usize, Event)]) -> Vec<layout::BranchTree> {
     history.iter().filter_map(|(_, ev)| match ev {
-        Event::Branch { branch_history, split_point, merge_point, .. } => Some(layout::BranchTree {
-            split: *split_point,
-            merge: *merge_point,
+        Event::Branch { branch_history, .. } => Some(layout::BranchTree {
             arms: branch_history.iter().map(|arm| layout::ArmTree::new(branch_tree(&arm.e_data))).collect(),
         }),
         _ => None,
@@ -1707,7 +1705,7 @@ pub(super) fn render_given_arrows(
         .collect();
     let dot_cols = painted_dots.iter().map(|&(hash, x, y, row)| ((x, y), (hash, rv_attrs::line_of(row, &vd.panel_lines).unwrap_or(row)))).collect();
     let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets, dot_cols,
-        painted_dots: painted_dots.into_iter().map(|(hash, x, y, _)| (hash, x, y)).collect(), glyphs, glyph_at, ..Default::default() };
+        glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     // (D43: no call-into-call arrow is given, `String::from -> Box::new`:
     // its title is on the receiving call's logo, `call_into_call_title`.)
@@ -2007,7 +2005,7 @@ enum LaneKind {
     /// at `base`: the bundle is placed as a block, its member ranked `rank`
     /// `rank` tracks (`LANE_STEP`) below (or above) its first, and moves
     /// only as a whole (`LaneSettings::set_lane`).
-    Bundled { base: i64, die: bool },
+    Bundled { base: i64 },
     /// An arrow dipping whole rows below its line (its place among the
     /// line's arrows, `arrow_order_of`); `line_y` is the line's row.
     WholeRows { line_y: i64, dip: i64 },
@@ -4301,7 +4299,7 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
         if whole_rows {
             dots.lanes.record_arrow(key, y_row, y1, x1 as f64, x2 as f64, LaneKind::WholeRows { line_y, dip });
         } else if bundled {
-            dots.lanes.record_arrow(key, y_row, y1, x1 as f64, x2 as f64, LaneKind::Bundled { base: y1, die });
+            dots.lanes.record_arrow(key, y_row, y1, x1 as f64, x2 as f64, LaneKind::Bundled { base: y1 });
         } else if y1 == y2 {
             // On its row or a track half a row off it: it may move to
             // another track of the row, where it lies on no other arrow
@@ -6237,11 +6235,10 @@ fn binds_at_split(history: &[(usize, Event)], i: usize) -> bool {
 
 /// The placement inputs of the fork of the conditional `history[index]`.
 fn fork_input(history: &[(usize, Event)], index: usize) -> ForkInput {
-    let (row, Event::Branch { branch_history, split_point, merge_point, fork_above, .. }) = &history[index] else {
+    let (_, Event::Branch { branch_history, split_point, merge_point, fork_above, .. }) = &history[index] else {
         unreachable!("fork anchor requires a branch");
     };
     ForkInput {
-        row: *row,
         split: *split_point,
         merge: *merge_point,
         fork_above: *fork_above,

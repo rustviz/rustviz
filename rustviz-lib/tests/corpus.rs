@@ -30547,6 +30547,163 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[],
     },
+    // crfix3 (CR24): the dot's own local decides "at the end of each
+    // pass": the block's g is dropped once; the loop's g each pass.
+    TooltipExpect {
+        name: "crfix3_scope_end_same_name_loop",
+        must_contain: &[
+            "g goes out of scope. Its resource is dropped.",
+            "g goes out of scope at the end of each pass. Its resource is dropped.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "crfix3_scope_end_refcell_arms",
+        must_contain: &[
+            "g goes out of scope. Its resource is dropped, but not the data it borrowed.",
+            "g goes out of scope at the end of each pass. Its resource is dropped, but not the data it borrowed.",
+        ],
+        // (The arms' guards are dropped once, at their arm's end, L10 and L13;
+        // the base said "each pass" for both.)
+        must_not_contain: &[],
+    },
+    // crfix3 (CR21): each Rc<String> local's drop says what dropping an Rc
+    // does; a plain String's drop doesn't.
+    TooltipExpect {
+        name: "crfix3_rc_drop_note_sibling",
+        must_contain: &["s goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc)."],
+        must_not_contain: &["=s goes out of scope. Its resource is dropped."],
+    },
+    // (A control as much as a pin: the base passes it too, since c()'s
+    // String s line is the one the base wrongly gave b's else-arm s. The
+    // else arm's missing note is pinned by crfix3_rc_drop_note_sibling.)
+    TooltipExpect {
+        name: "crfix3_rc_drop_note_clone_sibling",
+        must_contain: &[
+            "s goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
+            // c()'s s is a String: its drop frees it.
+            "s goes out of scope. Its resource is dropped.",
+        ],
+        must_not_contain: &[],
+    },
+    // crfix3 (CR15): a labeled exit leaves the inner loop for the outer.
+    TooltipExpect {
+        name: "crfix3_labeled_continue_break",
+        must_contain: &[
+            "If the outer loop `'rows` goes on through the `continue` at L9 (leaving this loop), j goes out of scope here.",
+            "If the outer loop `'rows` ends through the `break` at L10 (leaving this loop too), j goes out of scope here.",
+            // (i and row belong to 'rows itself: "the loop" is theirs.)
+            "If the loop goes on through the `continue` at L9, i goes out of scope here.",
+            "If the loop ends through the `break` at L10, row goes out of scope here; row's resource is dropped here",
+        ],
+        must_not_contain: &[
+            "If the loop goes on through the `continue` at L9, j goes out of scope here.",
+            "If the loop ends through the `break` at L10, j goes out of scope here.",
+        ],
+    },
+    // crfix3 (CR23): `s.value == "a"` only runs when `y.len() < 10` is true.
+    // (The qualified lines read "If `y.len() < 10` is true: …", which this
+    // harness's tag stripping cuts at the `<`; the false unqualified and
+    // If-path forms are forbidden instead.)
+    TooltipExpect {
+        name: "crfix3_cond_and_legs",
+        must_contain: &[],
+        must_not_contain: &[
+            "=s.value's resource is immutably borrowed by ==; s.value is read-only while the borrow is live.",
+            "^On the If path: s.value's resource is no longer immutably borrowed",
+            "^On the If path: This borrow ends when the comparison",
+        ],
+    },
+    // crfix3 (CR18): a guarded arm's label carries its guard.
+    TooltipExpect {
+        name: "crfix3_guard_arm_label",
+        must_contain: &[
+            "On the Some(s) if s.len() > 3 path, the Some payload of o was moved to s at L6; on the Some(s) path, the Some payload of o was moved to s at L7; on the None path, nothing was moved out of o: None carries no payload. The borrow checker treats o as partly moved after the branches join, so o can't be used as a whole",
+        ],
+        must_not_contain: &["On the Some(s) path, the Some payload of o was moved to s at L6"],
+    },
+    TooltipExpect {
+        name: "match_guard_reads_binding",
+        must_contain: &["On the Some(t) if t.len() > 2 path: Move from the Some payload of opt to t."],
+        must_not_contain: &["On the Some(t) path, the Some payload of opt was moved to t at L4"],
+    },
+    TooltipExpect {
+        name: "match_guard_temporary_1167",
+        must_contain: &[
+            // (The guard's temporary is dropped once the guard has run,
+            // whether it was true or false: on both Some(c) arms' paths.)
+            "On the Some(c) and Some(c) if c.to_lowercase() == \"quit\" paths: (temporary), the temporary created by c.to_lowercase(), is dropped here.",
+        ],
+        must_not_contain: &["On the Some(c) path, the Some payload of cmd was moved to c at L8"],
+    },
+    // crfix3 (CR18): a pattern over several lines is labelled on one line.
+    TooltipExpect {
+        name: "crfix3_multiline_pattern_label",
+        must_contain: &["On the Some(s) path: Move from the Some payload of o to s."],
+        must_not_contain: &["Some(\n"],
+    },
+    // crfix3 (CR14, CR18b): `&v\n[0]` borrows v for first on the
+    // statement's last row, with the borrow arrow, as `&v[0]` does.
+    TooltipExpect {
+        name: "crfix3_index_borrow_two_lines",
+        must_contain: &[
+            "Immutable borrow from v to first",
+            "v is passed to the indexing v[0] by shared reference. The indexing v[0] may read it",
+        ],
+        must_not_contain: &["v [0]"],
+    },
+    // crfix3 (D71.3): an `if` without `else` has no Else path.
+    TooltipExpect {
+        name: "crfix3_if_no_else_label",
+        must_contain: &[
+            "If the condition is false: Move from s to t.",
+            "This segment is for the path where the condition is false.",
+        ],
+        must_not_contain: &["the Else path", "the else branch"],
+    },
+    // crfix3 (D71.3): an `if let` without `else` is where the pattern
+    // doesn't match (it has no condition to be false, and no Else path).
+    TooltipExpect {
+        name: "crfix3_if_let_no_else_label",
+        must_contain: &[
+            "On the If let path, field 1 of the Cons payload of list was moved to rest at L8; on the path where the pattern doesn't match, nothing was moved out of list. The borrow checker treats list as partly moved after the branches join, so list can't be used as a whole",
+            "This segment is for the path where the pattern doesn't match.",
+        ],
+        must_not_contain: &["the Else path", "the else branch", "the condition is false"],
+    },
+    // crfix3 (CR27): one period where the dead-loan note ("On this path,
+    // …") is joined to the scope end's sentence, not "at L5..".
+    TooltipExpect {
+        name: "box_rebox_contents_1423",
+        must_contain: &["s goes out of scope. No resource is dropped: its value was moved to Box::new() at L5. On this path, *b's value is dropped here."],
+        must_not_contain: &["at L5.."],
+    },
+    TooltipExpect {
+        name: "tuple_scrutinee_var_field_977",
+        must_contain: &["x goes out of scope. No resource is dropped: its value was moved out at L13. On this path, the initialized parts remaining in *b are dropped here."],
+        must_not_contain: &["at L13.."],
+    },
+    // crfix3 (CR30): `return S { a: s }` is one move of s, said once.
+    TooltipExpect {
+        name: "crfix3_return_struct_field_move",
+        must_contain: &["If the function returns through the `return` at L7: Move from s to field a of the return value for the caller."],
+        must_not_contain: &["the value previously taken from s is returned to"],
+    },
+    // crfix3 (D71.3): two `if`s without `else` in a row: the path where both
+    // are false is said by its clause, not by "Else / Else" nor the
+    // internal "condition false" token.
+    TooltipExpect {
+        name: "block_break_and_tail_move_1504",
+        must_contain: &["If both conditions are false: the value being prepared for t4 receives the value returned by String::from."],
+        must_not_contain: &["On the Else / Else path", "condition false /", "/ condition false"],
+    },
+    // crfix3 (D71.3): "(on the path where the condition is false)" is a path,
+    // and merges with "(on the If path)" for the same note.
+    TooltipExpect {
+        name: "edition2024/temporary_drop_if_let_no_else",
+        must_contain: &["On the If path and the path where the condition is false: (temporary 3), the temporary created by boxed(), is dropped here."],
+        must_not_contain: &["On the If and Else paths: (temporary 3)", "is dropped here (on the path where the condition is false)."],
+    },
 ];
 
 #[test]
@@ -34422,7 +34579,7 @@ fn is_end_qualifier(line: &str) -> bool {
     // (Each may carry the end's path qualifier, G3: "On the Else path: ",
     // "On the path that leaves the loop: ", "If the pattern doesn't
     // match: ", "On one path inside this macro invocation: ".)
-    let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern"))
+    let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern") || *q == "If the condition is false")
         .map_or(line, |(_, rest)| rest);
     // (cx-rv3-ends1: REL.C3's reason clauses, one per template, `end_why_line`.)
     line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
@@ -34474,6 +34631,8 @@ fn names_in(text: &str, name: &str) -> bool {
 fn lifecycle_clause_is(line: &str, text: &str) -> bool {
     let line = if line.starts_with("On the path that leaves the loop: ") {
         &line["On the path that leaves the loop: ".len()..]
+    } else if let Some(clause) = no_else_clause(line) {
+        clause
     } else if line.starts_with("On the ") {
         line.split_once(" path: ").map_or(line, |(_, clause)| clause)
     } else { line.strip_prefix("On an outgoing branch: ")
@@ -34494,10 +34653,17 @@ fn dots_listing_lifecycle(svg: &str, text: &str) -> Vec<(f64, f64)> {
 
 // A recovery-only dot may add its proven previous holder. A call dot
 // which also starts and ends another borrow is a different event.
+/// D71.3: the clause after the path qualifier of an `if` without `else`
+/// ("If the condition is false: …", "If the pattern doesn't match: …"),
+/// which names its path as "On the Else path: …" did.
+fn no_else_clause(line: &str) -> Option<&str> {
+    line.strip_prefix("If the condition is false: ").or_else(|| line.strip_prefix("If the pattern doesn't match: "))
+}
+
 fn dots_with_lifecycle(svg: &str, text: &str) -> Vec<(f64, f64)> {
     dots_where(svg, |lines| lines.iter().any(|line| lifecycle_clause_is(line, text))
         && lines.iter().filter(|line| !is_approx_note(line)).all(|line| {
-            let clause = if line.starts_with("On the ") {
+            let clause = if let Some(clause) = no_else_clause(line) { clause } else if line.starts_with("On the ") {
                 line.split_once(" path: ").map_or(line.as_str(), |(_, clause)| clause)
             } else { line.as_str() };
             lifecycle_clause_is(line, text) || clause.starts_with("This loan was held in ")
@@ -34886,10 +35052,11 @@ fn a_reused_name_keeps_the_earlier_borrows_end() {
         let ends = dots_listing_lifecycle(&timeline, &format!("{var}'s resource is no longer immutably borrowed"));
         assert!(ends.iter().any(|d| (d.1 - end_row).abs() < 1.0),
             "{var}: the earlier borrow doesn't end on its row (y={end_row}): {ends:?}");
-        // The renderer also ends the `if let` scrutinee's loan on the Else
-        // path at the join, labelled with that path: a different path's
-        // end, not a second one.
-        let other_path = dots_where(&timeline, |l| l.iter().any(|t| *t == format!("On the Else path: {var}'s resource is no longer immutably borrowed")));
+        // The renderer also ends the `if let` scrutinee's loan on the
+        // implicit-else path at the join, labelled with that path (D71.3:
+        // "If the pattern doesn't match: …"): a different path's end, not
+        // a second one.
+        let other_path = dots_where(&timeline, |l| l.iter().any(|t| *t == format!("If the pattern doesn't match: {var}'s resource is no longer immutably borrowed")));
         let early: Vec<_> = ends.iter().filter(|d| d.1 > end_row + 1.0 && d.1 < next_row - 1.0)
             .filter(|d| !(other_path.contains(d))).collect();
         assert!(early.is_empty(), "{var}: unborrowed again at {early:?}, between the borrow's end (y={end_row}) and the next event (y={next_row})");
@@ -43744,7 +43911,8 @@ fn a_reference_out_of_a_loop_is_returned_at_the_receivers_last_use() {
     // end shares the join's mark; geoC words the release by its holder.)
     let end = rv_elements(&tl, "d@L42:dot:branch_join+conditional_release");
     assert_eq!(end.len(), 1);
-    assert_review_title(&end[0].1, &["On the Else path", "k's mutable borrow of d ends"], &["On the If path"]);
+    // (D71.3: the `if` has no `else`: "If the condition is false".)
+    assert_review_title(&end[0].1, &["If the condition is false", "k's mutable borrow of d ends"], &["On the If path", "On the Else path"]);
     assert_eq!(rv_elements(&tl, "d@L45:dot:mutable_reacquire")[0].3.0,
         code_row_y(&code, "println!(\"in loop: {}\", r);"));
 }
@@ -44496,7 +44664,8 @@ fn write_through_mut_ref_to_ref_ends_its_line_at_the_last_use() {
     // dead on that path, D12).
     let write_end = rv_elements(&timeline, "p@L57:dot:acquire+mutable_die");
     assert_eq!(write_end[0].3.0, code_row_y(&code, "*p = &e;"));
-    check_review_tip(&timeline, "o@L58:dot:conditional_release", &["On the Else path, p's mutable borrow of o ends"], &[]);
+    // (D71.3: the `if` has no `else`.)
+    check_review_tip(&timeline, "o@L58:dot:conditional_release", &["If the condition is false, p's mutable borrow of o ends"], &["On the Else path"]);
     assert!(rv_elements(&timeline, "p@L59").iter().all(|(id, ..)| !id.contains(":line:")));
 }
 
@@ -50086,7 +50255,8 @@ fn nested_pattern_returns_from_its_live_holder_1392() {
     // "moved in at least one branch" (single renderer).
     let _ = retired("may be partially moved above");
     check_review_tip(&svg, "k2@L34:dot:loan_end+move+branch_join",
-        &["Part of k2's value (the Some payload of k2) is moved to x", "On the Else path: This mutable borrow ends here"],
+        // (D71.3: the `if let` has no `else`.)
+        &["Part of k2's value (the Some payload of k2) is moved to x", "If the pattern doesn't match: This mutable borrow ends here"],
         &["moved in at least one branch"]);
     check_review_tip(&svg, "k2@L35-37:line:", &["Part of k2 may have been moved out, so k2 can't be used as a whole"], &[]);
     forbid_on(&svg, "k2@L35", &["moved in at least one branch"]);
@@ -50207,7 +50377,8 @@ fn review_skipped_constructor_does_not_return_a_loan() {
     // the paths where the loan exists (the Else path's holder h, the If let
     // path's m), and b's stroke after it holds a copyable value.
     let _ = &doc;
-    check_review_tip(&svg, "b@L6:dot:mutable_reacquire", &["On the Else and If let paths: b's value is no longer mutably borrowed"], &[]);
+    // (D71.3: the `if let` has no `else`; the two paths' ends merge.)
+    check_review_tip(&svg, "b@L6:dot:mutable_reacquire", &["On the If let path and the path where the pattern doesn't match: b's value is no longer mutably borrowed"], &["On the Else"]);
     check_review_tip(&svg, "b@L6-7:line:full_privilege", &["b holds a copyable value"], &["borrowed"]);
 }
 
@@ -51889,7 +52060,8 @@ fn pattern_return_and_empty_arm_end_separately_1884() {
         // (intU9: the `if let`'s non-matching edge, ends1's Else label.)
         // (lfO: the hand-off in plain words, never the jargon "A holder stops
         // keeping this loan live".)
-        check_review_tip(&svg, "o@L184:dot:borrow_end+hold_end", &["On the Else path", "the borrow goes on through another reference", "caller's borrow continues at least until the call returns"],
+        // (D71.3: an `if let` without `else`.)
+        check_review_tip(&svg, "o@L184:dot:borrow_end+hold_end", &["If the pattern doesn't match", "the borrow goes on through another reference", "caller's borrow continues at least until the call returns"],
             &["On an outgoing branch", "holder stops keeping this loan live"]);
         check_review_tip(&svg, "s@L180:dot:", &["after passing it to m", "borrow continues"], &["s's immutable borrow ends"]);
         return;
@@ -52508,7 +52680,8 @@ fn p4_review_guarded_arms_leave_different_values() {
     // D39: retired; geometry (old layout): a one-line match gets one
     // path-labelled dot per column on its row (D40.2), not a row per arm.
     // The differing exits are stated with their paths instead.
-    check_review_tip(&svg, "s@L45:dot:acquire+move", &["On the Some(s) path: Move from the Some payload of v to s"], &[]);
+    // (CR18: the guarded arm's label carries its guard.)
+    check_review_tip(&svg, "s@L45:dot:acquire+move", &["On the Some(s) if c path: Move from the Some payload of v to s"], &[]);
     check_review_tip(&svg, "other@L45:dot:move", &["other's resource is moved into drop, which drops it (on the _ path)"], &[]);
 }
 
@@ -53227,7 +53400,8 @@ fn p4_write_review_untaken_destructuring_arm_keeps_field_ownership() {
         // explains the still-held value on paths that did not move it.
         let fork = row - 2;
         check_review_tip(&svg, &format!("r.a@L{fork}-{row}:branch_line:full_privilege_gray"),
-            &["else branch"], &["moved out"]);
+            // (D71.3: the arm's `if` has no `else`.)
+            &["the path where the condition is false"], &["moved out", "else branch"]);
         check_review_tip(&svg, &format!("r.a@L{row}:dot:branch_join"),
             &["If the branch that ran didn't move it", "resource still held", "it is dropped there"], &[]);
     }
@@ -54162,7 +54336,8 @@ fn fieldless_join_keeps_ownership_explanation_1884() {
         check_review_tip(&svg, "v@L6-7:branch_line:full_privilege#2", &["leads from the None branch", "v is the owner of the resource"], &["mutably borrowed by y"]);
         check_review_tip(&svg, "third@L6-7:line:full_privilege", &["third isn't a reference itself", "third holds a copyable value"], &["mutably borrowed by y"]);
         let svg = run_with_local_backend("assign_branch_vec_holder_1477").timeline_panel_string();
-        check_review_tip(&svg, "s1@L55-57:branch_line:full_privilege_gray", &["else branch"], &["mutably borrowed by y"]);
+        // (D71.3: an `if let` without `else`.)
+        check_review_tip(&svg, "s1@L55-57:branch_line:full_privilege_gray", &["the path where the pattern doesn't match"], &["mutably borrowed by y", "else branch"]);
         check_review_tip(&svg, "s1@L57-58:line:full_privilege", &["s1 is the owner of the resource"], &["mutably borrowed by y"]);
         return;
     }
@@ -58420,7 +58595,8 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     // On c's true successor the inner else-if test still reads r.
     // (Single mode draws no hover underlines: its skip stroke names the
     // branch only, and must not mention underlined code, gd1.)
-    let skip = "This segment is for the else branch.";
+    // (D71.3: the inner `else if` has no final `else`.)
+    let skip = "This segment is for the path where the condition is false.";
     let forbidden: &[&str] = &["underlined code"];
     check_review_tip(&svg, "e@L38-43:branch_line:full_privilege_gray", &[skip], forbidden);
     check_review_tip(&svg, "e@L38-39:branch_line:partial_privilege#2",
@@ -64362,9 +64538,10 @@ fn single_terminal_clauses_bind_their_exit() {
     // a is dropped; if the body runs, a was moved into consume (Drop
     // control: "drop a" without "consume" when the test fails). Each is
     // stated on its own path, not as two contradicting unconditional ends.
-    for (fixture, row, call) in [("edition2024/if_let_chain_no_else_move", 12, 11), ("edition2024/if_let_chain_else_move", 16, 15)] {
+    // (D71.3: a chain without `else` says "If the condition is false".)
+    for (fixture, row, call, other) in [("edition2024/if_let_chain_no_else_move", 12, 11, "If the condition is false"), ("edition2024/if_let_chain_else_move", 16, 15, "On the Else path")] {
         let marks = dot_clauses(&svg(fixture), "a", row);
-        assert!(any(&marks, "On the Else path, a goes out of scope. Its resource is dropped."), "{fixture}: {marks:?}");
+        assert!(any(&marks, &format!("{other}, a goes out of scope. Its resource is dropped.")), "{fixture}: {marks:?}");
         assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume() at L{call}.")), "{fixture}: {marks:?}");
         assert!(!any(&marks, "a goes out of scope. Its resource is dropped."), "{fixture}: an unconditional drop contradicts the move: {marks:?}");
     }
@@ -67190,7 +67367,8 @@ fn cn1_census_producers_state_their_facts() {
     check_review_tip(&svg, "take>n@L14:fn:", &["The value created by vec! is passed to take"], &[]);
     // (REL.R2: the call's borrow ends on the path where the pattern doesn't
     // match; the binding y is never bound there.)
-    check_review_tip(&svg, "v@L21:dot:static_reacquire", &["On the Else path: This is the end of the borrow get took"], &["borrow y took"]);
+    // (D71.3: an `if let` without `else`: "If the pattern doesn't match".)
+    check_review_tip(&svg, "v@L21:dot:static_reacquire", &["If the pattern doesn't match: This is the end of the borrow get took"], &["borrow y took", "On the Else path"]);
     // (A tuple's parts go only where each field goes.)
     check_review_tip(&svg, "x>s@L25:arrow:", &["Move from x to s"], &[]);
     check_review_tip(&svg, "y>t@L25:arrow:", &["Move from y to t"], &[]);
@@ -67400,7 +67578,8 @@ fn cn2_a_guards_false_edge_and_its_binding_are_named() {
 // .. }" into "P { a, . }"); the doubled period it removes follows a word.
 #[test]
 fn cn2_a_patterns_rest_survives_the_sentence_joiner() {
-    cn2_pin("partial_move_one_arm_struct", "p.a@L18:dot", &["On the P { a, .. } path: p.a's resource is no longer immutably borrowed"],
+    // (CR18: the guarded arm's label carries its guard, `if c`.)
+    cn2_pin("partial_move_one_arm_struct", "p.a@L18:dot", &["On the P { a, .. } if c path: p.a's resource is no longer immutably borrowed"],
         &["P { a, . }"]);
 }
 
@@ -67713,6 +67892,47 @@ fn tr1_the_transfer_census_types_each_class() {
         assert!(!items.is_empty(), "{fixture}: no {class} census item for {var}");
         assert!(items.iter().all(|j| j.missing.is_empty()), "{fixture}: {class} transfer of {var} unstated: {items:#?}");
     }
+}
+
+/// crfix3 (CR14, O23): a desugared call's result folded into the written
+/// place's own transfer (`&v[0]`'s `Index::index` result into v's borrow
+/// for first) is resolved only where that borrow is on the result's row and
+/// the destination's dot is there (`fold_dest`, judged as
+/// `census:fold_target`). The base split `&v\n[0]` over two rows (v's lend
+/// at L6, first's acquire at L7) and still counted the fold as stated; it
+/// also recorded no `fold_dest`. Mutation controls: the same records
+/// against an SVG whose first@L7 dot is moved off L7, and with the plugin's
+/// disposition flagged, must both be missing.
+#[test]
+fn crfix3_census_fold_target_is_on_the_borrows_row() {
+    use common::contract::check;
+    let fixture = "crfix3_index_borrow_two_lines";
+    let rv = run_with_local_backend(fixture);
+    let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
+    let item = contract["census"].as_array().into_iter().flatten()
+        .find(|c| c["rule"] == "CENSUS.RESULT" && c["status"].as_str().is_some_and(|s| s.ends_with("folded:index")))
+        .unwrap_or_else(|| panic!("{fixture}: no folded:index result census item"));
+    assert_eq!(item["fold_dest"], serde_json::json!(["first", 7]), "{fixture}: fold destination: {item:#}");
+    assert_eq!(item["disposition"], "folded:index", "{fixture}: the borrow and the result are on one row: {item:#}");
+    let fold_items = |svg: &str, contract: &serde_json::Value| -> Vec<common::contract::Judged> {
+        check(fixture, svg, contract).into_iter().filter(|j| j.kinds.iter().any(|k| k == "census:fold_target")).collect()
+    };
+    let svg = rv.timeline_panel_string();
+    let judged = fold_items(&svg, contract);
+    assert!(!judged.is_empty() && judged.iter().all(|j| j.missing.is_empty()), "{fixture}: fold target unstated: {judged:#?}");
+    // (Control 1: first's dot moved off the fold's row.)
+    let id = svg.find("data-rv-id=\"first@L7:dot").expect("first@L7 dot");
+    let (open, close) = (svg[..id].rfind('<').unwrap(), id + svg[id..].find('>').unwrap());
+    let tag = svg[open..close].replacen("data-rv-line=\"7\"", "data-rv-line=\"6\"", 1);
+    assert_ne!(tag, svg[open..close], "the dot carries data-rv-line=\"7\"");
+    let moved = format!("{}{}{}", &svg[..open], tag, &svg[close..]);
+    assert!(fold_items(&moved, contract).iter().any(|j| !j.missing.is_empty()), "{fixture}: a fold whose destination has no dot on its row passed");
+    // (Control 2: the plugin's own verdict, as the base layout gets it.)
+    let mut flagged = contract.clone();
+    for c in flagged["census"].as_array_mut().unwrap().iter_mut().filter(|c| c["fold_dest"].is_array()) {
+        c["disposition"] = serde_json::json!("unresolved:fold_target(folded:index)");
+    }
+    assert!(fold_items(&svg, &flagged).iter().any(|j| !j.missing.is_empty()), "{fixture}: an unresolved fold target passed");
 }
 
 /// The arrows of a timeline whose id starts with `prefix` (`#n` suffixes
@@ -68942,7 +69162,8 @@ fn geow2_a_panic_arm_departs_with_its_drop_on_its_own_lane() {
     let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
     check_review_tip(&svg, "v@L3:dot:", &["v has a separate timeline path for each branch of this conditional"], &[]);
     check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"], &[]);
-    check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the else branch."], &["panic"]);
+    // (D71.3: `if v.len() > 100 { panic!(..) }` has no `else`.)
+    check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the path where the condition is false."], &["panic", "else branch"]);
     check_review_tip(&svg, "v@L5:dot:", &["A branch exits without reaching this join"], &[]);
     assert!(rv_elements_by_id(&svg, "v@L4-").is_empty(), "no stroke of v goes on below its drop at L4");
     for fixture in ["book/c9_06_panic_branch", "exit_panic_drops", "match_diverging_arm", "assign_diverging_rhs_1142", "exit_if_no_else_panic"] {

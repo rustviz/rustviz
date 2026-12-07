@@ -360,9 +360,10 @@ impl<C> Mark<'_, C> {
     }
 
     /// What it covers, a little wider: two marks whose boxes don't meet
-    /// can't lie on each other.
+    /// can't lie on each other. (CR46: its whole path, hop arcs too, as
+    /// `path_points` gives it, and its logo.)
     fn bounds(&self) -> (f64, f64, f64, f64) {
-        let pts = self.pieces.iter().flat_map(|&(p, q)| [p, q]).chain(self.tri.iter().copied())
+        let pts = self.path_points()
             .chain(self.logo.into_iter().flat_map(|(x, y)| [(x - 1.0, y - 15.0), (x + 11.0, y + 3.0)]));
         pts.fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
             |b, p| (b.0.min(p.0 - 3.0), b.1.min(p.1 - 3.0), b.2.max(p.0 + 3.0), b.3.max(p.1 + 3.0)))

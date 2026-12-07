@@ -1021,6 +1021,24 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             if !ok && !targets.is_empty() {
                 info.push(format!("targets: {}", targets.iter().map(|(v, l, ..)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
             }
+            // CR14 (O23): a fold into a mark is accepted only where the
+            // destination's own dot is on the row the fold states it on
+            // (`fold_dest`); the plugin already marks one whose destination
+            // has no boundary there `unresolved:fold_target`. Counted apart
+            // from the statement check, as `census:fold_target`.
+            if let Some(dest) = c["fold_dest"].as_array() {
+                let (dvar, dline) = (dest.first().and_then(|v| v.as_str()).unwrap_or(""), dest.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as usize);
+                let on_row = marks.iter().any(|m| m.elem == "dot" && m.line == dline && root(&m.var) == root(dvar));
+                let flagged = c["disposition"].as_str().is_some_and(|d| d.starts_with("unresolved:fold_target"));
+                // (Its own rule, CENSUS.FOLD, so the per-rule tallies count it
+                // apart from the item's CENSUS.TRANSFER / CENSUS.RESULT.)
+                let q = ("CENSUS.FOLD".to_owned(), "census:fold_target".to_owned(), "fold_target".to_owned(), vec![from.to_owned(), dvar.to_owned(), status.clone()]);
+                out.push(Judged {
+                    fixture: fixture.to_owned(), elem: "census".to_owned(), var: var.clone(), line: dline, line_end: None, kinds: vec!["census:fold_target".to_owned()],
+                    text: status.clone(), required: vec![q.clone()], missing: if on_row && !flagged { Vec::new() } else { vec![q] },
+                    forbidden: Vec::new(), info: vec![format!("fold destination {dvar}@L{dline}{}", if on_row { "" } else { ": no dot there" })],
+                });
+            }
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None, kinds: vec![kind],
                 text: status.clone(), required: vec![req.clone()], missing: if ok { Vec::new() } else { vec![req] },

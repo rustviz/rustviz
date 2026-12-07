@@ -160,7 +160,13 @@ fn parse(text: &str) -> (Vec<Label>, String, bool) {
     let mut labels = Vec::new();
     let mut body = text.to_owned();
     let mut suffix = false;
-    if let Some(rest) = text.strip_prefix("On the ") {
+    // (D71.3: an `if` without `else`'s path, "If the condition is false: …",
+    // is an arm's path like "On the If path: …", and merges with it.)
+    if let Some((label, rest)) = crate::svg_generator::hover_messages::no_else_lead(text) {
+        labels.push(Label::Path(label.to_owned()));
+        body = rest.to_owned();
+    }
+    if let (true, Some(rest)) = (labels.is_empty(), text.strip_prefix("On the ")) {
         // ("On the `If` path: …", "On the `If` and `Else` paths: …")
         let one = find_top(rest, " path: ").map(|i| (i, " path: ".len(), false));
         let many = find_top(rest, " paths: ").map(|i| (i, " paths: ".len(), true));
@@ -199,7 +205,18 @@ fn parse(text: &str) -> (Vec<Label>, String, bool) {
             }
         }
     }
-    // ("… is returned to the caller (on the `If` path).")
+    // ("… is returned to the caller (on the `If` path)."; D71.3: "… (on
+    // the path where the condition is false).")
+    if labels.is_empty() {
+        use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
+        let trimmed = no_period(&body).to_owned();
+        if let Some((label, head)) = [NO_ELSE_ARM, NO_ELSE_LET_ARM].into_iter().find_map(|label|
+            Some((label, trimmed.strip_suffix(&format!(" (on the path where {})", no_else_case(label)?))?.to_owned()))) {
+            labels.push(Label::Path(label.to_owned()));
+            body = format!("{head}.");
+            suffix = true;
+        }
+    }
     if labels.is_empty() {
         let trimmed = no_period(&body).to_owned();
         if let Some(head) = trimmed.strip_suffix(" path)") {
@@ -232,10 +249,25 @@ fn render(note: &Note) -> String {
     let paths: Vec<String> = note.labels.iter().filter_map(|l| match l { Label::Path(p) => Some(p.clone()), _ => None }).collect();
     let phrases: Vec<String> = note.labels.iter().filter_map(|l| match l { Label::Phrase(p, _) => Some(p.clone()), _ => None }).collect();
     let comma = matches!(note.labels.as_slice(), [Label::Phrase(_, true)]);
-    let text = match (paths.as_slice(), phrases.as_slice()) {
-        ([], []) => note.body.clone(),
-        ([one], []) if note.suffix => format!("{} (on the {one} path).", no_period(&note.body)),
-        ([], [one]) if comma => format!("{one}, {}", lower_first(&note.body)),
+    // (D71.3: the path of an `if` without `else` is named by its clause,
+    // after the written arms': "On the If let path and the path where the
+    // pattern doesn't match: …"; alone, "If the pattern doesn't match: …".)
+    let no_else = paths.iter().find_map(|p| crate::svg_generator::data::no_else_case(p));
+    let paths: Vec<String> = paths.iter().filter(|p| crate::svg_generator::data::no_else_case(p).is_none()).cloned().collect();
+    let text = match (paths.as_slice(), phrases.as_slice(), no_else) {
+        ([], [], Some(case)) if note.suffix => format!("{} (on the path where {case}).", no_period(&note.body)),
+        (_, _, Some(case)) => {
+            let lead = match paths.len() {
+                0 => format!("If {case}"),
+                1 => format!("On the {} path and the path where {case}", paths[0]),
+                _ => format!("On the {} paths and the path where {case}", and_list(&paths)),
+            };
+            let rest = phrases.iter().map(|p| format!(", and {}", lower_first(p))).collect::<String>();
+            format!("{lead}{rest}: {}", note.body)
+        }
+        ([], [], None) => note.body.clone(),
+        ([one], [], None) if note.suffix => format!("{} (on the {one} path).", no_period(&note.body)),
+        ([], [one], None) if comma => format!("{one}, {}", lower_first(&note.body)),
         _ => {
             let mut parts = Vec::new();
             match paths.len() {
@@ -831,6 +863,23 @@ mod tests {
             format!("• On the Else and If paths: {x}'s last use of the caller's shared reference in this function; the caller's borrow continues at least until the call returns"),
             format!("• On the {} path: {x} is returned to the caller.", c("If")),
         ]);
+    }
+
+    // crfix3 (D71.3): the implicit-else path's suffix, "(on the path where
+    // the condition is false)", is a path like "(on the If path)": the same
+    // note on both is stated once, naming both.
+    #[test]
+    fn implicit_else_suffix_merges_with_a_written_path() {
+        let t = c("(temporary)");
+        let lines = vec![
+            format!("{t}, the temporary created by make(), is dropped here (on the If path)."),
+            format!("{t}, the temporary created by make(), is dropped here (on the path where the condition is false)."),
+        ];
+        assert_eq!(consolidate(lines), vec![
+            format!("On the If path and the path where the condition is false: {t}, the temporary created by make(), is dropped here."),
+        ]);
+        let alone = vec![format!("{t} is dropped here (on the path where the pattern doesn't match).")];
+        assert_eq!(consolidate(alone.clone()), alone);
     }
 
     #[test]

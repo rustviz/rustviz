@@ -57,6 +57,12 @@ pub fn finish_tooltips(svg: &str) -> String {
         let (head, tail) = rest.split_at(i + KEY.len());
         out.push_str(head);
         let end = tail.find('"').unwrap_or(tail.len());
+        // CR39: what reaches the attribute is shown text. A control
+        // character is invalid in XML 1.0 (`\x01`-`\x04` are internal
+        // separators), and a `SCOPE_MARK` is a column-name disambiguator the
+        // student must never see; either one is a producer bug.
+        assert!(!tail[..end].chars().any(|c| c < '\u{20}' || c == crate::expr_visitor_utils::SCOPE_MARK),
+            "a tooltip leaks a control character or SCOPE_MARK: {:?}", &tail[..end]);
         out.push_str(&capitalize_note_starts(&tail[..end]));
         rest = &tail[end..];
     }
@@ -2475,17 +2481,99 @@ fn arm_name_html(label: &str) -> String {
 
 /// A dashed arm stretch that has no other arm's code to underline.
 pub fn state_inactive_arm_unlit(label: &str) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { return format!("This segment is for the path where {case}."); }
     format!("This segment is for the {} branch.", arm_name_html(label))
 }
 
 /// The diagonal from the parent's column into an arm's column. It
 /// underlines nothing (#843).
 pub fn state_arm_split(label: &str) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { return format!("This segment leads into the path where {case}."); }
     format!("This segment leads into the {} branch.", arm_name_html(label))
+}
+
+/// D71.3: "On the X path" for an arm's label (`labels` joined by " / ",
+/// each rendered by `name`), and for the path of an `if` with no `else`
+/// (`NO_ELSE_ARM`) "If the condition is false" (an `if let`'s,
+/// `NO_ELSE_LET_ARM`: "If the pattern doesn't match").
+pub fn on_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+    let mut out = String::new();
+    for part in no_else_parts(labels) {
+        match (out.is_empty(), part) {
+            (true, PathPart::Written(w)) => out = format!("On the {} path", name(&w)),
+            (false, PathPart::Written(w)) => out += &format!(", on the {} path", name(&w)),
+            (true, PathPart::Case(c)) => out = format!("If {c}"),
+            (false, PathPart::Case(c)) => out += &format!(", if {c}"),
+        }
+    }
+    out
+}
+
+/// D71.3: "the X path" inside a sentence ("on the X path"), as
+/// `on_arm_path`: "the path where the condition is false", "the X path
+/// where the condition is false", "the path where the condition is
+/// false, then the If path".
+pub fn the_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+    let mut out = String::new();
+    for part in no_else_parts(labels) {
+        match (out.is_empty(), part) {
+            (true, PathPart::Written(w)) => out = format!("the {} path", name(&w)),
+            (false, PathPart::Written(w)) => out += &format!(", then the {} path", name(&w)),
+            (true, PathPart::Case(c)) => out = format!("the path where {c}"),
+            (false, PathPart::Case(c)) => out += &format!(" where {c}"),
+        }
+    }
+    out
+}
+
+/// The implicit-else label (`data::NO_ELSE_ARM`, `NO_ELSE_LET_ARM`) whose
+/// `on_arm_path` words, "If the condition is false: ", start `line`, and
+/// what follows them.
+pub fn no_else_lead(line: &str) -> Option<(&'static str, &str)> {
+    use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
+    [NO_ELSE_ARM, NO_ELSE_LET_ARM].into_iter().find_map(|label| {
+        let rest = line.strip_prefix("If ")?.strip_prefix(no_else_case(label)?)?.strip_prefix(": ")?;
+        Some((label, rest))
+    })
+}
+
+/// One run of a path's labels: written arm labels (rejoined by " / ")
+/// or the implicit-else paths between them, said as a clause.
+enum PathPart { Written(String), Case(String) }
+
+/// `labels` (joined by " / ") as runs of written labels and of
+/// implicit-else labels (`data::no_else_case`). A run of several
+/// implicit-else labels, nested `if`s without `else`, is one clause:
+/// "both conditions are false", "neither pattern matches".
+fn no_else_parts(labels: &str) -> Vec<PathPart> {
+    use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
+    fn case(run: &[&str]) -> String {
+        let conds = run.iter().filter(|l| **l == NO_ELSE_ARM).count();
+        let pats = run.iter().filter(|l| **l == NO_ELSE_LET_ARM).count();
+        let cond = match conds { 0 => None, 1 => Some("the condition is false".to_owned()), 2 => Some("both conditions are false".to_owned()), n => Some(format!("all {n} conditions are false")) };
+        let pat = match pats { 0 => None, 1 => Some("the pattern doesn't match".to_owned()), 2 => Some("neither pattern matches".to_owned()), _ => Some("none of the patterns match".to_owned()) };
+        match (cond, pat) {
+            (Some(c), Some(p)) => format!("{c} and {p}"),
+            (Some(c), None) => c,
+            (None, Some(p)) => p,
+            (None, None) => no_else_case(run[0]).unwrap_or_default().to_owned(),
+        }
+    }
+    let mut parts = Vec::new();
+    let segs: Vec<&str> = labels.split(" / ").collect();
+    let mut i = 0;
+    while i < segs.len() {
+        let implicit = no_else_case(segs[i]).is_some();
+        let j = (i..segs.len()).find(|&j| no_else_case(segs[j]).is_some() != implicit).unwrap_or(segs.len());
+        parts.push(if implicit { PathPart::Case(case(&segs[i..j])) } else { PathPart::Written(segs[i..j].join(" / ")) });
+        i = j;
+    }
+    parts
 }
 
 /// The diagonal from an arm's column to the join (#843).
 pub fn state_arm_join(label: &str) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { return format!("This segment leads from the path where {case} to where the paths join."); }
     format!(
         "This segment leads from the {} branch to where the branches join.",
         arm_name_html(label)
@@ -5657,5 +5745,32 @@ pub(crate) fn projected_call_result(
         Some(_) => format!("{destination} receives a shared reference to {value}; the data is not copied"),
         None if copied => format!("Copy of {value} to {destination}"),
         None => format!("Move of {value} to {destination}"),
+    }
+}
+
+#[cfg(test)]
+mod implicit_else_path_tests {
+    use super::{on_arm_path, the_arm_path};
+    use crate::svg_generator::data::{NO_ELSE_ARM, NO_ELSE_LET_ARM};
+
+    fn n(s: &str) -> String { s.to_owned() }
+
+    // D71.3 (crfix3): an implicit-else label anywhere in a path is said
+    // as its clause, never by its internal token ("condition false").
+    #[test]
+    fn implicit_else_labels_are_said_as_clauses_wherever_they_sit() {
+        let path = |ls: &[&str]| ls.join(" / ");
+        assert_eq!(on_arm_path(NO_ELSE_ARM, n), "If the condition is false");
+        assert_eq!(on_arm_path(NO_ELSE_LET_ARM, n), "If the pattern doesn't match");
+        assert_eq!(on_arm_path(&path(&["If", NO_ELSE_ARM]), n), "On the If path, if the condition is false");
+        assert_eq!(on_arm_path(&path(&[NO_ELSE_ARM, "If"]), n), "If the condition is false, on the If path");
+        assert_eq!(on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM]), n), "If both conditions are false");
+        assert_eq!(on_arm_path(&path(&["Else", "If"]), n), "On the Else / If path");
+        assert_eq!(the_arm_path(&path(&["If let", NO_ELSE_ARM]), n), "the If let path where the condition is false");
+        assert_eq!(the_arm_path(&path(&[NO_ELSE_ARM, "If let"]), n), "the path where the condition is false, then the If let path");
+        assert_eq!(the_arm_path(&path(&[NO_ELSE_LET_ARM, NO_ELSE_LET_ARM]), n), "the path where neither pattern matches");
+        for s in [on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM, "If"]), n), the_arm_path(&path(&["Else", NO_ELSE_LET_ARM, "0"]), n)] {
+            assert!(!s.contains(NO_ELSE_ARM) && !s.contains(NO_ELSE_LET_ARM), "{s}");
+        }
     }
 }

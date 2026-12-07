@@ -1245,6 +1245,26 @@ pub enum BranchType {
 /// The label of an `if let`'s first arm (the one its pattern matched),
 /// in place of "If".
 pub const IF_LET_ARM: &str = "If let";
+/// D71.3: the arm label of an `if` with no `else`: the path where its
+/// condition is false, which no written `else` names. Sentences say "If
+/// the condition is false" (`hover_messages::on_arm_path`), never "On the
+/// Else path".
+pub const NO_ELSE_ARM: &str = "condition false";
+/// D71.3 for an `if let` with no `else`: the path where its pattern
+/// doesn't match ("If the pattern doesn't match"); an `if let` has no
+/// boolean condition to be false.
+pub const NO_ELSE_LET_ARM: &str = "pattern unmatched";
+
+/// The clause an implicit-else arm label (`NO_ELSE_ARM`,
+/// `NO_ELSE_LET_ARM`) is said by ("If {it}", "the path where {it}"), or
+/// None for a written arm.
+pub fn no_else_case(label: &str) -> Option<&'static str> {
+    match label {
+        NO_ELSE_ARM => Some("the condition is false"),
+        NO_ELSE_LET_ARM => Some("the pattern doesn't match"),
+        _ => None,
+    }
+}
 
 impl BranchType {
     pub fn get_start_end(&self, index: usize) -> (usize, usize) {

@@ -485,7 +485,7 @@ fn has_glue<'tcx>(
 /// when it is long, its callee with the arguments elided (`f(…)`), never
 /// cut inside a token or a string literal.
 fn shorten_expression(text: &str) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".").replace("( ", "(").replace(" )", ")");
+    let text = crate::utils::one_line(&text).replace(" .", ".").replace("( ", "(").replace(" )", ")");
     if text.chars().count() <= 60 { return text; }
     match text.find('(') {
         Some(open) if text[..open].chars().count() <= 55

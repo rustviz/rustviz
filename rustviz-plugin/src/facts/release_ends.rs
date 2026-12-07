@@ -205,7 +205,7 @@ pub(crate) fn entry_tests(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, a
     let mut tests = Vec::new();
     leaves(cond, &mut tests);
     let snippet = |span: rustc_span::Span| tcx.sess.source_map().span_to_snippet(span).ok()
-        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|t| crate::utils::one_line(&t))
         .filter(|t| t.len() <= 30 && !t.contains('`') && !span.from_expansion());
     let mut switches: Vec<Location> = facts.switches.iter()
         .filter(|s| s.branch == Some(arm.branch) && s.arm == Some(arm.index)).map(|s| s.edge.switch).collect();
@@ -245,7 +245,7 @@ fn guard_fails(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, to: Option<Locati
                 let guard = arm.guard?;
                 if super::is_macro_expansion(guard.span) || guard.span.from_expansion() { return None; }
                 let snippet = tcx.sess.source_map().span_to_snippet(guard.span).ok()
-                    .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .map(|t| crate::utils::one_line(&t))
                     .filter(|t| t.len() <= 30 && !t.contains('`'));
                 let words = match snippet {
                     Some(t) => format!("the guard `{t}` is false"),
@@ -283,7 +283,7 @@ pub(crate) fn guard_binding_loan(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location,
     let guard = arms.found?.guard?;
     if guard.span.from_expansion() { return None; }
     let snippet = tcx.sess.source_map().span_to_snippet(guard.span).ok()
-        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|t| crate::utils::one_line(&t))
         .filter(|t| t.len() <= 30 && !t.contains('`'));
     Some((name, snippet))
 }
@@ -304,6 +304,36 @@ pub(crate) fn in_let_chain(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path:
     path.kind == PathKind::Chain
         && tcx.hir_parent_iter(body.location_to_hir_id(at)).any(|(id, node)| format!("{:?}", id.local_id) == path.branch
             && matches!(node, rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Binary(_, l, _), .. }) if contains_let(l)))
+}
+
+/// CR23: whether the chain part `path` (`chain_path` at `at`) is a part
+/// of an `if`'s boolean condition (`if a && s == "x"`, no `let`): it runs
+/// before either arm is entered, on the way into the `else` too, so no
+/// arm's label is its path.
+pub(crate) fn in_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path: &PathId) -> bool {
+    use rustc_hir::{BinOpKind, ExprKind, Node};
+    if path.kind != PathKind::Chain { return false; }
+    let mut chain = None;
+    for (id, node) in tcx.hir_parent_iter(body.location_to_hir_id(at)) {
+        if chain.is_none() {
+            if format!("{:?}", id.local_id) == path.branch { chain = Some(id); }
+            continue;
+        }
+        let Node::Expr(e) = node else { return false };
+        match e.kind {
+            // (The condition's own `&&`/`||`, `!` and drop scope.)
+            ExprKind::Binary(op, ..) if matches!(op.node, BinOpKind::And | BinOpKind::Or) => {}
+            ExprKind::Unary(rustc_hir::UnOp::Not, _) | ExprKind::DropTemps(_) => {}
+            // (A let chain's parts are `in_let_chain`'s, lfO: `x.is_some()
+            // && let Some(a) = &x` keeps #509's wording.)
+            ExprKind::If(cond, ..) => {
+                let cond = match cond.kind { ExprKind::DropTemps(inner) => inner, _ => cond };
+                return !contains_let(cond) && cond.span.contains(tcx.hir_span(chain.unwrap()));
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn contains_let(e: &rustc_hir::Expr<'_>) -> bool {
@@ -339,7 +369,7 @@ pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Opti
                     let and = op.node == BinOpKind::And;
                     let (side, operator) = (if and { "true" } else { "false" }, if and { "&&" } else { "||" });
                     let snippet = tcx.sess.source_map().span_to_snippet(lhs.span).ok()
-                        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                        .map(|t| crate::utils::one_line(&t))
                         .filter(|t| t.len() <= 30 && !lhs.span.from_expansion() && !t.contains('`'));
                     let words = match snippet {
                         Some(t) => format!("`{t}` is {side}"),
@@ -359,7 +389,7 @@ pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Opti
     fn let_chain_words(tcx: TyCtxt<'_>, e: &rustc_hir::Expr<'_>) -> Option<String> {
         use rustc_hir::{BinOpKind, ExprKind};
         let snippet = |span: rustc_span::Span| tcx.sess.source_map().span_to_snippet(span).ok()
-            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|t| crate::utils::one_line(&t))
             .filter(|t| t.len() <= 30 && !span.from_expansion() && !t.contains('`'));
         match e.kind {
             ExprKind::Let(l) => Some(format!("`{}` matches `{}`", snippet(l.init.span)?, snippet(l.pat.span)?)),
@@ -935,7 +965,7 @@ pub(super) fn resolve<'tcx>(
             // (A called expression that isn't a name, `callbacks[0]()`: the call as written.)
             .or_else(|| match &body[at.block].terminator().kind {
                 TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion() => tcx.sess.source_map().span_to_snippet(*fn_span).ok()
-                    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.contains('\n') && s.len() <= 40),
+                    .map(|s| crate::utils::one_line(&s)).filter(|s| !s.contains('\n') && s.len() <= 40),
                 _ => None,
             }));
     let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), written_call.as_deref().or(call_return.as_deref()), operator,
@@ -971,7 +1001,9 @@ pub(super) fn resolve<'tcx>(
     // arm shares with a sibling: the arm's label would be false there.)
     let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten()
         .or_else(|| (!conditional).then(|| chain_path(tcx, body, at)).flatten()
-            .filter(|p| !qualify_path || in_let_chain(tcx, body, at, p)));
+            // (CR23: the arm's label would be false for an end in a part
+            // of the condition, as for a let-chain's part.)
+            .filter(|p| !qualify_path || in_let_chain(tcx, body, at, p) || in_condition(tcx, body, at, p)));
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| TransientPlace::new(tcx, p)),
         remaining, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),

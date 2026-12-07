@@ -1215,6 +1215,23 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
     for transfer in &mut out {
         if let Some(&row) = built.get(&transfer.at) { transfer.row = transfer.row.max(row); }
     }
+    // CR30: `return S { a: s }` stages s in a temporary (`_4 = move s`)
+    // that the return store installs (`_0 = S { a: move _4 }`). The read's
+    // own transfer already says "Move from s to field a of the return value
+    // for the caller" for that store (its `final_at`); the store's receipt
+    // of "the value previously taken from s" into the same destination is
+    // the same move said again, when both are on one row. (A literal over
+    // several rows is built on its last operand's row, `built`: there the
+    // receipt of an operand moved on an earlier row says when the field is
+    // filled, c5_03's `username`, and stays. The rows are taken after
+    // `built`, which the dropped receipts help compute for the literal's
+    // other parts, `true` into `active`.)
+    let receipt_row = |t: &Transfer| built.get(&t.at).copied().unwrap_or_else(|| line(t.at));
+    let explained: BTreeSet<(String, String, String, usize)> = out.iter().filter(|t| t.source_side && t.returned)
+        .filter_map(|t| Some((t.proof.final_at.clone()?, format!("the value previously taken from {}", t.source), t.destination.clone(), line(t.at))))
+        .collect();
+    out.retain(|t| t.source_side || t.how != "return"
+        || !explained.contains(&(format!("{:?}", t.at), t.source.clone(), t.destination.clone(), receipt_row(t))));
     // The same transport at distinct positions on one row, each running
     // before the next: distinct occurrences, each said where it is. (Only on
     // its own row: a mark never names a later one, G6.)

@@ -1,13 +1,25 @@
-//! The single-source renderer (#1966, round B2; the only renderer since the flip, D38).
+//! The single-source renderer (#1966; the only renderer since the flip, D38).
 //!
-//! Draws a timeline panel from the fact layer's `DrawModel` alone (plus
-//! the walk's labels and annotations): strokes are the model's intervals,
+//! Draws a timeline panel from the fact layer's `DrawModel` (plus the
+//! walk's labels and annotations): strokes are the model's intervals,
 //! dots its boundaries, arm columns its per-place forks, arrows its
 //! arrows, and the text comes from sentence templates over the boundary's
 //! effects with the walk's syntax-only ingredients (`annotations.rs`).
-//! Nothing here reads walk events, `event_order`'s binding, the
-//! `end_placement` producers or the anchor lookups. The default renderer
-//! is untouched; this module only runs when the variable is set.
+//! It runs for every rendering: there is no other renderer to fall back to.
+//!
+//! It still reads these walk (2.x) inputs, which later rounds retire
+//! (CR52):
+//! - the RAPs of the walk's registration: a column's name, kind and flags,
+//!   and `ResourceAccessPoint::drop_note` where the model has no drop note
+//!   for the column's local (`BodyModel::drop_notes`, CR21, comes first);
+//! - the function columns (`functions`, over `vd.external_events`);
+//! - `vd.row_layout.reference_arguments`, `mem_transfers` and
+//!   `call_store_notes`, keyed by the walk's event ids;
+//! - the code panel's rows, which `place_external_events`
+//!   (`svg_generation.rs`) lays out from the walk's events.
+//!
+//! It doesn't read `event_order`'s binding, the `end_placement` producers
+//! or the anchor lookups.
 //!
 //! Layout reuses the default's rows (the code panel's row map) and column
 //! positions (`compute_column_layout`), and the SVG primitives
@@ -62,7 +74,12 @@ pub(crate) struct SingleBody {
     pub before_arm: BTreeMap<(String, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
     /// lfO (#1884): per MIR location in a let-chain's part, the words of
     /// its path (`release_ends::chain_path`): "`o` matches `Some(x)`".
-    pub let_chain_parts: BTreeMap<rustc_middle::mir::Location, String>,
+    /// CR23: also a part of an `if`'s `&&`/`||` condition ("`y.len() < 10`
+    /// is true"): it runs before either arm is entered.
+    pub chain_parts: BTreeMap<rustc_middle::mir::Location, String>,
+    /// CR23: the `chain_parts` in a plain `if` condition's `&&`/`||` (not a
+    /// let chain's), whose effects are said under their part's words.
+    pub condition_parts: BTreeSet<rustc_middle::mir::Location>,
     /// tr3 (D22): the binding a `?` gives its success value to (the
     /// desugaring's `Continue(val)`), by MIR local: the `?`'s operand as
     /// written, and what the value is in the operand's type ("Ok value");
@@ -110,6 +127,9 @@ pub(crate) struct SingleBody {
     /// written position: the words that tell it apart (`exit_words`).
     pub exit_words: BTreeMap<(usize, usize), ExitWords>,
     pub exit_scope_locals: BTreeMap<rustc_span::Span, BTreeSet<rustc_middle::mir::Local>>,
+    /// CR15: the exits to a loop outside the innermost one they are
+    /// written in (`labeled_exits`).
+    pub labeled_exits: BTreeMap<(usize, usize), LabeledExit>,
     /// cx-rv3-lfL K5: the half-built values a `?` early return drops
     /// (`staged_residuals`).
     pub staged_residuals: Vec<StagedResidual>,
@@ -679,6 +699,26 @@ impl SingleBody {
         }
     }
 
+    /// The D10 condition of `exit`, written on source row `src_row` (at
+    /// `at`, when known), said on `row`, for a place of `locals`. CR15: an
+    /// exit to an outer loop (`continue 'rows`) is worded by its target
+    /// for the places of a loop it leaves (`LabeledExit`).
+    fn exit_condition(&self, exit: Exit, src_row: usize, at: Option<(usize, usize)>, row: usize, locals: &BTreeSet<rustc_middle::mir::Local>) -> String {
+        let leaves = |l: &&LabeledExit| l.exit == exit && !l.left.is_disjoint(locals);
+        let labeled = match at {
+            Some(at) => self.labeled_exits.get(&at).filter(leaves),
+            None => {
+                let mut on_row = self.labeled_exits.range((src_row, 0)..=(src_row, usize::MAX)).map(|(_, l)| l).filter(leaves);
+                on_row.next().filter(|_| on_row.next().is_none())
+            }
+        };
+        if let Some(l) = labeled {
+            let col = at.filter(|at| self.exit_words.contains_key(at)).map(|at| at.1);
+            return l.condition(row, col);
+        }
+        self.exit_words_at(at, row).unwrap_or_else(|| exit.condition(row))
+    }
+
     /// cn2 F7: the D10 condition of the exit written at `at`, where its row
     /// has another exit of its kind (`exit_words`), said on `row` (the row
     /// the caller names it on) and its written column.
@@ -770,6 +810,79 @@ pub(crate) fn exit_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::d
     v.out
 }
 
+/// CR15: a `break` or `continue` whose target is a loop outside the
+/// innermost loop it is written in (`continue 'rows;` inside an inner
+/// `for`): the target's label, and the locals whose rustc variable scope
+/// is inside a loop it leaves (the inner loop's bindings). For those, the
+/// exit isn't "the loop" going on or ending: it ends their loop and goes
+/// on in, or ends, the outer one.
+#[derive(Clone, Debug)]
+pub(crate) struct LabeledExit {
+    pub exit: Exit,
+    pub label: String,
+    pub left: BTreeSet<rustc_middle::mir::Local>,
+}
+
+impl LabeledExit {
+    /// The D10 condition for a place of a loop the exit leaves.
+    fn condition(&self, row: usize, col: Option<usize>) -> String {
+        let at = match col { Some(c) => format!("L{row}:C{c}"), None => format!("L{row}") };
+        let label = &self.label;
+        match self.exit {
+            Exit::Continue => format!("If the outer loop `{label}` goes on through the `continue` at {at} (leaving this loop)"),
+            _ => format!("If the outer loop `{label}` ends through the `break` at {at} (leaving this loop too)"),
+        }
+    }
+}
+
+/// The labeled exits of a body (`LabeledExit`), by written position (line,
+/// 1-based column, as `exit_positions`).
+pub(crate) fn labeled_exits(
+    tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts,
+    def_id: rustc_span::def_id::LocalDefId,
+) -> BTreeMap<(usize, usize), LabeledExit> {
+    struct V<'a, 'tcx> {
+        tcx: rustc_middle::ty::TyCtxt<'tcx>,
+        scopes: BTreeMap<rustc_middle::mir::Local, rustc_hir::HirId>,
+        out: &'a mut BTreeMap<(usize, usize), LabeledExit>,
+    }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'_, 'tcx> {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            use rustc_hir::ExprKind;
+            let is_loop = |id: rustc_hir::HirId| matches!(self.tcx.hir_node(id), rustc_hir::Node::Expr(rustc_hir::Expr { kind: ExprKind::Loop(..), .. }));
+            if let ExprKind::Break(dest, _) | ExprKind::Continue(dest) = e.kind {
+                if let (Ok(target), Some(label)) = (dest.target_id, dest.label) {
+                    // (The loops between the exit and its target: the
+                    // outermost of them is the one it leaves.)
+                    let left = is_loop(target).then(|| self.tcx.hir_parent_id_iter(e.hir_id)
+                        .take_while(|id| *id != target).filter(|id| is_loop(*id)).last()).flatten();
+                    if let Some(left) = left {
+                        let locals: BTreeSet<_> = self.scopes.iter().filter(|(_, scope)| **scope == left
+                            || self.tcx.hir_parent_id_iter(**scope).any(|id| id == left))
+                            .map(|(local, _)| *local).collect();
+                        let pos = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo());
+                        let exit = if matches!(e.kind, ExprKind::Continue(_)) { Exit::Continue } else { Exit::BreakLoop };
+                        self.out.insert((pos.line, pos.col.0 + 1), LabeledExit { exit, label: label.ident.to_string(), left: locals });
+                    }
+                }
+            }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    let tree = tcx.region_scope_tree(def_id);
+    let mut scopes = BTreeMap::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the declaration map is inverted into a sorted map keyed by MIR local")]
+    for (&id, &local) in &facts.bindings.declarations {
+        if let Some(scope) = tree.var_scope(id.local_id).and_then(|scope| scope.hir_id(tree)) {
+            scopes.insert(local, scope);
+        }
+    }
+    let mut out = BTreeMap::new();
+    let mut v = V { tcx, scopes, out: &mut out };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
+    out
+}
+
 /// A break/continue ends only locals whose rustc variable scope is
 /// inside its resolved target. Shared MIR cleanup can also include an
 /// outer local dropped later after the target, so cleanup alone does not
@@ -847,12 +960,30 @@ pub(crate) fn arm_labels(
         if out.contains_key(&key) { continue; }
         let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
         let labels = match expr.kind {
-            ExprKind::If(cond, _, _) => {
+            ExprKind::If(cond, _, els) => {
                 let first = if matches!(cond.kind, ExprKind::Let(..)) { crate::svg_generator::data::IF_LET_ARM } else { "If" };
-                vec![first.to_owned(), "Else".to_owned()]
+                // (D71.3: an `if` with no `else` has no written else path:
+                // it is where the condition is false, or for an `if let`
+                // where the pattern doesn't match.)
+                let second = if els.is_some() { "Else" }
+                    else if matches!(cond.kind, ExprKind::Let(..)) { crate::svg_generator::data::NO_ELSE_LET_ARM }
+                    else { crate::svg_generator::data::NO_ELSE_ARM };
+                vec![first.to_owned(), second.to_owned()]
             }
-            ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.iter()
-                .map(|arm| tcx.sess.source_map().span_to_snippet(arm.pat.span).unwrap_or_default()).collect(),
+            // CR18: an arm by its pattern and guard as written, on one line
+            // (`Some(s) if s.len() > 3`); arms that still read alike (two
+            // `Some(s)` arms told apart by an inner pattern a snippet can't
+            // show, a macro's) by their place in the `match` too.
+            ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => {
+                let snippet = |span: rustc_span::Span| tcx.sess.source_map().span_to_snippet(span).map(|t| crate::utils::one_line(&t)).unwrap_or_default();
+                let written: Vec<String> = arms.iter().map(|arm| match arm.guard {
+                    Some(guard) => format!("{} if {}", snippet(arm.pat.span), snippet(guard.span)),
+                    None => snippet(arm.pat.span),
+                }).collect();
+                written.iter().enumerate().map(|(i, label)| {
+                    if written.iter().filter(|other| *other == label).count() > 1 { format!("{label} (arm {})", i + 1) } else { label.clone() }
+                }).collect()
+            }
             _ => continue,
         };
         out.insert(key, labels);
@@ -1226,7 +1357,7 @@ fn append_stroke_note(output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePan
     let key = |tag: &str| KEYS.map(|k| tag.find(k).and_then(|i| tag[i + k.len()..].split('"').next()).map(str::to_owned));
     let stroke = key(&panel.timelines[at..tag_end]);
     let Some(var_attr) = stroke[0].as_ref().map(|v| format!("{}{v}\"", KEYS[0])) else { return false };
-    let mut inserts: Vec<usize> = Vec::new();
+    let mut inserts: Vec<(usize, bool)> = Vec::new();
     for (pos, _) in panel.timelines.match_indices(var_attr.as_str()) {
         let Some(start) = panel.timelines[..pos].rfind('<') else { continue };
         let end = panel.timelines[pos..].find('>').map_or(panel.timelines.len(), |e| pos + e);
@@ -1235,11 +1366,14 @@ fn append_stroke_note(output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePan
         let Some(t) = tag.find(TT) else { continue };
         let value = start + t + TT.len();
         let Some(close) = panel.timelines[value..].find('"') else { continue };
-        if !panel.timelines[value..value + close].contains(text) { inserts.push(value + close); }
+        // (CR45: the sentence as it is inserted, capitalized, is what a
+        // second call finds; and one period between sentences.)
+        let existing = &panel.timelines[value..value + close];
+        if !existing.contains(text) && !existing.contains(&upper_first(text)) { inserts.push((value + close, existing.trim_end().ends_with('.'))); }
     }
     if inserts.is_empty() { return panel.timelines[at..tag_end].contains(TT); }
-    for insert in inserts.into_iter().rev() {
-        panel.timelines.insert_str(insert, &format!(". {}", upper_first(text)));
+    for (insert, ends_sentence) in inserts.into_iter().rev() {
+        panel.timelines.insert_str(insert, &format!("{} {}", if ends_sentence { "" } else { "." }, upper_first(text)));
     }
     true
 }
@@ -1247,8 +1381,14 @@ fn append_stroke_note(output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePan
 /// The painted strokes of `var` across `row`, best first: (panel key,
 /// member panel, tag start, x).
 fn stroke_tags(output: &BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, var: &str, row: usize) -> Vec<(i64, bool, usize, f64)> {
+    // (CR47: the column's whole `data-rv-var` attribute, closing quote
+    // included: a prefix cut at the first space, `data-rv-var="(temporary`,
+    // matched every temporary's strokes.)
     let attrs = Rv::new(rv_attrs::LINE).var(var).attrs();
-    let Some(needle) = attrs.find("data-rv-var=").map(|i| attrs[i..].split_whitespace().next().unwrap_or_default().to_owned()) else { return Vec::new() };
+    let Some(needle) = attrs.find("data-rv-var=\"").and_then(|i| {
+        let value = i + "data-rv-var=\"".len();
+        attrs[value..].find('"').map(|close| attrs[i..=value + close].to_owned())
+    }) else { return Vec::new() };
     let mut found: Vec<(bool, i64, bool, usize, f64)> = Vec::new();
     for (&key, (own, member)) in output {
         for (is_member, panel) in [(false, own), (true, member)] {
@@ -1276,7 +1416,8 @@ fn stroke_tags(output: &BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, v
                 }) else { continue };
                 if !(a <= row && row < b.max(a + 1)) { continue; }
                 // (Its x: the tag's own, else its first `<line>`'s.)
-                let x1 = |from: usize| text[from..text.len().min(end + 400)].find("x1=\"")
+                // (CR06: the window's end on a character boundary.)
+                let x1 = |from: usize| text[from..text.floor_char_boundary(text.len().min(end + 400))].find("x1=\"")
                     .and_then(|i| text[from + i + 4..].split('"').next()?.parse::<f64>().ok());
                 let x = x1(start).unwrap_or(0.0);
                 found.push((a == row, key, is_member, start, x));
@@ -1414,12 +1555,19 @@ pub(crate) fn single_body<'tcx>(
         path_labels: path_labels(tcx, facts),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
-        let_chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
+        chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
             .filter_map(|at| {
                 let path = crate::facts::draw_model::release_ends::chain_path(tcx, body, at)?;
-                crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path).then_some(())?; Some((at, path.words?))
+                (crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)
+                    || crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)).then_some(())?; Some((at, path.words?))
             }).collect(),
+        condition_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
+            (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
+            .filter(|&at| crate::facts::draw_model::release_ends::chain_path(tcx, body, at).is_some_and(|path|
+                !crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)
+                && crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)))
+            .collect(),
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
         scrutinee_loans: scrutinee_loans(tcx, body, facts),
@@ -1437,6 +1585,7 @@ pub(crate) fn single_body<'tcx>(
         exit_positions: exit_positions(tcx, facts),
         exit_words: exit_words(tcx, &model.exit_points),
         exit_scope_locals: exit_scope_locals(tcx, facts, def_id),
+        labeled_exits: labeled_exits(tcx, facts, def_id),
         staged_residuals: staged_residuals(tcx, facts),
         or_pattern_rows: or_pattern_rows(tcx, def_id),
         rhs_moved_stores: rhs_moved_stores(tcx, body, facts, def_id),
@@ -1706,8 +1855,6 @@ fn dividing<'a>(plan: &'a BTreeMap<String, PlaceBranch>, lane: &str) -> Vec<(&'a
 /// `layout`: one tree reserves the column's width and places its lanes.
 fn lane_tree(plan: &BTreeMap<String, PlaceBranch>, lane: &str) -> Vec<layout::BranchTree> {
     dividing(plan, lane).into_iter().map(|(key, b)| layout::BranchTree {
-        split: b.fork.unwrap_or(0),
-        merge: b.join.or(b.fork).unwrap_or(0),
         arms: b.arms.iter().map(|arm| layout::ArmTree::new(lane_tree(plan, &arm_lane(lane, key, arm.index)))).collect(),
     }).collect()
 }
@@ -2326,7 +2473,7 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
     let path = end.path.as_ref()?;
     let leg: Vec<(String, String)> = leg_arms(&end.leg).into_iter()
         .filter_map(|(branch, arm)| Some((branch.clone(), body.path_labels.get(&branch)?.get(arm)?.clone()))).collect();
-    let on = |labels: &[String]| format!("On the {} path", crate::svg_generator::hover_messages::escape_tooltip_name(&labels.join(" / ")));
+    let on = |labels: &[String]| crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), crate::svg_generator::hover_messages::escape_tooltip_name);
     if path.kind == PathKind::Arm { return end_arm_labels(body, end, row).map(|labels| on(&[labels])); }
     // (Each kind's words alone, and after the leg's arm.)
     let (alone, after) = match path.kind {
@@ -2553,11 +2700,6 @@ struct ModelArrows {
     /// receiving calls' MIR locations: the chain a statement's producing
     /// call is followed back along to the first call with a mark.
     handoffs: Vec<(rustc_hir::def_id::DefIndex, BTreeSet<String>, BTreeSet<String>)>,
-    /// D46.4: each callee's hash, by name, for a ƒ drawn for its call (the
-    /// code panel highlights the callee's name by it; it sets its colour),
-    /// and the first hash no column or callee has.
-    fn_hashes: BTreeMap<String, u64>,
-    free_hash: u64,
     /// RV3_CONTRACT: each body's drawn model arrows and why each other one
     /// isn't, for the censuses, which run once every statement has its
     /// home.
@@ -2664,8 +2806,6 @@ struct UnhomedResult {
     /// The producing and the receiving calls' MIR locations.
     producers: BTreeSet<String>,
     receivers: BTreeSet<String>,
-    /// Its arrow's event kind (`move`, `copy`, …), for a ƒ drawn for it.
-    event: &'static str,
     /// The columns drawn going into the producing call on that row
     /// (`bytes` for `bytes.iter().enumerate()`): the statement's own.
     columns: Vec<String>,
@@ -2981,7 +3121,7 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
             .filter(|(branch, arm)| !body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&transfer.at.block)))
             .filter_map(|(branch, arm)|
             body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
-        if !labels.is_empty() { return format!("On the {} path: {text}", styled_name_html(&labels.join(" / "))); }
+        if !labels.is_empty() { return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html)); }
         if hedge { text = format!("Depending on the path, {text}"); }
     } else if hedge { text = format!("Depending on the path, {text}"); }
     text
@@ -3025,7 +3165,7 @@ fn path_phrase(body: &SingleBody, leg: &str) -> String {
         .filter(|(i, (branch, _))| !arms[i + 1..].iter().any(|(b, _)| b == branch))
         .filter_map(|(_, (branch, arm))| body.path_labels.get(branch)?.get(*arm).cloned()).collect();
     if labels.is_empty() { "this control-flow path".to_owned() }
-    else { format!("the {} path", styled_name_html(&labels.join(" / "))) }
+    else { crate::svg_generator::hover_messages::the_arm_path(&labels.join(" / "), styled_name_html) }
 }
 
 fn on_path(body: &SingleBody, leg: &str, text: String) -> String {
@@ -4035,9 +4175,17 @@ fn model_arrow_events(
                             (n, _, Some(arms)) if n > 1 && arms.len() > 1 => {
                                 let mut labels: Vec<String> = Vec::new();
                                 for (_, label) in &arms { if !labels.contains(label) { labels.push(label.clone()); } }
-                                let labels: Vec<_> = labels.iter().map(|l| crate::svg_generator::hover_messages::escape_tooltip_name(l)).collect();
-                                if let Some((last, rest)) = labels.split_last().filter(|(_, rest)| !rest.is_empty()) {
-                                    paths.insert(id, format!("On the {} and {last} paths", rest.join(", ")));
+                                // (D71.3: an `if` with no `else`, by its condition.)
+                                let no_else = labels.iter().find_map(|l| crate::svg_generator::data::no_else_case(l));
+                                let labels: Vec<_> = labels.iter().filter(|l| crate::svg_generator::data::no_else_case(l).is_none())
+                                    .map(|l| crate::svg_generator::hover_messages::escape_tooltip_name(l)).collect();
+                                match (labels.split_last(), no_else) {
+                                    (Some((only, [])), Some(case)) => { paths.insert(id, format!("On the {only} path and the path where {case}")); }
+                                    (Some((last, rest)), _) if !rest.is_empty() => {
+                                        let tail = no_else.map(|case| format!(" and the path where {case}")).unwrap_or_default();
+                                        paths.insert(id, format!("On the {} and {last} paths{tail}", rest.join(", ")));
+                                    }
+                                    _ => {}
                                 }
                             }
                             _ => {}
@@ -4701,7 +4849,7 @@ fn model_arrow_events(
         // row, the chain's last call `.unwrap()` a line below, would tell
         // it on the wrong row: that statement gets D46's home on its row.)
         let row_of = |id: usize| logos.iter().find(|(_, _, i, _)| *i == id).map(|(_, row, _, _)| *row);
-        for (ats, consumers, title, arrow, event) in &folded {
+        for (ats, consumers, title, arrow, _event) in &folded {
             let mut at = consumers.clone();
             let mut homed = false;
             for _ in 0..8 {
@@ -4722,7 +4870,7 @@ fn model_arrow_events(
                 let row = arrow_row(arrow);
                 let columns = call_inputs.iter().filter(|(r, into, _)| *r == row && !into.is_disjoint(ats)).map(|(_, _, c)| c.clone()).collect();
                 unhomed.push(UnhomedResult { body: body.function.body.index, row, title: title.clone(), arrow: arrow.clone(),
-                    producers: ats.clone(), receivers: consumers.clone(), columns, event });
+                    producers: ats.clone(), receivers: consumers.clone(), columns });
             }
         }
         handoffs.extend(folded.iter().map(|(ats, consumers, _, _, _)| (body.function.body.index, ats.clone(), consumers.clone())));
@@ -4734,9 +4882,7 @@ fn model_arrow_events(
     if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
         for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
     }
-    let free_hash = next_hash + made.len() as u64;
-    let fn_hashes = fns.iter().map(|(name, f)| (name.clone(), *f.hash())).chain(made).collect();
-    ModelArrows { events: out, ends, titles, instances, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, handoffs, fn_hashes, free_hash, census }
+    ModelArrows { events: out, ends, titles, instances, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, handoffs, census }
 }
 
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
@@ -7022,7 +7168,6 @@ struct Ctx<'a> {
     /// Each binding's own drop note, by column name and MIR local (its
     /// registration's scope end), for columns shared by same-named
     /// bindings (#308).
-    drop_notes: &'a BTreeMap<(String, rustc_middle::mir::Local), String>,
     /// tr3: the part with no column of its own whose transfer the boundary
     /// `dot` reads is (`part_transfer_boundaries`), drawn on this column.
     part: RefCell<Option<String>>,
@@ -7324,16 +7469,35 @@ impl<'a> Ctx<'a> {
         Some(lines)
     }
 
-    /// The drop note for a cell of `local`. Same-named bindings of
-    /// sibling blocks share one column and one RAP (#308), so its
-    /// "(including …)" / reference-count note is that binding's; another
-    /// local's is its own registration's, or none if it has none.
+    /// The drop note for a cell of `local` (CR21): the note of that
+    /// local's own MIR type (`BodyModel::drop_notes`), so same-named
+    /// bindings of sibling blocks, which share one column and one RAP
+    /// (#308), each say what dropping their own value does. Without a
+    /// local of the place, the column's single local's, else the RAP's.
     fn drop_note_for(&self, local: Option<rustc_middle::mir::Local>) -> String {
-        match (local, self.rap.scope_local()) {
-            (Some(local), Some(own)) if local != own && self.place.locals.len() > 1 =>
-                self.drop_notes.get(&(self.rap.name().clone(), local)).cloned().unwrap_or_default(),
+        let local = local.or_else(|| (self.place.locals.len() == 1).then(|| *self.place.locals.first().unwrap()));
+        match local {
+            // (A whole binding's column: a field column's note is its field's.)
+            Some(local) if self.body.model.sites.places.get(self.place.place_ix.0 as usize)
+                .is_some_and(|p| p.typed.iter().any(|t| t.local == local && t.projection.is_empty())) =>
+                self.body.model.drop_notes.get(&local).cloned().unwrap_or_default(),
             _ => self.rap.drop_note(),
         }
+    }
+
+    /// CR24: the MIR locals the boundary's own effects act on (its
+    /// occurrences' places and drops), not every same-name binding the
+    /// column draws; for a boundary that names none (a structural mark),
+    /// the column's local when it has one. Empty: say less.
+    fn boundary_locals(&self, b: &ModelBoundary) -> BTreeSet<rustc_middle::mir::Local> {
+        let own: BTreeSet<_> = b.occurrences.iter()
+            .filter_map(|o| match &o.id.slot { crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local) => Some(p.local), _ => None })
+            .chain(b.drops.iter().filter_map(|d| d.place.as_ref()).map(|p| p.local).filter(|l| self.place.locals.contains(l)))
+            .collect();
+        if !own.is_empty() { return own; }
+        // (A loop's closing brace: the bindings its pass declares, D31.)
+        if b.pass_scope { return b.pass_scope_locals.clone(); }
+        if self.place.locals.len() == 1 { self.place.locals.clone() } else { BTreeSet::new() }
     }
 
     fn column_key(&self) -> RowPlanColumn<'_> {
@@ -7721,7 +7885,7 @@ impl<'a> Ctx<'a> {
             let info = self.table.loan(self.body.function, *l)?;
             // (The place the reference is first stored in: the places it is
             // copied on to hold it only later.)
-            for h in info.direct_holders.iter().chain(&info.via_call).find(|h| !h.ends_with("()") && !h.starts_with('<')) {
+            if let Some(h) = info.direct_holders.iter().chain(&info.via_call).find(|h| !h.ends_with("()") && !h.starts_with('<')) {
                 let part = self.body.model.payload_holders.get(h).cloned().or_else(|| shown(h))?;
                 if !parts.contains(&part) { parts.push(part); }
             }
@@ -7860,7 +8024,10 @@ impl<'a> Ctx<'a> {
         let mut causes = Vec::new();
         let mut moved_on = 0;
         for arm in pb.arms.iter().filter(|a| a.leaves.is_empty()) {
-            let label = hm::escape_tooltip_name(labels.get(arm.index)?);
+            let raw_label = labels.get(arm.index)?;
+            let label = hm::escape_tooltip_name(raw_label);
+            // ("the X path", D71.3's words for an `if` with no `else`.)
+            let the_path = hm::the_arm_path(raw_label, hm::escape_tooltip_name);
             let on = |b: &&ModelBoundary| arm.legs.contains(&b.leg);
             // (A move on a branch nested in the arm happens on some of the
             // arm's paths only: no single cause for the arm, say less.)
@@ -7888,12 +8055,12 @@ impl<'a> Ctx<'a> {
                     .find(|b| b.at.is_some_and(|at| region.contains(&at.block))).map(|b| b.row)
             }).flatten();
             if let Some(row) = moved_before.filter(|_| !self.body.fieldless_arms.contains(&(key.clone(), arm.index))) {
-                causes.push(format!("on the {label} path, {n} may already have been partly moved out at L{row}: some routes into this path run after that move"));
+                causes.push(format!("on {the_path}, {n} may already have been partly moved out at L{row}: some routes into this path run after that move"));
             } else if !moves.is_empty() {
                 moved_on += 1;
-                causes.push(format!("on the {label} path, {}", moves.join(" and ")));
+                causes.push(format!("on {the_path}, {}", moves.join(" and ")));
             } else if self.body.fieldless_arms.contains(&(key.clone(), arm.index)) {
-                causes.push(format!("on the {label} path, nothing was moved out of {n}: {label} carries no payload"));
+                causes.push(format!("on {the_path}, nothing was moved out of {n}: {label} carries no payload"));
             } else {
                 let copies: Vec<(String, Option<String>)> = self.place.boundaries.iter().filter(on).filter(|b| b.effects.contains(&Fx::Copy))
                     .flat_map(|b| self.arrows_at(b.row).filter_map(|a| match a {
@@ -7901,10 +8068,10 @@ impl<'a> Ctx<'a> {
                         _ => None,
                     })).collect();
                 causes.push(match copies.first() {
-                    Some((to, Some(part))) => format!("on the {label} path, {} got a copy of {} and nothing was moved out of {n}",
+                    Some((to, Some(part))) => format!("on {the_path}, {} got a copy of {} and nothing was moved out of {n}",
                         styled_name_html(to), styled_name_html(part)),
-                    Some((to, None)) => format!("on the {label} path, {} got a copy and nothing was moved out of {n}", styled_name_html(to)),
-                    None => format!("on the {label} path, nothing was moved out of {n}"),
+                    Some((to, None)) => format!("on {the_path}, {} got a copy and nothing was moved out of {n}", styled_name_html(to)),
+                    None => format!("on {the_path}, nothing was moved out of {n}"),
                 });
             }
         }
@@ -8173,13 +8340,13 @@ impl<'a> Ctx<'a> {
                 let end = &self.body.model.ends[index];
                 // A read before a fork can be the last use on only one
                 // successor. Name that route even on the undivided dot.
-                let route = if end.leg == b.leg { "this".to_owned() } else {
+                let route = if end.leg == b.leg { "this path".to_owned() } else {
                     let labels = leg_arms(&end.leg).into_iter().filter_map(|(branch, arm)|
                         self.body.arm_labels.get(&branch)?.get(arm).cloned()).collect::<Vec<_>>();
-                    if labels.is_empty() { "one control-flow".to_owned() }
-                    else { format!("the {}", hm::escape_tooltip_name(&labels.join(" / "))) }
+                    if labels.is_empty() { "one control-flow path".to_owned() }
+                    else { hm::the_arm_path(&labels.join(" / "), hm::escape_tooltip_name) }
                 };
-                lines.push(format!("This is the last use of this {} in {n} on {route} path.", if self.rap.is_ref() { "reference" } else { "value" }));
+                lines.push(format!("This is the last use of this {} in {n} on {route}.", if self.rap.is_ref() { "reference" } else { "value" }));
             }
         }
 
@@ -8353,7 +8520,7 @@ impl<'a> Ctx<'a> {
             "break_jump" => if let Some(to) = b.jumps_to {
                 events.push("break_jump");
                 let cond = match self.body.exits.get(&b.row).map(Vec::as_slice) {
-                    Some([exit @ (Exit::BreakBlock | Exit::BreakLoop)]) => exit.condition(b.row),
+                    Some([exit @ (Exit::BreakBlock | Exit::BreakLoop)]) => self.body.exit_condition(*exit, b.row, b.route.as_ref().and_then(|r| r.written), b.row, &self.boundary_locals(b)),
                     _ => format!("On the path through the `break` at L{}", b.row),
                 };
                 // (A loop's head: the path where its condition is false.)
@@ -8412,7 +8579,7 @@ impl<'a> Ctx<'a> {
                         let dropped = if self.rap.is_ref() || self.rap.drops_nothing() { "nothing is dropped".to_owned() }
                             else { format!("its {what} is dropped here") };
                         // (D33: not every pass creates it, past a guard.)
-                        let pass = if self.place.locals.iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
+                        let pass = if self.boundary_locals(b).iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
                         lines.push(format!("{n} goes out of scope at the end of {pass}; {dropped}"));
                     } else {
                         lines.push(format!("{n} still holds its {what} where the loop goes back to its start"));
@@ -8505,7 +8672,7 @@ impl<'a> Ctx<'a> {
             && self.place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit");
         let leaves_undivided = leaves_undivided || exit_scope_end;
         let exit_cond = leaves_undivided.then(|| match self.body.exits.get(&b.row).map(Vec::as_slice) {
-            Some([exit]) => Some(self.body.exit_words_at(b.route.as_ref().and_then(|r| r.written), b.row).unwrap_or_else(|| exit.condition(b.row))),
+            Some([exit]) => Some(self.body.exit_condition(*exit, b.row, b.route.as_ref().and_then(|r| r.written), b.row, &self.boundary_locals(b))),
             _ => None,
         }).flatten();
         let reassigned_val = (reassigned || gains_value && before.is_some_and(has_value)
@@ -11408,7 +11575,7 @@ impl<'a> Ctx<'a> {
                 // (Item 9: a cleanup only an exit on this row runs, `let …
                 // else { return; }`'s: its scope end is that exit's, said so.)
                 if let Some([exit]) = self.body.exits.get(&b.row).map(Vec::as_slice) {
-                    let cond = exit.condition(*self.source_to_panel.get(&b.row).unwrap_or(&b.row));
+                    let cond = self.body.exit_condition(*exit, b.row, None, *self.source_to_panel.get(&b.row).unwrap_or(&b.row), &self.boundary_locals(b));
                     for line in &mut lines[scope_lines_from..] {
                         if !line.starts_with("If ") && !line.starts_with("On ") { *line = format!("{cond}, {}", lower_first(line)); }
                     }
@@ -11622,8 +11789,8 @@ impl<'a> Ctx<'a> {
                         Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}"),
                         None => "On an early-return path through `?` here".to_owned(),
                     },
-                    Some([exit]) => self.body.exit_words_at(end.site.and_then(|s| self.body.exit_positions.get(&s).copied()), end.row)
-                        .unwrap_or_else(|| exit.condition(end.row)),
+                    Some([exit]) => self.body.exit_condition(*exit, end.row, end.site.and_then(|s| self.body.exit_positions.get(&s).copied()), end.row,
+                        &local.into_iter().collect()),
                     _ => "On this exit path".to_owned(),
                 };
                 // (cx-rv3-lfC N8: the place's ends at one exit reached by
@@ -11896,12 +12063,12 @@ impl<'a> Ctx<'a> {
         if events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope"))
             && b.structure != "loop_end" && b.structure != "fn_exit"
             && b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop))
-            && self.place.locals.iter().any(|l| self.body.model.pass_locals.contains(l))
+            && self.boundary_locals(b).iter().any(|l| self.body.model.pass_locals.contains(l))
         {
             let head = format!("{n} goes out of scope");
             // (D33: a pass that skips its declaration, past a `continue` or
             // `break` guard, never creates it.)
-            let pass = if self.place.locals.iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
+            let pass = if self.boundary_locals(b).iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
             // (D31: with nothing else said, what the pass's end drops:
             // nothing, for a reference or a value with no drop glue.)
             let nothing = self.rap.is_ref() || self.rap.drops_nothing();
@@ -12249,10 +12416,6 @@ fn render_with(
 ) -> (i64, i32) {
     // Source line -> display row (the first row showing it).
     let body_cols = BodyColumns::from_registration(vd);
-    let drop_notes: BTreeMap<(String, rustc_middle::mir::Local), String> = vd.external_events.iter()
-        .filter_map(|(_, e)| e.is_gos_ev())
-        .filter_map(|r| Some(((r.name().clone(), r.scope_local()?), r.drop_note())))
-        .collect();
     let mut display: BTreeMap<usize, usize> = BTreeMap::new();
     for (row, line) in vd.row_lines.iter().enumerate() {
         if let Some(line) = line { display.entry(*line).or_insert(row); }
@@ -12333,7 +12496,7 @@ fn render_with(
         }
         let typed = typed_rap(rap, &vd.state_table, body, Some(place));
         let rap = &typed;
-        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), bare_exits: Default::default(), cols: &body_cols, stated_cleanup: &stated_cleanup, stated_staged: &stated_staged, drop_notes: &drop_notes, part: Default::default() };
+        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), bare_exits: Default::default(), cols: &body_cols, stated_cleanup: &stated_cleanup, stated_staged: &stated_staged, part: Default::default() };
         let x0 = data.x_val as f64;
         // This place's branches and lanes: the model's plan decides which
         // branches divide it and which leg owns each row of each lane, in
@@ -12617,15 +12780,33 @@ fn render_with(
                 // of the parts before it, not the arm's: `take(r)` in `if let
                 // Some(x) = o && { take(r); true } && x > 5` runs on the way
                 // into the `else` too.)
-                let chain: BTreeSet<&String> = b.occurrences.iter().filter_map(|o| body.let_chain_parts.get(&o.id.occurrence.at)).collect();
-                let all_chain = !b.occurrences.is_empty() && b.occurrences.iter().all(|o| body.let_chain_parts.contains_key(&o.id.occurrence.at));
+                let chain: BTreeSet<&String> = b.occurrences.iter().filter_map(|o| body.chain_parts.get(&o.id.occurrence.at)).collect();
+                let all_chain = !b.occurrences.is_empty() && b.occurrences.iter().all(|o| body.chain_parts.contains_key(&o.id.occurrence.at));
                 let phrase = match chain.iter().next() {
                     Some(words) if all_chain && chain.len() == 1 => with_code_spans(&format!("if {words}")),
                     _ => format!("on {}", path_phrase(body, &b.leg)),
                 };
                 lines = lines.into_iter().map(|line| if line.starts_with("On the ") && line.contains(" path: ") { line }
+                    // (D71.3: "If the condition is false: …" names it too.)
+                    else if crate::svg_generator::hover_messages::no_else_lead(&line).is_some() { line }
                     else if all_chain && line.starts_with("If ") { line }
                     else { format!("{} ({phrase})", line.trim_end_matches('.')) }).collect();
+            }
+            // CR23: the effects of a part of an `if`'s condition that runs
+            // only once an earlier part was true or false (`s.value == "a"`
+            // in `if y.len() < 10 && s.value == "a"`) say so: no arm's
+            // label is their path, and without one they'd read as
+            // unconditional. (A let chain's parts keep #969's wording.)
+            if !shared_path {
+                let acting: Vec<_> = b.occurrences.iter().filter(|o| !matches!(o.id.role,
+                    crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead)).collect();
+                let chain: BTreeSet<&String> = acting.iter().filter_map(|o| body.chain_parts.get(&o.id.occurrence.at)).collect();
+                if let (Some(words), true) = (chain.first(), chain.len() == 1 && !acting.is_empty()
+                    && acting.iter().all(|o| body.condition_parts.contains(&o.id.occurrence.at))) {
+                    let cond = with_code_spans(&format!("If {words}"));
+                    lines = lines.into_iter().map(|line| if line.starts_with("If ") || (line.starts_with("On ") && line.contains(" path")) { line }
+                        else { format!("{cond}: {line}") }).collect();
+                }
             }
             // D26: an effect that runs only after a `?` succeeded says so:
             // its MIR location is dominated by that `?`'s Continue edge.
@@ -12840,7 +13021,7 @@ fn render_with(
                 let end = &body.model.ends[i];
                 end_path_words(body, end, end.row).or_else(|| leg_arms(&end.leg).into_iter().rev()
                     .find_map(|(branch, arm)| body.path_labels.get(&branch)?.get(arm).cloned())
-                    .map(|label| format!("On the {} path", crate::svg_generator::hover_messages::escape_tooltip_name(&label))))
+                    .map(|label| crate::svg_generator::hover_messages::on_arm_path(&label, crate::svg_generator::hover_messages::escape_tooltip_name)))
             }).collect();
             use crate::facts::draw_model::ReleaseCondition;
             let condition = match (note.condition, paths.first()) {
@@ -13696,7 +13877,7 @@ fn render_with(
                     let beside_sibling = arm.is_some_and(|(a, b)| (p..q).any(|r| b.arms.iter()
                         .any(|s| s.index != a.index && s.rows.is_some_and(|(lo, hi)| lo == r && hi == r || lo < r && r < hi))));
                     let vertical_title = || match label.as_deref().filter(|l| beside_sibling && !l.is_empty()) {
-                        Some(label) => format!("On the {} path: {}", styled_name_html(label), seg_title()),
+                        Some(label) => format!("{}: {}", crate::svg_generator::hover_messages::on_arm_path(label, styled_name_html), seg_title()),
                         None => seg_title(),
                     };
                     if bottom_y > top { parts.push((x, top, x, bottom_y, vertical_title(), state.clone())); }
@@ -14316,7 +14497,7 @@ fn render_with(
                             // (The prefix names the path: a shared dot's "(on
                             // the Else path)" suffix would say it twice.)
                             let bare = text.rsplit_once(" (on ").filter(|(_, tail)| tail.ends_with(')')).map_or(text.as_str(), |(head, _)| head);
-                            *line = format!("On the {} path, {}", crate::svg_generator::hover_messages::escape_tooltip_name(&label), lower_first(bare));
+                            *line = format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(&label, crate::svg_generator::hover_messages::escape_tooltip_name), lower_first(bare));
                         }
                     }
                 }
@@ -14448,8 +14629,8 @@ fn render_with(
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
             let split = body.tests_split(body.drops.scope_notes.iter().filter(|(l, n, e)| l == local && n == name && e.row == end.row && e.site == end.site).map(|(_, _, e)| e));
             let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
-                Some([exit]) => format!("{}, {}", body.with_exit_test(body.exit_words_at(end.site.and_then(|s| body.exit_positions.get(&s).copied()), *source_to_panel.get(&end.row).unwrap_or(&end.row))
-                    .unwrap_or_else(|| exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row))), end, split), lower_first(&text)),
+                Some([exit]) => format!("{}, {}", body.with_exit_test(body.exit_condition(*exit, end.row, end.site.and_then(|s| body.exit_positions.get(&s).copied()),
+                    *source_to_panel.get(&end.row).unwrap_or(&end.row), &BTreeSet::from([*local])), end, split), lower_first(&text)),
                 // (fx8: the cleanup of an exit written on another row.)
                 _ => match end.site.and_then(|site| body.exit_positions.get(&site)).and_then(|(row, _)| match body.exits.get(row).map(Vec::as_slice) {
                     Some([exit]) => exit.path_words(*source_to_panel.get(row).unwrap_or(row)),
@@ -14627,8 +14808,8 @@ fn render_with(
                         Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}, {}", lower_first(&text)),
                         None => format!("On an early-return path through `?`, {}", lower_first(&text)),
                     },
-                    Some([exit]) => format!("{}, {}", body.exit_words_at(body.drops.exit_position_of(drop.id.occurrence), *source_to_panel.get(&drop.row).unwrap_or(&drop.row))
-                        .unwrap_or_else(|| exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row))), lower_first(&text)),
+                    Some([exit]) => format!("{}, {}", body.exit_condition(*exit, drop.row, body.drops.exit_position_of(drop.id.occurrence),
+                        *source_to_panel.get(&drop.row).unwrap_or(&drop.row), &BTreeSet::from([drop.place.local])), lower_first(&text)),
                     // (fx8: the cleanup of an exit written on another row: the
                     // one exit whose scope end this drop's MIR location is.)
                     _ => {
@@ -15409,15 +15590,23 @@ fn render_with(
             out.push_str(rest);
             out.replace('`', "")
         };
-        let exit_row = |line: &str, lead: &str| -> Option<usize> {
+        // (A loop exit's clause in a line, `Exit::condition`'s or, for a
+        // place of a loop a labeled exit leaves, `LabeledExit::condition`'s
+        // words, CR15: the exit's row and where the clause starts.)
+        let exit_clause = |line: &str, tail: &str| -> Option<(usize, usize)> {
             let p = plain(line);
-            let at = p.find(lead)? + lead.len();
-            p[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+            let i = p.find(tail)?;
+            let start = p[..i].rfind("If the ")?;
+            let lead = &p[start..i];
+            if lead != "If the loop" && !lead.starts_with("If the outer loop '") { return None; }
+            let row = p[i + tail.len()..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+            Some((row, start))
         };
+        let exit_row = |line: &str, tail: &str| exit_clause(line, tail).map(|(row, _)| row);
         // (The texts name panel lines: back to display rows.)
         let panel_rows: BTreeMap<usize, usize> = source_to_panel.iter().filter_map(|(src, panel)| Some((*panel, *display.get(src)?))).collect();
-        const CONTINUE: &str = "If the loop goes on through the continue at L";
-        const BREAK: &str = "If the loop ends through the break at L";
+        const CONTINUE: &str = " goes on through the continue at L";
+        const BREAK: &str = " ends through the break at L";
         let mut added: Vec<SingleDot> = Vec::new();
         let mut emptied: BTreeSet<usize> = BTreeSet::new();
         let mut to_append: Vec<(usize, String)> = Vec::new();
@@ -15437,9 +15626,9 @@ fn render_with(
                         continue;
                     }
                 }
-                if let Some(r) = exit_row(line, BREAK) {
+                if let Some((r, start)) = exit_clause(line, BREAK) {
                     let body_text = plain(line);
-                    let clause = body_text.split_once(BREAK).map(|(_, rest)| format!("{BREAK}{rest}")).unwrap_or_default();
+                    let clause = &body_text[start..];
                     let stated = source_row(r).filter(|dr| *dr != d.row).is_some_and(|dr| pending_dots.iter().any(|o| o.body == d.body && o.hash == d.hash
                         && o.row == dr && o.lines.iter().any(|l| plain(l).contains(clause.trim_end_matches('.')))));
                     if stated { restated_breaks.insert(r); continue; }
@@ -15963,7 +16152,7 @@ fn temp_drop_paths(tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::
             with_code_spans(&format!("On the `{}` arm", named.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("` or `")))
         } else {
             let [one] = named.as_slice() else { return None };
-            format!("On the {} path", styled_name_html(one))
+            crate::svg_generator::hover_messages::on_arm_path(one, styled_name_html)
         })
     };
     let one_branch = |arms: &BTreeSet<(String, usize)>| -> Option<Option<String>> {

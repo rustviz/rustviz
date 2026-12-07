@@ -1224,7 +1224,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       ExprKind::MethodCall(seg, ..) => Some(seg.ident.to_string()),
       _ => None,
     };
-    Some(AssignedRhs { text: text.split_whitespace().collect::<Vec<_>>().join(" "), span: rhs.span, direct, callee })
+    Some(AssignedRhs { text: crate::utils::one_line(&text), span: rhs.span, direct, callee })
   }
 
 

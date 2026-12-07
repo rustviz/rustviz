@@ -1924,7 +1924,7 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
         return Some(head);
     }
     let receiver = sm.span_to_snippet(span.with_hi(fn_span.lo())).ok()?;
-    let receiver = receiver.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".");
+    let receiver = crate::utils::one_line(&receiver).replace(" .", ".");
     // (A path call the span reaches past, `(String::from("ab"))`, has no
     // receiver: only a method call's text before `fn_span` ends with `.`.)
     let Some(receiver) = receiver.trim_end().strip_suffix('.') else { return Some(head) };
@@ -1945,7 +1945,7 @@ pub(crate) fn chained_method_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     let span = terminator.source_info.span;
     if fn_span.from_expansion() || span.from_expansion() || span.lo() >= fn_span.lo() || span.hi() < fn_span.hi() || span.ctxt() != fn_span.ctxt() { return false; }
     let Ok(receiver) = tcx.sess.source_map().span_to_snippet(span.with_hi(fn_span.lo())) else { return false };
-    let receiver = receiver.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".");
+    let receiver = crate::utils::one_line(&receiver).replace(" .", ".");
     receiver.trim_end().strip_suffix('.').is_some_and(|r| written_chain(r.trim_end()))
 }
 
@@ -2008,7 +2008,7 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
     // expression the HIR writes around them is the whole `v[i]`.)
     let span = if symbol == "[]" { index_expression_span(tcx, body, *fn_span).unwrap_or(*fn_span) } else { *fn_span };
     let snippet = tcx.sess.source_map().span_to_snippet(span).ok()?;
-    let expression = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+    let expression = crate::utils::one_line(&snippet);
     let written = match symbol {
         "[]" => expression.contains('['),
         // (lfJ, K14: `*` is a dereference only for `deref`; `mul`'s is the
@@ -2427,7 +2427,7 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
     // (tr2: the replacement as written: a call's result by its callee, a
     // variable by its name.)
     let snippet = |span: rustc_span::Span| (!span.from_expansion()).then(|| tcx.sess.source_map().span_to_snippet(span).ok()).flatten()
-        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "));
+        .map(|s| crate::utils::one_line(&s));
     let value = rhs.and_then(|r| match r.kind {
         rustc_hir::ExprKind::Call(func, _) => snippet(func.span).map(|f| format!("the value {f} returns")),
         rustc_hir::ExprKind::MethodCall(seg, ..) => Some(format!("the value {} returns", seg.ident)),
@@ -2447,7 +2447,7 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
     };
     let value = value.or_else(stored);
     if lhs_span.from_expansion() { return None; }
-    let place = tcx.sess.source_map().span_to_snippet(lhs_span).ok()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let place = crate::utils::one_line(&tcx.sess.source_map().span_to_snippet(lhs_span).ok()?);
     let ty = lhs.ty(body, tcx).ty;
     let drops_old = tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, body.typing_env(tcx)) && body.basic_blocks.iter().any(|bb| {
         !bb.is_cleanup && matches!(bb.terminator().kind, TerminatorKind::Drop { place, target, .. }
@@ -2993,6 +2993,10 @@ pub(crate) struct ModelBoundary {
     /// every pass, not once after the loop.
     #[serde(skip)]
     pub pass_scope: bool,
+    /// CR24: those bindings of the loop's body (the place's locals whose
+    /// declaration is inside it), when `pass_scope`.
+    #[serde(skip)]
+    pub pass_scope_locals: BTreeSet<Local>,
     /// geoM: a `break` whose path is drawn beside the code it skips
     /// (`break_jump`): the row of the join where it goes on.
     pub jumps_to: Option<usize>,
@@ -3040,7 +3044,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, guard_uses: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, guard_uses: None, sites: Vec::new() }
     }
 }
 
@@ -4853,6 +4857,11 @@ pub(crate) struct BodyModel {
     pub function: String,
     /// Every drop outcome, including hidden projections and unwind routes.
     pub drop_records: Vec<DropRecord>,
+    /// CR21: per named local, the note a drop of its value appends, from
+    /// the local's MIR type (`ty_notes::drop_note`): the reference-count
+    /// note of an `Rc`, or what else it drops. Absent when it has none.
+    #[serde(skip)]
+    pub drop_notes: BTreeMap<Local, String>,
     /// The exact places represented by each column, including Box fields.
     pub column_places: BTreeMap<String, BTreeSet<TransientPlace>>,
     pub call_kinds: BTreeMap<String, super::semantics::CallKind>,
@@ -10431,6 +10440,10 @@ impl BodyModel {
                 }
                 columns
             },
+            drop_notes: facts.bindings.locals.keys()
+                .map(|&l| (l, crate::ty_notes::drop_note(tcx, body.local_decls[l].ty)))
+                .filter(|(_, note)| !note.is_empty())
+                .collect(),
             drop_records, call_kinds, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
@@ -11952,8 +11965,9 @@ impl BodyModel {
                 // pattern or a `let` in the block: its storage ends with
                 // each pass. A temporary, or a place declared before the
                 // loop, goes round with the loop.)
-                let pass_scope = locals.iter().any(|l| routes.bindings.contains(l)
-                    && routes.decl_spans.get(l).is_some_and(|d| lp.span.contains(*d)));
+                let pass_scope_locals: BTreeSet<Local> = locals.iter().copied().filter(|l| routes.bindings.contains(l)
+                    && routes.decl_spans.get(l).is_some_and(|d| lp.span.contains(*d))).collect();
+                let pass_scope = !pass_scope_locals.is_empty();
                 // (A place declared before a loop no normal path leaves has
                 // no scope end at the loop's closing brace: the pass goes
                 // round there, and the code after the loop never runs. A
@@ -11992,7 +12006,7 @@ impl BodyModel {
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
                 if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
-                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, sites: vec![site], ..Default::default() });
+                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, pass_scope_locals, sites: vec![site], ..Default::default() });
             }
         }
         if std::env::var_os("RV3_SEAM_CENSUS").is_some() {
