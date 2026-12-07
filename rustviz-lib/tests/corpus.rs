@@ -31518,8 +31518,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // through `n` or `l` changes data the list owns, and `take()` leaves
     // `None` behind, so nothing is left to drop when `cur` is reassigned
     // or goes out of scope.
-    // (Known wrong, fixed elsewhere, not pinned either way: "cur's mutable
-    // borrow ends" at the end of a pass is NC3, fixed by vfix2.)
+    // (NC3, intR12: "cur's mutable borrow ends" at the end of a pass was
+    // false: borrowck kills the loan of `(*n).next` at n's StorageDead, but
+    // cur keeps its reference into the next pass. vfix2's reborrow_kill
+    // removes it; the `=` pins below fail on vfix4 without vfix2. The
+    // exit path's "cur's mutable borrow ends; this is the borrow of head"
+    // is true and stays.)
     // (vfix4: a moved reference `n` carries none of its referent's fields,
     // #2024; a field through `&mut Box<Node>` is `n.next`, never `*n.next`,
     // #2025. Both texts were on the base.)
@@ -31531,7 +31535,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "cur is a mutable reference to the caller's value (initially *head)",
             "Move from a mutable reference to n.next to cur. The reference itself is transferred; the data it points to is not copied.",
         ],
-        must_not_contain: &["travels with the moved value", "*n.next"],
+        must_not_contain: &["travels with the moved value", "*n.next", "=cur's mutable borrow ends."],
     },
     TooltipExpect {
         name: "cursor_as_mut_main_2023",
@@ -31540,7 +31544,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "On the path that leaves the loop: head's resource is no longer mutably borrowed.",
             "head goes out of scope. No resource is dropped: its value was moved into head.map_or() at L11.",
         ],
-        must_not_contain: &["travels with the moved value", "*n.next", "*n.val"],
+        must_not_contain: &["travels with the moved value", "*n.next", "*n.val", "=cur's mutable borrow ends"],
     },
     TooltipExpect {
         name: "cursor_take_2023",
@@ -31559,7 +31563,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "n.leaf is mutably borrowed by as_mut through n, then kept borrowed by l; n.leaf can't be used while the borrow is live.",
             "Assigning cur ends this borrow of *cur: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
         ],
-        must_not_contain: &["travels with the moved value", "*n.next", "*n.leaf", "*l.val"],
+        must_not_contain: &["travels with the moved value", "*n.next", "*n.leaf", "*l.val", "=cur's mutable borrow ends"],
     },
     TooltipExpect {
         name: "cursor_loop_match_2023",
@@ -31570,7 +31574,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "On the Some(n) path: Copy from n.val to the value being prepared for last",
             "On the Some(n) path: Move from a mutable reference to n.next to cur. The reference itself is transferred; the data it points to is not copied.",
         ],
-        must_not_contain: &["travels with the moved value", "*n.next", "*n.val"],
+        must_not_contain: &["travels with the moved value", "*n.next", "*n.val", "=cur's mutable borrow ends"],
     },
     // The three shapes below rendered on the base as well; they pin the
     // same class of walk (as_deref_mut, a recursive enum by reference, a
@@ -31582,7 +31586,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Assigning cur ends this borrow of *cur: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
         ],
         // (#2024: n is a `&mut Node`; moving it moves no field of the node.)
-        must_not_contain: &["travels with the moved value"],
+        must_not_contain: &["travels with the moved value", "=cur's mutable borrow ends"],
     },
     TooltipExpect {
         name: "cursor_cons_ref_2023",
@@ -31644,7 +31648,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from a mutable reference to the List inside next's Box to cur. The reference itself is transferred; the data it points to is not copied.",
             "On the List::Cons(v, next) path: Copy from a shared reference to the List inside next's Box to cur. The reference itself is transferred; the data it points to is not copied.",
         ],
-        must_not_contain: &["reference to **next to cur", "A borrow of cur ends here"],
+        must_not_contain: &["reference to **next to cur", "A borrow of cur ends here", "=cur's mutable borrow ends"],
     },
 ];
 

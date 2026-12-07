@@ -2,8 +2,8 @@
 // made Flow::call_targets and Flow::target_address recurse without end
 // (stack overflow): as_mut's result from the previous pass feeds its own
 // receiver. The fixture renders without panicking.
-// (Known wrong, not pinned here: "cur's mutable borrow ends" at the end of
-// the pass is NC3, fixed by vfix2's base_dies_holder_keeps.)
+// (NC3: "cur's mutable borrow ends" at the end of the pass was false;
+// vfix2's base_dies_holder_keeps removes it, pinned in corpus.rs.)
 struct List { next: Option<Box<List>> }
 fn walk(head: &mut Option<Box<List>>) {
     let mut cur = head;
