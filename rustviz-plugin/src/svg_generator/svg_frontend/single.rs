@@ -10622,12 +10622,13 @@ impl<'a> Ctx<'a> {
                                     (BorrowTarget::Referent, ..) if iterated => end_lines.push(hm::event_dot_loop_iterator_reacquire_through_ref(name, value)),
                                     _ if iterated && part.is_some() => end_lines.push(hm::event_dot_loop_iterator_reacquire_field_through_ref(part.as_ref().expect("checked"))),
                                     // (lfT, REL.F3: a call's own loan of a field reached
-                                    // through this reference ends; the field stays the
-                                    // reference's, which the caller's loan may still
-                                    // restrict: whose borrow ends, not that it is free.)
+                                    // through this reference ends while the reference is
+                                    // still lent, to a closure that captured it: whose
+                                    // borrow ends, not that the field is free.)
                                     // (D52: a desugared protocol's own sentence, "the end of the
                                     // borrow the compound assignment … took", says it.)
-                                    _ if part.is_some() && matches!(end.endpoint, EndEndpoint::LenderOnly) && borrower.is_some() => {
+                                    _ if part.is_some() && matches!(end.endpoint, EndEndpoint::LenderOnly) && borrower.is_some()
+                                        && after_cell.is_some_and(|c| !c.lent.is_empty()) => {
                                         if protocol_construct(self.body, end.loan).is_none() {
                                             end_lines.push(format!("The {} borrow of {} that {} took ends", if mutable { "mutable" } else { "shared" },
                                                 styled_name_html(part.as_ref().expect("checked")), hm::borrower_html(borrower.as_ref().expect("checked"))));

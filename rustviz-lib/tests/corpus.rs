@@ -42053,8 +42053,10 @@ fn reference_bracket_leaves_a_gap_during_a_mutable_reference_swap() {
 fn reference_bracket_waits_for_a_multiline_call_to_return() {
     let svg = run_with_local_backend("rv3_issues/1765_two_phase_multiline_insert").timeline_panel_string();
     // The receiver is reserved on L4. The call, at its closing parenthesis
-    // on L6, initializes r on its normal successor.
-    assert_eq!(bracket_ranges(&svg, "r"), [(215.0, 245.0)]);
+    // on L6, initializes r on its normal successor. (lfT: one row lower
+    // than before, D75.5: `see(_: &P)` above now draws its `(parameter 1)`
+    // column, whose header takes a row.)
+    assert_eq!(bracket_ranges(&svg, "r"), [(245.0, 275.0)]);
 }
 
 #[test]
@@ -69427,8 +69429,12 @@ fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
     let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
     check_review_tip(&svg, "(parameter_1)@L1:dot:", &["it is dropped when consume returns"], &[]);
     assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs"]), vec!["x@L6:dot:move".to_owned()]);
-    let on = stated_off_row("rv3_v2_reference_contents", "Inside opaque:", &["a shared reference to GLOBAL is returned to the caller"]);
-    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+    // (lfT, D75.5: `fn opaque(_: &i32)` draws its `(parameter 1)` column,
+    // so its return is stated on that mark of its own function, not on its
+    // callers' ƒs, "Inside opaque:".)
+    let svg = run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L7:dot:", &["A shared reference to GLOBAL is returned to the caller"], &[]);
+    forbid_on(&svg, "", &["Inside opaque:"]);
 }
 
 /// cx-rv3-nh2 (D58.4): a loop that draws nothing (`fn spin() -> ! { loop
