@@ -41,7 +41,11 @@ struct Seg {
     /// A main column's `line` (not a conditional's arm).
     main: bool,
     arm_rows: Option<String>,
-    cell: String,
+    /// The MIR sites the stroke is drawn from (`data-rv-from-site`,
+    /// `data-rv-to-site`, `data-rv-site`: the single renderer's span
+    /// identity, `single.rs`'s `span_identity`), and its `data-rv-rule`.
+    sites: Vec<String>,
+    rule: String,
     leg: String,
     imaginary: bool,
     claims_reference: bool,
@@ -246,7 +250,6 @@ pub struct Geo {
     /// Stop bars, by column: (hash, centre).
     stops: Vec<(String, (f64, f64))>,
     headers: Vec<String>,
-    cells: BTreeMap<String, (String, String, String, String)>,
     plan_stops: Vec<(String, String, Pt, String)>,
     dead_reference_rows: Vec<(String, String, f64)>,
     brackets: Vec<(String, String, (f64, f64))>,
@@ -355,10 +358,6 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
     let mut g = Geo { size: (num(root, "width"), num(root, "height")), ..Default::default() };
     for n in doc.descendants().filter(|n| n.has_tag_name("metadata")) {
         let attr = |key| n.attribute(key).unwrap_or("").to_owned();
-        if let Some(id) = n.attribute("data-rv-cell-id") {
-            g.cells.insert(id.to_owned(), (attr("data-hash"), attr("data-rv-leg"),
-                attr("data-rv-cell-state"), attr("data-rv-cell-init")));
-        }
         if let Some(stop) = n.attribute("data-rv-stop") {
             g.plan_stops.push((attr("data-hash"), attr("data-rv-leg"),
                 (num(n, "data-rv-x"), num(n, "data-rv-y")), stop.to_owned()));
@@ -377,6 +376,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
     }
     // A conditional arm's segment: its parts, by element id.
     let mut arms: BTreeMap<String, (usize, Seg, BTreeMap<String, ((f64, f64), (f64, f64))>)> = BTreeMap::new();
+    let sites = |n: roxmltree::Node| -> Vec<String> { ["data-rv-from-site", "data-rv-to-site", "data-rv-site"].iter().flat_map(|k| n.attribute(*k).unwrap_or("").split_whitespace()).map(str::to_owned).collect::<Vec<_>>() };
     for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
         let a = |k: &str| n.attribute(k).unwrap_or("").to_owned();
         let id = a("data-rv-id");
@@ -413,7 +413,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     _ => continue,
                 };
                 g.segs.push(Seg {
-                    id, var: a("data-rv-var"), hash, main: true, arm_rows: None, cell: a("data-rv-cell"),
+                    id, var: a("data-rv-var"), hash, main: true, arm_rows: None, sites: sites(n), rule: a("data-rv-rule"),
                     leg: a("data-rv-leg"), imaginary: false, claims_reference,
                     state: a("data-rv-state"), a: p, b: q,
                 });
@@ -439,7 +439,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 };
                 let order = arms.len();
                 let e = arms.entry(base.clone()).or_insert_with(|| (order, Seg {
-                    id: base, var: a("data-rv-var"), hash, main: false, cell: a("data-rv-cell"),
+                    id: base, var: a("data-rv-var"), hash, main: false, sites: sites(n), rule: a("data-rv-rule"),
                     leg: a("data-rv-leg"),
                     imaginary: n.parent().is_some_and(|g| g.attribute("data-rv-cause") == Some("imaginary")),
                     claims_reference,
@@ -667,18 +667,20 @@ impl Geo {
             }
         }
         for s in self.segs.iter().filter(|s| s.main == trunk && !s.imaginary && column.is_none_or(|var| s.var == var)) {
-            result.strokes += 1;
-            if self.cells.get(&s.cell).is_some_and(|(hash, leg, state, init)| {
-                *hash == s.hash && *leg == s.leg && *state == s.state && match init.as_str() {
-                    "Unassigned" | "Maybe" => s.state == "full_privilege_uninit",
-                    "Own" | "Partly" => !s.state.ends_with("_uninit") && s.state != "resource_moved",
-                    "Moved" => matches!(s.state.as_str(), "resource_moved" | "full_privilege_uninit"),
-                    _ => false,
-                }
-            }) {
+            // (An inactive arm's gray stretch, `inactive_arm`, says only
+            // which arm the rows are for: no state, so no cell to come from.)
+            // (Its ends are still checked below.)
+            let states = s.rule != "inactive_arm";
+            result.strokes += usize::from(states);
+            // (rowplan, D80: a stroke's provenance is the MIR sites it is
+            // drawn from, its span identity. The row plan's `data-rv-cell`
+            // metadata this read went with the replay renderer (74f4d9dd);
+            // a stroke the lane plan drew from no site says so with
+            // `data-rv-origin="unbound_stroke:…"` and names none.)
+            if states && !s.sites.is_empty() {
                 result.proven += 1;
-            } else {
-                result.provenance.push(format!("{} has no matching cell ({})", s.id, s.cell));
+            } else if states {
+                result.provenance.push(format!("{} names no site it is drawn from (rule {:?})", s.id, s.rule));
             }
             let same_column = |hash: &str| hash == s.hash;
             if s.claims_reference {
@@ -690,7 +692,14 @@ impl Geo {
                 let meets = self.dots.iter().any(|dot| same_column(&dot.hash) && near(end, (dot.x, dot.y)))
                     || self.stops.iter().any(|(hash, p)| same_column(hash) && near(end, *p))
                     || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
-                        && (near(end, other.a) || near(end, other.b)));
+                        && (near(end, other.a) || near(end, other.b)))
+                    // (rowplan: the invariants' convention, `check`'s
+                    // line-ends-nowhere, d3c2472b: a struct's column stops
+                    // on the row an event of a field or of the struct
+                    // around it happens, stated on that column's dot; bk1
+                    // W6's whole-moved struct, a field whose parent's loan
+                    // ends. Only at the stroke's own end row, on the trunk.)
+                    || s.main && self.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var));
                 if !meets {
                     result.connectivity.push(format!("{} at ({:.1}, {:.1})", s.id, end.0, end.1));
                 }
@@ -1054,6 +1063,45 @@ mod unit {
                 .collect::<String>();
             assert_eq!(invs(&body), vec![inv], "{gone}");
         }
+    }
+
+    /// The row plan checks (`check_trunk`) on hand-written columns.
+    fn trunk(body: &str) -> TrunkChecks {
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"500px\" height=\"500px\">{body}</svg>");
+        parse(&roxmltree::Document::parse(&svg).unwrap()).check_trunk(None)
+    }
+
+    #[test]
+    fn row_plan_connectivity_takes_a_family_mark_and_still_catches_a_gap() {
+        // rowplan: p's column ends on the row its field p.x is moved out
+        // (the event is on p.x's dot), as the invariants accept.
+        let sited = |l: String| l.replace("data-rv-kind=\"line\"", "data-rv-kind=\"line\" data-rv-from-site=\"1:2\"");
+        let partial = [dot("p", 70.0, 95.0, "acquire"), sited(line("p", 70.0, 95.0, 125.0)), dot("p.x", 170.0, 125.0, "move")].concat();
+        assert!(trunk(&partial).connectivity.is_empty());
+        // Mutation controls: an unrelated column's dot on that row, or the
+        // field's dot on another row, anchors nothing.
+        assert_eq!(trunk(&partial.replace("p.x", "q")).connectivity.len(), 1);
+        assert_eq!(trunk(&partial.replace("cy=\"125\"", "cy=\"155\"")).connectivity.len(), 1);
+        // A real gap in one column is still caught at both of its ends.
+        let gap = [dot("s", 70.0, 95.0, "acquire"), sited(line("s", 70.0, 95.0, 125.0)), sited(line("s", 70.0, 140.0, 155.0)),
+                   dot("s", 70.0, 155.0, "owner_go_out_of_scope")].concat();
+        assert_eq!(trunk(&gap).connectivity.len(), 2);
+    }
+
+    #[test]
+    fn row_plan_provenance_is_the_strokes_sites() {
+        // rowplan (D80): a stroke is proven by the MIR sites it names.
+        let column = |attrs: &str| [dot("s", 70.0, 95.0, "acquire"),
+            line("s", 70.0, 95.0, 125.0).replace("data-rv-kind=\"line\"", &format!("data-rv-kind=\"line\"{attrs}")),
+            dot("s", 70.0, 125.0, "owner_go_out_of_scope")].concat();
+        let proven = trunk(&column(" data-rv-from-site=\"3:144\" data-rv-to-site=\"3:146\" data-rv-rule=\"observed\""));
+        assert_eq!((proven.strokes, proven.proven), (1, 1));
+        // Mutation control: the same stroke with its sites stripped.
+        let bare = trunk(&column(" data-rv-origin=\"unbound_stroke:observed\" data-rv-rule=\"observed\""));
+        assert_eq!((bare.strokes, bare.proven, bare.provenance.len()), (1, 0, 1));
+        // An inactive arm's gray stretch states no state: not counted.
+        let gray = trunk(&column(" data-rv-rule=\"inactive_arm\""));
+        assert_eq!((gray.strokes, gray.proven), (0, 0));
     }
 
     #[test]

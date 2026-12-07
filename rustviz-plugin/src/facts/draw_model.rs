@@ -3701,8 +3701,19 @@ pub(crate) fn plan_branches(
         // the drop its unwind runs, `departures`: it acts on the place there,
         // and the path that goes on is not its only one.)
         let departs = arms.iter().any(|&i| departures.contains(&(key.clone(), i)));
+        // (rowplan: a field moved with its parent, `p` moved whole in an
+        // arm, has a dot of its own there but no fact effect: it acts on
+        // the field as a move does, and the arm that doesn't run it keeps
+        // the field, wt1_destructuring_lets' `p.x`.)
+        let moved_with_parent = |b: &ModelBoundary| b.effects.is_empty() && b.selection == Selection::Unexplained && b.changed && {
+            let Some(ivs) = legs.get(&b.leg) else { return false };
+            let before = ivs.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from);
+            let after = ivs.iter().filter(|iv| iv.from == b.row).last();
+            before.is_some_and(|iv| iv.state.init == "own") && after.is_some_and(|iv| iv.state.init == "moved")
+        };
         let acts_in = departs || boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
-            && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || attached(b)));
+            && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || attached(b)
+                || moved_with_parent(b) && arms_seen > 1));
         // (Whether only a selected attached effect acts inside: for the census.)
         let attached_only = acts_in && !boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
             && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within));
@@ -4240,9 +4251,22 @@ pub(crate) fn lane_plan(
             // leg goes on from the row in the state it arrives with. Only
             // a loan's end: the place holds the same value, unlent.)
             let unlent = |p: &Permission| Permission { shared: false, mutable: false, ..p.clone() };
+            // (rowplan: or the end of a loan on the edge into this arm, on
+            // its branch's fork row, which the leg the branch leaves carries
+            // (`BorrowEnd@bb20[0]~bb21[0]`, the switch edge into a `match`
+            // arm whose holder isn't used there): the fork's mark states it.)
+            let arm_fork = leg_arm_list(leg).last().and_then(|(k, _)| branches.get(k)?.fork);
+            let parent = ancestors(leg).into_iter().next();
             let ended_here = arrives != state && unlent(state) == unlent(arrives) && !arrives.shared && !arrives.mutable
-                && boundaries.iter().any(|x| x.leg == *leg && x.row == a && (x.selection.is_dot()
-                    || x.effects.iter().any(|e| matches!(e, EffectKind::BorrowEnd | EffectKind::HoldEnd))));
+                && boundaries.iter().any(|x| x.row == a && (x.leg == *leg && (x.selection.is_dot()
+                    || x.effects.iter().any(|e| matches!(e, EffectKind::BorrowEnd | EffectKind::HoldEnd)))
+                    || parent.as_deref() == Some(x.leg.as_str()) && arm_fork == Some(a)
+                        && x.effects.iter().any(|e| matches!(e, EffectKind::BorrowEnd | EffectKind::HoldEnd))));
+            // (rowplan: a branch nested in the leg that forks on the
+            // arriving point's own row, after the merge: its arms' points
+            // there come after the merge, which is this edge's.)
+            let forks_at = |l: &str, row: usize| leg_arm_list(l).get(leg_arm_list(leg).len())
+                .and_then(|(k, _)| branches.get(k)?.fork) == Some(row);
             // (A state that arrives possibly without its value from one that
             // surely had it, or surely hadn't, with nothing of the leg's own
             // between: only a CFG merge makes a place "maybe" initialized (a
@@ -4260,7 +4284,7 @@ pub(crate) fn lane_plan(
             // target sits on the loop's first row), so the next row's
             // point is not the next point the leg reaches.)
             let merges = arrives != state && arrives.init == "maybe" && state.init != "maybe"
-                && !per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row > a && o.row <= b))
+                && !per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row > a && o.row <= b && !(o.row == b && forks_at(l, b))))
                 && !boundaries.iter().any(|x| matches!(x.structure, "fork" | "join") && x.row >= a && x.row < b)
                 && !loops.iter().any(|lp| lp.head <= b && lp.end >= a)
                 // (geoM: a break target that is a join site of its own: the
@@ -4395,6 +4419,23 @@ pub(crate) fn lane_plan(
             runs.push(Run { leg, kind: RunKind::Jump, from: o.row.max(forked_at), to: p.row, state: state.clone(),
                 sites: RowSites { from: Some(o.site), to: Some(p.site), rule: "jump" } });
         }
+        // (rowplan: a path whose first points are the checked-only code it
+        // jumps (an irrefutable `if let`'s dead `else`, reached past the
+        // `if c { return; }` arm the path took inside the `if let` body):
+        // its jump starts from the nearest leg it leaves, at that leg's last
+        // point before the dead rows, and carries the state the path leaves
+        // them with.)
+        if let (Some(dead), Some(back)) = (points.first().filter(|o| dead_sites.contains(&o.site)),
+            points.iter().find(|o| !dead_sites.contains(&o.site))) {
+            let from = ancestors(leg).iter().find_map(|anc| per_leg.get(anc)?.iter()
+                .rfind(|o| o.row < dead.row && !dead_sites.contains(&o.site)));
+            if let Some(o) = from.filter(|o| o.row < back.row && points.iter().take_while(|p| dead_sites.contains(&p.site)).all(|p| p.row > o.row && p.row < back.row)) {
+                if let Some(state) = o.state.as_ref().filter(|s| s.has_value()) {
+                    runs.push(Run { leg, kind: RunKind::Jump, from: o.row, to: back.row, state: state.clone(),
+                        sites: RowSites { from: Some(o.site), to: Some(back.site), rule: "jump" } });
+                }
+            }
+        }
         if leg.is_empty() { continue; }
         let (Some(first), Some(last)) = (points.first(), points.last()) else { continue };
         let ancestors = ancestors(leg);
@@ -4410,6 +4451,23 @@ pub(crate) fn lane_plan(
             if let (Some(state), true) = (prev.state.as_ref(), prev.state == first.state) {
                 runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: state.clone(),
                     sites: RowSites { from: Some(prev.site), to: Some(first.site), rule: "entry" } });
+            } else if let (Some(state), Some(arrives)) = (prev.state.as_ref(), first.state.as_ref()) {
+                // (rowplan: an arm entered by paths in different states,
+                // with nothing of the arm's own before its first point: an
+                // or-pattern's alternatives, `(x, _) | (_, x)`, the one that
+                // can't run moving `u.1` as the borrow checker sees it. The
+                // CFG merge is the switch edge's, as for a `Step`'s `merge`
+                // (Q5): the run shows the merged state from the leg it
+                // leaves, and its mark states it.)
+                // (Only an arm drawn on the lane it leaves, of a branch that
+                // doesn't divide the place: a dividing branch's arm entered
+                // from more than one place has its own entry mark, `entry`.)
+                if arrives.init == "maybe" && state.init != "maybe" && prev.row < first.row
+                    && branches.get(&key).is_some_and(|b| !b.forks)
+                    && !boundaries.iter().any(|x| x.leg == *leg && x.row < first.row) {
+                    runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: arrives.clone(),
+                        sites: RowSites { from: Some(first.site), to: Some(first.site), rule: "merge" } });
+                }
             }
         }
         // The arm's edge into its join: from its last observation to the
