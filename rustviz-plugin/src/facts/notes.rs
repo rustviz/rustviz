@@ -4,6 +4,7 @@
 //! CFG against the one that runs (`BodyFacts::dead_lines`), each binding's
 //! store and each loop's edges. Never from names or line shapes.
 
+use crate::row_space::RowOf;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_middle::mir::{BasicBlock, Body, Location, Operand, Rvalue, StatementKind, TerminatorKind};
@@ -248,7 +249,7 @@ pub(crate) fn loop_notes<'tcx>(
     }
     let mut loops = Loops(Vec::new());
     rustc_hir::intravisit::Visitor::visit_body(&mut loops, tcx.hir_body_owned_by(def_id));
-    let end_line = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.source_callsite().hi()).line;
+    let end_line = |span: rustc_span::Span| tcx.end_row_of(span.source_callsite()).0;
     let found: Vec<(&rustc_hir::Expr<'_>, &super::LoopState)> = loops.0.into_iter()
         .filter(|l| !l.span.from_expansion() || l.span.desugaring_kind().is_some())
         .filter_map(|l| Some((l, facts.loops.get(&l.hir_id)?))).collect();

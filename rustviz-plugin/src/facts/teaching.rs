@@ -1,5 +1,6 @@
 //! Effects whose values have no column: closure environments and RefMut guards.
 //! These adapters retain MIR identity until a proven source column is selected.
+use crate::row_space::RowOf;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_middle::mir::{Body, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
@@ -136,7 +137,7 @@ fn is_refmut(tcx: TyCtxt<'_>, ty: rustc_middle::ty::Ty<'_>) -> bool {
 pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> TeachingEffects {
     let mut out = TeachingEffects::default();
     let names = super::places::Names::new(tcx, body);
-    let row = |at| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+    let row = |at| tcx.row_of(body.source_info(at).span.source_callsite()).0;
     for cap in &facts.call_relationships.captures {
         let Some(source) = &cap.source else { continue };
         let StatementKind::Assign(aggregate) = &body[cap.aggregate.block].statements[cap.aggregate.statement_index].kind else { continue };
@@ -171,7 +172,7 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                 for stmt in &data.statements {
                     let StatementKind::Assign(a) = &stmt.kind else { continue };
                     if !super::places::place_under(a.0, *alias) { continue; }
-                    let line = tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.source_callsite().lo()).line;
+                    let line = tcx.row_of(stmt.source_info.span.source_callsite()).0;
                     // A one-line closure shares its creation row. State its body
                     // condition explicitly; never claim the write runs at capture.
                     let how = if *kind != super::places::Capture::ByValue { CaptureWrite::Reference }

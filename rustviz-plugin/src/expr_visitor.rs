@@ -6,6 +6,7 @@
 //! For example: Moves, Copies, Borrows are all represented with arrows between timelines.
 
 
+use crate::row_space::RowOf;
 use log::warn;
 use rustc_middle::{
   mir::{Body, Local, Location},
@@ -4493,7 +4494,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// the plain argument handling.
   pub(crate) fn match_closure_arg(&mut self, closure: &'tcx rustc_hir::Closure<'tcx>, arg: &'tcx Expr, to_ro: &ResourceTy, fn_name: &str) -> bool {
     use crate::facts::call_relationships::CaptureTransfer;
-    let last_line = self.tcx.sess.source_map().lookup_char_pos(arg.span.hi()).line;
+    let last_line = self.tcx.end_row_of(arg.span).0;
     let typeck = self.tcx.typeck(closure.def_id);
     let mut drew_any = false;
     for (index, capture) in typeck.closure_min_captures_flattened(closure.def_id).enumerate() {
@@ -9566,7 +9567,7 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
         let facts = self.body_facts?;
         if let Some(&checked) = facts.scope_ends.unreachable.get(&local) {
             let boundary = facts.scope_ends.boundaries[&local].source_callsite();
-            line = self.tcx.sess.source_map().lookup_char_pos(boundary.hi()).line;
+            line = self.tcx.end_row_of(boundary).0;
             self.row_layout.unreachable_scope_ends.insert(id, checked);
             self.row_layout.unreachable_bindings.insert((*ro.hash(), local), checked);
             *self.unique_id += 1;
@@ -9587,7 +9588,7 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
                 let mut summary = (*ends.first()?).clone();
                 if !ends.iter().all(|e| e.effect == crate::facts::ScopeDrop::Storage) { return None; }
                 summary.span = *facts.scope_ends.boundaries.get(&local)?;
-                summary.boundary = self.tcx.sess.source_map().lookup_char_pos(summary.span.source_callsite().hi()).line;
+                summary.boundary = self.tcx.end_row_of(summary.span.source_callsite()).0;
                 summary.site = None;
                 summary.inputs.clear();
                 summary.effect = crate::facts::ScopeDrop::ExitStorage;
@@ -9604,7 +9605,7 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             crate::facts::ScopeDrop::Whole | crate::facts::ScopeDrop::Remaining | crate::facts::ScopeDrop::Conditional));
         if (ends.is_empty() || early_drop) && facts.scope_ends.unreached_boundaries.contains(&local) {
             let boundary = facts.scope_ends.boundaries[&local].source_callsite();
-            line = self.tcx.sess.source_map().lookup_char_pos(boundary.hi()).line;
+            line = self.tcx.end_row_of(boundary).0;
             self.row_layout.unreachable_scope_ends.insert(id, true);
         } else if let Some(mut end) = end {
             if self.dead_ends.contains_key(&layout_end) {
@@ -11628,7 +11629,7 @@ pub fn match_rhs(&mut self, lhs: ResourceTy, rhs:&'tcx Expr, evt: Evt){
     ExprKind::Block(block, _) => {
       // set new scope when entering a block (span.hi refers to the ending brace of the block)
       let prev_scope = self.current_scope;
-      let new_scope = self.tcx.sess.source_map().lookup_char_pos(rhs.span.hi()).line;
+      let new_scope = self.tcx.end_row_of(rhs.span).0;
       self.current_scope = new_scope;
       self.current_scope = prev_scope;
       // then, if the block has a return expr

@@ -18,6 +18,7 @@
 //! model doesn't have (an aggregate's destination, per-leg definite
 //! occupancy) is no requirement: the record says so in `info`.
 
+use crate::row_space::RowOf;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -585,7 +586,7 @@ fn hir_loops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::Loca
             if let rustc_hir::ExprKind::Loop(..) = e.kind {
                 let sm = self.tcx.sess.source_map();
                 let span = e.span.source_callsite();
-                self.loops.push((sm.lookup_char_pos(span.lo()).line, sm.lookup_char_pos(span.hi()).line));
+                self.loops.push((sm.row_of(span).0, sm.end_row_of(span).0));
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }

@@ -1,3 +1,4 @@
+use crate::row_space::RowOf;
 use anyhow::{Result, anyhow};
 use log::info;
 use rustc_middle::ty::TyCtxt;
@@ -50,15 +51,15 @@ fn line_skip_marker(line: &str) -> Option<(usize, SkipKind)> {
 /// maps to bytes through the line's own text. `None` if the span isn't
 /// on one line or runs past the text.
 pub fn span_line_bytes(sm: &rustc_span::source_map::SourceMap, span: rustc_span::Span, line_text: &str) -> Option<(usize, usize)> {
-  let lo = sm.lookup_char_pos(span.lo());
-  let hi = sm.lookup_char_pos(span.hi());
-  if lo.line != hi.line || lo.col > hi.col {
+  let (lo_row, lo_col) = sm.row_col_at(span.lo());
+  let (hi_row, hi_col) = sm.row_col_at(span.hi());
+  if lo_row != hi_row || lo_col > hi_col {
     return None;
   }
   let byte_at = |col: usize| {
     line_text.char_indices().map(|(b, _)| b).chain(std::iter::once(line_text.len())).nth(col)
   };
-  Some((byte_at(lo.col.0)?, byte_at(hi.col.0)?))
+  Some((byte_at(lo_col)?, byte_at(hi_col)?))
 }
 
 pub fn annotate_struct_field (
@@ -89,7 +90,7 @@ pub fn annotate_struct_field (
   // covers the entire `x: i32` declaration; replacing that range
   // with just the field name eats the colon + type and the rendered
   // struct definition shows `x,` instead of `x: i32,`.
-  let line: usize = m.sess.source_map().lookup_char_pos(field.ident.span.lo()).line;
+  let line: usize = m.sess.source_map().row_of(field.ident.span).0;
   let Some((left, right)) = span_line_bytes(m.sess.source_map(), field.ident.span, line_str) else { return };
 
   let mut line_contents = line_str.to_string();
@@ -111,7 +112,7 @@ pub fn annotate_toplevel_fn (
   m: &TyCtxt)  {
   let func_name = func_ident.as_str().to_owned();
   
-  let line: usize = m.sess.source_map().lookup_char_pos(func_ident.span.lo()).line;
+  let line: usize = m.sess.source_map().row_of(func_ident.span).0;
   let Some((left, right)) = span_line_bytes(m.sess.source_map(), func_ident.span, line_str) else { return };
   let hash = match raps.get(&crate::expr_visitor_utils::fn_key(&func_name)) {
     Some(r) => { *r.rap.hash() }
@@ -147,7 +148,7 @@ pub fn annotate_enum_variant(
   if rap_map.contains_key(&rap_name) {
     let span = variant.ident.span;
     let hash = rap_map.get(&rap_name).unwrap().rap.hash();
-    let line: usize = m.sess.source_map().lookup_char_pos(span.lo()).line;
+    let line: usize = m.sess.source_map().row_of(span).0;
     let line_str = &a_map[&line][0];
     let Some((left, right)) = span_line_bytes(m.sess.source_map(), span, line_str) else { return };
 

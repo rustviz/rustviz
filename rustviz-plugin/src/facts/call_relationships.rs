@@ -1,5 +1,6 @@
 //! Calls, closure environments, and returned values, identified by MIR
 //! occurrence. Signature-based restrictions are separate from value flow.
+use crate::row_space::RowOf;
 use super::BodyBindings;
 use super::call_wording::operand_borrow;
 use super::rows::real_successor_blocks;
@@ -225,7 +226,7 @@ pub(super) fn collect<'tcx>(
     let mut summaries = rustc_data_structures::fx::FxHashMap::default();
     let row = |at| {
         rows.get(&at).copied().unwrap_or_else(|| {
-            tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line
+            tcx.row_of(body.source_info(at).span.source_callsite()).0
         })
     };
     for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -241,7 +242,7 @@ pub(super) fn collect<'tcx>(
             let at = Location { block: bb, statement_index };
             // The compiler span starts where the environment is created
             // in the drawing, even when the closure body spans lines.
-            let row = tcx.sess.source_map().lookup_char_pos(st.source_info.span.source_callsite().lo()).line;
+            let row = tcx.row_of(st.source_info.span.source_callsite()).0;
             for (field, (operand, capture)) in fields.iter().zip(captures).enumerate() {
                 let (transfer, issue, source) =
                     if let rustc_middle::ty::UpvarCapture::ByRef(kind) = capture.info.capture_kind {

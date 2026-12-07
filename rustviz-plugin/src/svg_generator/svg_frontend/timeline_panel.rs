@@ -1,4 +1,5 @@
 extern crate handlebars;
+use crate::row_space::{SvgRow, SvgRows};
 use crate::facts::call_wording::ReferenceArgument;
 use crate::svg_generator::data::{FieldLenders, ApproxNote, is_param_value_line, FIRST_ROW_Y, branch_is_collapsed, BranchData, BreakAlt, Event, ExternalEvent, LineState, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, StructsInfo, Visualizable, VisualizationData, LINE_SPACE, StaticLender};
 use crate::svg_generator::hover_messages::{self, styled_name_html};
@@ -1231,7 +1232,7 @@ fn let_else_segment(vd: &VisualizationData, rap: &ResourceAccessPoint, history: 
 
 fn option_ref_copy(vd: &VisualizationData, hash: &u64, name: &str, row: Option<usize>) -> Option<bool> {
     let fn_line = *vd.fn_source_lines.get(hash)?;
-    vd.state_table.option_ref_copy(fn_line, name, row.and_then(|r| rv_attrs::line_of(r, &vd.row_lines)))
+    vd.state_table.option_ref_copy(fn_line, name, row.map(|r| vd.svg_rows().model_row(SvgRow(r)).0))
 }
 
 fn traverse_timeline2<'a> (t: &'a TimelineColumnData, history: & 'a Vec<(usize, Event)>, id: usize) -> Option<& 'a TimelineColumnData> {
@@ -1691,7 +1692,7 @@ pub(super) fn render_given_arrows(
     let events = match std::env::var("RV3_OMIT_ARROW_LINES") {
         Ok(lines) => {
             let omit: BTreeSet<usize> = lines.split(',').filter_map(|l| l.trim().parse().ok()).collect();
-            events.into_iter().filter(|(row, _)| !omit.contains(&rv_attrs::line_of(*row, &vd.panel_lines).unwrap_or(*row))).collect()
+            events.into_iter().filter(|(row, _)| !omit.contains(&vd.svg_rows().panel_line(SvgRow(*row)).0)).collect()
         }
         Err(_) => events,
     };
@@ -1733,7 +1734,7 @@ pub(super) fn render_given_arrows(
         let mut t = t.borrow_mut();
         for &(hash, x, _, row) in &painted_dots { t.entry(row).or_default().push((hash, x)); }
     });
-    let dot_cols = painted_dots.iter().map(|&(hash, x, y, row)| ((x, y), (hash, rv_attrs::line_of(row, &vd.panel_lines).unwrap_or(row)))).collect();
+    let dot_cols = painted_dots.iter().map(|&(hash, x, y, row)| ((x, y), (hash, vd.svg_rows().panel_line(SvgRow(row)).0))).collect();
     let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets, dot_cols,
         glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
@@ -2108,9 +2109,9 @@ struct ArrowLanes {
     /// Arrows the crossing repair put back on their event row, where they
     /// cross branch stretches straight (D56: no hop over a stroke).
     on_row: BTreeSet<ArrowKey>,
-    /// The code panel's line of each row (`VisualizationData::panel_lines`),
+    /// The code panel's line of each row (`VisualizationData::svg_rows`),
     /// as `data-rv-line` gives a mark's row (`cost_mark`).
-    lines: Vec<Option<usize>>,
+    rows: Option<SvgRows>,
 }
 
 type ArrowKey = (usize, usize);
@@ -2171,6 +2172,13 @@ fn stretches_overlap(a: (f64, f64), b: (f64, f64)) -> bool {
 }
 
 impl ArrowLanes {
+    /// The code panel's line of SVG row `row`, as `data-rv-line` gives it.
+    /// (Lanes the unit tests build have no code panel: their rows stand
+    /// for lines.)
+    fn line(&self, row: usize) -> usize {
+        self.rows.as_ref().map_or(row, |rows| rows.panel_line(SvgRow(row)).0)
+    }
+
     fn record(&mut self, key: (usize, usize), y: i64, lo: f64, hi: f64, kind: LaneKind) {
         if self.recording {
             let order = self.items.len();
@@ -2999,12 +3007,12 @@ impl LaneSettings {
 type Ends = HashMap<(usize, usize), ((i64, i64), (i64, i64), i64)>;
 
 /// A drawn mark as the arrow invariants read it (`arrow_cost::Mark`):
-/// its line is the row's line in the code panel (`rv_attrs::line_of`),
+/// its line is the row's line in the code panel (`ArrowLanes::line`),
 /// as `data-rv-line` gives it, and it runs between two columns when the
 /// first pass found it between two of their dots (`ArrowLanes::ends`).
 fn cost_mark<'a>(d: &'a Drawn, lanes: &ArrowLanes) -> arrow_cost::Mark<'a, u64> {
     arrow_cost::Mark {
-        var: &d.var, to: &d.to, line: rv_attrs::line_of(d.key.1, &lanes.lines).unwrap_or(d.key.1), event: d.event, tip: &d.tip, effect: &d.effect,
+        var: &d.var, to: &d.to, line: lanes.line(d.key.1), event: d.event, tip: &d.tip, effect: &d.effect,
         from: d.columns.0, into: d.columns.1,
         between: d.logo.is_none() && lanes.ends.get(&d.key).is_some_and(|(t, f, _)| t != f),
         pieces: &d.pieces, arcs: &d.arcs,
@@ -5116,7 +5124,7 @@ fn render_arrows_string_external_events_version(
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
     let timing = ARROW_EVENTS.with(|e| e.get()).is_some() && std::env::var_os("RV3_ARROW_TIMING").is_some();
     let t0 = std::time::Instant::now();
-    dots.lanes = ArrowLanes { recording: true, lines: visualization_data.panel_lines.clone(), ..Default::default() };
+    dots.lanes = ArrowLanes { recording: true, rows: Some(visualization_data.svg_rows().clone()), ..Default::default() };
     render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry);
     dots.plan_raised_icons();
     if timing { eprintln!("RV3_ARROW_TIMING record {:?} ({} events)", t0.elapsed(), arrow_events(visualization_data).len()); }
@@ -5144,7 +5152,7 @@ fn render_arrows_string_external_events_version(
         for f in &findings {
             let d = &drawn[f.mark];
             let on = match f.on { On::Seg(k) => format!("{:?}", dots.legs.iter().chain(&dots.cols).nth(k)), on => format!("{on:?}") };
-            eprintln!("RV3_COST\t{}\t{}\t{}>{}\t{on}", f.invariant.name(), rv_attrs::line_of(d.key.1, &dots.lanes.lines).unwrap_or(d.key.1), d.var, d.to);
+            eprintln!("RV3_COST\t{}\t{}\t{}>{}\t{on}", f.invariant.name(), dots.lanes.line(d.key.1), d.var, d.to);
         }
     }
     render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry);
@@ -5152,7 +5160,7 @@ fn render_arrows_string_external_events_version(
     // (`RV3_SPENT_DUMP`: the lines whose arrows used a stage's probes.)
     if std::env::var_os("RV3_SPENT_DUMP").is_some() {
         for row in ArrowBudget::spent_rows() {
-            eprintln!("RV3_SPENT\t{}", rv_attrs::line_of(row, &dots.lanes.lines).unwrap_or(row));
+            eprintln!("RV3_SPENT\t{}", dots.lanes.line(row));
         }
     }
 }

@@ -15,6 +15,7 @@
 //! there) ends the loan where the loop ends, on the loop's closing row: the
 //! body's rows still have it lent on the paths that go round again (Q6).
 
+use crate::row_space::RowOf;
 use crate::facts::schema::{BodyFacts, Fact, LoanInfo, Occurrence};
 use crate::svg_generator::data::IteratorExhaustion;
 use rustc_hir::intravisit::{self, Visitor};
@@ -74,7 +75,7 @@ impl<'a> BodyEnds<'a> {
         if let rustc_hir::ExprKind::Loop(..) = e.kind {
           let sm = self.tcx.sess.source_map();
           let sp = e.span.source_callsite();
-          self.out.push((sm.lookup_char_pos(sp.lo()).line, sm.lookup_char_pos(sp.hi()).line));
+          self.out.push((sm.row_of(sp).0, sm.end_row_of(sp).0));
         }
         intravisit::walk_expr(self, e);
       }
@@ -85,7 +86,7 @@ impl<'a> BodyEnds<'a> {
       let Fact::BorrowEnd { loan, .. } = ev.fact else { return None };
       let dest = ev.occurrence.successor?;
       let target = crate::facts::iterator_exhaustion(tcx, body, dest)?;
-      let closing_row = tcx.sess.source_map().lookup_char_pos(tcx.hir_span(target).hi()).line;
+      let closing_row = tcx.end_row_of(tcx.hir_span(target)).0;
       Some(((loan, ev.occurrence), IteratorExhaustion { target, closing_row, loan, edge: ev.occurrence }))
     }).collect();
     BodyEnds { facts, loops: v.out, exhaustion }

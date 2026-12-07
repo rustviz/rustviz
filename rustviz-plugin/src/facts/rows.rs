@@ -28,6 +28,7 @@
 //! 5. **Several arms on one row** (`if c { a } else { b }`): each arm's
 //!    locations and exits are recorded with its source columns.
 
+use crate::row_space::RowOf;
 use rustc_hir as hir;
 use rustc_middle::mir::{BasicBlock, Body, Location, Place, StatementKind, Terminator, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -98,19 +99,19 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
     }
 
     pub fn line_lo(&self, sp: Span) -> usize {
-        self.tcx.sess.source_map().lookup_char_pos(sp.source_callsite().lo()).line
+        self.tcx.row_of(sp.source_callsite()).0
     }
 
     pub fn line_hi(&self, sp: Span) -> usize {
-        self.tcx.sess.source_map().lookup_char_pos(sp.source_callsite().hi()).line
+        self.tcx.end_row_of(sp.source_callsite()).0
     }
 
     pub fn col_lo(&self, sp: Span) -> usize {
-        self.tcx.sess.source_map().lookup_char_pos(sp.source_callsite().lo()).col.0 + 1
+        self.tcx.start_of(sp.source_callsite()).1
     }
 
     pub fn col_hi(&self, sp: Span) -> usize {
-        self.tcx.sess.source_map().lookup_char_pos(sp.source_callsite().hi()).col.0 + 1
+        self.tcx.row_col_at(sp.source_callsite().hi()).1 + 1
     }
 
     /// The uninitialized boxed buffer allocated by this `vec!` expansion.
@@ -130,7 +131,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         // whose call site is the whole loop.
         let drop = l.statement_index == data.statements.len() && matches!(data.terminator().kind, TerminatorKind::Drop { .. });
         if drop && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop) {
-            return self.tcx.sess.source_map().lookup_char_pos(sp.hi()).line;
+            return self.tcx.end_row_of(sp).0;
         }
         // The storage end of what a pass of a `for` loop binds (its
         // pattern's bindings, its `next()` value) runs at the body's closing
@@ -143,7 +144,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 if self.body.basic_blocks.dominators().dominates(target, l.block));
         if back_edge && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop)
             && matches!(data.statements.get(l.statement_index).map(|s| &s.kind), Some(StatementKind::StorageDead(_))) {
-            return self.tcx.sess.source_map().lookup_char_pos(sp.lo()).line;
+            return self.tcx.row_of(sp).0;
         }
         // vec![a, b] allocates uninitialized storage before evaluating a.
         // The allocation's span covers the entire macro. Giving it the last

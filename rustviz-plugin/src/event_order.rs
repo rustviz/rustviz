@@ -5,6 +5,7 @@
 mod repoints;
 pub(crate) use repoints::DrawnReferenceEffects;
 
+use crate::row_space::RowOf;
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row, TempMove, TempValue, TransientPlace};
 use crate::svg_generator::data::{ExternalEvent as E, InitBy, ResourceAccessPoint, ResourceTy};
@@ -1556,7 +1557,7 @@ impl<'tcx> Order<'_, 'tcx> {
             !group.iter().all(|(_, e)| e.get_id() == moved || is_field(e) || arrives(e)) { return; }
         let &(arg_row, ref operand) = group.iter().find(|(_, e)| e.get_id() == moved).unwrap();
         let operand = operand.clone();
-        let result_row = self.tcx.sess.source_map().lookup_char_pos(term.source_info.span.hi()).line;
+        let result_row = self.tcx.end_row_of(term.source_info.span).0;
         if arg_row == result_row && map.get(&arg_row).is_some_and(|arrows|
             arrows.iter().any(|e| e.get_id() != moved && !arrives(e))) { return; }
         for (line, e) in group.iter().filter(|(_, e)| arrives(e)) {

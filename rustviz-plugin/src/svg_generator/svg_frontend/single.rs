@@ -26,6 +26,7 @@
 //! (`append_line`, the dot and arrow markup, `Rv` attributes), so element
 //! ids keep the `col@L{row}:{kind}:{detail}` scheme.
 
+use crate::row_space::{ModelRow, RowOf, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -435,7 +436,7 @@ pub(crate) fn deref_writes<'tcx>(
                 if let Some(name) = facts.bindings.locals.get(&place.local) {
                     let written = crate::facts::draw_model::resolved_place_label(tcx, body, facts, place)
                         .map_or_else(|| format!("*{name}"), |(label, _)| label);
-                    out.entry((name.clone(), tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line)).or_insert(written);
+                    out.entry((name.clone(), tcx.row_of(span.source_callsite()).0)).or_insert(written);
                 }
             }
         }
@@ -450,8 +451,8 @@ pub(crate) fn exit_positions(
 ) -> BTreeMap<rustc_span::Span, (usize, usize)> {
     facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name))
         .filter_map(|end| end.site).map(|site| {
-            let pos = tcx.sess.source_map().lookup_char_pos(site.source_callsite().lo());
-            (site, (pos.line, pos.col.0 + 1))
+            let (row, col) = tcx.start_of(site.source_callsite());
+            (site, (row.0, col))
         }).collect()
 }
 
@@ -550,7 +551,7 @@ pub(crate) fn index_stores(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span
                         if let (rustc_hir::def::Res::Local(_), false) = (path.res, lhs.span.from_expansion()) {
                             let sm = self.tcx.sess.source_map();
                             if let (Ok(name), Ok(text)) = (sm.span_to_snippet(base.span), sm.span_to_snippet(lhs.span)) {
-                                let row = sm.lookup_char_pos(lhs.span.lo()).line;
+                                let row = sm.row_of(lhs.span).0;
                                 let e = self.out.entry((row, name)).or_insert_with(|| Some(text.clone()));
                                 if e.as_deref() != Some(text.as_str()) { *e = None; }
                             }
@@ -573,7 +574,7 @@ pub(crate) fn or_pattern_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_s
         fn visit_pat(&mut self, p: &'tcx rustc_hir::Pat<'tcx>) {
             if matches!(p.kind, rustc_hir::PatKind::Or(_)) && !p.span.from_expansion() {
                 let sm = self.tcx.sess.source_map();
-                let (a, b) = (sm.lookup_char_pos(p.span.lo()).line, sm.lookup_char_pos(p.span.hi()).line);
+                let (a, b) = (sm.row_of(p.span).0, sm.end_row_of(p.span).0);
                 self.out.extend(a..=b);
             }
             rustc_hir::intravisit::walk_pat(self, p);
@@ -593,8 +594,8 @@ pub(crate) fn staged_residuals(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate:
         // itself, an argument of `take(s, bar()?)`, is stated by its own
         // drop statement, "the temporary created by s is dropped here".)
         if *staging != crate::facts::ResidualStaging::Constructed { continue; }
-        let at = tcx.sess.source_map().lookup_char_pos(d.site.source_callsite().lo());
-        let pos = (at.line, at.col.0 + 1);
+        let (row, col) = tcx.start_of(d.site.source_callsite());
+        let pos = (row.0, col);
         if out.iter().any(|s| s.pos == pos && s.source == d.local && s.column == *column && s.temp == temp) { continue; }
         out.push(StagedResidual { pos, source: d.local, column: column.clone(), temp, kind: kind.clone() });
     }
@@ -891,7 +892,7 @@ pub(crate) fn exit_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::d
             };
             if let Some(exit) = exit {
                 // (An exit a macro writes is on the macro call's line.)
-                let line = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo()).line;
+                let line = self.tcx.row_of(e.span.source_callsite()).0;
                 let row = self.out.entry(line).or_default();
                 if !row.contains(&exit) { row.push(exit); }
             }
@@ -975,9 +976,9 @@ pub(crate) fn labeled_exits(
                         let locals: BTreeSet<_> = self.scopes.iter().filter(|(_, scope)| **scope == left
                             || self.tcx.hir_parent_id_iter(**scope).any(|id| id == left))
                             .map(|(local, _)| *local).collect();
-                        let pos = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo());
+                        let (row, col) = self.tcx.start_of(e.span.source_callsite());
                         let exit = if matches!(e.kind, ExprKind::Continue(_)) { Exit::Continue } else { Exit::BreakLoop };
-                        self.out.insert((pos.line, pos.col.0 + 1), LabeledExit { exit, label: label.ident.to_string(), left: locals });
+                        self.out.insert((row.0, col), LabeledExit { exit, label: label.ident.to_string(), left: locals });
                     }
                 }
             }
@@ -1208,8 +1209,8 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
         .chain(facts.legs.samples.iter().flat_map(|s| s.leg.iter().map(|a| a.branch)))
         .filter_map(|branch| match tcx.hir_node(branch) {
             Node::Expr(expr) if matches!(expr.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))) => {
-                let pos = tcx.sess.source_map().lookup_char_pos(expr.span.source_callsite().lo());
-                Some((pos.line, pos.col.0))
+                let (row, col) = tcx.row_col_at(expr.span.source_callsite().lo());
+                Some((row.0, col))
             }
             _ => None,
         }).collect();
@@ -1219,7 +1220,7 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
         let ExprKind::Match(scrutinee, arms, MatchSource::TryDesugar(_)) = expr.kind else { continue };
         let typeck = tcx.typeck(expr.hir_id.owner);
         let Some(adt) = typeck.expr_ty(scrutinee).ty_adt_def() else { continue };
-        let pos = tcx.sess.source_map().lookup_char_pos(expr.span.source_callsite().lo());
+        let (row, col) = tcx.start_of(expr.span.source_callsite());
         let names: Option<Vec<_>> = arms.iter().map(|arm| {
             // (The desugaring writes `Continue { 0: val }`, a struct pattern.)
             let (PatKind::TupleStruct(ref path, _, _) | PatKind::Struct(ref path, _, _)) = arm.pat.kind else { return None };
@@ -1227,8 +1228,8 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
             let outcome = if tcx.is_lang_item(variant.def_id, LangItem::ControlFlowContinue) { "successful" }
                 else if tcx.is_lang_item(variant.def_id, LangItem::ControlFlowBreak) { "early-return" }
                 else { return None };
-            let alone = tries.iter().filter(|(line, _)| *line == pos.line).count() == 1;
-            Some(if alone { format!("{outcome} `?` at L{}", pos.line) } else { format!("{outcome} `?` at L{}:C{}", pos.line, pos.col.0 + 1) })
+            let alone = tries.iter().filter(|(line, _)| *line == row.0).count() == 1;
+            Some(if alone { format!("{outcome} `?` at L{}", row.0) } else { format!("{outcome} `?` at L{}:C{}", row.0, col) })
         }).collect();
         if let Some(names) = names { labels.insert(crate::facts::draw_model::branch_key(branch), names); }
     }
@@ -1790,7 +1791,7 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
     // (A closure the student wrote: not an `async` block's coroutine.)
     for b in bodies.iter().filter(|b| b.kind == "closure" && tcx.coroutine_kind(b.def_id).is_none() && tcx.opt_parent(b.def_id) == Some(def_id.to_def_id())) {
         let sm = tcx.sess.source_map();
-        let row = sm.lookup_char_pos(tcx.def_span(b.def_id).source_callsite().lo()).line;
+        let row = sm.row_of(tcx.def_span(b.def_id).source_callsite()).0;
         let exits = b.def_id.as_local().map(|local| exit_rows(tcx, local)).unwrap_or_default();
         // (vfix1: the closure's moves out of its places, by row, and whether
         // into its return value.)
@@ -2036,7 +2037,7 @@ pub(crate) fn single_body<'tcx>(
             body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb))
                 .filter_map(|(bb, data)| match &data.terminator().kind {
                     rustc_middle::mir::TerminatorKind::Call { target: None, func, .. } if crate::facts::draw_model::starts_panic(tcx, func) =>
-                        Some(tcx.sess.source_map().lookup_char_pos(body.source_info(body.terminator_loc(bb)).span.source_callsite().lo()).line),
+                        Some(tcx.row_of(body.source_info(body.terminator_loc(bb)).span.source_callsite()).0),
                     _ => None,
                 }).collect()
         },
@@ -2130,9 +2131,9 @@ pub(crate) fn single_body<'tcx>(
 /// left to right), preferring a place the loop declares or that exists
 /// before it, then any dot on its rows outside the loops inside it, then
 /// any on its rows.
-fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTreeMap<usize, usize>, row_lines: &[Option<usize>]) {
+fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTreeMap<usize, usize>, rows: &SvgRows) {
     let index = body.function.body.index;
-    let line = |d: &SingleDot| rv_attrs::line_of(d.row, row_lines);
+    let line = |d: &SingleDot| rows.model_row(SvgRow(d.row)).0;
     for store in &body.let_else_stores {
         for d in dots.iter_mut().filter(|d| d.body == index && d.locals.contains(&store.local) && d.at.contains(&store.at)) {
             if !d.notes.contains(&titles::DotNote::LetElseSuccess) { d.notes.push(titles::DotNote::LetElseSuccess); }
@@ -2140,9 +2141,9 @@ fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTree
     }
     for lp in &body.loop_notes {
         let nested = |l: usize| lp.nested.iter().any(|&(h, e)| (h..=e).contains(&l));
-        let before: BTreeSet<u64> = dots.iter().filter(|d| d.body == index && line(d).is_some_and(|l| l < lp.head)).map(|d| d.hash).collect();
+        let before: BTreeSet<u64> = dots.iter().filter(|d| d.body == index && line(d) < lp.head).map(|d| d.hash).collect();
         let best = dots.iter().enumerate().filter(|(_, d)| d.body == index).filter_map(|(i, d)| {
-            let l = line(d).filter(|l| (lp.head..=lp.end).contains(l))?;
+            let l = Some(line(d)).filter(|l| (lp.head..=lp.end).contains(l))?;
             let in_pass = (lp.pass.0..=lp.pass.1).contains(&l) || l == lp.head && !d.locals.is_disjoint(&lp.pattern);
             let own = !d.locals.is_disjoint(&lp.declared) || before.contains(&d.hash);
             let tier = if in_pass && own && !nested(l) { 0 } else if !nested(l) { 1 } else { 2 };
@@ -3729,7 +3730,7 @@ fn model_arrow_events(
                 }
                 Err(why) => unbound.push(format!("{}\t(caller)>{name}@{}\tto\t{why}", body.model.function, b.row)),
             }
-            if contract::enabled() { contract::param_arrow(body, &param.name(), rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(b.row)); }
+            if contract::enabled() { contract::param_arrow(body, &param.name(), vd.svg_rows().panel_line(SvgRow(r)).0); }
             let mut identity = MarkIdentity::default();
             identity.boundary(&body.model, b);
             identity.origin("fn_entry");
@@ -5433,7 +5434,7 @@ fn model_arrow_events(
                 }
                 if contract::enabled() && !call_to_call {
                     let (f, t) = ResourceAccessPoint_extract(&ev);
-                    let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
+                    let line = vd.svg_rows().panel_line(SvgRow(r)).0;
                     contract::arrow(body, arrow, rec, contract_from.as_deref().unwrap_or(&f.name()), &t.name(), line, copied, &vd.state_table);
                     if staged_row.is_some() { for id in recs.iter().filter_map(|r| r.effect.as_ref()) { contract::drawn_line(id, line); } }
                     drawn.insert(arrow.clone());
@@ -5699,7 +5700,7 @@ fn model_arrow_events(
 fn run_censuses(bodies: &[SingleBody], vd: &VisualizationData, census: &[(rustc_hir::def_id::DefIndex, BTreeSet<Arrow>, BTreeMap<Arrow, &'static str>)],
     result_homes: &BTreeMap<(rustc_hir::def_id::DefIndex, Arrow), contract::Home>) {
     // (Source rows as the code panel numbers them, as marks are.)
-    let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
+    let panel = |line: usize| vd.svg_rows().panel_line_of(ModelRow(line)).map(|line| line.0);
     let columns = BodyColumns::from_registration(vd);
     for (index, drawn, skipped) in census {
         let Some(body) = bodies.iter().find(|b| b.function.body.index == *index) else { continue };
@@ -8032,7 +8033,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
     };
     let through = |place: &Place<'tcx>| (place.projection.first() == Some(&ProjectionElem::Deref)).then(|| address(place.local)).flatten();
     let name = |def: rustc_hir::def_id::DefId| tcx.item_name(def).to_string();
-    let line = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line;
+    let line = |span: rustc_span::Span| tcx.row_of(span.source_callsite()).0;
     let styled = |n: &str| styled_name_html(n);
     let noun = |ty: rustc_middle::ty::Ty<'tcx>| if crate::facts::value_flow::always_needs_drop(tcx, ty, body.typing_env(tcx)) { "resource" } else { "value" };
     let user = |local: Local| body.local_decls[local].is_user_variable();
@@ -8201,7 +8202,7 @@ fn op_assign_index_writes<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rust
         // (A span of the brackets alone names the collection first.)
         let written = if written.starts_with('[') { format!("{label}{written}") } else { written };
         let noun = if crate::facts::value_flow::always_needs_drop(tcx, body.local_decls[collection].ty, body.typing_env(tcx)) { "resource" } else { "value" };
-        let line = tcx.sess.source_map().lookup_char_pos(fn_span.lo()).line;
+        let line = tcx.row_of(*fn_span).0;
         out.push((line, label.clone(), format!("{}'s {noun} is modified through {}, only if indexing succeeds", styled_name_html(&label), styled_name_html(&written))));
     }
     out
@@ -8311,7 +8312,7 @@ fn manual_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::
             }
         }
         if !named { continue; }
-        let line = tcx.sess.source_map().lookup_char_pos(fn_span.lo()).line;
+        let line = tcx.row_of(*fn_span).0;
         let text = format!("{} drops the value {} wraps, by hand: its destructor runs here, so that value must not be used again",
             styled_name_html("ManuallyDrop::drop"), styled_name_html(&label));
         out.push((line, label, text));
@@ -14370,13 +14371,11 @@ fn render_with(
 ) -> (i64, i32) {
     // Source line -> display row (the first row showing it).
     let body_cols = BodyColumns::from_registration(vd);
-    let mut display: BTreeMap<usize, usize> = BTreeMap::new();
-    for (row, line) in vd.row_lines.iter().enumerate() {
-        if let Some(line) = line { display.entry(*line).or_insert(row); }
-    }
+    let svg_rows = vd.svg_rows();
+    let display = svg_rows.first_svg_rows();
     let source_to_panel: BTreeMap<usize, usize> = display.iter()
-        .filter_map(|(line, row)| Some((*line, rv_attrs::line_of(*row, &vd.panel_lines)?))).collect();
-    let y_of = |line: usize| display.get(&line).map(|&row| (row, get_y_axis_pos(row)));
+        .map(|(line, row)| (line.0, svg_rows.panel_line(*row).0)).collect();
+    let y_of = |line: usize| display.get(&ModelRow(line)).map(|&SvgRow(row)| (row, get_y_axis_pos(row)));
     let mut bottom = 0i64;
     // Every dot drawn, by (function line, column) and its row's y, with its
     // x and y: whether an arrow's column has a dot on its row at all.
@@ -14401,7 +14400,7 @@ fn render_with(
     let mut strokes: Vec<((f64, f64), (f64, f64))> = Vec::new();
     // `fn_start_lines` are rows after the layout's inserted blank rows;
     // the models know source lines.
-    let source_line = |row: usize| vd.row_lines.get(row).copied().flatten().unwrap_or(row);
+    let source_line = |row: usize| svg_rows.model_row(SvgRow(row)).0;
     // Column x by (body, name), for arrows (the body by its compiler id:
     // two functions can start on one line).
     let mut columns: BTreeMap<(rustc_hir::def_id::DefIndex, String), (u64, f64)> = BTreeMap::new();
@@ -15807,7 +15806,7 @@ fn render_with(
                     let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] && span.sites.rules != ["break_port"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     for (x1, y1, x2, y2, title) in pieces {
                         if recording {
-                            let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(from), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(to));
+                            let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
                             contract::stroke(&ctx, kind, lane, from, to, Some(state), &shown_state, lines, hash, None);
                         }
                         strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
@@ -15970,7 +15969,7 @@ fn render_with(
                     for (x1, y1, x2, y2, title, part_state) in parts {
                         let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
                         if recording {
-                            let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
+                            let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
                             contract::stroke(&ctx, kind, lane, p, q, Some(&part_state), &shown_part, lines, hash, None);
                         }
                         strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
@@ -16061,7 +16060,7 @@ fn render_with(
             ) };
             strokes.push(((px, y1 as f64), (x, y2 as f64)));
             if recording {
-                let l = rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(*row);
+                let l = svg_rows.panel_line(SvgRow(r1)).0;
                 contract::stroke(&ctx, rv_attrs::BRANCH_LINE, lane, *row, *row, arm_entry.or(Some(&entry)), &shown_state, (l, l), hash, None);
             }
             // (From the branch's fork to the arm's dot on the fork row.)
@@ -16112,7 +16111,7 @@ fn render_with(
             // (An arm that leaves through a panic, `unreachable!()`: it panics.)
             let other = body.exits.get(&row).is_none_or(|e| e.is_empty()) && !(bare_exits.contains(lane) && body.panic_rows.contains(&row));
             let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
-            if recording { contract::stop_bar(&ctx, rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row), hash); }
+            if recording { contract::stop_bar(&ctx, svg_rows.panel_line(SvgRow(r)).0, hash); }
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
             let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
             // (Its identity: the path ends the arm leaves by, on this row.)
@@ -16321,7 +16320,7 @@ fn render_with(
                         let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                         if y2 <= y1 { continue; }
                         if recording {
-                            let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
+                            let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
                             let inactive = (!label.is_empty()).then_some(label.as_str());
                             contract::stroke(&ctx, rv_attrs::BRANCH_LINE, &lane, p, q, Some(&state), &gray, lines, hash, inactive);
                         }
@@ -16429,7 +16428,7 @@ fn render_with(
             let paint = layout::ArmPaint {
                 rap, hash, branch: branch_id, arm: arm.index, own_y,
                 split_row: branch.fork.and_then(|row| y_of(row)).map_or(0.0, |(_, y)| y as f64),
-                row_lines: Some(&vd.row_lines), stop_at, unreachable: false,
+                rows: Some(svg_rows), stop_at, unreachable: false,
             };
             let svg = layout::paint_arm(&paint, &segments, &format!(" data-rv-leg=\"{lane}\""), "");
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
@@ -16447,7 +16446,7 @@ fn render_with(
             // (unknown on any row: unknown for the span).
             let lenders = reference_lenders_over(body, &vd.state_table, place, rap, "", rows, &body_cols);
             if recording {
-                let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(r1), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(r2));
+                let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
                 let rows = (source_line(r1), source_line(r2));
                 contract::stroke(&ctx, rv_attrs::BRACKET, "", rows.0, rows.1, None, &state, lines, hash, None);
             }
@@ -16636,7 +16635,7 @@ fn render_with(
             lines.retain(|l| !repeat(l));
             let Some((r, row_y)) = y_of(row) else { continue };
             if recording {
-                let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
+                let line = svg_rows.panel_line(SvgRow(r)).0;
                 contract::dot(&ctx, &leg, row, line, hash, &events, &locations,
                     members.get(&(leg.clone(), row)).map_or(&[][..], Vec::as_slice));
             }
@@ -16732,7 +16731,7 @@ fn render_with(
             if let Some(d) = pending_dots.iter().filter(column).find(|d| d.stated_ends.contains(end)
                 || (d.row == display_row || end.effect_locations.iter().any(|l| d.at.contains(l))) && d.drop
                     && end.effect == crate::facts::schema::ScopeDrop::Whole) {
-                scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(end.row), None));
+                scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(d.row)).0, None));
                 continue;
             }
             // (vfix6: every end of the place at this exit, also one that
@@ -16783,17 +16782,17 @@ fn render_with(
                     // (Each coincident copy the note reached, `append_drop_note`.)
                     let key = (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
                     for c in pending_dots.iter().filter(|c| (c.body, c.locals.clone(), c.hash, c.row, c.x, c.y) == key) {
-                        contract::scope_end_stated(&c.var, rv_attrs::line_of(c.row, &vd.panel_lines).unwrap_or(end.row), c.hash, &c.at);
+                        contract::scope_end_stated(&c.var, svg_rows.panel_line(SvgRow(c.row)).0, c.hash, &c.at);
                     }
                 }
-                scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(end.row), None));
+                scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(d.row)).0, None));
             } else {
                 let lines = scope_notes.entry((end.row, name.clone())).or_default();
                 for text in std::iter::once(&text).chain(&empties) { if !lines.contains(text) { lines.push(text.clone()); } }
                 note_identity.entry((end.row, name.clone())).or_default().extend(&identity);
                 // (The statement's own text: the drops it folds follow it
                 // to its home, `note_drops`.)
-                scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(end.row), Some(text)));
+                scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(display_row)).0, Some(text)));
             }
         }
         // cx-rv3-lfL K5: a staged residual drop whose source column has no
@@ -16809,7 +16808,7 @@ fn render_with(
             let lead = body.staged_lead(st.pos, &source_to_panel);
             let text = staged_drop_clause(&lead, &st.column, &st.kind, body.staged_temp_text(st).as_deref());
             let mut identity = MarkIdentity::default();
-            let line = rv_attrs::line_of(pending_dots[index].row, &vd.panel_lines).unwrap_or(st.pos.0);
+            let line = svg_rows.panel_line(SvgRow(pending_dots[index].row)).0;
             for d in body.staged_drops(st) {
                 identity.effect(effect_token(&d.id));
                 stated_staged.borrow_mut().tokens.insert(effect_token(&d.id));
@@ -16830,7 +16829,7 @@ fn render_with(
             if drop.temporary && stated_staged.borrow().tokens.contains(&effect_token(&drop.id)) {
                 let token = effect_token(&drop.id);
                 if let Some(d) = pending_dots.iter().find(|d| d.body == body.function.body.index && d.identity.effects.contains(&token)) {
-                    contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                    contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                 }
                 continue;
             }
@@ -16845,7 +16844,7 @@ fn render_with(
             // TEMP: the temporary's own dot already states this destructor
             // run, or (at a call that never returns) its cleanup.
             if let Some(d) = pending_dots.iter().filter(column).find(|d| drop.temporary && d.identity.effects.contains(&effect_token(&drop.id))) {
-                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                 continue;
             }
             let own = |d: &SingleDot| d.drops.iter().any(|effect| effect.occurrence == drop.id.occurrence
@@ -16862,7 +16861,7 @@ fn render_with(
                     if let Some(index) = pending_dots.iter().position(|d| d.body == body.function.body.index
                         && d.var == *name && Some(d.row) == y_of(*row).map(|p| p.0) && d.events.contains(&"temporary_drop")) {
                         let d = &mut pending_dots[index];
-                        contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(*row));
+                        contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                         d.identity.extend(&identity);
                         continue;
                     }
@@ -16873,7 +16872,7 @@ fn render_with(
             // the call already states, `Ctx::dot`.)
             let token = effect_token(&drop.id);
             if let Some(d) = pending_dots.iter().filter(|d| column(d)).find(|d| !normal && stated_cleanup.borrow().contains(&token) && d.identity.effects.contains(&token)) {
-                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                 continue;
             }
             let drop_key = Some({ let (x, y) = body.model.exec_key(drop.id.occurrence.at); (x, y, 0) });
@@ -16888,7 +16887,7 @@ fn render_with(
                 }
                 pending_dots[index].identity.extend(&identity);
                 let d = &pending_dots[index];
-                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                 if drop.scope.as_ref().is_some_and(|end| d.stated_ends.contains(end))
                     || d.drop && drop.how == "drops" && drop.column.as_deref() == Some(drop.label.as_str())
                     || drop.at_reassign && drop.column.as_deref() == Some(drop.label.as_str()) && d.events.contains(&"owner_drop_at_reassign") {
@@ -16917,7 +16916,7 @@ fn render_with(
                     _ => None,
                 };
                 if let Some(d) = stated {
-                    contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                    contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                     continue;
                 }
             }
@@ -16984,21 +16983,21 @@ fn render_with(
                 if !d.events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) {
                     d.events.push("exit_path_drop");
                 }
-                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                 continue;
             }
             // Cleanup text belongs to the initiating operation, never a later
             // normal scope dot. The route qualifier is mandatory.
             if let Some(index) = dot.filter(|_| normal) {
                 let d = &pending_dots[index];
-                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                contract::drop_target(&drop.id, &d.var, svg_rows.panel_line(SvgRow(d.row)).0);
                 append_drop_note(&mut pending_dots, index, &text, &identity, drop_key);
             } else {
                 let name = drop.column.clone().unwrap_or_default();
                 note_drops.entry((drop.row, name.clone(), text.clone())).or_default().push(drop.id.clone());
                 let lines = scope_notes.entry((drop.row, name.clone())).or_default();
                 if !lines.contains(&text) { lines.push(text); }
-                contract::drop_target(&drop.id, &name, rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(drop.row));
+                contract::drop_target(&drop.id, &name, svg_rows.panel_line(SvgRow(display_row)).0);
                 note_identity.entry((drop.row, name)).or_default().extend(&identity);
             }
         }
@@ -17011,15 +17010,15 @@ fn render_with(
             let (a, b) = region.rows;
             let within = region_owner(bodies, body, region);
             let (Some(exact), Some(below)) = (dead_region_note(region, &source_to_panel, true, within), dead_region_note(region, &source_to_panel, false, within)) else { continue };
-            let line = |d: &SingleDot| rv_attrs::line_of(d.row, &vd.row_lines);
+            let line = |d: &SingleDot| svg_rows.model_row(SvgRow(d.row)).0;
             let mut columns: BTreeMap<u64, (bool, usize)> = BTreeMap::new();
             for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index) {
-                let after = match line(d) { Some(l) if l == b + 1 => true, Some(l) if l + 1 == a => false, _ => continue };
+                let after = match line(d) { l if l == b + 1 => true, l if l + 1 == a => false, _ => continue };
                 let e = columns.entry(d.hash).or_insert((after, i));
                 if after && !e.0 { *e = (after, i); }
             }
             if columns.is_empty() {
-                if let Some(i) = pending_dots.iter().position(|d| d.body == body.function.body.index && d.events.contains(&"branch") && line(d).is_some_and(|l| l + 1 == a)) {
+                if let Some(i) = pending_dots.iter().position(|d| d.body == body.function.body.index && d.events.contains(&"branch") && line(d) + 1 == a) {
                     columns.insert(pending_dots[i].hash, (false, i));
                 }
             }
@@ -17045,7 +17044,7 @@ fn render_with(
             let note = crate::svg_generator::hover_messages::note_partly_dead(source_to_panel.get(&row).copied(),
                 dead_why(region.cause, &source_to_panel), within, &panel_runs(&region.unreachable, &source_to_panel));
             let mut homed = false;
-            for d in pending_dots.iter_mut().filter(|d| d.body == body.function.body.index && rv_attrs::line_of(d.row, &vd.row_lines) == Some(row)) {
+            for d in pending_dots.iter_mut().filter(|d| d.body == body.function.body.index && svg_rows.model_row(SvgRow(d.row)).0 == row) {
                 d.push_note_once(titles::DotNote::Other(note.clone()));
                 homed = true;
             }
@@ -17069,8 +17068,8 @@ fn render_with(
         // (Not one whose body may never run, `while false`: no pass of it
         // happens to draw.)
         for lp in body.loop_notes.iter().filter(|lp| lp.always_enters) {
-            let line = |d: &SingleDot| rv_attrs::line_of(d.row, &vd.row_lines);
-            if pending_dots.iter().any(|d| d.body == body.function.body.index && line(d).is_some_and(|l| (lp.head..=lp.end).contains(&l))) { continue; }
+            let line = |d: &SingleDot| svg_rows.model_row(SvgRow(d.row)).0;
+            if pending_dots.iter().any(|d| d.body == body.function.body.index && (lp.head..=lp.end).contains(&line(d))) { continue; }
             if !body.dead_regions.iter().any(|r| lp.head <= r.rows.0 && r.rows.1 <= lp.end) {
                 contract::loop_draws_nothing(body.fn_line, lp.head);
                 continue;
@@ -17178,7 +17177,7 @@ fn render_with(
                     carried_receipt_gives_value(&mut pending_dots[index], transfer);
                     if contract::enabled() {
                         let dot = &pending_dots[index];
-                        let line = rv_attrs::line_of(dot.row, &vd.panel_lines).unwrap_or(transfer.row);
+                        let line = svg_rows.panel_line(SvgRow(dot.row)).0;
                         contract::transport(body, transfer, Some((&dot.var, line, Some(dot.hash), &dot.events)));
                     }
                 }
@@ -17319,7 +17318,7 @@ fn render_with(
             };
             for ((name, effects), (texts, transfers, identity, of)) in grouped.iter() {
                 if contract::enabled() {
-                    let line = rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(row);
+                    let line = svg_rows.panel_line(SvgRow(display_row)).0;
                     let kind = if !transfers.is_empty() { "note:transfer" } else { texts.iter().find_map(|t| margin_kinds.get(t).copied()).unwrap_or("note:drop") };
                     contract::statement_note(body.fn_line, line, name, kind, effects);
                 }
@@ -17335,7 +17334,7 @@ fn render_with(
                 // on the row; else the logo of a call on the row; else its
                 // function's header, "At L<n>: …".
                 let ix = body.function.body.index;
-                let line = rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(row);
+                let line = svg_rows.panel_line(SvgRow(display_row)).0;
                 let drop_note = transfers.is_empty() && !texts.iter().any(|t| margin_kinds.contains_key(t));
                 // (A row that never runs, D15: what happens there happens only
                 // in the borrow checker's view. It goes on that row's own
@@ -17631,7 +17630,7 @@ fn render_with(
                     match found {
                         Some((logo_row, id)) => {
                             let notes = logo_notes.entry(id).or_default();
-                            let logo_line = y_of(logo_row).and_then(|(d, _)| rv_attrs::line_of(d, &vd.panel_lines)).unwrap_or(logo_row);
+                            let logo_line = source_to_panel.get(&logo_row).copied().unwrap_or(logo_row);
                             let at_line = format!("At L{line}:");
                             let (text, at) = if logo_row == row { (upper_first(text), None) }
                                 else if text.starts_with(&at_line) { (text.clone(), Some(line)) }
@@ -17690,7 +17689,7 @@ fn render_with(
     // are listed, with why.
     for u in unplaced {
         let ix = u.body.function.body.index;
-        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        let line_of_row = |display_row: usize| svg_rows.panel_line(SvgRow(display_row)).0;
         let transfer = u.transfer.map(|t| &u.body.model.transfers[t]);
         let class = no_home_class(u.body, &u.stated, u.transfer);
         let name = u.body.label.trim_matches('`').to_owned();
@@ -17851,7 +17850,7 @@ fn render_with(
     // function, "At L<n>: …" (D58.4's home rule).
     for body in bodies {
         let ix = body.function.body.index;
-        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        let line_of_row = |display_row: usize| svg_rows.panel_line(SvgRow(display_row)).0;
         for (line, _, text) in &body.static_statements {
             let line = &source_to_panel.get(line).copied().unwrap_or(*line);
             let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
@@ -17865,7 +17864,7 @@ fn render_with(
     // the row's or the nearest one (D46, D58.4).
     for body in bodies {
         let ix = body.function.body.index;
-        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        let line_of_row = |display_row: usize| svg_rows.panel_line(SvgRow(display_row)).0;
         for (line, label, text) in &body.manual_drops {
             let line = source_to_panel.get(line).copied().unwrap_or(*line);
             let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
@@ -17911,7 +17910,7 @@ fn render_with(
     // "At L<n>:" (D58.4).
     for body in bodies {
         let ix = body.function.body.index;
-        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        let line_of_row = |display_row: usize| svg_rows.panel_line(SvgRow(display_row)).0;
         for place in body.model.places.values() {
             let mut rows: Vec<usize> = place.observations.values().flatten().map(|o| o.row).collect();
             rows.sort_unstable();
@@ -17966,7 +17965,7 @@ fn render_with(
         };
         let exit_row = |line: &str, tail: &str| exit_clause(line, tail).map(|(row, _)| row);
         // (The texts name panel lines: back to display rows.)
-        let panel_rows: BTreeMap<usize, usize> = source_to_panel.iter().filter_map(|(src, panel)| Some((*panel, *display.get(src)?))).collect();
+        let panel_rows: BTreeMap<usize, usize> = source_to_panel.iter().filter_map(|(src, panel)| Some((*panel, display.get(&ModelRow(*src))?.0))).collect();
         const CONTINUE: &str = " goes on through the continue at L";
         const BREAK: &str = " ends through the break at L";
         let mut added: Vec<SingleDot> = Vec::new();
@@ -18040,7 +18039,7 @@ fn render_with(
             }
             // (The census's drop targets follow the statements: a `break`'s
             // drop to its own row's mark, a `continue`'s to where it went.)
-            if let (Some(body), Some(latch)) = (bodies.iter().find(|b| b.function.body.index == d.body), rv_attrs::line_of(d.row, &vd.panel_lines)) {
+            if let (Some(body), Some(latch)) = (bodies.iter().find(|b| b.function.body.index == d.body), Some(svg_rows.panel_line(SvgRow(d.row)).0)) {
                 let to = |id: &crate::facts::draw_model::EffectId| match id.occurrence.exit {
                     Some(_) => body.drops.exit_position_of(id.occurrence).map(|(r, _)| r).filter(|r| restated_breaks.contains(r)),
                     None => (placed.len() == 1 && keep.is_empty()).then(|| placed.first().copied()).flatten(),
@@ -18088,7 +18087,7 @@ fn render_with(
     // source-row notes) via the shared `titles::apply_approx_notes`, then emit SVGs.
     // (The single renderer places its loop notes from the model, below.)
     let approx: Vec<_> = vd.approx_notes.iter().filter(|n| !matches!(n, ApproxNote::Loop { .. })).cloned().collect();
-    titles::apply_approx_notes(&mut pending_dots, &approx, &vd.row_lines);
+    titles::apply_approx_notes(&mut pending_dots, &approx, svg_rows);
     // An operation's note goes on its column's dot that states an effect
     // at the operation's MIR location (the walk's event ids aren't ours).
     for note in &approx {
@@ -18098,7 +18097,7 @@ fn render_with(
         }
     }
     for body in bodies {
-        body_notes(body, &mut pending_dots, &source_to_panel, &vd.row_lines);
+        body_notes(body, &mut pending_dots, &source_to_panel, svg_rows);
     }
     // A column whose last mark neither moves it nor ends its scope still
     // has its end stated when, by MIR, no scope end of its place runs after
@@ -18164,7 +18163,7 @@ fn render_with(
         let panic_only = |l: &String| l.trim_start_matches(['•', ' ']).starts_with(PANIC_LEG.0) && l.trim_end().ends_with(PANIC_LEG.1);
         if !unwind_notes() && !dot.never_initialized && !dot.lines.is_empty() && dot.lines.iter().all(panic_only) && dot.notes.is_empty() { continue; }
         if let (true, Some(body), Some(keys)) = (contract::enabled() && !dot.never_initialized, bodies.iter().find(|b| b.function.body.index == dot.body), effect_keys.get(&dot.body)) {
-            let line = rv_attrs::line_of(dot.row, &vd.panel_lines).unwrap_or(dot.row);
+            let line = svg_rows.panel_line(SvgRow(dot.row)).0;
             // (A parameter's entry dot: its arrival from the caller, which
             // has no fact effect, `param:<name>`.)
             let arrival = dot.identity.origins.contains(&"argument").then(|| format!("param:{}", crate::expr_visitor_utils::display_text(&dot.var)));
@@ -18260,7 +18259,7 @@ fn local_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
             .filter(|instance| matches!(instance.def, rustc_middle::ty::InstanceKind::Item(_))).map_or(def, |instance| instance.def_id());
         if !callee.is_local() || !matches!(tcx.def_kind(callee), DefKind::Fn | DefKind::AssocFn) { return None; }
         let at = body.terminator_loc(bb);
-        let row = tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+        let row = tcx.row_of(body.source_info(at).span.source_callsite()).0;
         Some((format!("{at:?}"), row, callee))
     }).collect()
 }

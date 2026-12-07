@@ -5,6 +5,7 @@
 //! The logic is quite simple, visit each part of a function body and replace each RAP as it appears in the source string
 //! with a new string. (It's a little more complicated but this is the gist)
 
+use crate::row_space::RowOf;
 use crate::{expr_visitor::ExprVisitor, expr_visitor_utils::{binding_name, fn_key, hirid_to_var_name, overloaded_by_value_binop, overloaded_comparison, path_name, span_to_line, static_of_path, unary_op_operand}};
 use rustc_hir::{Expr, ExprKind, QPath, Stmt, StmtKind, LetStmt, Pat, PatKind};
 use rustc_hir::intravisit::{self, Visitor};
@@ -111,7 +112,7 @@ pub fn annotate_src(&mut self, name: String, s: Span, is_func: bool, hash: u64) 
   // Byte offsets within the line, not display columns (#1160). A span
   // that starts on another line than the one its call site maps to
   // (some desugarings) would index the wrong line's text: skip it.
-  if self.tcx.sess.source_map().lookup_char_pos(s.lo()).line != line {
+  if self.tcx.row_of(s).0 != line {
     return;
   }
   let Some((left, right)) = crate::utils::span_line_bytes(self.tcx.sess.source_map(), s, &line_contents) else {

@@ -1,6 +1,7 @@
 //! Drop wording inputs for the single renderer. Identities and outcomes
 //! come from MIR occurrences and drop elaboration, not the drawn state.
 
+use crate::row_space::RowOf;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_middle::mir::{Body, Local, Location};
@@ -199,8 +200,8 @@ impl DropFacts {
             exit_positions: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
                 let at = ev.occurrence.exit?;
                 let span = body.source_info(at).span.source_callsite();
-                let pos = tcx.sess.source_map().lookup_char_pos(span.lo());
-                Some((ev.occurrence, (pos.line, pos.col.0 + 1)))
+                let (row, col) = tcx.start_of(span);
+                Some((ev.occurrence, (row.0, col)))
             }).collect(),
             scope_notes: facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name).iter()
                 // (Not one only a call that never returns leads to.)

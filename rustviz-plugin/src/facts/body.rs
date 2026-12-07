@@ -4,6 +4,7 @@
 //! the CFG without its imaginary edges for what runs (drop kinds, which
 //! events happen). Then read at the row model's locations.
 
+use crate::row_space::RowOf;
 use super::direct_holders::{self, DirectHolders, Installation};
 mod temporaries;
 pub(crate) use temporaries::{component_dests, ComponentDest};
@@ -9650,7 +9651,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             place.as_local()
         });
         if let Some(local) = completed_local.filter(|_| branch_spans.labeled.contains(&span)) {
-            let line = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+            let line = tcx.end_row_of(span).0;
             // Follow the completed initializer to the end of its row.
             // More MIR on that row can move or borrow the new binding.
             let mut work = vec![at];
@@ -10010,7 +10011,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let dead_implicit_else = implicit_else.peek().is_some() && implicit_else.all(|&p| !edge_runs(p));
         let source = body.source_info(at).span.source_callsite();
         let continuation_row = span.contains(source).then(|| {
-            tcx.sess.source_map().lookup_char_pos(source.lo()).line
+            tcx.row_of(source).0
         });
         joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, diverging, checked_only, empty_at_runtime, changes, assignments, unchanged_shared_refs, dead_implicit_else });
     }
@@ -10386,8 +10387,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     let function_body_start = (!tcx.is_closure_like(def_id)).then(|| {
         let hir = tcx.hir_body_owned_by(def_id.expect_local());
-        let pos = tcx.sess.source_map().lookup_char_pos(hir.value.span.lo());
-        (pos.line, pos.col.0)
+        let (row, col) = tcx.row_col_at(hir.value.span.lo());
+        (row.0, col)
     });
     let conditional_ends = out_rows.iter().flat_map(|r| &r.facts).filter_map(|e| match e.fact {
         Fact::BorrowEnd { loan, .. } if taken_at(loan).is_some_and(|issue| !ldom(issue, e.location)) => Some(loan),
@@ -10566,7 +10567,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 };
                 let way = match (edge.kind, source) {
                     (LoopEdgeKind::Break, _) => LoopExitWay::Break(
-                        tcx.sess.source_map().lookup_char_pos(tcx.hir_span(edge.jump?).lo()).line),
+                        tcx.row_of(tcx.hir_span(edge.jump?)).0),
                     (_, Some(rustc_hir::LoopSource::While)) => LoopExitWay::Condition,
                     (_, Some(rustc_hir::LoopSource::ForLoop)) => LoopExitWay::Exhausted,
                     _ => return None,
