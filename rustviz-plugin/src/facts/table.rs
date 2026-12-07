@@ -2002,6 +2002,7 @@ mod tests {
                 inherited_holders: Default::default(),
                 region_holder: None,
                 reference_targets: Default::default(),
+                part_behind_reference: None,
                 private_fields: Default::default(),
                 issued_on: None,
                 issuance_path: vec![],

@@ -72,6 +72,16 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // row starts at no dot of s. crfix1's plugin draws the same; it is the
     // `v.iter()` sibling of #2020's geometry, tracked as #2022 (D76.2).
     ("iter_loop_break_2020", "line-starts-nowhere", 2022),
+    // vfix3 (#2023's `loop` + `match` cursor, which crashed before): geoM's
+    // loop-exit join and latch don't cover a `match` inside `loop {}` (its
+    // fork isn't the loop's head), so the `None => break` arm has no line
+    // from the match (L8) to its dot at L13, where as_mut's borrow ends.
+    // The same shape as vfix2_loop_cursor_insert. Untidy, not false.
+    ("cursor_loop_match_2023", "event-on-dead-column", 1966),
+    // vfix4: cons_walks_2026's `sum` is the same `match` inside `loop {}`
+    // shape over a recursive enum: the `List::Nil => break` arm's dot
+    // (cur@L22) has no line from the match. Untidy, not false.
+    ("cons_walks_2026", "event-on-dead-column", 1966),
     ("let_else_temp_fork_1481", "column-ends-without-scope-end", 1966),
     // vfix2 (NC3's `loop` + `match` sibling): geoM's loop-test join and
     // latch don't cover a `match` inside `loop {}` (its fork isn't the

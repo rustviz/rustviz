@@ -4666,6 +4666,12 @@ fn phrase_html(name: &str) -> Option<String> {
     if let Some((from, ty)) = name.strip_prefix("the value obtained by converting ").and_then(|r| r.rsplit_once(" to ")) {
         return Some(format!("the value obtained by converting {} to {}", phrase_or_code(from), code_html(ty)));
     }
+    // #2025: "the `List` inside next's Box", a deref coercion's referent
+    // (`transfers::Labels::box_coercion`).
+    if let Some((ty, rest)) = name.strip_prefix("the `").and_then(|r| r.split_once("` inside ")) {
+        let owner = match rest.strip_suffix("'s Box") { Some(pointer) => format!("{}'s Box", phrase_or_code(pointer)), None => phrase_or_code(rest) };
+        return Some(format!("the {} inside {owner}", code_html(ty)));
+    }
     // "the flagged field of the Occupied variant in *self".
     if let Some((field, rest)) = name.strip_prefix("the ").and_then(|r| r.split_once(" field of ")) {
         if !field.contains(' ') && rest.starts_with("the ") {

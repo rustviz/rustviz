@@ -1135,6 +1135,12 @@ pub struct LoanInfo {
     pub(crate) reference_drop_holders: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) reference_targets: BTreeMap<(rustc_middle::mir::Local, String), ReferenceTarget>,
+    /// #2026: the reference local this loan borrows a part of the data
+    /// behind, `&(*cur as Cons).1` for `cur: &List`: the borrowed place is
+    /// `*cur` followed by a field or variant projection. Nothing of the
+    /// reference itself is borrowed. Set for tracked and untracked loans.
+    #[serde(skip)]
+    pub(crate) part_behind_reference: Option<rustc_middle::mir::Local>,
     /// Private display fields wholly covered by the borrowed MIR place.
     #[serde(skip)]
     pub(crate) private_fields: BTreeSet<String>,
