@@ -21,7 +21,22 @@ pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
             if a.0.as_local() != Some(RETURN_PLACE) { continue; }
             let at = Location { block: bb, statement_index: i };
             let Some(arguments) = super::super::call_relationships::return_arguments(tcx, body, Some(statement.source_info.span)) else { continue };
-            for sample in facts.legs.samples.iter().filter(|s| s.output == SegmentPoint::After(at)) {
+            let own: Vec<_> = facts.legs.samples.iter().filter(|s| s.output == SegmentPoint::After(at)).collect();
+            // (agg4, TIED-UNRETURNED: a store into `_0` that touches no
+            // drawn place has no sample of its own, `_0 = &(*_4)` of a
+            // literal, or of a call's result `&self.s` as `&str`. Its path
+            // is that of the block's next sample after it: the same block
+            // runs on the same leg.)
+            let later = || facts.legs.samples.iter().filter(|s| match s.output {
+                SegmentPoint::Before(l) | SegmentPoint::After(l) => l.block == bb && l.statement_index > i,
+                SegmentPoint::Edge { from, .. } => from.block == bb,
+            }).min_by_key(|s| match s.output {
+                SegmentPoint::Before(l) => (l.statement_index, 0),
+                SegmentPoint::After(l) => (l.statement_index, 1),
+                SegmentPoint::Edge { from, .. } => (from.statement_index, 2),
+            }).into_iter().collect::<Vec<_>>();
+            let samples = if own.is_empty() { later() } else { own };
+            for sample in samples {
                 out.push(ReturnPath { at, row: sample.row, leg: leg_label(&sample.leg), arguments: arguments.clone() });
             }
         }

@@ -845,6 +845,112 @@ fn called_closure<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<&'tcx
     Some(&rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body)
 }
 
+/// agg4 (NEVER-FN): how a call that never returns leaves, read from the
+/// called body's own MIR: the caller's MIR is the same for each (`_7 =
+/// spin() -> bb9`, no return edge, an unwind edge to its cleanup).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Divergence {
+    /// Every path of the body goes round a loop with no way out, `loop {}`.
+    LoopsForever,
+    /// Every path ends the process, `std::process::exit` / `abort`: no
+    /// destructor runs and nothing unwinds.
+    Exits,
+    /// Every path starts a panic, `panic!`, which unwinds the caller.
+    Panics,
+}
+
+/// The `Divergence` of the function or local closure `func` calls: the
+/// standard library's panic and process-ending functions by identity; a
+/// function or closure of this crate by its MIR, where every path ends one
+/// way (one that can return, or can end more than one way, `if n > 3 {
+/// panic!() } else { loop {} }`, has none). A call that may unwind, inside
+/// a loop, doesn't count as a way out (D41: unwinding is a note, off by
+/// default).
+pub(crate) fn callee_divergence<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<Divergence> {
+    divergence_of(tcx, func, 0)
+}
+
+fn divergence_of<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>, depth: usize) -> Option<Divergence> {
+    if super::draw_model::starts_panic(tcx, func) { return Some(Divergence::Panics); }
+    let (def_id, _) = func.const_fn_def()?;
+    if matches!(tcx.def_path_str(def_id).as_str(), "std::process::exit" | "std::process::abort") { return Some(Divergence::Exits); }
+    if depth > 4 { return None; }
+    let body: &Body<'tcx> = match called_closure(tcx, func) {
+        Some(body) => body,
+        None => {
+            let local = def_id.as_local()?;
+            if !matches!(tcx.def_kind(def_id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn) { return None; }
+            &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body
+        }
+    };
+    let mut kinds = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut work = vec![rustc_middle::mir::START_BLOCK];
+    while let Some(bb) = work.pop() {
+        if !seen.insert(bb) { continue; }
+        let data = &body.basic_blocks[bb];
+        match &data.terminator().kind {
+            TerminatorKind::Return => return None,
+            TerminatorKind::Call { func, target: None, .. } => { kinds.insert(divergence_of(tcx, func, depth + 1)?); }
+            _ => {
+                let next = real_successor_blocks(body, bb);
+                // (A block with no way on that isn't one of these: `unreachable`,
+                // inline assembly that never returns: say nothing.)
+                if next.is_empty() { return None; }
+                work.extend(next);
+            }
+        }
+    }
+    // (A path that goes round: a block of the body that reaches itself.)
+    let cycles = seen.iter().any(|&start| {
+        let mut reached = BTreeSet::new();
+        let mut work = real_successor_blocks(body, start);
+        while let Some(bb) = work.pop() {
+            if bb == start { return true; }
+            if !reached.insert(bb) || matches!(body.basic_blocks[bb].terminator().kind, TerminatorKind::Call { target: None, .. }) { continue; }
+            work.extend(real_successor_blocks(body, bb));
+        }
+        false
+    });
+    if cycles { kinds.insert(Divergence::LoopsForever); }
+    match kinds.len() { 1 => kinds.pop_first(), _ => None }
+}
+
+/// agg4 (NEVER-FN): the user's places in scope at the call at `at` (its
+/// cleanup's drops, as MIR lists them on the call's unwind edge, though a
+/// call that can't unwind, `spin()`'s `loop {}`, never runs them) that
+/// hold something to drop there: each with whether it surely holds its
+/// whole value (no move of it or its parts reaches the call).
+pub(crate) fn scope_at_call<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Vec<(Place<'tcx>, bool)> {
+    let TerminatorKind::Call { unwind: UnwindAction::Cleanup(start), .. } = &body[at.block].terminator().kind else { return Vec::new() };
+    let env = body.typing_env(tcx);
+    let drops: Vec<Place<'tcx>> = cleanup_drops(body, *start).into_iter().map(|(_, place)| place)
+        .filter(|place| place.projection.is_empty() && body.local_kind(place.local) == rustc_middle::mir::LocalKind::Temp
+            && body.var_debug_info.iter().any(|v| matches!(v.value, rustc_middle::mir::VarDebugInfoContents::Place(p) if p.as_local() == Some(place.local)))
+            || body.local_kind(place.local) == rustc_middle::mir::LocalKind::Arg && place.projection.is_empty())
+        .filter(|place| place.ty(body, tcx).ty.needs_drop(tcx, env)).collect();
+    if drops.is_empty() { return Vec::new(); }
+    let md = MoveData::gather_moves(body, tcx, |_| true);
+    let mut init = MaybeInitializedPlaces::new(tcx, body, &md).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
+    let mut uninit = MaybeUninitializedPlaces::new(tcx, body, &md).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
+    init.seek_before_primary_effect(at);
+    uninit.seek_before_primary_effect(at);
+    drops.into_iter().filter_map(|place| {
+        let LookupResult::Exact(path) = md.rev_lookup.find(place.as_ref()) else { return None };
+        // (Any part of it, maybe initialized: something is left to drop.)
+        let mut parts = vec![path];
+        let mut any = false;
+        let mut whole = true;
+        while let Some(p) = parts.pop() {
+            any |= init.get().contains(p);
+            whole &= !uninit.get().contains(p);
+            let mut child = md.move_paths[p].first_child;
+            while let Some(c) = child { parts.push(c); child = md.move_paths[c].next_sibling; }
+        }
+        any.then_some((place, whole))
+    }).collect()
+}
+
 pub(crate) fn closure_has_no_return<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool {
     called_closure(tcx, func).is_some_and(|body| !closure_can_return(tcx, body))
 }
