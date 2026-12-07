@@ -34257,6 +34257,34 @@ fn prerender<'a>(names: impl IntoIterator<Item = &'a str>) {
     });
 }
 
+/// `items.iter().map(f).collect()`, with `f` run on all cores (the
+/// `prerender` pattern): the results come back in `items`' order, so a
+/// test that folds them asserts and reports exactly as its serial loop did.
+/// The workers take the test's name, so a panic in `f` prints as the
+/// test's; it is raised again here, for the first item in order that
+/// panicked, once every item has run.
+fn par_map<I: Sync, T: Send>(items: &[I], f: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<std::thread::Result<T>>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(items.len().max(1));
+    let test = std::thread::current().name().map(str::to_owned);
+    std::thread::scope(|sc| {
+        for _ in 0..workers {
+            let builder = match &test { Some(name) => std::thread::Builder::new().name(name.clone()), None => std::thread::Builder::new() };
+            builder.spawn_scoped(sc, || loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(i) else { break };
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(item)));
+                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+            }).expect("spawn a par_map worker");
+        }
+    });
+    slots.into_iter().map(|slot| match slot.into_inner().unwrap_or_else(|e| e.into_inner()).expect("every item ran") {
+        Ok(t) => t,
+        Err(payload) => std::panic::resume_unwind(payload),
+    }).collect()
+}
+
 fn assert_well_formed(name: &str, rv: &Rustviz) {
     let code = rv.code_panel_string();
     let timeline = rv.timeline_panel_string();
@@ -37661,11 +37689,11 @@ fn corpus_invariants_hold() {
     prerender(names.iter().map(|n| n.as_str()));
     let mut found: BTreeMap<(String, &'static str), Vec<String>> = BTreeMap::new();
     let mut failed = Vec::new();
-    for name in &names {
-        match render_cell(name) {
-            Ok(rv) => {
-                let fig = parse(&rv.timeline_panel_string());
-                for (inv, what) in check(&fig, &read_corpus(name)) {
+    let checks = par_map(&names, |name| render_cell(name).map(|rv| check(&parse(&rv.timeline_panel_string()), &read_corpus(name))));
+    for (name, checked) in names.iter().zip(checks) {
+        match checked {
+            Ok(violations) => {
+                for (inv, what) in violations {
                     found.entry((name.clone(), inv)).or_default().push(what);
                 }
             }
@@ -37759,9 +37787,9 @@ fn corpus_has_no_empty_tooltips() {
     prerender(names.iter().map(|n| n.as_str()));
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for name in &names {
-        let Ok(rv) = render_cell(name) else { continue };
-        let ids = empty_tooltip_elements(&rv.timeline_panel_string());
+    let empties = par_map(&names, |name| render_cell(name).ok().map(|rv| empty_tooltip_elements(&rv.timeline_panel_string())));
+    for (name, ids) in names.iter().zip(empties) {
+        let Some(ids) = ids else { continue };
         counts.insert(name.clone(), ids.len());
         if !ids.is_empty() {
             found.insert(name.clone(), ids);
@@ -37900,15 +37928,21 @@ fn corpus_teaching_contract_coverage() {
     let mut tally = Tally::default();
     let mut report = String::new();
     let mut failed = Vec::new();
-    for name in &names {
-        let rv = match render_cell(name) { Ok(rv) => rv, Err(e) => { failed.push(e); continue } };
+    let judgements = par_map(&names, |name| {
+        let rv = render_cell(name)?;
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else {
-            failed.push(format!("{name}: the plugin gave no contract records (RV3_CONTRACT)"));
-            continue;
+            return Err(format!("{name}: the plugin gave no contract records (RV3_CONTRACT)"));
         };
-        for judged in check(name, &rv.timeline_panel_string(), contract) {
+        Ok(check(name, &rv.timeline_panel_string(), contract).into_iter().map(|judged| {
+            let line = json_line(&judged);
+            (judged, line)
+        }).collect::<Vec<_>>())
+    });
+    for judged in judgements {
+        let judged = match judged { Ok(judged) => judged, Err(e) => { failed.push(e); continue } };
+        for (judged, line) in judged {
             tally.add(&judged);
-            report.push_str(&json_line(&judged));
+            report.push_str(&line);
             report.push('\n');
         }
     }
@@ -41155,22 +41189,23 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
     let names: Vec<String> = all_fixtures().into_iter().filter(|n| !skipped.contains(&n.as_str())).collect();
     prerender(names.iter().map(|n| n.as_str()));
     let mut failures = Vec::new();
-    for name in &names {
+    let results = par_map(&names, |name| {
         // Don't unwind across cases — collect all failures so a single broken
         // case doesn't mask others.
-        match std::panic::catch_unwind(|| {
+        std::panic::catch_unwind(|| {
             let rv = run_with_local_backend(name);
             assert_well_formed(name, &rv);
-        }) {
-            Ok(()) => {}
-            Err(payload) => {
-                let msg = payload
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_else(|| "<non-string panic>".to_string());
-                failures.push(format!("{}: {}", name, msg));
-            }
+        }).map_err(|payload| {
+            payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "<non-string panic>".to_string())
+        })
+    });
+    for (name, result) in names.iter().zip(results) {
+        if let Err(msg) = result {
+            failures.push(format!("{}: {}", name, msg));
         }
     }
     assert!(
@@ -41316,11 +41351,16 @@ const DETERMINISM_RUNS: usize = 6;
 #[test]
 fn plugin_output_is_deterministic() {
     let mut failures = Vec::new();
+    // (Every run of every case renders at once, each on its own
+    // `cargo rv-plugin`; they are compared in order below.)
+    let runs: Vec<(&str, usize)> = DETERMINISM_CASES.iter().flat_map(|name| (1..=DETERMINISM_RUNS).map(move |run| (*name, run))).collect();
+    let mut renders = par_map(&runs, |(name, _)| render_uncached(name)).into_iter();
     for name in DETERMINISM_CASES {
-        let first = render_uncached(name).unwrap_or_else(|e| panic!("{}", e));
+        let mut renders = renders.by_ref().take(DETERMINISM_RUNS).collect::<Vec<_>>().into_iter();
+        let first = renders.next().unwrap().unwrap_or_else(|e| panic!("{}", e));
         assert_well_formed(name, &first);
         for run in 2..=DETERMINISM_RUNS {
-            let again = render_uncached(name).unwrap_or_else(|e| panic!("{}", e));
+            let again = renders.next().unwrap().unwrap_or_else(|e| panic!("{}", e));
             if again.code_panel_string() != first.code_panel_string()
                 || again.timeline_panel_string() != first.timeline_panel_string()
                 || again.facts() != first.facts()
@@ -41343,10 +41383,16 @@ fn plugin_output_is_deterministic() {
 #[test]
 fn plugin_output_ignores_line_endings() {
     let mut failures = Vec::new();
-    for name in DETERMINISM_CASES.iter().chain(&["approx_runtime_borrow_685", "sync_lock_resource"]) {
+    let names: Vec<&str> = DETERMINISM_CASES.iter().chain(&["approx_runtime_borrow_685", "sync_lock_resource"]).copied().collect();
+    // (Both renders of every program run at once; compared in order below.)
+    let runs: Vec<(&str, bool)> = names.iter().flat_map(|name| [(*name, false), (*name, true)]).collect();
+    let mut renders = par_map(&runs, |(name, crlf)| {
         let lf = read_corpus(name).replace("\r\n", "\n");
-        let a = render_source(&lf).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let b = render_source(&lf.replace('\n', "\r\n")).unwrap_or_else(|e| panic!("{name} (CRLF): {e}"));
+        render_source(&if *crlf { lf.replace('\n', "\r\n") } else { lf }).map_err(|e| e.to_string())
+    }).into_iter();
+    for name in &names {
+        let a = renders.next().unwrap().unwrap_or_else(|e| panic!("{name}: {e}"));
+        let b = renders.next().unwrap().unwrap_or_else(|e| panic!("{name} (CRLF): {e}"));
         if a.code_panel_string() != b.code_panel_string() || a.timeline_panel_string() != b.timeline_panel_string() {
             failures.push(name.to_string());
         }
@@ -59636,22 +59682,27 @@ fn corpus_row_plan_geometry(trunk: bool) {
     let mut findings = String::from("fixture\tcheck\tdetail\n");
     let (mut strokes, mut proven, mut disconnected, mut dot_gaps, mut past_stop, mut dead_claims) =
         (0, 0, 0, 0, 0, 0);
-    for name in names {
-        let rv = run_with_local_backend(&name);
+    let results = par_map(&names, |name| {
+        let rv = run_with_local_backend(name);
         let svg = rv.timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap_or_else(|e| panic!("{name}: {e}"));
         let geometry = common::geometry::parse(&doc);
         let checks = if trunk { geometry.check_trunk(None) } else { geometry.check_arms(None) };
+        let mut gaps = String::new();
+        for gap in geometry.boundary_gaps() {
+            if gap.kind == "DisplayMark" { continue; }
+            writeln!(gaps, "{name}\t{}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind, gap.reason).unwrap();
+        }
+        (checks, gaps)
+    });
+    for (name, (checks, name_gaps)) in names.into_iter().zip(results) {
         strokes += checks.strokes;
         proven += checks.proven;
         disconnected += checks.connectivity.len();
         dot_gaps += checks.dot_gaps.len();
         past_stop += checks.past_stop.len();
         dead_claims += checks.dead_reference_claims.len();
-        for gap in geometry.boundary_gaps() {
-            if gap.kind == "DisplayMark" { continue; }
-            writeln!(gaps, "{name}\t{}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind, gap.reason).unwrap();
-        }
+        gaps.push_str(&name_gaps);
         for (check, details) in [
             ("connectivity", checks.connectivity), ("dot-to-dot", checks.dot_gaps),
             ("past-stop", checks.past_stop), ("provenance", checks.provenance),
@@ -70125,13 +70176,24 @@ fn arrow_geometry(timeline: &str) -> BTreeMap<String, (String, String)> {
 /// constructor_provenance_st2 moved L25's, lanerev §1).
 #[test]
 fn geow1_arrow_search_is_row_local() {
-    for (fixture, lines) in [("one_line_nested_fork_1278", &[12][..]), ("aggregate_operand_loans_1657", &[27]),
+    let cases = [("one_line_nested_fork_1278", &[12][..]), ("aggregate_operand_loans_1657", &[27]),
         ("edition2024/chain_assigns_ref_lenders_1068", &[11, 29]), ("known_bugs/1689_kept_field_loans", &[9, 49]),
-        ("constructor_provenance_st2", &[9, 14, 15, 18, 19, 20, 21, 22, 23])] {
-        let full = arrow_geometry(render_with_env(fixture, &[])["timeline_panel"].as_str().unwrap());
+        ("constructor_provenance_st2", &[9, 14, 15, 18, 19, 20, 21, 22, 23])];
+    // (Every render this test reads runs at once, `None` the full figure and
+    // `Some(lines)` the one without those lines' arrows; read in order below.)
+    let tail = "constructor_provenance_st2";
+    let runs: Vec<(&str, Option<String>)> = cases.iter()
+        .flat_map(|(fixture, lines)| std::iter::once((*fixture, None)).chain(lines.iter().map(|line| (*fixture, Some(line.to_string())))))
+        .chain([(tail, None), (tail, Some("28,46".to_string()))]).collect();
+    let mut renders = par_map(&runs, |(fixture, omit)| match omit {
+        None => render_with_env(fixture, &[]),
+        Some(lines) => render_with_env(fixture, &[("RV3_OMIT_ARROW_LINES", lines)]),
+    }).into_iter();
+    for (fixture, lines) in cases {
+        let full = arrow_geometry(renders.next().unwrap()["timeline_panel"].as_str().unwrap());
         for line in lines {
             let line = line.to_string();
-            let json = render_with_env(fixture, &[("RV3_OMIT_ARROW_LINES", &line)]);
+            let json = renders.next().unwrap();
             let rest = arrow_geometry(json["timeline_panel"].as_str().unwrap());
             assert!(full.values().any(|(l, _)| *l == line) && !rest.values().any(|(l, _)| *l == line),
                 "{fixture}: L{line}'s arrows aren't left out");
@@ -70143,9 +70205,9 @@ fn geow1_arrow_search_is_row_local() {
     // lanerev §3.1's pin: st2's arrows into temporaries at L28 and L46
     // (K9) leave L25, which runs out of probes, and every line above it as
     // they were. (Only L27's, next to L28's, meets them.)
-    let fixture = "constructor_provenance_st2";
-    let full = arrow_geometry(render_with_env(fixture, &[])["timeline_panel"].as_str().unwrap());
-    let rest = arrow_geometry(render_with_env(fixture, &[("RV3_OMIT_ARROW_LINES", "28,46")])["timeline_panel"].as_str().unwrap());
+    let fixture = tail;
+    let full = arrow_geometry(renders.next().unwrap()["timeline_panel"].as_str().unwrap());
+    let rest = arrow_geometry(renders.next().unwrap()["timeline_panel"].as_str().unwrap());
     assert!(full.keys().any(|id| id.starts_with("q>(temporary)@L28:arrow")) && !rest.values().any(|(l, _)| l == "28" || l == "46"), "{rest:?}");
     for (id, drawn) in full.iter().filter(|(_, (l, _))| l.parse::<usize>().is_ok_and(|l| l <= 25)) {
         assert_eq!(rest.get(id), Some(drawn), "{fixture}: {id} is drawn otherwise without L28's and L46's arrows");
@@ -70160,13 +70222,21 @@ fn geow1_more_probes_redraw_only_rows_that_ran_out() {
     // (lfO: or_pattern_nested_ref's L4 no longer runs out: with its ƒ on the
     // dot an arrow both lands on and leaves (D63), no raised icon is left to
     // hop. Its arrows are drawn as before.)
-    for (fixture, runs_out) in [("or_pattern_nested_ref", false), ("return_tail_tied_params", true), ("t2_result_targets", true),
-        ("arrow_heads_1316", false), ("holder_moved", false), ("box_holds_mut_ref_1282", false)] {
-        let (json, err) = render_with_env_stderr(fixture, &[("RV3_SPENT_DUMP", "1")]);
+    let cases = [("or_pattern_nested_ref", false), ("return_tail_tied_params", true), ("t2_result_targets", true),
+        ("arrow_heads_1316", false), ("holder_moved", false), ("box_holds_mut_ref_1282", false)];
+    // (Both renders of every fixture run at once; read in order below.)
+    let runs: Vec<(&str, bool)> = cases.iter().flat_map(|(fixture, _)| [(*fixture, false), (*fixture, true)]).collect();
+    let mut renders = par_map(&runs, |(fixture, more)| if *more {
+        render_with_env_stderr(fixture, &[("RV3_ROW_PROBES", "600")])
+    } else {
+        render_with_env_stderr(fixture, &[("RV3_SPENT_DUMP", "1")])
+    }).into_iter();
+    for (fixture, runs_out) in cases {
+        let (json, err) = renders.next().unwrap();
         let spent: BTreeSet<&str> = err.lines().filter_map(|l| l.strip_prefix("RV3_SPENT\t")).collect();
         assert_eq!(!spent.is_empty(), runs_out, "{fixture}: lines out of probes {spent:?}");
         let before = arrow_geometry(json["timeline_panel"].as_str().unwrap());
-        let after = arrow_geometry(render_with_env(fixture, &[("RV3_ROW_PROBES", "600")])["timeline_panel"].as_str().unwrap());
+        let after = arrow_geometry(renders.next().unwrap().0["timeline_panel"].as_str().unwrap());
         assert_eq!(before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>(), "{fixture}");
         for (id, (line, drawn)) in &before {
             assert!(after[id].1 == *drawn || spent.contains(line.as_str()), "{fixture}: {id} redrawn on L{line}, which has probes left");
@@ -70209,10 +70279,13 @@ fn search_arrow_findings(err: &str) -> BTreeMap<(String, String), usize> {
 /// search counts are the checker's, line by line.
 #[test]
 fn geow1_the_arrow_search_counts_what_the_checker_finds() {
-    for fixture in ["edition2024/let_chain_use_before_end_1424", "repoint_review", "edition2024/two_ends_one_line_still_borrowed_1440",
+    let fixtures = ["edition2024/let_chain_use_before_end_1424", "repoint_review", "edition2024/two_ends_one_line_still_borrowed_1440",
         "testBorrow", "aggregate_operand_loans_1657", "geometry_1907/rv3_1907_1127_12_arrow_along_leg", "return_tail_tied_params",
-        "field_lenders_1354", "constructor_provenance_st2"] {
-        let (json, err) = render_with_env_stderr(fixture, &[("RV3_NO_UNTANGLE", "1"), ("RV3_COST_DUMP", "1")]);
+        "field_lenders_1354", "constructor_provenance_st2", "deferred_init_loop_break"];
+    // (All the renders, the last one's too, run at once; read in order below.)
+    let mut renders = par_map(&fixtures, |fixture| render_with_env_stderr(fixture, &[("RV3_NO_UNTANGLE", "1"), ("RV3_COST_DUMP", "1")])).into_iter();
+    for fixture in &fixtures[..fixtures.len() - 1] {
+        let (json, err) = renders.next().unwrap();
         let checker = checker_arrow_findings(json["timeline_panel"].as_str().unwrap());
         assert!(!checker.is_empty(), "{fixture}: not tangled");
         assert_eq!(search_arrow_findings(&err), checker, "{fixture}");
@@ -70220,7 +70293,7 @@ fn geow1_the_arrow_search_counts_what_the_checker_finds() {
     // A loop's jump stroke (`data-rv-jump`) is a stroke the search keeps
     // arrows off, though the checker doesn't read it: the search counts
     // more there, never less.
-    let (json, err) = render_with_env_stderr("deferred_init_loop_break", &[("RV3_NO_UNTANGLE", "1"), ("RV3_COST_DUMP", "1")]);
+    let (json, err) = renders.next().unwrap();
     let (checker, search) = (checker_arrow_findings(json["timeline_panel"].as_str().unwrap()), search_arrow_findings(&err));
     assert!(checker.iter().all(|(k, n)| search.get(k).is_some_and(|m| m >= n)) && search.contains_key(&("arrow-along-leg".into(), "15".into())),
         "{search:?} {checker:?}");
@@ -70233,10 +70306,12 @@ fn geow1_the_arrow_search_counts_what_the_checker_finds() {
 /// figure-wide budget.
 #[test]
 fn geow1_no_arrow_stage_adds_a_violation() {
-    for fixture in ["aggregate_operand_loans_1657", "array_of_mut_refs_1330", "borrow_stored_by_call", "constructor_provenance_st2",
+    let fixtures = ["aggregate_operand_loans_1657", "array_of_mut_refs_1330", "borrow_stored_by_call", "constructor_provenance_st2",
         "destructure_cycle_1343", "field_lenders_1354", "iter_mut_holder_1399", "one_line_arm_rows_1187", "or_pattern_struct_different_places",
-        "p4_join_review", "p4_one_row_boxes", "repoint_review", "rv3_part_loan_titles", "rv3_temporary_places", "t2_result_targets"] {
-        let (json, err) = render_with_env_stderr(fixture, &[("RV3_ARROW_AUDIT", "1")]);
+        "p4_join_review", "p4_one_row_boxes", "repoint_review", "rv3_part_loan_titles", "rv3_temporary_places", "t2_result_targets"];
+    // (All the renders run at once; read in order below.)
+    let renders = par_map(&fixtures, |fixture| render_with_env_stderr(fixture, &[("RV3_ARROW_AUDIT", "1")]));
+    for (fixture, (json, err)) in fixtures.into_iter().zip(renders) {
         let counts: Vec<(&str, usize)> = err.lines().filter_map(|l| l.strip_prefix("RV3_ARROW_AUDIT\t"))
             .map(|l| { let f: Vec<&str> = l.split('\t').collect(); (f[0], f[1].parse().unwrap()) }).collect();
         assert_eq!(counts.first().map(|c| c.0), Some("start"), "{fixture}: {counts:?}");
@@ -70715,9 +70790,9 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
     // says it may have been moved out.
     let names = property_snippets();
     prerender(names.iter().map(String::as_str));
-    let mut found = Vec::new();
-    for name in names {
-        let svg = run_with_local_backend(&name).timeline_panel_string();
+    let found: Vec<String> = par_map(&names, |name| {
+        let mut found = Vec::new();
+        let svg = run_with_local_backend(name).timeline_panel_string();
         let strokes: Vec<_> = rv_elements_by_id(&svg, "").into_iter()
             .filter(|(id, _, xs, ys)| id.contains(":branch_line:") && (xs.0 - xs.1).abs() <= 0.5 && ys.1 - ys.0 > 0.5).collect();
         for (i, a) in strokes.iter().enumerate() {
@@ -70731,7 +70806,8 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
                 }
             }
         }
-    }
+        found
+    }).into_iter().flatten().collect();
     assert!(found.is_empty(), "one track, two claims:\n{}", found.join("\n"));
 }
 
