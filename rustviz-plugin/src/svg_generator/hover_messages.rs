@@ -1235,7 +1235,9 @@ pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_val
         // the reference a new one before the call starts; after that, uses
         // of it reach the new referent, not the reserved one. The store's
         // own end says so, `event_dot_reserved_repoint_end`.)
-        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until {ptr} is given a new reference or that call starts, it can still be read through {ptr}{as_}, but not changed",
+        // (`me`: the reference that is given a new one, the column, `r` of
+        // a reservation through `*r`.)
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until {me} is given a new reference or that call starts, it can still be read through {ptr}{as_}, but not changed",
             held(holds_value))
     } else if through {
         format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
@@ -1250,13 +1252,14 @@ pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_val
 /// given a new reference before the call starts (`q = &mut b` inside
 /// `q.push({ q = &mut b; q.len() })`): borrowck stops checking the
 /// reservation against the reference (`by`: the call, styled).
-pub fn event_dot_reserved_repoint_end(ref_name: &str, by: Option<&str>, holds_value: bool) -> String {
+pub fn event_dot_reserved_repoint_end(ref_name: &str, pointer: &str, by: Option<&str>, holds_value: bool) -> String {
     let r = styled_name_html(ref_name);
+    let ptr = styled_name_html(pointer);
     let what = held(holds_value);
     match by {
-        Some(by) => format!("{r} is given a new reference before {by} starts, so the reservation for {by} no longer restricts {r}; later uses of {r} go through the new reference. {} still gets a mutable reference to the {what} {r} pointed to before",
+        Some(by) => format!("{r} is given a new reference before {by} starts, so the reservation for {by} no longer restricts {r}; later uses of {r} go through the new reference. {} still gets a mutable reference to the {what} {ptr} pointed to before",
             sentence_start(by)),
-        None => format!("{r} is given a new reference before the call starts, so the reservation for it no longer restricts {r}; later uses of {r} go through the new reference. The call still gets a mutable reference to the {what} {r} pointed to before"),
+        None => format!("{r} is given a new reference before the call starts, so the reservation for it no longer restricts {r}; later uses of {r} go through the new reference. The call still gets a mutable reference to the {what} {ptr} pointed to before"),
     }
 }
 
@@ -4520,6 +4523,7 @@ fn phrase_html(name: &str) -> Option<String> {
     }
     // Words, then a place: "a shared reference to REST".
     // (D19: an operator's construct, `operator_borrower`'s words.)
+    const OPERATOR_LEADS: [&str; 3] = ["the compound assignment ", "the comparison ", "the expression "];
     const LEADS: [&str; 23] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
         "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
         "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call ",
@@ -4527,6 +4531,8 @@ fn phrase_html(name: &str) -> Option<String> {
         "a reference in ", "the static ", "the indexing ", "the dereference ", "the compound assignment ", "the comparison ", "the expression "];
     for lead in LEADS {
         if let Some(rest) = name.strip_prefix(lead) {
+            // (An operator's expression may come in backticks, `operator_phrase`.)
+            let rest = if OPERATOR_LEADS.contains(&lead) { rest.trim_matches('`') } else { rest };
             if rest.is_empty() { return None; }
             // (A `for` loop's iterator: "the for loop over v".)
             return Some(format!("{lead}{}", phrase_or_code(rest)));

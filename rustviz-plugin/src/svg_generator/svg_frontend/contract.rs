@@ -2051,7 +2051,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             (Some(_), Ok(_)) => {
                 if let Some(p) = recs.iter().find_map(|r| r.protocol) {
                     format!("folded:{p}")
-                } else if recs.iter().any(|r| super::record_protocol(body, r, to).is_some() || super::record_protocol(body, r, from).is_some()) {
+                } else if super::protocol(body, row, to).is_some() || super::protocol(body, row, from).is_some() {
                     "folded:protocol".to_owned()
                 } else if recs.iter().any(|r| r.staged_branch_result) {
                     "folded:staged".to_owned()

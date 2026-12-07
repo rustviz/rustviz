@@ -30720,21 +30720,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["the temporary created by make(\"b\"), is dropped here"],
         must_not_contain: &["The temporary value is dropped here"],
     },
-    // nrfix2 (CR48): the student's own `w.deref()` beside `s.trim()`'s
-    // implicit `Deref::deref` on one row, told apart by MIR location.
-    TooltipExpect {
-        name: "nrfix2_protocol_by_location",
-        must_contain: &[
-            "w is passed to deref by shared reference (as self, implicitly borrowed). deref may read it",
-            "This is the end of the borrow deref took",
-            "The borrow goes through `Deref` to the str inside s",
-        ],
-        must_not_contain: &[
-            "Through a deref coercion, the reference passed on points to the data w dereferences to",
-            "This is the end of the borrow the implicit dereference took",
-            "w is passed to len by shared reference",
-        ],
-    },
 ];
 
 #[test]
