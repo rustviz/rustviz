@@ -337,6 +337,19 @@ pub(super) fn scope_text(name: &str, end: &ScopeEnd, generic: bool) -> String {
     text
 }
 
+/// vfix6: an exit's scope end that drops nothing, beside a sibling end of
+/// that exit that drops the value (`exit_group`): the value was moved out
+/// on this path (`moved`: where to), or it holds none.
+pub(super) fn nothing_dropped_text(name: &str, end: &ScopeEnd, moved: Option<String>) -> String {
+    use crate::svg_generator::hover_messages::styled_name_html;
+    let n = styled_name_html(name);
+    match moved {
+        Some(reason) => format!("{n} goes out of scope here; nothing is dropped{reason}."),
+        None if end.moved => format!("{n} goes out of scope here; nothing is dropped because its value was moved out."),
+        None => format!("{n} goes out of scope here; nothing is dropped because it holds no value."),
+    }
+}
+
 /// A scope input and an effect occurrence (an `EffectId`'s, task A)
 /// describe the same compiler occurrence. Sharing a source row is
 /// insufficient (two exits may be on that row).

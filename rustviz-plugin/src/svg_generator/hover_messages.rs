@@ -1672,28 +1672,47 @@ fn holder_phrase(holder: &String, holder_is_ref: bool, holds_value: bool) -> Str
 // `*x += 1` drawn on a's column with x from `a.iter_mut().chain(b.iter_mut())`
 // (#1082): x points into a's resource on the iterations over a and into
 // b's on the others, so the write goes into a's only on some of them.
-pub fn event_dot_write_element_one_of(holder: &String, place: &String, holder_is_ref: bool, holds_value: bool, ptr: &String, alts: &[(String, bool, bool)]) -> String {
-    format!(
-        "{} is modified through {} when {} points into it ({} points into {})",
-        holder_phrase(holder, holder_is_ref, holds_value),
-        styled_name_html(place),
-        styled_name_html(ptr),
-        styled_name_html(ptr),
-        one_of_holders(alts)
-    )
+// vfix6: `via`, the reference the write goes through where x reaches it
+// through another (`**w += 10` with w from `refs.iter_mut()`, "a reference
+// stored in refs"): that reference, not x, points into a or b.
+pub fn event_dot_write_element_one_of(holder: &String, place: &String, holder_is_ref: bool, holds_value: bool, ptr: &String, alts: &[(String, bool, bool)], via: Option<&str>) -> String {
+    match via {
+        Some(via) => format!(
+            "{} is modified through {} via {via}, when that reference points into it (that reference points into {})",
+            holder_phrase(holder, holder_is_ref, holds_value),
+            styled_name_html(place),
+            one_of_holders(alts)
+        ),
+        None => format!(
+            "{} is modified through {} when {} points into it ({} points into {})",
+            holder_phrase(holder, holder_is_ref, holds_value),
+            styled_name_html(place),
+            styled_name_html(ptr),
+            styled_name_html(ptr),
+            one_of_holders(alts)
+        ),
+    }
 }
 
 // An assignment through such an x (`*x = 0`), drawn on a's column: the
-// assignment's own text `msg`, and when it lands there.
-pub fn event_dot_write_one_of(msg: String, holder: &String, holder_is_ref: bool, holds_value: bool, ptr: &String, alts: &[(String, bool, bool)]) -> String {
-    format!(
-        "{}, when {} points into {} ({} points into {})",
-        msg,
-        styled_name_html(ptr),
-        holder_phrase(holder, holder_is_ref, holds_value),
-        styled_name_html(ptr),
-        one_of_holders(alts)
-    )
+// assignment's own text `msg`, and when it lands there (`via`, as above).
+pub fn event_dot_write_one_of(msg: String, holder: &String, holder_is_ref: bool, holds_value: bool, ptr: &String, alts: &[(String, bool, bool)], via: Option<&str>) -> String {
+    match via {
+        Some(via) => format!(
+            "{}, via {via}, when that reference points into {} (that reference points into {})",
+            msg,
+            holder_phrase(holder, holder_is_ref, holds_value),
+            one_of_holders(alts)
+        ),
+        None => format!(
+            "{}, when {} points into {} ({} points into {})",
+            msg,
+            styled_name_html(ptr),
+            holder_phrase(holder, holder_is_ref, holds_value),
+            styled_name_html(ptr),
+            one_of_holders(alts)
+        ),
+    }
 }
 
 // In-place update through a dereference: `*r += 1;`, `r.f += 1;`. The
