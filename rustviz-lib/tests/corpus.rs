@@ -66259,8 +66259,10 @@ fn single_bk1_w6_moved_out_owner_has_no_line() {
 fn single_bk1_lost_arrow_for_element_move() {
     // Lost arrows: `for s in v` gives s each element of v (D13 folds the
     // desugaring's `into_iter`/`next`, not the transfer the student wrote).
+    // (nrfix1: from the loop's iterator, which v was moved into and which
+    // holds the elements: `for_element_arrow_leaves_the_loops_iterator`.)
     let svg = bk1_book("c8_15_vec_for_by_value");
-    let arrow = rv_elements_by_id(&svg, "v>s@L3:arrow:move");
+    let arrow = rv_elements_by_id(&svg, "(temporary)>s@L3:arrow:move");
     assert!(arrow.iter().any(|(_, tip, ..)| tip.contains("each element of v")), "{arrow:?}");
 }
 
@@ -69229,4 +69231,63 @@ fn lfm_wave1_states_no_false_text() {
         }
     }
     assert!(rv_elements(&r, "v@L22:dot:mutable_die").is_empty(), "v keeps the `&mut a` it was given through r");
+}
+
+/// cx-rv3-nrfix1 (research gallery, loop-then-branch): a track that carries
+/// several lanes over the same rows states only what holds on every path
+/// drawn there. 1034's after_inner_loop: the `while` loop's two lanes run on
+/// past its end (L85) to the outer loop's `}` (L89), and the `if x` below
+/// divides q on the same two tracks. The body lane's padding said "q is the
+/// owner of the resource" from L85 to L89; the `if x` arm on that track says,
+/// truly, "q may have been moved out" (c = true, i = 0: q holds nothing at
+/// L91). Checked with rustc: `println!("{q}")` after the `while` is E0382.
+/// Fails on intR9, where the padding claims ownership.
+#[test]
+fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
+    let svg = run_with_local_backend("maybe_held_if_1034").timeline_panel_string();
+    let stretch = rv_elements_by_id(&svg, "q@L85-89:branch_line:");
+    assert!(!stretch.is_empty(), "q's lanes past the `while` loop are drawn");
+    for (id, tip, ..) in &stretch {
+        assert!(!tip.contains("q is the owner of the resource"), "{id}: {tip}");
+        assert!(tip.contains("q may have been moved out, so it can't be used here"), "{id}: {tip}");
+    }
+    // (The `if x` arm's stroke after `q = String::from("c")` holds on both
+    // paths drawn beside it: q owns "c". It stays.)
+    check_review_tip(&svg, "q@L87-88:branch_line:", &["q is the owner of the resource"], &[]);
+    // The whole case: no vertical stroke on a track another lane shares
+    // over the same rows says the place owns its resource where the other
+    // says it may have been moved out.
+    let names = property_snippets();
+    prerender(names.iter().map(String::as_str));
+    let mut found = Vec::new();
+    for name in names {
+        let svg = run_with_local_backend(&name).timeline_panel_string();
+        let strokes: Vec<_> = rv_elements_by_id(&svg, "").into_iter()
+            .filter(|(id, _, xs, ys)| id.contains(":branch_line:") && (xs.0 - xs.1).abs() <= 0.5 && ys.1 - ys.0 > 0.5).collect();
+        for (i, a) in strokes.iter().enumerate() {
+            for b in &strokes[i + 1..] {
+                let var = |id: &str| id.split('@').next().unwrap_or("").to_owned();
+                if var(&a.0) != var(&b.0) || (a.2.0 - b.2.0).abs() > 0.5 || a.3.1.min(b.3.1) - a.3.0.max(b.3.0) <= 0.5 { continue; }
+                let owner = |t: &str| t.contains(" is the owner of the resource");
+                let maybe = |t: &str| t.contains(" may have been moved out");
+                if (owner(&a.1) && maybe(&b.1)) || (maybe(&a.1) && owner(&b.1)) {
+                    found.push(format!("{name}: {} | {}", a.0, b.0));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "one track, two claims:\n{}", found.join("\n"));
+}
+
+/// cx-rv3-nrfix1 (research gallery's should-fix table): `for s in v` moves
+/// v into the loop's iterator (L3), which then holds the elements; each
+/// pass's `next` moves one out of it into s. The element arrow started on
+/// v's column, which holds nothing once v is moved, and detoured under the
+/// iterator's column. It leaves the iterator's column now. Fails on intR9.
+#[test]
+fn for_element_arrow_leaves_the_loops_iterator() {
+    let svg = bk1_book("c8_15_vec_for_by_value");
+    check_review_tip(&svg, "(temporary)>s@L3:arrow:move", &["Move from each element of v to s"], &[]);
+    assert!(rv_elements_by_id(&svg, "v>s@").is_empty(), "no arrow from v's column to s");
+    check_review_tip(&svg, "v>(temporary)@L3:arrow:", &["Move from v into (temporary), the `for` loop's iterator"], &[]);
 }

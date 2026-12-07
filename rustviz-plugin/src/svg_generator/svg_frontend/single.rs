@@ -14026,6 +14026,20 @@ fn render_with(
                 }
                 for (p, q, state) in kept {
                     let Some(state) = state else { continue };
+                    // (A track another lane's strokes share over some of the
+                    // stretch's rows, a later branch's arm laid on this
+                    // arm's x (a loop's lanes run on past its end, and an
+                    // `if` below it divides on them): the stretch stands for
+                    // those paths too, so it says only what holds on all of
+                    // them. Its own arm's value with another path's "may
+                    // have been moved" is "may have been moved".)
+                    let shared: Vec<Permission> = place.plan.lanes.iter()
+                        .filter(|(other, _)| **other != lane && (anchors.x_of(other) - x).abs() <= 0.5)
+                        .flat_map(|(_, other)| other.spans.iter().filter(|sp| sp.from < q && sp.to > p).map(|sp| sp.state.clone()))
+                        .collect();
+                    let state = if shared.is_empty() { state } else {
+                        crate::facts::draw_model::merge_permissions(&[vec![state.clone()], shared].concat()).unwrap_or(state)
+                    };
                     let gray = match state_of(rap, &state) {
                         State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
                         _ => State::FullPrivilege { s: LineState::Gray },

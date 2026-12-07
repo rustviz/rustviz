@@ -7401,18 +7401,36 @@ impl BodyModel {
         // `into_iter` and `next`, are the desugaring's (D13), so no fact
         // arrow is drawn; the transfer the student wrote is drawn from the
         // collection's column, as a `for` over `&v` draws its borrow.)
+        // (The loop iterators the elements are drawn from, by model name.)
+        let mut element_sources: BTreeSet<String> = BTreeSet::new();
         for t in transfers.iter().filter(|t| matches!(t.how, "move" | "copy") && !t.staged && !t.reference) {
             let Some(head) = t.source.strip_prefix("each element of ") else { continue };
             if column_of(facts, head).as_deref() != Some(head) || !runs.contains(&t.at.block) { continue; }
             let Some(&sample) = sample_of.get(&SegmentPoint::After(t.at)).and_then(|f| f.first()) else { continue };
             let row = samples[sample].row;
-            let arrow = if t.how == "copy" { Arrow::Copy { from: head.to_owned(), to: t.column.clone(), row } }
-                else { Arrow::Move { from: head.to_owned(), to: t.column.clone(), row } };
+            // (The elements come out of the loop's iterator, which the
+            // collection was moved into: where the iterator has a column,
+            // the arrow leaves it, not the collection's column, which no
+            // longer holds them. The record's source place is the
+            // iterator's, which the renderer draws on its column.)
+            let iterator = facts.iterators.iter().find(|it| it.bindings.iter().any(|b| b.at == t.at && b.local == t.local))
+                .map(|it| TransientPlace { local: it.storage, projection: Vec::new() })
+                .filter(|iterator| facts.temps.iter().any(|temp| temp.local == iterator.local && temp.has_cells())
+                    && facts.temporary_places().contains(iterator));
+            let from = iterator.as_ref().map_or_else(|| head.to_owned(), synthetic_name);
+            let arrow = if t.how == "copy" { Arrow::Copy { from: from.clone(), to: t.column.clone(), row } }
+                else { Arrow::Move { from: from.clone(), to: t.column.clone(), row } };
             if arrows.iter().any(|a| matches!(a, Arrow::Move { to, row: r, .. } | Arrow::Copy { to, row: r, .. } if *to == t.column && *r == row)) { continue; }
             let mut rec = record(&arrow, Some(t.at), None, Some(t.how));
             rec.projected = true;
             rec.payload_label = Some(t.source.clone());
-            rec.from_columns = vec![head.to_owned()];
+            match iterator {
+                Some(iterator) => {
+                    element_sources.insert(from);
+                    rec.source_place = Some(iterator);
+                }
+                None => rec.from_columns = vec![from],
+            }
             arrow_records.push(rec);
             record_locs.push(Some(t.at));
             arrows.push(arrow);
@@ -10255,7 +10273,7 @@ impl BodyModel {
             rec.edge = edge;
         }
         let displayed = |name: &str| name.ends_with("()") || is_return(name) || name == "caller"
-            || facts.columns.iter().any(|c| c.name == name.trim_start_matches('*'));
+            || facts.columns.iter().any(|c| c.name == name.trim_start_matches('*')) || element_sources.contains(name);
         identity.endpoints_unresolved = arrow_records.iter().filter(|r| match &r.arrow {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => !(displayed(from) || r.from_call.is_some() || r.call.is_some()) || !displayed(to),
             Arrow::Borrow { lender, holder, .. } => !displayed(lender) || !displayed(holder),
