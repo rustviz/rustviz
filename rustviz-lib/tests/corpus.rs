@@ -24010,7 +24010,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R1): "`process::exit` ends the program here without running any destructor: t's resource is never dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`process::exit` ends the program here without running any destructor: s's resource is never dropped"
             // D57 (agg1): migrated; the fact is stated in current words; was "`process::exit` ends the program here without running any destructor: u's resource is never dropped"
-            "std::process::exit doesn't return here, so the code after it never runs. If it never ends or ends the program, u's resource is never dropped",
+            // (intR14: agg1 migrated this to intR12's hedge "If it never ends
+            // or ends the program, …"; rgap's D69.4 wording, which names
+            // what runs, is the one pinned. `process::exit` runs no
+            // destructor, so u's String is never dropped.)
+            "`process::exit` ends the program here without running any destructor, so u's resource is never dropped",
             // D39/D57: retired; covered by the contract census (DROP.R1): "`process::exit` ends the program here without running any destructor: m's resource is never dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`process::exit` ends the program here without running any destructor: tag's resource is never dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`process::exit` ends the program here without running any destructor: w's resource is never dropped"
@@ -24024,6 +24028,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=t goes out of scope. Its resource is dropped.",
             "=u goes out of scope. Its resource is dropped.",
             "=m goes out of scope. Its resource is dropped.",
+            "If it never ends or ends the program, u's resource is never dropped",
         ],
     },
     // #1194: a variable moved (or given a value) on some paths only got
