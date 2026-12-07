@@ -52824,15 +52824,14 @@ fn shared_scope_drop_flags_follow_the_exit_operand() {
 
 #[test]
 fn scope_end_of_a_lock_uses_the_targets_drop_glue() {
-    use std::sync::{Condvar, Mutex, RwLock};
+    // lfQ (D39): the drawing no longer follows the test host's std. The
+    // plugin analyzes std's locks as on Linux and Windows, where they have
+    // no drop glue (`portable::override_queries`), on every host; this pin
+    // read `std::mem::needs_drop` of the host running the test, which is
+    // true on macOS (`std_lock_types_draw_the_same_on_every_host`).
     let svg = run_with_local_backend("sync_lock_resource").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    for (name, needs_drop) in [
-        ("m", std::mem::needs_drop::<Mutex<i32>>()),
-        ("rw", std::mem::needs_drop::<RwLock<i32>>()),
-        ("cv", std::mem::needs_drop::<Condvar>()),
-        ("sh.count", std::mem::needs_drop::<Mutex<i32>>()),
-    ] {
+    for (name, needs_drop) in [("m", false), ("rw", false), ("cv", false), ("sh.count", false)] {
         let id = format!("{name}@L22:dot:owner_go_out_of_scope");
         let dot = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(&id)).unwrap();
         let (yes, no) = ("Its resource is dropped.", "This value needs no drop glue.");
@@ -52840,8 +52839,7 @@ fn scope_end_of_a_lock_uses_the_targets_drop_glue() {
         check_review_tip(&svg, &id, &[want], &[forbid]);
         assert_eq!(dot.descendants().any(|node| node.has_tag_name("polygon")), needs_drop, "{name}");
     }
-    for (fixture, needs_drop) in [("closure_mutex_795", std::mem::needs_drop::<Mutex<i32>>()),
-                                  ("closure_rwlock_795", std::mem::needs_drop::<RwLock<i32>>())] {
+    for (fixture, needs_drop) in [("closure_mutex_795", false), ("closure_rwlock_795", false)] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let (yes, no) = ("Its 1 captured resource is dropped.", "Its captures need no drop glue.");
         let (want, forbid) = if needs_drop { (yes, no) } else { ("goes out of scope", yes) };
@@ -56275,10 +56273,9 @@ fn p4_closure_review_shared_receiver_text() {
     // Concrete closures use the shared receiver to update their Mutex
     // or RwLock capture. The generic apply(&pr) owns only a reference in
     // this program. The call finishes before apply's parameter leaves scope.
-    for (fixture, needs_drop) in [
-        ("closure_mutex_795", std::mem::needs_drop::<std::sync::Mutex<i32>>()),
-        ("closure_rwlock_795", std::mem::needs_drop::<std::sync::RwLock<i32>>()),
-    ] {
+    // (lfQ, D39: as on Linux and Windows on every host, not the test
+    // host's `needs_drop`: see `scope_end_of_a_lock_uses_the_targets_drop_glue`.)
+    for (fixture, needs_drop) in [("closure_mutex_795", false), ("closure_rwlock_795", false)] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tips = timeline_tooltips(&svg);
         let (expected, wrong) = if needs_drop { ("resource", "value") } else { ("value", "resource") };
