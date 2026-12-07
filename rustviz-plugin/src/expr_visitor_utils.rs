@@ -209,6 +209,8 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     kind: Option<ColumnKind>,
     // Where the binding is in scope (`binding_scope`).
     scope: (u32, u32),
+    // Declared `mut` (its binding mode, as the RAP's `is_mut` is).
+    mutable: bool,
   }
   struct Collector<'a, 'tcx> {
     tcx: &'a TyCtxt<'tcx>,
@@ -221,7 +223,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     // doesn't enter; the plugin doesn't draw their locals either.
     fn visit_pat(&mut self, p: &'v Pat<'v>) {
       match p.kind {
-        PatKind::Binding(_, hir_id, ident, sub) => {
+        PatKind::Binding(mode, hir_id, ident, sub) => {
           // Desugaring / macro locals (`iter` of a `for` loop, `val`
           // of `?`, `args` of `println!`) never get a column.
           if !ident.span.from_expansion() {
@@ -231,7 +233,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
               .unwrap_or((ident.span.lo().0, self.body_span.hi().0));
             let kind = self.typeck.and_then(|t| t.node_type_opt(hir_id))
               .map(|ty| ColumnKind::of(*self.tcx, hir_id.owner, ty));
-            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), kind, scope });
+            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), kind, scope, mutable: mode.1.is_mut() });
           }
           if let Some(sp) = sub {
             self.visit_pat(sp);
@@ -330,12 +332,26 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
   }
   // Second pass: names and header notes.
   let line_of = |i: usize| tcx.sess.source_map().lookup_char_pos(c.out[i].span.lo()).line;
+  // nfix1 (F2): a column whose declarations differ in mutability (`let
+  // label` in one arm, `let mut label` in another) can't be called one
+  // or the other in its header: its note names each declaration's.
+  let mut declared: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
+  for i in 0..n {
+    declared.entry(col_names[i].as_str()).or_default().push((line_of(i), c.out[i].mutable));
+  }
+  for i in 0..n {
+    let name = col_names[i].as_str();
+    let Some(decls) = declared.get(name).filter(|d| d.iter().any(|&(_, m)| m != d[0].1)) else { continue };
+    let note = names.notes.entry(name.to_owned())
+      .or_insert_with(|| ShadowNote { shadows: shadowed[i].map(|j| col_names[j].clone()), lines: Vec::new(), apart_from: Vec::new(), mutability: Vec::new() });
+    note.mutability = decls.clone();
+  }
   for i in 0..n {
     let name = col_names[i].clone();
     let split = kinds_seen[&(c.out[i].ident.as_str(), depth[i])].len() > 1;
     if split_numbered_name(&name).is_some() || split {
       let note = names.notes.entry(name.clone())
-        .or_insert_with(|| ShadowNote { shadows: shadowed[i].map(|j| col_names[j].clone()), lines: Vec::new(), apart_from: Vec::new() });
+        .or_insert_with(|| ShadowNote { shadows: shadowed[i].map(|j| col_names[j].clone()), lines: Vec::new(), apart_from: Vec::new(), mutability: Vec::new() });
       note.lines.push(line_of(i));
       // The same-named variables of the other columns.
       if split {

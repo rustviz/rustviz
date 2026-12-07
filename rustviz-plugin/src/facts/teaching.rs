@@ -143,11 +143,13 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         let target = names.name(tcx, body, aggregate.0).map(|n| (n, false)).or_else(|| {
             body.basic_blocks.iter_enumerated().find_map(|(bb, data)| {
                 if data.is_cleanup { return None; }
-                let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { return None };
+                let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind else { return None };
                 let at = body.terminator_loc(bb);
                 if !args.iter().filter_map(|a| a.node.place()).any(|p| definition(body, at, p) == Some(cap.aggregate)) { return None; }
-                let (def, _) = func.const_fn_def()?;
-                Some((tcx.def_path_str(def), true))
+                // (nfix1: the callee as written, D17's name, never its full
+                // path, `std::collections::hash_map::Entry::<'a, K, V,
+                // A>::or_insert_with`.)
+                Some((crate::facts::draw_model::callee_name(tcx, func, *fn_span)?, true))
             })
         });
         if let Some(target) = target {

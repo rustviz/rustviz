@@ -5339,8 +5339,23 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // Strings moved, `((String, bool), bool)` after `t.0.0` moved: no drop
     // of `t`).
     let remaining = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex, drop_only: bool| -> &'static str {
-        let how = drop_how(&rt.state(at, after, top));
-        if how != "drops_rest" {
+        let top_state = rt.state(at, after, top);
+        let how = drop_how(&top_state);
+        // (nfix1: a struct or tuple moved whole on some paths and taken
+        // apart on the others, `Err(self)` in one arm and `self.title`,
+        // `self.tags` moved in the other: drop elaboration opens it and
+        // drops each part by that part's own state, so where every part
+        // that needs drop is gone on every path, no drop and no flag test
+        // runs. Its fields decide, as for a partly moved one.)
+        let top_ty = rt.md.move_paths[top].place.ty(&body.local_decls, tcx).ty;
+        let opened = how == "drops_if_init" && drop_only
+            && (!top_state.sub_moved.is_empty() || !top_state.sub_maybe.is_empty())
+            && match top_ty.kind() {
+                TyKind::Tuple(_) => true,
+                TyKind::Adt(def, _) => def.is_struct() && !top_ty.is_box() && !def.has_dtor(tcx),
+                _ => false,
+            };
+        if how != "drops_rest" && !opened {
             return how;
         }
         let mut work = vec![top];
@@ -5353,6 +5368,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             match (st.may_init, st.may_uninit) {
                 // Moved out on every path: nothing in it left.
                 (false, _) => continue,
+                // (The opened top: its parts decide, below.)
+                (true, true) if opened && m == top => {}
                 // Moved on some paths only: dropped behind a flag.
                 (true, true) => return how,
                 (true, false) => {}
@@ -5660,6 +5677,23 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 || !moved_tuple && st.sub_moved.is_empty() && st.sub_maybe.is_empty()
             {
                 continue;
+            }
+            // (nfix1: a struct moved as a whole, `consume_record(rec)` after
+            // `rec.name` was moved and refilled: its split would name only
+            // the parts with move paths of their own (`rec.name`) as why
+            // nothing is dropped. Unless every part that needs drop is one
+            // of them, the whole move is why: no split.)
+            if !st.may_init {
+                if let TyKind::Adt(def, args) = ty.kind() {
+                    if def.is_struct() && !ty.is_box() {
+                        let covered = |i: usize| st.sub_moved.iter().any(|&ch| move_paths[ch].parent == Some(m)
+                            && matches!(move_paths[ch].place.projection.last(), Some(ProjectionElem::Field(f, _)) if f.index() == i));
+                        if def.non_enum_variant().fields.iter().enumerate()
+                            .any(|(i, fd)| ty_info(fd.ty(tcx, args)).1 && !covered(i)) {
+                            continue;
+                        }
+                    }
+                }
             }
             let definitely_moved: BTreeSet<_> = st.sub_moved.iter().copied().collect();
             let unavailable: BTreeSet<_> = st.sub_moved.iter().chain(&st.sub_maybe).copied().collect();

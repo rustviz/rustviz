@@ -4158,9 +4158,14 @@ pub const DEAD_LOAN_NOTE_START: &str = "On this path";
 pub fn shadowed_name_note(name: &String, note: Option<&crate::svg_generator::data::ShadowNote>) -> String {
     let Some(note) = note else { return String::new() };
     let mut out = String::new();
+    // nfix1 (F2): declarations of differing mutability, each named.
+    let mixed = mixed_mutability_words(&note.mutability);
     if let (Some((base, _)), Some(shadowed)) = (crate::expr_visitor_utils::split_numbered_name(name), &note.shadows) {
         let base = String::from(crate::expr_visitor_utils::written_name(base));
         let declared = match note.lines.as_slice() {
+            _ if !mixed.is_empty() => format!(
+                "a new variable named {}, declared {mixed} (in different branches or blocks, so only one exists at a time)",
+                styled_name_html(&base)),
             [one] => format!("a new variable named {}, declared on line {}", styled_name_html(&base), one),
             many => {
                 let (last, init) = many.split_last().unwrap();
@@ -4172,6 +4177,8 @@ pub fn shadowed_name_note(name: &String, note: Option<&crate::svg_generator::dat
             }
         };
         out += &format!(". {0} shadows {1}: it is {2}", styled_name_html(name), styled_name_html(shadowed), declared);
+    } else if !mixed.is_empty() {
+        out += &format!(". Declared {mixed} (in different branches or blocks, so only one exists at a time)");
     }
     if let Some((last, init)) = note.apart_from.split_last() {
         let lines = if init.is_empty() {
@@ -4186,6 +4193,32 @@ pub fn shadowed_name_note(name: &String, note: Option<&crate::svg_generator::dat
         );
     }
     out
+}
+
+/// nfix1 (F2): "immutable on line 5 and mutable on line 9", for a column
+/// whose declarations differ in mutability (`ShadowNote::mutability`).
+/// Empty when they don't.
+pub fn mixed_mutability_words(declarations: &[(usize, bool)]) -> String {
+    if !declarations.iter().any(|&(_, m)| m != declarations[0].1) { return String::new(); }
+    let lines = |mutable: bool| -> Vec<String> {
+        let mut ls: Vec<usize> = declarations.iter().filter(|&&(_, m)| m == mutable).map(|&(l, _)| l).collect();
+        ls.sort_unstable();
+        ls.dedup();
+        ls.iter().map(|l| l.to_string()).collect()
+    };
+    let group = |mutable: bool| {
+        let ls = lines(mutable);
+        let word = if mutable { "mutable" } else { "immutable" };
+        match ls.split_last() {
+            Some((last, [])) => format!("{word} on line {last}"),
+            Some((last, init)) => format!("{word} on lines {} and {last}", init.join(", ")),
+            None => String::new(),
+        }
+    };
+    let first_mutable = declarations.iter().min_by_key(|&&(l, _)| l).is_some_and(|&(_, m)| m);
+    let (a, b) = (group(first_mutable), group(!first_mutable));
+    let comma = if lines(first_mutable).len() > 1 { "," } else { "" };
+    format!("{a}{comma} and {b}")
 }
 
 // Merge dot for a reference whose branches above leave it in different

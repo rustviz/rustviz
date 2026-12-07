@@ -3820,6 +3820,12 @@ pub struct ShadowNote {
     /// that have columns of their own because they are a different
     /// kind of value (a reference, an owner, …; #598).
     pub apart_from: Vec<usize>,
+    /// nfix1 (F2): each declaration drawn in this column, by its line,
+    /// and whether it is declared `mut`, where they differ (`let label`
+    /// in one arm, `let mut label` in another). Empty where every
+    /// declaration of the column has the same mutability, which the
+    /// header then states once.
+    pub mutability: Vec<(usize, bool)>,
 }
 
 /// The RAPs of `raps` in declaration order: by RAP hash (assigned from

@@ -4121,10 +4121,16 @@ fn model_arrow_events(
                 // (Lent through a deref coercion to an operator, `s1 + &s2`:
                 // the operator's expression as written, where the coerced
                 // reference goes into it.)
+                // (nfix1, F5: never the call that produced the value moved
+                // into it, a location other than the move's consumer: `v[0]`
+                // in `v[0].push_str(&copy)`, which receives nothing of `copy`.)
                 if f.operator_phrase.is_none() && to != *holder {
                     f.operator_phrase = body.model.arrows.iter().filter(|a| matches!(a, Arrow::Move { to: t, row: r, .. } if *t == to && *r == row))
-                        .flat_map(|a| body.model.records_of(a)).flat_map(|r| r.at.iter().chain(r.consumer.iter()))
-                        .find_map(|at| body.model.written_calls.get(at)).and_then(|w| crate::facts::draw_model::operator_written(w))
+                        .flat_map(|a| body.model.records_of(a))
+                        .find_map(|r| r.at.iter().chain(r.consumer.iter())
+                            .find_map(|at| body.model.written_calls.get(at).map(|w| (r.consumer.as_ref().is_none_or(|c| c == at), w))))
+                        .filter(|&(consumed_here, _)| consumed_here)
+                        .and_then(|(_, w)| crate::facts::draw_model::operator_written(w))
                         .map(|e| format!("the expression `{e}`"));
                 }
             }
@@ -11152,7 +11158,7 @@ impl<'a> Ctx<'a> {
                                                 lines.push(format!("{} borrows {n} for formatting through an implicit shared reference, so {n} isn't moved", styled_name_html(m)));
                                             }
                                         }
-                                        crate::svg_generator::data::ImplicitRef::Receiver { autoref, .. } => {
+                                        crate::svg_generator::data::ImplicitRef::Receiver { autoref, place } => {
                                             if let Some(c) = &callee {
                                                 let how = if mutable { "mutable" } else { "shared" };
                                                 // (CALL: a loan of the data behind the reference
@@ -11168,7 +11174,14 @@ impl<'a> Ctx<'a> {
                                                     let via = held.unwrap_or_else(|| n.clone());
                                                     format!("A {how} reference through {via} is passed to {c}{receiver}. {c} may {access} through it")
                                                 } else {
-                                                    format!("{n} is passed to {} by {how} reference (as self, implicitly borrowed)", styled_name_html(c))
+                                                    // (nfix1, F4: the receiver as the call takes it, an
+                                                    // element `pair[0]` or the Box's contents `*b`, not the
+                                                    // whole column. Only those exact forms of the column's
+                                                    // own name: any other operand text keeps the column.)
+                                                    let receiver = place.as_deref().filter(|p| *p == format!("*{name}")
+                                                        || p.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('[') && rest.ends_with(']')))
+                                                        .map(styled_name_html).unwrap_or_else(|| n.clone());
+                                                    format!("{receiver} is passed to {} by {how} reference (as self, implicitly borrowed)", styled_name_html(c))
                                                 });
                                             }
                                         }

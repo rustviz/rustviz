@@ -1064,7 +1064,13 @@ fn compute_column_layout<'a>(
                 {
                     name: name.clone(),
                     x_val: x,
-                    title: styled_name.clone() + ", " + &title + &hover_messages::shadowed_name_note(&name, visualization_data.shadow_notes.get(hash)),
+                    // (nfix1, F2: declarations of differing mutability are
+                    // each named by the note, never one word for all.)
+                    title: styled_name.clone()
+                        + &(if visualization_data.shadow_notes.get(hash).is_some_and(|n| !hover_messages::mixed_mutability_words(&n.mutability).is_empty()) {
+                            String::new()
+                        } else { ", ".to_owned() + &title })
+                        + &hover_messages::shadowed_name_note(&name, visualization_data.shadow_notes.get(hash)),
                     is_ref: ref_bool,
                     is_struct_group: timeline.resource_access_point.is_struct_group(),
                     is_member: timeline.resource_access_point.is_member(),
