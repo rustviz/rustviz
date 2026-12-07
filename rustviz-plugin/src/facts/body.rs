@@ -5130,7 +5130,24 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         }).collect::<BTreeSet<_>>().into_iter().collect();
                         f.1.transfer_paths = paths;
                         f.1.order.2 = 1;
-                        if ends_on_row(s, row, l.loan) {
+                        // rgap2 (#1249): a reference binding whose own last
+                        // use is on the row where the loan ends, beside the
+                        // holder the row's `BorrowEnd` names (`r3` of
+                        // `println!("{} {}", r3, r4)` after `copy_over(&mut
+                        // r3, &mut r4)` tied their lifetimes: both hold c's
+                        // and d's loans into the row, E0502 on `c.push` before
+                        // it). That end names r4; r3's own end is drawn, as
+                        // the holder end it is. (Not a hand-off: a holder
+                        // whose value is copied or moved on into another
+                        // place here, `Some(third) => …`, passes it on.)
+                        let beside_named_end = hp.projection.is_empty() && decl_place_ty(tcx, body, hp).is_ref()
+                            && cx.names.locals.contains_key(&hp.local)
+                            && evs.get(&row).is_some_and(|row_evs| row_evs.iter().any(|e| matches!(&e.fact,
+                                Fact::BorrowEnd { loan, holder, .. } if *loan == l.loan && !holder.split('|').any(|x| x == h)
+                                    && l.holders.iter().any(|x| x == holder))))
+                            && !body[loc.block].statements.get(loc.statement_index).is_some_and(|st| matches!(&st.kind,
+                                StatementKind::Assign(a) if matches!(&a.1, Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.local == hp.local)));
+                        if ends_on_row(s, row, l.loan) && !beside_named_end {
                             inline_holder_ends.push(f);
                         } else {
                             push(&mut evs, f);

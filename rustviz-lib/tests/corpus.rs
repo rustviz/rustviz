@@ -49930,33 +49930,35 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
          &["n@L16:dot:acquire\"", "m@L19:dot:acquire\"", "w@L22:dot:acquire\"", "n2@L34:dot:acquire\""][..],
          &["n@L16:dot:static_borrow", "m@L19:dot:static_borrow", "w@L22:dot:static_borrow", "n2@L34:dot:mutable_borrow",
            "n@L15:", "m@L18:", "w@L21:", "n2@L33:"][..]),
-        // D39/D57: R-required (left failing, rgap re-judged it true): r3@L25
-        // is r3's last use, but its dot states no end of r3's own borrow; the
-        // loan's end fact names one holder (r4, Polonius's last before the
-        // end), though r3 and r4 both hold c's and d's loans into that row
-        // (rgap witness `probes/w5_copy_over.rs`: E0502 on `c.push` or
-        // `d.push` before it). rgap's fact-level fix (name each holder whose
-        // last use is on the row) broke 4 other tests and was reverted; see
-        // its report. Moved last, before 1553, so the entries above are
-        // checked.
+        // rgap2 (R-required, fixed): r3@L25 is r3's last use, and its dot
+        // states the end of r3's own hold. The loan's end fact names one
+        // holder (r4, Polonius's last before the end), though r3 and r4 both
+        // hold c's and d's loans into that row (rgap witness
+        // `probes/w5_copy_over.rs`: E0502 on `c.push` or `d.push` before
+        // it); r3's own end on that row is now drawn beside it (its text is
+        // checked below).
         ("exchange_two_mut_refs_1249",
          &["r8@L42:dot:mutable_lend+hold_end", "g@L43:dot:static_reacquire", "r3@L25:dot:static_lend+static_reacquire+static_die",
            "c@L25:dot:static_reacquire", "r2@L15:dot:mutable_lend+mutable_reacquire+static_die"][..],
          &["r8@L42:dot:static_die", "g@L42:dot:static_reacquire", "r3@L24:dot:mutable_lend+mutable_reacquire+static_die"][..]),
-        // rgap: still R-required (D29: a column ends with a mark on every
-        // path that reaches its end). On the arm that calls a `-> !` function
-        // (s1@L21 `fail()`, s2@L34 `quit(1)`, s3@L46 `spin()`, s5@L72,
-        // s6@L81, s7@L87, s8@L94), the column's run ends, but its lane plan
-        // doesn't divide there ("one path goes on") and no mark states it.
-        // Kept last so the entries above are checked.
+        // rgap2 (R-required, fixed; D29: a column ends with a mark on every
+        // path that reaches its end): on the arm that calls a `-> !` function
+        // (s1@L21 `fail()`, s2@L34 `quit(1)`, s3@L46 `spin()`, s5@L72
+        // `app.die()`, s8@L94), the lane plan divides and the arm's lane ends
+        // at the call, with the never-returns mark (its text checked below).
+        // s6@L81 (`let Some(n) = o else { fail() };`) and s7@L87 (`if
+        // s7.is_empty() { spin() } else { 3 }`) are one-row arms the line
+        // can't divide on: migrated (D39, v2's event name) to the path-end
+        // mark rv3 draws on a row the line goes on past, as for a one-row
+        // `return` (`exit_path_*`), which names the path that ends.
         // `fail()` panics: s is dropped where it's called (as for a
         // `panic!()` there); `maybe(2)` may not: s4 isn't dropped at the
         // closing brace, which the code never reaches.
         ("never_fn_call_1553",
          &["s@L14:dot:owner_go_out_of_scope", "s1@L21:dot:owner_go_out_of_scope", "s2@L34:dot:owner_go_out_of_scope",
            "s3@L46:dot:owner_go_out_of_scope", "s4@L57:dot:owner_go_out_of_scope", "s5@L72:dot:owner_go_out_of_scope",
-           "s6@L81:dot:owner_go_out_of_scope", "s7@L87:dot:owner_go_out_of_scope", "s8@L94:dot:owner_go_out_of_scope"][..],
-         &["s4@L58:"][..]),
+           "s6@L81:dot:exit_path_scope_end", "s7@L87:dot:exit_path_scope_end", "s8@L94:dot:owner_go_out_of_scope"][..],
+         &["s4@L58:", "s1@L21-22:line:", "s2@L34-35:line:", "s3@L46-47:line:", "s8@L94-95:line:"][..]),
     ] {
         let tl = run_with_local_backend(snippet).timeline_panel_string();
         for id in present {
@@ -49973,6 +49975,27 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
             }
             // (n2's reference is shared, but the loan of t it keeps is mutable.)
             check_review_tip(&tl, "t@L34-35:branch_line:revoked_privilege", &["an exclusive borrow of it is live", "t stays borrowed while n2 is in use"], &[]);
+        }
+        // (rgap2: r3's own end on its last use, beside r4's.)
+        if snippet == "exchange_two_mut_refs_1249" {
+            check_review_tip(&tl, "r3@L25:dot:", &["r3 stops using its shared reference", "c stays borrowed while r4 is in use"],
+                &["r3's immutable borrow ends; this is the borrow of d"]);
+        }
+        // (rgap2, D29: what each never-returning path's mark says. Each
+        // drop or end is conditional on how the call leaves: nothing says
+        // the place goes out of scope there, which the first cut of the
+        // divided arm's end said, nor that `quit` drops it.)
+        if snippet == "never_fn_call_1553" {
+            for (id, call, n) in [("s1@L21:dot:", "fail", "s1"), ("s2@L34:dot:", "quit", "s2"), ("s3@L46:dot:", "spin", "s3"),
+                ("s5@L72:dot:", "die", "s5"), ("s8@L94:dot:", "fail", "s8")] {
+                check_review_tip(&tl, id, &[&format!("{call} doesn't return here, so the code after it never runs"),
+                    &format!("If it never ends or ends the program, {n}'s resource is never dropped")],
+                    &[&format!("{n} goes out of scope"), "is dropped here"]);
+            }
+            check_review_tip(&tl, "s6@L81:dot:", &["On the path that calls fail() at L81: fail doesn't return here",
+                "s6's resource is never dropped"], &["s6 goes out of scope", "is dropped here"]);
+            check_review_tip(&tl, "s7@L87:dot:", &["On the path that calls spin() at L87: spin doesn't return here",
+                "s7's resource is never dropped"], &["s7 goes out of scope", "is dropped here"]);
         }
     }
 }
