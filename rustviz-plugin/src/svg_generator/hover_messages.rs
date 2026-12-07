@@ -3159,11 +3159,7 @@ pub(crate) fn stored_loan_message(detail: crate::event_order::StoredLoan, holder
                 let noun = held(crate::svg_generator::data::holds_copy_value(holder));
                 return format!("{when}{h} holds a {noun} that can contain references ({h} isn't a reference itself). The borrow checker keeps the {kind} borrow of {place} live while {h} is in use");
             }
-            let start = match method {
-                Some(f) => format!("{} stores a shared reference in {h}", styled_name_html(f)),
-                None => format!("{h} holds a shared reference"),
-            };
-            format!("{start} ({h} isn't a reference itself). While that reference is in use, the borrow checker keeps the {kind} borrow of {place} live")
+            stored_shared_reference(method, &h, kind, &place)
         }
         StoredLoan::UniqueCapture if ended => format!("The stored closure's unique immutable borrow of {l} ends"),
         StoredLoan::UniqueCapture => {
@@ -3171,6 +3167,16 @@ pub(crate) fn stored_loan_message(detail: crate::event_order::StoredLoan, holder
             format!("{start} with a unique immutable capture of {l}. The closure can write through {l}, and other code cannot use {l} while the capture is live")
         }
     }
+}
+
+/// A holder that isn't a reference keeps a shared reference, stored by
+/// `method` when known, and through it the `kind` borrow of `place` (HTML).
+pub(crate) fn stored_shared_reference(method: Option<&str>, h: &str, kind: &str, place: &str) -> String {
+    let start = match method {
+        Some(f) => format!("{} stores a shared reference in {h}", styled_name_html(f)),
+        None => format!("{h} holds a shared reference"),
+    };
+    format!("{start} ({h} isn't a reference itself). While that reference is in use, the borrow checker keeps the {kind} borrow of {place} live")
 }
 
 // Scope end of a holder that still holds its value and needs drop (a
@@ -4751,7 +4757,10 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
     }
     let borrow = kind.map_or_else(|| "borrow".to_string(), |kind| format!("{kind} borrow"));
     let mut title = format!("If {holder} holds a {borrow} affecting {place}, that borrow ends here. It no longer restricts access to {place}");
-    if named_end == Some(false) && loan.is_some_and(|l| l.runs && l.whole.contains(&to.name()))
+    // (lfQ, 1888: a reference slot's possible end states only the slot's
+    // restriction. The slot's reference was never moved into the holder,
+    // and the movement clause is per-kind boilerplate (teaching contract §2).)
+    if named_end == Some(false) && !of_ref_var && loan.is_some_and(|l| l.runs && l.whole.contains(&to.name()))
     {
         let value = held(of_ref_var || crate::svg_generator::data::holds_copy_value(to));
         title.push_str(&format!(". Ending the borrow doesn't move the {value}"));

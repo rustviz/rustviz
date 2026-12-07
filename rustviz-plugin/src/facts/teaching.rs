@@ -15,7 +15,13 @@ pub(crate) struct TeachingEffects {
     pub captures: BTreeMap<(String, usize), (String, bool)>,
     /// The same for a Copy value a `move` closure captures (a copy).
     pub copy_captures: BTreeMap<(String, usize), (String, bool)>,
-    pub calls: BTreeMap<(String, usize), Vec<CapturedFate>>,
+    /// A closure called by value: each by-value capture's fate in the
+    /// call, and when the call starts (lfQ: `AfterArguments` when the
+    /// closure is moved out before an argument that can leave, `f(x?)`).
+    pub calls: BTreeMap<(String, usize), (Vec<CapturedFate>, crate::svg_generator::data::CallTiming)>,
+    /// lfQ: a binding moved out as the callee of a written call that never
+    /// starts, because an argument diverges (`f(return)`): by name and row.
+    pub never_calls: BTreeSet<(String, usize)>,
     pub writes: BTreeSet<(String, usize, CaptureWrite)>,
     pub guards: BTreeSet<(String, usize, GuardEffect)>,
     /// The MIR TempDrop occurrences behind the guard drops above: the
@@ -31,9 +37,15 @@ pub(crate) enum GuardEffect { Write, Drop, ConditionalDrop }
 
 /// A unique reaching definition, stopping at merges and writes to the slot.
 /// No line proximity, local-number ordering, or source spelling is evidence.
-fn definition<'tcx>(body: &Body<'tcx>, mut at: Location, place: Place<'tcx>) -> Option<Location> {
+fn definition<'tcx>(body: &Body<'tcx>, at: Location, place: Place<'tcx>) -> Option<Location> {
     place.as_local()?;
-    let mut seen = BTreeSet::new();
+    definition_from(body, at, place, &mut BTreeSet::new())
+}
+
+/// The one assignment to `place` that reaches `at`, walking back through
+/// predecessors (lfQ: through several, as a `?` in the arguments makes,
+/// when every one of them reaches the same assignment).
+fn definition_from<'tcx>(body: &Body<'tcx>, mut at: Location, place: Place<'tcx>, seen: &mut BTreeSet<rustc_middle::mir::BasicBlock>) -> Option<Location> {
     while seen.insert(at.block) {
         for (i, stmt) in body[at.block].statements[..at.statement_index].iter().enumerate().rev() {
             match &stmt.kind {
@@ -43,18 +55,45 @@ fn definition<'tcx>(body: &Body<'tcx>, mut at: Location, place: Place<'tcx>) -> 
                 _ => {}
             }
         }
-        let &[pred] = body.basic_blocks.predecessors()[at.block].as_slice() else { return None };
-        let term = body[pred].terminator();
-        if let TerminatorKind::Call { destination, target: Some(target), .. } = term.kind {
-            if target != at.block { return None; }
-            if destination.local == place.local {
-                return (destination == place).then_some(body.terminator_loc(pred));
+        let preds = body.basic_blocks.predecessors()[at.block].clone();
+        if let [first, rest @ ..] = preds.as_slice() {
+            if !rest.is_empty() {
+                let mut found = None;
+                for &pred in preds.iter() {
+                    let def = definition_step(body, pred, at.block, place, seen)?;
+                    if found.is_some_and(|f| f != def) { return None; }
+                    found = Some(def);
+                }
+                return found;
             }
-        }
-        if body[pred].is_cleanup { return None; }
-        at = body.terminator_loc(pred);
+            let pred = *first;
+            let term = body[pred].terminator();
+            if let TerminatorKind::Call { destination, target: Some(target), .. } = term.kind {
+                if target != at.block { return None; }
+                if destination.local == place.local {
+                    return (destination == place).then_some(body.terminator_loc(pred));
+                }
+            }
+            if body[pred].is_cleanup { return None; }
+            at = body.terminator_loc(pred);
+        } else { return None; }
     }
     None
+}
+
+/// `definition_from` entered from predecessor `pred` of `block`.
+fn definition_step<'tcx>(body: &Body<'tcx>, pred: rustc_middle::mir::BasicBlock, block: rustc_middle::mir::BasicBlock, place: Place<'tcx>,
+    seen: &mut BTreeSet<rustc_middle::mir::BasicBlock>) -> Option<Location> {
+    if body[pred].is_cleanup { return None; }
+    if let TerminatorKind::Call { destination, target: Some(target), .. } = body[pred].terminator().kind {
+        if target != block { return None; }
+        if destination.local == place.local {
+            return (destination == place).then_some(body.terminator_loc(pred));
+        }
+    }
+    // (A block already walked on another path: its answer is that path's.)
+    let mut own = seen.clone();
+    definition_from(body, body.terminator_loc(pred), place, &mut own)
 }
 
 /// Trace a receiver through references and the language's Deref protocol.
@@ -161,7 +200,38 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                 needs_drop: args.as_closure().upvar_tys()[field].needs_drop(tcx, body.typing_env(tcx)),
                 borrowed: call.borrowed_captures.contains(&field) });
         }
-        out.calls.insert((name, call.row), fates);
+        // (lfQ: the receiver is moved out of its binding before the
+        // arguments are evaluated; a normal path from there that reaches the
+        // function's return without the call skips it.)
+        let skippable = definition(body, call.location, receiver).is_some_and(|def| {
+            let (mut stack, mut seen) = (vec![def.block], BTreeSet::new());
+            while let Some(b) = stack.pop() {
+                if b == call.location.block || body[b].is_cleanup || !seen.insert(b) { continue; }
+                if matches!(body[b].terminator().kind, TerminatorKind::Return) { return true; }
+                stack.extend(body[b].terminator().successors());
+            }
+            false
+        });
+        let timing = if skippable { crate::svg_generator::data::CallTiming::AfterArguments } else { crate::svg_generator::data::CallTiming::Direct };
+        out.calls.insert((name, call.row), (fates, timing));
+    }
+    // (lfQ: `f(return)`: MIR moves f out for the call, then leaves; the
+    // call is never built. By the HIR call whose callee the move reads.)
+    {
+        use rustc_utils::BodyExt;
+        let typeck = tcx.typeck(body.source.def_id().expect_local());
+        for (block, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
+            for (i, stmt) in data.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &stmt.kind else { continue };
+                let Rvalue::Use(Operand::Move(p)) = &a.1 else { continue };
+                let at = Location { block, statement_index: i };
+                let id = body.location_to_hir_id(at);
+                let rustc_hir::Node::Expr(callee) = tcx.hir_node(id) else { continue };
+                let rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Call(c, args), .. }) = tcx.parent_hir_node(id) else { continue };
+                if c.hir_id != callee.hir_id || !args.iter().any(|arg| typeck.expr_ty(arg).is_never()) { continue; }
+                if let Some(name) = names.name(tcx, body, *p) { out.never_calls.insert((name, row(at))); }
+            }
+        }
     }
     // Associate each standard RefCell::borrow_mut result with its receiver by
     // typed MIR operands. Its drop comes from the ElaborateDrops-backed facts.

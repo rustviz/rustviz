@@ -4359,6 +4359,12 @@ fn model_arrow_events(
                         let all = if tied.len() == 2 { "both" } else { "all of them" };
                         format!("{what} from {source} to {holder}: {holder} can refer to {can}. {}'s signature ties the reference it returns to {}, so {all} stay borrowed while {holder} is in use",
                             styled_name_html(v), crate::svg_generator::hover_messages::place_list(&lenders, "and"))
+                    } else if let Some(binding) = rec.and_then(|r| r.stored_shared) {
+                        // (lfQ, 1888: the receiver keeps the mutable loan
+                        // through the shared reference the call stores.)
+                        let place = if binding { format!("the binding {source}") } else { source.clone() };
+                        let keeper = crate::svg_generator::hover_messages::stored_shared_reference(Some(v), &styled_name_html(&to_name), "mutable", &place);
+                        format!("{what} from {source} to {}: {keeper}", styled_name_html(&to_name))
                     } else if rec.is_some_and(|r| !r.provenance_known) {
                         let kind = if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) { "mutable" } else { "shared" };
                         format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint; the result's referent, if any, is not established here",
@@ -8285,6 +8291,20 @@ impl<'a> Ctx<'a> {
                         else { format!("{n} owns a {res} here: it owns one on every way out of the loop") });
                 }
             }
+            // (lfQ: the failed-guard note's own mark; the row's `Note`
+            // annotations below state it.)
+            "guard_fail" => {
+                events.push("guard_fail");
+                if let Some((guard_row, uses)) = &b.guard_uses {
+                    // (Each loan the guard took of this place, if it ran: the
+                    // place's own call as its receiver, or a callee's.)
+                    let uses: Vec<crate::svg_generator::data::ChainUse> = uses.iter().map(|(mutable, to)| crate::svg_generator::data::ChainUse {
+                        to: to.clone().unwrap_or_default(), mutable: *mutable, binding: false, changes: false, call_receiver: to.is_none(), definite: false,
+                    }).collect();
+                    let line = *self.source_to_panel.get(guard_row).unwrap_or(guard_row);
+                    lines.push(hm::event_dot_chain_fail_use(name, &uses, false, crate::svg_generator::data::FailPath::Guard(line), self.rap.is_ref(), self.rap.points_to_copy()));
+                }
+            }
             "loop_end" => if let Some(lp) = b.looped {
                 if lp.ends {
                     events.push("loop_end");
@@ -8305,7 +8325,9 @@ impl<'a> Ctx<'a> {
                     events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
                     let owns = !self.rap.is_ref() && !self.rap.drops_nothing();
                     let moved = self.place.boundaries.iter().any(|o| o.row >= lp.head && o.row <= lp.end && o.effects.contains(&Fx::Move));
-                    lines.push(hm::event_dot_loop_runs_on(name, owns, if lp.returns { LoopExits::Dropping } else { LoopExits::Other }, moved));
+                    // (lfQ: an empty `loop {}` has no exit of any kind.)
+                    let exits = if lp.returns { LoopExits::Dropping } else if lp.empty { LoopExits::None } else { LoopExits::Other };
+                    lines.push(hm::event_dot_loop_runs_on(name, owns, exits, moved));
                 }
             }
             _ => {}
@@ -8791,8 +8813,10 @@ impl<'a> Ctx<'a> {
                             let how = if self.rap.is_mutref() { "mutable" } else { "shared" };
                             format!("{n}'s {how} reference is moved into {dest}; the data it points to is not moved")
                         } else { format!("{n}'s {res} is moved into {dest}") });
-                    } else if let Some(fates) = self.body.teaching.calls.get(&(name.clone(), b.row)) {
-                        lines.push(hm::event_dot_closure_call_once(name, Some(fates), crate::svg_generator::data::CallTiming::Direct));
+                    } else if let Some((fates, timing)) = self.body.teaching.calls.get(&(name.clone(), b.row)) {
+                        lines.push(hm::event_dot_closure_call_once(name, Some(fates), *timing));
+                    } else if self.body.teaching.never_calls.contains(&(name.clone(), b.row)) {
+                        lines.push(hm::event_dot_closure_call_once(name, None, crate::svg_generator::data::CallTiming::Never));
                     } else if !proj_moves.is_empty() && !moves_whole {
                         for (field, dest) in &proj_moves {
                             let f_html = styled_name_html(field);
@@ -9842,7 +9866,24 @@ impl<'a> Ctx<'a> {
                             let mutable = kind.exclusive();
                             events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
                             let pointee_value = self.value_type(name, local).and_then(|t| t.referent_resource).map(|r| !r);
-                            if !self.rap.is_ref() && !self.rap.is_closure() && staged.is_none() { continue; }
+                            if !self.rap.is_ref() && !self.rap.is_closure() && staged.is_none() {
+                                // (lfQ, 1888: a container a call stores a shared
+                                // reference in, made from a mutable loan, says
+                                // what it keeps: the arrow's record, `stored_shared`.)
+                                if mutable {
+                                    for (lender, via, binding) in self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, kind: k, .. }
+                                            if holder == name && LoanKind::from_fact(k).exclusive()))
+                                        .flat_map(|a| self.body.model.records_of(a))
+                                        .filter_map(|r| match &r.arrow { Arrow::Borrow { lender, .. } => Some((lender.clone(), r.via.clone()?, r.stored_shared?)), _ => None })
+                                        .collect::<BTreeSet<_>>() {
+                                        let l = styled_name_html(&lender);
+                                        let place = if binding { format!("the binding {l}") } else { l };
+                                        let text = hm::stored_shared_reference(Some(&via), &n, "mutable", &place);
+                                        if !lines.contains(&text) { lines.push(text); }
+                                    }
+                                }
+                                continue;
+                            }
                             lines.push(if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b.row, sb)) {
                                 line
                             } else if let Some(lenders) = staged {

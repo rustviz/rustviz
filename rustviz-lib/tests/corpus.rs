@@ -48978,11 +48978,14 @@ fn review_callable_operands_and_results() {
     let svg = run_with_local_backend("move_evaluation_review").timeline_panel_string();
     let capture = tooltip_of_id(&svg, "s@L46:dot:").unwrap();
     assert!(capture.contains("s's resource is moved into the closure") && !capture.contains("moved into the call"));
-    // D39/D57: R-required (left failing): f's body drops s (`drop(s)`); D46.3
-    // asks for "If the closure runs, …" statements on the call (or the
-    // closure expression's row), and single states none (f@L49-50, f@L50);
-    // `f(return)`'s call that never starts (L54) is not said either.
-    assert!(tooltip_of_id(&svg, "f@L50:dot:closure_call").unwrap().contains("If the call starts, s, which f captured, is dropped"));
+    // lfQ (D46.3): f's body drops s (`drop(s)`), but `arg?` can leave
+    // before the call starts, so the drop is conditional; `f(return)`'s call
+    // never starts (witness: lfQ probes/r7_call_starts.rs, run: with None
+    // "call starts" is never printed). D39: the mark is f's move dot; the
+    // v2 `closure_call` event id is retired with the v2 renderer.
+    let call = tooltip_of_id(&svg, "f@L50:dot:").unwrap();
+    assert!(call.contains("If the call starts, s, which f captured, is dropped"), "{call}");
+    assert!(!call.contains(". s, which f captured, is dropped"), "unconditional: {call}");
     assert!(tooltip_of_id(&svg, "f@L54:dot:").unwrap().contains("The call never starts"));
     let svg = run_with_local_backend("rv3_issues/1623_call_fnonce_param_tail").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
