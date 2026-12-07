@@ -14330,7 +14330,20 @@ fn render_with(
         for write in body.model.owner_writes.iter().filter(|w| w.columns.iter().any(|c| c == rap.name())) {
             let Some(lane) = place.live.get(&write.row).map(|live| lane_at(&live.leg, write.row)) else { continue };
             let written = styled_name_html(&write.place);
-            let text = if write.update {
+            let text = if write.update && write.through_stored_ref {
+                // (agg1: `*slots[0] += 1` changes what the reference stored
+                // in slots[0] points to; slots's own value is only read.)
+                let kind = if write.resource { "resource" } else { "value" };
+                match write.place.strip_prefix('*') {
+                    Some(referent) => format!("The {kind} {} points to is modified through {written}", styled_name_html(referent)),
+                    None => format!("{written} is modified through a reference stored in {}", styled_name_html(rap.name())),
+                }
+            } else if write.update && rap.is_ref() {
+                // (A reference column never owns: `v[0] += k` with `v: &mut
+                // Vec<i32>` changes the resource v points to.)
+                format!("The {} {} points to is modified through {written}",
+                    if rap.points_to_copy() { "value" } else { "resource" }, styled_name_html(rap.name()))
+            } else if write.update {
                 format!("{}'s {} is modified through {written}", styled_name_html(rap.name()),
                     if rap.holds_value() { "value" } else { "resource" })
             } else if write.drops_old {

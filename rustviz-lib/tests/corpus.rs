@@ -4557,14 +4557,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the element points to is a "value" when it needs no drop
         // (an i32), a "resource" when it does (a String) (#484).
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster WRITE-THROUGH-STORED-REF)
-            "the value slots[0] points to is modified through *slots[0]",
+            // agg1 (B, WRITE-THROUGH-STORED-REF, fixed): `*slots[0] += 10` changes what
+            // slots[0] points to; it said "slots's resource is modified through
+            // *slots[0]", but slots's own Vec is only read (MIR `(*(*_t)) = ..`).
+            "The value slots[0] points to is modified through *slots[0], only if indexing succeeds",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "*slots[1] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // A named Copy source is named (`*slots[1] = k`).
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "*slots[1] is assigned a copy of k. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2; MOVE.R1): "s is moved into a temporary before indexing. The replacement is stored at *names[0] only if indexing succeeds. An out-of-bounds index panics before the store"
-            // D39/D57: R-required (left failing; agg1 class B, cluster WRITE-THROUGH-STORED-REF)
-            "the value hs[0].r points to is modified through *hs[0].r",
+            // agg1 (B, WRITE-THROUGH-STORED-REF, fixed): as for slots[0].
+            "The value hs[0].r points to is modified through *hs[0].r, only if indexing succeeds",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "*boxes[0] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // Overwriting a String through the stored reference drops the
             // old String; no column shows it, so the tooltip says it.
@@ -4576,6 +4578,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If hs holds a mutable borrow affecting z, that borrow ends here. It no longer restricts access to z",
         ],
         must_not_contain: &[
+            // agg1: the false text the write through the stored reference drew.
+            "slots's resource is modified through *slots[0]",
+            "hs's resource is modified through *hs[0].r",
             "the resource slots points to is modified through *slots",
             "the resource names points to is modified through *names",
             // `=`: whole tooltip. "Move from s to *names[0]" is correct (#396).
@@ -4656,14 +4661,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q's immutable borrow ends; this is the borrow of s",
             "Immutable borrow from s to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1): "Mutable borrow from k to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one"
-            // D39/D57: R-required (left failing; agg1 class B, cluster PATH-NAME)
-            "Immutable borrow from s to y.e.part: y.e.part is a reference that came with the value moved out of w into y.e",
+            // agg1 (B, PATH-NAME, fixed): y.e.part's reference came with the
+            // payload moved out of w; the path read "field e of the Some
+            // payload of w.part", a field of w that doesn't exist.
+            "On the Some(y) path: field part of field e of the Some payload of w travels with the moved value into y.e.part",
             // D57 (agg1): migrated; the fact is stated in current words; was "Mutable borrow from k to y.m: y.m is a reference that came with the value moved out of w into y"
             "On the Some(y) path: field m of the Some payload of w travels with the moved value into y.m",
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "y.e.part's immutable borrow ends"
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "y.m's mutable borrow ends"
         ],
         must_not_contain: &[
+            // agg1: the garbled path.
+            "the Some payload of w.part",
+            "the Some payload of w.n travels",
             "q's shared borrow of s ends",
             "y.e.part holds an immutable reference (it came with the value matched into y)",
             "y.m holds a mutable reference (it came with the value matched into y)",
@@ -5133,6 +5143,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // points to is modified through *n", `v[i] += k` "modified
         // through v[0]"; the operator doesn't reborrow `r`.
         must_contain: &[
+            // agg1 (WRITE-THROUGH-STORED-REF, the reference-column half).
+            "The resource v points to is modified through v[0], only if indexing succeeds",
             "x's value is copied",
             "acc is assigned a new value",
             // The old value of `acc` is read too, as in `acc = acc + x`.
@@ -5155,6 +5167,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "*n's value is copied",
         ],
         must_not_contain: &[
+            // agg1: `v[0] += k` with `v: &mut Vec<i32>` said "v's resource is
+            // modified through v[0]"; a reference never owns.
+            "v's resource is modified through v[0]",
             "acc is initialized with a copy of x",
             "Copy from x to acc",
             "s immutably borrows a resource",
@@ -12911,10 +12926,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from field 0 of the value returned by pair to m",
             // D57 (agg1): migrated; the fact is stated in current words; was "The assignment moves part of (temporary)'s value to m"
             "(temporary).0 is moved out of (temporary); (temporary) keeps the rest",
-            // D39/D57: R-required (left failing; agg1 class B, cluster PATH-NAME)
-            "Partial move from (temporary 2) to n",
+            // agg1 (B, PATH-NAME, fixed): it read "Move from field pair of the
+            // value returned by make_w.0 to n".
+            "Move from field 0 of field pair of the value returned by make_w to n",
         ],
         must_not_contain: &[
+            // agg1: the garbled path.
+            "make_w.0",
             "its field pair, which was moved out of it",
             "'s field pair is moved to n",
             "(temporary 3)",
@@ -13162,14 +13180,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1): "Mutable borrow from k to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one"
             "s's resource is immutably borrowed by w; s is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "k's value is mutably borrowed by w; k can't be used while the borrow is live"
-            // D39/D57: R-required (left failing; agg1 class B, cluster PATH-NAME)
-            "Immutable borrow from s to y.e.part: y.e.part is a reference that came with the value moved out of w into y.e",
+            // agg1 (B, PATH-NAME, fixed): y.e.part's reference came with the
+            // payload moved out of w; the path read "field e of the Some
+            // payload of w.part", a field of w that doesn't exist.
+            "On the Some(y) path: field part of field e of the Some payload of w travels with the moved value into y.e.part",
             // D57 (agg1): migrated; the fact is stated in current words; was "Mutable borrow from k to y.m: y.m is a reference that came with the value moved out of w into y"
             "On the Some(y) path: field m of the Some payload of w travels with the moved value into y.m",
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "If y.e.part holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "If y.m holds a mutable borrow affecting k, that borrow ends here. It no longer restricts access to k. Ending the borrow doesn't move the value"
         ],
         must_not_contain: &[
+            // agg1: the garbled path.
+            "the Some payload of w.part",
+            "the Some payload of w.n travels",
             "Mutable borrow from s to",
             "Immutable borrow from k to",
             "(it came with the value matched into y)",
