@@ -526,7 +526,9 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             && !any(&lc, &["payload", "field", "element", "subslice", "[", "points to", "pointed to", "referent"])) .then(|| text.to_owned()),
         "mir_name" => {
             let words: Vec<&str> = text.split(|c: char| !ident(c)).collect();
-            words.iter().find(|w| (w.starts_with('_') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()))
+            // (CR20: the args are the body's own bindings spelled like a
+            // MIR local, `let _0 = …`: the student's names, not MIR's.)
+            words.iter().find(|w| (w.starts_with('_') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()) && !args.iter().any(|a| a == *w))
                     || (w.starts_with("bb") && w.len() > 2 && w[2..].chars().all(|c| c.is_ascii_digit())))
                 .map(|w| (*w).to_owned())
                 .or_else(|| [" as Some)", " as Ok)", " as Err)", " as None)", "<return>", "<temp>"].iter().find(|p| text.contains(*p)).map(|p| (*p).to_owned()))

@@ -3399,10 +3399,7 @@ fn model_arrow_events(
             // (CR16: a column passed to a literal pattern's comparison keeps
             // its mark, "passed to the pattern comparison"; only a call's
             // result handed to it, `s.as_str()` into `eq`, folds.)
-            if [&from, &to].iter().any(|n| column(n).is_none() && match protocol(body, row, n) {
-                Some(Protocol::Pattern) => column(&from).is_none(),
-                p => p.is_some(),
-            }) {
+            if [&from, &to].iter().any(|n| column(n).is_none() && !matches!(protocol(body, row, n), None | Some(Protocol::Pattern))) {
                 skip(arrow, if recs.iter().any(|r| r.callable.is_some()) { "closure_call_result" } else { "protocol" });
                 continue;
             }
@@ -4270,7 +4267,13 @@ fn model_arrow_events(
                         |w| styled_name_html(crate::facts::draw_model::operator_written(w).unwrap_or(w)));
                     let to = styled_name_html(&to_place.clone().unwrap_or_else(|| to_ty.name()));
                     let what = if matches!(ev, ExternalEvent::Copy { .. }) { "Copy" } else { "Move" };
+                    let pattern = protocol(body, row, &to_name) == Some(Protocol::Pattern);
                     let title = match (&origin.part, origin.borrow) {
+                        // (CR16, D13: the comparison MIR makes for a string
+                        // literal pattern receives nothing the student wrote:
+                        // the value is compared with the pattern.)
+                        (Some(part), Some(_)) if pattern => format!("{} is compared with the string literal in the pattern",
+                            upper_first(&part.replace("{call}", &call))),
                         (Some(part), Some(kind)) => format!("{to} receives a {} reference to {}",
                             if kind == "mut" { "mutable" } else { "shared" }, part.replace("{call}", &call)),
                         (Some(part), None) if part.ends_with("points to") && what == "Copy" =>

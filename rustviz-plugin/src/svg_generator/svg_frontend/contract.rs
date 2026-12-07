@@ -683,6 +683,13 @@ pub(crate) fn root_of(path: &str) -> String {
 /// How a text names a fact endpoint: a column by its name, a call by its
 /// function (`f` for `f()`, `println!` for `println!()`), the caller.
 /// `None` for an endpoint the program never names (`<temp>`, a MIR local).
+/// CR20: the body's bindings the student spelled like a MIR local (`_0`,
+/// `_1`): G1's `mir_name` doesn't forbid them (`single::user_binding`).
+pub(crate) fn mir_spelled_bindings(body: &SingleBody) -> Vec<String> {
+    let names: BTreeSet<&str> = body.model.places_by_local.keys().filter_map(|k| k.rsplit_once('@').map(|(n, _)| n)).collect();
+    names.into_iter().filter(|n| compiler_spelling(n)).map(str::to_owned).collect()
+}
+
 /// CR20: `_0` and `_N` are the model's compiler places, unless the
 /// program declares a binding of that name (`single::user_binding`).
 pub(crate) fn endpoint(body: &SingleBody, name: &str) -> Option<String> {
@@ -888,7 +895,7 @@ pub(super) fn stroke(
     if let Some(label) = inactive_label {
         m.kinds.push("lane:inactive");
         m.required.push(req("LANE.R1", "lane:inactive", "path", &[label]));
-        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
         push_mark(m);
         return;
     }
@@ -921,7 +928,7 @@ pub(super) fn stroke(
             }
         }
         m.info.push("routing after the compiler temporary ceased to hold a value".to_owned());
-        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
         push_mark(m);
         return;
     }
@@ -1048,13 +1055,13 @@ pub(super) fn stroke(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
     let kind = m.kinds[0];
     evidence::stroke(ctx, &mut m, cell, leg, row, source_end.saturating_sub(row));
-    general_forbidden(&mut m, kind, lines.1, Some(ctx.body.function.body));
+    general_forbidden(&mut m, kind, lines.1, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     push_mark(m);
 }
 
 /// G1 and G6, on every mark.
-fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: Option<rustc_hir::def_id::DefId>) {
-    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: Option<rustc_hir::def_id::DefId>, bindings: &[String]) {
+    m.forbidden.push(req("G1", kind, "mir_name", &bindings.iter().map(String::as_str).collect::<Vec<_>>()));
     if let Some(body) = body { enum_forbidden(m, kind, body); }
     m.forbidden.push(req("G6", kind, "later_row", &[&last_line.to_string()]));
 }
@@ -1808,7 +1815,7 @@ pub(super) fn dot(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
     if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
     evidence::dot(ctx, &mut m, leg, row, members, before, after);
-    general_forbidden(&mut m, kind, line, Some(ctx.body.function.body));
+    general_forbidden(&mut m, kind, line, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     m.required.sort();
     m.required.dedup();
     push_mark(m);
@@ -1842,7 +1849,7 @@ pub(super) fn stop_bar(ctx: &Ctx<'_>, line: usize, hash: u64) {
     let var = crate::expr_visitor_utils::display_text(ctx.rap.name());
     let mut m = Mark { elem: rv_attrs::STOP_BAR, var: var.clone(), line, hash: Some(hash), fn_line: ctx.body.fn_line, ..Default::default() };
     m.kinds.push("exit_bar");
-    general_forbidden(&mut m, "exit_bar", line, Some(ctx.body.function.body));
+    general_forbidden(&mut m, "exit_bar", line, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     push_mark(m);
 }
 
@@ -1932,7 +1939,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
             m.required.push(req("ARROW.R3", kind, "name", &[&operator_destination(body, rec, into).unwrap_or_default()])),
         _ => if let Some(e) = endpoint(body, to) { m.required.push(req("ARROW.R3", kind, "name", &[&e])); },
     }
-    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+    m.forbidden.push(req("G1", kind, "mir_name", &mir_spelled_bindings(body).iter().map(String::as_str).collect::<Vec<_>>()));
     enum_forbidden(&mut m, kind, body.function.body);
     m.forbidden.push(req("G6", kind, "later_row", &[&line.to_string()]));
     evidence::arrow(body, arrow, rec, table, &mut m);
@@ -1946,7 +1953,7 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
     m.kinds.push("arrow:param");
     m.required.push(req("ARROW.R2", "arrow:param", "name", &["<caller>"]));
     m.required.push(req("ARROW.R3", "arrow:param", "name", &[&var]));
-    m.forbidden.push(req("G1", "arrow:param", "mir_name", &[]));
+    m.forbidden.push(req("G1", "arrow:param", "mir_name", &mir_spelled_bindings(body).iter().map(String::as_str).collect::<Vec<_>>()));
     push_mark(m);
 }
 
@@ -2654,7 +2661,7 @@ pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'sta
     // effects each states.)
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
         kinds: vec![kind], ident: detail.to_owned(), ..Default::default() };
-    general_forbidden(&mut mark, kind, line, None);
+    general_forbidden(&mut mark, kind, line, None, &[]);
     push_mark(mark);
 }
 
