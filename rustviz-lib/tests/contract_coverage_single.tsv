@@ -228,6 +228,22 @@ cond_with_for_loop	CENSUS.DROP	1	0
 cond_with_move_closure	CENSUS.DROP	1	0
 copy_field_assign	REASSIGN.F1	0	1
 crfix3_guard_arm_label	ARROW.R2	1	0
+# vfix3 (cx-rv3-vfix3, #2023): rows for the new cursor_*_2023 fixtures (five crashed on intR11). Their REL.H1 / REL.F2 / REL.F4 rows
+# and "end folded:statement" census rows are NC3's false "cur's mutable borrow ends" at the end of a pass (vfix2 fixes it);
+# cursor_cons_ref_2023's are #2025 (the `cur = next` coercion) and #2026 ("A borrow of cur ends here").
+cursor_as_deref_mut_2023	CENSUS.TRANSFER	1	0
+cursor_as_deref_mut_2023	REL.H1	1	0
+cursor_as_mut_2023	CENSUS.TRANSFER	1	0
+cursor_as_mut_2023	REL.F2	0	1
+cursor_as_mut_2023	REL.F4	0	1
+cursor_as_mut_main_2023	CENSUS.TRANSFER	1	0
+cursor_as_mut_main_2023	REL.H1	1	0
+cursor_cons_ref_2023	CENSUS.TRANSFER	3	0
+cursor_cons_ref_2023	REL.H1	1	0
+cursor_loop_match_2023	CENSUS.TRANSFER	1	0
+cursor_loop_match_2023	REL.H1	1	0
+cursor_nested_option_box_2023	CENSUS.TRANSFER	3	0
+cursor_nested_option_box_2023	REL.H1	2	0
 deep_nested_if	CENSUS.DROP	1	0
 drop_exit_sites_1904	DROP.R2	1	0
 drop_exit_sites_1904	PART.R2	1	0

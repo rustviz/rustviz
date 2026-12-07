@@ -481,6 +481,15 @@ ctor_payload_copy_866	121	186
 ctor_ref_assign_875	54	142
 ctor_returned_literal_1185	54	123
 ctor_scrutinee_807	72	187
+# vfix3 (cx-rv3-vfix3, #2023): the new cursor_*_2023 fixtures.
+cursor_as_deref_mut_2023	29	73
+cursor_as_mut_2023	14	57
+cursor_as_mut_main_2023	41	96
+cursor_cons_ref_2023	30	65
+cursor_for_list_iter_2023	33	78
+cursor_loop_match_2023	43	95
+cursor_nested_option_box_2023	41	97
+cursor_take_2023	38	69
 d2_projected_drop_outcomes	158	318
 d46_statement_homes	25	59
 dashed_arm_hover	81	136

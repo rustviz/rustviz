@@ -37505,7 +37505,11 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // stated: a sentence that names the wrong holder, or no holder, or one
 // tagged with another effect. These are the round's known gaps, named in
 // its report: they may only go down.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 81), ("copy", 10), ("end", 135), ("move", 1)];
+// (vfix3: borrow 81 -> 83, two transfers of a program new to the corpus,
+// `cursor_cons_ref_2023`, which intR11 draws the same: the census finds no
+// drawn endpoint for next's loan of `(*cur).1` (L7, its holder next or cur)
+// nor for `cur = next` (L9), a deref coercion `&**next` (#2025).)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 83), ("copy", 10), ("end", 135), ("move", 1)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
