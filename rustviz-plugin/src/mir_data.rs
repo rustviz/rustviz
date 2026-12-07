@@ -19,7 +19,7 @@ use rustc_utils::SpanExt;
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, BorrowIndex, Borrows, RustcFacts};
 use rustc_mir_dataflow::Analysis;
 use rustc_span::Span;
-use polonius_engine::{Algorithm, Output, FactTypes};
+use polonius_engine::{Output, FactTypes};
 type Loan = <RustcFacts as FactTypes>::Loan;
 type Point = <RustcFacts as FactTypes>::Point;
 type Origin = <RustcFacts as FactTypes>::Origin;
@@ -743,7 +743,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     /// Polonius' output for this body, computed once (the queries below
     /// all read it).
     pub(crate) fn polonius(&self) -> Option<&Output<RustcFacts>> {
-        self.polonius.get_or_init(|| self.bwf.input_facts.as_ref().map(|f| Output::compute(f, Algorithm::Naive, true))).as_ref()
+        self.polonius.get_or_init(|| self.bwf.input_facts.as_ref().map(|f|
+            crate::facts::polonius_share::for_visitor(self.bwf.body.source.def_id().expect_local(), f))).as_deref()
     }
 
     pub fn gather_borrow_data(&self, body_with_facts: &BodyWithBorrowckFacts<'tcx>) -> Vec<MIRBorrowData>{

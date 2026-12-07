@@ -2796,7 +2796,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // ---- Polonius, once ---------------------------------------------------------
     let pfacts = bwf.input_facts.as_ref();
     let table = bwf.location_table.as_ref();
-    let pol = pfacts.map(|f| Output::compute(f, Algorithm::Naive, true));
+    // (D76.4: shared with the visitor, `polonius_share`.)
+    let pol = pfacts.map(|f| super::polonius_share::for_facts(def_id.expect_local(), f));
     // The hidden iterator of a `for` loop (`let mut iter =
     // IntoIterator::into_iter(<head>)` in the desugaring).
     let mut for_loops = super::iterators::collect(tcx, body, |p| cx.name(p));
@@ -2978,7 +2979,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     });
     let mut call_relationships = super::call_relationships::collect(tcx, body, &cx.names.bindings, &runs, &checked, &cx.rows.event_row);
     // The Polonius output that tracks a loan.
-    let out_for = |loan: BorrowIndex| if loan.index() >= base { spol.as_ref() } else { pol.as_ref() };
+    let out_for = |loan: BorrowIndex| if loan.index() >= base { spol.as_ref() } else { pol.as_deref() };
     let holders_at = |p: Point, loan: BorrowIndex| -> Vec<String> {
         let mut out = Vec::new();
         let Some(pol) = out_for(loan) else { return out };
@@ -3038,7 +3039,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     };
     // Anyone whose type holds the loan at some point, with the first row.
     let mut holders_any: BTreeMap<BorrowIndex, Vec<(usize, String)>> = BTreeMap::new();
-    for (pol, untracked) in [(pol.as_ref(), false), (spol.as_ref(), true)] {
+    for (pol, untracked) in [(pol.as_deref(), false), (spol.as_ref(), true)] {
         let (Some(pol), Some(t)) = (pol, table) else { continue };
         #[expect(clippy::disallowed_methods, reason = "sorted below")]
         let mut pts: Vec<(&Point, &BTreeMap<Origin, BTreeSet<BorrowIndex>>)> = pol.origin_contains_loan_at.iter().collect();
@@ -3761,7 +3762,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // The loans a local's value holds at a point (tracked and untracked).
     let held_in = |os: &[Origin], p: Point| -> BTreeSet<usize> {
         let mut out = BTreeSet::new();
-        for (o, untracked) in [(pol.as_ref(), false), (spol.as_ref(), true)] {
+        for (o, untracked) in [(pol.as_deref(), false), (spol.as_ref(), true)] {
             let Some(m) = o.and_then(|o| o.origin_contains_loan_at.get(&p)) else { continue };
             for og in os {
                 out.extend(m.get(og).into_iter().flatten().map(|l| l.index()).filter(|l| (*l >= base) == untracked));
@@ -4514,7 +4515,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // a, &mut b)`), else the variable.
                 let mut names = Vec::new();
                 if let Some(at) = got_at.get(local) {
-                    let with: BTreeSet<Origin> = [pol.as_ref(), spol.as_ref()]
+                    let with: BTreeSet<Origin> = [pol.as_deref(), spol.as_ref()]
                         .into_iter()
                         .flatten()
                         .filter_map(|o| o.origin_contains_loan_at.get(at))
@@ -7988,7 +7989,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     if child >= base {
                         untracked.contains(&id)
                     } else {
-                        pol.as_ref().is_some_and(|data| data.loans_in_scope_at(point).contains(&id))
+                        pol.as_deref().is_some_and(|data| data.loans_in_scope_at(point).contains(&id))
                     }
                 })
             };
@@ -8080,7 +8081,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             st.caller_reborrow.insert(*local);
                         }
                     }
-                    for (o, untracked) in [(pol.as_ref(), false), (spol.as_ref(), true)] {
+                    for (o, untracked) in [(pol.as_deref(), false), (spol.as_ref(), true)] {
                         let Some(o) = o else { continue };
                         // (Each run's own loans: the untracked run's
                         // placeholders share ids with tracked ones.)
@@ -8189,7 +8190,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // joining a path that still holds it.
                 let released = |loc, after| {
                     let point = if after { t.mid_index(loc) } else { t.start_index(loc) };
-                    pol.as_ref().is_some_and(|pol| !pol.loans_in_scope_at(point).contains(&id))
+                    pol.as_deref().is_some_and(|pol| !pol.loans_in_scope_at(point).contains(&id))
                 };
                 let some_paths = legs < legs_checked || may_skip(exits, after, &BTreeSet::from([loan]), imaginary, &released);
                 explanations.insert(loan, DropLoanHolder { name: name.clone(), some_paths });
@@ -10383,7 +10384,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
     }
-    if let (Some(t), Some(pol)) = (table, pol.as_ref()) {
+    if let (Some(t), Some(pol)) = (table, pol.as_deref()) {
         let capture_issues: BTreeSet<_> = call_relationships.captures.iter()
             .filter(|capture| capture.transfer == super::call_relationships::CaptureTransfer::Shared)
             .filter_map(|capture| capture.issue).collect();
