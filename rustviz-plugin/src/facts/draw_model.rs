@@ -4834,6 +4834,10 @@ pub(crate) struct TempPlaceModel {
     /// The moves out of it (`TempInfo::moves`), each its place's `Move` effect.
     #[serde(skip)]
     pub moves: Vec<TempMoveModel>,
+    /// vfix5: where it is given its value (`TempInfo::created_at`), for
+    /// the condition of a `&&`/`||` part it is made in.
+    #[serde(skip)]
+    pub created_at: Vec<rustc_middle::mir::Location>,
 }
 
 /// A move out of a temporary, or out of a part of it (`TempMove`).
@@ -10117,6 +10121,7 @@ impl BodyModel {
                 statement_scope: temp.statement_scope,
                 needs_drop: temp.needs_drop,
                 created: created_temps.contains(&temp.local),
+                created_at: temp.created_at.clone(),
                 moves: temp.moves.iter().filter(|m| m.from.local == temp.local).map(|m| TempMoveModel {
                     at: m.at, whole: m.from.projection.is_empty(),
                     part: m.field.clone().filter(|_| !m.from.projection.is_empty()),
@@ -10140,6 +10145,7 @@ impl BodyModel {
                     Fact::TempDrop { place: p, what, .. } if p.local == place.local => Some(what.clone()), _ => None,
                 }).unwrap_or_default(),
                 returned_by: None, iterator: false, for_loop_call: None, for_loop_inputs: Vec::new(), statement_scope: false, needs_drop: true, created: false, moves: Vec::new(),
+                created_at: Vec::new(),
             });
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);

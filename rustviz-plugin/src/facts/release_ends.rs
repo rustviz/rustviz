@@ -420,60 +420,28 @@ pub(crate) fn in_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path:
     false
 }
 
-/// intR12 (D58.3): whether the effect at `at`, in the chain part `path`
-/// (`chain_path` at `at`, not a let chain's, not an `if` condition's,
-/// which `in_condition` covers), is said under its part's condition. Each
-/// effect in the right side of `a && …` runs only if `a` is true. Where
-/// the chain's value is thrown away, matched on or passed to a call
-/// (`let _ = stop && { s = …; true };`, `match c && { drop(s); d }`,
-/// `f(stop || { t = …; false })`), that holds for every effect in it.
-/// Where the value is stored or returned (`let b = n > 5 || f()`, a
-/// function's `a && b`), the place it goes to is written on both paths,
-/// so the expression that gives the right side's value is left out: only
-/// the statements before it, `drop(h)` in `let taken = c && { drop(h);
-/// true }`.
-pub(crate) fn in_conditional_part(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path: &PathId) -> bool {
+/// vfix5: whether the chain part `path` (`chain_path` at `at`) is in a
+/// chain with a `let` anywhere in it, `c && let Some(x) = o` or `let
+/// Some(x) = o && (a && f(s))`: a let chain's binding runs only where its
+/// pattern matches too, so a `&&`'s words alone don't say when it runs.
+/// Its parts keep #969's wording (`in_let_chain`, the arm's label).
+pub(crate) fn in_any_let_chain(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path: &PathId) -> bool {
     use rustc_hir::{BinOpKind, ExprKind, Node};
     if path.kind != PathKind::Chain { return false; }
-    let mut chain: Option<&rustc_hir::Expr<'_>> = None;
-    let mut child = None;
+    let mut top: Option<&rustc_hir::Expr<'_>> = None;
     for (id, node) in tcx.hir_parent_iter(body.location_to_hir_id(at)) {
-        if chain.is_none() {
-            if format!("{:?}", id.local_id) == path.branch {
-                let Node::Expr(e) = node else { return false };
-                chain = Some(e);
-                child = Some(id);
-            }
+        let Node::Expr(e) = node else { if top.is_some() { break; } continue };
+        if top.is_none() {
+            if crate::facts::draw_model::branch_key(id) == path.branch { top = Some(e); }
             continue;
         }
-        let from = child.unwrap();
-        child = Some(id);
-        match node {
-            Node::Expr(e) => match e.kind {
-                ExprKind::Binary(op, ..) if matches!(op.node, BinOpKind::And | BinOpKind::Or) => {}
-                ExprKind::Unary(rustc_hir::UnOp::Not, _) | ExprKind::DropTemps(_) => {}
-                ExprKind::Match(scrutinee, _, rustc_hir::MatchSource::Normal) if scrutinee.hir_id == from => return true,
-                ExprKind::Call(_, args) if args.iter().any(|a| a.hir_id == from) => return true,
-                ExprKind::MethodCall(_, receiver, args, _) if receiver.hir_id == from || args.iter().any(|a| a.hir_id == from) => return true,
-                _ => break,
-            },
-            Node::Stmt(_) => return true,
-            Node::LetStmt(l) if matches!(l.pat.kind, rustc_hir::PatKind::Wild) && l.els.is_none() => return true,
+        match e.kind {
+            ExprKind::Binary(op, ..) if matches!(op.node, BinOpKind::And | BinOpKind::Or) => top = Some(e),
+            ExprKind::Unary(rustc_hir::UnOp::Not, _) | ExprKind::DropTemps(_) => {}
             _ => break,
         }
     }
-    // (Stored or returned: not the right side's value itself.)
-    let Some(ExprKind::Binary(_, _, rhs)) = chain.map(|c| &c.kind) else { return false };
-    let mut value = *rhs;
-    loop {
-        match value.kind {
-            ExprKind::DropTemps(inner) => value = inner,
-            ExprKind::Block(block, _) => match block.expr { Some(tail) => value = tail, None => break },
-            _ => break,
-        }
-    }
-    let span = body.source_info(at).span;
-    rhs.span.contains(span) && !value.span.contains(span)
+    top.is_some_and(contains_let)
 }
 
 fn contains_let(e: &rustc_hir::Expr<'_>) -> bool {

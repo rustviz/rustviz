@@ -87,8 +87,8 @@ pub(crate) struct SingleBody {
     pub chain_parts: BTreeMap<rustc_middle::mir::Location, String>,
     /// CR23: the parts of a plain `if` condition's `&&`/`||` (not a let
     /// chain's), whose effects are said under their part's words; intR12
-    /// (D58.3): also of any other `&&`/`||` (`release_ends::
-    /// in_conditional_part`). By location, the words.
+    /// (D58.3), vfix5: also of any other `&&`/`||`, whatever its value
+    /// goes to. By location, the words.
     pub condition_parts: BTreeMap<rustc_middle::mir::Location, String>,
     /// tr3 (D22): the binding a `?` gives its success value to (the
     /// desugaring's `Continue(val)`), by MIR local: the `?`'s operand as
@@ -1779,16 +1779,20 @@ pub(crate) fn single_body<'tcx>(
                 (crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)
                     || crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)).then_some(())?; Some((at, path.words?))
             }).collect(),
-        // (intR12, D58.3: also a part of any other `&&`/`||`,
-        // `release_ends::in_conditional_part`: `let _ = stop && { s = … }`
-        // assigns s only if `stop` is true, in an arm's body as anywhere.)
+        // (intR12, D58.3: also a part of any other `&&`/`||`: `let _ = stop
+        // && { s = … }` assigns s only if `stop` is true, in an arm's body
+        // as anywhere. vfix5: every effect of the right side, whatever the
+        // chain's value goes to, `let ok = c && consume(s)` or a function's
+        // `c && consume(s)`: s moves only if `c` is true. A place the chain's
+        // value goes to is written on both paths, so its dot says the
+        // condition only where all its effects are in the part, CR23's
+        // dot rule below.)
         condition_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
             .filter_map(|at| {
                 use crate::facts::draw_model::release_ends as re;
                 let path = re::chain_path(tcx, body, at)?;
-                (!re::in_let_chain(tcx, body, at, &path)
-                    && (re::in_condition(tcx, body, at, &path) || re::in_conditional_part(tcx, body, at, &path))).then_some(())?;
+                (!re::in_let_chain(tcx, body, at, &path) && !re::in_any_let_chain(tcx, body, at, &path)).then_some(())?;
                 Some((at, path.words?))
             }).collect(),
         try_payloads: try_payloads(tcx, body, facts),
@@ -3493,6 +3497,13 @@ fn model_arrow_events(
     let mut unbound: Vec<String> = Vec::new();
     let mut next_id = GIVEN_ARROW_IDS;
     for body in bodies {
+        // (vfix5: the words of the `&&`/`||` part all of an arrow's records
+        // run in, `condition_parts`, by their MIR locations.)
+        let parts: BTreeMap<String, &String> = body.condition_parts.iter().map(|(at, words)| (format!("{at:?}"), words)).collect();
+        let part_words = |recs: &[&crate::facts::draw_model::ArrowRecord]| -> Option<String> {
+            let words: Option<BTreeSet<&String>> = recs.iter().map(|r| r.at.as_deref().and_then(|at| parts.get(at).copied())).collect();
+            words.filter(|w| w.len() == 1 && !recs.is_empty()).and_then(|w| w.first().map(|w| (*w).clone()))
+        };
         // (A call, `len()`, is never a column, even one its result is
         // bound to: `let len = v.len();` lends `v` to the call.)
         // (An endpoint's column and the place it is bound to, its MIR
@@ -3644,6 +3655,15 @@ fn model_arrow_events(
                     .find(|(_, n)| bound(n).and_then(|(_, p)| p).is_some_and(|p| p.locals.iter().any(|l| l.index() == t.local)))?;
                 Some((Arrow::Move { from: c.clone(), to: column.1.clone(), row: t.row }, c.clone()))
             }).collect();
+        // (vfix5: the `&&`/`||` part each such temporary is made in, by
+        // where it is given its value.)
+        let synth_parts: Vec<(Arrow, String)> = synth.iter().filter_map(|(a, _)| {
+            let Arrow::Move { to, row, .. } = a else { return None };
+            let t = body.model.temporaries.values().find(|t| t.row == *row && columns.keys().any(|(b, n)| *b == body.function.body.index && n == to
+                && bound(n).and_then(|(_, p)| p).is_some_and(|p| p.locals.iter().any(|l| l.index() == t.local))))?;
+            let words: BTreeSet<&String> = t.created_at.iter().map(|at| body.condition_parts.get(at)).collect::<Option<_>>()?;
+            (words.len() == 1).then(|| (a.clone(), words.first().map(|w| (*w).clone()))).and_then(|(a, w)| Some((a, w?)))
+        }).collect();
         // D42: a whole copy or move carries each drawn field along
         // (`whole_part_transfers`): an arrow per field, as rv3 drew it.
         let part_arrows: Vec<(Arrow, String)> = columns.keys().filter(|(b, _)| *b == body.function.body.index)
@@ -5304,6 +5324,18 @@ fn model_arrow_events(
                         titles.insert(id, format!("If {call} returns {variant}, {receiver} {verb} {value}. Otherwise the `?` exits early. This {kind} the payload, not the whole result."));
                     }
                 }
+                // (vfix5: a transfer, borrow or call in the right side of a
+                // `&&`/`||`, `c && consume(s)`, runs only if the left side
+                // allows it: "If `c` is true: Move from s to consume", as
+                // its dots say, CR23. By each record's MIR location, where
+                // no other path qualifier is given.)
+                // (Not a title that names its path already, a returned
+                // transfer's, `transfer_title`.)
+                if !matches!(arrow, Arrow::Release { .. }) && !paths.contains_key(&id)
+                    && !titles.get(&id).is_some_and(|t| t.starts_with("If ") || t.starts_with("On ") || t.starts_with("When ")) {
+                    let words = part_words(&recs).or_else(|| recs.is_empty().then(|| synth_parts.iter().find(|(a, _)| a == arrow).map(|(_, w)| w.clone())).flatten());
+                    if let Some(words) = words { paths.insert(id, with_code_spans(&format!("If {words}"))); }
+                }
                 let ats: BTreeSet<String> = recs.iter().filter_map(|r| r.at.clone()).collect();
                 moved_into_call.extend(moved.iter().cloned());
                 if call_to_call {
@@ -5316,6 +5348,15 @@ fn model_arrow_events(
                                 .unwrap_or_else(|| super::call_into_call_title(&f, &t)),
                         (f, t) => crate::svg_generator::hover_messages::arrow_full_title(&ev, &f, &t, false, None),
                     });
+                    // (vfix5: a call in the right side of a `&&`/`||`,
+                    // `report(c && consume(s))`, gives its result on that
+                    // part's condition only: "If `c` is true: the bool
+                    // returned by consume is passed to report".)
+                    let title = match part_words(&recs) {
+                        Some(words) if !title.starts_with("If ") && !title.starts_with("On ") =>
+                            format!("{}: {}", with_code_spans(&format!("If {words}")), lower_first(&title)),
+                        _ => title,
+                    };
                     folded.push((ats, consumers, title, arrow.clone(), rv_attrs::external_event_name(&ev)));
                     for map in [&mut identities, &mut paths] { map.remove(&id); }
                     call_titles.remove(&id);

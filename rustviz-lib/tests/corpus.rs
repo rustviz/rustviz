@@ -31693,6 +31693,80 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If c is true: ok is bound",
         ],
     },
+    // vfix5: every effect in the right side of a `&&` / `||` says its
+    // condition wherever the chain's value goes (a `let`, a function's
+    // value, a call argument, a `while` condition, a match guard, a nested
+    // chain, a closure passed in the right side): moves, borrows, calls,
+    // the value received, a temporary made there and its drop. The left side and the binding of the place the
+    // chain's value goes to are unconditional. intR12 said each of these as
+    // a whole unconditional line, false when the left side short-circuits
+    // (the fixture's `main` prints `consume(..)` only when it runs).
+    TooltipExpect {
+        name: "vfix5_chain_operand_conditions",
+        must_contain: &[
+            "If c is true: s's resource is moved to consume",
+            "If c is true: Move from s to consume",
+            "If c is true: ok receives the value returned by consume",
+            "ok is bound to a copyable value",
+            "If c is true: the value returned by consume is returned to the caller.",
+            "If c is false: t's resource is moved to consume.",
+            "If c is false: Move from t to consume",
+            "If c is false: the value returned by consume is returned to the caller.",
+            "If c is true: The bool returned by consume is passed to report.",
+            "If c is true: v is passed to check by shared reference. check may read it",
+            "If n < 2 is true: v is passed to grow by mutable reference. grow may read or write it",
+            "If n > 0 is true: v is passed to check by shared reference. check may read it",
+            "If n > 0 is true: v's resource is immutably borrowed by check; v is read-only while the borrow is live.",
+            "If a is true and b is false: s's resource is moved to consume",
+            "If a is true and b is false: Move from s to consume",
+            "If a is true: b's value is copied",
+            "If c is true: s's resource is moved into the closure passed to apply",
+            "If c is true: Move from s into the closure passed to apply",
+            "x's resource is moved to consume",
+            "Move from x to consume",
+            "If consume(x) is true: y's resource is moved to consume",
+            "If consume(x) is true: Move from y to consume",
+            "If c is true: A temporary holds the value that make returns.",
+            "If c is true: (temporary), the temporary created by make(), is dropped here.",
+            "If c is true: The value make returns is moved into (temporary), which holds it",
+            "If c is true: made receives the value returned by named",
+            "made is bound to a copyable value.",
+        ],
+        must_not_contain: &[
+            "=s's resource is moved to consume",
+            "=Move from s to consume",
+            "=s.0's immutable reference is moved to consume with s (not the value it points to)",
+            "=ok receives the value returned by consume",
+            "=ok receives the value returned by consume.",
+            "=The value returned by consume is returned to the caller.",
+            "=t's resource is moved to consume",
+            "=t's resource is moved to consume.",
+            "=Move from t to consume",
+            "=The bool returned by consume is passed to report.",
+            "=v is passed to check by shared reference. check may read it",
+            "=v is passed to grow by mutable reference. grow may read or write it",
+            "=v's resource is immutably borrowed by check; v is read-only while the borrow is live.",
+            "=b's value is copied",
+            "=r receives the value returned by consume",
+            "=s's resource is moved into the closure passed to apply",
+            "=Move from s into the closure passed to apply",
+            "=ok receives the value returned by apply",
+            "=y's resource is moved to consume",
+            "=Move from y to consume",
+            "=A temporary holds the value that make returns.",
+            "=(temporary), the temporary created by make(), is dropped here.",
+            "=The value make returns is moved into (temporary), which holds it",
+            "=made receives the value returned by named",
+            // (Both paths bind the place the chain's value goes to, and
+            // both run the left side.)
+            "is true: ok is bound",
+            "is false: ok is bound",
+            "is true: r is bound",
+            "is true: made is bound",
+            "is true: x's resource",
+            "is true: Move from x",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
