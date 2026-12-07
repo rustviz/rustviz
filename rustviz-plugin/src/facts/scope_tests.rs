@@ -24,7 +24,7 @@ fn with_fixture_body(fixture: &str, name: &str, check: impl Fn(TyCtxt<'_>, &Body
         fn config(&mut self, cfg: &mut rustc_interface::Config) {
             cfg.override_queries = Some(if self.0 == "folded" {
                 |session, providers| {
-                    rustc_utils::mir::borrowck_facts::override_queries(session, providers);
+                    crate::portable::override_queries(session, providers);
                     providers.queries.mir_promoted = |tcx, id| {
                         let (mir, promoted) = (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_promoted)(tcx, id);
                         if tcx.def_path_str(id) != "folded" { return (mir, promoted); }
@@ -33,7 +33,7 @@ fn with_fixture_body(fixture: &str, name: &str, check: impl Fn(TyCtxt<'_>, &Body
                         (tcx.alloc_steal_mir(body), promoted)
                     };
                 }
-            } else { rustc_utils::mir::borrowck_facts::override_queries });
+            } else { crate::portable::override_queries });
         }
         fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
             let id = tcx.hir_body_owners().find(|id| tcx.def_path_str(*id) == self.0).unwrap();

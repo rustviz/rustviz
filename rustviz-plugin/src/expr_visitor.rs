@@ -1665,12 +1665,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// up). A union, a `ManuallyDrop` and a closure keep the resource
   /// wording: they have their own handling.
   ///
-  /// `needs_drop` alone is host-dependent for the std lock types: on
-  /// macOS (pthread-backed) `Mutex<i32>` has drop glue, on Linux and
-  /// Windows (futex / SRW locks) it doesn't. So a type that is, or
-  /// contains, a std `Mutex` / `RwLock` / `Condvar` / `Barrier` is
-  /// always a resource: they own an OS synchronization object, and the
-  /// wording must not depend on the platform's std internals. A closure
+  /// A type that is, or contains, a std `Mutex` / `RwLock` / `Condvar` /
+  /// `Barrier` is a resource here (#813, #822). (`needs_drop` itself is
+  /// host-independent: see `portable::override_queries`.) A closure
   /// is classified separately (it can be Copy and still plain), but by
   /// the same rule: it is a resource if it captures such a type by value.
   pub fn ty_is_plain(&self, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {

@@ -2165,14 +2165,12 @@ pub fn typing_env<'tcx>(tcx: TyCtxt<'tcx>, owner: rustc_hir::OwnerId) -> rustc_m
 }
 
 /// Whether `ty` has drop glue, in the environment of `owner`: the one
-/// place the plugin asks rustc `needs_drop`. This is the raw answer, which
-/// is host-dependent for the std lock types (`Mutex`, `RwLock`, ...): on
-/// macOS they have drop glue, on Linux and Windows they don't. Wording
-/// that must not depend on the host (what a column holds, "value" or
-/// "resource") goes through `expr_visitor::ty_is_plain`, which adds the
-/// std-lock rule and treats closures by their captures (#813, #822).
-/// Drops that are stated or drawn follow the compiler's real drop glue,
-/// so they use this one.
+/// place the plugin asks rustc `needs_drop`. The answer is the same on
+/// every host: `portable::override_queries` gives std's platform lock
+/// layer no drop glue, as on Linux and Windows, so `Mutex<i32>` needs no
+/// drop on macOS either. Wording about what a column holds goes through
+/// `expr_visitor::ty_is_plain`, which also treats closures by their
+/// captures (#813, #822).
 pub fn needs_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
   needs_drop_in(tcx, ty, typing_env(tcx, owner))
 }

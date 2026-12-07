@@ -3459,8 +3459,9 @@ fn render_generic_arrow(
             } else if given_arrow(id) && named_end == Some(false) {
                 let mut t = hover_messages::arrow_end_title(from, to, static_lender.as_ref(), *of_ref_var, None, kind,
                     None, Some(false));
-                if loan.is_some_and(|l| l.runs && l.whole.contains(&to.name())) {
-                    let value = if *of_ref_var || crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
+                // (lfQ: not for a reference slot, as `arrow_end_title`.)
+                if !*of_ref_var && loan.is_some_and(|l| l.runs && l.whole.contains(&to.name())) {
+                    let value = if crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
                     t.push_str(&format!(". Ending the borrow doesn't move the {value}"));
                 }
                 t

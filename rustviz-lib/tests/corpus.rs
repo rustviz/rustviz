@@ -40163,6 +40163,67 @@ fn plugin_output_is_deterministic() {
     );
 }
 
+/// A Windows checkout (git's `core.autocrlf`) gives the plugin `\r\n` line
+/// endings. The drawing must be byte-identical to the `\n` one: rustc
+/// normalizes its spans, and the code panel is built from lines.
+#[test]
+fn plugin_output_ignores_line_endings() {
+    let mut failures = Vec::new();
+    for name in DETERMINISM_CASES.iter().chain(&["approx_runtime_borrow_685", "sync_lock_resource"]) {
+        let lf = read_corpus(name).replace("\r\n", "\n");
+        let a = render_source(&lf).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let b = render_source(&lf.replace('\n', "\r\n")).unwrap_or_else(|e| panic!("{name} (CRLF): {e}"));
+        if a.code_panel_string() != b.code_panel_string() || a.timeline_panel_string() != b.timeline_panel_string() {
+            failures.push(name.to_string());
+        }
+    }
+    assert!(failures.is_empty(), "\\r\\n line endings change the drawing of: {failures:?}");
+}
+
+/// The drawing must not depend on the host either: CI runs Linux, macOS
+/// and Windows, and the playground runs Linux. std's lock types were the
+/// one host-dependent input (lfQ, found by rendering all 2,213 fixtures on
+/// macOS and Linux): macOS boxes its pthread locks, so `Mutex<i32>` and
+/// `Condvar` have drop glue there and none on Linux or Windows (witness:
+/// lfQ probes/needs_drop.rs on nightly-2026-05-01, `Mutex<i32> true` on
+/// aarch64-apple-darwin, `false` on x86_64-unknown-linux-gnu; `RwLock<i32>`
+/// false on both). The plugin analyzes as on Linux
+/// (`portable::override_queries`), so on every host a lock holding an
+/// `i32` is a value with nothing to drop, and one holding a `String` owns
+/// a resource through it.
+#[test]
+fn std_lock_types_draw_the_same_on_every_host() {
+    let src = "use std::sync::{Barrier, Condvar, Mutex, RwLock};
+
+struct Counter {
+    hits: Mutex<i32>,
+}
+
+fn main() {
+    let m = Mutex::new(0);
+    let names = Mutex::new(String::from(\"a\"));
+    let rw = RwLock::new(1);
+    let cv = Condvar::new();
+    let b = Barrier::new(1);
+    let c = Counter { hits: Mutex::new(2) };
+    names.lock().unwrap().push('b');
+}
+";
+    let rv = render_source(src).unwrap();
+    let svg = rv.timeline_panel_string();
+    let text = |id: &str| tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("{id}: no mark"));
+    for name in ["m", "rw", "cv", "b", "c", "c.hits"] {
+        let end = text(&format!("{name}@L15:dot:owner_go_out_of_scope"));
+        assert_eq!(end, format!("{name} goes out of scope"), "{name}: nothing to drop on any host");
+    }
+    for (id, value) in [("m@L8:dot:acquire", "m is bound to a value"), ("cv@L11:dot:acquire", "cv is bound to a value")] {
+        let t = text(id);
+        assert!(t.contains(value) && !t.contains("resource"), "{id}: {t}");
+    }
+    assert!(text("names@L9:dot:acquire").contains("names acquires ownership of a resource"));
+    assert_eq!(text("names@L15:dot:owner_go_out_of_scope"), "names goes out of scope. Its resource is dropped.");
+}
+
 /// The `data-rv-id`s of a figure (the ids telemetry names hovered
 /// elements by, rustviz-plugin/docs/element-ids.md) are the same on
 /// every render of the same program: an analysis joins hovers from
@@ -48979,11 +49040,14 @@ fn review_callable_operands_and_results() {
     let svg = run_with_local_backend("move_evaluation_review").timeline_panel_string();
     let capture = tooltip_of_id(&svg, "s@L46:dot:").unwrap();
     assert!(capture.contains("s's resource is moved into the closure") && !capture.contains("moved into the call"));
-    // D39/D57: R-required (left failing): f's body drops s (`drop(s)`); D46.3
-    // asks for "If the closure runs, …" statements on the call (or the
-    // closure expression's row), and single states none (f@L49-50, f@L50);
-    // `f(return)`'s call that never starts (L54) is not said either.
-    assert!(tooltip_of_id(&svg, "f@L50:dot:closure_call").unwrap().contains("If the call starts, s, which f captured, is dropped"));
+    // lfQ (D46.3): f's body drops s (`drop(s)`), but `arg?` can leave
+    // before the call starts, so the drop is conditional; `f(return)`'s call
+    // never starts (witness: lfQ probes/r7_call_starts.rs, run: with None
+    // "call starts" is never printed). D39: the mark is f's move dot; the
+    // v2 `closure_call` event id is retired with the v2 renderer.
+    let call = tooltip_of_id(&svg, "f@L50:dot:").unwrap();
+    assert!(call.contains("If the call starts, s, which f captured, is dropped"), "{call}");
+    assert!(!call.contains(". s, which f captured, is dropped"), "unconditional: {call}");
     assert!(tooltip_of_id(&svg, "f@L54:dot:").unwrap().contains("The call never starts"));
     let svg = run_with_local_backend("rv3_issues/1623_call_fnonce_param_tail").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
@@ -50432,8 +50496,11 @@ fn shared_call_borrows_each_reference_slot_1888() {
         assert!(!holder.contains(&format!("immutably borrows the data {slot} points to")), "{holder}");
         let end = tooltip_of_id(&svg, &format!("refs>{slot}@L29:arrow:static_die")).unwrap();
         let want = format!("If refs holds a shared borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}");
-        // (Single adds the sentence "Ending the borrow doesn't move the value".)
-        assert_eq!(end, format!("{want}. Ending the borrow doesn't move the value"));
+        // (lfQ, D39: a reference slot's possible end no longer adds "Ending
+        // the borrow doesn't move the value", per-kind boilerplate (teaching
+        // contract §2), as `stored_call_result_keeps_each_input_loan_kind_1888`
+        // requires of the same kind of mark.)
+        assert_eq!(end, want);
     }
 }
 
@@ -52839,15 +52906,14 @@ fn shared_scope_drop_flags_follow_the_exit_operand() {
 
 #[test]
 fn scope_end_of_a_lock_uses_the_targets_drop_glue() {
-    use std::sync::{Condvar, Mutex, RwLock};
+    // lfQ (D39): the drawing no longer follows the test host's std. The
+    // plugin analyzes std's locks as on Linux and Windows, where they have
+    // no drop glue (`portable::override_queries`), on every host; this pin
+    // read `std::mem::needs_drop` of the host running the test, which is
+    // true on macOS (`std_lock_types_draw_the_same_on_every_host`).
     let svg = run_with_local_backend("sync_lock_resource").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    for (name, needs_drop) in [
-        ("m", std::mem::needs_drop::<Mutex<i32>>()),
-        ("rw", std::mem::needs_drop::<RwLock<i32>>()),
-        ("cv", std::mem::needs_drop::<Condvar>()),
-        ("sh.count", std::mem::needs_drop::<Mutex<i32>>()),
-    ] {
+    for (name, needs_drop) in [("m", false), ("rw", false), ("cv", false), ("sh.count", false)] {
         let id = format!("{name}@L22:dot:owner_go_out_of_scope");
         let dot = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(&id)).unwrap();
         let (yes, no) = ("Its resource is dropped.", "This value needs no drop glue.");
@@ -52855,8 +52921,7 @@ fn scope_end_of_a_lock_uses_the_targets_drop_glue() {
         check_review_tip(&svg, &id, &[want], &[forbid]);
         assert_eq!(dot.descendants().any(|node| node.has_tag_name("polygon")), needs_drop, "{name}");
     }
-    for (fixture, needs_drop) in [("closure_mutex_795", std::mem::needs_drop::<Mutex<i32>>()),
-                                  ("closure_rwlock_795", std::mem::needs_drop::<RwLock<i32>>())] {
+    for (fixture, needs_drop) in [("closure_mutex_795", false), ("closure_rwlock_795", false)] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let (yes, no) = ("Its 1 captured resource is dropped.", "Its captures need no drop glue.");
         let (want, forbid) = if needs_drop { (yes, no) } else { ("goes out of scope", yes) };
@@ -56282,10 +56347,9 @@ fn p4_closure_review_shared_receiver_text() {
     // Concrete closures use the shared receiver to update their Mutex
     // or RwLock capture. The generic apply(&pr) owns only a reference in
     // this program. The call finishes before apply's parameter leaves scope.
-    for (fixture, needs_drop) in [
-        ("closure_mutex_795", std::mem::needs_drop::<std::sync::Mutex<i32>>()),
-        ("closure_rwlock_795", std::mem::needs_drop::<std::sync::RwLock<i32>>()),
-    ] {
+    // (lfQ, D39: as on Linux and Windows on every host, not the test
+    // host's `needs_drop`: see `scope_end_of_a_lock_uses_the_targets_drop_glue`.)
+    for (fixture, needs_drop) in [("closure_mutex_795", false), ("closure_rwlock_795", false)] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tips = timeline_tooltips(&svg);
         let (expected, wrong) = if needs_drop { ("resource", "value") } else { ("value", "resource") };
@@ -65118,8 +65182,11 @@ fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
         // `std::process::exit(code)` never returns: code's scope never ends.
         ("never_fn_call_1553", "code@L28:dot:", "runs_no_further"),
         // `let n = g.len(); loop {}`: g and n never go out of scope.
-        ("loop_runs_on_1057", "n@L27:dot:", "runs_no_further"),
-        ("loop_runs_on_1057", "g@L27:dot:", "runs_no_further"),
+        // (lfQ, D39: their columns now run on to the empty loop's brace and
+        // end on its runs-on mark, "this loop never ends, so g is never
+        // dropped", pinned in `endless_loop_columns_end_at_the_loops_brace`.)
+        ("loop_runs_on_1057", "n@L29:dot:", "owner_go_out_of_scope"),
+        ("loop_runs_on_1057", "g@L29:dot:", "owner_go_out_of_scope"),
         // `panic!` at L32: guard is dropped only by the unwind (a note).
         ("diverging_field_holder_1884", "guard@L31:dot:", "runs_no_further"),
         // `if let Some(p) = it.next() { break p; }`: the body always breaks.
