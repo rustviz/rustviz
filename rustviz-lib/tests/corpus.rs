@@ -31762,7 +31762,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t is passed to push_str by shared reference. push_str may read it",
             // (An operator that takes the argument keeps its expression.)
             "s2 is passed to the expression s1 + &s2 by shared reference. The expression s1 + &s2 may read it",
-            "t is passed to the expression v[0] += &t by shared reference. The expression v[0] += &t may read it",
+            "t is passed to the += operator by shared reference. The += operator may read it",
         ],
         must_not_contain: &["passed to the expression v[0] by"],
     },
@@ -31795,6 +31795,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "rec goes out of scope. No resource is dropped: its value was moved to consume_record at L15.",
             // (Moved only on the `if` path: the flag decides, as before.)
             "rec goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized. On this path, any initialized value still held by rec is dropped here.",
+            // (Only rec.name moved: the split is the reason, as before.)
+            "rec goes out of scope. rec.name was moved out earlier, so only rec.body is dropped. On this path, the initialized parts remaining in rec are dropped here.",
         ],
         must_not_contain: &["rec.name was moved out earlier, so no resource is dropped"],
     },

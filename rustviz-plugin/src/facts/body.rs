@@ -5678,6 +5678,23 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             {
                 continue;
             }
+            // (nfix1: a struct moved as a whole, `consume_record(rec)` after
+            // `rec.name` was moved and refilled: its split would name only
+            // the parts with move paths of their own (`rec.name`) as why
+            // nothing is dropped. Unless every part that needs drop is one
+            // of them, the whole move is why: no split.)
+            if !st.may_init {
+                if let TyKind::Adt(def, args) = ty.kind() {
+                    if def.is_struct() && !ty.is_box() {
+                        let covered = |i: usize| st.sub_moved.iter().any(|&ch| move_paths[ch].parent == Some(m)
+                            && matches!(move_paths[ch].place.projection.last(), Some(ProjectionElem::Field(f, _)) if f.index() == i));
+                        if def.non_enum_variant().fields.iter().enumerate()
+                            .any(|(i, fd)| ty_info(fd.ty(tcx, args)).1 && !covered(i)) {
+                            continue;
+                        }
+                    }
+                }
+            }
             let definitely_moved: BTreeSet<_> = st.sub_moved.iter().copied().collect();
             let unavailable: BTreeSet<_> = st.sub_moved.iter().chain(&st.sub_maybe).copied().collect();
             let fields = field_drops(rt, at, after, m);
