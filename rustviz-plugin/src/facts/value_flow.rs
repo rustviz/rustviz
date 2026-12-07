@@ -317,6 +317,14 @@ impl ValueFlow {
         }))
     }
 
+    /// agg2 (RESULT-WRAP): each call whose result the function returns,
+    /// with where inside the returned value it goes (`Some(c())`: the
+    /// `Some` payload); an empty path returns it whole.
+    pub(crate) fn returned_paths(&self) -> Vec<(Location, Vec<ReturnPart>)> {
+        self.results.iter().filter_map(|(at, destinations)|
+            Some((*at, returned_part(self.try_output(destinations).unwrap_or(destinations))?.to_vec()))).collect()
+    }
+
     /// All traced destinations of a call's return value (bindings, outer call
     /// arguments, and function returns), ignoring synthetic constructor markers.
     pub(crate) fn call_result_destinations(&self, at: Location) -> Vec<ResultDestination> {
