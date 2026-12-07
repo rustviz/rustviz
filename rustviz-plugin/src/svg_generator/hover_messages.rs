@@ -4999,14 +4999,14 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
     let column = styled_name_html(&to.name());
     let box_payload = loan.is_some_and(|l| l.box_payload && l.whole.contains(&to.name()) && l.lender != to.name());
     let place = match loan {
-        Some(l) if of_ref_var && l.lender == to.name() => format!("the reference slot {column}"),
+        Some(l) if of_ref_var && l.lender == to.name() => crate::facts::place_wording::reference_slot(&column),
         Some(l) if to.is_ref() && l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()) =>
-            format!("the data behind {column}"),
-        Some(_) if box_payload => format!("the contents of {column}"),
+            crate::facts::place_wording::data_behind(&column),
+        Some(_) if box_payload => crate::facts::place_wording::contents_of(&column),
         Some(l) if l.lender == to.name() =>
             styled_name_html(&l.lender),
-        _ if of_ref_var => format!("the reference slot {column}"),
-        _ if matches!(to, ResourceTy::Value(r) if r.is_ref()) => format!("the data behind {column}"),
+        _ if of_ref_var => crate::facts::place_wording::reference_slot(&column),
+        _ if matches!(to, ResourceTy::Value(r) if r.is_ref()) => crate::facts::place_wording::data_behind(&column),
         _ => column.clone(),
     };
     if let (Some(kind), Some(l)) = (kind, loan) {
@@ -5351,7 +5351,7 @@ pub(crate) fn field_constraint_end(name: &str, lenders: &[String]) -> String {
 pub(crate) fn call_slot_loan_end(slot: &str, lender: &str, mutable: bool, of_ref_var: bool) -> String {
     let slot = styled_name_html(slot);
     let lender = styled_name_html(lender);
-    let lender = if of_ref_var { format!("the reference slot {lender}") } else { lender };
+    let lender = if of_ref_var { crate::facts::place_wording::reference_slot(&lender) } else { lender };
     let kind = if mutable { "mutable" } else { "shared" };
     format!("{slot}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}.")
 }

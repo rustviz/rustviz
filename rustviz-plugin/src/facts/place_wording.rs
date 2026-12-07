@@ -183,6 +183,27 @@ pub(crate) fn component(root: &str, path: &[super::value_flow::ReturnPart]) -> S
     label
 }
 
+/// A reference or Box column as a loan's lender in a release sentence,
+/// `column` already styled: the data it refers to ("the data behind r",
+/// a reborrow of `*r`, `Lender::Deref`), the reference variable itself
+/// ("the reference slot r", a borrow of `r`, D69.3), a Box's heap value
+/// ("the contents of b"). These name a whole column's referent beside the
+/// column, where `spell` words a dereference inside a place ("the value
+/// pointed to by …").
+pub(crate) fn data_behind(column: &str) -> String {
+    format!("the data behind {column}")
+}
+
+/// See [`data_behind`].
+pub(crate) fn reference_slot(column: &str) -> String {
+    format!("the reference slot {column}")
+}
+
+/// See [`data_behind`].
+pub(crate) fn contents_of(column: &str) -> String {
+    format!("the contents of {column}")
+}
+
 /// Whether `elem` (not a dereference) names its part in words.
 fn prose_step(elem: PlaceElem<'_>, in_variant: bool, prose: bool, style: &Style<'_>) -> bool {
     match elem {

@@ -4950,8 +4950,8 @@ fn model_arrow_events(
                                     && !end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Region(_)))))
                                 .then(|| crate::svg_generator::hover_messages::loan_kind_word(info)).flatten()
                                 .map(|kind| crate::svg_generator::hover_messages::possible_lender_end_title(&from_name, kind,
-                                    &if behind { format!("the data behind {}", styled_name_html(&to.name())) }
-                                        else if of_ref_var { format!("the reference slot {}", styled_name_html(&to.name())) } else { styled_name_html(&to.name()) },
+                                    &if behind { crate::facts::place_wording::data_behind(&styled_name_html(&to.name())) }
+                                        else if of_ref_var { crate::facts::place_wording::reference_slot(&styled_name_html(&to.name())) } else { styled_name_html(&to.name()) },
                                     if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" }));
                             // (bkfix2 9: no "On this path" where the holder is
                             // given a value only by this loan, `Message::Write(s)`
@@ -4980,7 +4980,8 @@ fn model_arrow_events(
                                     let made: BTreeSet<String> = vd.state_table.loans(body.function).filter(|(l, i)| !ended.contains(l)
                                         && i.holders.iter().any(|x| *x == from_name) && i.holders.iter().any(|x| *x == to.name())
                                         && i.lender != to.name() && !i.lender.starts_with('*'))
-                                        .map(|(_, i)| i.lender.clone()).collect();
+                                        // (intR17: as the student writes it, `place_wording`.)
+                                        .map(|(_, i)| i.reference_label.clone().unwrap_or_else(|| i.lender.clone())).collect();
                                     let rest = match made.iter().collect::<Vec<_>>().as_slice() {
                                         [lender] => format!(" {h} still holds the borrow of {} that {r} made, so {} stays borrowed", styled_name_html(lender), styled_name_html(lender)),
                                         _ => String::new(),
@@ -5000,9 +5001,9 @@ fn model_arrow_events(
                                 let column = styled_name_html(&to.name());
                                 let place = if !rooted(info) && (matches!(lender, Some(Lender::Deref(_)))
                                     || to.is_ref() && info.target_for(column_local(&to.name()), &to.name()) == BorrowTarget::Referent) {
-                                    format!("the data behind {column}")
+                                    crate::facts::place_wording::data_behind(&column)
                                 } else if of_ref_var {
-                                    format!("the reference slot {column}")
+                                    crate::facts::place_wording::reference_slot(&column)
                                 } else if info.part_of.contains(&to.name()) || part_lend {
                                     // (lfJ, K14: the part as its borrow names it,
                                     // `the Some payload of opt`, where every
@@ -5020,7 +5021,7 @@ fn model_arrow_events(
                                         _ => format!("part of {column}"),
                                     }
                                 } else if info.box_payload && info.whole.contains(&to.name()) {
-                                    format!("the contents of {column}")
+                                    crate::facts::place_wording::contents_of(&column)
                                 } else { column };
                                 let plain = of_ref_var || crate::svg_generator::data::holds_copy_value(&to);
                                 titles.insert(id, crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place,
@@ -7050,7 +7051,7 @@ fn stroke_loan_lines(
                 // (A reborrow's lender `*r`, all of what r points to: that,
                 // not r.)
                 "borrow" | "untracked" if info.lender.strip_prefix('*').is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_alphanumeric() || c == '_')) =>
-                    Some(format!("the data behind {}", styled_name_html(info.lender.trim_start_matches('*')))),
+                    Some(crate::facts::place_wording::data_behind(&styled_name_html(info.lender.trim_start_matches('*')))),
                 _ => titles::display_loan_sources(table, body.function, rap.name(), &BTreeSet::from([info.loan]), columns)
                     .into_iter().next().flatten()
                     .or_else(|| (info.source == "temporary").then(|| argument_lender_words(body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_else(|| "a temporary".to_owned()))),
@@ -7213,7 +7214,7 @@ pub(super) fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &s
             let words = match &e.lender {
                 Some(Lender::Column(l) | Lender::Deref(l)) if l.contains(" as ") || l.starts_with('(') => return None,
                 Some(Lender::Column(l)) => styled_name_html(l),
-                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                Some(Lender::Deref(l)) => crate::facts::place_wording::data_behind(&styled_name_html(l)),
                 _ => return None,
             };
             if !lenders.contains(&words) { lenders.push(words); }
@@ -7263,7 +7264,7 @@ pub(super) fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &s
             // (Only a place the student can write: never MIR's `(o as Some).0`.)
             if info.lender.contains(" as ") || info.lender.starts_with('(') { return Vec::new(); }
             let words = match info.lender.strip_prefix('*') {
-                Some(r) => format!("the data behind {}", styled_name_html(r)),
+                Some(r) => crate::facts::place_wording::data_behind(&styled_name_html(r)),
                 None => styled_name_html(&info.lender),
             };
             if !lenders.contains(&words) { lenders.push(words); }
@@ -7306,7 +7307,7 @@ pub(super) fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &s
                 _ if projected.is_some() => crate::svg_generator::hover_messages::projected_place_html(projected.expect("checked")),
                 Some(Lender::Column(l) | Lender::Deref(l)) if l.contains(" as ") || l.starts_with('(') => return Vec::new(),
                 Some(Lender::Column(l)) => styled_name_html(l),
-                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                Some(Lender::Deref(l)) => crate::facts::place_wording::data_behind(&styled_name_html(l)),
                 _ => return Vec::new(),
             };
             if !lenders.contains(&words) { lenders.push(words); }
@@ -7462,7 +7463,7 @@ fn staged_holds(table: &StateTable, function: FunctionStart, rap: &ResourceAcces
             // (A reborrow's lender `*r`: what r points to, not r.)
             _ => {
                 let root = styled_name_html(info.lender.trim_start_matches('*').split(['.', '[']).next().unwrap_or(&info.lender));
-                if info.lender.starts_with('*') { format!("the data behind {root}") } else { root }
+                if info.lender.starts_with('*') { crate::facts::place_wording::data_behind(&root) } else { root }
             }
         };
         if !names.contains(&name) { names.push(name); }
@@ -7918,7 +7919,7 @@ fn exit_end_clause(body: &SingleBody, table: &StateTable, name: &str, ends: &BTr
             let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!("{k} "));
             let target = match end.lender.as_ref()? {
                 Lender::Column(c) => styled_name_html(c),
-                Lender::Deref(c) => format!("the data behind {}", styled_name_html(c)),
+                Lender::Deref(c) => crate::facts::place_wording::data_behind(&styled_name_html(c)),
                 _ => return None,
             };
             let held = end_holder_names(body, table, end).iter().filter_map(|h| shown(h)).map(|h| styled_name_html(&h)).collect::<Vec<_>>();
@@ -8867,7 +8868,7 @@ impl<'a> Ctx<'a> {
         for e in &ends {
             let lender = match &e.lender {
                 Some(Lender::Column(l)) => styled_name_html(l),
-                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                Some(Lender::Deref(l)) => crate::facts::place_wording::data_behind(&styled_name_html(l)),
                 _ => continue,
             };
             by_kind.entry(e.kind.exclusive()).or_default().insert(lender);
@@ -11979,7 +11980,7 @@ impl<'a> Ctx<'a> {
                         let info = self.table.loan(self.body.function, end.loan).filter(|info| info.source != "caller")?;
                         let lender = info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &end.lender {
                             Some(Lender::Column(l)) => Some(styled_name_html(l)),
-                            Some(Lender::Deref(l)) => Some(format!("the data behind {}", styled_name_html(l))),
+                            Some(Lender::Deref(l)) => Some(crate::facts::place_wording::data_behind(&styled_name_html(l))),
                             _ => None,
                         })?;
                         let holders: Vec<String> = end.continuing.iter().filter_map(|p| shown(&p.name)).map(|p| styled_name_html(&p)).collect();
@@ -12075,7 +12076,7 @@ impl<'a> Ctx<'a> {
                                         .and_then(|info| match info.source {
                                             "temporary" => Some(argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_else(|| "a temporary".to_owned())),
                                             "borrow" | "untracked" => Some(info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
-                                                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                                                Some(Lender::Deref(l)) => crate::facts::place_wording::data_behind(&styled_name_html(l)),
                                                 Some(Lender::Column(l)) if info.part_of.contains(l) => format!("part of {}", styled_name_html(l)),
                                                 Some(Lender::Column(l)) => styled_name_html(l),
                                                 _ => String::new(),
@@ -12129,7 +12130,7 @@ impl<'a> Ctx<'a> {
                                         // holder never refers to the lender.)
                                         let lender = match &end.lender {
                                             Some(Lender::Column(l)) => styled_name_html(l),
-                                            Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                                            Some(Lender::Deref(l)) => crate::facts::place_wording::data_behind(&styled_name_html(l)),
                                             _ => "the lender".to_owned(),
                                         };
                                         end_lines.push(format!("{n} holds no reference to {lender}, but the borrow checker kept {lender} borrowed while {n} was in use; that ends here"));
@@ -12183,7 +12184,7 @@ impl<'a> Ctx<'a> {
                                         self.table.loan(self.body.function, end.loan).filter(|_| proven).and_then(|info|
                                             info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &end.lender {
                                                 Some(Lender::Column(l)) => Some(styled_name_html(l)),
-                                                Some(Lender::Deref(l)) => Some(format!("the data behind {}", styled_name_html(l))),
+                                                Some(Lender::Deref(l)) => Some(crate::facts::place_wording::data_behind(&styled_name_html(l))),
                                                 _ => None,
                                             }))
                                     };
@@ -12737,7 +12738,7 @@ impl<'a> Ctx<'a> {
                         if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| h.live || h.proven) {
                             if let Some(lender) = info.map(|info| info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                 Some(Lender::Column(l)) => styled_name_html(l),
-                                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                                Some(Lender::Deref(l)) => crate::facts::place_wording::data_behind(&styled_name_html(l)),
                                 _ if info.source == "temporary" => argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_default(),
                                 _ => String::new(),
                             })).filter(|l| !l.is_empty()) {
@@ -12889,7 +12890,7 @@ impl<'a> Ctx<'a> {
                             let info = self.table.loan(self.body.function, loan)?;
                             let lender = info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &self.body.model.ends[index].lender {
                                 Some(Lender::Column(name)) => Some(styled_name_html(name)),
-                                Some(Lender::Deref(name)) => Some(format!("the data behind {}", styled_name_html(name))),
+                                Some(Lender::Deref(name)) => Some(crate::facts::place_wording::data_behind(&styled_name_html(name))),
                                 Some(Lender::Caller) => Some("the caller's value".to_owned()),
                                 _ => None,
                             })?;
@@ -14938,7 +14939,7 @@ fn render_with(
             let kind = info.and_then(crate::svg_generator::hover_messages::loan_kind_word)
                 .map_or(String::new(), |kind| format!(" {kind}"));
             let target = if matches!(&note.arrow, Arrow::Release { lender: Some(Lender::Deref(_)), .. }) {
-                format!("the data behind {}", styled_name_html(lender))
+                crate::facts::place_wording::data_behind(&styled_name_html(lender))
             } else { styled_name_html(lender) };
             let target = info.and_then(|info| info.projected.as_ref().or(info.payload.as_ref().filter(|_| info.guard.is_some())))
                 .map(crate::svg_generator::hover_messages::projected_place_html).unwrap_or_else(|| {
@@ -18595,7 +18596,7 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
     };
     let lender = info.projected.as_ref().map(crate::svg_generator::hover_messages::projected_place_html).or_else(|| match end.and_then(|e| e.lender.as_ref()) {
         Some(Lender::Column(c)) => Some(styled_name_html(c)),
-        Some(Lender::Deref(c)) => Some(format!("the data behind {}", styled_name_html(c))),
+        Some(Lender::Deref(c)) => Some(crate::facts::place_wording::data_behind(&styled_name_html(c))),
         _ => None,
     }).or_else(|| lender_column.as_deref().map(styled_name_html))?;
     let call = end.and_then(|e| e.call_return.as_deref())?;
