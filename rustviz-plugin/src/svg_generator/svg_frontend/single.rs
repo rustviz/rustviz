@@ -1144,6 +1144,11 @@ thread_local! {
 /// A margin entry's place as a column name (`field_username_of_user1`
 /// isn't one; the transfer's own column says which).
 fn shown_column(name: &str) -> Option<String> {
+    // (lfT, D75.5: a `(parameter N)` column is a column; a part of one, which
+    // has no column of its own, is about that column.)
+    if name.starts_with("(parameter ") {
+        return name.find(')').map(|end| name[..=end].to_owned());
+    }
     (!name.is_empty() && !name.contains(' ')).then(|| name.to_owned())
 }
 
@@ -10616,6 +10621,18 @@ impl<'a> Ctx<'a> {
                                 match (target, self.deeper_through([end.loan]), borrower.as_ref()) {
                                     (BorrowTarget::Referent, ..) if iterated => end_lines.push(hm::event_dot_loop_iterator_reacquire_through_ref(name, value)),
                                     _ if iterated && part.is_some() => end_lines.push(hm::event_dot_loop_iterator_reacquire_field_through_ref(part.as_ref().expect("checked"))),
+                                    // (lfT, REL.F3: a call's own loan of a field reached
+                                    // through this reference ends; the field stays the
+                                    // reference's, which the caller's loan may still
+                                    // restrict: whose borrow ends, not that it is free.)
+                                    // (D52: a desugared protocol's own sentence, "the end of the
+                                    // borrow the compound assignment … took", says it.)
+                                    _ if part.is_some() && matches!(end.endpoint, EndEndpoint::LenderOnly) && borrower.is_some() => {
+                                        if protocol_construct(self.body, end.loan).is_none() {
+                                            end_lines.push(format!("The {} borrow of {} that {} took ends", if mutable { "mutable" } else { "shared" },
+                                                styled_name_html(part.as_ref().expect("checked")), hm::borrower_html(borrower.as_ref().expect("checked"))));
+                                        }
+                                    }
                                     _ if part.is_some() => end_lines.push(format!("{} is no longer {} borrowed", styled_name_html(part.as_ref().expect("checked")),
                                         if mutable { "mutably" } else { "immutably" })),
                                     (BorrowTarget::Referent, Some(deep), Some(borrower)) => end_lines.push(hm::event_dot_reacquire_deep(&deep, borrower, value)),
@@ -15046,7 +15063,8 @@ fn render_with(
         // on its signature's row (tagged `wild:<position>` for the census).
         let mut wild_texts: BTreeMap<(usize, String), (usize, &'static str)> = BTreeMap::new();
         for (position, text, event) in &body.wild_params {
-            margin.entry(body.fn_line).or_default().push(("_".to_owned(), vec![text.clone()], None, MarkIdentity::default()));
+            // (lfT, D75.5: about its `(parameter N)` column, homed on its mark.)
+            margin.entry(body.fn_line).or_default().push((crate::svg_generator::data::parameter_label(*position), vec![text.clone()], None, MarkIdentity::default()));
             margin_kinds.insert(text.clone(), "note:wild");
             wild_texts.insert((body.fn_line, text.clone()), (*position, event));
         }

@@ -44122,7 +44122,11 @@ fn loop_call_arg_borrows_end_at_the_call() {
         // The last such dot: `e.len()` before the loop also lends `e`.
         let standalone = format!("{lender}'s resource is no longer {kind} borrowed");
         let joined = format!("borrow of {lender} ends when ");
-        let back = dots_where(&tl, |lines| lines.iter().any(|tip| *tip == standalone || same_note(tip, &standalone) || tip.contains(&joined)))
+        // (lfT, G3: at the join of the loop's `break`s the end is stated with
+        // the `break` it is on, "If the loop ended with break ra: a's
+        // resource is no longer mutably borrowed".)
+        let back = dots_where(&tl, |lines| lines.iter().any(|tip| *tip == standalone || same_note(tip, &standalone) || tip.contains(&joined)
+            || tip.strip_prefix("If the loop ended with ").and_then(|t| t.split_once(": ")).is_some_and(|(_, t)| t == standalone || same_note(t, &standalone))))
             .into_iter().map(|d| d.1).fold(f64::MIN, f64::max);
         // D39: migrated; single also marks the `break` row, where the
         // reborrow passed to the call is made ("A mutable reference through
@@ -52156,11 +52160,14 @@ fn p4_reference_segments_use_mir_places_and_arm_boundaries() {
 
     // Each branch has a different MIR successor and restriction. The
     // field borrow leaves the original column width and endpoints intact.
-    // D39: migrated; single's second arm stretch runs L29-31.
-    let field_ids = ["r@L28-29:branch_line:full_privilege", "r@L29-31:branch_line:full_privilege"];
+    // D39: migrated; single's second arm stretch ran L29-31. lfT (R5):
+    // field's loan of r.left ends at its last use, `*field += 2` (L30),
+    // where r now has a mark; its stroke after says nothing of r.left.
+    let field_ids = ["r@L28-29:branch_line:full_privilege", "r@L29-30:branch_line:full_privilege"];
     for id in field_ids {
         check_review_tip(&svg, id, &["r.left is mutably borrowed by field"], &["currently shared", "r can't be used"]);
     }
+    forbid_on(&svg, "r@L30-31:branch_line:", &["r.left is mutably borrowed"]);
     check_review_tip(&svg, "r@L33-35:branch_line:partial_privilege",
         &["the value it points to is currently shared through it"], &["mutably borrowed", "r.left"]);
     // At the join, either referent can be restricted. dst can point to
@@ -67544,9 +67551,11 @@ fn cn2_checker_noise_rows_are_judged_by_their_facts() {
     let rv = run_with_local_backend(fixture);
     let contract = rv.facts().unwrap()["contract"].clone();
     let svg = rv.timeline_panel_string();
+    // (lfT, D75.5: the argument is the `(parameter 1)` column now, which s
+    // names, not "the argument passed in for this parameter".)
     let (required, missing) = judge(fixture, &svg, &contract, "s", "HOLD.R2");
-    assert!(required.iter().any(|r| r.3 == ["<temporary>"]) && missing.is_empty(), "{fixture}: s names the argument it borrows ({missing:?})");
-    let (_, missing) = judge(fixture, &svg.replace("the argument passed in for this parameter", "a value"), &contract, "s", "HOLD.R2");
+    assert!(required.iter().any(|r| r.3 == ["parameter 1"]) && missing.is_empty(), "{fixture}: s names the argument it borrows ({required:?}, {missing:?})");
+    let (_, missing) = judge(fixture, &svg.replace("(parameter 1)", "a value"), &contract, "s", "HOLD.R2");
     assert!(!missing.is_empty(), "{fixture}: with the argument unnamed, HOLD.R2 is owed");
     // N4: o holds None at the return: nothing to drop.
     let fixture = "let_tuple_branch_value_1007";
@@ -67880,7 +67889,9 @@ fn tr1_a_ref_binding_in_a_parameter_pattern_borrows_the_argument() {
     check_review_tip(&svg, "name@L17:dot:", &["name's immutable borrow of field name of the argument passed in for this parameter ends"],
         &["the temporary created by P { ref name, age }", "borrow of a temporary"]);
     check_review_tip(&svg, "a@L7:dot:", &["a immutably borrows field 0 of the argument passed in for this parameter"], &["the temporary created by (ref a, b)"]);
-    check_review_tip(&svg, "s@L4:dot:", &["s's immutable borrow of the argument passed in for this parameter ends"], &["borrow of a temporary"]);
+    // (lfT, D75.5: `ref s` binds the whole argument, which now has its
+    // `(parameter 1)` column; s's end names it.)
+    check_review_tip(&svg, "s@L4:dot:", &["s's immutable borrow ends; this is the borrow of (parameter 1)"], &["borrow of a temporary"]);
 }
 
 /// cx-rv3-tr1 (D53, intR1 T116/T155): a store into a `static mut` names the
@@ -67915,7 +67926,9 @@ fn tr1_an_unmarked_loan_end_is_stated_on_its_row() {
     let svg = run_with_local_backend("match_three_arms_nested_middle").timeline_panel_string();
     check_review_tip(&svg, "_s@L4:dot:", &["_s isn't used in this function; the caller's borrow continues at least until the call returns"], &["_s's immutable borrow ends"]);
     let svg = run_with_local_backend("field_write_through_ref").timeline_panel_string();
-    check_review_tip(&svg, "p@L37:dot:", &["The mutable borrow of p.name that the compound assignment p.name += ", " took ends once it has been evaluated"], &[]);
+    // (lfT, R5: p has a mark there now, the end of the loan of p.name the
+    // compound assignment took through p; it states the end itself.)
+    check_review_tip(&svg, "p@L37:dot:", &["This is the end of the borrow the compound assignment p.name += ", "This borrow ends when the compound assignment p.name += "], &["p.name is no longer mutably borrowed", "add_assign"]);
 }
 
 /// cx-rv3-tr1 (D53): the transfer census types every runtime transfer by
@@ -68204,8 +68217,13 @@ fn tr2_garbled_temporary_labels_name_what_is_borrowed() {
 /// left it stated nowhere, `no_home`.)
 #[test]
 fn tr2_a_wildcard_parameter_states_the_callers_argument() {
-    let on = stated_off_row("folded_join_1966", "Inside consume:", &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"]);
-    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "folded_join_1966: consume's `_` parameter not on its calls' ƒs: {on:?}");
+    // (lfT, D75.5, re-judged under D39: consume's `_` parameter has a
+    // `(parameter 1)` column of its own now, so consume draws a mark and
+    // the statement is that column's, not "Inside consume:" on its calls'
+    // ƒs, D58.1's home for a function that draws nothing.)
+    let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L1:dot:", &["The value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"], &[]);
+    forbid_on(&svg, "", &["Inside consume:"]);
 }
 
 /// cx-rv3-tr2 (D53, tr1 §6 class 2): an end on an arm's path names whose
@@ -68229,7 +68247,10 @@ fn tr2_an_end_on_an_arm_path_names_its_holder() {
 fn tr2_the_census_types_statements_by_effect_and_role() {
     use common::contract::check;
     for (fixture, class, var, role) in [("iter_mut_holder_1399", "borrow", "t1", "holder named by dot t1@L14 (refs)"),
-        ("folded_join_1966", "param", "_", "source named by fn @L")] {
+        // (lfT, D75.5: consume's `_` parameter has its `(parameter 1)`
+        // column, whose own dot states the arrival; was "fn @L", the
+        // callers' ƒs, when consume drew nothing.)
+        ("folded_join_1966", "param", "_", "source named by dot (parameter 1)@L1")] {
         let rv = run_with_local_backend(fixture);
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
         let judged = check(fixture, &rv.timeline_panel_string(), contract);
@@ -69364,14 +69385,14 @@ fn nh2_vec_elements_are_the_vecs_and_the_return_is_implied() {
 /// why. A function that draws nothing and nothing calls is listed too.
 #[test]
 fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
-    // (`fn read(_: &Vec<String>)`, called at each `read(&v)`.)
+    // (`fn read(_: &Vec<String>)`, called at each `read(&v)`.) (lfT,
+    // D75.5, re-judged under D39: the `_` parameter has a `(parameter 1)`
+    // column now, so read draws a mark and its own dot states the
+    // reference, not an implied statement on the callers' ƒs.)
     let rv = run_with_local_backend("aggregate_hold_end_1941");
-    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
-    let w: Vec<_> = contract["implied"].as_array().into_iter().flatten().filter(|n| n["class"] == "W-ref" && n["line"].as_u64() == Some(3)).collect();
-    assert!(w.len() == 1 && w[0]["by"]["elem"] == "fn", "{w:?}");
-    forbid_on(&rv.timeline_panel_string(), "", &["Inside read:", "read never uses it"]);
-    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["token"] == "wild:1" && c["fn_line"].as_u64() == Some(3)
-        && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by fn@L"))), "the `_` parameter's census item isn't omitted");
+    let svg = rv.timeline_panel_string();
+    forbid_on(&svg, "", &["Inside read:"]);
+    check_review_tip(&svg, "(parameter_1)@L3:dot:", &["(parameter 1) is an immutable borrow from the caller", "read never uses it, and the caller's borrow continues at least until the call returns"], &[]);
     // (`fn make() -> P { P { a: 1 } }`: main's `make()` calls have no ƒ and
     // no dot, so nothing implies it and no ƒ is drawn for it.)
     let rv = run_with_local_backend("borrow_call_result_no_drop_1155");
@@ -69379,14 +69400,18 @@ fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
     assert!(contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"] == "1 is returned to field a of the return value for the caller"
         && n["why"].as_str().is_some_and(|w| w.contains("no call of its function has a mark"))), "{:?}", contract["no_homes"]);
     assert!(rv_elements_by_id(&rv.timeline_panel_string(), ">make@").is_empty(), "a ƒ drawn for make()");
-    // (`fn g(_: i32, _: &String, P { .. }: P) {}` draws nothing and no
-    // function calls it.)
+    // (`fn g(_: i32, _: &String, P { .. }: P) {}`, which no function
+    // calls: lfT, D75.5, its parameters have `(parameter N)` columns now,
+    // so g draws marks and each `_` is stated on its own column's dot; none
+    // is listed as having no home.)
     let rv = run_with_local_backend("unbound_param_drop_1243");
     let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
     let listed: Vec<_> = contract["no_homes"].as_array().into_iter().flatten()
         .filter(|n| n["line"].as_u64() == Some(9) && n["text"].as_str().is_some_and(|t| t.contains("g never uses it"))).collect();
-    assert_eq!(listed.len(), 2, "{listed:?}");
-    assert!(listed.iter().all(|n| n["why"].as_str().is_some_and(|w| w.contains("no function in this crate calls it"))), "{listed:?}");
+    assert!(listed.is_empty(), "{listed:?}");
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L9:dot:", &["is copied into a parameter that binds no name: g never uses it"], &["The reference the caller passes"]);
+    check_review_tip(&svg, "(parameter_2)@L9:dot:", &["The reference the caller passes for the _ parameter binds no name: g never uses it"], &[]);
 }
 
 /// cx-rv3-nh2 (D58.4): the three high-value classes are homed. An owned
@@ -69397,8 +69422,10 @@ fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
 /// callers' marks.
 #[test]
 fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
-    let on = stated_off_row("folded_join_1966", "Inside consume:", &["it is dropped when consume returns"]);
-    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+    // (lfT, D75.5: consume's `_` parameter is drawn as `(parameter 1)`,
+    // whose own dot states it, tr2_a_wildcard_parameter_states_the_callers_argument.)
+    let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L1:dot:", &["it is dropped when consume returns"], &[]);
     assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs"]), vec!["x@L6:dot:move".to_owned()]);
     let on = stated_off_row("rv3_v2_reference_contents", "Inside opaque:", &["a shared reference to GLOBAL is returned to the caller"]);
     assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");

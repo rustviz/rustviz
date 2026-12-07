@@ -4769,8 +4769,16 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
         let line_num = span_to_line(&param.span, &self.tcx);
         let col = parameter_label(position);
         self.raps.activate(&col, parameter);
-        self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
-        self.mark_owner_type(&col, ty);
+        if let Some(mutability) = ty.ref_mutability() {
+          // (`_: &T`: a reference from the caller, as a named reference
+          // parameter is, with no column here for what it refers to.)
+          let pointee_copy = self.ref_pointee_is_copy(ty, owner_id);
+          self.add_ref(col.clone(), bool_of_mut(mutability), false, line_num, ResourceTy::Caller, VecDeque::new(), self.current_scope, !self.inside_branch, pointee_copy);
+          if let Some(rd) = self.borrow_map.get_mut(&col) { rd.lifetime = self.current_scope; }
+        } else {
+          self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
+          self.mark_owner_type(&col, ty);
+        }
         let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
         self.mark_parameter_scope_end(parameter, *col_rap.hash());
         let fn_name = self.tcx.item_name(owner_id.to_def_id()).to_string();

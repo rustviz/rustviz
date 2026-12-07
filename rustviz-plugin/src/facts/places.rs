@@ -323,16 +323,16 @@ fn is_closure_env<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
     tcx.is_closure_like(body.source.def_id())
 }
 
-/// lfT (D75.5): a by-value parameter whose pattern binds no name for its
-/// value (`_: String`, `(_, _): (String, String)`, or `ref s: String`,
-/// where `s` is a reference to it): the value the function owns gets a
-/// `(parameter N)` column, N its place in the signature, scoped like a
-/// named parameter, to the body.
+/// lfT (D75.5): a parameter whose pattern binds no name for its value
+/// (`_: String`, `_: &T`, `(_, _): (String, String)`, or `ref s: String`,
+/// where `s` is a reference to it): its value gets a `(parameter N)`
+/// column, N its place in the signature, scoped like a named parameter,
+/// to the body.
 pub(crate) fn unnamed_parameter(pat: &rustc_hir::Pat<'_>, ty: Ty<'_>) -> bool {
     use rustc_hir::PatKind;
-    if ty.is_ref() || ty.is_raw_ptr() { return false; }
+    if ty.is_raw_ptr() { return false; }
     match pat.kind {
-        PatKind::Binding(mode, _, _, None) => !matches!(mode.0, rustc_hir::ByRef::No),
+        PatKind::Binding(mode, _, _, None) => !ty.is_ref() && !matches!(mode.0, rustc_hir::ByRef::No),
         _ => {
             let mut bound = false;
             pat.walk_always(|p| bound |= matches!(p.kind, PatKind::Binding(..)));
