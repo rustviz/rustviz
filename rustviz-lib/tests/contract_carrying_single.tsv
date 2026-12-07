@@ -450,6 +450,8 @@ conditional_literal_ctor_part_1267	104	219
 conditional_literal_part_1256	212	476
 cons_list_nested	9	21
 cons_list_qualified_nested	9	21
+# vfix4 (cx-rv3-vfix4, #2024-#2026): the new fixtures cons_walks_2026, field_through_box_2025, ref_move_fields_2024.
+cons_walks_2026	68	177
 const_basic	9	16
 const_static_read	24	54
 constructor_articles_1950	37	58
@@ -807,6 +809,7 @@ field_of_method_result_assign	18	45
 field_read_through_ref	197	472
 field_reborrow_param_1538	130	406
 field_repoint_call_alternatives	89	223
+field_through_box_2025	107	282
 field_through_ref	20	48
 field_two_lenders_1354	50	133
 field_two_lenders_arms_1354	166	367
@@ -1608,6 +1611,7 @@ ref_copy_value_wording	107	292
 ref_end_on_other_path_1425	462	969
 ref_into_adapter_1076	114	293
 ref_move_copy_wording	59	178
+ref_move_fields_2024	70	197
 ref_name_reuse_pointee_kind	70	172
 ref_param_end_shared_line	36	109
 ref_pattern_whole_880	147	337
