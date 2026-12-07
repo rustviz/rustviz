@@ -360,8 +360,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // acquire a new resource.
         must_contain: &[
             "b acquires ownership of a resource",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "the resource b points to is modified through *b",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the resource b points to is modified through *b"
+            "A value is stored at *b",
         ],
         must_not_contain: &[
             "*b acquires ownership of a resource",
@@ -865,8 +865,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // to be drawn inline, with no merge (#117).
         must_contain: &[
             "Move from String::from to s",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "s has no value yet",
+            // D57: retired; as in unassigned_at_fork_1916 (D39): before its first assignment s has no column or state mark; the fork claims no value and the join states whether s holds one: "s has no value yet"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1): "s acquired ownership of a resource (in all branches above)"
             "s goes out of scope. Its resource is dropped.",
         ],
@@ -1117,8 +1116,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // both the move-arrow recursion and the source-form arm
         // labels here.
         must_contain: &[
-            // D39/D57: R-required (left failing): census records it as missing (INIT.R2:name)
-            "Move from String::from to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from String::from to s"
+            "The result of the call to String::from is this branch's value; it is stored in s after the branches join",
         ],
         must_not_contain: &[
             "Int(Pu128(0), Unsuffixed)",
@@ -1599,8 +1598,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // raw pointers; update these strings when #194 is fixed.
         must_contain: &[
             "x is bound to a copyable value",
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "*p is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*p is assigned a new value"
+            "The value p points to is assigned a new value; p itself still points to the same place",
         ],
         must_not_contain: &["*p is bound to a copyable value", "(copied from"],
     },
@@ -1612,16 +1611,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // assigned; `v` is moved into LOG, whose old Vec is dropped, so
         // `v` must not be shown as dropped at the end of main.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-CLAUSE)
             "COUNTER is a static: it lives for the whole program and is never dropped",
-            // D39/D57: R-required (left failing): needs the copy (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
             "COUNTER's value is copied",
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
             "COUNTER is assigned a new value",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Move from v to LOG"
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
             "LOG acquires ownership of a new resource; its previous resource (including every String it holds) is dropped",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-CLAUSE)
             "LOG is a static: it lives for the whole program and is never dropped",
             "v's resource is moved",
             "v goes out of scope. No resource is dropped.",
@@ -2295,7 +2294,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to r"
             "r's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the value",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Move from c to dbg!"
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
+            // D39/D57: R-required (left failing; agg1 class B, cluster COPY-DEST)
             "Copy from x to dbg!",
             "c goes out of scope",
             // `write!(f, …)` inside the Debug impl: f is borrowed
@@ -2380,8 +2379,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from String::from to s",
             "s acquires ownership of a resource",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "s acquired ownership of a resource (in all branches above)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "s has no value yet",
+            // D57: retired; as in unassigned_at_fork_1916 (D39): before its first assignment s has no column or state mark; the fork claims no value and the join states whether s holds one: "s has no value yet"
         ],
         must_not_contain: &[
             "s acquires ownership of a new resource; its previous resource is dropped",
@@ -2428,8 +2426,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from String::from to s",
             "s acquires ownership of a resource",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "s has no value yet",
+            // D57: retired; as in unassigned_at_fork_1916 (D39): before its first assignment s has no column or state mark; the fork claims no value and the join states whether s holds one: "s has no value yet"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "s was assigned a value in only some of the branches above, so it can't be used after the branches. If the branch that ran assigned it, its resource is dropped when s goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "s goes out of scope. Its resource is dropped here only if s was assigned in the branch that ran (Rust tracks this with a runtime drop flag)."
         ],
@@ -2842,7 +2839,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "Mutable borrow from COUNTER to r"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "If r holds a borrow affecting COUNTER, that borrow ends here. It no longer restricts access to COUNTER"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-LEND)
             "COUNTER's value is mutably borrowed by r; COUNTER can't be used while the borrow is live",
         ],
         must_not_contain: &[
@@ -2934,9 +2931,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "manually_drop_by_hand",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster MD-DROP)
             "ManuallyDrop::drop drops the value inside md (by hand)",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster MD-DROP)
             "ManuallyDrop::drop drops the value inside h.a (by hand)",
             // The borrow information stays.
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "md's resource is mutably borrowed by ManuallyDrop::drop; md can't be used while the borrow is live"
@@ -3638,8 +3635,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "*x is passed to < by shared reference (implicitly borrowed). < may read it"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "*y is passed to < by shared reference (implicitly borrowed). < may read it"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r is passed to == by shared reference (implicitly borrowed). == may read it"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "&b is passed to == by shared reference (implicitly borrowed). == may read it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "&b is passed to == by shared reference (implicitly borrowed). == may read it"
+            "b is passed to the comparison r == &b by shared reference. The comparison r == &b may read it",
         ],
         must_not_contain: &[
             "A shared reference through x is passed to ==",
@@ -3690,8 +3687,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // arm used to get all three binds and the others none, so the
         // merge said `s` was moved in some branch.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "s has no value yet",
+            // D57: retired; as in unassigned_at_fork_1916 (D39): before its first assignment s has no column or state mark; the fork claims no value and the join states whether s holds one: "s has no value yet"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1): "s acquired ownership of a resource (in all branches above)"
         ],
         must_not_contain: &[
@@ -3704,8 +3700,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "if_else_next_line",
         // Used to panic (#354).
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "s has no value yet",
+            // D57: retired; as in unassigned_at_fork_1916 (D39): before its first assignment s has no column or state mark; the fork claims no value and the join states whether s holds one: "s has no value yet"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "s acquired ownership of a resource (in all branches above)"
         ],
         must_not_contain: &["s has a separate timeline path for each branch of this conditional"],
@@ -3766,8 +3761,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // destructor and no interior mutability.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "p's borrow of the constant ANSWER ends (Rust stores the borrowed value for the whole program)"
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
-            "q's borrow of the constant ORIGIN ends (Rust stores the borrowed value for the whole program)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "q's borrow of the constant ORIGIN ends (Rust stores the borrowed value for the whole program)"
+            "q no longer uses its reference to ORIGIN",
             // D39/D57: retired; covered by the contract census (REF.R1,R2): "Immutable borrow from (temporary) to v"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1): "v's shared borrow of (temporary) ends. This borrow no longer restricts access to (temporary). Ending the borrow doesn't move the resource"
         ],
@@ -3931,8 +3926,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "default goes out of scope. No resource is dropped.",
             "opt goes out of scope. Its resource is dropped (including the String it holds, if any).",
             "trim takes a shared reference (as self, implicitly borrowed). It may read through that reference",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "A shared reference to needle is passed by value to contains. contains may read it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "A shared reference to needle is passed by value to contains. contains may read it"
+            "needle is passed to contains by shared reference. contains may read it",
         ],
         must_not_contain: &[
             "n goes out of scope. Its resource is dropped.",
@@ -4173,26 +4168,26 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // its own (#691): the caller's value arrives there, the
             // binding borrows it, and it is dropped when the function
             // returns (checked with a Drop-printing program).
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "(parameter) is the value the caller passed to whole. whole owns it, and a ref binding borrows it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is the value the caller passed to whole. whole owns it, and a ref binding borrows it"
+            "(parameter 1) acquires ownership from the caller",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "Immutable borrow from (parameter) to s"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1): "If s holds a borrow affecting (parameter), that borrow ends here. It no longer restricts access to (parameter)"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "(parameter) is the value the caller passed to grow. grow owns it, and a ref binding borrows it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is the value the caller passed to grow. grow owns it, and a ref binding borrows it"
+            "(parameter 1) acquires ownership from the caller",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "Mutable borrow from (parameter) to v"
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "(parameter) goes out of scope. Its resource is dropped.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) goes out of scope. Its resource is dropped."
+            "(parameter 1) goes out of scope. Its resource is dropped.",
             // A `ref` inside a tuple or struct pattern borrows part of
             // the parameter: that part gets the column (#698). An i32
             // has nothing to drop, so no column.
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "(parameter) is part of the value the caller passed to part. part owns it, and a ref binding borrows it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is part of the value the caller passed to part. part owns it, and a ref binding borrows it"
+            "The caller passes the argument for this parameter to part by value, so part owns it while a borrows field 0 of it",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "Immutable borrow from (parameter) to a"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "(parameter) is part of the value the caller passed to field. field owns it, and a ref binding borrows it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is part of the value the caller passed to field. field owns it, and a ref binding borrows it"
+            "The caller passes the argument for this parameter to field by value, so field owns it while name borrows field name of it",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "Immutable borrow from (parameter) to name"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "n is an immutable borrow of the value passed to small, which small owns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "n is an immutable borrow of the value passed to small, which small owns"
+            "n is a shared reference to (parameter 1)",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "x is an immutable borrow from the caller"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "w is an immutable borrow from the caller"
             "Move from s1 to whole",
@@ -4225,17 +4220,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // function ends. The old plugin drew no such column and stated
         // the drop only in each binding's tooltip.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "(parameter) is the value the caller passed to two. two owns it, and a ref binding borrows it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is the value the caller passed to two. two owns it, and a ref binding borrows it"
+            "(parameter 1) acquires ownership from the caller",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "(parameter 2) is the value the caller passed to two. two owns it, and a ref binding borrows it"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "Immutable borrow from (parameter) to a"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "Immutable borrow from (parameter 2) to b"
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "(parameter) goes out of scope. Its resource is dropped.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) goes out of scope. Its resource is dropped."
+            "(parameter 1) goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "(parameter 2) goes out of scope. Its resource is dropped."
             // An i32 has nothing to drop: no column.
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "n is an immutable borrow of the value passed to small, which small owns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "n is an immutable borrow of the value passed to small, which small owns"
+            "n is a shared reference to (parameter 1)",
         ],
         must_not_contain: &[
             "a is an immutable borrow of the value passed to two",
@@ -4460,8 +4455,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // A literal has no source to name; a named place does.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "v[0] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "v's resource is modified through v[1]",
+            // D57 (agg1): migrated; the fact is stated in current words; was "v's resource is modified through v[1]"
+            "v's resource is modified through v[1], only if indexing succeeds",
             // `v[2] = v[0]`: an element read is not a modelled source
             // (no arrow), so there is nothing to name.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "v[2] is assigned a new value"
@@ -4469,7 +4464,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2; MOVE.R1): "s is moved into a temporary before indexing. The replacement is stored at names[0] only if indexing succeeds. An out-of-bounds index panics before the store"
             // D39/D57: retired; optional (D41: unwind/panic-path notes are off by default): "The old value at names[0] is dropped and the replacement is stored there. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // `+=` on a String calls `add_assign`: nothing is overwritten.
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster OPCALL-INDEX)
             "names's resource is modified through names[0]",
             "s's resource is moved",
             "s goes out of scope. No resource is dropped.",
@@ -4479,8 +4474,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // is the subject, not the outermost collection.
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "grid[0][1] is assigned a copy of y"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Copy from y to grid[0][1]"
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "grid's value is modified through grid[1][1]",
+            // D57 (agg1): migrated; the fact is stated in current words; was "grid's value is modified through grid[1][1]"
+            "An element of grid is assigned a new value; the rest of grid is unchanged",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "cube[0][0][1] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // D39/D57: retired; optional (D41: unwind/panic-path notes are off by default): "The old value at rows[0][0] is dropped and the replacement is stored there. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1; MOVE.R1): "p is moved into a temporary before indexing. The replacement is stored at ps[0] only if indexing succeeds. An out-of-bounds index panics before the store"
@@ -4562,13 +4557,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the element points to is a "value" when it needs no drop
         // (an i32), a "resource" when it does (a String) (#484).
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster WRITE-THROUGH-STORED-REF)
             "the value slots[0] points to is modified through *slots[0]",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "*slots[1] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // A named Copy source is named (`*slots[1] = k`).
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "*slots[1] is assigned a copy of k. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2; MOVE.R1): "s is moved into a temporary before indexing. The replacement is stored at *names[0] only if indexing succeeds. An out-of-bounds index panics before the store"
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster WRITE-THROUGH-STORED-REF)
             "the value hs[0].r points to is modified through *hs[0].r",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "*boxes[0] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // Overwriting a String through the stored reference drops the
@@ -4661,10 +4656,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q's immutable borrow ends; this is the borrow of s",
             "Immutable borrow from s to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1): "Mutable borrow from k to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster PATH-NAME)
             "Immutable borrow from s to y.e.part: y.e.part is a reference that came with the value moved out of w into y.e",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Mutable borrow from k to y.m: y.m is a reference that came with the value moved out of w into y",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Mutable borrow from k to y.m: y.m is a reference that came with the value moved out of w into y"
+            "On the Some(y) path: field m of the Some payload of w travels with the moved value into y.m",
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "y.e.part's immutable borrow ends"
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "y.m's mutable borrow ends"
         ],
@@ -4734,8 +4729,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t.1 is assigned a new value",
             // A named Copy source is named (`t.1 = n`).
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; REASSIGN.R1): "t.1 is assigned a copy of n"
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "The old value at v.last_mut().unwrap().name is dropped and the replacement is stored there",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The old value at v.last_mut().unwrap().name is dropped and the replacement is stored there"
+            "The old value at v.last_mut().unwrap().name is dropped and the value String::from returns is stored there",
             "u.0 acquires ownership of a new resource; its previous resource is dropped",
             "Move from String::from to t.0",
             "Move from s to u.0",
@@ -4923,8 +4918,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c's resource is no longer mutably borrowed",
             "c goes out of scope. Its resource is dropped.",
             "the resource y points to is immutably borrowed by h.r",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "the resource z points to is immutably borrowed, and the reference is stored in a place that isn't drawn",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the resource z points to is immutably borrowed, and the reference is stored in a place that isn't drawn"
+            "The resource z points to is immutably borrowed by a reference",
         ],
         must_not_contain: &[
             "so u stays borrowed while h.r is in use",
@@ -5149,8 +5144,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is mutably borrowed by +=; s can't be used while the borrow is live",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "t is passed to += by shared reference. += may read it"
             "t's resource is immutably borrowed by +=; t is read-only while the borrow is live",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "the resource r points to is modified through *r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the resource r points to is modified through *r"
+            "The resource r points to is mutably borrowed by += through r; r can't be used while the borrow is live",
             // D39/D57: retired; covered by the contract census (WRITE.R1,R2): "the resource v points to is modified through v[0]"
             // `*n` is read too.
             // D39/D57: retired; covered by the contract census (WRITE.R1,R2): "the value n points to is modified through *n"
@@ -5363,8 +5358,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from String::from to (temporary)"
             "The value String::from returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "(temporary) acquires ownership of a resource. This temporary value is borrowed by a let, so it lives until the end of the enclosing block, not just to the end of the statement",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(temporary) acquires ownership of a resource. This temporary value is borrowed by a let, so it lives until the end of the enclosing block, not just to the end of the statement"
+            "(temporary), the temporary created by String::from(\"a\"), is dropped here. A let binding extended its lifetime beyond its statement",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; HOLD.R1,R2; REF.R1,R2): "Immutable borrow from (temporary) to r"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's shared borrow of (temporary) ends. This borrow no longer restricts access to (temporary). Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "(temporary) goes out of scope at the end of the block: a let borrowed it, so it was kept alive past the end of its statement. It is dropped here."
@@ -5790,8 +5785,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a goes out of scope. Its resource is dropped.",
             "b goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from pair to s"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "Copy to n",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Copy to n"
+            "Copy from field 1 of the value returned by pair to n",
             "s acquires ownership of a new resource; its previous resource is dropped",
         ],
         must_not_contain: &[
@@ -6334,8 +6329,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "r's borrow has ended on this path. Its reference slot is still initialized."
             // D39/D57: retired; covered by the contract census (JOIN.R1): "r's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (JOIN.R1): "r isn't moved in any of the branches above"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "None of the branches above assigned r. It still holds its shared reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "None of the branches above assigned r. It still holds its shared reference"
+            "At L8: on every path that reaches this point, r holds a shared reference. It still holds the same shared reference; no branch assigned it a replacement",
         ],
         // The join used to say only that r isn't moved, and r's column
         // ran on past it as if r still borrowed s.
@@ -6348,8 +6343,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "r's borrow has ended on this path. Its reference slot is still initialized."
             // D39/D57: retired; covered by the contract census (JOIN.R1): "r's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (JOIN.R1): "r isn't moved in any of the branches above"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "None of the branches above assigned r. It still holds its shared reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "None of the branches above assigned r. It still holds its shared reference"
+            "At L10: on every path that reaches this point, r holds a shared reference. It still holds the same shared reference; no branch assigned it a replacement",
         ],
         must_not_contain: &["r's reference was moved out"],
     },
@@ -6364,8 +6359,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is no longer mutably borrowed",
             "s has a separate timeline path for each branch of this conditional",
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "r's borrow has ended on this path. Its reference slot is still initialized."
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "r's borrow ended in each branch above",
+            // D57: retired; each arm states r's end on its own path (REL.H1: "r's mutable borrow ends; this is the borrow of s" at L6, and on the Else path at L8); r's lane ends in the arms, so there is no join mark for r to carry a summary: "r's borrow ended in each branch above"
         ],
         must_not_contain: &["r isn't moved in any of the branches above"],
     },
@@ -6376,8 +6370,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "r's borrow has ended on this path. Its reference slot is still initialized."
             // D39/D57: retired; covered by the contract census (JOIN.R1): "r's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (JOIN.R1): "r isn't moved in any of the branches above"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "None of the branches above assigned r. It still holds its shared reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "None of the branches above assigned r. It still holds its shared reference"
+            "On every path that reaches this point, r holds a shared reference. It still holds the same shared reference; no branch assigned it a replacement",
         ],
         must_not_contain: &["r's reference was moved out"],
     },
@@ -6817,13 +6811,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "(*p).x is assigned a new value"
             // D39/D57: migrated (template insert); was "t.0 is assigned a new value"
             "t.0 is assigned a new value through t in the caller's value",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from String::from to t.1",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from String::from to t.1"
+            "Move from the value returned by String::from to t.1",
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1,R2): "The old value at t.1 is dropped and the replacement is stored there"
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "r.x is assigned a new value",
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "w.r.x is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "r.x is assigned a new value"
+            "r.x is assigned a new value through r; this changes q's resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "w.r.x is assigned a new value"
+            "w.r.x is assigned a new value through w; this changes q's resource",
             // D39/D57: migrated (template insert); was "self.c is assigned a new value"
             "self.c is assigned a new value through self in the caller's value",
         ],
@@ -6854,8 +6848,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // happening" in fetch_timeline).
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R2): "p.x is assigned a new value"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from String::from to p.name",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from String::from to p.name"
+            "Move from the value returned by String::from to p.name",
             // D39/D57: migrated (template to-into); was "Move from v to p.name"
             "Move from v into p.name (through p)",
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1,R2): "The old value at p.name is dropped and the replacement is stored there"
@@ -7106,8 +7100,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Moving a holder moves the borrow with it; it ends when it2 is
         // moved into `consume`.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "it2 takes over it's value, and the borrow it holds",
+            // D57 (agg1): migrated; the fact is stated in current words; was "it2 takes over it's value, and the borrow it holds"
+            "it stops using this reference after passing it to it2; the borrow continues",
             "Move from it2 to consume",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.H2): "If it2 holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
             "it2 goes out of scope",
@@ -7291,8 +7285,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "first is a reference copied out of pair[0]. It points to a. first immutably borrows a resource and can read it. a is read-only while the borrow is live. Through the array's common lifetime, the borrow checker also keeps b borrowed while first is in use",
             "Copy from pair to drop",
             "first's shared borrow of a ends. This borrow no longer restricts access to a.",
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
-            "The shared borrow of b ends. This borrow no longer restricts access to b.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The shared borrow of b ends. This borrow no longer restricts access to b."
+            "b's resource is no longer immutably borrowed",
         ],
         must_not_contain: &[
             "so it may point into either",
@@ -7703,15 +7697,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // #1966 r52 (b): `q = t` copies t's reference into q, which keeps a borrowed until its last use; t only stops.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H2): "t stops using its shared reference. The shared borrow of a remains live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,R1,R2): "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
-            // D39/D57: R-required (left failing): census records it as missing (REL.H1:name)
-            "If p holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            // D57 (agg1): migrated; the fact is stated in current words; was "If p holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
+            "p's shared borrow of b ends. This borrow no longer restricts access to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,R1,R2): "m1's mutable borrow ends"
             "m2's mutable borrow of u ends. This borrow no longer restricts access to u. Ending the borrow doesn't move the resource",
             // D2 (decisions 12-01): m1's last use is the line before; m2 held w's reference before the swap, and its lifetime keeps w borrowed to its last use (rustc: E0499 on w before m2's last use). No arrow credits m1 there.
             "w's resource is no longer mutably borrowed. The borrow checker kept it borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before.",
             // Reads like `m1 = m2` (#650); the arrow names the source.
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "m1 is assigned m2's mutable reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m1 is assigned m2's mutable reference"
+            "Move from m2 to the value being prepared for m1",
         ],
         must_not_contain: &[
             "r1's shared borrow of x ends",
@@ -8216,11 +8210,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R2,R3): "the resource r points to is read through r.x (copied to b)"
             "Copy from r.x to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE; COPY.R1,R2,R3): "the resource h.r points to is read through h.r.x (copied to c)"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial copy from self.n to v",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial copy from self.n to v"
+            "On the Some(v) path: Copy from the Some payload of self.n to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R3; INIT.R1,R2): "v is initialized with a copy of a value inside self.n"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial immutable borrow from self.label to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial immutable borrow from self.label to s"
+            "Immutable borrow from self.label to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,R1,R2): "If s holds a shared borrow affecting self.label, that borrow ends here. It no longer restricts access to self.label"
         ],
         must_not_contain: &[
@@ -8252,8 +8246,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "A mutable reference to r.inner.v is passed to push. push may read or write through it (mutable reborrow — r.inner.v can't be used until push returns)"
             // D39/D57: retired; covered by the contract census (LEND.R1,R2,R3): "Mutable reborrow from r.inner to q"
             // D39/D57: retired; covered by the contract census (LEND.R1,R2,R3): "Mutable reborrow from q.v to g"
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "s.inner.v acquires ownership of a new resource; its previous resource is dropped",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.inner.v acquires ownership of a new resource; its previous resource is dropped"
+            "*g is assigned a new value through g, changing s.inner.v; the old value is dropped and the new one stored there",
             // D39/D57: retired; covered by the contract census (LEND.R1,R2,R3): "Mutable reborrow from p.a to f"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "p.a is passed to push_str by mutable reference (as self, implicitly borrowed). push_str may read or write it (mutable reborrow — p.a can't be used until push_str returns)"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2): "t acquires ownership of a new resource; its previous resource is dropped"
@@ -9096,8 +9090,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary 2)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary 3)"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from String::new to (temporary 3)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from String::new to (temporary 3)"
+            "A temporary holds the value of [make(), make(), String::new()]",
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "The temporary that the literal on the right of this let builds takes the value that make returns. A `ref` binding borrows from it, so it lives until the end of the enclosing block, not just to the end of the statement"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value that make returns. No `ref` binding borrows from it, so Rust drops it at the end of this statement, with whatever the pattern didn't bind by value"
         ],
@@ -9320,8 +9314,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (p, q) is dropped when the if branch leaves early, and with it p's resource"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (p, q) is dropped here, at the end of the if branch, and with it p's resource"
             // #1966 r53 (b): the operand moves into the scrutinee once, at the match head, before the test; each arm's dot reports that move as having happened before the arm (the head's own dot says it happens before the arms execute).
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Before this arm, m's resource is moved into the temporary tuple (m, n)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Before this arm, m's resource is moved into the temporary tuple (m, n)"
+            "m's resource is moved to a tuple",
             // #694: the join dots are gone; the scope-end dots say it.
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "x goes out of scope. No resource is dropped. x was moved or dropped on every path through the conditional that reaches this point."
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "s goes out of scope. No resource is dropped. s was moved or dropped on every path through the conditional that reaches this point."
@@ -9680,8 +9674,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // The first match takes only a. In the second match either Some
         // can supply x, and c stays in the temporary on every alternative.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "a's resource moves out of the temporary tuple (a, b) into x when the pattern matches.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a's resource moves out of the temporary tuple (a, b) into x when the pattern matches."
+            "Move from a to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (a, b) is dropped here, at the end of the match, and with it b's resource"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; MOVEIN.R1,R2): "x is bound from a or b, whichever alternative of the pattern matches. If it's the alternative that binds x from b, b's resource is moved out of the temporary tuple (a, b, c) into x here; otherwise it stays in the tuple"
             // c isn't bound by the arm: all of it goes with the tuple.
@@ -9921,9 +9915,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Only the first borrow executes. Borrowck restricts both fields.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "x immutably borrows t.0"
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "x immutably borrows t.0. The borrow checker also checks the unreachable pattern path, so t.0 is read-only while the borrow is live.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D57 (agg1): migrated; the fact is stated in current words; was "x immutably borrows t.0. The borrow checker also checks the unreachable pattern path, so t.0 is read-only while the borrow is live."
+            "x immutably borrows a resource. x is a shared reference to t.0",
+            // D39/D57: R-required (left failing; agg1 class B, cluster OR-PAT-UNREACHABLE-LEND)
             "x immutably borrows t.0. The borrow checker also checks the unreachable pattern path, so t.1 is read-only while the borrow is live.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.0."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.1."
@@ -9950,8 +9944,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // compiles. They end on that line, not at the end of the arm.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.1."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The borrow checker treats t.1 as immutably borrowed here, even though the alternative that takes the borrow never runs",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The borrow checker treats t.1 as immutably borrowed here, even though the alternative that takes the borrow never runs"
+            "The borrow checker treats t.1 as immutably borrowed here, even though the alternative that takes the borrow never runs, so t.1 is read-only here",
             "t.1's resource is mutably borrowed by push_str; t.1 can't be used while the borrow is live",
             // D39/D57: migrated (template insert); was "x's immutable borrow ends"
             "x's immutable borrow ends; this is the borrow of t.0",
@@ -9969,10 +9963,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // live; `println!("{}", t.0)` comes after x's last use.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "x mutably borrows t.0"
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "x mutably borrows t.0. The borrow checker also checks the unreachable pattern path, so t.0 can't be used while the borrow is live.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "x mutably borrows t.0. The borrow checker also checks the unreachable pattern path, so t.1 can't be used while the borrow is live.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "x mutably borrows t.0. The borrow checker also checks the unreachable pattern path, so t.0 can't be used while the borrow is live."
+            "t.0's resource is mutably borrowed by x; t.0 can't be used while the borrow is live",
+            // D57 (agg1): migrated; the fact is stated in current words; was "x mutably borrows t.0. The borrow checker also checks the unreachable pattern path, so t.1 can't be used while the borrow is live."
+            "The borrow checker treats t.1 as exclusively borrowed here, even though the alternative that takes the borrow never runs, so t.1 can't be used here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.0."
             // D39/D57: migrated (template insert); was "x's mutable borrow ends"
             "x's mutable borrow ends; this is the borrow of t.0",
@@ -9993,8 +9987,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "x immutably borrows a or b, whichever alternative of the pattern matches"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "x borrows a or b, whichever alternative of the pattern matches. If it's the alternative that binds x from b, b's resource is immutably borrowed by x here. Which alternative matches is decided at run time, so the borrow checker treats b as borrowed either way: b is read-only while x's borrow is live."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "k immutably borrows n.0. The borrow checker also checks the unreachable pattern path, so n.0 is read-only while the borrow is live.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "k immutably borrows n.0. The borrow checker also checks the unreachable pattern path, so n.0 is read-only while the borrow is live."
+            "n.0's value is immutably borrowed by k; n.0 is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "k's borrow ends here. The borrow checker releases its restriction on n.1."
             "a goes out of scope. Its resource is dropped (including the String it holds, if any).",
         ],
@@ -10118,8 +10112,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C2,C3,H1,R1,R2): "If hold.r holds a borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C2,C3,H1,R1,R2): "If hold.r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
             // `hold = other;` reads like a plain assignment.
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "hold.r is assigned other.r's immutable reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "hold.r is assigned other.r's immutable reference"
+            "Move from other.r to hold.r, as part of other",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE; INIT.R1,R2; MOVE.R1,R3): "other.r's mutable reference is moved (not the resource it points to)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C2,C3,H1,R1,R2): "If hold.r holds a mutable borrow affecting u, that borrow ends here. It no longer restricts access to u. Ending the borrow doesn't move the resource"
             // D39/D57: migrated (template insert); was "Move from o.inner.r to o2.inner.r"
@@ -10209,12 +10203,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from other.r to o.inner.r, as part of other",
             // Reads like `o.inner.r = other.r` (#650); the arrow names
             // the source.
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "o.inner.r is assigned other.r's immutable reference",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "p.inner.r is assigned m.r's mutable reference",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "o.inner.r is assigned o2.inner.r's immutable reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "o.inner.r is assigned other.r's immutable reference"
+            "Move from other.r to o.inner.r, as part of other",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p.inner.r is assigned m.r's mutable reference"
+            "Move from m.r to p.inner.r, as part of m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "o.inner.r is assigned o2.inner.r's immutable reference"
+            "Move from o2.inner.r to o.inner.r, as part of o2.inner",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If o.inner.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t"
             "s's resource is no longer immutably borrowed",
             // D39/D57: migrated (template insert); was "Move from m.r to p.inner.r"
@@ -10310,16 +10304,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "return_deref_copy",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
-            "a copy of the value r points to is returned to the caller",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a copy of the value r points to is returned to the caller"
+            "Copy from *r to the caller",
         ],
         must_not_contain: &["a reference from r is returned to the caller"],
     },
     TooltipExpect {
         name: "return_deref_copy_early",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
-            "a copy of the value r points to is returned to the caller",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a copy of the value r points to is returned to the caller"
+            "Copy from *r to the caller",
         ],
         must_not_contain: &["a reference from r is returned to the caller"],
     },
@@ -10341,10 +10335,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "return_deref_copy_ref",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
-            "a copy of the value r points to is returned to the caller",
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
-            "a copy of **y, the value behind the reference y points to, is returned to the caller",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a copy of the value r points to is returned to the caller"
+            "Copy from *r to the caller",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a copy of **y, the value behind the reference y points to, is returned to the caller"
+            "Copy from **y to the caller",
             // `first(&t)` with `r: &&'a String`: the result is a copy of t (#1084)
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s to u: first's signature gives the reference it returns the same lifetime as t"
         ],
@@ -10393,18 +10387,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Drop-printing program). The `make()` results moved into the
         // literals are not temporaries of their own.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from vec! to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from P { .. } to (temporary 2)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from P { .. } to (temporary 3)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from vec! to (temporary)"
+            "A temporary holds the value that vec! creates",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from P { .. } to (temporary 2)"
+            "A temporary holds the value of P { name: String::new(), n: 1 }",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from P { .. } to (temporary 3)"
+            "A temporary holds the value of P { name: make(), n: 2 }",
+            // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-MACRO-RESULT)
             "Move from format! to (temporary 4)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (..) to (temporary 5)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from [..] to (temporary 6)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (..) to (temporary 5)"
+            "A temporary holds the value of (make(), 3)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from [..] to (temporary 6)"
+            "A temporary holds the value of [make(), make()]",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "A temporary holds the value that the vec! macro produces. Rust drops it as soon as its statement (or enclosing expression) is done"
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "A temporary holds the value that the format! macro produces. Rust drops it as soon as its statement (or enclosing expression) is done"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "A temporary holds the value that the literal P { .. } builds. Rust drops it as soon as its statement (or enclosing expression) is done"
@@ -10437,10 +10431,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary 2)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary 3)"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from into_iter to (temporary 4)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from into_iter to (temporary 5)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from into_iter to (temporary 4)"
+            "A temporary holds the `for` loop's iterator",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from into_iter to (temporary 5)"
+            "A temporary holds the `for` loop's iterator",
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make to (temporary 6)"
             "The value make returns is moved into (temporary 6), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Option<String> is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), or when the block it matched ends"
@@ -10731,8 +10725,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the end of the statement. Before (#570) nothing was drawn and
         // each variable "went out of scope. Its resource is dropped."
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from s to (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from s to (temporary)"
+            "Move from s to vec!",
             // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
             "Move from t to (temporary 2)",
             // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the move (source and destination): not stated, and no census record checks it
@@ -10899,7 +10893,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Effects inside an `if` within a chain part last too. Before,
         // the else column showed s and z as untouched.
         must_contain: &[
-            // D39/D57: R-required (left failing): census records it as missing (OWN.C3:maybe_why)
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "s may have been moved: when the condition moves s to take and then turns out false, the else branch runs after that move, so s can't be used here",
             "z may have been assigned a new value: when the condition assigns to z and then turns out false, the else branch runs after that assignment, so here z holds either its previous value or the new one.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag)."
@@ -11179,8 +11173,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (INIT.R2): "o's resource is moved into the `?`. If o is `Some`, t gets the value inside it. Otherwise the `?` returns early."
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R2; MOVEIN.R1): "t acquires ownership of the resource the `?` takes out of o's `Some`"
             // m gets the i32 inside c's `Ok`, not a copy of c (#1352).
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial copy from c to m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial copy from c to m"
+            "Copy from the Ok payload of the value previously taken from c on the successful `?` path to m",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "m is initialized with a copy of a value inside c"
             // D39/D57: retired; covered by the contract census (INIT.R2): "e's resource is moved into the `?`. If e is `Ok`, `e?` gives the value inside it. Otherwise the `?` returns early."
             "e goes out of scope. No resource is dropped.",
@@ -11591,10 +11585,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "return_if_in_branch",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't p's, p's resource is dropped here as the function returns. If it is p's, its resource goes to the caller instead and isn't dropped.",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't q's, q's resource is dropped here as the function returns. If it is q's, its resource goes to the caller instead and isn't dropped.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't p's, p's resource is dropped here as the function returns. If it is p's, its resource go..."
+            "If the function returns through the `return` at L6 when b is false, p goes out of scope here; p's resource is dropped here",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't q's, q's resource is dropped here as the function returns. If it is q's, its resource go..."
+            "If the function returns through the `return` at L6 when b is true, q goes out of scope here; q's resource is dropped here",
             "p's resource is moved to the caller",
             "q's resource is moved to the caller",
         ],
@@ -11632,8 +11626,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a reference from x is returned to the caller; the data it points to is not copied; the borrow continues in the returned value",
             // intR5 D39: migrated; lfE (intR4) joins the return's two notes into one sentence, both clauses true
             "a reference from y is returned to the caller; the data it points to is not copied; the borrow continues in the returned value",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "None of the branches above assigned y. It still holds its shared reference",
+            // D57: retired; the match is the function's tail expression, so no join mark is drawn for y; each arm states y on its own path (returned on the _ path, "y isn't returned on this path" on the 0 path): "None of the branches above assigned y. It still holds its shared reference"
         ],
         must_not_contain: &[
             "y's immutable borrow ends",
@@ -11793,8 +11786,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "y goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R2): "s acquires ownership of a resource (from whichever break ended the loop)"
             "s goes out of scope. Its resource is dropped.",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
-            "n is bound to a copyable value (from whichever break ended the loop)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "n is bound to a copyable value (from whichever break ended the loop)"
+            "n is bound to a copyable value",
         ],
         must_not_contain: &[
             "=s goes out of scope. No resource is dropped.",
@@ -12340,10 +12333,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template D17-returns); was "n receives the value w.f() returns"
             "n receives the value returned by w.f",
             "Move from t to adder",
-            // D39/D57: R-required (left failing): census records it as missing (INIT.R2:name)
-            "m is initialized with the value adder(t)() returns",
-            // D39/D57: R-required (left failing): census records it as missing (INIT.R2:name)
-            "m receives the value adder(t)() returns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m is initialized with the value adder(t)() returns"
+            "m is given the value the closure call returns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m receives the value adder(t)() returns"
+            "m is given the value the closure call returns",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "A temporary holds the value that adder returns. Rust drops it as soon as its statement (or enclosing expression) is done"
             "t goes out of scope. No resource is dropped.",
             // The closure in w.f holds its borrow of s until `(w.f)()`
@@ -12372,13 +12365,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1): "If h holds a borrow affecting s, that borrow ends here. It no longer restricts access to s"
             "Move from g2 to h2",
             "g2's value is moved",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "h2 takes over g2's value, and the borrow it holds",
+            // D57 (agg1): migrated; the fact is stated in current words; was "h2 takes over g2's value, and the borrow it holds"
+            "Move from g2 to h2",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1): "If h2 holds a mutable borrow affecting t, that borrow ends here. It no longer restricts access to t. Ending the borrow doesn't move the resource"
             "Move from g3 to h3",
             "g3's resource is moved",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "h3 takes over g3's value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "h3 takes over g3's value"
+            "Move from g3 to h3",
             "h3 goes out of scope. Its 1 captured resource is dropped.",
         ],
         must_not_contain: &[
@@ -12639,21 +12632,21 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_q to (temporary)"
             "The value make_q returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary) to t",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "(temporary)'s field a is moved to t",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary) to t"
+            "(temporary).a is moved out of (temporary) into t; (temporary) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(temporary)'s field a is moved to t"
+            "(temporary).a is moved out of (temporary) into t; (temporary) keeps the rest",
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "A temporary holds the value that make_q returns. Its field a is moved out of it; nothing takes the rest, so Rust drops the temporary, and what is left in it, as soon as its statement (or enclosing expression) is done"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Q is dropped at the end of this statement, and with it everything in it but its field a, which was moved out of it"
             "t acquires ownership of a resource",
             "t goes out of scope. Its resource is dropped.",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 2) to take",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "(temporary 2)'s field b is moved to take",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 2) to take"
+            "Move of field b of the value returned by make_q to take",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(temporary 2)'s field b is moved to take"
+            "(temporary 2).b is moved out of (temporary 2); (temporary 2) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Q is dropped at the end of this statement, and with it everything in it but its field b, which was moved out of it"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary 3) to first",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary 3) to first"
+            "(temporary 3).0 is moved out of (temporary 3) into first; (temporary 3) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String) is dropped at the end of this statement, and with it everything in it but its field 0, which was moved out of it"
             "first goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE; MOVEIN.R1): "Move from make_p to s"
@@ -12691,33 +12684,33 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from pair to (temporary)"
             "The value pair returns is moved into (temporary), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "A temporary holds the value that pair returns, for the match to inspect. The pattern of the arm that runs can move parts of it into its bindings; what is left in it is dropped with the temporary after the match"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary) to a",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary)'s value into a; (temporary) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary) to a"
+            "(temporary).0 is moved out of (temporary) into a; (temporary) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary)'s value into a; (temporary) keeps the rest"
+            "(temporary).0 is moved out of (temporary) into a; (temporary) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String) is dropped when the match ends, after the arm that ran, and with it whatever that arm's pattern didn't move out of it"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make to (temporary 2)"
             "The value make returns is moved into (temporary 2), which holds it",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary 2) to s",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary 2) into s. Nothing that needs dropping is left in (temporary 2)",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern of the branch that ran may have moved (temporary 2)'s value, or part of it, into its bindings",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary 2) to s"
+            "Part of (temporary 2)'s value is moved out into s; nothing that needs dropping is left in (temporary 2)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 2) into s. Nothing that needs dropping is left in (temporary 2)"
+            "Part of (temporary 2)'s value is moved out into s; nothing that needs dropping is left in (temporary 2)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern of the branch that ran may have moved (temporary 2)'s value, or part of it, into its bindings"
+            "(temporary 2), the temporary created by make(), is dropped at the end of this statement, with what is left of its value (the parts not moved out); a runtime drop flag decides what still needs dropping",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Option<String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
             // D39/D57: migrated (template to-into+temp-receives); was "Move from res to (temporary 3)"
             "The value res returns is moved into (temporary 3), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 3) to u",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary 3) into u. Nothing that needs dropping is left in (temporary 3)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 3) to u"
+            "On the If let path: Move from the Ok payload of the value returned by res to u",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 3) into u. Nothing that needs dropping is left in (temporary 3)"
+            "Part of (temporary 3) was moved out, so (temporary 3) can't be used as a whole",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped before the `else` block of this `if let` runs, and with it everything in it: the pattern didn't match, so it moved nothing out"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from res to (temporary 4)"
             "The value res returns is moved into (temporary 4), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 4) to w",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary 4) into w. Nothing that needs dropping is left in (temporary 4)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 4) to w"
+            "Move from the Ok payload of the value returned by res to w",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 4) into w. Nothing that needs dropping is left in (temporary 4)"
+            "Part of (temporary 4) was moved out, so (temporary 4) can't be used as a whole",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped at the end of each iteration of this `while let` loop, and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
             "u goes out of scope. Its resource is dropped.",
         ],
@@ -12795,9 +12788,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_p to (temporary 4)"
             "The value make_p returns is moved into (temporary 4), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "A temporary holds the value that make_p returns. The struct update `..` moves its field tag out of it, into the struct being built; nothing takes the rest, so Rust drops the temporary, and what is left in it, as soon as its statement (or enclosing expression) is done"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STRUCT-UPDATE-SOURCE)
             "Partial move from (temporary 4) to q.tag",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STRUCT-UPDATE-SOURCE)
             "The struct update `..` moves (temporary 4)'s field tag to q.tag",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped at the end of this statement, and with it everything in it but its field tag, which the struct update moved out of it"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_k to (temporary 5)"
@@ -12864,25 +12857,25 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from res to (temporary)"
             "The value res returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary) to u",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary) into u. Nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to u"
+            "Move of the Ok payload of the value returned by res to u",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary) into u. Nothing that needs dropping is left in (temporary)"
+            "Part of (temporary) was moved out, so (temporary) can't be used as a whole",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped before the `else` block of this `if` runs, if the let chain got as far as the `let` that makes it, and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from pair to (temporary 2)"
             "The value pair returns is moved into (temporary 2), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 2) to a",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary 2)'s value into a; (temporary 2) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 2) to a"
+            "(temporary 2).0 is moved out of (temporary 2) into a; (temporary 2) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary 2)'s value into a; (temporary 2) keeps the rest"
+            "(temporary 2).0 is moved out of (temporary 2) into a; (temporary 2) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String) is dropped when the block its let chain matched ends, and with it whatever the pattern didn't move out of it"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String) is dropped when the condition of this `if` fails (before the code after the `if` runs), and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from res to (temporary 3)"
             "The value res returns is moved into (temporary 3), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 3) to w",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary 3) into w. Nothing that needs dropping is left in (temporary 3)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 3) to w"
+            "Move of the Ok payload of the value returned by res to w",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 3) into w. Nothing that needs dropping is left in (temporary 3)"
+            "Part of (temporary 3) was moved out, so (temporary 3) can't be used as a whole",
         ],
         must_not_contain: &[
             "at the end of this `&&` / `||` operand",
@@ -12914,11 +12907,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary W is dropped as soon as the assignment has taken it apart (before the places on the left get their new values), and with it everything in it but what the assignment moved out of its field pair"
             // #1386: m and n take their parts out of the temporary, not
             // out of the call (which no longer has them).
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary) to m",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The assignment moves part of (temporary)'s value to m",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary) to m"
+            "Move from field 0 of the value returned by pair to m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment moves part of (temporary)'s value to m"
+            "(temporary).0 is moved out of (temporary); (temporary) keeps the rest",
+            // D39/D57: R-required (left failing; agg1 class B, cluster PATH-NAME)
             "Partial move from (temporary 2) to n",
         ],
         must_not_contain: &[
@@ -13036,9 +13029,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // restricts t.1.1 until x's last use.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "x immutably borrows t.1.0"
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "x immutably borrows t.1.0. The borrow checker also checks the unreachable pattern path, so t.1.0 is read-only while the borrow is live.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D57 (agg1): migrated; the fact is stated in current words; was "x immutably borrows t.1.0. The borrow checker also checks the unreachable pattern path, so t.1.0 is read-only while the borrow is live."
+            "t.1.0's resource is immutably borrowed by x; t.1.0 is read-only while the borrow is live",
+            // D39/D57: R-required (left failing; agg1 class B, cluster OR-PAT-UNREACHABLE-LEND)
             "x immutably borrows t.1.0. The borrow checker also checks the unreachable pattern path, so t.1.1 is read-only while the borrow is live.",
         ],
         must_not_contain: &[
@@ -13169,10 +13162,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1): "Mutable borrow from k to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one"
             "s's resource is immutably borrowed by w; s is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "k's value is mutably borrowed by w; k can't be used while the borrow is live"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster PATH-NAME)
             "Immutable borrow from s to y.e.part: y.e.part is a reference that came with the value moved out of w into y.e",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Mutable borrow from k to y.m: y.m is a reference that came with the value moved out of w into y",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Mutable borrow from k to y.m: y.m is a reference that came with the value moved out of w into y"
+            "On the Some(y) path: field m of the Some payload of w travels with the moved value into y.m",
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "If y.e.part holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "If y.m holds a mutable borrow affecting k, that borrow ends here. It no longer restricts access to k. Ending the borrow doesn't move the value"
         ],
@@ -13230,8 +13223,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,TRANSFER): "Copy of the value inside the Option checked_mul() returns to m"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,TRANSFER): "Copy of the value inside the Option last() returns to w"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT): "Copy of the value inside the Ok that map() returns to d"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "Copy to n",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Copy to n"
+            "Copy from field 1 of the value returned by pair to n",
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "len receives the value len() returns"
         ],
         must_not_contain: &[
@@ -13255,8 +13248,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "Move from b to x"
             "x acquires ownership of a resource",
-            // D39/D57: R-required (left failing): census records it as missing (MOVE.R3:name)
-            "c's resource is moved into the temporary tuple (a, (b, c))",
+            // D57 (agg1): migrated; the fact is stated in current words; was "c's resource is moved into the temporary tuple (a, (b, c))"
+            "c's resource is moved to a tuple",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (a, (b, c)) is dropped here, at the end of the match, and with it c's resource"
             "b goes out of scope. No resource is dropped.",
             "c goes out of scope. No resource is dropped.",
@@ -13345,14 +13338,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // into a temporary").
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1; MOVE.R1,R3): "u's resource is moved into the temporary tuple (s, u)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "u.0's resource moves out of the temporary tuple (s, u) into x when the pattern matches.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "u.0's resource moves out of the temporary tuple (s, u) into x when the pattern matches."
+            "u.0 goes into the temporary created by (s, u), and x takes it from there",
             // D39/D57: retired; covered by the contract census (INIT.R1; MOVE.R1,R3): "u.1's resource is moved into the temporary tuple (s, u)"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (s, u) is dropped here, at the end of the match, and with it u.1's resource"
             // D39/D57: retired; covered by the contract census (MOVE.R3): "u.0 goes out of scope. No resource is dropped."
             // D39/D57: retired; covered by the contract census (MOVE.R3): "u.1 goes out of scope. No resource is dropped."
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "b's resource moves out of the temporary tuple (a, (b, c)) into y when the pattern matches.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "b's resource moves out of the temporary tuple (a, (b, c)) into y when the pattern matches."
+            "Move from b to the value being prepared for y",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (a, (b, c)) is dropped here, at the end of the match, and with it c's resource"
             "c goes out of scope. No resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (s2, v) is dropped here, at the end of the match, and with it v.1's resource"
@@ -13398,8 +13391,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE,TRANSFER; INIT.R1; MOVE.R1,R3): "a's resource is moved into the temporary tuple (a, b)"
             // D39/D57: retired; covered by the contract census (INIT.R1; MOVE.R1,R3): "a.n's resource is moved into the temporary tuple (a, b)"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "a.n travels with a when it moves out of the temporary tuple (a, b) into x, becoming x.n.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a.n travels with a when it moves out of the temporary tuple (a, b) into x, becoming x.n."
+            "The value previously taken from a.n travels with the moved value into x.n",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (a, b) is dropped here, at the end of the match, and with it b's resource"
             "a goes out of scope. No resource is dropped.",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "a.n goes out of scope. No resource is dropped."
@@ -13603,12 +13596,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "return_tail_tied_params",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster TIED-UNRETURNED)
             "x isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
+            "On the Else path: x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
+            // D57 (agg1): migrated; the fact is stated in current words; was "y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
+            "On the If path: y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // intR5 D39: migrated; lfE (intR4) joins the return's two notes into one sentence, both clauses true (which's x; pick's says the same with "(on the If path)")
             "a reference from x is returned to the caller; the data it points to is not copied; the borrow continues in the returned value",
             // intR5 D39: migrated; lfE (intR4) joins the return's two notes into one sentence, both clauses true (which's y)
@@ -13820,13 +13813,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "return_reborrow_tail_784",
         must_contain: &[
             "a reference to self.s, reborrowed through self, is returned to the caller; the data it points to is not copied",
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
-            "a reference to self.v[0], reborrowed through self, is returned to the caller; the data it points to is not copied",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a reference to self.v[0], reborrowed through self, is returned to the caller; the data it points to is not copied"
+            "A reference into self.v (from the indexing self.v[0]), reborrowed through self, is returned to the caller; the data it points to is not copied",
             "a mutable reference to self.s, reborrowed through self, is returned to the caller; the data it points to is not copied",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster TIED-UNRETURNED)
             "other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
+            "On the Else path: self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,H1): "other's immutable borrow ends"
         ],
         must_not_contain: &[
@@ -13891,8 +13884,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from String::from to the caller",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT): "Move from make to the caller. The caller receives a Some value holding the resource make() returns"
             "Move from Box::new to the caller",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from make to (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from make to (temporary)"
+            "A temporary holds the value of Some(make())",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "This temporary takes the value that make returns, which is moved into it. Rust drops the temporary as soon as its statement (or enclosing expression) is done"
         ],
         must_not_contain: &[
@@ -13928,8 +13921,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVE.R1,R3; MOVEIN.R1,R2): "Move from f to x"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVE.R1; MOVEIN.R1,R2): "Move from g to x"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVE.R1; MOVEIN.R1,R2): "Move from h to x"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Before this arm, f's resource is moved into the temporary value Some(f)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Before this arm, f's resource is moved into the temporary value Some(f)"
+            "f's resource is moved to a Some value",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary value Some(f) is dropped after this arm, when the match ends, and with it f's resource"
             // `Some(x)` always matches `Some(h)`: no else path (#981)
             "h goes out of scope. No resource is dropped.",
@@ -14205,24 +14198,24 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "field_write_through_ref_column",
         must_contain: &[
             // Assignments read like plain assignment, through the place.
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "s.n is assigned a new value through r.n",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "s.n is assigned a new value through r1.n",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "s.n is assigned a new value through r2.n",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "s.n is assigned a new value through r4.n",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "s.n is assigned a new value through (*r5).n",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "s.inner.n is assigned a new value through r6.inner.n",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.n is assigned a new value through r.n"
+            "r.n is assigned a new value through r; this changes s's resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.n is assigned a new value through r1.n"
+            "r1.n is assigned a new value through r1; this changes s's resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.n is assigned a new value through r2.n"
+            "r2.n is assigned a new value through r2; this changes s's resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.n is assigned a new value through r4.n"
+            "r4.n is assigned a new value through r4; this changes s's resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.n is assigned a new value through (*r5).n"
+            "r5.n is assigned a new value through r5; this changes s's resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.inner.n is assigned a new value through r6.inner.n"
+            "r6.inner.n is assigned a new value through r6, changing s.inner.n",
             // `+=` is an in-place update.
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "s.n's value is modified through r7.n",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s.n's value is modified through r7.n"
+            "s.n is modified through r7 (at r7.n)",
             // The reference's own dots are still true.
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "r.n is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "r.n is assigned a new value"
+            "r.n is assigned a new value through r; this changes s's resource",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "r4.n is assigned a new value"
             // D39/D57: migrated (template insert); was "c.n is assigned a new value"
             "c.n is assigned a new value through c in the caller's value",
@@ -14252,10 +14245,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "element_write_in_arm",
         must_contain: &[
             // `+=` is an in-place update of the element.
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "v's resource is modified through v[0]",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "a's value is modified through a[1]",
+            // D57 (agg1): migrated; the fact is stated in current words; was "v's resource is modified through v[0]"
+            "v's resource is modified through v[0], only if indexing succeeds",
+            // D57 (agg1): migrated; the fact is stated in current words; was "a's value is modified through a[1]"
+            "An element of a is assigned a new value; the rest of a is unchanged",
             // `=` assigns to the place `v[1]`.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE): "v[1] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "a[2] is assigned a new value"
@@ -15813,8 +15806,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial copy from opt to x"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R3; INIT.R1,R2): "x is initialized with a copy of a value inside opt"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "a value inside opt is copied"
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial copy from o to w",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial copy from o to w"
+            "Copy from the Some payload of o to w",
             // D39/D57: retired; covered by the contract census (INIT.R2; NOTE.CHECKED): "The following applies only if the pattern matches. w is initialized with a copy of a value inside o"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R3; INIT.R1,R2): "n is initialized with a copy of a value inside f"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "a value inside f is copied"
@@ -16040,13 +16033,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (INIT.R2; NOTE.CHECKED): "The following applies only if the pattern matches. y is initialized with a copy of the value a reference inside orr points to"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "the value a reference inside orr points to is copied"
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Copy from orr to y",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Copy from orr to y"
+            "Copy from the value pointed to by the Some payload of orr to y",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "u is initialized with a copy of the value a reference inside orr points to"
-            // D39/D57: R-required (left failing): census records it as missing (ARROW.R2:pointee)
-            "Copy from orr to u",
-            // D39/D57: R-required (left failing): census records it as missing (ARROW.R2:pointee)
-            "Copy from orr to c",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Copy from orr to u"
+            "Copy from the value pointed to by the Some payload of orr to u",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Copy from orr to c"
+            "Copy from the value pointed to by the Some payload of orr to c",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "a is initialized with a copy of a value inside the value a reference inside op points to"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "b is initialized with a copy of a value inside the value a reference inside op points to"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "k is initialized with a copy of the value a reference inside s points to"
@@ -16054,8 +16047,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1): "x is initialized with a copy of the value pointed to by the reference inside the Option get() returns"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,TRANSFER): "Copy of the value pointed to by the reference inside the Option get() returns to x"
             // D39/D57: retired; covered by the contract census (NOTE.CHECKED): "The following applies only if the pattern matches. w is initialized with a copy of the value pointed to by the reference inside the Option last() returns"
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Copy of the value pointed to by the reference inside the Option last() returns to w",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Copy of the value pointed to by the reference inside the Option last() returns to w"
+            "w receives a copy of the value the Some payload of the value returned by v.last points to",
         ],
         must_not_contain: &[
             "is initialized with a copy of orr",
@@ -16469,8 +16462,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // (`*bp = P { .. }`, whose old bp.b is dropped at the write).
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2): "*bm acquires ownership of a new resource. Its previous bm.0 was moved out earlier. The previous value needs no further drop at this store."
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from String::from to bm.0",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from String::from to bm.0"
+            "Move from the value returned by String::from to field 0 of *bm",
             "bm.1 is assigned a new value",
             "bm.0 goes out of scope. Its resource is dropped.",
             "bm goes out of scope. Its resource is dropped.",
@@ -16612,8 +16605,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "*w is assigned a new value through w; this changes words's resource",
             "words's resource is no longer mutably borrowed",
             "Mutable borrow from names to e",
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "*e is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*e is assigned a new value"
+            "*e is assigned a new value through e; this changes names's resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1): "If e holds a mutable borrow affecting names, that borrow ends here. It no longer restricts access to names"
             "names's resource is no longer mutably borrowed",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Immutable borrow from t to refs"
@@ -16622,11 +16615,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t's resource is no longer immutably borrowed",
             "If refs holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "a's resource is no longer immutably borrowed",
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "*q is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*q is assigned a new value"
+            "*q is assigned a new value through q; this changes tags's resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,R1,R2): "v's mutable borrow of tags ends. This borrow no longer restricts access to tags. Ending the borrow doesn't move the resource"
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "*m is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*m is assigned a new value"
+            "*m is assigned a new value through m; this changes the value x points to",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,R1,R2): "x's mutable borrow of the reference slot z ends. This borrow no longer restricts access to the reference slot z. Ending the borrow doesn't move the value"
         ],
         must_not_contain: &[
@@ -17007,9 +17000,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "(temporary 2) goes out of scope at the end of the block: a let borrowed it, so it was kept alive past the end of its statement. It is dropped here."
             // D39/D57: migrated (template to-into+temp-receives); was "Move from String::from to (temporary 3)"
             "The value String::from returns is moved into (temporary 3), which holds it",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "(temporary 3) acquires ownership of a resource. This temporary value is borrowed by a let, \
-             so it lives until the end of the enclosing block, not just to the end of the statement",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(temporary 3) acquires ownership of a resource. This temporary value is borrowed by a let, so it lives until the end of the enclosing block, not just to the end of the statement"
+            "(temporary 3), the temporary created by String::from(\"s\"), is dropped here. A let binding extended its lifetime beyond its statement",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "(temporary 3) goes out of scope at the end of the block: a let borrowed it, so it was kept alive past the end of its statement. It is dropped here."
             // D39/D57: migrated (template to-into+temp-receives); was "Move from String::from to (temporary 4)"
             "The value String::from returns is moved into (temporary 4), which holds it",
@@ -17046,10 +17038,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary String is dropped at the end of this statement"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make to (temporary 3)"
             "The value make returns is moved into (temporary 3), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 3) to m",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves what (temporary 3) holds into m; nothing that needs dropping is left in (temporary 3)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 3) to m"
+            "On the If let path: Move from the value returned by make to m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves what (temporary 3) holds into m; nothing that needs dropping is left in (temporary 3)"
+            "(temporary 3)'s value is moved into a tuple; what isn't moved out of it later is dropped with that tuple",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary String is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), and with it everything in it: the pattern didn't match, so it moved nothing out"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make to (temporary 4)"
             "The value make returns is moved into (temporary 4), which holds it",
@@ -17129,10 +17121,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // freed), a struct field (`P { a: Some(a), .. }`: p.b is still
         // dropped), and a Copy value copied out of a part.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Move from t.0 to s",
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Copy from t.1 to n",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Move from t.0 to s"
+            "Move from the Some payload of t.0 to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Copy from t.1 to n"
+            "Copy from t.1 to n",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "t.0 goes out of scope. No value inside t.0 remains to drop here. No resource is dropped. None carries no payload."
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
             "t goes out of scope. No resource is dropped. For t.0's Some variant, the String payload was moved out.",
@@ -17146,8 +17138,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.C1,R1,R2): "p.a goes out of scope. No value inside p.a remains to drop here. No resource is dropped. None carries no payload."
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
             "p goes out of scope. No value inside p.a remains to drop here. p.b is dropped. For p.a's Some variant, the String payload was moved out.",
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial copy from u.0 to k",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial copy from u.0 to k"
+            "Copy from the Some payload of u.0 to k",
             // D39/D57: retired; covered by the contract census (INIT.R2; NOTE.CHECKED): "The following applies only if the pattern matches. k is initialized with a copy of a value inside u.0"
         ],
         must_not_contain: &[
@@ -17475,10 +17467,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "This temporary takes the value of x, which is moved into it"
             // #1386: s takes x's String out of the literal's temporary,
             // whose column forks: one drop on each path.
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary) to s",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary)'s value into s; (temporary) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to s"
+            "Partial move from (temporary) to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary)'s value into s; (temporary) keeps the rest"
+            "Partial move from (temporary) to s",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped when the block of this `if let` ends (its pattern matched), and with it whatever the pattern didn't move out of it"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped before the `else` block of this `if let` runs, and with it everything in it: the pattern didn't match, so it moved nothing out"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "A temporary holds the value that make_q returns. Its field name is moved out of it, into the temporary tuple (y, make_q().name); nothing takes the rest, which is dropped with the temporary"
@@ -17487,10 +17479,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Q is dropped at the end of this statement, and with it everything in it but its field name, which was moved into the temporary tuple (w, make_q().name): if no pattern takes name out of the tuple, it is dropped with the tuple, at the same time"
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "v's resource is moved into a temporary that this `let`-`else` examines; the temporary is dropped as soon as the pattern has been matched against it (before the `else` block runs, if it doesn't match)"
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "This temporary takes the value of v, which is moved into it"
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial move from (temporary 4) to a",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves (temporary 4)'s value, or part of it, into a",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial move from (temporary 4) to a"
+            "Partial move from (temporary 4) to a",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves (temporary 4)'s value, or part of it, into a"
+            "Part of (temporary 4)'s value is moved out into a; (temporary 4) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (Option<String>, String) is dropped as soon as the pattern has been matched against it (before the `else` block runs, if it doesn't match), and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
         ],
         must_not_contain: &[
@@ -17708,15 +17700,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // first in the dot. (The `get_mut` row test below pins which
         // column each text is on.)
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "v's resource is modified through v.get_mut(0).unwrap()",
+            // D57 (agg1): migrated; the fact is stated in current words; was "v's resource is modified through v.get_mut(0).unwrap()"
+            "v's resource is modified through *v.get_mut(0).unwrap()",
             "v's resource is modified through x",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R2): "*y is assigned a new value"
             "v's resource is modified through e",
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "*m.get_mut(…).unwrap() is assigned a new value",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "The old value at *names.get_mut(0).unwrap() is dropped and the replacement is stored there",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*m.get_mut(…).unwrap() is assigned a new value"
+            "*m.get_mut(\"k\").unwrap() is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The old value at *names.get_mut(0).unwrap() is dropped and the replacement is stored there"
+            "The old value at *names.get_mut(0).unwrap() is dropped and the value String::from returns is stored there",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT): "Move from String::from to *names.get_mut(0).unwrap()"
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1): "The old value at *n is dropped and the replacement is stored there"
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1): "The old value at *it is dropped and the replacement is stored there"
@@ -17985,8 +17977,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C1,C2,C3,R1,R2): "x is no longer borrowed by look, but is still immutably borrowed by refs"
             "x is no longer immutably borrowed",
             "If refs holds a shared borrow affecting the reference slot x, that borrow ends here. It no longer restricts access to the reference slot x",
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
-            "m is mutably borrowed by muts; m can't be used while the borrow is live",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m is mutably borrowed by muts; m can't be used while the borrow is live"
+            "Mutable borrow from m to muts (via push)",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "muts holds a resource that mutably borrows m's value (muts isn't a reference itself)"
             "m is no longer mutably borrowed",
             "If muts holds a mutable borrow affecting the reference slot m, that borrow ends here. It no longer restricts access to the reference slot m",
@@ -18089,7 +18081,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1): "u was moved before the loop ended: the condition moves u to first before it can turn out false, so the while loop ends after that move, and u can't be used after the loop"
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "v was moved before the loop ended: the condition moves v to z before it can turn out false, so the while loop ends after that move, and v can't be used after the loop"
             "v goes out of scope. No resource is dropped.",
-            // D39/D57: R-required (left failing): census records it as missing (OWN.C3:maybe_why)
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "q may have been moved: when the condition moves q to w and then turns out false, the while loop ends after that move, so q can't be used after the loop",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "q acquires ownership of a new resource. Its previous resource is dropped here only if q still holds it (Rust tracks this with a runtime drop flag)."
         ],
@@ -18149,13 +18141,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // …". Checked with a `Drop`-printing type (and the Box's address
         // is unchanged).
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "The old value at *bx is dropped and the replacement is stored there",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The old value at *bx is dropped and the replacement is stored there"
+            "**rb is assigned a new value through rb, changing *bx; the old value is dropped and the new one stored there",
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1,R2): "The old value at **rb is dropped and the replacement is stored there"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from String::from to **rb",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "The old value at *cx is dropped and the replacement is stored there",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from String::from to **rb"
+            "Move from the value returned by String::from to **rb",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The old value at *cx is dropped and the replacement is stored there"
+            "***rrc is assigned a new value through *rrc, changing *cx; the old value is dropped and the new one stored there",
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1,R2): "The old value at ***rrc is dropped and the replacement is stored there"
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1,R2): "The old value at **p is dropped and the replacement is stored there"
         ],
@@ -18417,8 +18409,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // from make, the temporary one dot owning nothing).
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (temporary) to r"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)"
+            "Part of (temporary)'s value is moved out into r; nothing that needs dropping is left in (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Option<String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
             // lfI (K17): the arrow "Move from w to v" ended at a v dot on the
             // `match Wrapper(w)` row saying "v acquires ownership" before the
@@ -18621,11 +18613,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "ORIGIN.x is copied out of ORIGIN's value"
             "Copy from PRIMES[1] to p",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "PRIMES[1] is copied out of PRIMES's value"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-LEND)
             "HITS's value is immutably borrowed by fetch_add",
-            // D39/D57: R-required (left failing): needs the copy (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
             "TOTAL's value is copied",
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
             "TOTAL is assigned a new value",
             "PRIMES is a static: it lives for the whole program and is never dropped",
         ],
@@ -18670,9 +18662,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "w[0] is copied out of w's resource and returned to the caller"
             "w goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "w[1] is copied out of w's resource and returned to the caller"
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-RETURN)
             "PRIMES[0] is copied out of PRIMES's value and returned to the caller",
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-RETURN)
             "ORIGIN.x is copied out of ORIGIN's value and returned to the caller",
         ],
         must_not_contain: &[
@@ -18698,7 +18690,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R2,R3): "a reference to PRIMES[0] is returned to the caller; the data it points to is not copied. PRIMES is a static, so the borrow can last for the whole program"
             // D39/D57: retired; covered by the contract census (ARROW.R2,R3): "a reference to ORIGIN.x is returned to the caller; the data it points to is not copied. ORIGIN is a static, so the borrow can last for the whole program"
             // D39/D57: retired; covered by the contract census (ARROW.R2,R3): "a reference to ODDS is returned to the caller; the data it points to is not copied. ODDS is a static, so the borrow can last for the whole program"
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-CLAUSE)
             "PRIMES is a static: it lives for the whole program and is never dropped",
         ],
         must_not_contain: &[
@@ -18820,8 +18812,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "f was moved: the condition moves f to x before it can turn out false, so the move has happened even when the body is skipped, and f can't be used after the if. When the condition fails after that move, x goes out of scope and its resource is dropped."
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "f goes out of scope. No resource is dropped. f was moved or dropped on every path through the conditional that reaches this point."
             // #1966 r53 (b): the operand moves into the scrutinee once, at the match head, before the test; each arm's dot reports that move as having happened before the arm (the head's own dot says it happens before the arms execute).
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Before this arm, s's resource is moved into the temporary tuple (f, s)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Before this arm, s's resource is moved into the temporary tuple (f, s)"
+            "s's resource is moved to a tuple",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "s was moved: the condition moves s into the temporary tuple (f, s) before it can turn out false, so the move has happened even when the body is skipped, and s can't be used after the if. When the condition fails, the temporary tuple (f, s) is dropped, and with it s's resource."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (f, s) is dropped here, at the end of the if branch, and with it s's resource"
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "s goes out of scope. No resource is dropped. s was moved or dropped on every path through the conditional that reaches this point."
@@ -18943,9 +18935,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from f to x",
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "f goes out of scope. No resource is dropped. f was moved or dropped on every path through the conditional that reaches this point."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to g. At the entry to the borrow checker's imaginary path, g is the owner of the resource",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to g. At the entry to the borrow checker's imaginary path, g is the owner of the resource"
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-JOIN)
             "g still holds its value at runtime. The borrow checker considers a move on an unreachable path, so g can't be used here",
             "g goes out of scope. Its resource is dropped.",
             "Move from p to x",
@@ -18953,22 +18944,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (p, q) is dropped here, at the end of the if branch, and with it q's resource"
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "p goes out of scope. No resource is dropped. p was moved while evaluating the scrutinee, before the pattern matched."
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "q goes out of scope. No resource is dropped. q was moved while evaluating the scrutinee, before the pattern matched."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r is the owner of the resource",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r is the owner of the resource"
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-JOIN)
             "r still holds its value at runtime. The borrow checker considers a move on an unreachable path, so r can't be used here",
             "r goes out of scope. Its resource is dropped.",
             "Move from s1 to y",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVEIN.R1,R2): "y acquired ownership of a resource in the matching arm, which always runs"
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "s1 goes out of scope. No resource is dropped: s1 was moved or dropped in every branch above that reaches this point."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to s2. At the entry to the borrow checker's imaginary path, s2 is the owner of the resource",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to s2. At the entry to the borrow checker's imaginary path, s2 is the owner of the resource"
             "s2 still holds its value at runtime. The borrow checker considers a move on an unreachable path, so s2 can't be used here",
             "s2 goes out of scope. Its resource is dropped.",
             "y goes out of scope. Its resource is dropped.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-ELSE-NOTE)
             "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to h. At the entry to the borrow checker's imaginary path, h is the owner of the resource",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-ELSE-NOTE)
             "h keeps its value at runtime. The unreachable else arm would replace its value. The borrow checker allows h to be used after the conditional",
             "h goes out of scope. Its resource is dropped.",
             // control: `Some(x)` can fail, so the else runs when o is None
@@ -19023,8 +19012,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "Move from x to v"
             "x goes out of scope. No resource is dropped.",
             "Move from y to w",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The `if let` pattern always matches. When the matching arm yields a value, the let binding gives that value to w after the conditional",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `if let` pattern always matches. When the matching arm yields a value, the let binding gives that value to w after the conditional"
+            "Move from y to w",
             "y goes out of scope. No resource is dropped.",
             "h goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "Move from z to u"
@@ -19074,8 +19063,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // w (p's String) and r are dropped at the `return` too (#1004)
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1): "w goes out of scope. Its resource is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "r goes out of scope. Its resource is dropped."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r is the owner of the resource",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r is the owner of the resource"
             "Move from s to t",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "s goes out of scope. No resource is dropped."
         ],
@@ -19647,8 +19635,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "t acquires ownership of a new resource. Its previous resource is dropped here only if t still holds it (Rust tracks this with a runtime drop flag)."
             "x goes out of scope. x.name may have been moved out above, so it's dropped here only if x.name still holds it (Rust tracks this with a runtime drop flag).",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "s may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when s is assigned again (or, if s is never assigned again, when s goes out of scope)."
-            "p may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p is assigned again (or, if p is never assigned again, when p goes out of scope).",
-            "p.name may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p.name is assigned again (or, if p.name is never assigned again, when p.name goes out of scope).",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's as..."
+            "p may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p.name may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it..."
+            "p.name may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again)",
         ],
         must_not_contain: &[
             "s acquires ownership of a new resource; its previous resource is dropped",
@@ -19682,9 +19672,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Checked with rustc and a `Drop`-printing type: c = false /
         // true, loops 0, 1, 2, 3 times round.
         must_contain: &[
-            "s may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when s is assigned again (or, if s is never assigned again, when s goes out of scope).",
-            "p may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p is assigned again (or, if p is never assigned again, when p goes out of scope).",
-            "p.name may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when p.name is assigned again (or, if p.name is never assigned again, when p.name goes out of scope).",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's as..."
+            "s may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's as..."
+            "p may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p.name may have no value after the loop: it may have none where the loop starts, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it..."
+            "p.name may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "s acquires ownership of a new resource. Its previous resource is dropped here only if s still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "p acquires ownership of a new resource. Its previous resource is dropped here only if p still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if the loop above assigned s or no branch above moved it (Rust tracks this with a runtime drop flag)."
@@ -19918,8 +19911,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3): "e has no further use of this reference on this path. The iterator still keeps the collection borrowed. e holds a mutable reference, which allows reading and writing its referent while in use."
             "y no longer borrows the resource t points to",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "t's mutable borrow ends"
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "The old value at *u is dropped and the replacement is stored there",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The old value at *u is dropped and the replacement is stored there"
+            "*q is assigned a new value through q, changing *u in the caller's value; the old value is dropped and the new one stored there",
             // D39/D57: retired; covered by the contract census (WRITE.C1,R1,R2): "The old value at *q is dropped and the replacement is stored there"
             "the value n points to is modified through x",
             "x no longer borrows the value n points to",
@@ -19947,11 +19940,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "ws[0].n is copied out of ws's resource and returned to the caller"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "os[0].inner.n is copied out of os's value and returned to the caller"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "ps[0].y is copied out of the value ps points to and returned to the caller"
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-RETURN)
             "PTS[1].y is copied out of PTS's value and returned to the caller",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "a mutable reference to TOTAL is returned to the caller; the data it points to is not copied. TOTAL is a static, so the borrow can last for the whole program"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "a mutable reference to GRID[1][0] is returned to the caller; the data it points to is not copied. GRID is a static, so the borrow can last for the whole program"
-            // D39/D57: R-required (left failing): needs what the caller receives: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-RETURN)
             "GRID[1][0] is copied out of GRID's value and returned to the caller",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "a mutable reference to ps[0].x, reborrowed through ps, is returned to the caller; the data it points to is not copied"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "a reference to rows[1].y, reborrowed through rows, is returned to the caller; the data it points to is not copied"
@@ -20032,8 +20025,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "h goes out of scope. Its resource is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "The selected branch produces a result. The assignment stores it in x after the branches join."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "After the store, x owns its new value."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "On the path that returns from the function, this assignment never runs.",
+            // D57: retired; D39: optional narration (contract D10/D47: an exit's tail is stated on its own route): on the `return` path x's marks say "If the function returns through the `return` at L43, x goes out of scope here; x's resource is dropped here", and the reassignment's mark is after the join, which that path never reaches: "On the path that returns from the function, this assignment never runs."
             // `y = if c { y } else { m }`: the shared store tests whether y moved into its RHS
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1): "y acquires ownership of a new resource; its previous resource is dropped. Rust tracks this with a runtime drop flag."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "m goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag)."
@@ -20063,10 +20055,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from f to a",
             "Move from h to a",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from g to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from k to (temporary 2)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from g to (temporary)"
+            "g's resource is moved to a tuple (on the If path)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from k to (temporary 2)"
+            "k's resource is moved to a tuple (on the Else path)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of g. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of k. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String), built by the literal on the right of the let, is dropped at the end of this statement. What the pattern didn't bind by value stays in it and is dropped with it"
@@ -20074,10 +20066,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "k goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R2; MOVE.R1,R3): "Move from q to b"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R2; MOVE.R1,R3): "Move from s to b"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from p to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from r to (temporary 2)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from p to (temporary)"
+            "p's resource is moved to a tuple",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from r to (temporary 2)"
+            "r's resource is moved to a tuple",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of p. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value of r. No `ref` binding borrows from it, so Rust drops it at the end of this statement"
         ],
@@ -20511,7 +20503,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // says so, as at a let-chain's else branch (#688). main drew the
         // guard's events in its own arm only.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "v may have been borrowed: when the guard on line 5 lends v to push and len and then turns out false, matching goes on with the next pattern. By then, v may have been changed by push.",
             "v goes out of scope. Its resource is dropped.",
         ],
@@ -20531,7 +20523,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // to a variable declared outside the condition … aren't supported yet").
         // Each end's row is pinned by `chain_reference_borrows_end_on_each_path`.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition turned out false before assigning &s to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20560,7 +20552,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // t's loan still ends at the write (`t.push(..)` in the body compiles).
         // main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition turned out false before assigning &s to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20583,7 +20575,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // condition lends it to, #688) and b's ends where the else branch
         // starts. main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the body is skipped but the assignment has happened, so after the if r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition turned out false before assigning &s to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20605,7 +20597,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // use there (`r.push('?')`): using s or t before it is E0499/E0502.
         // main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the condition assigns &mut s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &mut s to r before turning out false, s's resource is mutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s can't be used while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer mutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &mut s to r)"
@@ -20626,7 +20618,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // t's loan ends at the write. main refused the program ("match guards
         // that assign a new reference … aren't supported yet").
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the guard on line 7 assigns &s to r and then turns out false, matching goes on with the later arms after that assignment, so here r points to s or to t (the borrow checker counts every later arm as one that may run after a failed guard)",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 turned out false before assigning &s to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20647,7 +20639,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the match: s and t stay borrowed through the later arm and after the
         // match, to that read. main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the guard on line 7 assigns &s to r and then turns out false, matching goes on with the later arms after that assignment, so here r points to s or to t (the borrow checker counts every later arm as one that may run after a failed guard)",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 turned out false before assigning &s to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20883,16 +20875,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // let` chains that assign a new reference … aren't supported yet").
         // Rows: `chain_call_reference_borrows_end_on_each_path`.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the condition assigns first(&v) to r and then turns out false, the else branch runs after that assignment, so here r points into v or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points into v or to t here. If the condition assigned first(&v) to r before turning out false, v's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats v as borrowed either way: v is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points into v or to t here. If the condition turned out false before assigning first(&v) to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so v's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned first(&v) to r)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so t's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned first(&v) to r)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "q may have been assigned a new reference: when the condition assigns s.as_str() to q and then turns out false, the else branch runs after that assignment, so here q points into s or into u",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "q's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned s.as_str() to q)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "p may have been assigned a new reference: when the condition assigns &w[0] to p and then turns out false, the body is skipped but the assignment has happened, so after the if p points into w or to u",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "w's resource may be immutably borrowed by p (p points into w or to u); either way, w is read-only until p's borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "p's borrow ends here, so u's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &w[0] to p)"
@@ -20909,7 +20901,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // later arm starts with r pointing into v or to t, both borrowed to r's
         // last use there. main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the guard on line 11 assigns first(&v) to r and then turns out false, matching goes on with the later arms after that assignment, so here r points into v or to t (the borrow checker counts every later arm as one that may run after a failed guard)",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points into v or to t here. If the guard on line 11 turned out false before assigning first(&v) to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends here, so v's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the guard on line 11 had assigned first(&v) to r)"
@@ -20929,14 +20921,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // after the `if`: c, d and t stay borrowed to that read (`c.push` /
         // `t.push` before it are E0502, after it compile). main refused both.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s, into a or into b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s, into a or into b here. If the condition turned out false before assigning &s to r, a's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats a as borrowed either way: a is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s, into a or into b here. If the condition turned out false before assigning &s to r, b's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats b as borrowed either way: b is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so a's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so b's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "q may have been assigned a new reference: when the condition assigns longest(&c, &d) to q and then turns out false, the else branch runs after that assignment, so here q points into c, into d or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "c's resource may be immutably borrowed by q (q points into c, into d or to t); either way, c is read-only until q's borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "d's resource may be immutably borrowed by q (q points into c, into d or to t); either way, d is read-only until q's borrow ends"
@@ -20955,7 +20947,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // no column. On the else path r points to s or to the literal; s is
         // borrowed to the else's `println!` either way. main refused it.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to a string literal",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to a string literal here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
@@ -21034,8 +21026,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from s to t: top's signature gives the reference it returns the same lifetime as the references stored in names"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s's resource is immutably borrowed by t; s is read-only while the borrow is live"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from row to h: inner's signature gives the reference it returns the same lifetime as the references stored in rows",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from row to h: inner's signature gives the reference it returns the same lifetime as the references stored in rows"
+            "The borrow checker keeps row borrowed while h is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Immutable borrow from row to k: inner's signature gives the reference it returns the same lifetime as the references stored in rows"
         ],
         must_not_contain: &[
@@ -21070,8 +21062,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c's resource is immutably borrowed by arr; c is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "arr holds a value that immutably borrows c's resource (arr isn't a reference itself)"
             // #1096
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from e to shelf.items, stored in shelf.items by push; shelf.items isn't a reference, but its value now holds one",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from e to shelf.items, stored in shelf.items by push; shelf.items isn't a reference, but its value now holds one"
+            "Immutable borrow from e to shelf.items (via push)",
             // D39/D57: retired; covered by the contract census (INIT.R1; LEND.R1,R2,R3): "shelf.items holds a resource that immutably borrows e's resource (shelf.items isn't a reference itself)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "first is a reference copied out of shelf.items. It holds a shared reference. The borrow checker keeps e borrowed while first is in use."
             // D39/D57: retired; covered by the contract census (OWN.C1,R1,R2): "e's resource is being shared by one or more variables. e stays borrowed while first is in use. e is read-only while the borrow is live"
@@ -21380,8 +21372,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "self.other's resource is immutably borrowed by it; self.other is read-only while the borrow is live"
             "self.other is mutably borrowed by the `for` loop's iterator; self.other can't be used until the loop ends",
             "the `for` loop's iterator no longer borrows self.other",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from self.other to l: pick's signature gives the reference it returns the same lifetime as both arguments. The code in pick has return paths from both tied inputs. At the caller, both stay borrowed while l is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from self.other to l: pick's signature gives the reference it returns the same lifetime as both arguments. The code in pick has return paths from both tied inputs. At the caller, b..."
+            "self.other is immutably borrowed by pick through self, then kept borrowed by l",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; LEND.R1,R2,R3): "Mutable borrow from r.other to pairs: zip's signature gives the value it returns the same lifetime as the references carried by its receiver and its argument. At the caller, both stay borrowed while pairs is in use; pairs isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1): "r.other's resource is no longer mutably borrowed"
             // D39/D57: retired; covered by the contract census (WRITE.R1,R2): "the resource self points to is modified through self.n"
@@ -21526,8 +21518,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "self holds a mutable reference. The borrow checker treats self.n as immutably borrowed here. These places stay borrowed while g is in use. Dropping g can also use the borrow, keeping it live until then",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "self.n's value is immutably borrowed by g; self.n is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R3): "g holds a resource that immutably borrows self.n (g isn't a reference itself)"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from self.n to g: boxed's signature gives the value it returns the same lifetime as its argument; g isn't a reference, but its value holds one",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from self.n to g: boxed's signature gives the value it returns the same lifetime as its argument; g isn't a reference, but its value holds one"
+            "self.n is immutably borrowed by the closure passed to boxed through self, then kept borrowed by g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,R1): "If g holds a shared borrow affecting self.n, that borrow ends here. It no longer restricts access to self.n"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "self.n's value is no longer immutably borrowed"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s's resource is immutably borrowed by g; s is read-only while the borrow is live"
@@ -21620,7 +21612,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
              w, which k captured, is dropped during the call",
             "m is moved into the call (FnOnce::call_once takes its receiver by value). After the move, m cannot be called again unless it is reinitialized. \
              q, which m captured, is dropped during the call",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a Some value holding the value m() returns",
         ],
         must_not_contain: &[
@@ -21668,7 +21660,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1163: a let-chain's else branch after the condition lent `*r`, an
         // i32, to bump: "the value r points to", as r's other dots say.
         must_contain: &[
-            "the value r points to may have been mutably borrowed: when the condition lends it to bump and then turns out false, the else branch runs. By then, the value r points to may have been changed by bump.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the value r points to may have been mutably borrowed: when the condition lends it to bump and then turns out false, the else branch runs. By then, the value r points to may have been changed by bump."
+            "The value r points to may have been mutably borrowed: when the condition lends it to bump and then turns out false, the else branch runs. By then, the value r points to may have been changed by bump (if o matches Some(x))",
         ],
         must_not_contain: &[
             "the resource r points to",
@@ -21828,10 +21821,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1; INIT.R2): "If the `?` here returns early, b's resource is dropped. If the `?` succeeds, nothing happens to b here."
             // D39/D57: retired; covered by the contract census (DROP.C1): "If the `?` here returns early, mixed.s's resource is dropped. If the `?` succeeds, nothing happens to mixed.s here."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1): "If the `?` here returns early, mixed's resource is dropped. If the `?` succeeds, nothing happens to mixed here."
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't x's, x goes out of scope here as the function returns (it has nothing to drop). If it is x's, x's value goes to the caller.",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't y's, y goes out of scope here as the function returns (it has nothing to drop). If it is y's, y's value goes to the caller.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't x's, x goes out of scope here as the function returns (it has nothing to drop). If it is..."
+            "If the function returns through the `return` at L56, x goes out of scope here",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't y's, y goes out of scope here as the function returns (it has nothing to drop). If it is..."
+            "If the function returns through the `return` at L56, y goes out of scope here",
         ],
         must_not_contain: &[
             "returns early, md's resource is dropped",
@@ -21876,10 +21869,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "u.m was moved in at least one branch above, so it can't be used after the branches.",
             "s goes out of scope. s.a was moved out earlier, so no resource is dropped.",
             "t goes out of scope. t.a may have been moved out above, so it's dropped here only if t.a still holds it (Rust tracks this with a runtime drop flag).",
-            // D39/D57: R-required (left failing): census records it as missing (DROP.R2:dropped)
-            "u goes out of scope. Its resource is dropped.",
-            // D39/D57: R-required (left failing): census records it as missing (DROP.R2:dropped)
-            "v goes out of scope. Its resource is dropped.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "u goes out of scope. Its resource is dropped."
+            "u goes out of scope. On this path, u's value is dropped here",
+            // D57 (agg1): migrated; the fact is stated in current words; was "v goes out of scope. Its resource is dropped."
+            "v goes out of scope. On this path, v's value is dropped here",
         ],
         must_not_contain: &[
             "md goes out of scope. Its resource is dropped here only if",
@@ -22137,10 +22130,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "o.inner.tag goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "o.note goes out of scope. Its resource is dropped."
             "w.bio goes out of scope. Its resource is dropped.",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't e.name's, e.name's resource is dropped here as the function returns. If it is e.name's, its resource goes to the caller instead and isn't dropped.",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't e.bio's, e.bio's resource is dropped here as the function returns. If it is e.bio's, its resource goes to the caller instead and isn't dropped.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't e.name's, e.name's resource is dropped here as the function returns. If it is e.name's, ..."
+            "If the function returns through the `return` at L43 when d is false, e goes out of scope. e.bio was moved out earlier, so only e.name is dropped",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't e.bio's, e.bio's resource is dropped here as the function returns. If it is e.bio's, its..."
+            "If the function returns through the `return` at L43 when d is true, e goes out of scope. e.name was moved out earlier, so only e.bio is dropped",
             "b.bio goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "l.bio goes out of scope. Its resource is dropped."
             // #1280: `break l.name` moves l.name only on the iteration
@@ -22432,19 +22425,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1243: `_: String` binds nothing, but f owns the argument until
         // it returns, where it is dropped.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "(parameter) is the value the caller passed to f. The parameter's pattern binds no name, but f owns the value until it returns",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "(parameter 2) is the value the caller passed to f. The parameter's pattern binds no name, but f owns the value until it returns",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "(parameter) goes out of scope. Its resource is dropped.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is the value the caller passed to f. The parameter's pattern binds no name, but f owns the value until it returns"
+            "The value the caller passes for the _ parameter is moved into a parameter that binds no name: f never uses it, and it is dropped when f returns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter 2) is the value the caller passed to f. The parameter's pattern binds no name, but f owns the value until it returns"
+            "The value the caller passes for the _ parameter is moved into a parameter that binds no name: f never uses it, and it is dropped when f returns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) goes out of scope. Its resource is dropped."
+            "(parameter 1) goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "(parameter 2) goes out of scope. Its resource is dropped."
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "(parameter) is the value the caller passed to g. The parameter's pattern binds no name, but g owns the value until it returns",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "(parameter) is the value the caller passed to h. The parameter's pattern binds no name, but h owns the value until it returns",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "(parameter) goes out of scope. Its resource is dropped (including every String it holds).",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is the value the caller passed to g. The parameter's pattern binds no name, but g owns the value until it returns"
+            "The value the caller passes for the _ parameter is copied into a parameter that binds no name: g never uses it",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) is the value the caller passed to h. The parameter's pattern binds no name, but h owns the value until it returns"
+            "The value the caller passes for the _ parameter is moved into a parameter that binds no name: h never uses it, and it is dropped when h returns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(parameter) goes out of scope. Its resource is dropped (including every String it holds)."
+            "(parameter 2) goes out of scope. Its resource is dropped (including every String it holds).",
         ],
         must_not_contain: &[],
     },
@@ -22629,8 +22622,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // prove y.part the holder; was "If y.part holds a shared borrow affecting s2, that borrow ends here"
             "y.part's shared borrow of s2 ends. This borrow no longer restricts access to s2",
             "If x holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the resource",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "o.inner.r is assigned other.r's immutable reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "o.inner.r is assigned other.r's immutable reference"
+            "Move from other.r to o.inner.r, as part of other",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If o.inner.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t"
         ],
         must_not_contain: &["If y.part holds"],
@@ -22850,8 +22843,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from a12 to take_vec",
             "Move from a13 to take_opt",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVE.R1): "Move from a14 to o14"
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from a15 to t15.1",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from a15 to t15.1"
+            "Move from the value previously taken from a15 to field name of the Some payload of field 1 of t15",
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2; MOVE.R1): "a16 is moved into a temporary before indexing. The replacement is stored at v16[0] only if indexing succeeds. An out-of-bounds index panics before the store"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from s17 to *slot"
             "s18's resource is moved to the caller",
@@ -23350,10 +23343,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // r.name)` modify p.name; that is drawn on p.name's column, as
         // `r.age += 1` already is on p.age's. Main put nothing on p.name.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "p.age's value is modified through r.age",
-            // D39/D57: R-required (left failing): needs the write through the reference: not stated, and no census record checks it
-            "p.name's resource is modified through r.name",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p.age's value is modified through r.age"
+            "p.age is modified through r (at r.age)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p.name's resource is modified through r.name"
+            "p's resource is modified through r",
         ],
         must_not_contain: &[],
     },
@@ -23464,11 +23457,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "b1 is passed to store_s by shared reference. store_s may read it; store_s's signature lets it store this reference in r1, so b1 stays borrowed while r1 is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "b2 is passed to store by shared reference. store may read it; store's signature lets it store this reference in r2, so b2 stays borrowed while r2 is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "b3 is passed to store by shared reference. store may read it; store's signature lets it store this reference in r3, so b3 stays borrowed while r3 is in use"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "A shared reference to b4 is passed by value to std::mem::replace; std::mem::replace's signature lets it store this reference in r4, so b4 stays borrowed while r4 is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "A shared reference to b4 is passed by value to std::mem::replace; std::mem::replace's signature lets it store this reference in r4, so b4 stays borrowed while r4 is in use"
+            "b4 is passed to std::mem::replace by shared reference. std::mem::replace may read it; std::mem::replace's signature lets it store this reference in r4, so b4 stays borrowed while r4 is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "b5 is passed to store_s by shared reference. store_s may read it; store_s's signature lets it store this reference in r5, so b5 stays borrowed while r5 is in use"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "A shared reference to b6 is passed by value to std::mem::replace; std::mem::replace's signature lets it store this reference in r6, so b6 stays borrowed while r6 is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "A shared reference to b6 is passed by value to std::mem::replace; std::mem::replace's signature lets it store this reference in r6, so b6 stays borrowed while r6 is in use"
+            "b6 is passed to std::mem::replace by shared reference. std::mem::replace may read it; std::mem::replace's signature lets it store this reference in r6, so b6 stays borrowed while r6 is in use",
             // Q7 (P2-1b, ends from the facts): _old is never used; r6 gives b6 back where it is last used. (_old holds r6's old reference to a: it never pointed to b6.)
             // D39/D57: retired; covered by the contract census (REL.C2): "_old's immutable borrow ends"
             "r6's shared borrow of b6 ends. The borrow checker kept b6 borrowed because r6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
@@ -23548,8 +23541,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "k owns a closure",
             "k goes out of scope",
             "m's resource is moved",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "n takes over m's value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "n takes over m's value"
+            "Move from m to n",
             "n goes out of scope. Its 1 captured resource is dropped.",
         ],
         must_not_contain: &[
@@ -23616,8 +23609,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "set takes a shared borrow through rc. The borrowed value has interior mutability, so its contents can change",
             "add_one takes a shared borrow through rc. The borrowed value has interior mutability, so its contents can change",
             "set takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "get takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change",
+            // D57 (agg1): migrated; the fact is stated in current words; was "get takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change"
+            "The value k points to is immutably borrowed by get",
         ],
         must_not_contain: &[
             "c is passed to set by shared reference",
@@ -23850,19 +23843,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If first holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
             "part's shared borrow of c ends. The borrow checker kept c borrowed because part could refer to it. This borrow no longer restricts access to c" /* bkfix2 2, D78 */,
             "n's shared borrow of p ends. The borrow checker kept p borrowed because n could refer to it. This borrow no longer restricts access to p" /* bkfix2 2, D78 */,
-            // D39/D57: R-required (left failing): census records it as missing (REL.H1:name)
-            "If one holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
+            // D57 (agg1): migrated; the fact is stated in current words; was "If one holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e"
+            "one's shared borrow of e ends. This borrow no longer restricts access to e",
             // kept's last use ends the old borrow on both arms, even
             // when w was repointed. The next pin names kept and w.
             "g's resource is no longer mutably borrowed",
             // first's own borrow is immutable; its use is what keeps a
             // mutably borrowed.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "first stops using its shared reference. The original mutable borrow ends here. If first's shared reference keeps the earlier mutable borrow of a live, that borrow ends here. It no longer restricts access to a"
-            // D39/D57: R-required (left failing): census records it as missing (REL.H1:name)
-            "kept's immutable borrow ends. kept was made through w's mutable borrow of g, which lasts as long as kept is used, so g is mutably borrowed until here",
+            // D57 (agg1): migrated; the fact is stated in current words; was "kept's immutable borrow ends. kept was made through w's mutable borrow of g, which lasts as long as kept is used, so g is mutably borrowed until here"
+            "g's resource is no longer mutably borrowed",
             // Control: a reborrow dead before the write.
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
-            "If early's shared reference keeps the earlier mutable borrow of g2 live, that borrow ends here. It no longer restricts access to g2. Ending the borrow doesn't move the resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "If early's shared reference keeps the earlier mutable borrow of g2 live, that borrow ends here. It no longer restricts access to g2. Ending the borrow doesn't move the resource"
+            "g2's resource is no longer mutably borrowed",
         ],
         must_not_contain: &[
             "first's shared borrow of *r ends",
@@ -23989,8 +23982,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`process::exit` ends the program here without running any destructor: log's resource is never dropped"
             // D39/D57: retired; covered by the contract census (DROP.R1): "`process::exit` ends the program here without running any destructor: t's resource is never dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`process::exit` ends the program here without running any destructor: s's resource is never dropped"
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "`process::exit` ends the program here without running any destructor: u's resource is never dropped",
+            // D57 (agg1): migrated; the fact is stated in current words; was "`process::exit` ends the program here without running any destructor: u's resource is never dropped"
+            "std::process::exit doesn't return here, so the code after it never runs. If it never ends or ends the program, u's resource is never dropped",
             // D39/D57: retired; covered by the contract census (DROP.R1): "`process::exit` ends the program here without running any destructor: m's resource is never dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`process::exit` ends the program here without running any destructor: tag's resource is never dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`process::exit` ends the program here without running any destructor: w's resource is never dropped"
@@ -24174,8 +24167,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // sits (and where none does) is pinned by
         // `approximation_notes_sit_on_their_constructs`.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "(get is an async fn; RustViz doesn't draw its body, which runs when the future it returns is polled.)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "(get is an async fn; RustViz doesn't draw its body, which runs when the future it returns is polled.)"
+            "(get is an async fn; RustViz doesn't draw its body, which runs when fut is polled.)",
             "(get is an async fn; RustViz doesn't draw its body, which runs when fut is polled.)",
             "(RustViz doesn't draw the async block's body, which runs when block is polled.)",
         ],
@@ -24441,18 +24434,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `chain_multiline_split_1291`.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (INIT.R1): "r1's borrow ended in each branch above"
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "r2's borrow ended in each branch above",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "r3's borrow ended in each branch above",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "r3 isn't moved in any of the branches above",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "None of the branches above assigned r3. It still holds its shared reference",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "r5's borrow ended in each branch above",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "r6's borrow ended in each branch above",
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r2's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r3's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r3 isn't moved in any of the branches above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "None of the branches above assigned r3. It still holds its shared reference"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r5's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r6's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r2's mutable borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1): "r3's immutable borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,R1,R2): "a's value is no longer mutably borrowed"
@@ -24491,8 +24478,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "k2 goes out of scope. Its resource is dropped, but not the data it borrowed.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "the resource *k3 points to is immutably borrowed by len"
             "k3 goes out of scope. Its resource is dropped, but not the data it borrowed.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "k5 takes over k4's value, and the borrow it holds",
+            // D57 (agg1): migrated; the fact is stated in current words; was "k5 takes over k4's value, and the borrow it holds"
+            "Move from k4 to k5",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER): "the resource *k5 points to is mutably borrowed by push through k5; k5 can't be used while the borrow is live"
             "k5 goes out of scope. Its resource is dropped, but not the data it borrowed.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "the resource *k7 points to is mutably borrowed by push through k7; k7 can't be used while the borrow is live"
@@ -24606,8 +24593,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1327: crashed. x1 / x2 borrow o1 / o2; r1 / r2 copy them, so
         // they borrow o1 / o2 until their last use.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial immutable borrow from o1 to x1",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial immutable borrow from o1 to x1"
+            "x1 immutably borrows the Some payload of o1",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R3; INIT.R1,R2): "Copy from x1 to r1"
             "r1's shared borrow of o1 ends. The borrow checker kept o1 borrowed because r1 could refer to it. This borrow no longer restricts access to o1" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial immutable borrow from o2 to x2"
@@ -24642,8 +24629,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial immutable borrow from o1 to x1"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "a reference from x2 is returned to the caller; the data it points to is not copied"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "o2 isn't returned on this path. The signature ties both inputs to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "o2 isn't returned on this path. The signature ties both inputs to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
+            "On the None path: o2 isn't returned on this path. The signature ties both inputs to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
         ],
         must_not_contain: &[
             "x2 no longer borrows the resource o2 points to",
@@ -24664,10 +24651,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // lone `if let` over two lines and a `match` guard on a line of
         // its own.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "r4's borrow ended in each branch above",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "q's borrow ended in each branch above",
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r4's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "q's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (JOIN.R1,R2): "r's borrow ended in each branch above"
         ],
         must_not_contain: &[
@@ -24707,14 +24692,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "u may have been moved: the block can end with its last expression, (u, 3), which moves u's resource to x, so u can't be used after the block"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2): "x acquires ownership of a new resource (from whichever break or last expression ended the block); its previous resource is dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "n is assigned a new value (from whichever break or last expression ended the block)"
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "m is assigned a new value (from whichever break or last expression ended the block)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m is assigned a new value (from whichever break or last expression ended the block)"
+            "m is assigned a new value",
         ],
         must_not_contain: &[
             "=t's resource is moved",
             "=u's resource is moved",
             "=x acquires ownership of a new resource; its previous resource is dropped",
             // D39/D57: F (left failing): n is assigned after the block's paths join, not on the tail row (jg1 F7/F8 root cause) (witness: probes/mir/block_assign_after_join.mir: `_5 = copy _7` in bb7, after the join)
+            // agg1: D, left failing (cluster BLOCK-ASSIGN-ROW (D, forbidden hit, known F))
             "=n is assigned a new value",
         ],
     },
@@ -24782,8 +24768,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; MOVE.R1,R3): "r's mutable reference is moved (not the resource it points to)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; MOVE.R1,R3): "the reference r held is moved into k's value, so k now holds its borrow"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "k's value holds the reference moved into it, so k mutably borrows the caller's data (k isn't a reference itself)"
-            // D39/D57: R-required (left failing): census records it as missing (REL.H1:holder_last_use)
-            "k's mutable borrow ends",
+            // D57 (agg1): migrated; the fact is stated in current words; was "k's mutable borrow ends"
+            "k stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns",
             "k goes out of scope. Its resource is dropped, but not the data it borrowed.",
             // `k.push('!')` with k a `Box<&mut String>` writes through the
             // reference in the Box (#1282).
@@ -24897,24 +24883,24 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // own value isn't borrowed. main said "k's value is mutably
         // borrowed by push", and "*k's resource" for `takes(&mut *k[0])`.
         must_contain: &[
-            // D39/D57: R-required (left failing): census records it as missing (LEND.R1:part@k)
-            "the resource k[0] points to is mutably borrowed by push through k[0]; k can't be used while the borrow is live",
-            // D39/D57: R-required (left failing): census records it as missing (LEND.R1:part@*k)
-            "*k[0] is passed to push by mutable reference (as self). push may read or write it (mutable reborrow — k can't be used until push returns)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the resource k[0] points to is mutably borrowed by push through k[0]; k can't be used while the borrow is live"
+            "The resource a reference in k points to is mutably borrowed by push through k; k can't be used while the borrow is live",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*k[0] is passed to push by mutable reference (as self). push may read or write it (mutable reborrow — k can't be used until push returns)"
+            "A mutable reference through a reference in k is passed to push (as self). push may read or write through it",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "push no longer borrows the resource k[0] points to"
-            // D39/D57: R-required (left failing): census records it as missing (LEND.R1:part@k)
-            "the resource k[0] points to is mutably borrowed by takes through k[0]; k can't be used while the borrow is live",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the resource k[0] points to is mutably borrowed by takes through k[0]; k can't be used while the borrow is live"
+            "The resource a reference in k points to is mutably borrowed by takes through k; k can't be used while the borrow is live",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "A mutable reference through k[0] is passed to takes. takes may read or write through it (mutable reborrow — k can't be used until takes returns)"
-            // D39/D57: R-required (left failing): census records it as missing (LEND.R1:part@k)
-            "the resource k[0] points to is immutably borrowed by len through k[0]",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the resource k[0] points to is immutably borrowed by len through k[0]"
+            "The resource a reference in k points to is immutably borrowed by len through k",
             // lfG1 (K1): migrated; the shared reference passed to len is taken
             // through the reference in k[0] (MIR `&(*k[_])`), named as such
             // (the index isn't in the facts); was "*k[0] is passed to len by
             // shared reference (as self). len may read it" (MIR spelling).
             "A shared reference through a reference in k is passed to len (as self). len may read through it",
             // `[s]` with s a `&String`: a read through the shared reference.
-            // D39/D57: R-required (left failing): census records it as missing (LEND.R1:part@k)
-            "the resource k[0] points to is immutably borrowed by len",
+            // D57 (agg1): migrated; the fact is stated in current words; was "the resource k[0] points to is immutably borrowed by len"
+            "The resource a reference in k points to is immutably borrowed by len through k",
             // lfG1 (K1): the loan `*k[_]` is taken through the reference
             // `k[_]` the array holds (the fact layer's `through`; the index
             // isn't in the facts, so "a reference in k").
@@ -25107,8 +25093,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If v7 holds a shared borrow affecting the data behind gx7, that borrow ends here. It no longer restricts access to the data behind gx7"
             // gx8 is repointed while s8 is live: s8 borrows c8.
             // #1966 r60 (b): the release planner now draws this release (it was dropped by the SVG feed); its wording adds the movement clause, and c8 is a String (#484).
-            // D39/D57: R-required (left failing): census records it as missing (REL.H1:name)
-            "If s8 holds a shared borrow affecting c8, that borrow ends here. It no longer restricts access to c8. Ending the borrow doesn't move the resource",
+            // D57 (agg1): migrated; the fact is stated in current words; was "If s8 holds a shared borrow affecting c8, that borrow ends here. It no longer restricts access to c8. Ending the borrow doesn't move the resource"
+            "s8's shared borrow of c8 ends. This borrow no longer restricts access to c8. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[],
     },
@@ -25257,8 +25243,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "A temporary holds the value that make_q returns. Its field name is moved out of it, into the temporary tuple (z, make_q().name); nothing takes the rest, which is dropped with the temporary"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Q is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), or when the block it matched ends, and with it everything in it but its field name, which was moved into the temporary tuple (z, make_q().name): if no pattern takes name out of the tuple, it is dropped with the tuple, at the same time"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Q is dropped at the end of this statement, and with it everything in it but its field name, which was moved into the temporary tuple (w, make_q().name): if no pattern takes name out of the tuple, it is dropped with the tuple, at the same time"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary 3) to m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary 3) to m"
+            "Move of field name of the value returned by make_q to m",
         ],
         must_not_contain: &[
             "for the `if let` to match its field name against",
@@ -25419,8 +25405,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // ending at r's use, after y had gone out of scope.
         must_contain: &[
             // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to r takes place after the branches join. Copy from y to r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to r takes place after the branches join. Copy from y to r"
+            "y is copied into the branch result. The assignment to r takes place after the branches join",
             "y goes out of scope",
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource"
@@ -25441,10 +25427,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // (The order on each dot, moved then acquires, and one dot
             // per target: `destructure_cycle_one_dot_per_target`.)
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "m1 is assigned m2's mutable reference",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "m2 is assigned m1's mutable reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m1 is assigned m2's mutable reference"
+            "Move from m2 to the value being prepared for m1",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m2 is assigned m1's mutable reference"
+            "Move from m1 to the value being prepared for m2",
             // D2 (decisions 12-01): m1's last use is the line before; m2 held w's reference before the swap, and its lifetime keeps w borrowed to its last use (rustc: E0499 on w before m2's last use). No arrow credits m1 there.
             "w's resource is no longer mutably borrowed. The borrow checker kept it borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before.",
             "m2's mutable borrow of u ends. This borrow no longer restricts access to u. Ending the borrow doesn't move the resource",
@@ -25572,19 +25558,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the reference out borrows the temporary too. No borrow was
         // drawn, and the holders were "initialized with a Some value".
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from (temporary) to t: Some's signature gives the value it returns the same lifetime as its argument; t isn't a reference, but its value holds one",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from (temporary 2).name to u: Some's signature gives the value it returns the same lifetime as its argument; u isn't a reference, but its value holds one",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from (temporary) to t: Some's signature gives the value it returns the same lifetime as its argument; t isn't a reference, but its value holds one"
+            "The borrow checker keeps (temporary) borrowed while t is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from (temporary 2).name to u: Some's signature gives the value it returns the same lifetime as its argument; u isn't a reference, but its value holds one"
+            "The borrow checker keeps (temporary 2).name borrowed while u is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Immutable borrow from (temporary 3).name to a"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t holds a shared borrow affecting (temporary), that borrow ends here. It no longer restricts access to (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If u holds a borrow affecting (temporary 2).name, that borrow ends here. It no longer restricts access to (temporary 2).name"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If a holds a borrow affecting (temporary 3).name, that borrow ends here. It no longer restricts access to (temporary 3).name"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from (temporary) to r: Ok's signature gives the value it returns the same lifetime as its argument; r isn't a reference, but its value holds one",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from (temporary) to r: Ok's signature gives the value it returns the same lifetime as its argument; r isn't a reference, but its value holds one"
+            "The borrow checker keeps (temporary) borrowed while r is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2): "Mutable borrow from (temporary).age to m: Some's signature gives the value it returns the same lifetime as its argument; m isn't a reference, but its value holds one"
             // The Some edge moves the reference out of m into x.
-            // D39/D57: R-required (left failing): census records it as missing (REL.C2:continuing_holder)
+            // D39/D57: R-required (left failing; agg1 class B, cluster HOLDER-PASSED-ON)
             "m stops using the value carrying this borrow. x still keeps the borrow live.",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If x holds a borrow affecting (temporary).age, that borrow ends here. It no longer restricts access to (temporary).age"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Immutable borrow from (temporary) to x: x is a reference copied out of m"
@@ -25614,14 +25600,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // does. No borrow went into hold.r / refs, and the only return at
         // their last use went to the old lender.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from t to hold.r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from t to hold.r"
+            "t's resource is immutably borrowed by hold.r (stored through rh); t is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C2,C3,H1,R1,R2): "If hold.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t"
-            // D39/D57: R-required (left failing): needs the copy (source and destination): not stated, and no census record checks it
-            "Copy from tr to hold.r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Copy from tr to hold.r"
+            "Copy from a shared reference to *tr to rh.r",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "hold.r is assigned a copy of tr's reference"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from b to o.inner.r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from b to o.inner.r"
+            "b's resource is immutably borrowed by o.inner.r (stored through ri); b is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If o.inner.r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
             // cx-rv3-lfL (K2): migrated: `refs[0] = &t1`'s arrow names the element
             // it stores the reference in, as written (the contract's exact
@@ -25703,27 +25689,27 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make to (temporary)"
             "The value make returns is moved into (temporary), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (temporary) to m"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves what (temporary) holds into m; nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves what (temporary) holds into m; nothing that needs dropping is left in (temporary)"
+            "Move from make to m",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary String is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), and with it everything in it: the pattern didn't match, so it moved nothing out"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary String is dropped at the end of the block's final expression, after the arm that ran, and with it whatever that arm's pattern didn't move out of it"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (temporary) to r"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)"
+            "Partial move from (temporary) to r",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Option<String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_opt to (temporary)"
             "The value make_opt returns is moved into (temporary), which holds it",
             // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the partial move (which part, where to): not stated, and no census record checks it
             "Partial move from (temporary) to r",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern of the branch that ran may have moved (temporary)'s value, or part of it, into its bindings",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern of the branch that ran may have moved (temporary)'s value, or part of it, into its bindings"
+            "Part of (temporary) was moved out, so (temporary) can't be used as a whole",
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_p to (temporary)"
             "The value make_p returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary) to name",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary)'s value into name; (temporary) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to name"
+            "Move of field name of the value returned by make_p to name",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary)'s value into name; (temporary) keeps the rest"
+            "Move of field name of the value returned by make_p to name",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped when the block of this `if let` ends (its pattern matched), and with it whatever the pattern didn't move out of it"
         ],
         must_not_contain: &[
@@ -25746,10 +25732,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make to (temporary)"
             "The value make returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary) to m",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves what (temporary) holds into m; nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to m"
+            "Move from make to m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves what (temporary) holds into m; nothing that needs dropping is left in (temporary)"
+            "(temporary)'s value is moved into a tuple; what isn't moved out of it later is dropped with that tuple",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary String is dropped when the condition of this `if` fails (before the code after the `if` runs), if the let chain got as far as the `let` that makes it, and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
         ],
         must_not_contain: &[
@@ -25765,16 +25751,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // keeps b. The `let`-`else` form draws the same move. (#1388 drew
         // no arrow, with notes.)
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary) to s",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary)'s value into s; (temporary) keeps the rest",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 2) to t",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary 2)'s value into t; (temporary 2) keeps the rest",
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial move from (temporary 3) to u",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to s"
+            "Partial move from (temporary) to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary)'s value into s; (temporary) keeps the rest"
+            "Partial move from (temporary) to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 2) to t"
+            "Partial move from (temporary 2) to t",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary 2)'s value into t; (temporary 2) keeps the rest"
+            "Part of (temporary 2)'s value is moved out into t; (temporary 2) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial move from (temporary 3) to u"
+            "Partial move from (temporary 3) to u",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped when the block of this `if let` ends (its pattern matched), and with it whatever the pattern didn't move out of it"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped when the match ends, after the arm that ran, and with it whatever that arm's pattern didn't move out of it"
         ],
@@ -25821,11 +25807,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // with a `ref` binding, at the end of the block). The arrow from
         // mk now says which value it is, as a variable's does.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-WILD-DROP)
             "Move from mk to (temporary)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-WILD-DROP)
             "Move from mk to (temporary 2)",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-WILD-DROP)
             "Move from mk to (temporary 3)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value that mk returns. No `ref` binding borrows from it, so Rust drops it at the end of this statement, with whatever the pattern didn't bind by value"
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "The temporary that the literal on the right of this let builds takes the value that mk returns. A `ref` binding borrows from it, so it lives until the end of the enclosing block, not just to the end of the statement"
@@ -25845,29 +25831,29 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // temporary (`let Ok(s) = res() else`, `let (d, _) = pair();`):
         // drawn from the call, it was owned by both.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 6) to n",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary 6)'s value into n; (temporary 6) keeps the rest",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary 7) to y",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary 7)'s value into y; (temporary 7) keeps the rest",
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial move from (temporary) to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 6) to n"
+            "(temporary 6).name is moved out of (temporary 6) into n; (temporary 6) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary 6)'s value into n; (temporary 6) keeps the rest"
+            "(temporary 6).name is moved out of (temporary 6) into n; (temporary 6) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 7) to y"
+            "Move of the Some payload of field opt of the value returned by make_o to y",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary 7)'s value into y; (temporary 7) keeps the rest"
+            "Part of (temporary 7) was moved out, so (temporary 7) can't be used as a whole",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial move from (temporary) to s"
+            "Move of the Ok payload of the value returned by res to s",
             // b's `let`-`else` takes more lines: drawn as a branch, its
             // temporary forks with the `else` block, and b takes its part
             // out of it where the paths join (#1481).
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial move from (temporary 2) to b",
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial move from (temporary 3) to x",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary 8) to c",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary 9) to d",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary 10) to e",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial move from (temporary 2) to b"
+            "Move of field 0 of the Some payload of the value returned by opt_pair to b",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial move from (temporary 3) to x"
+            "Move of the Some payload of field opt of the value returned by make_o to x",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary 8) to c"
+            "(temporary 8).pair.0 is moved out of (temporary 8) into c; (temporary 8) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary 9) to d"
+            "(temporary 9).0 is moved out of (temporary 9) into d; (temporary 9) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary 10) to e"
+            "Part of (temporary 10)'s value is moved out into e; (temporary 10) keeps the rest",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE; MOVEIN.R1): "Move from trio to f"
         ],
         must_not_contain: &[
@@ -25901,8 +25887,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from o to r: as_ref's signature gives the value it returns the same lifetime as the reference passed as its receiver; unwrap passes the borrow on"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Immutable borrow from t1 to refs"
             "If refs holds a shared borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from a1 to x: x is a reference copied out of the value last returned",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from a1 to x: x is a reference copied out of the value last returned"
+            "The borrow checker keeps a1 borrowed while x is in use",
             // Q7 (P2-1b, ends from the facts): x and refs are read on the last row; refs (read last) gives a1 back, x's own borrow ends.
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "x's immutable borrow ends"
             "If refs holds a shared borrow affecting a1, that borrow ends here. It no longer restricts access to a1",
@@ -25934,8 +25920,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The value String::from returns is moved into (temporary), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; HOLD.R1,R2; REF.R1,R2): "Immutable borrow from (temporary) to r"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's shared borrow of (temporary) ends. This borrow no longer restricts access to (temporary). Ending the borrow doesn't move the resource"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from (temporary) to t: Some's signature gives the value it returns the same lifetime as its argument; t isn't a reference, but its value holds one",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from (temporary) to t: Some's signature gives the value it returns the same lifetime as its argument; t isn't a reference, but its value holds one"
+            "Copy from a shared reference to the value returned by String::from to the Some payload of t",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t holds a shared borrow affecting (temporary), that borrow ends here. It no longer restricts access to (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "(temporary) goes out of scope at the end of the block: a let borrowed it, so it was kept alive past the end of its statement. It is dropped here."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; JOIN.R1): "(temporary) exists after the branches only if the branch that made it (line 9) ran. If it did, it lives until the end of the enclosing block: a let borrowed it, so it is kept alive past the end of its statement."
@@ -25986,8 +25972,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // What make returns is moved into it, drawn as in the `let`
             // form (#1376).
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from make to (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from make to (temporary)"
+            "A temporary holds the value of (make(), make())",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this destructuring assignment builds takes the value that make returns. Rust drops it, with whatever the pattern doesn't assign to a place, as soon as the assignment has taken it apart, before the places on the left get their new values"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String), built by the literal on the right of the destructuring assignment, is dropped as soon as the assignment has taken it apart (before the places on the left get their new values), and with it whatever the pattern didn't assign to a place"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P, built by the literal on the right of the destructuring assignment, is dropped as soon as the assignment has taken it apart (before the places on the left get their new values), and with it whatever the pattern didn't assign to a place"
@@ -26045,8 +26031,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from refs to r1: iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; next and unwrap pass the borrow on"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from refs to r2: into_iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; nth and unwrap pass the borrow on"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; REF.R1,R2): "Mutable borrow from refs to r3: into_iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; next and unwrap pass the borrow on"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from a1 to x: x is a reference copied out of the value next returned",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from a1 to x: x is a reference copied out of the value next returned"
+            "The borrow checker keeps a1 borrowed while x is in use",
             // Q7 (P2-1b, ends from the facts): x and refs are read on the last row; refs (read last) gives a1 back, x's own borrow ends.
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "x's immutable borrow ends"
             "If refs holds a shared borrow affecting a1, that borrow ends here. It no longer restricts access to a1",
@@ -26080,8 +26066,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from s1 or s2 to d.b: two's signature gives the struct it returns the same lifetime as both arguments. At the caller, both stay borrowed while d.b is in use"
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in d.a no longer keeps s1 or s2 borrowed. The borrow checker can still restrict both through other references"
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in d.b no longer keeps s1 or s2 borrowed. The borrow checker can still restrict both through other references"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The borrow checker treats s1 or s2 as possible lenders to d.a. It keeps both borrowed while the field is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The borrow checker treats s1 or s2 as possible lenders to d.a. It keeps both borrowed while the field is in use"
+            "The borrow checker keeps s1 and s2 borrowed while d.a is in use",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s2's resource is immutably borrowed by d.a; s2 is read-only while the borrow is live"
         ],
         must_not_contain: &[
@@ -26105,10 +26091,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Mutable borrow from s1 or s2 to t.0: pair's signature gives the tuple it returns the same lifetime as both arguments. At the caller, both stay borrowed while t.0 is in use"
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in t.1 no longer keeps s1 or s2 borrowed. The borrow checker can still restrict both through other references"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The borrow checker treats s1 or s2 as possible lenders to t.0. It keeps both mutably borrowed while the field is in use",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The reference in t.0 no longer keeps its possible lenders borrowed (s1 or s2)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The borrow checker treats s1 or s2 as possible lenders to t.0. It keeps both mutably borrowed while the field is in use"
+            "The borrow checker keeps s1 and s2 borrowed while t.0 is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The reference in t.0 no longer keeps its possible lenders borrowed (s1 or s2)"
+            "The reference t.0 holds is not used after this point",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from s1, s2 or s3 to d.c: three's signature gives the struct it returns the same lifetime as all three arguments. At the caller, all of them stay borrowed while d.c is in use"
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in d.b no longer keeps s1, s2 or s3 borrowed. The borrow checker can still restrict all of them through other references"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from s1 or s2 to o.a: pick's signature gives the reference it returns the same lifetime as both arguments. The code in pick has return paths from both tied inputs. At the caller, both stay borrowed while o.a is in use"
@@ -26249,11 +26235,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `joins_sit_below_their_arms_dots`); the texts are unchanged.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (INIT.R1; JOIN.R1,R2): "Part of k2 may have been moved out, so k2 can't be used as a whole after the loop"
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
-            "k2's mutable borrow ends",
+            // D57 (agg1): migrated; the fact is stated in current words; was "k2's mutable borrow ends"
+            "If the pattern doesn't match: The borrow ended after k2's last use at L8 on this path",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "s isn't moved in any of the branches above"
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
-            "s's resource is no longer mutably borrowed",
+            // D57 (agg1): migrated; the fact is stated in current words; was "s's resource is no longer mutably borrowed"
+            "On the If let path and the path where the pattern doesn't match: s's resource is no longer mutably borrowed",
         ],
         must_not_contain: &["s has no value yet", "k2 may have been moved: the loop can end"],
     },
@@ -26320,8 +26306,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // borrow ends (geometry: `event-on-dead-column`, `invalid-state` on
         // main, which made them borrow through m and ended m2 first).
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from *m2 to h.r: holder's signature gives the struct it returns the same lifetime as its argument",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from *m2 to h.r: holder's signature gives the struct it returns the same lifetime as its argument"
+            "Immutable borrow from *m2 to h.r (via holder)",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable reborrow from m2 to r: id's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable reborrow from m2 to r: as_str's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
             "h.r no longer borrows the resource m2 points to",
@@ -26597,17 +26583,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // scope. The common MIR successor assigns the result to r. x's
         // dot said "x goes out of scope / x's reference is copied".
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to r takes place after the branches join. Copy from y to r",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to r takes place after the branches join. Immutable borrow from v to r: first's signature gives the reference it returns the same lifetime as its argument",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to r takes place after the branches join. Copy from x to r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to r takes place after the branches join. Copy from y to r"
+            "y is copied into the branch result. The assignment to r takes place after the branches join",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to r takes place after the branches join. Immutable borrow from v to r: first's signature gives the reference it returns the same lifetime as its argument"
+            "The call to first supplies the branch result. The assignment to r takes place after the branches join",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to r takes place after the branches join. Copy from x to r"
+            "x is copied into the branch result. The assignment to r takes place after the branches join",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "x's reference is copied (not the resource it points to)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "y's reference is copied (not the resource it points to)"
             // r's dashed legs before each branch gives it its reference.
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "r's borrow has ended on this path",
+            // D57 (agg1): migrated; the fact is stated in current words; was "r's borrow has ended on this path"
+            "r's immutable borrow ends; this is the borrow of b",
         ],
         // (The false picture was the order of x's dots, "x goes out of
         // scope" before "x's reference is copied": checked in
@@ -26635,8 +26621,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // back at its last use (line 10). w's borrow ends with its scope.
         // (`branch_ref_borrow_ends` checks the lines.)
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to m takes place after the branches join. Mutable reborrow from w to m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to m takes place after the branches join. Mutable reborrow from w to m"
+            "This branch's value mutably borrows *w; it is stored in m after the branches join (on the If path)",
             "If m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "m's mutable borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
         ],
@@ -26656,16 +26642,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the conditional and a given back twice.
         must_contain: &[
             // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to best takes place after the branches join. Immutable borrow from b to best",
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to best takes place after the branches join. Immutable borrow from e to best",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to best takes place after the branches join. Immutable borrow from b to best"
+            "This branch's value immutably borrows b; it is stored in best after the branches join (on the Else / If path)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to best takes place after the branches join. Immutable borrow from e to best"
+            "This branch's value immutably borrows e; it is stored in best after the branches join (on the 3 path)",
             "best's shared borrow of a ends. The borrow checker kept a borrowed because best could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
             "best's shared borrow of b ends. The borrow checker kept b borrowed because best could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
             "best's shared borrow of e ends. The borrow checker kept e borrowed because best could refer to it. This borrow no longer restricts access to e. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "The assignment to m takes place after the branches join. Mutable borrow from t to m",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to m takes place after the branches join. Mutable borrow from t to m"
+            "This branch's reference mutably borrows t; it is stored in m after the branches join",
             "m's mutable borrow of s ends. The borrow checker kept s borrowed because m could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
             "m's mutable borrow of t ends. The borrow checker kept t borrowed because m could refer to it. This borrow no longer restricts access to t" /* bkfix2 2, D78 */,
         ],
@@ -26736,12 +26722,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If pairs holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "pairs holds a resource that mutably borrows f's resource (pairs isn't a reference itself)"
             "Immutable borrow from g to shared",
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
+            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-LITERAL-REF)
             "On each pass, r holds a shared reference to either e or g.",
             "Immutable borrow from g to r",
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
+            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-LITERAL-REF)
             "If r holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
+            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-LITERAL-REF)
             "If r holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g",
             "Mutable borrow from f to m",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If m holds a mutable borrow affecting f, that borrow ends here. It no longer restricts access to f"
@@ -26762,12 +26748,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // (`for (c, _) in &cp` borrows the elements and `(n, _)` over
         // `(i32, i32)` leaves nothing that needs drop: no note.)
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-PATTERN-REST-DROP)
             "At the end of each pass, the `.1` of that pass's element is dropped: the pattern doesn't move it out",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "At the end of each pass, the element that pass took is dropped: the pattern `_` doesn't bind it"
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-PATTERN-REST-DROP)
             "At the end of each pass, the `.0` and `.2` of that pass's element are dropped: the pattern doesn't move them out",
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-PATTERN-REST-DROP)
             "At the end of each pass, the `.tag` of that pass's element is dropped: the pattern doesn't move it out",
         ],
         must_not_contain: &["`.n` of that pass's element"],
@@ -26807,13 +26793,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; HOLD.R1,R2; INIT.R1; REF.R1,R2): "Mutable borrow from (temporary) to r"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; HOLD.R1,R2; INIT.R1; REF.R1,R2): "Immutable borrow from (temporary).name to r"
             // D39/D57: retired; covered by the contract census (REF.R1,R2): "Immutable borrow from (temporary) to t.0"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from (temporary) to o",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from (temporary) to o"
+            "The borrow checker keeps (temporary) and s borrowed while o is in use",
             // D39/D57: retired; covered by the contract census (REF.R1,R2): "Immutable borrow from (temporary) to w.r"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "(temporary) hasn't been made yet: only the branch that borrows it makes it",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "(temporary) may not exist here: only some of the branches above make it",
+            // D57: retired; as in unassigned_at_fork_1916 (D39): before the branch that makes it, (temporary) has no state mark; its fork claims nothing, and after the join its stroke says "The borrow checker can't prove that (temporary) holds a value here": "(temporary) hasn't been made yet: only the branch that borrows it makes it"
+            // D57 (agg1): migrated; the fact is stated in current words; was "(temporary) may not exist here: only some of the branches above make it"
+            "The borrow checker can't prove that (temporary) holds a value here",
             "s may have no value here because it hasn't been assigned on every path",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; JOIN.R1): "(temporary) exists after the branches only if the branch that made it (line 30) ran. If it did, it lives until the end of the enclosing block: a let borrowed it, so it is kept alive past the end of its statement."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "(temporary) goes out of scope at the end of the block: a let borrowed it, so it was kept alive past the end of its statement. It is dropped here only if the branch that made it (line 30) ran (Rust tracks this with a runtime drop flag)."
@@ -26958,8 +26943,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "p goes out of scope. Its resource is dropped here only if p was assigned in the branch that ran (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "p.name goes out of scope. Its resource is dropped here only if p.name was assigned in the branch that ran (Rust tracks this with a runtime drop flag)."
             "s goes out of scope. Its resource is dropped.",
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "If the `?` here returns early, (temporary) is dropped if the branch that made it (line 108) ran (Rust tracks this with a runtime drop flag). If the `?` succeeds, nothing happens to (temporary) here.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "If the `?` here returns early, (temporary) is dropped if the branch that made it (line 108) ran (Rust tracks this with a runtime drop flag). If the `?` succeeds, nothing happens to (temporary) here."
+            "If the `?` here returns early, (temporary), the temporary created by String::from(\"x\"), is dropped here if it still holds a value (a runtime drop flag decides)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "(temporary 2) goes out of scope here, where `break` leaves early: a let borrowed it, so it lived past its statement. It is dropped here only if the branch that made it (line 117) ran (Rust tracks this with a runtime drop flag)."
         ],
         must_not_contain: &[
@@ -27175,8 +27160,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // reference variable (`(Some(r), 3)`, `W { o: Some(r) }`) is held
         // while the tuple / struct is in use, not only where it's built.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from s1 to t.0: Some's signature gives the value it returns the same lifetime as its argument; t.0 isn't a reference, but its value holds one",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from s1 to t.0: Some's signature gives the value it returns the same lifetime as its argument; t.0 isn't a reference, but its value holds one"
+            "The borrow checker keeps s1 borrowed while t.0 is in use",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t.0 holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If u.0 holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If u.0 holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2"
@@ -27312,8 +27297,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "y0 owns a value that can hold references (y0 isn't a reference itself). y0 holds a copyable value. The borrow checker keeps s1 and s2 borrowed while y0 is in use"
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "ym owns a value that can hold references (ym isn't a reference itself). ym holds a copyable value. The borrow checker keeps s1 and s2 borrowed while ym is in use"
             // D39/D57: retired; covered by the contract census (INIT.R1): "The assignment to yu takes place after the branches join. Mutable borrow from s1 to yu"
-            // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
-            "ru is moved into the branch result. The assignment to yu takes place after the branches join.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "ru is moved into the branch result. The assignment to yu takes place after the branches join."
+            "Move from ru to the value being prepared for the Some payload of yu",
             "yu's mutable borrow of s1 ends. The borrow checker kept s1 borrowed because yu could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
             "yu's mutable borrow of s2 ends. The borrow checker kept s2 borrowed because yu could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "ya owns a value that can hold references (ya isn't a reference itself). ya holds a copyable value. The borrow checker keeps s1 and s2 borrowed while ya is in use"
@@ -27388,8 +27373,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from refs to r: next's signature gives the value it returns the same lifetime as the references stored in it; unwrap passes the borrow on"
             // D39/D57: retired; covered by the contract census (LEND.R1,R2,R3): "Immutable borrow from a1 to c: next's signature gives the value it returns the same lifetime as the references stored in the value it was called on; unwrap passes the borrow on"
             // D39/D57: retired; covered by the contract census (LEND.R1,R2,R3): "Immutable borrow from a1 to d: d is a reference copied out of the value next returned"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from a1 to q: next's signature gives the value it returns the same lifetime as the references stored in it4; unwrap passes the borrow on",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from a1 to q: next's signature gives the value it returns the same lifetime as the references stored in it4; unwrap passes the borrow on"
+            "The borrow checker keeps a1 borrowed while q is in use",
             // Q7 (P2-1b, ends from the facts): c, d, q and refs are read on the
             // last row; refs gives a1 back, the copies' own borrows end. it is
             // last used by `next()`, r gives refs back.
@@ -27499,8 +27484,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // intR10 (bkfix 2): migrated from the hedge "If e holds …": e still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If e holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
             "e's mutable borrow of v ends. This borrow no longer restricts access to v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Move from it to copied"
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from a1 to c: next's signature gives the value it returns the same lifetime as the references stored in the value it was called on; unwrap passes the borrow on",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from a1 to c: next's signature gives the value it returns the same lifetime as the references stored in the value it was called on; unwrap passes the borrow on"
+            "The borrow checker keeps a1 borrowed while c is in use",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.H2): "If it3 holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v"
         ],
         must_not_contain: &[
@@ -27624,12 +27609,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // binding borrows from the temporary, which then lives to the end
         // of the block: unchanged.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the checked-path note: not stated, and no census record checks it
-            "The following applies only if the pattern matches. Partial move from (temporary) to v",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial move from (temporary) to b",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves (temporary)'s value, or part of it, into b",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The following applies only if the pattern matches. Partial move from (temporary) to v"
+            "Move of the Ok payload of the value returned by res to v",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial move from (temporary) to b"
+            "Part of (temporary)'s resource is moved to b",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves (temporary)'s value, or part of it, into b"
+            "Part of (temporary)'s value is moved out into b; (temporary) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped as soon as the pattern has been matched against it (before the `else` block runs, if it doesn't match), and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
         ],
         must_not_contain: &[
@@ -27786,8 +27771,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "o may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and o still holds its old resource (including the String it holds, if any), that resource is dropped when o is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource o still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "e may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and e still holds its old resource (including the String it holds, if any), that resource is dropped when e is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource e still holds."
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "p keeps its value at runtime. The borrow checker considers a move on an unreachable path, so p can't be used here (until it's assigned again).",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p keeps its value at runtime. The borrow checker considers a move on an unreachable path, so p can't be used here (until it's assigned again)."
+            "p still holds its value at runtime. The borrow checker considers a move on an unreachable path, so p can't be used here",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and b still holds its old resource (including the String it holds, if any), that resource is dropped when b is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource b still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "a may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and a still holds its old resource (including the String it holds, if any), that resource is dropped when a is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource a still holds. If execution reaches the end of a's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "g may have been moved above, so it can't be used after the match until it's assigned again. If the assignment runs and g still holds its old resource (including the String it holds, if any), that resource is dropped when g is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource g still holds. If execution reaches the end of g's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
@@ -27841,8 +27826,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R1; JOIN.R1,R2; OWN.C3): "k was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and k still holds its old resource (including the String it holds, if any), that resource is dropped when k is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource k still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2; MOVE.R3): "d goes out of scope. Its resource (including the String it holds, if any) is dropped here only if the loop above assigned d or no branch above moved it (Rust tracks this with a runtime drop flag). If the `return` on line 53 runs first, this happens there instead."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "e acquires ownership of a new resource. Its previous resource (including the String it holds, if any) is dropped here only if e still holds it (Rust tracks this with a runtime drop flag): it does unless a branch above moved it and e hasn't been assigned since."
-            // D39/D57: R-required (left failing): census records it as missing (OWN.C3:maybe_why)
-            "u may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when u is assigned again.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "u may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its ..."
+            "The borrow checker can't prove that u holds a value here. This is where the paths that leave the loop meet",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "u acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned u (Rust tracks this with a runtime drop flag)."
             "(RustViz draws one pass through this loop, which may not run at all.)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p.name was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and p.name still holds its old resource, that resource is dropped when p.name is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource p.name still holds. If the branch that ran didn't move it, and execution reaches the end of p.name's scope with the resource still held, it is dropped there."
@@ -27872,6 +27857,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the resource an earlier iteration gave m is dropped here first",
             "a later time round",
             // D39/D57: F (left failing): the 'outer loop runs at most once: its only pass breaks 'outer (witness: probes/fh/outer_runs_once.rs: at most 1 pass)
+            // agg1: D, left failing (cluster LOOP-NOTE (D, forbidden hit))
             "which may run many times",
         ],
     },    TooltipExpect {
@@ -28129,6 +28115,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r's shared borrow of a ends",
             "r's shared borrow of b ends",
             // D39/D57: F (left failing): k.p holds &a only when n == 0; "k.p's shared borrow of a ends" is stated unconditionally (G5) (witness: probes/fh/one_lender_per_path.rs: k.p = b for n = 1)
+            // agg1: D, left failing (cluster G5 (D, forbidden hit, known F))
             "p's shared borrow of a ends",
             "q's shared borrow of b ends",
             "r's mutable borrow of a ends",
@@ -28163,8 +28150,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (INIT.R1; JOIN.R1): "x's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (INIT.R1; JOIN.R1): "x isn't moved in any of the branches above"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "None of the branches above assigned x. It still holds its shared reference",
+            // D57 (agg1): migrated; the fact is stated in current words; was "None of the branches above assigned x. It still holds its shared reference"
+            "On every path that reaches this point, x holds a shared reference. It still holds the same shared reference; no branch assigned it a replacement",
             // D39/D57: retired; covered by the contract census (INIT.R1): "h.r's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (INIT.R1; JOIN.R1): "m's borrow ended in each branch above"
         ],
@@ -28269,16 +28256,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; REF.R1): "On each pass, h holds a mutable reference to either a or b."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; MOVE.R1): "e's mutable reference is moved (not the resource it points to)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "e stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "f stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "g stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "h stops holding the yielded reference. The borrow checker still restricts access to a for the iterator's next call.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "h stops holding the yielded reference. The borrow checker still restricts access to b for the iterator's next call.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "e stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection."
+            "e stops using its mutable reference; the borrow continues: v stays borrowed while the `for` loop's iterator is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "f stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection."
+            "f stops using its mutable reference; the borrow continues: w stays borrowed while the `for` loop's iterator is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "g stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection."
+            "g stops using its mutable reference; the borrow continues: u stays borrowed while the `for` loop's iterator is in use",
+            // D57 (agg1): migrated; the fact is stated in current words; was "h stops holding the yielded reference. The borrow checker still restricts access to a for the iterator's next call."
+            "h stops using its mutable reference; the borrow continues: a stays borrowed",
+            // D57 (agg1): migrated; the fact is stated in current words; was "h stops holding the yielded reference. The borrow checker still restricts access to b for the iterator's next call."
+            "h stops using its mutable reference; the borrow continues: b stays borrowed",
             "v's resource is mutably borrowed by the `for` loop's iterator. While the iterator or a reference it yielded keeps the borrow live, v can't be used",
             "a's resource is mutably borrowed by the `for` loop's iterator. While the iterator or a reference it yielded keeps the borrow live, a can't be used",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "The borrow checker keeps a exclusively borrowed during iteration. a can't be used until the borrow ends."
@@ -28731,6 +28718,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a's immutable borrow ends",
             "h.r is assigned a copy of r4's reference",
             // D39/D57: F (left failing): h.r keeps s4 *mutably* borrowed (downgrade), so "h.r's immutable borrow" is false (witness: probes/fh/downgrade_kind.rs: E0502 reading s4)
+            // agg1: D, left failing (cluster DOWNGRADE-KIND (D, forbidden hit, known F))
             "h.r's immutable borrow ends",
             // r4 is a copy of h.r, whose loan of s4 is mutable
             // (`downgrade(&mut s4)`): its end gives nothing back (h.r
@@ -28773,45 +28761,45 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The value make_opt returns is moved into (temporary), which holds it",
             // D39/D57: R-required, drawn since geoW1 (K9, D42: arrows into and out of temporaries): needs the partial move (which part, where to): not stated, and no census record checks it
             "Partial move from (temporary) to r",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)",
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern of the branch that ran may have moved (temporary)'s value, or part of it, into its bindings",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary) into r. Nothing that needs dropping is left in (temporary)"
+            "Partial move from (temporary) to r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern of the branch that ran may have moved (temporary)'s value, or part of it, into its bindings"
+            "Part of (temporary)'s value is moved out into s; (temporary) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Option<String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (temporary) to r"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_res to (temporary)"
             "The value make_res returns is moved into (temporary), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (temporary) to s"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary) into s. Nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary) into s. Nothing that needs dropping is left in (temporary)"
+            "Part of (temporary)'s value is moved out into s; nothing that needs dropping is left in (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped before the `else` block of this `if let` runs, and with it everything in it: the pattern didn't match, so it moved nothing out"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), and with it everything in it: the pattern didn't match, so it moved nothing out"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "The pattern moves part of (temporary)'s value into s; (temporary) keeps the rest",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves part of (temporary)'s value into s; (temporary) keeps the rest"
+            "Part of (temporary)'s value is moved out into s; (temporary) keeps the rest",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped when the block of this `if let` ends (its pattern matched), and with it whatever the pattern didn't move out of it"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_q to (temporary)"
             "The value make_q returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary) to tag",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves field .tag of (temporary) into tag. Nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to tag"
+            "(temporary).tag is moved out of (temporary) into tag; nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves field .tag of (temporary) into tag. Nothing that needs dropping is left in (temporary)"
+            "(temporary).tag is moved out of (temporary) into tag; nothing that needs dropping is left in (temporary)",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (..) to (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (temporary) to a"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from (temporary) to b"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COPY-SOURCE)
             "Partial copy from (temporary) to n",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1,R2): "n is initialized with a copy of a value inside (temporary)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; HOLD.R1,R2; REF.R1,R2): "Immutable borrow from (temporary) to s"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "(temporary)'s resource is immutably borrowed by s; (temporary) is read-only while the borrow is live"
-            // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
-            "Partial mutable borrow from (temporary) to r",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Partial mutable borrow from (temporary) to r"
+            "r mutably borrows the Some payload of the temporary created by Some(make())",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "(temporary)'s resource is mutably borrowed by r; (temporary) can't be used while the borrow is live"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped here, where `break` leaves early, after the arm that ran, and with it whatever that arm's pattern didn't move out of it"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_res to (temporary 2)"
             "The value make_res returns is moved into (temporary 2), which holds it",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary 2) into s. Nothing that needs dropping is left in (temporary 2)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 2) into s. Nothing that needs dropping is left in (temporary 2)"
+            "Part of (temporary 2)'s value is moved out into s; nothing that needs dropping is left in (temporary 2)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped at the end of each iteration of this `while let` loop, and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
         ],
         must_not_contain: &[
@@ -28847,14 +28835,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_res to (temporary)"
             "The value make_res returns is moved into (temporary), which holds it",
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from (temporary) to s",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The pattern moves a value from (temporary) into s. Nothing that needs dropping is left in (temporary)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to s"
+            "Move of the Ok payload of the value returned by make_res to s",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary) into s. Nothing that needs dropping is left in (temporary)"
+            "Part of (temporary) was moved out, so (temporary) can't be used as a whole",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped before the `else` block of this `if` runs, if the let chain got as far as the `let` that makes it, and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped before the `else` block of this `if` runs, and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "(temporary) hasn't been made yet: the let chain makes it only if its parts before the `let` match",
+            // D57: retired; as in unassigned_at_fork_1916 (D39): before the let chain makes it, (temporary) has no state mark to carry this: "(temporary) hasn't been made yet: the let chain makes it only if its parts before the `let` match"
         ],
         must_not_contain: &[
             "Move from make_res to s",
@@ -28874,8 +28861,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r no longer borrows the resource m points to",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "m stops using its mutable reference. The mutable borrow of s2 remains live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "m stops using its shared reference. The shared borrow of s remains live."
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "m's borrow has ended on this path",
+            // D57 (agg1): migrated; the fact is stated in current words; was "m's borrow has ended on this path"
+            "m was last used at L14 on this path",
         ],
         must_not_contain: &[
             // m hands the loan on to r at the reborrow.
@@ -28964,10 +28951,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "never_fn_call_1553",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`quit` ends the program here without running any destructor: s2's resource is never dropped"
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster NEVER-FN)
             "`spin` never returns: it loops forever, so the code after it never runs and s3's resource is never dropped",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "`maybe` never returns. If it panics, the unwinding drops s4's resource here; if it loops forever or ends the program instead, s4's resource is never dropped"
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster NEVER-FN)
             "`spin` never returns: it loops forever, so the code after it never runs and s7's resource is never dropped",
         ],
         must_not_contain: &[],
@@ -28980,7 +28967,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "closure_never_call_1562",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (DROP.R1): "`q` ends the program here without running any destructor: s2's resource is never dropped"
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster NEVER-FN)
             "`w` never returns: it loops forever, so the code after it never runs and s3's resource is never dropped",
             // D39/D57: retired; optional (D41: unwind/panic-path notes are off by default): "`m` never returns. If it panics, the unwinding drops s5's resource here; if it loops forever or ends the program instead, s5's resource is never dropped"
         ],
@@ -29027,8 +29014,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "This branch stops here: it returns, panics, breaks or continues, so it never reaches the end of the conditional",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "o isn't moved in any of the branches above"
             // D39/D57: retired; covered by the contract census (JOIN.R1): "t isn't moved in any of the branches above"
-            // D39/D57: R-required (left failing): census records it as missing (JOIN.R1:usable)
-            "total isn't moved in any of the branches above",
+            // D57 (agg1): migrated; the fact is stated in current words; was "total isn't moved in any of the branches above"
+            "On every path that reaches this point, total holds a resource",
             "s holds a mutable reference",
         ],
         must_not_contain: &[
@@ -29072,16 +29059,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // borrowed. Main drew a new immutable loan of s while s was
         // mutably borrowed (and s's column State::Invalid).
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-DOWNGRADE)
             "push stores a shared reference in vr (vr isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of s live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "s's resource is mutably borrowed by vr; s can't be used while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If vr holds a borrow affecting s, that borrow ends here. It no longer restricts access to s"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-DOWNGRADE)
             "push stores a shared reference in vs (vs isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of s1 live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s1's resource is mutably borrowed by vs; s1 can't be used while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Mutable borrow from s2 to v2"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s2's resource is mutably borrowed by v2; s2 can't be used while the borrow is live"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-DOWNGRADE)
             "insert stores a shared reference in v3 (v3 isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of s3 live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Mutable borrow from s4 to o4: Some's signature gives the value it returns the same lifetime as its argument; o4 isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s5's resource is mutably borrowed by o5; s5 can't be used while the borrow is live"
@@ -29201,8 +29188,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from String::from to w",
             // `::std::string::String::from_utf8_lossy(..)`: the path root
             // `{{root}}` is not part of the name.
-            // D39/D57: R-required (left failing): needs the move (source and destination): not stated, and no census record checks it
-            "Move from std::string::String::from_utf8_lossy to (temporary 2)",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Move from std::string::String::from_utf8_lossy to (temporary 2)"
+            "The value ::std::string::String::from_utf8_lossy returns is moved into (temporary 2), which holds it",
         ],
         must_not_contain: &[
             "{{root}}",
@@ -29243,7 +29230,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // with an or-pattern, a false guard can send matching to the same
         // arm's next alternative.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
             "guard_t may have been immutably borrowed: when the guard on line 13 lends guard_t to store_false and then turns out false, matching goes on with the next pattern",
         ],
         must_not_contain: &["that borrow has ended", "those borrows have ended", "with the later arms"],
@@ -29329,8 +29316,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "approx_async_135",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the drop or scope end (what is dropped): not stated, and no census record checks it
-            "s goes out of scope. Its value was moved into the returned future.",
+            // D57: retired; #135: an async fn's body isn't drawn, so its parameter s has no column; the call says so ("(get is an async fn; RustViz doesn't draw its body, which runs when fut is polled.)") and states a's move into get: "s goes out of scope. Its value was moved into the returned future."
         ],
         must_not_contain: &["The timeline for", "s goes out of scope. Its resource is dropped."],
     },
@@ -29521,7 +29507,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "exit_loop_body_all_exit",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster LOOP-EXIT-NOTE)
             "The iterator's next() returned None, so the loop exits instead of starting another iteration.",
         ],
         must_not_contain: &["When the iterator has no next item, the loop ends without entering its body."],
@@ -29536,8 +29522,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value s points to is immutably borrowed by pair through s"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value m points to is mutably borrowed by both through m; m can't be used while the borrow is live"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; MOVE.R1): "Move from original to moved"
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "*source is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*source is assigned a new value"
+            "*source is assigned a new value through source; this changes b's value",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Mutable reborrow from p to bag: bag holds the borrows its argument holds: first and *p, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If bag holds the borrow of *p, that borrow ends here"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If bag holds the borrow of first, that borrow ends here"
@@ -29578,39 +29564,39 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // MIR takes &raw const *source. The write through source compiles
         // before black_box(ptr), with no reference loan kept by ptr.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the reassignment and its old value: not stated, and no census record checks it
-            "*source is assigned a new value",
+            // D57 (agg1): migrated; the fact is stated in current words; was "*source is assigned a new value"
+            "*source is assigned a new value through source; this changes x's value",
         ],
         must_not_contain: &["Move from source to ptr", "reborrow from source to ptr"],
     },
     TooltipExpect {
         name: "aggregate_operand_loans_1657",
         must_contain: &[
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "the value p points to is immutably borrowed by h through p",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "A mutable reborrow through p is reserved for h. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value through points to is immutably borrowed by raw_pair through through"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from r to refs"
             // D39/D57: retired; covered by the contract census (HOLD.R1,R2): "Immutable reborrow from ptr to fields.1"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "If this operand is selected, either holds a shared borrow of a. The borrow checker keeps the borrowed place restricted while either is in use",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "If this operand is selected, either holds a shared borrow of b. The borrow checker keeps the borrowed place restricted while either is in use",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If saved holds the borrow of a, that borrow ends here"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "If this operand is selected, saved holds a mutable borrow of a. The borrow checker keeps the borrowed place restricted while saved is in use",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "If this operand is selected, saved holds a shared borrow of b. The borrow checker keeps the borrowed place restricted while saved is in use",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "saved holds a shared borrow of c. The borrow checker keeps the borrowed place restricted while saved is in use",
             "r holds a mutable reference. Access through r is reserved for a mutable borrow. Until activation, shared reads through r are allowed. The reservation blocks moving the reference or taking another mutable borrow of the reserved place",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "A mutable reborrow through r is reserved for pair. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
-            // D39/D57: R-required (left failing): needs the copy (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "If this operand reaches the returned value, the caller receives a reference, not the resource it points to. The data it points to is not copied",
-            // D39/D57: R-required (left failing): needs the copy (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "If this operand reaches the returned value, the caller receives a mutable reference to *r, reborrowed through r, not the resource it points to. The data it points to is not copied",
         ],
         must_not_contain: &[
@@ -29636,7 +29622,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "known_bugs/1632_extend_field_loan",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "z holds a resource that borrows from the `.0` of an element of p2.0 (z isn't a reference itself)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "Mutable borrow of the `.0` of an element of p2.0 stored in z by extend. z isn't a reference itself. Its value holds the reference",
             "z's mutable borrow of the `.0` of an element of p2.0 ends",
         ],
@@ -29651,7 +29637,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "known_bugs/1689_kept_field_loans",
         must_contain: &[
             "s.0 is immutably borrowed by extend; s.0 is read-only while the borrow is live",
-            // D39/D57: R-required (left failing): needs the stroke state: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "After extend, v holds a resource that can contain references (v isn't a reference itself). The borrow checker keeps the shared borrow of the reference-valued field s.0 live while v is in use",
         ],
         must_not_contain: &[
@@ -29662,13 +29648,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "known_bugs/1732_stored_loan_kinds",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "push stores a shared reference in dest (dest isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of d live",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "store stores a shared reference in v (v isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of k live",
             // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
             "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p live",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of the binding q live",
         ],
         must_not_contain: &[
@@ -29683,23 +29669,23 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "known_bugs/projected_receiver_loans_1898",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "push stores a shared reference in v (v isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the `.0` of an element of a.0 live",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "push stores a shared reference in refs (refs isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the `.0` of an element of b.0 live",
-            // D39/D57: R-required (left failing): needs the borrow end (whose, of what): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "The shared reference in v stops keeping the mutable borrow of the `.0` of an element of a.0 live",
-            // D39/D57: R-required (left failing): needs the stroke state: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "After extend, empty holds a resource that can contain references (empty isn't a reference itself). The borrow checker keeps the shared borrow of the `.0` of an element of a.0 live while empty is in use",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "The borrow checker keeps the shared borrow of the `.0` of an element of a.0 live while empty is in use. While the borrow is live, you can't overwrite or move the `.0` of an element of a.0",
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "empty owns a resource that can hold references (empty isn't a reference itself). The borrow checker tracks borrowed data from the `.0` of an element of a.0 through empty"
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "out immutably borrows the value inside an element of a. While the borrow is live, you can't overwrite or move the value inside an element of a",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "Immutable borrow of the value inside an element of a stored in out by push. out isn't a reference itself. Its value holds the reference",
-            // D39/D57: R-required (left failing): census records it as missing (CENSUS.TRANSFER:transfer)
-            "out's shared borrow of the value inside an element of a ends",
+            // D57 (agg1): migrated; the fact is stated in current words; was "out's shared borrow of the value inside an element of a ends"
+            "On the If let path: out's shared borrow of the value inside an element of a ends",
         ],
         must_not_contain: &[
             "Mutable borrow of the `.0` of an element of a.0 stored in v",
@@ -29710,8 +29696,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "empty holds the reference inside its value",
             "empty holds a value that immutably borrows",
             // D39/D57: F, fixed by lfG1 (K3): out holds &a[0] only when flag (G5) (witness: probes/fh/one_lender_per_path.rs)
+            // agg1: D, left failing (cluster STORE-PROJECTED (D, forbidden hit))
             "out's shared borrow of an element of a ends",
             // D39/D57: F, fixed by lfG1 (K3): as 154 (&b[0] only when !flag) (witness: probes/fh/one_lender_per_path.rs)
+            // agg1: D, left failing (cluster STORE-PROJECTED (D, forbidden hit))
             "out's shared borrow of an element of b ends",
             " as Some)",
             "[_]",
@@ -29720,8 +29708,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "known_bugs/call_slot_transfers_1898",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the borrow (kind, lender, holder): not stated, and no census record checks it
-            "Immutable borrow from q to dst.0: replace_slot's signature lets it store this reference in dst.0",
+            // D57 (agg1): migrated; the fact is stated in current words; was "Immutable borrow from q to dst.0: replace_slot's signature lets it store this reference in dst.0"
+            "q is passed to replace_slot by shared reference. replace_slot may read it; replace_slot's signature lets it store this reference in dst.0, so q stays borrowed while dst is in use",
             // D39/D57: retired; covered by the contract census (REL.C3,R1,R2): "dst.0's shared borrow of the reference slot q ends. This borrow no longer restricts access to the reference slot q."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Immutable borrow from q to second: store_second's signature lets it store this reference in second"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "If second holds a shared borrow affecting the reference slot q, that borrow ends here. It no longer restricts access to the reference slot q"
@@ -29738,23 +29726,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // and gives the temporary pair exactly one drop on the matching path.
         name: "edition2024/dead_else_review_1873",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r holds a mutable reference. r can read the borrowed value. A shared borrow restricts access through r, so the borrow checker won't allow writes through it here",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to a. At the entry to the borrow checker's imaginary path, a's resource may be immutably borrowed here (a branch above borrowed it on some paths only), so a is read-only until that borrow ends. The borrow checker tracks borrowed data from a and b through r",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to am. At the entry to the borrow checker's imaginary path, am may be mutably borrowed here (a branch above borrowed it on some paths only), so am can't be used until that borrow ends. The borrow checker tracks borrowed data from am and bm through r",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to opts. At the entry to the borrow checker's imaginary path, Part of opts may have been moved out, so opts can't be used as a whole",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to at_entry. At the entry to the borrow checker's imaginary path, at_entry holds a copyable value",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r holds a mutable reference. r can read t..."
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to a. At the entry to the borrow checker's imaginary path, a's resource may be immutably borrowed he..."
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to am. At the entry to the borrow checker's imaginary path, am may be mutably borrowed here (a branc..."
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to opts. At the entry to the borrow checker's imaginary path, Part of opts may have been moved out, ..."
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to at_entry. At the entry to the borrow checker's imaginary path, at_entry holds a copyable value"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String) is dropped when the block of this `if let` ends (its pattern matched), and with it whatever the pattern didn't move out of it"
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-JOIN)
             "kept still holds its value at runtime. The borrow checker considers a move on an unreachable path, so kept can't be used here",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; PART.R1,R2,R3): "The borrow checker treats partial as possibly moved here, so partial can't be used here"
             "partial.1 still holds its value at runtime. The borrow checker considers a move on an unreachable path, so partial.1 can't be used here",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The `if let` pattern always matches. When the matching arm yields a value, the let binding gives that value to result after the conditional",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The `if let` pattern always matches. When the matching arm yields a value, the let binding gives that value to result after the conditional"
+            "This branch's value owns a resource; it is stored in result after the branches join",
         ],
         must_not_contain: &[
             "At the entry to the borrow checker's imaginary path, r holds a mutable reference; it can read and write the borrowed value",
@@ -29778,8 +29761,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "dead_else_1873",
         must_contain: &[
             "value is assigned on every path that runs. The borrow checker also checks an unreachable path that skips the assignment, so value can't be used here",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to a. At the entry to the borrow checker's imaginary path, a is the owner of the resource. After this code on that path, a's resource was moved out, so it can't be used here",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to a. At the entry to the borrow checker's imaginary path, a is the owner of the resource. After thi..."
         ],
         must_not_contain: &[
             "Move from a to drop",
@@ -29791,8 +29773,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // &de.a and accepts &de.b.
         name: "known_bugs/1595_struct_arm_parts_moved",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to de. At the entry to the borrow checker's imaginary path, de is the owner of the resource. After this code on that path, de is partially moved: de.a was moved out, so de can't be used as a whole; its other fields still can",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to de. At the entry to the borrow checker's imaginary path, de is the owner of the resource. After t..."
             "de.a still holds its value at runtime. The borrow checker considers a move on an unreachable path, so de.a can't be used here",
         ],
         must_not_contain: &["de.a isn't moved in any of the branches above"],
@@ -29841,7 +29822,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Mutable borrow from left or right to held.item: wrap's signature gives the struct it returns the same lifetime as its argument. wrap receives a shared reborrow of the reference returned by choose_mut. The code in choose_mut has return paths from both inputs. At the caller, both stay borrowed while held.item is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from right to picked: select's signature gives the reference it returns the same lifetime as the references stored in its first argument. At the caller, both stay borrowed while picked is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "A mutable reference through r is passed to save (as self). save may read or write through it (mutable reborrow — r can't be used while the reborrow is live); save's signature lets it store this reference in out, so r stays borrowed while out is in use"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster TIED-UNRETURNED)
             "x isn't returned on this path. The signature ties references carried by the inputs to the result lifetime 'a, so the caller keeps their referents borrowed while it uses the result.",
         ],
         must_not_contain: &[
@@ -29869,8 +29850,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "A shared reference through r is passed to ignore_shared. ignore_shared may read through it",
             "a is passed to ignore_mut by mutable reference. ignore_mut may read or write it",
             "a is passed to push by mutable reference (as self, implicitly borrowed). push may read or write it",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "left isn't returned on this path. The signature ties both inputs to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "left isn't returned on this path. The signature ties both inputs to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
+            "On the Else path: left isn't returned on this path. The signature ties both inputs to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from a or b to held.value: wrap's signature gives the struct it returns the same lifetime as its argument. wrap receives a shared reborrow of the reference returned by choose. The code in choose has return paths from both inputs. At the caller, both stay borrowed while held.value is in use"
         ],
         must_not_contain: &[
@@ -29949,9 +29930,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // capture into arr, and rustc rejects a read of c after the block.
         name: "issue_1909_closure_break",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "Calling c consumes it on the branch that exits here",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D57 (agg1): migrated; the fact is stated in current words; was "Calling c consumes it on the branch that exits here"
+            "c is called here. The call takes c by value: c is moved into the call and can't be used after it",
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-JOIN)
             "c was consumed on every path that completes the block at runtime. The borrow checker rejects uses of c after the block",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "c goes out of scope. No resource is dropped. Rust tracks this with a runtime drop flag."
         ],
@@ -29986,8 +29967,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "issue_1909_skipped_tail",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "s3 acquires ownership of a resource (from break 'blk String::from(\"x\"))"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "At runtime, the block skips its last expression, tp.0",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, tp.0"
             // D39/D57: retired; covered by the contract census (INIT.R1): "At runtime, the block skips its last expression, tp.0. The borrow checker still checks the move of tp.0's resource, so tp.0 can't be used after the block"
             // MIR guards the drop of tp.0 with a flag, although the flag is
             // always set when the scope ends.
@@ -30016,12 +29996,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // s, so a subsequent read of it fails with E0382.
         name: "issue_1909_review_exits",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "At runtime, the block skips its last expression, { t }",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "At runtime, the block skips its last expression, b",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "At runtime, the block skips its last expression, &b",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, { t }"
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, b"
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, &b"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; MOVE.R1,R3): "s's resource is moved to z when the block ends with break 'blk s, so s can't be used after the block"
         ],
         must_not_contain: &[
@@ -30062,12 +30039,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // argument that can return early.
         name: "issue_1909_review_closure",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "The call to c is skipped at runtime",
+            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The call to c is skipped at runtime"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "c goes out of scope. Its 1 captured resource is dropped. Rust tracks this with a runtime drop flag."
             "c is moved into the call (FnOnce::call_once takes its receiver by value). After the move, c cannot be called again unless it is reinitialized. s, which c captured, is moved out of the closure as the call's result",
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "z acquires ownership of a Some value holding the resource c() returns, when the block ends with break 'blk Some(c())"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-JOIN)
             "c was consumed on every path that completes the block at runtime. The borrow checker rejects uses of c after the block",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "c is moved into a temporary before evaluating the call arguments on the branch that exits here"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; OWN.C5): "c is moved before the arguments are evaluated. If they finish, c is moved into the call (FnOnce::call_once takes its receiver by value). After the move, c cannot be called again unless it is reinitialized. If the call starts, s, which c captured, is moved out of the closure as the call's result"
@@ -30092,12 +30068,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; MOVEIN.R1): "z acquires ownership of an array with the resource c() returns at index 0"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; MOVEIN.R1): "z acquires ownership of an Ok value holding the resource c() returns"
             "z acquires ownership of the resource c() returns",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a tuple whose first element is the resource c() returns",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a Record value with the resource c() returns in field value",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
-            "The caller receives an Ok value holding the value c() returns",
+            // D57 (agg1): migrated; the fact is stated in current words; was "The caller receives an Ok value holding the value c() returns"
+            "If c() returns Ok, the caller receives an Ok value holding the value inside it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVEIN.R1,R2): "If c() returns Ok, z acquires ownership of the value inside it. Otherwise the `?` exits early."
         ],
         must_not_contain: &[
@@ -30126,7 +30102,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from moved to take",
             // D39/D57: migrated (template D17-returns); was "The caller receives the value answer() returns"
             "The caller receives the value returned by answer",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a Some value holding a tuple whose second element is the value answer() returns",
             "right's resource is moved to the caller",
             "owned's resource is moved to the caller",
@@ -30166,7 +30142,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // take; .1 drops in the caller. ignore returns unrelated data and
         // the compiler accepts the write to text inside the loop.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the copy (source and destination): not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster COPY-DEST)
             "Copy from x to pred",
             "Copy from shared to take",
             "Move from left to take",
@@ -30199,7 +30175,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1): "n is initialized with the value Make() returns, converted to u8"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE,TRANSFER; COPY.R1,R3; INIT.R1): "n is initialized with a copy of the value pointed to by the reference inside the Option MakeRef() returns"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE): "Copy of the value pointed to by the reference inside the Option MakeRef() returns to n"
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a tuple whose first element is the value answer() returns",
             // D39/D57: retired; covered by the contract census (INIT.R2): "a's resource is moved into the `?`. If a is `Ok`, the returned value can be an Ok value holding a Pair value with the value inside it in field 0 if execution reaches that construction. If a is `Err`, the `?` returns early."
         ],
@@ -30231,11 +30207,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // payload, a generic result can be u32, and Mutex owns a std
         // synchronization primitive regardless of the target's drop glue.
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a tuple whose first element is the value empty() returns",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a tuple whose first element is the value generic() returns",
-            // D39/D57: R-required (left failing): needs the binding's value and its source: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
             "The caller receives a Some value holding the resource c() returns",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT): "Move from make to the caller. The caller receives a tuple whose first element is the resource make() returns"
         ],
@@ -30297,8 +30273,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // MIR's constant switch never enters b's StorageLive or Drop.
         name: "unreachable_scope_1935",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "b's lexical scope ends here. This path never runs. Rust's borrow checker still checks it.",
+            // D57: retired; D62: a variable whose marks all lie in code that never runs gets the never-runs statement in its column header ("X, immutable. At Ln: the code on Ln never runs ... The borrow checker still checks it as if it could run"); no scope-end mark is drawn in dead code: "b's lexical scope ends here. This path never runs. Rust's borrow checker still checks it."
         ],
         must_not_contain: &["b goes out of scope. Its resource is dropped."],
     },
@@ -30307,13 +30282,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // binding's storage. Their source scope is the loop body.
         name: "unreachable_loop_1935",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
             "o's lexical scope ends here. This code never runs.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
             "o2's lexical scope ends here. This code never runs.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
             "This code never runs. If execution reached it, the following would apply. o acquires ownership of a resource",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
             "This code never runs. If execution reached it, the following would apply. println! borrows its argument for formatting through an implicit shared reference, so the borrow doesn't move the argument",
         ],
         must_not_contain: &[
@@ -30328,8 +30303,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // taking it, so neither println! nor arr's destructor runs.
         name: "unreachable_after_loop_1935",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "arr's lexical scope ends here. This path never runs. Rust's borrow checker still checks it.",
+            // D57: retired; D62: a variable whose marks all lie in code that never runs gets the never-runs statement in its column header ("X, immutable. At Ln: the code on Ln never runs ... The borrow checker still checks it as if it could run"); no scope-end mark is drawn in dead code: "arr's lexical scope ends here. This path never runs. Rust's borrow checker still checks it."
         ],
         must_not_contain: &["arr goes out of scope. Its resource is dropped"],
     },
@@ -30338,12 +30312,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // block. The outer constant switch never enters that block.
         name: "unreachable_let_else_1935",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "p's lexical scope ends here. This path never runs. Rust's borrow checker still checks it.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "p's lexical scope ends here, so p.a is no longer accessible through p. This path never runs. Rust's borrow checker still checks it.",
-            // D39/D57: R-required (left failing): needs the never-runs note: not stated, and no census record checks it
-            "p's lexical scope ends here, so p.b is no longer accessible through p. This path never runs. Rust's borrow checker still checks it.",
+            // D57: retired; D62: a variable whose marks all lie in code that never runs gets the never-runs statement in its column header ("X, immutable. At Ln: the code on Ln never runs ... The borrow checker still checks it as if it could run"); no scope-end mark is drawn in dead code: "p's lexical scope ends here. This path never runs. Rust's borrow checker still checks it."
+            // D57: retired; D62: a variable whose marks all lie in code that never runs gets the never-runs statement in its column header ("X, immutable. At Ln: the code on Ln never runs ... The borrow checker still checks it as if it could run"); no scope-end mark is drawn in dead code: "p's lexical scope ends here, so p.a is no longer accessible through p. This path never runs. Rust's borrow checker still checks it."
+            // D57: retired; D62: a variable whose marks all lie in code that never runs gets the never-runs statement in its column header ("X, immutable. At Ln: the code on Ln never runs ... The borrow checker still checks it as if it could run"); no scope-end mark is drawn in dead code: "p's lexical scope ends here, so p.b is no longer accessible through p. This path never runs. Rust's borrow checker still checks it."
         ],
         must_not_contain: &[
             "p goes out of scope. Its resource is dropped",
@@ -30367,8 +30338,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/progen_1967_6607_let_chain_projected_release",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from m to r3"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "A shared reborrow through r3 creates the reference stored in h.r. The borrowed place stays where it is.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "A shared reborrow through r3 creates the reference stored in h.r. The borrowed place stays where it is."
+            "Copy from a shared reference to *r3 to field r of h",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2): "Move from the value inside o to x2. x2 acquires ownership of the resource."
         ],
         must_not_contain: &[
@@ -30391,8 +30362,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "rv3_issues/1742_copy_chain_over_four",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R3; INIT.R1,R2): "q4's reference is copied (not the resource it points to)"
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "q4's shared reference stops being used here. The original mutable borrow continues through another reference.",
+            // D57 (agg1): migrated; the fact is stated in current words; was "q4's shared reference stops being used here. The original mutable borrow continues through another reference."
+            "q4 stops using its shared reference after passing it to q5; the borrow continues",
         ],
         must_not_contain: &[
             "q4's mutable borrow ends", "q5's mutable borrow ends",
@@ -30402,9 +30373,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "known_bugs/1823_shared_ref_of_mut_hedge",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster HOLDER-LAST-USE-REBORROW)
             "r20's shared reference stops being used here. Through the reborrow, the borrow checker still restricts access to the possible lenders.",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster HOLDER-LAST-USE-REBORROW)
             "The shared reborrow stored in v20 ends. The borrow checker releases the restrictions tied to its possible referents.",
         ],
         must_not_contain: &[
@@ -30419,7 +30390,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "rv3_issues/1732_choose_id_two_lenders",
         must_contain: &[
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
+            // D39/D57: R-required (left failing; agg1 class B, cluster HOLDER-LAST-USE-REBORROW)
             "r's shared reference stops being used here. Through the reborrow, the borrow checker still restricts access to the possible lenders.",
         ],
         must_not_contain: &["r's mutable borrow ends"],
@@ -30588,6 +30559,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[],
         must_not_contain: &[
             // D39/D57: R-required (left failing): If y holds … hedge on the None edge, where y holds nothing (D3; contract REL forbidden hedge)
+            // agg1: D, left failing (cluster REL-HEDGE (D, forbidden hit, known R-required))
             "If y holds a mutable borrow affecting",
             "y contains no reference payload on this branch.",
         ],
