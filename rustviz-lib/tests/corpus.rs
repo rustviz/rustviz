@@ -30547,6 +30547,128 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[],
     },
+    // crfix2 (CR11): a call mark under shadowing names the column's label,
+    // `a₂`, not the moved-from `a` (rustc: the first `a` is moved at L4).
+    TooltipExpect {
+        name: "crfix2_shadow_swap",
+        must_contain: &[
+            "println! borrows a₂ for formatting through an implicit shared reference, so a₂ isn't moved",
+            "println! borrows b₂ for formatting through an implicit shared reference, so b₂ isn't moved",
+        ],
+        must_not_contain: &["so a isn't moved", "so b isn't moved", "println! borrows a for", "println! borrows b for"],
+    },
+    TooltipExpect {
+        name: "crfix2_shadow_clone",
+        must_contain: &[
+            "s₂ is passed to clone by shared reference (as self, implicitly borrowed). clone may read it",
+            "println! borrows s₂ for formatting through an implicit shared reference, so s₂ isn't moved",
+            "println! borrows t₂ for formatting through an implicit shared reference, so t₂ isn't moved",
+        ],
+        must_not_contain: &["^s is passed to clone", "so s isn't moved", "so t isn't moved"],
+    },
+    // crfix2 (CR12): a two-phase borrow is only reserved until its call
+    // starts (MIR's activation point); the place can still be read then.
+    TooltipExpect {
+        name: "crfix2_twophase_push_len",
+        must_contain: &[
+            "v's resource is reserved for a mutable borrow by push: until that call starts, v can still be read (as len does here), but not changed or moved; once it starts, v can't be used while the borrow is live",
+            "v stays reserved for a mutable borrow by push",
+            "The resource r points to is reserved for a mutable borrow by push through r: until that call starts, it can still be read through r (as len does here), but not changed; once it starts, r can't be used while the borrow is live",
+            "What r points to stays reserved for a mutable borrow by push",
+            // (The control: nothing reads u before push starts.)
+            "u's resource is mutably borrowed by push; u can't be used while the borrow is live",
+        ],
+        must_not_contain: &[
+            "v's resource is mutably borrowed by push; v can't be used while the borrow is live",
+            "The borrow checker keeps v borrowed while push is in use",
+            "The resource r points to is mutably borrowed by push through r; r can't be used while the borrow is live",
+            "The borrow checker keeps r borrowed while push is in use",
+            // (The end of push's loan is not len's.)
+            "no longer mutably borrowed. This borrow ends when len returns",
+        ],
+    },
+    TooltipExpect {
+        name: "crfix2_twophase_index",
+        must_contain: &[
+            "v's resource is reserved for a mutable borrow by push: until that call starts, v can still be read (as the indexing v[0] does here), but not changed or moved; once it starts, v can't be used while the borrow is live",
+            "v stays reserved for a mutable borrow by push",
+        ],
+        must_not_contain: &[
+            "v's resource is mutably borrowed by push; v can't be used while the borrow is live",
+            "The borrow checker keeps v borrowed while push is in use",
+        ],
+    },
+    TooltipExpect {
+        name: "crfix2_twophase_multirow",
+        must_contain: &[
+            "v's resource is reserved for a mutable borrow by insert: until that call starts, v can still be read (as len does here), but not changed or moved; once it starts, v can't be used while the borrow is live",
+            "v stays reserved for a mutable borrow by insert",
+        ],
+        must_not_contain: &[
+            "v's resource is mutably borrowed by insert; v can't be used while the borrow is live",
+            "The borrow checker keeps v borrowed while insert is in use",
+        ],
+    },
+    // crfix2 (CR13): `&*p` borrows what the raw pointer points to, not p.
+    TooltipExpect {
+        name: "crfix2_rawptr_len",
+        must_contain: &["*p is immutably borrowed by len through the raw pointer p; p itself isn't borrowed"],
+        must_not_contain: &[
+            "p's value is immutably borrowed by len",
+            "p is read-only while the borrow is live",
+            "p's value is no longer immutably borrowed",
+            "borrow of p that len took",
+        ],
+    },
+    // crfix2 (CR16, D13/D19): a literal pattern's desugared `eq` isn't named.
+    TooltipExpect {
+        name: "crfix2_strlit_arm",
+        must_contain: &[],
+        must_not_contain: &["eq receives", "by eq", "passed to eq"],
+    },
+    TooltipExpect {
+        name: "crfix2_strlit_arm_ref",
+        must_contain: &["This borrow ends when the pattern comparison has been evaluated"],
+        must_not_contain: &["eq receives", "by eq", "passed to eq"],
+    },
+    // crfix2 (CR20): `_0` and `_1` are the student's variables.
+    TooltipExpect {
+        name: "crfix2_underscore_names",
+        must_contain: &[
+            "Immutable borrow from _0 to _1",
+            "_0's resource is immutably borrowed by _1; _0 is read-only while the borrow is live",
+            "The resource _1 points to is immutably borrowed by len",
+        ],
+        must_not_contain: &["_0 is borrowed here", "_1 is immutably borrowed by len", "_1 is read-only while the borrow is live"],
+    },
+    // crfix2 (CR25): the guard passes a reference to o's payload.
+    TooltipExpect {
+        name: "crfix2_guard_payload_len",
+        must_contain: &["A shared reference to the Some payload of o is passed to len. len may read it"],
+        must_not_contain: &["o is passed to len by shared reference"],
+    },
+    // crfix2 (CR26): the `Iter` v.iter returned holds the borrow, not iter.
+    TooltipExpect {
+        name: "crfix2_iter_chain_holder",
+        must_contain: &["The Iter returned by v.iter holds a shared borrow"],
+        must_not_contain: &["variables. iter holds a shared borrow", "until iter returns"],
+    },
+    // crfix2 (CR31): no `arr[_]`.
+    TooltipExpect {
+        name: "crfix2_repeat_array_slot",
+        must_contain: &["t's resource is immutably borrowed by an element of arr; t is read-only while the borrow is live"],
+        must_not_contain: &["arr[_]"],
+    },
+    // crfix2 (CR74): MIR's "1 from the end" is the last element.
+    TooltipExpect {
+        name: "crfix2_slice_from_end",
+        must_contain: &[
+            "z is a shared reference to the caller's value (initially the last element of *v)",
+            "p is a shared reference to the caller's value (initially the second-to-last element of *v)",
+            "q is a shared reference to the caller's value (initially the last element of *v)",
+        ],
+        must_not_contain: &["element 1 from the end", "element 2 from the end"],
+    },
 ];
 
 #[test]

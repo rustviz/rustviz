@@ -589,9 +589,11 @@ impl Evidence {
         let mut protocol_loans = BTreeSet::new();
         let mut consumers: BTreeMap<usize, Vec<(Location, String)>> = BTreeMap::new();
         for (switch, data) in body.basic_blocks.iter_enumerated() {
-            if let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind {
+            if let TerminatorKind::Call { func, args, fn_span, call_source, .. } = &data.terminator().kind {
                 let at = body.terminator_loc(switch);
-                let protocol = crate::facts::draw_model::call_protocol(tcx, func).is_some();
+                // (CR16: and a string literal pattern's comparison, D13.)
+                let protocol = crate::facts::draw_model::call_protocol(tcx, func).is_some()
+                    || *call_source == rustc_middle::mir::CallSource::MatchCmp;
                 if protocol { out.protocol_calls.insert(at); }
                 if func.const_fn_def().is_some_and(|(def_id, _)| tcx.is_lang_item(tcx.trait_item_of(def_id).unwrap_or(def_id), rustc_hir::LangItem::TryTraitBranch)) {
                     out.try_branch_calls.insert(at);

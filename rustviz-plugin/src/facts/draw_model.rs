@@ -646,6 +646,10 @@ pub(crate) fn call_protocol<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::O
 pub(crate) fn occurrence_protocol<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<&'static str> {
     use rustc_hir::ExprKind;
     let TerminatorKind::Call { func, fn_span, call_source, .. } = &body[at.block].terminator().kind else { return None };
+    // (CR16, D13/D19: the `PartialEq::eq` call MIR makes to compare the
+    // scrutinee with a string literal pattern, `"a" => …`, which the
+    // student never wrote.)
+    if *call_source == rustc_middle::mir::CallSource::MatchCmp { return Some("pattern"); }
     let tag = call_protocol(tcx, func)?;
     if *call_source == rustc_middle::mir::CallSource::Normal && fn_span.desugaring_kind().is_none() {
         struct WrittenCall<'tcx> { tcx: TyCtxt<'tcx>, target: rustc_hir::def_id::DefId, span: rustc_span::Span, found: bool }
@@ -5250,7 +5254,7 @@ fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
                 label = format!("element {offset} of {label}"); prose = true;
             }
             ProjectionElem::ConstantIndex { offset, from_end: true, .. } => {
-                label = format!("element {offset} from the end of {label}"); prose = true;
+                label = super::places::from_end_element(offset, &label); prose = true;
             }
             ProjectionElem::Index(_) => { label = format!("an element of {label}"); prose = true; }
             ProjectionElem::Subslice { .. } => { label = format!("a slice of {label}"); prose = true; }
@@ -6025,8 +6029,7 @@ fn describe_call_part<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: rustc_mi
                 format!("field {name} of {phrase}")
             }
             ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("element {offset} of {phrase}"),
-            ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => format!("the last element of {phrase}"),
-            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => format!("the element {offset} places from the end of {phrase}"),
+            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => super::places::from_end_element(offset, &phrase),
             ProjectionElem::Index(_) => format!("an element of {phrase}"),
             ProjectionElem::Subslice { from, to: 0, from_end: true } => format!("the part of {phrase} from element {from} on"),
             ProjectionElem::Subslice { from, to, from_end: true } => format!("the part of {phrase} from element {from}, without its last {to}"),

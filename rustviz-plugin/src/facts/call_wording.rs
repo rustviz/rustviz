@@ -261,6 +261,26 @@ pub(super) fn reaching_borrow<'tcx>(
     None
 }
 
+/// CR11: an operand as the source writes it (`a`, `a.x`, `*r`), with its
+/// root binding named as that binding's column is labelled (`a₂` where a
+/// later `let` shadows `a`). `column` is the column name of the operand's
+/// root MIR local (`BodyBindings::locals`), so the binding is identified by
+/// MIR, not by its spelling; only its label replaces the written name.
+pub(crate) fn with_column_root(source: &str, column: &str) -> String {
+    let shown = crate::expr_visitor_utils::display_text(column);
+    let written = crate::expr_visitor_utils::written_name(column);
+    if shown == written {
+        return source.to_owned();
+    }
+    let lead = source.len() - source.trim_start_matches(['*', '&', '(']).len();
+    match source[lead..].strip_prefix(written) {
+        Some(after) if !after.starts_with(|c: char| c.is_alphanumeric() || c == '_') => {
+            format!("{}{shown}{after}", &source[..lead])
+        }
+        _ => source.to_owned(),
+    }
+}
+
 pub(crate) fn binding_place<'tcx>(
     body: &Body<'tcx>,
     bindings: &BodyBindings,
@@ -302,6 +322,11 @@ pub(crate) fn operand_label<'tcx>(
     let pointee = ty(place.ty(&body.local_decls, tcx).ty);
     if site.source_equal(operand) {
         if let Ok(source) = tcx.sess.source_map().span_to_snippet(operand) {
+            // (CR11: the root binding as its column is labelled.)
+            let source = match bindings.locals.get(&resolved.local) {
+                Some(column) => with_column_root(&source, column),
+                None => source,
+            };
             if pointee == ty(expr_ty) {
                 return Some(source);
             }

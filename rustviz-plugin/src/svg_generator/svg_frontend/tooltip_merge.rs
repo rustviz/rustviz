@@ -302,11 +302,15 @@ fn lend_to(body: &str, place: &str, call: &str) -> Option<String> {
     let body = no_period(body);
     let rest = body.strip_prefix(&code(place))?;
     let rest = ["'s resource is ", "'s value is ", " is "].iter().find_map(|p| rest.strip_prefix(p))?;
-    let rest = ["immutably borrowed by ", "mutably borrowed by "].iter().find_map(|p| rest.strip_prefix(p))?;
+    let rest = ["immutably borrowed by ", "mutably borrowed by ", RESERVED_BY].iter().find_map(|p| rest.strip_prefix(p))?;
     let rest = rest.strip_prefix(&code(call))?;
     if rest.is_empty() { return Some(String::new()); }
-    rest.strip_prefix("; ").map(str::to_owned)
+    rest.strip_prefix("; ").or_else(|| rest.strip_prefix(": ")).map(str::to_owned)
 }
+
+/// CR12: a two-phase borrow's lend, "`v`'s resource is reserved for a
+/// mutable borrow by `push`: …" (`hover_messages::event_dot_reserved_lend`).
+const RESERVED_BY: &str = "reserved for a mutable borrow by ";
 
 /// A lend of what a reference points to ("The value `x` points to is
 /// immutably borrowed by `len`"), to `call` through `place`.
@@ -314,11 +318,12 @@ fn pointee_lend_to(body: &str, place: &str, call: &str) -> Option<String> {
     let body = no_period(body);
     let rest = ["The value ", "The resource "].iter().find_map(|p| body.strip_prefix(p))?;
     let rest = rest.strip_prefix(&code(place))?;
-    let rest = [" points to is immutably borrowed by ", " points to is mutably borrowed by "].iter().find_map(|p| rest.strip_prefix(p))?;
+    let rest = [" points to is immutably borrowed by ", " points to is mutably borrowed by ", " points to is reserved for a mutable borrow by "]
+        .iter().find_map(|p| rest.strip_prefix(p))?;
     let rest = rest.strip_prefix(&code(call))?;
     let rest = rest.strip_prefix(&format!(" through {}", code(place))).unwrap_or(rest);
     if rest.is_empty() { return Some(String::new()); }
-    rest.strip_prefix("; ").map(str::to_owned)
+    rest.strip_prefix("; ").or_else(|| rest.strip_prefix(": ")).map(str::to_owned)
 }
 
 /// A pass by reference to a method ("`p` is passed to `x` by shared
@@ -747,7 +752,7 @@ fn collapse_roles(notes: &mut Vec<Note>) {
         let (x, rest) = lead_name(&body)?;
         if x != place { return None; }
         ["'s resource is ", "'s value is ", " is "].iter().find_map(|p| rest.strip_prefix(p))
-            .and_then(|r| ["immutably borrowed by ", "mutably borrowed by "].iter().find_map(|p| r.strip_prefix(p)))
+            .and_then(|r| ["immutably borrowed by ", "mutably borrowed by ", RESERVED_BY].iter().find_map(|p| r.strip_prefix(p)))
             .and_then(lead_name).map(|(c, _)| c.to_owned())
     }).collect();
     let call = (calls.len() == 1).then(|| calls.into_iter().next()).flatten();

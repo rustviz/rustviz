@@ -3305,6 +3305,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             part_of,
             kind,
             two_phase,
+            reserved_uses: None,
+            through_raw: through_raw_pointer(tcx, body, bp),
             through: cx.names.through(tcx, body, bp),
             holders,
             to_call,
@@ -3385,6 +3387,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             part_of: Vec::new(),
             kind: u.kind,
             two_phase: false,
+            reserved_uses: None,
+            through_raw: u.place.is_some_and(|bp| through_raw_pointer(tcx, body, bp)),
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
             holders,
             to_call,
@@ -3400,6 +3404,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             guard: None,
         });
     }
+    // CR12: where a two-phase borrow's place is used while the borrow is
+    // only reserved (after its issue, before its activation).
+    reserved_uses(body, &activation, &mut loans);
     // The variable holding the loan (`h` for `h.r`): the one a column's
     // segment names. `LoanInfo::holders` keeps the field.
     let loan_holder = |l: &LoanInfo| -> String {
@@ -10805,4 +10812,44 @@ fn constant_ref_locals<'tcx>(body: &Body<'tcx>) -> BTreeSet<Local> {
         if tainted.len() == before { break; }
     }
     tainted
+}
+
+/// CR13: `place` is reached through the dereference of a raw pointer.
+fn through_raw_pointer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> bool {
+    place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_raw_ptr())
+}
+
+/// CR12: for each two-phase loan (`LoanInfo::reserved_uses`), the uses of
+/// its place (the same MIR local) at locations its issue dominates and its
+/// activation doesn't, i.e. while it is only reserved: the other loans
+/// taken there, and plain reads (a copy or move operand of that local).
+fn reserved_uses(body: &Body<'_>, activation: &BTreeMap<usize, Location>, loans: &mut [LoanInfo]) {
+    let doms = body.basic_blocks.dominators();
+    let within = |issue: Location, act: Location, at: Location| at != issue && issue.dominates(at, doms) && !act.dominates(at, doms);
+    let reserved: Vec<(usize, Location, Location, Local)> = loans.iter().filter(|l| l.two_phase)
+        .filter_map(|l| Some((l.loan, l.issue?, *activation.get(&l.loan)?, l.lender_local?))).collect();
+    for (id, issue, act, local) in reserved {
+        let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != "caller")
+            .filter(|o| o.issue.is_some_and(|at| within(issue, act, at))).map(|o| o.loan).collect();
+        let read = body.basic_blocks.iter_enumerated().any(|(bb, data)| data.statements.iter().enumerate().any(|(i, st)| {
+            let at = Location { block: bb, statement_index: i };
+            let StatementKind::Assign(a) = &st.kind else { return false };
+            within(issue, act, at) && reads_local(&a.1, local)
+        }));
+        if !during.is_empty() || read {
+            if let Some(l) = loans.iter_mut().find(|l| l.loan == id) { l.reserved_uses = Some(during); }
+        }
+    }
+}
+
+/// An rvalue that copies or moves out of `local` (or a place under it).
+fn reads_local(rv: &Rvalue<'_>, local: Local) -> bool {
+    let op = |o: &Operand<'_>| matches!(o, Operand::Copy(p) | Operand::Move(p) if p.local == local);
+    match rv {
+        Rvalue::Use(o) | Rvalue::Repeat(o, _) | Rvalue::Cast(_, o, _) | Rvalue::UnaryOp(_, o) => op(o),
+        Rvalue::BinaryOp(_, b) => op(&b.0) || op(&b.1),
+        Rvalue::Aggregate(_, ops) => ops.iter().any(op),
+        Rvalue::Discriminant(p) | Rvalue::CopyForDeref(p) => p.local == local,
+        _ => false,
+    }
 }

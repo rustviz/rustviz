@@ -2025,6 +2025,8 @@ mod tests {
                 runs: true,
                 kind: "shared",
                 two_phase: false,
+                reserved_uses: None,
+                through_raw: false,
                 through: None,
                 holders: vec!["r".into()],
                 to_call: None,

@@ -793,7 +793,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                 ProjectionElem::Index(local) => format!("{label}[{}]", self.place(Place::from(local), at, seen.clone())?),
                 ProjectionElem::ConstantIndex { offset, from_end: false, .. } if label.starts_with("the ") => format!("element {offset} of {label}"),
                 ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("{label}[{offset}]"),
-                ProjectionElem::ConstantIndex { offset, from_end: true, .. } => format!("element {offset} from the end of {label}"),
+                ProjectionElem::ConstantIndex { offset, from_end: true, .. } => crate::facts::places::from_end_element(offset, &label),
                 ProjectionElem::Subslice { from, to, from_end } => if from_end {
                     format!("the subslice of {label} excluding {from} leading and {to} trailing elements")
                 } else { format!("{label}[{from}..{to}]") },
@@ -850,6 +850,9 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 }
                 ResultDestination::Argument(call, arg, part) => {
                     let TerminatorKind::Call { fn_span, args, .. } = &body[call.block].terminator().kind else { continue };
+                    // (CR16, D13: a string literal pattern's comparison,
+                    // which the student never wrote, receives nothing.)
+                    if occurrence_protocol(tcx, body, *call) == Some("pattern") { continue; }
                     let Some(callee) = labels.call(*call) else { continue };
                     if fn_span.from_expansion() || occurrence_protocol(tcx, body, *call) == Some("closure-call") { (callee, false) }
                     // A written call's direct argument is its operand's own

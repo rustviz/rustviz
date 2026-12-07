@@ -946,7 +946,13 @@ pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
 /// A borrower's name as a clause says it: a place or call in code font,
 /// the `for` loop's iterator as words (D22).
 pub(crate) fn borrower_html(name: &str) -> String {
-    if name == LOOP_ITERATOR_HOLDER { name.to_owned() } else { styled_name_html(name) }
+    if name == LOOP_ITERATOR_HOLDER { return name.to_owned(); }
+    // (CR31: a slot the facts don't index, `arr[_]`, isn't Rust: "an
+    // element of `arr`".)
+    if let Some(base) = name.strip_suffix("[_]").filter(|b| !b.is_empty() && !b.contains(['[', ' '])) {
+        return styled_name_html(&format!("an element of {base}"));
+    }
+    styled_name_html(name)
 }
 
 pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_only: bool, holds_value: bool) -> String {
@@ -1200,6 +1206,30 @@ pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: b
         "{0}'s {2} is mutably borrowed by {1}; {0} can't be used while the borrow is live",
         my_name_fmt, target_name_fmt, held(holds_value)
     )
+}
+
+/// CR12: the lend of a two-phase mutable borrow whose place is used before
+/// the borrow is activated (`v.push(v.len())`: rustc reserves `&mut v`,
+/// evaluates the arguments, then activates it at the call). While only
+/// reserved, the place can still be read (`readers`, those that borrow it
+/// there), but not changed or moved; from the call on it can't be used.
+/// `through`: the borrow is of what the reference column points to.
+pub fn event_dot_reserved_lend(my_name: &str, by: &str, holds_value: bool, through: bool, readers: &[String]) -> String {
+    let me = styled_name_html(my_name);
+    let by = borrower_html(by);
+    let readers: Vec<String> = readers.iter().map(|r| borrower_html(r)).collect();
+    let as_ = match readers.as_slice() {
+        [] => String::new(),
+        [one] => format!(" (as {one} does here)"),
+        many => format!(" (as {} do here)", join_names(many)),
+    };
+    if through {
+        format!("The {} {me} points to is reserved for a mutable borrow by {by} through {me}: until that call starts, it can still be read through {me}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
+            held(holds_value))
+    } else {
+        format!("{me}'s {} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live",
+            held(holds_value))
+    }
 }
 
 fn mutable_receiver_call(f: &Function) -> String {
@@ -5643,7 +5673,7 @@ pub(crate) fn projected_call_result(
             }
             ResultProjection::Field(name) => format!("field {} of {value}", styled_name_html(name)),
             ResultProjection::Element { offset: Some(offset), from_end: false } => format!("element {offset} of {value}"),
-            ResultProjection::Element { offset: Some(offset), from_end: true } => format!("element {offset} from the end of {value}"),
+            ResultProjection::Element { offset: Some(offset), from_end: true } => crate::facts::places::from_end_element(*offset, &value),
             ResultProjection::Element { offset: None, .. } => format!("an element of {value}"),
             ResultProjection::Subslice { from, to, from_end } => {
                 let end = if *from_end { if *to == 0 { String::new() } else { format!("len - {to}") } } else { to.to_string() };
