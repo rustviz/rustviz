@@ -2242,8 +2242,12 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             else if macro_name(&callee) && macro_name(&to) { "folded:macro_internal".to_owned() }
             else if let Some(p) = r.from_protocol.filter(|p| *p != "closure-call") { format!("folded:{p}") }
             else if r.staged_branch_result { "folded:staged".to_owned() }
+            // (CR16, D13: a result handed to a string literal pattern's
+            // comparison, `s.as_str()` into MIR's `eq`: the construct, not
+            // a call, receives it.)
+            else if r.protocol == Some("pattern") { "folded:pattern".to_owned() }
             else { format!("not_drawn:{}", skipped.get(&r.arrow).copied().unwrap_or("not_converted")) };
-        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try");
+        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try" | "folded:pattern");
         let mut targets = Vec::new();
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();

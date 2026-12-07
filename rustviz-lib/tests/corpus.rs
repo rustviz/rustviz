@@ -30574,7 +30574,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "v's resource is reserved for a mutable borrow by push: until that call starts, v can still be read (as len does here), but not changed or moved; once it starts, v can't be used while the borrow is live",
             "v stays reserved for a mutable borrow by push",
             "The resource r points to is reserved for a mutable borrow by push through r: until that call starts, it can still be read through r (as len does here), but not changed; once it starts, r can't be used while the borrow is live",
-            "What r points to stays reserved for a mutable borrow by push",
+            "*r stays reserved for a mutable borrow by push",
             // (The control: nothing reads u before push starts.)
             "u's resource is mutably borrowed by push; u can't be used while the borrow is live",
         ],

@@ -1213,9 +1213,11 @@ pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: b
 /// evaluates the arguments, then activates it at the call). While only
 /// reserved, the place can still be read (`readers`, those that borrow it
 /// there), but not changed or moved; from the call on it can't be used.
-/// `through`: the borrow is of what the reference column points to.
-pub fn event_dot_reserved_lend(my_name: &str, by: &str, holds_value: bool, through: bool, readers: &[String]) -> String {
+/// `through`: the borrow is of what the reference column points to, through
+/// `pointer` (the column, or `*slot` for `(**slot).push(..)`).
+pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_value: bool, through: bool, readers: &[String]) -> String {
     let me = styled_name_html(my_name);
+    let ptr = styled_name_html(pointer);
     let by = borrower_html(by);
     let readers: Vec<String> = readers.iter().map(|r| borrower_html(r)).collect();
     let as_ = match readers.as_slice() {
@@ -1224,7 +1226,7 @@ pub fn event_dot_reserved_lend(my_name: &str, by: &str, holds_value: bool, throu
         many => format!(" (as {} do here)", join_names(many)),
     };
     if through {
-        format!("The {} {me} points to is reserved for a mutable borrow by {by} through {me}: until that call starts, it can still be read through {me}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
             held(holds_value))
     } else {
         format!("{me}'s {} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live",

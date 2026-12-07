@@ -8693,7 +8693,7 @@ impl<'a> Ctx<'a> {
                             let by = call.as_ref().map_or(String::new(), |c| format!(" by {c}"));
                             format!("{lender} is {how} borrowed{by} through the raw pointer {n}; {n} itself isn't borrowed")
                         } else {
-                            call.as_ref().map_or_else(|| format!("The borrow of {lender} ends here"), |c| format!("The borrow of {lender} ends when {c} returns"))
+                            format!("The borrow of {lender} ends here")
                         };
                         let event = match (*effect == Fx::Borrow, mutable) {
                             (true, true) => "mutable_lend", (true, false) => "static_lend",
@@ -8701,6 +8701,15 @@ impl<'a> Ctx<'a> {
                         };
                         if !events.contains(&event) { events.push(event); }
                         if !lines.contains(&text) { lines.push(text); }
+                        // (Why it ends here: the call returned, the holder's
+                        // last use, REL.C3's clauses.)
+                        if *effect == Fx::BorrowEnd {
+                            for end in b.ends.iter().map(|&i| &self.body.model.ends[i]).filter(|e| e.loan == info.loan) {
+                                for why in &end.why {
+                                    if let Some(line) = end_why_line(why, end, name, b.row) { if !lines.contains(&line) { lines.push(line); } }
+                                }
+                            }
+                        }
                     }
                 }
                 // TEMP: a compiler temporary's own place, from its MIR facts:
@@ -9975,7 +9984,10 @@ impl<'a> Ctx<'a> {
                             let readers: Vec<String> = readers.into_iter().collect();
                             let through = self.rap.is_ref();
                             let value = if through { value_type.is_none_or(|t| !t.resource) } else { self.rap.holds_value() };
-                            lines[lend_at] = hm::event_dot_reserved_lend(name, &by, value, through, &readers);
+                            // (Through a reference to a reference, `(**slot).push(..)`:
+                            // what `*slot` points to, as the plain lend says it.)
+                            let pointer = through.then(|| self.deeper_through(lend_loans.iter().copied())).flatten().unwrap_or_else(|| name.clone());
+                            lines[lend_at] = hm::event_dot_reserved_lend(name, &pointer, &by, value, through, &readers);
                         }
                         // (K2: the keeper, then the reference it was written
                         // through, "borrowed by hold.r (stored through rh)".)
@@ -10606,8 +10618,9 @@ impl<'a> Ctx<'a> {
                                 // was given is still its own, or only reserved
                                 // for it until it starts, `v.push(v.len())`.)
                                 let is_call = |l: &&crate::facts::schema::Lent| l.iterator.is_none() && l.holder.ends_with("()");
-                                let calls: BTreeSet<(String, bool)> = end.remaining.iter().flatten().filter(is_call)
-                                    .filter_map(|l| shown(self.body, &l.holder).map(|c| (c, l.kind == "reserved"))).collect();
+                                let calls: BTreeSet<(String, bool, Option<String>)> = end.remaining.iter().flatten().filter(is_call)
+                                    .filter_map(|l| shown(self.body, &l.holder).map(|c| (c, l.kind == "reserved",
+                                        self.table.loan(self.body.function, l.loan).map(|i| i.lender.clone())))).collect();
                                 let holders: BTreeSet<_> = end.remaining.iter().flatten().filter(|l| !is_call(l)).filter_map(|l|
                                     if l.iterator.is_some() && l.holder.ends_with("()") { Some(hm::LOOP_ITERATOR_HOLDER.to_owned()) } else { shown(self.body, &l.holder) }).collect();
                                 if !holders.is_empty() {
@@ -10615,9 +10628,11 @@ impl<'a> Ctx<'a> {
                                     end_lines.push(format!("The borrow checker keeps {n} borrowed while {holders} is in use."));
                                 }
                                 // (Through a reference, the loan is of what it
-                                // points to: `r.push(r.len())`.)
-                                let what = if self.rap.is_ref() { format!("What {n} points to") } else { n.clone() };
-                                for (call, reserved) in calls {
+                                // points to: `*r` for `r.push(r.len())`, the
+                                // remaining loan's own place.)
+                                for (call, reserved, lender) in calls {
+                                    let what = lender.filter(|l| self.rap.is_ref() && l.starts_with('*') && !l.contains(['(', '[', ' ']))
+                                        .map_or_else(|| n.clone(), |l| styled_name_html(&l));
                                     end_lines.push(if reserved { format!("{what} stays reserved for a mutable borrow by {}.", styled_name_html(&call)) }
                                         else { format!("{what} stays borrowed by {}.", styled_name_html(&call)) });
                                 }
