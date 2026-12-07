@@ -9327,15 +9327,19 @@ impl BodyModel {
                 _ => None,
             }).collect();
         // rgap2 (D29, #1553): a call to a `-> !` function that isn't a
-        // panic entry point (`fail()`, `quit(1)`, `spin()`, `app.die()`)
-        // ends its path there too, whether it unwinds,
-        // ends the program or never ends. The program's bindings that own
-        // a resource depart there (`place` keeps those that hold a value
-        // at the call); its mark (`never_returns`) says what happens to it.
+        // panic entry point (`fail()`, `quit(1)`, `spin()`, `app.die()`,
+        // `process::exit`) ends its path there too, whether it unwinds, ends
+        // the program or never ends. The places that still hold something to
+        // drop there depart: what its cleanup drops if it can unwind (its
+        // unwind drop records), or what that cleanup would drop if it can't
+        // (`BodyFacts::never_return_drops`). (Not a place MIR knows holds
+        // nothing to drop on that path: `o` of `let Some(x) = o else { … }`
+        // is `None` there.) Its mark (`never_returns`) says what happens.
         routes.never_departures = routes.diverging.iter()
             .filter(|(_, _, _, panics)| !*panics)
-            .flat_map(|&(_, _, at, _)| routes.bindings.iter().copied()
-                .filter(|&l| body.local_decls[l].ty.needs_drop(tcx, body.typing_env(tcx))).map(move |l| (at, l)))
+            .flat_map(|&(_, _, at, _)| drop_records.iter().filter(move |d| d.route == DropRoute::Unwind && d.id.occurrence.exit == Some(at)
+                && d.how != "nothing_to_drop" && !d.temporary).map(move |d| (at, d.place.local))
+                .chain(facts.never_return_drops.iter().filter(move |(l, _)| *l == at).copied()))
             .collect();
         routes.never_on_shared_row = routes.diverging.iter()
             .filter(|(_, _, at, panics)| !*panics && panic_decided_on_its_row(tcx, body, at.block).is_some()).map(|d| d.2).collect();

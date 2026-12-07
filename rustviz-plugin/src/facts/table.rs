@@ -1963,6 +1963,7 @@ mod tests {
             conditional_ends: Default::default(),
             restored_reborrows: Default::default(), direct_releases: Default::default(),
             inline_holder_ends: vec![],
+            never_return_drops: Default::default(),
             definite_hold_origins: Default::default(),
             definite_reborrow_sources: Default::default(),
             evaluated_spans: Vec::new(),

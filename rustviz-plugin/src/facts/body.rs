@@ -3071,6 +3071,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
 
     // ---- loans ------------------------------------------------------------------
     let mut inline_holder_ends = Vec::new();
+    let mut never_return_drops: BTreeSet<(Location, Local)> = BTreeSet::new();
     let mut loans: Vec<LoanInfo> = Vec::new();
     // Classify each capture field as we would the captured value. Following
     // moves between bindings would count a restored closure more than once.
@@ -5130,21 +5131,24 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         }).collect::<BTreeSet<_>>().into_iter().collect();
                         f.1.transfer_paths = paths;
                         f.1.order.2 = 1;
-                        // rgap2 (#1249): a reference binding whose own last
-                        // use is on the row where the loan ends, beside the
-                        // holder the row's `BorrowEnd` names (`r3` of
-                        // `println!("{} {}", r3, r4)` after `copy_over(&mut
-                        // r3, &mut r4)` tied their lifetimes: both hold c's
-                        // and d's loans into the row, E0502 on `c.push` before
-                        // it). That end names r4; r3's own end is drawn, as
-                        // the holder end it is. (Not a hand-off: a holder
-                        // whose value is copied or moved on into another
-                        // place here, `Some(third) => …`, passes it on.)
+                        // rgap2 (#1249): the reference binding the loan was
+                        // stored in, whose own last use is on the row where
+                        // the loan ends, beside a holder that has it only
+                        // through a call that tied their lifetimes, which
+                        // the row's `BorrowEnd` names (`r3` of `println!("{}
+                        // {}", r3, r4)` after `copy_over(&mut r3, &mut r4)`:
+                        // both hold c's loan into the row, E0502 on `c.push`
+                        // before it, and the end names r4). r3's own end is
+                        // drawn, as the holder end it is. (Not a holder of it
+                        // through a reference to it, `c = &b` after `b = &a`:
+                        // the row's end names the outermost; nor a hand-off,
+                        // a holder whose value is copied or moved on into
+                        // another place here, `Some(third) => …`.)
                         let beside_named_end = hp.projection.is_empty() && decl_place_ty(tcx, body, hp).is_ref()
-                            && cx.names.locals.contains_key(&hp.local)
+                            && l.direct_holders.iter().any(|x| x == h)
                             && evs.get(&row).is_some_and(|row_evs| row_evs.iter().any(|e| matches!(&e.fact,
-                                Fact::BorrowEnd { loan, holder, .. } if *loan == l.loan && !holder.split('|').any(|x| x == h)
-                                    && l.holders.iter().any(|x| x == holder))))
+                                Fact::BorrowEnd { loan, holder, .. } if *loan == l.loan && holder != h
+                                    && l.via_call.iter().any(|x| x == holder) && !l.direct_holders.iter().any(|x| x == holder))))
                             && !body[loc.block].statements.get(loc.statement_index).is_some_and(|st| matches!(&st.kind,
                                 StatementKind::Assign(a) if matches!(&a.1, Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.local == hp.local)));
                         if ends_on_row(s, row, l.loan) && !beside_named_end {
@@ -6772,6 +6776,27 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     if let Some(event) = temporaries::drop_event(&cx, &mut rt, temp, at, place, &runtime_sites(loc), true,
                         edge, DropRoute::Unwind, tests_flag(at, place), false, &rt_moved_entry) { push(&mut evs, event); }
                 }
+            }
+            rt.unwind_from = None;
+        }
+        // rgap2 (D29): a call that never returns and can't unwind
+        // (`process::exit`, a `-> !` function that loops forever) keeps its
+        // cleanup edge in MIR, though it never takes it: what that cleanup
+        // would drop is what each place still holds there, which is never
+        // dropped (`BodyFacts::never_return_drops`).
+        let never_cleanup = match &data.terminator().kind {
+            TerminatorKind::Call { target: None, unwind: UnwindAction::Cleanup(bb), .. } if temp_cleanup.is_none() => Some(*bb),
+            _ => None,
+        };
+        if let Some(start) = never_cleanup.filter(|_| executes_at(loc.block)) {
+            rt.unwind_from = Some(loc);
+            for (_, place) in cleanup_drops(body, start) {
+                if !place.projection.is_empty() || !cx.is_user(place) || !ty_info(place.ty(body, tcx).ty).1 { continue; }
+                let how = match rt_md.rev_lookup.find(place.as_ref()) {
+                    LookupResult::Exact(path) => rest_how(&mut rt, &runtime_sites(loc), true, path),
+                    LookupResult::Parent(_) => "drops",
+                };
+                if how != "nothing_to_drop" { never_return_drops.insert((loc, place.local)); }
             }
             rt.unwind_from = None;
         }
@@ -10491,6 +10516,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         issued_operand_loans,
         returned_operand_loans,
         inline_holder_ends,
+        never_return_drops,
         definite_hold_origins,
         definite_reborrow_sources,
         evaluated_spans,
