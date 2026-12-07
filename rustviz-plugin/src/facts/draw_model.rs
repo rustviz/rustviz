@@ -9310,9 +9310,33 @@ impl BodyModel {
             let inside = |ev: &Ev| guard.contains(body.source_info(ev.occurrence.at).span);
             let mut moves = Vec::new();
             let mut repoints = Vec::new();
+            // (A test after `at` that can turn out false when it runs: a
+            // switch of the test's own code reachable from it, other than one
+            // on the variant of a value the test just built, `let Some(z) =
+            // Some(k)`, which always matches.)
+            let fails_after = |at: rustc_middle::mir::Location| {
+                let built = |local: Local| body.basic_blocks.iter().flat_map(|d| &d.statements).any(|st| matches!(&st.kind,
+                    StatementKind::Assign(a) if a.0.as_local() == Some(local) && matches!(a.1, Rvalue::Aggregate(..))));
+                let known = |block: rustc_middle::mir::BasicBlock| match &body[block].terminator().kind {
+                    TerminatorKind::SwitchInt { discr, .. } => discr.place().and_then(|d| body[block].statements.iter().rev().find_map(|st| match &st.kind {
+                        StatementKind::Assign(a) if a.0 == d => match &a.1 { Rvalue::Discriminant(p) => Some(p.projection.is_empty() && built(p.local)), _ => Some(false) },
+                        _ => None,
+                    })).unwrap_or(false),
+                    _ => true,
+                };
+                let mut seen = BTreeSet::new();
+                let mut todo = vec![at.block];
+                while let Some(block) = todo.pop() {
+                    if !seen.insert(block) || !guard.contains(body.source_info(body.terminator_loc(block)).span) && block != at.block { continue; }
+                    if matches!(body[block].terminator().kind, TerminatorKind::SwitchInt { .. }) && !known(block) { return true; }
+                    todo.extend(body[block].terminator().successors());
+                }
+                false
+            };
             for ev in facts.rows.iter().flat_map(|r| &r.facts).filter(|ev| inside(ev)) {
                 match &ev.fact {
-                    Fact::Move { path, to, in_macro: None } if !moves.contains(&(path.clone(), to.clone())) => moves.push((path.clone(), to.clone())),
+                    Fact::Move { path, to, in_macro: None } if !moves.contains(&(path.clone(), to.clone())) && fails_after(ev.occurrence.at) =>
+                        moves.push((path.clone(), to.clone())),
                     Fact::Repoint { holder, new, .. } if !repoints.iter().any(|(h, _, _): &(String, Option<String>, BTreeSet<usize>)| h == holder) => {
                         let span = body.source_info(ev.occurrence.at).span;
                         let lenders = facts.loans.iter().filter(|l| new.contains(&l.loan)).filter_map(|l| l.lender_local).map(|l| l.as_usize()).collect();

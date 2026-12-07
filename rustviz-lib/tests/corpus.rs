@@ -1615,16 +1615,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // assigned; `v` is moved into LOG, whose old Vec is dropped, so
         // `v` must not be shown as dropped at the end of main.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-CLAUSE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "COUNTER is a static: it lives for the whole program and is never dropped",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "COUNTER's value is copied",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "COUNTER is assigned a new value",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Move from v to LOG"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "LOG acquires ownership of a new resource; its previous resource (including every String it holds) is dropped",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-CLAUSE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "LOG is a static: it lives for the whole program and is never dropped",
             "v's resource is moved",
             "v goes out of scope. No resource is dropped.",
@@ -2843,10 +2843,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "Mutable borrow from COUNTER to r"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "If r holds a borrow affecting COUNTER, that borrow ends here. It no longer restricts access to COUNTER"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-LEND)
-            "COUNTER's value is mutably borrowed by r; COUNTER can't be used while the borrow is live",
+            // agg2 (D82.2, witness ~/rv/cx/cx-rv3-agg2.artifacts/witness/static_mut_borrow.rs: rustc accepts
+            // `COUNTER += 1` while r is live; the borrow checker doesn't track a static mut's borrows):
+            // migrated (D34, contract STATIC.F1: no loan keeps a static borrowed, so the
+            // reference is said, not a borrow); was "COUNTER's value is mutably borrowed by r; COUNTER can't be used while the borrow is live"
+            "r holds a mutable reference to COUNTER",
         ],
         must_not_contain: &[
+            // agg2: false (witness static_mut_borrow.rs)
+            "COUNTER can't be used while the borrow is live",
             "r's mutable borrow ends (what it borrows from isn't shown)",
             "r's mutable borrow of *r ends",
         ],
@@ -18640,12 +18645,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "ORIGIN.x is copied out of ORIGIN's value"
             "Copy from PRIMES[1] to p",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "PRIMES[1] is copied out of PRIMES's value"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-LEND)
-            "HITS's value is immutably borrowed by fetch_add",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
-            "TOTAL's value is copied",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
-            "TOTAL is assigned a new value",
+            // agg2 (D82.2): L26 has no mark; homed on the nearest one (p's, L25), "At L26:" (D58.4);
+            // migrated (D34, contract STATIC.F1: a static is never lent); was "HITS's value is immutably borrowed by fetch_add"
+            "At L26: a shared reference to HITS is passed to fetch_add",
+            // agg2 (D82.2): L28 has no mark; homed on the nearest one, "At L28:" (D58.4)
+            "At L28: TOTAL's value is copied",
+            // agg2 (D82.2): L28 has no mark; homed on the nearest one, "At L28:" (D58.4)
+            "At L28: TOTAL is assigned a new value",
             "PRIMES is a static: it lives for the whole program and is never dropped",
         ],
         must_not_contain: &[
@@ -30221,7 +30227,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE,TRANSFER; COPY.R1,R3; INIT.R1): "n is initialized with a copy of the value pointed to by the reference inside the Option MakeRef() returns"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE): "Copy of the value pointed to by the reference inside the Option MakeRef() returns to n"
             // agg2 (RESULT-WRAP): the fact is stated on answer's call mark (the transfer census's fold note), in current words; was "The caller receives a tuple whose first element is the value answer() returns"
-            "The value returned by answer is returned to field 0 of the return value for the caller",
+            "answer: The value returned by answer is returned to field 0 of the return value for the caller",
             // D39/D57: retired; covered by the contract census (INIT.R2): "a's resource is moved into the `?`. If a is `Ok`, the returned value can be an Ok value holding a Pair value with the value inside it in field 0 if execution reaches that construction. If a is `Err`, the `?` returns early."
         ],
         must_not_contain: &[

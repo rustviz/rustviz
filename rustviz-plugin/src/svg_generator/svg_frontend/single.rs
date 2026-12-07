@@ -255,6 +255,10 @@ pub(crate) struct SingleBody {
     /// by the impl's method it resolves to), by MIR location (`{:?}`): its
     /// row and the callee, for a statement of a callee that draws nothing.
     pub local_calls: Vec<(String, usize, rustc_span::def_id::DefId)>,
+    /// agg2 (D82.2): what the function's code does to each `static` it
+    /// uses, which has no column (`static_statements`): (source line,
+    /// static, sentence), in MIR order.
+    pub static_statements: Vec<(usize, String, String)>,
     /// agg2 (RESULT-WRAP): a returned call's place inside the returned
     /// value, by the call's location (`ArrowRecord::at`'s spelling), and
     /// whether its result owns a resource (`always_needs_drop`: an `Option`
@@ -1862,6 +1866,7 @@ pub(crate) fn single_body<'tcx>(
         static_sources: BTreeMap::new(),
         wild_params: Vec::new(),
         local_calls: local_calls(tcx, body),
+        static_statements: static_statements(tcx, body),
         returned_paths: facts.value_flow.returned_paths().into_iter().map(|(at, path)| {
             let resource = (at.statement_index == body[at.block].statements.len()).then(|| match &body[at.block].terminator().kind {
                 rustc_middle::mir::TerminatorKind::Call { destination, .. } =>
@@ -7748,6 +7753,135 @@ struct SingleDot {
 
 // The SVG pass coalesces coincident copies of a mark. A neighbour's
 // explanatory clause must reach each copy or their titles would diverge.
+/// agg2 (D82.2): what the code does to each `static` it uses, from MIR:
+/// a place reached through the static's address (rustc's static identity,
+/// `check_static_ptr`) is read (copied), written (with the old value's
+/// drop, a `Drop` of it), or borrowed (into a binding, or passed to a
+/// call), and a static's address passed to a call is a shared borrow of
+/// it. Statics have no column; `SingleBody::static_statements` homes these
+/// on the row's mark, else the nearest one (D58.4).
+fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> Vec<(usize, String, String)> {
+    use rustc_middle::mir::{Local, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
+    // (The static a local holds the address of: `_2 = const {alloc: &T}`.)
+    let address = |local: Local| -> Option<rustc_hir::def_id::DefId> {
+        body.basic_blocks.iter().flat_map(|d| &d.statements).find_map(|st| match &st.kind {
+            StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
+                Rvalue::Use(Operand::Constant(c)) => c.check_static_ptr(tcx),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    let through = |place: &Place<'tcx>| (place.projection.first() == Some(&ProjectionElem::Deref)).then(|| address(place.local)).flatten();
+    let name = |def: rustc_hir::def_id::DefId| tcx.item_name(def).to_string();
+    let line = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line;
+    let styled = |n: &str| styled_name_html(n);
+    let noun = |ty: rustc_middle::ty::Ty<'tcx>| if crate::facts::value_flow::always_needs_drop(tcx, ty, body.typing_env(tcx)) { "resource" } else { "value" };
+    let user = |local: Local| body.local_decls[local].is_user_variable();
+    let label = |local: Local| body.var_debug_info.iter().find_map(|v| match v.value {
+        rustc_middle::mir::VarDebugInfoContents::Place(p) if p.as_local() == Some(local) => Some(v.name.to_string()),
+        _ => None,
+    });
+    // (The call a temporary is passed to, one the student wrote.)
+    let callee_of = |local: Local| body.basic_blocks.iter().find_map(|d| match &d.terminator().kind {
+        TerminatorKind::Call { func, args, fn_span, .. } if !fn_span.from_expansion()
+            && args.iter().any(|a| a.node.place().is_some_and(|p| p.local == local && p.projection.is_empty())) =>
+            crate::facts::draw_model::callee_name(tcx, func, *fn_span),
+        _ => None,
+    });
+    // (The binding a temporary reference goes on into, `r = &mut (*_3)`.)
+    let holder_of = |local: Local| body.basic_blocks.iter().flat_map(|d| &d.statements).find_map(|st| match &st.kind {
+        StatementKind::Assign(a) if user(a.0.local) && a.0.projection.is_empty() => match &a.1 {
+            Rvalue::Ref(_, _, p) if p.local == local && p.projection.as_slice() == [ProjectionElem::Deref] => label(a.0.local),
+            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.as_local() == Some(local) => label(a.0.local),
+            _ => None,
+        },
+        _ => None,
+    });
+    let mut out: Vec<(usize, String, String)> = Vec::new();
+    let mut push = |row: usize, n: String, text: String| { if !out.iter().any(|(r, s, t)| *r == row && *s == n && *t == text) { out.push((row, n, text)); } };
+    for data in body.basic_blocks.iter() {
+        // (A write's old value dropped first: `LOG = v` drops LOG's `Vec`.)
+        let mut dropped: Option<rustc_hir::def_id::DefId> = None;
+        for st in &data.statements {
+            let StatementKind::Assign(a) = &st.kind else { continue };
+            if st.source_info.span.from_expansion() { continue; }
+            let row = line(st.source_info.span);
+            let mut reads: Vec<&Place<'tcx>> = Vec::new();
+            match &a.1 {
+                Rvalue::Use(Operand::Copy(p)) | Rvalue::CopyForDeref(p) => reads.push(p),
+                Rvalue::BinaryOp(_, ops) => for op in [&ops.0, &ops.1] { if let Operand::Copy(p) = op { reads.push(p); } },
+                Rvalue::UnaryOp(_, Operand::Copy(p)) | Rvalue::Cast(_, Operand::Copy(p), _) => reads.push(p),
+                Rvalue::Ref(_, kind, p) => if let Some(def) = through(p) {
+                    let mutable = matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. });
+                    // (D34, STATIC.F1: no loan keeps a static borrowed; the
+                    // reference to it is said, not a borrow.)
+                    let kind = if mutable { "mutable" } else { "shared" };
+                    let held = if user(a.0.local) && a.0.projection.is_empty() { label(a.0.local) } else { holder_of(a.0.local) };
+                    if let Some(by) = held {
+                        push(row, name(def), format!("{} holds a {kind} reference to {}", styled(&by), styled(&name(def))));
+                    } else if let Some(callee) = callee_of(a.0.local) {
+                        push(row, name(def), format!("A {kind} reference to {} is passed to {}", styled(&name(def)), styled(&callee)));
+                    }
+                },
+                _ => {}
+            }
+            // (A copy into a binding, `let n = COUNT;`, is its transfer's,
+            // stated with the static.)
+            for p in reads.into_iter().filter(|_| !(user(a.0.local) && a.0.projection.is_empty())) {
+                if let Some(def) = through(p) { push(row, name(def), format!("{}'s value is copied", styled(&name(def)))); }
+            }
+            if let Some(def) = through(&a.0) {
+                let n = name(def);
+                let text = if dropped == Some(def) {
+                    let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
+                    format!("{} acquires ownership of a new resource; its previous resource{note} is dropped", styled(&n))
+                } else { format!("{} is assigned a new {}", styled(&n), noun(a.0.ty(body, tcx).ty)) };
+                push(row, n, text);
+            }
+            dropped = None;
+        }
+        match &data.terminator().kind {
+            TerminatorKind::Drop { place, .. } => dropped = through(place),
+            // (A static's own address passed to a call, `HITS.fetch_add(..)`:
+            // a shared borrow of it.)
+            TerminatorKind::Call { func, args, fn_span, .. } if !fn_span.from_expansion() => {
+                let row = line(*fn_span);
+                for arg in args {
+                    let Some(p) = arg.node.place().filter(|p| p.projection.is_empty()) else { continue };
+                    let Some(def) = address(p.local).filter(|def| !tcx.is_mutable_static(*def)) else { continue };
+                    let Some(callee) = crate::facts::draw_model::callee_name(tcx, func, *fn_span) else { continue };
+                    push(row, name(def), format!("A shared reference to {} is passed to {}", styled(&name(def)), styled(&callee)));
+                }
+            }
+            _ => {}
+        }
+        // (A `Drop` ends its block: the write it replaces opens the next.)
+        if let Some(def) = dropped {
+            if let TerminatorKind::Drop { target, .. } = data.terminator().kind {
+                for st in &body.basic_blocks[target].statements {
+                    let StatementKind::Assign(a) = &st.kind else { continue };
+                    if through(&a.0) != Some(def) { continue; }
+                    let n = name(def);
+                    let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
+                    push(line(st.source_info.span), n.clone(), format!("{} acquires ownership of a new resource; its previous resource{note} is dropped", styled(&n)));
+                }
+            }
+        }
+    }
+    // (Each static named once per function: what it is.)
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut with_clause = Vec::new();
+    for (row, n, text) in out {
+        let first = seen.insert(n.clone());
+        // (A write whose old value's drop gives it its own clause.)
+        if text.contains(" is assigned a new ") && with_clause.iter().any(|(r, m, t): &(usize, String, String)| *r == row && *m == n && t.contains("acquires ownership of a new resource")) { continue; }
+        let text = if first { format!("{text}. {} is a static: it lives for the whole program and is never dropped", styled(&n)) } else { text };
+        with_clause.push((row, n, text));
+    }
+    with_clause
+}
+
 fn append_drop_note(dots: &mut [SingleDot], index: usize, text: &str, identity: &MarkIdentity, line_key: Option<LineKey>) {
     let d = &dots[index];
     let key = (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
@@ -8971,8 +9105,10 @@ impl<'a> Ctx<'a> {
             K::While => ("the while loop ends", "after the loop".to_owned()),
         };
         if !cw.moved_to.is_empty() {
-            let to: Vec<String> = cw.moved_to.iter().filter(|t| !t.starts_with('<')).map(|t| styled_name_html(t)).collect();
-            let to = if to.is_empty() { String::new() } else { format!(" to {}", and_list(&to)) };
+            // (A closure called by value, `f()`, is moved into its own call.)
+            let to: Vec<String> = cw.moved_to.iter().filter(|t| !t.starts_with('<') && *t != name).map(|t| styled_name_html(t)).collect();
+            let to = if !to.is_empty() { format!(" to {}", and_list(&to)) }
+                else if cw.moved_to.iter().any(|t| t == name) { " into its own call".to_owned() } else { String::new() };
             out.push(format!("{n} may have been moved: when {cond} moves {n}{to} and then turns out false, {then} after that move, so {n} can't be used {here}"));
         }
         if let Some((rhs, lenders)) = &cw.repoint {
@@ -16923,6 +17059,21 @@ fn render_with(
             "its function draws nothing, and no function in this crate calls it (`main`, a function only called through a pointer or by the standard library, or one never called)"
         };
         record_no_home(u.body, &u.stated, transfer, u.line, &u.text, why);
+    }
+    // agg2 (D82.2): what the code does to a `static`, which has no column:
+    // on its row's mark (the leftmost), else the nearest mark of its
+    // function, "At L<n>: …" (D58.4's home rule).
+    for body in bodies {
+        let ix = body.function.body.index;
+        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        for (line, _, text) in &body.static_statements {
+            let line = &source_to_panel.get(line).copied().unwrap_or(*line);
+            let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
+                .map(|(i, d)| ((line_of_row(d.row).abs_diff(*line), line_of_row(d.row), d.x), i)).min_by_key(|(key, _)| *key);
+            let Some(((distance, _, _), i)) = near else { continue };
+            let text = if distance == 0 { text.clone() } else { format!("At L{line}: {}", lower_first(text)) };
+            append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
+        }
     }
     // lfM (R3, D54.1 extended to `continue`): a loop body's closing brace
     // that states a `continue`'s scope end there ("If the loop goes on
