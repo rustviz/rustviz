@@ -12733,14 +12733,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 3) to u"
             "On the If let path: Move from the Ok payload of the value returned by res to u",
             // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 3) into u. Nothing that needs dropping is left in (temporary 3)"
-            "Part of (temporary 3) was moved out, so (temporary 3) can't be used as a whole",
+            // (rowplan2, #2029: the line past an emptying move is gone, its move dot states the fact again.)
+            "Part of (temporary 3)'s value is moved out into u; nothing that needs dropping is left in (temporary 3)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped before the `else` block of this `if let` runs, and with it everything in it: the pattern didn't match, so it moved nothing out"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from res to (temporary 4)"
             "The value res returns is moved into (temporary 4), which holds it",
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 4) to w"
             "Move from the Ok payload of the value returned by res to w",
             // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 4) into w. Nothing that needs dropping is left in (temporary 4)"
-            "Part of (temporary 4) was moved out, so (temporary 4) can't be used as a whole",
+            // (rowplan2, #2029: the line past an emptying move is gone, its move dot states the fact again.)
+            "Part of (temporary 4)'s value is moved out into w; nothing that needs dropping is left in (temporary 4)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> is dropped at the end of each iteration of this `while let` loop, and with it whatever the pattern didn't move out of it (all of it, if the pattern didn't match)"
             "u goes out of scope. Its resource is dropped.",
         ],
@@ -12905,7 +12907,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary 3) to w"
             "Move of the Ok payload of the value returned by res to w",
             // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 3) into w. Nothing that needs dropping is left in (temporary 3)"
-            "Part of (temporary 3) was moved out, so (temporary 3) can't be used as a whole",
+            // (rowplan2, #2029: the line past an emptying move is gone, its move dot states the fact again.)
+            "Part of (temporary 3)'s value is moved out into w; nothing that needs dropping is left in (temporary 3) (on this control-flow path).",
         ],
         must_not_contain: &[
             "at the end of this `&&` / `||` operand",
@@ -25771,7 +25774,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Partial move from (temporary) to r",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary Result<String, String> goes out of scope when the match ends, after the arm that ran. Rust drops whatever that arm's pattern didn't move out of it if anything still needs dropping. Rust checks a runtime drop flag to determine what still needs dropping."
             // D57 (agg1): migrated; the fact is stated in current words; was "The pattern of the branch that ran may have moved (temporary)'s value, or part of it, into its bindings"
-            "Part of (temporary) was moved out, so (temporary) can't be used as a whole",
+            // (rowplan2, #2029: the line past an emptying move is gone, its move dot states the fact again.)
+            "Part of (temporary)'s value is moved out into e; nothing that needs dropping is left in (temporary)",
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_p to (temporary)"
             "The value make_p returns is moved into (temporary), which holds it",
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from (temporary) to name"
@@ -60381,16 +60385,89 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     ("scope_drop_review", "skip@L60-61:branch_line:full_privilege#2", 2028),
     ("vfix2_loop_cursor_insert", "slot@L14-15:branch_line:full_privilege", 2028),
     ("vfix2_loop_cursor_insert", "slot@L17-19:line:full_privilege", 2028),
-    // A scrutinee temporary's arm that moved its payload: its line ends at
-    // the temporary's drop row, and the drop's dot is on the other lane.
-    // A renderer gap, not research: the facts give that path's end no
-    // boundary (the fixture's own comment wants the leg to end at the move).
-    ("edition2024/scrutinee_temp_split_chain_1386", "(temporary)@L17-19:branch_line:full_privilege", 2029),
-    ("edition2024/temporary_let_chain_partly_moved", "(temporary_3)@L25-28:line:full_privilege", 2029),
-    ("if_let_temp_exit_fork_1360", "(temporary)@L69-71:branch_line:full_privilege", 2029),
-    ("scrutinee_temp_split_1386", "(temporary)@L52-54:branch_line:full_privilege", 2029),
-    ("temporary_scrutinee_partly_moved", "(temporary_3)@L24-26:branch_line:full_privilege", 2029),
+    // An `if let` arm in a `loop` whose compiler join is the loop's head
+    // (its `else` returns): past the arm's nested `if n == 0 { break; }`,
+    // the MIR paths of the arm's code are labelled with the nested branch's
+    // arm alone (`17.1`, not `6.0/17.1`), so the end of the matched block,
+    // where the scrutinee temporary is dropped, is drawn on the trunk, not
+    // on the arm's lane, and the arm's line stops at the row before. The
+    // same function without the `loop` (`nested`) is drawn right: loop
+    // geometry (rowplan2; was #2029).
+    ("if_let_temp_exit_fork_1360", "(temporary)@L69-71:branch_line:full_privilege", 2028),
 ];
+
+/// #2029: a scrutinee temporary whose arm's pattern moves out everything in
+/// it that needs drop (`if let Ok(s) = make_res()`: `TempMove::after` is
+/// Empty) ends its line at that move, as bk1 W6 ends a struct moved out field
+/// by field: the temporary has no name, so nothing can use it, and drop
+/// elaboration drops nothing of it on that path (no drop fact, no mark).
+/// Before, the arm's line ran on, "Part of (temporary) was moved out", to
+/// the drop row of the other path and ended there at no mark. The move's dot
+/// says what left it and that nothing is left to drop. (Checked with a
+/// Drop-printing payload: on the matched path nothing is dropped at the end
+/// of the block.) A path drawn on the same lane that still holds the value
+/// further down keeps the line (`n > 0 && let Ok(u) = res()`'s `else`).
+#[test]
+fn scrutinee_temporary_emptied_by_its_arm_ends_at_the_move_2029() {
+    let emptied = |into: &str, temp: &str| format!("Part of {temp}'s value is moved out into {into}; nothing that needs dropping is left in {temp}");
+    // (fixture, the arm's move dot, the stroke that ran on past it, the dot's clause)
+    let cases = [
+        ("scrutinee_temp_split_1386", "(temporary)@L52:dot:move", "(temporary)@L52-54:branch_line:full_privilege", emptied("s", "(temporary)")),
+        ("scrutinee_temp_split_1386", "(temporary)@L60:dot:move", "(temporary)@L60-62:branch_line:full_privilege", emptied("s", "(temporary)")),
+        ("edition2024/scrutinee_temp_split_chain_1386", "(temporary)@L17:dot:move", "(temporary)@L17-19:branch_line:full_privilege", emptied("s", "(temporary)")),
+        ("temporary_scrutinee_partly_moved", "(temporary_3)@L24:dot:move", "(temporary_3)@L24-26:branch_line:full_privilege", emptied("u", "(temporary 3)")),
+        ("temporary_scrutinee_partly_moved", "(temporary_4)@L30:dot:move", "(temporary_4)@L30-32:branch_line:full_privilege", emptied("w", "(temporary 4)")),
+        ("edition2024/temporary_let_chain_partly_moved", "(temporary_3)@L25:dot:", "(temporary_3)@L25-28:line:full_privilege", emptied("w", "(temporary 3)")),
+    ];
+    for (name, dot, stroke, clause) in &cases {
+        let timeline = run_with_local_backend(name).timeline_panel_string();
+        let dots: Vec<String> = rv_elements_by_id(&timeline, dot).into_iter().map(|(_, tip, ..)| tip).collect();
+        assert!(dots.iter().any(|tip| tip.contains(clause.as_str())), "{name}: no {dot} saying {clause:?}; got {dots:?}");
+        assert!(!timeline.contains(&format!("data-rv-id=\"{stroke}\"")), "{name}: {stroke} still runs on past the move");
+    }
+    // (The `while let`'s `break` path held nothing: "still holds what is
+    // left of its resource" was false.)
+    let timeline = run_with_local_backend("temporary_scrutinee_partly_moved").timeline_panel_string();
+    assert!(!timeline.contains("data-rv-id=\"(temporary_4)@L33:dot:break_jump\""), "the break path is said to hold what is left of its resource");
+    // (Control: the `else` path of `n > 0 && let Ok(u) = res()` holds the
+    // temporary until its drop at L18; its line still reaches that drop.)
+    let timeline = run_with_local_backend("edition2024/temporary_let_chain_partly_moved").timeline_panel_string();
+    assert!(timeline.contains("data-rv-id=\"(temporary)@L16-18:"), "the else path's line into its drop at L18 is gone");
+}
+
+/// rowplan2 (rowplan's follow-up 1): a merge mark that no conditional of
+/// the place's owns, on a row where no `if` or `match` ends (an
+/// or-pattern's alternatives meeting, an arm entered from more than one
+/// place, a loop's exits), said "The conditional above ends here", which is
+/// false there. It now says what the merged cell holds and why; where the
+/// mark's own point still holds the value whole, the borrow checker's view
+/// on the leg's next cell (each checked with rustc: E0382 on a later use).
+/// Where an `if` does end on the row, the sentence is true and stays.
+#[test]
+fn branchless_merge_marks_say_why_not_that_a_conditional_ends() {
+    let cases = [
+        // (`let ((x, _) | (_, x)) = u;`: the second alternative can't match,
+        // but borrowck counts its move of u.1: `drop(u.1)` after is E0382.)
+        ("or_pattern_let_different_places", "u.1@L3:dot:branch_join",
+            "u.1 still holds its value at runtime. The borrow checker considers a move on an unreachable path, so u.1 can't be used here"),
+        // (`if let Some(a) = y && { z = a; .. } {} else {`: the else is
+        // entered with z moved, y None, or reassigned: `drop(z)` there is E0382.)
+        ("edition2024/chain_assigns_moved_603", "z@L7:dot:branch_join", "z may have been moved out, so it can't be used here"),
+        // (`let r = loop { if c { break a; } else { break b; } };`)
+        ("loop_break_several_values", "a@L14:dot:branch_join", "a may have been moved out, so it can't be used here"),
+    ];
+    for (name, id, clause) in cases {
+        let timeline = run_with_local_backend(name).timeline_panel_string();
+        let tips: Vec<String> = rv_elements_by_id(&timeline, id).into_iter().map(|(_, tip, ..)| tip).collect();
+        assert!(tips.iter().any(|t| t.contains(clause)), "{name}: {id} doesn't say {clause:?}: {tips:?}");
+        assert!(tips.iter().all(|t| !t.contains("The conditional above ends here")), "{name}: {id} says a conditional ends there: {tips:?}");
+        assert!(tips.iter().all(|t| !t.contains("On every path that reaches this point")), "{name}: {id} says the value is held on every path: {tips:?}");
+    }
+    // (Control: `let w = if let y = f { y } else { h };` ends on L20.)
+    let timeline = run_with_local_backend("branch_value_local_994").timeline_panel_string();
+    let tips: Vec<String> = rv_elements_by_id(&timeline, "h@L20:dot:branch_join").into_iter().map(|(_, tip, ..)| tip).collect();
+    assert!(tips.iter().any(|t| t.contains("The conditional above ends here")), "branch_value_local_994: {tips:?}");
+}
 
 #[test]
 fn corpus_trunk_row_plan_geometry_1966() {

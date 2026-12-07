@@ -61,8 +61,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("edition2024/if_let_chain_no_else_move", "drop-without-value", 1966),
     ("edition2024/progen_1906_2711_42_oracle_borrowed", "drop-without-value", 1966),
     ("edition2024/progen_1906_2711_44_oracle_usable", "drop-without-value", 1966),
-    ("edition2024/scrutinee_temp_split_chain_1386", "line-ends-nowhere", 1966),
-    ("edition2024/temporary_let_chain_partly_moved", "line-ends-nowhere", 1966),
     ("if_let_temp_exit_fork_1360", "drop-without-value", 1966),
     ("if_let_temp_exit_fork_1360", "line-ends-nowhere", 1966),
     // nrfix3's #2020 control over `v.iter()` (the false sentence is not
@@ -103,8 +101,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("repeated_field_loan_1888", "heads-or-logos-overlap", 1966),
     ("scope_drop_review", "line-ends-nowhere", 1966),
     ("scrutinee_temp_split_1386", "line-after-column-ends", 1966),
-    ("scrutinee_temp_split_1386", "line-ends-nowhere", 1966),
-    ("temporary_scrutinee_partly_moved", "line-ends-nowhere", 1966),
 ];
 
 /// Former replay diagnostic cases. Run the table boundary invariant on

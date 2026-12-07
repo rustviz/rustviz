@@ -10274,7 +10274,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &mut arena);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &Default::default(), &mut arena);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -10283,7 +10283,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &mut arena);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &Default::default(), &mut arena);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -10294,7 +10294,7 @@ impl BodyModel {
             if locals.get(name.as_str()).is_some_and(|all| all == set) || places_by_locals.contains_key(&locals_key(name, set)) { continue; }
             let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
             let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &mut arena);
+                extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &Default::default(), &mut arena);
             places_by_locals.insert(locals_key(name, set), model);
         }
         // M0: the identity census (`IdentityCensus`).
@@ -10500,8 +10500,16 @@ impl BodyModel {
             });
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
+            // (#2029: the moves out of the temporary that leave nothing in it
+            // that needs drop, `TempMove::after`: the root's own remainder.)
+            // (And where it is made: a loop's next pass makes it anew.)
+            let emptied: (BTreeSet<rustc_middle::mir::Location>, BTreeSet<rustc_middle::mir::Location>) = facts.temporary(place.local)
+                .filter(|_| place.projection.is_empty())
+                .map(|t| (t.moves.iter().filter(|m| m.from.local == t.local && m.after == super::schema::TempValue::Empty).map(|m| m.at).collect(),
+                    t.created_at.iter().copied().collect()))
+                .unwrap_or_default();
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &mut arena);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes, &emptied, &mut arena);
             places.insert(name, model);
         }
         // D1: tag arm transfers that write into a conditional's staging
@@ -11211,7 +11219,7 @@ impl BodyModel {
         arm_ends: &[(SourceArm, usize)],
         arm_jumps: &[(SourceArm, usize)],
         let_bindings: &LetBindings,
-        reinit_fields: &BTreeSet<(usize, String)>, routes: &Routes, arena: &mut SiteArena,
+        reinit_fields: &BTreeSet<(usize, String)>, routes: &Routes, emptied: &(BTreeSet<rustc_middle::mir::Location>, BTreeSet<rustc_middle::mir::Location>), arena: &mut SiteArena,
     ) -> PlaceModel {
         // Task A: the place's identity in the body's arena (its MIR locals,
         // or its compiler temporary; the name is only its label).
@@ -12493,6 +12501,65 @@ impl BodyModel {
         // row is the runtime path's, G1.)
         for o in lane_points.values().flatten() {
             if never_rows.contains(&o.row) { dead_sites.insert(o.site); }
+        }
+        // #2029 (bk1 W6 for a compiler temporary): a move out of it that
+        // leaves nothing in it that needs drop (`TempMove::after` is Empty:
+        // `if let Ok(s) = make_res()` takes the `Ok` payload, all the
+        // `Result` held that needs drop) ends its line at the move. On that
+        // path the temporary holds nothing usable (it has no name) and
+        // nothing to drop: drop elaboration drops nothing of it there, so its
+        // scope end has no fact and no mark. Its partly-moved state at a
+        // point every path to which runs that move (MIR dominance), while
+        // nothing borrows it, is drawn as moved, on every leg (the arms of a
+        // branch nested after the move too): no stroke runs past the move's
+        // dot to a row with no mark. (Not past a making of the temporary
+        // after the move: a loop's next pass holds a new value.)
+        if !emptied.0.is_empty() {
+            let (moves, made) = emptied;
+            let before = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location|
+                if a.block == b.block { a.statement_index <= b.statement_index } else { dominates(a.block, b.block) };
+            // (A point every path to which runs such a move, and no making
+            // of the temporary after it.)
+            let empty_at = |at: rustc_middle::mir::Location| moves.iter().any(|&m| before(m, at)
+                && !made.iter().any(|&c| c != m && before(m, c) && before(c, at)));
+            // (Per leg. Not on a leg that shares its lane with a path that
+            // still holds the value further down: a sibling arm of a branch
+            // that doesn't divide the place, drawn on the same lane, whose
+            // path holds the temporary on a row below the move,
+            // `n > 0 && let Ok(u) = res()`'s `else` path, a `while let`'s
+            // exit. The lane is that path's there, and its drop's mark is
+            // reached by it.)
+            // (Two legs share a lane where every branch they part at, an arm
+            // one takes and the other doesn't, leaves the place undivided.)
+            let shares_lane = |a: &str, b: &str| {
+                let (la, lb) = (leg_arm_list(a), leg_arm_list(b));
+                let differ: Vec<&String> = la.iter().filter(|x| !lb.contains(x)).chain(lb.iter().filter(|x| !la.contains(x))).map(|(k, _)| k).collect();
+                !differ.is_empty() && differ.iter().all(|k| plan_branches.get(*k).is_some_and(|pb| !pb.forks))
+            };
+            // (Each leg's points so emptied; a path still holds the value
+            // where it has a value that isn't one of them.)
+            let hits: BTreeMap<String, BTreeSet<usize>> = lane_points.iter().map(|(leg, ps)| (leg.clone(), ps.iter().enumerate()
+                .filter(|(_, o)| o.state.as_ref().is_some_and(|s| s.init == "partly" && !s.shared && !s.mutable) && o.at.is_some_and(empty_at))
+                .map(|(i, _)| i).collect())).collect();
+            let holds = |leg: &str, from: usize, by_row: bool| lane_points[leg].iter().enumerate()
+                .any(|(i, o)| (if by_row { o.row > from } else { i > from }) && !hits[leg].contains(&i)
+                    && o.state.as_ref().is_some_and(Permission::has_value));
+            let mut emptied_legs = Vec::new();
+            for (leg, mine) in &hits {
+                let Some(&first) = mine.first() else { continue };
+                let lo = lane_points[leg][first].row;
+                // (Nor on a leg that holds a value again further on without
+                // the temporary being made anew: another path drawn as this
+                // leg, `while let Ok(s) = make_res()`'s exit, still holds it.)
+                if holds(leg, first, false) || hits.keys().any(|other| other != leg && shares_lane(leg, other) && holds(other, lo, true)) { continue; }
+                emptied_legs.push(leg.clone());
+            }
+            for leg in emptied_legs {
+                let points = lane_points.get_mut(&leg).expect("leg");
+                for &i in &hits[&leg] {
+                    if let Some(s) = points[i].state.as_mut() { s.init = "moved"; }
+                }
+            }
         }
         let lanes = lane_plan(&lane_points, &join_sites, &exit_sites, &after_loop_sites, &dead_sites, &never_rows, &run_rows, &mut plan_branches, &boundaries, &carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), &merge_sites, &site_loans);
         // geoR (M2): a place's own end in the cleanup on the join row of a
