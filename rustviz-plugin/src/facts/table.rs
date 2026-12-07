@@ -644,6 +644,7 @@ struct ArmBoundaryCells {
 #[derive(Debug)]
 struct LoopCells {
     exhaustion_releases: Vec<super::IteratorRelease>,
+    released_inside: BTreeSet<usize>,
 }
 
 #[derive(Debug)]
@@ -1165,6 +1166,16 @@ impl StateTable {
         self.bodies.get(&function.body).map(|body| body.loops.values()
             .flat_map(|cells| cells.exhaustion_releases.iter().map(|r| r.loan))
             .filter(|id| self.loan(function, *id).is_some_and(|info| info.direct_holders.is_empty())).collect()).unwrap_or_default()
+    }
+
+    /// The `loop_long_loans` the iterator keeps until its loop ends on
+    /// every path, the ones a lend may say so of ("… until the loop ends").
+    /// (#2020: not one a path ends inside the loop on its way to a
+    /// `break`: the lender can be used there before the loop ends.)
+    pub(crate) fn loop_end_loans(&self, function: FunctionStart) -> BTreeSet<usize> {
+        let inside: BTreeSet<usize> = self.bodies.get(&function.body)
+            .map(|body| body.loops.values().flat_map(|cells| cells.released_inside.iter().copied()).collect()).unwrap_or_default();
+        self.loop_long_loans(function).into_iter().filter(|loan| !inside.contains(loan)).collect()
     }
 
     /// State where this specific arm starts, for a segment above its first MIR row.
@@ -1786,7 +1797,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         })).collect())
     }).collect();
     let loops = b.loops.iter().map(|(&target, state)|
-        (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone() })).collect();
+        (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone(), released_inside: state.released_inside.clone() })).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|
         it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)
             .flat_map(|binding| binding.loans.intersection(&it.loans))).map(|&loan| (it.storage, loan))).collect();

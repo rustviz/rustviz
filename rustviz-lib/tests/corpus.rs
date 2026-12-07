@@ -30646,6 +30646,31 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
         must_not_contain: &["may not run at all"],
     },
+    // #2020 (loop-long loans): where a path ends the iterator's loan inside
+    // the loop (a `break` after its last `next`), the lender can be used
+    // there before the loop ends (`v.push(3)` before the `break`, which
+    // rustc accepts): not "… until the loop ends." alone. The lend still
+    // names the iterator as the borrow's holder, and says where it ends on
+    // the `break`'s path.
+    TooltipExpect {
+        name: "p4_owner_segments_review",
+        must_contain: &["The for loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a break, until the iterator's last use", "v's resource is mutably borrowed by iter_mut; v can't be used while the borrow is live"],
+        must_not_contain: &["keeps this borrow live until the loop ends.", "v can't be used until the loop ends"],
+    },
+    // (L33's loop: xs[0] = 3 inside it, before its `break`, so xs is usable
+    // there, and xs itself could be given a new reference in any case. The
+    // file's loops with no `break` do keep their borrows until they end, so
+    // "xs can't be used until the loop ends" is true of those, not pinned.)
+    TooltipExpect {
+        name: "rv3_iterator_item_1972",
+        must_contain: &["The for loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a break, until the iterator's last use", "The value xs points to is mutably borrowed by iter_mut through xs; the reference xs holds can't be used while the borrow is live, but xs itself can be given a new reference"],
+        must_not_contain: &["keeps this borrow live until the loop ends."],
+    },
+    TooltipExpect {
+        name: "arrow_tracks_1300",
+        must_contain: &["The for loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a break, until the iterator's last use", "v's resource is immutably borrowed by the `for` loop's iterator; v is read-only while the borrow is live"],
+        must_not_contain: &["keeps this borrow live until the loop ends.", "v is read-only until the loop ends"],
+    },
 ];
 
 #[test]
@@ -55544,9 +55569,13 @@ fn shared_iterator_still_holds_loan_on_continuing_segment_1951() {
     // Rustc rejects a mutable borrow on the continuing edge, where MIR
     // passes the same iterator to next again. It permits one on the break
     // edge after y's last use and again after the loop.
-    for id in ["v@L10-11:line:partial_privilege", "v@L11-12:line:partial_privilege"] {
-        check_review_tip(&svg, id, &[sharing, iterator], &["while y is in use", "is being shared by y"]);
-    }
+    // (#2020: on L10-11, before y's last use, y holds a loan of v too, as
+    // `nested_for_names_the_iterator_on_the_header_and_body` requires of n:
+    // the stroke may say so beside the iterator. After y's last use, L11-12,
+    // only the iterator does. Base drew L10-11 from the loop's after-loop
+    // state, spanned at the head row, so y went unnamed.)
+    check_review_tip(&svg, "v@L10-11:line:partial_privilege", &[sharing, iterator], &["is being shared by y"]);
+    check_review_tip(&svg, "v@L11-12:line:partial_privilege", &[sharing, iterator], &["while y is in use", "is being shared by y"]);
     check_review_tip(&svg, "v@L11:dot:static_reacquire",
         &["If the loop ends through", "`break`", "no longer immutably borrowed"], &[iterator, sharing]);
     // (vis3: the single renderer's loop join is on the body's `}` (L12),
@@ -56811,8 +56840,13 @@ fn p4_owner_review_iterator_restriction_follows_the_live_borrow() {
             .then_some(span)).collect();
     assert!(strokes_cover(owned, (release, jump)), "ownership must reach the break after x's last use");
     // A yielded item moved into saved can keep the loan after the loop.
-    let after_loop = tooltip_of_id(&svg, "items@L21-23:line:revoked_privilege").unwrap();
-    assert_review_title(&after_loop, &["items stays borrowed while saved is in use"], &["until the loop ends"]);
+    // (#2020: the loop's exit block, spanned at its head, is drawn at the
+    // loop's end, L22, so the stroke from the `break` is two touching
+    // pieces with one state. Each must say it.)
+    for id in ["items@L21-22:line:revoked_privilege", "items@L22-23:line:revoked_privilege"] {
+        let after_loop = tooltip_of_id(&svg, id).unwrap();
+        assert_review_title(&after_loop, &["items stays borrowed while saved is in use"], &["until the loop ends"]);
+    }
 }
 
 #[test]
@@ -69328,4 +69362,33 @@ fn lfm_wave1_states_no_false_text() {
         }
     }
     assert!(rv_elements(&r, "v@L22:dot:mutable_die").is_empty(), "v keeps the `&mut a` it was given through r");
+}
+
+
+/// #2020: a `for` loop whose body moves s and breaks draws s owned on its
+/// head's line (the pass's state there), not the state after the loop,
+/// and the loop's exits meet at its closing brace, where s may have been
+/// moved. (The loop's exit block's first statements, the iterator's
+/// `StorageDead`, are spanned at the head; they run after the loop.)
+#[test]
+fn issue_2020_head_row_holds_s() {
+    let moved = "may have been moved out";
+    let owner = "s is the owner of the resource";
+    let maybe = "s may have been moved out, so it can't be used here";
+    // (fixture, head lines s is owned on, the closing brace's join)
+    let cases: &[(&str, &[&str], &str)] = &[
+        ("param_range_loop_may_skip", &["s@L5-6:line:", "s@L6-7:line:"], "s@L9:dot:"),
+        ("range_loop_continue_2020", &["s@L4-5:line:", "s@L5-6:line:"], "s@L11:dot:"),
+        ("range_loop_nested_2020", &["s@L5-6:line:", "s@L6-7:line:", "s@L7-8:line:"], "s@L10:dot:"),
+        ("range_loop_goes_round_2020", &["s@L4-5:line:", "s@L5-6:line:"], "s@L10:dot:"),
+        // (Control: base drew this one right.)
+        ("iter_loop_break_2020", &["s@L4-5:line:", "s@L5-7:line:"], "s@L9:dot:"),
+    ];
+    for (name, owned, join) in cases {
+        let tl = run_with_local_backend(name).timeline_panel_string();
+        for id in owned.iter() {
+            check_review_tip(&tl, id, &[owner], &[moved]);
+        }
+        check_review_tip(&tl, join, &[maybe], &[]);
+    }
 }

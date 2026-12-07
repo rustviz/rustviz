@@ -2827,7 +2827,7 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
         let mut same: Vec<SiteId> = Vec::new();
         let mut at: Vec<SiteId> = Vec::new();
         let mut lent: Vec<SiteId> = Vec::new();
-        for site in model.sites.sites.iter().filter(|s| s.place == place.place_ix) {
+        for site in model.sites.of_place(place.place_ix) {
             let SiteOrigin::Effect { effect, .. } = site.origin else { continue };
             let (eid, _) = &model.effect_ids[effect.0 as usize];
             if recs.iter().any(|r| r.effect.as_ref() == Some(eid)) || source && staged.contains(&eid) { own.push(site.id); }
@@ -2842,7 +2842,7 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
                     locals: (!place.locals.is_empty()).then_some(&place.locals), synthetic: None };
                 let holds = |cref: Option<CellRef>| cref.and_then(|c| resolve_cell(table, function, col, c))
                     .is_some_and(|o| o.cell.is_ok_and(|c| c.holds.contains(&loan)));
-                model.sites.sites.iter().filter(|s| s.place == place.place_ix && holds(s.after) && !holds(s.before)).map(|s| s.id).collect()
+                model.sites.of_place(place.place_ix).filter(|s| holds(s.after) && !holds(s.before)).map(|s| s.id).collect()
             }
             _ => Vec::new(),
         };
@@ -8172,6 +8172,7 @@ impl<'a> Ctx<'a> {
         // (BORROW: the loans a `for` loop's hidden iterator holds until it
         // releases them on its loop's `None` edge.)
         let loop_long = self.table.loop_long_loans(self.body.function);
+        let loop_end = self.table.loop_end_loans(self.body.function);
         let mut checkpoints: Vec<(usize, Option<LineKey>)> = vec![(0, own_key)];
         if !b.last_uses.is_empty() {
             events.push("last_use");
@@ -9573,7 +9574,7 @@ impl<'a> Ctx<'a> {
                         // `LoanMaker(&n)` stores n's loan in maker, though the
                         // loop's iterator releases it later.)
                         let held_by_iterator = after_cell.is_some_and(|c| c.lent.iter().any(|l| lend_loans.contains(&l.loan) && l.iterator.is_some()));
-                        let iterated = (!lend_loans.is_empty() && lend_loans.is_subset(&loop_long) && held_by_iterator && matches!(kind, LoanKind::Shared | LoanKind::Mutable))
+                        let iterated = (!lend_loans.is_empty() && lend_loans.is_subset(&loop_end) && held_by_iterator && matches!(kind, LoanKind::Shared | LoanKind::Mutable))
                             .then(|| if self.rap.is_ref() && through {
                                 Some(hm::event_dot_lend_through_ref_to_loop_iterator(name, mutable, self.rap.is_mutref(), value_type.map_or(self.rap.points_to_copy(), |t| !t.resource)))
                             } else if self.rap.is_ref() {
@@ -9863,8 +9864,18 @@ impl<'a> Ctx<'a> {
                         // (LEND.R2: a loan the `for` loop's hidden iterator holds
                         // later, till the loop's end, `for w in text.split_whitespace()`:
                         // who keeps it, where the lend names only the call.)
-                        if !said_iterator && !lend_loans.is_empty() && lend_loans.is_subset(&loop_long) && !held_by_iterator {
-                            let text = "The `for` loop's iterator keeps this borrow live until the loop ends".to_owned();
+                        // (#2020: a loan a path ends inside the loop, on its way
+                        // to a `break`, lasts until the iterator's last use there:
+                        // the lender is usable before the loop ends. The lend
+                        // above doesn't say "until the loop ends" of it, even
+                        // where the iterator holds it after this boundary.)
+                        let early = !lend_loans.is_subset(&loop_end);
+                        if !said_iterator && !lend_loans.is_empty() && lend_loans.is_subset(&loop_long) && (!held_by_iterator || early) {
+                            let text = if !early {
+                                "The `for` loop's iterator keeps this borrow live until the loop ends".to_owned()
+                            } else {
+                                "The `for` loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a `break`, until the iterator's last use".to_owned()
+                            };
                             let text = with_code_spans(&text);
                             if !lines.contains(&text) { lines.push(text); }
                         }
@@ -12299,6 +12310,7 @@ fn render_with(
         let (Some(data), Some(start)) = (layout.get(&hash), vd.fn_source_lines.get(&hash)) else { continue };
         columns.insert((start.body.index, timeline.resource_access_point.name().clone()), (hash, data.x_val as f64));
     }
+    let mut phase_maps: BTreeMap<u32, (BTreeMap<SiteId, Vec<SiteId>>, BTreeMap<SiteId, Vec<SiteId>>)> = BTreeMap::new();
     for (&hash, timeline) in &vd.timelines {
         let rap = &timeline.resource_access_point;
         if rap.is_fn() { continue; }
@@ -12782,8 +12794,7 @@ fn render_with(
                     // (Task A: the place's own observation where this return
                     // statement runs, on its path.)
                     let arms = leg_arms(&path.leg);
-                    let own: Vec<SiteId> = body.model.sites.sites.iter().filter(|site| site.place == place.place_ix
-                        && matches!(site.origin, SiteOrigin::Mir { point, phase: crate::facts::draw_model::sites::Phase::Output, .. } if point == SegmentPoint::After(path.at))
+                    let own: Vec<SiteId> = body.model.sites.of_place(place.place_ix).filter(|site| matches!(site.origin, SiteOrigin::Mir { point, phase: crate::facts::draw_model::sites::Phase::Output, .. } if point == SegmentPoint::After(path.at))
                         && body.model.sites.routes[site.route.0 as usize].raw.iter().map(|a| (a.branch.clone(), a.index)).eq(arms.iter().cloned()))
                         .map(|site| site.id).collect();
                     if own.is_empty() { entry.identity.origin("teaching:tied_param_note"); }
@@ -13328,16 +13339,20 @@ fn render_with(
         // (A dot stands for the whole instruction it states: its sites and
         // the input, effect and output phases joined to them by `Within`
         // edges, and the observations `Derived` from them.)
-        let mut phases: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
-        let mut within: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
-        for e in body.model.sites.edges.iter().filter(|e| matches!(e.role, FlowRole::Within | FlowRole::Derived)) {
-            phases.entry(e.from).or_default().push(e.to);
-            phases.entry(e.to).or_default().push(e.from);
-            if e.role == FlowRole::Within {
-                within.entry(e.from).or_default().push(e.to);
-                within.entry(e.to).or_default().push(e.from);
+        // (Built once per body: the edges are the body's, not the place's.)
+        let (phases, within) = &*phase_maps.entry(body_ix).or_insert_with(|| {
+            let mut phases: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
+            let mut within: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
+            for e in body.model.sites.edges.iter().filter(|e| matches!(e.role, FlowRole::Within | FlowRole::Derived)) {
+                phases.entry(e.from).or_default().push(e.to);
+                phases.entry(e.to).or_default().push(e.from);
+                if e.role == FlowRole::Within {
+                    within.entry(e.from).or_default().push(e.to);
+                    within.entry(e.to).or_default().push(e.from);
+                }
             }
-        }
+            (phases, within)
+        });
         let closure = |seed: &[SiteId], edges: &BTreeMap<SiteId, Vec<SiteId>>| -> Vec<SiteId> {
             let mut sites = seed.to_vec();
             let mut i = 0;
@@ -13351,7 +13366,7 @@ fn render_with(
         // loan end merged into the holder's dot among them: an arrow drawing
         // that effect ends at that dot.)
         let mut effect_sites: BTreeMap<String, Vec<SiteId>> = BTreeMap::new();
-        for site in body.model.sites.sites.iter().filter(|s| s.place == place.place_ix) {
+        for site in body.model.sites.of_place(place.place_ix) {
             if let SiteOrigin::Effect { effect, .. } = site.origin {
                 effect_sites.entry(effect_token(&body.model.effect_ids[effect.0 as usize].0)).or_default().push(site.id);
             }
@@ -13359,12 +13374,12 @@ fn render_with(
         for ((lane, row), entry) in &at {
             let Some((_, row_y)) = y_of(*row) else { continue };
             let y = anchors.dot_port(lane, row_y, &entry.mark);
-            let sites = closure(&entry.identity.sites, &phases);
+            let sites = closure(&entry.identity.sites, phases);
             anchors.register(lane, *row, y, &sites);
             let x = anchors.x_of(lane) as i64;
             let column = site_dots.entry((body.function.body.index, rap.name().clone())).or_default();
             let stated = entry.identity.effects.iter().filter_map(|t| effect_sites.get(t)).flatten();
-            for (s, tier) in closure(&entry.identity.sites, &within).iter().map(|s| (s, 0)).chain(sites.iter().map(|s| (s, 1))).chain(stated.map(|s| (s, 2))) {
+            for (s, tier) in closure(&entry.identity.sites, within).iter().map(|s| (s, 0)).chain(sites.iter().map(|s| (s, 1))).chain(stated.map(|s| (s, 2))) {
                 let at = column.entry(*s).or_default();
                 if !at.iter().any(|p| (p.0, p.1) == (x, y) && p.3 <= tier) { at.push((x, y, row_y, tier)); }
             }

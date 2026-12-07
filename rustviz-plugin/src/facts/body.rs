@@ -3757,7 +3757,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         for &loc in cx.rows.row.keys().filter(|l| executes_at(l.block)) {
             for next in executed_successors(loc) { preds.entry(next).or_default().push(loc); }
         }
-        super::repoints::IncomingStores { tcx, body, preds, addressed, swaps: BTreeMap::new(), moves: &move_data }
+        super::repoints::IncomingStores { tcx, body, preds, addressed, swaps: BTreeMap::new(), moves: &move_data, memo: Default::default() }
     };
     for &block in &runs {
         let at = body.terminator_loc(block);
@@ -3772,7 +3772,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if let (Some(left), Some(right)) = (slot(&left.node), slot(&right.node)) {
             if !rustc_borrowck::consumers::places_conflict(tcx, body, left, right,
                 rustc_borrowck::consumers::PlaceConflictBias::Overlap) {
-                stores.swaps.insert(at, [left, right]);
+                stores.add_swap(at, [left, right]);
             }
         }
     }
@@ -7069,70 +7069,104 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if loc.statement_index < wording_body.basic_blocks[loc.block].statements.len() { return succs; }
         succs.into_iter().filter(|s| executes.contains(&s.block)).collect::<Vec<_>>()
     };
+    // What one location does to `place` on the walk forward from a row:
+    // (writes it, ends its storage or has no normal successor, can unwind
+    // into a cleanup that drops it first, stops the walk).
+    let mut node_flags = |place: Place<'tcx>, l: Location| -> (bool, bool, bool, bool) {
+        let writes = |dest: Place<'tcx>| dest.local == place.local && place.projection.starts_with(dest.projection);
+        let data = &wording_body.basic_blocks[l.block];
+        let mut unwind_before_write = false;
+        if let Some(st) = data.statements.get(l.statement_index) {
+            match &st.kind {
+                StatementKind::Assign(a) if writes(a.0) => return (true, false, false, true),
+                StatementKind::StorageDead(v) if *v == place.local => return (false, true, false, true),
+                _ => {}
+            }
+        } else {
+            let term = data.terminator();
+            // Unwinding the old value's own destructor still means
+            // it was dropped at the overwrite, if there is one.
+            let can_unwind = match &term.kind {
+                TerminatorKind::Call { func, .. } => {
+                    let ty = func.ty(&body.local_decls, tcx);
+                    let def = func.const_fn_def().map(|(def, _)| def);
+                    rustc_middle::ty::layout::fn_can_unwind(tcx, def, ty.fn_sig(tcx).abi())
+                }
+                TerminatorKind::Drop { place: dest, .. } => !writes(*dest),
+                _ => true,
+            };
+            if tcx.sess.panic_strategy().unwinds() && can_unwind {
+                if let Some(&UnwindAction::Cleanup(start)) = term.unwind() {
+                    let places = cleanup_places.entry(start).or_insert_with(|| {
+                        let mut drops = Vec::new();
+                        let mut seen = BTreeSet::new();
+                        let mut at = start;
+                        while seen.insert(at) && rt_body.basic_blocks[at].is_cleanup {
+                            match rt_body.basic_blocks[at].terminator().kind {
+                                TerminatorKind::Drop { place, target, .. } => {
+                                    drops.push(place);
+                                    at = target;
+                                }
+                                TerminatorKind::Goto { target } => at = target,
+                                _ => break,
+                            }
+                        }
+                        drops
+                    });
+                    unwind_before_write |= places.iter().any(|dest| writes(*dest));
+                }
+            }
+            if matches!(term.kind, TerminatorKind::Call { destination, target: Some(_), .. } if writes(destination)) {
+                return (true, false, unwind_before_write, true);
+            }
+        }
+        (false, false, unwind_before_write, false)
+    };
+    // Stop at the first write or the end of this incarnation of the
+    // local. What the walk from a set of locations finds is what it finds
+    // from each of them, so each location's (assigned, ended, unwind) is
+    // computed once per place: its own flags, and unless it stops the
+    // walk, its successors' (a least fixpoint, as the CFG has loops).
+    let mut summaries: std::collections::HashMap<Place<'tcx>, std::collections::HashMap<Location, (bool, bool, bool)>> = Default::default();
     let mut next_assignment = |place: Place<'tcx>, exits: &[Location], after: bool| {
-        let mut work = if after {
+        let starts: Vec<Location> = if after {
             exits.iter().flat_map(|l| runtime_successors(*l)).collect()
         } else { exits.to_vec() };
-        let mut seen = BTreeSet::new();
-        let writes = |dest: Place<'tcx>| dest.local == place.local && place.projection.starts_with(dest.projection);
-        let (mut assigned, mut ended) = (false, false);
-        let mut unwind_before_write = false;
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) { continue; }
-            let data = &wording_body.basic_blocks[l.block];
-            if let Some(st) = data.statements.get(l.statement_index) {
-                match &st.kind {
-                    StatementKind::Assign(a) if writes(a.0) => { assigned = true; continue; }
-                    StatementKind::StorageDead(v) if *v == place.local => { ended = true; continue; }
-                    _ => {}
-                }
-            } else {
-                let term = data.terminator();
-                // Unwinding the old value's own destructor still means
-                // it was dropped at the overwrite, if there is one.
-                let can_unwind = match &term.kind {
-                    TerminatorKind::Call { func, .. } => {
-                        let ty = func.ty(&body.local_decls, tcx);
-                        let def = func.const_fn_def().map(|(def, _)| def);
-                        rustc_middle::ty::layout::fn_can_unwind(tcx, def, ty.fn_sig(tcx).abi())
+        let summary = summaries.entry(place).or_insert_with(|| {
+            let mut nodes = Vec::new();
+            for (block, data) in wording_body.basic_blocks.iter_enumerated() {
+                for statement_index in 0..=data.statements.len() { nodes.push(Location { block, statement_index }); }
+            }
+            let mut out: std::collections::HashMap<Location, (bool, bool, bool)> = Default::default();
+            let mut walk: Vec<(Location, Vec<Location>)> = Vec::new();
+            for &l in &nodes {
+                let (assigned, ended, unwind, stop) = node_flags(place, l);
+                let succs = if stop { Vec::new() } else { runtime_successors(l) };
+                // A diverging call (including panic) has no normal successor.
+                let ended = ended || (!stop && succs.is_empty());
+                out.insert(l, (assigned, ended, unwind));
+                if !stop && !succs.is_empty() { walk.push((l, succs)); }
+            }
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for (l, succs) in walk.iter().rev() {
+                    let mut flags = out[l];
+                    for s in succs {
+                        let f = out[s];
+                        flags = (flags.0 | f.0, flags.1 | f.1, flags.2 | f.2);
                     }
-                    TerminatorKind::Drop { place: dest, .. } => !writes(*dest),
-                    _ => true,
-                };
-                if tcx.sess.panic_strategy().unwinds() && can_unwind {
-                    if let Some(&UnwindAction::Cleanup(start)) = term.unwind() {
-                        let places = cleanup_places.entry(start).or_insert_with(|| {
-                            let mut drops = Vec::new();
-                            let mut seen = BTreeSet::new();
-                            let mut at = start;
-                            while seen.insert(at) && rt_body.basic_blocks[at].is_cleanup {
-                                match rt_body.basic_blocks[at].terminator().kind {
-                                    TerminatorKind::Drop { place, target, .. } => {
-                                        drops.push(place);
-                                        at = target;
-                                    }
-                                    TerminatorKind::Goto { target } => at = target,
-                                    _ => break,
-                                }
-                            }
-                            drops
-                        });
-                        unwind_before_write |= places.iter().any(|dest| writes(*dest));
-                    }
-                }
-                if matches!(term.kind, TerminatorKind::Call { destination, target: Some(_), .. } if writes(destination)) {
-                    assigned = true;
-                    continue;
+                    if flags != out[l] { out.insert(*l, flags); changed = true; }
                 }
             }
-            let succs = runtime_successors(l);
-            // A diverging call (including panic) has no normal successor.
-            if succs.is_empty() {
-                ended = true;
-            }
-            work.extend(succs);
+            out
+        });
+        let (mut assigned, mut ended, mut unwind) = (false, false, false);
+        for s in &starts {
+            let f = summary[s];
+            assigned |= f.0; ended |= f.1; unwind |= f.2;
         }
-        assigned.then_some((!ended, unwind_before_write))
+        assigned.then_some((!ended, unwind))
     };
     let take_calls: BTreeSet<_> = runs.iter().copied().filter(|&bb| {
         let data = &body.basic_blocks[bb];
@@ -8935,6 +8969,35 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     let mut loops = rustc_data_structures::fx::FxIndexMap::default();
     let boundaries = super::control::loop_boundaries(tcx, body, &checked);
+    // #2020: a loan the `None` edge releases that a path through the loop
+    // also ends inside it, on its way to a `break` (after the iterator's
+    // last `next`): the iterator doesn't keep it until the loop ends on
+    // that path, so the lender can be used there before the loop ends.
+    // (Not an end on a path that leaves the function, a `return` or `?`:
+    // that path's loan ends on the way out, lfD.)
+    let reaches = |from: Location, to: Location| {
+        if from.block == to.block && from.statement_index <= to.statement_index { return true; }
+        let mut work: Vec<_> = real_successor_blocks(body, from.block).into_iter().collect();
+        let mut seen = BTreeSet::new();
+        while let Some(b) = work.pop() {
+            if b == to.block { return true; }
+            if seen.insert(b) { work.extend(real_successor_blocks(body, b)); }
+        }
+        false
+    };
+    let mut released_inside = rustc_data_structures::fx::FxIndexMap::<_, BTreeSet<usize>>::default();
+    for (&target, releases) in &exhaustion_releases {
+        let breaks: Vec<Location> = boundaries.iter().filter(|b| b.id == target)
+            .flat_map(|b| b.exits.iter().filter(|x| !x.exhaustion).map(|x| x.from)).collect();
+        for release in releases {
+            let Some(exit) = release.edge.successor else { continue };
+            let inside = out_rows.iter().flat_map(|row| &row.facts).any(|end| matches!(end.fact, Fact::BorrowEnd { loan, .. } if loan == release.loan)
+                && end.drop_route == DropRoute::Normal && end.occurrence != release.edge
+                && doms.is_reachable(end.occurrence.at.block) && doms.is_reachable(exit.block) && !ldom(exit, end.occurrence.at)
+                && breaks.iter().any(|&b| reaches(end.occurrence.at, b)));
+            if inside { released_inside.entry(target).or_default().insert(release.loan); }
+        }
+    }
     let mut borrowed_slots = None;
     let mut may_alias = |place: Place<'tcx>, loc| {
         if place.is_indirect() { return true; }
@@ -9202,6 +9265,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         loops.insert(id, LoopState {
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
             exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
+            released_inside: released_inside.shift_remove(&id).unwrap_or_default(),
             constant_pruned_backedge, always_enters, changes,
         });
     }

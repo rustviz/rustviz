@@ -393,6 +393,13 @@ rv3_1957_shared_payload_swap	HOLD.R2	3	0
 # (`exempt:draws_nothing`): 7 rows go (inline_exit_nested_body, loop_runs_on_1057, nested_sibling_exit_1876, never_fn_call_1553,
 # rv3_temporary_review, unreachable_loop_1935, vec_closure_cleanup_1779). Missing 474 -> 467, forbidden 9 -> 9 (Book 0 / 0). Statements the
 # caller's mark for the call implies are `omitted:implied_by <mark>`, checked against that drawn mark; no other row moves.
+# nrfix3 (#2020): new control fixture iter_loop_break_2020 adds CENSUS.TRANSFER 1 and REL.R2 2 (also missing on crfix1's plugin) and
+# OWN.C1 1; p4_owner_segments_review OWN.C1 +1 (items@L19-21). Both OWN.C1 rows are head-row strokes now split at the loop's end row;
+# their text is unchanged from crfix1 and true, but the cell holds the item's reborrow so the title doesn't name the iterator. Needs a decision.
+iter_loop_break_2020	CENSUS.TRANSFER	1	0
+iter_loop_break_2020	OWN.C1	1	0
+iter_loop_break_2020	REL.R2	2	0
+p4_owner_segments_review	OWN.C1	1	0
 rv3_1957_shared_payload_swap	OWN.C4	1	0
 rv3_1957_shared_payload_swap	REL.C2	5	0
 rv3_1957_shared_payload_swap	REL.H1	3	0

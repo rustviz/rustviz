@@ -184,12 +184,20 @@ pub(super) fn addressed_slots<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec
         .collect()
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Incoming {
     pub sites: BTreeSet<Occurrence>,
     pub uninitialized: bool,
     pub argument: bool,
     pub unknown: bool,
+}
+
+/// One incoming edge's part in a slot's definitions (`definition_table`).
+enum Edge {
+    Site(Option<Location>),
+    Unknown,
+    Uninitialized,
+    Through,
 }
 
 pub(super) struct IncomingStores<'a, 'tcx> {
@@ -199,6 +207,13 @@ pub(super) struct IncomingStores<'a, 'tcx> {
     pub addressed: Vec<Place<'tcx>>,
     pub swaps: BTreeMap<Location, [Place<'tcx>; 2]>,
     pub moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
+    /// `definitions` of each (normalized) slot, at every location with
+    /// predecessors: a pure function of the fields above, asked for once
+    /// per row and column (`DirectHolders::occupancy`). `add_swap` clears
+    /// it, as `swaps` is the one field that changes once it is built.
+    /// (Only `get`/`insert`: never iterated, so its order can't reach the
+    /// output.)
+    pub memo: std::cell::RefCell<std::collections::HashMap<Place<'tcx>, std::rc::Rc<HashMap<Location, Incoming>>>>,
 }
 
 impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
@@ -218,7 +233,14 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                 preds.entry(next.start_location()).or_default().push(terminator);
             }
         }
-        Self { tcx, body, preds, addressed: addressed_slots(tcx, body), swaps: BTreeMap::new(), moves }
+        Self { tcx, body, preds, addressed: addressed_slots(tcx, body), swaps: BTreeMap::new(), moves, memo: Default::default() }
+    }
+
+    /// Record a `mem::swap` call's two slots. What reaches a slot changes
+    /// with it, so the memoized `definitions` are dropped.
+    pub(super) fn add_swap(&mut self, at: Location, slots: [Place<'tcx>; 2]) {
+        self.swaps.insert(at, slots);
+        self.memo.get_mut().clear();
     }
 
     /// A normal swap return defines the destination from the *pre-call*
@@ -298,18 +320,82 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
     /// Stop each normal incoming path independently. An uninitialized arm
     /// contributes no loan, but its sibling's definition still reaches the join.
     pub fn definitions(&self, point: Location, slot: Place<'tcx>) -> Incoming {
-        let Self { tcx, body, preds, addressed, moves, swaps } = self;
-        let tcx = *tcx;
         let mut result = Incoming::default();
         let Some(slot) = self.slot_before(point, slot) else {
             result.unknown = true;
             return result;
         };
-        let under = super::places::place_under;
+        let (tcx, body) = (self.tcx, self.body);
         if slot.iter_projections().any(|(base, _)| base.ty(&body.local_decls, tcx).ty.is_union()) {
             result.unknown = true;
             return result;
         }
+        let known = self.memo.borrow().get(&slot).cloned();
+        let table = known.unwrap_or_else(|| {
+            let table = std::rc::Rc::new(self.definition_table(slot));
+            self.memo.borrow_mut().insert(slot, table.clone());
+            table
+        });
+        table.get(&point).cloned().unwrap_or_else(|| self.entry_definitions(slot))
+    }
+
+    /// What reaches a location with no predecessor: the argument, or no value.
+    fn entry_definitions(&self, slot: Place<'tcx>) -> Incoming {
+        let mut result = Incoming::default();
+        if self.body.args_iter().any(|l| l == slot.local) { result.argument = true; } else { result.uninitialized = true; }
+        result
+    }
+
+    /// The definitions of `slot` reaching every location with predecessors.
+    /// Along each incoming edge: the store or call that defines the slot
+    /// there, a flag that stops that path, or whatever reaches the edge's
+    /// source. That is a union over the edges, so it's the least fixpoint
+    /// of that equation over the CFG (which has loops).
+    fn definition_table(&self, slot: Place<'tcx>) -> HashMap<Location, Incoming> {
+        let mut base: BTreeMap<Location, (Incoming, Vec<Location>)> = BTreeMap::new();
+        for (&next, incoming) in &self.preds {
+            let mut own = Incoming::default();
+            let mut through = Vec::new();
+            for &at in incoming {
+                match self.edge(slot, at, next) {
+                    Edge::Site(successor) => { own.sites.insert(Occurrence { at, exit: None, successor }); }
+                    Edge::Unknown => own.unknown = true,
+                    Edge::Uninitialized => own.uninitialized = true,
+                    Edge::Through => through.push(at),
+                }
+            }
+            base.insert(next, (own, through));
+        }
+        let entry = self.entry_definitions(slot);
+        let mut out: HashMap<Location, Incoming> = base.iter().map(|(l, (own, _))| (*l, own.clone())).collect();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (next, (_, through)) in &base {
+                let mut acc = out[next].clone();
+                for at in through {
+                    let from = out.get(at).unwrap_or(&entry);
+                    acc.sites.extend(from.sites.iter().copied());
+                    acc.uninitialized |= from.uninitialized;
+                    acc.argument |= from.argument;
+                    acc.unknown |= from.unknown;
+                }
+                let old = &out[next];
+                if acc.sites.len() != old.sites.len() || acc.uninitialized != old.uninitialized
+                    || acc.argument != old.argument || acc.unknown != old.unknown {
+                    out.insert(*next, acc);
+                    changed = true;
+                }
+            }
+        }
+        out
+    }
+
+    /// What one incoming edge `at -> next` contributes to `slot`'s definitions.
+    fn edge(&self, slot: Place<'tcx>, at: Location, next: Location) -> Edge {
+        let Self { tcx, body, addressed, moves, swaps, .. } = self;
+        let tcx = *tcx;
+        let under = super::places::place_under;
         let defines = |at, dst: Place<'tcx>| dst.local == slot.local
             && self.slot_before(at, dst).is_some_and(|dst| under(slot, dst));
         let overlaps = |place: Place<'tcx>| {
@@ -317,32 +403,19 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                 && rustc_borrowck::consumers::places_conflict(tcx, body, place, slot, rustc_borrowck::consumers::PlaceConflictBias::Overlap)
         };
         let exposed = addressed.iter().copied().any(overlaps);
-        let mut work = vec![point];
-        let mut seen = BTreeSet::new();
-        while let Some(next) = work.pop() {
-            if !seen.insert(next) { continue; }
-            let Some(incoming) = preds.get(&next) else {
-                if body.args_iter().any(|l| l == slot.local) { result.argument = true; }
-                else { result.uninitialized = true; }
-                continue;
-            };
-            for &at in incoming {
                 let data = &body[at.block];
                 let def = if let Some(st) = data.statements.get(at.statement_index) {
                     match &st.kind {
                         StatementKind::Assign(write) if defines(at, write.0) => Some(None),
                         StatementKind::Assign(write) if overlaps(write.0)
                             && self.slot_before(at, write.0).is_none() => {
-                            result.unknown = true;
-                            continue;
+                            return Edge::Unknown;
                         }
                         StatementKind::SetDiscriminant { place, .. } if overlaps(**place) => {
-                            result.unknown = true;
-                            continue;
+                            return Edge::Unknown;
                         }
                         StatementKind::StorageLive(l) | StatementKind::StorageDead(l) if *l == slot.local => {
-                            result.uninitialized = true;
-                            continue;
+                            return Edge::Uninitialized;
                         }
                         StatementKind::Assign(write) if !write.0.is_indirect() => None,
                         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop
@@ -350,8 +423,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                         _ if exposed => {
                             // Taking the address does not write the slot. An
                             // indirect store or opaque effect may do so.
-                            result.unknown = true;
-                            continue;
+                            return Edge::Unknown;
                         }
                         _ => None,
                     }
@@ -364,8 +436,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                             if self.swap_source(at, slot).is_some() {
                                 Some(Some(next))
                             } else if swaps[&at].iter().copied().any(overlaps) {
-                                result.unknown = true;
-                                continue;
+                                return Edge::Unknown;
                             } else {
                                 None
                             }
@@ -387,26 +458,21 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                         | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. }
                         | TerminatorKind::Assert { .. } => None,
                         _ if exposed => {
-                            result.unknown = true;
-                            continue;
+                            return Edge::Unknown;
                         }
                         TerminatorKind::InlineAsm { .. } => {
-                            result.unknown = true;
-                            continue;
+                            return Edge::Unknown;
                         }
                         _ => None,
                     }
                 };
-                if let Some(successor) = def {
-                    result.sites.insert(Occurrence { at, exit: None, successor });
-                } else if moves.loc_map[at].iter().any(|m| defines(at, moves.move_paths[moves.moves[*m].path].place)) {
-                    result.uninitialized = true;
-                } else {
-                    work.push(at);
-                }
-            }
+        if let Some(successor) = def {
+            Edge::Site(successor)
+        } else if moves.loc_map[at].iter().any(|m| defines(at, moves.move_paths[moves.moves[*m].path].place)) {
+            Edge::Uninitialized
+        } else {
+            Edge::Through
         }
-        result
     }
 
     /// A value reaching this boundary can be an enum variant with no payload.

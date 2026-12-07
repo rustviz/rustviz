@@ -712,6 +712,11 @@ pub struct LoopState {
     pub edges: Vec<LoopEdge>,
     #[serde(skip)]
     pub(crate) exhaustion_releases: Vec<IteratorRelease>,
+    /// #2020: the loans of `exhaustion_releases` that a path through the
+    /// loop also ends inside it, before its exit (a `break` or `return`
+    /// after the iterator's last `next`).
+    #[serde(skip)]
+    pub(crate) released_inside: BTreeSet<usize>,
     #[serde(skip)]
     pub constant_pruned_backedge: bool,
     /// Every run of the loop makes its first pass (`loop`, `while true`,

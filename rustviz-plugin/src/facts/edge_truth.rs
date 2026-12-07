@@ -47,6 +47,10 @@ pub(crate) struct Continuation {
 /// end is an ordinary end.
 pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usize, Occurrence), Continuation> {
     let mut out = BTreeMap::new();
+    // (Each location's written-branch join, the first in `joins`' order, as
+    // a search of `joins` per visited location found it.)
+    let mut joins_at = BTreeMap::new();
+    for j in facts.joins.values() { joins_at.entry(j.at).or_insert(&j.state); }
     for ev in facts.rows.iter().flat_map(|r| &r.facts) {
         let Fact::BorrowEnd { loan, .. } = ev.fact else { continue };
         let Some(info) = facts.loans.iter().find(|l| l.loan == loan && l.source == "borrow") else { continue };
@@ -62,7 +66,7 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
             let point = SegmentPoint::Before(at);
             // (A written branch's join first: its state combines the paths
             // that reach it.)
-            let join = facts.joins.values().find(|j| j.at == at).map(|j| &j.state);
+            let join = joins_at.get(&at).copied();
             if let Some(state) = join.or_else(|| facts.row_plan_points.get(&point)).or_else(|| facts.segment_points.get(&point)) {
                 if state.lent.values().flatten().any(|l| l.loan == loan) {
                     for (name, loans) in &state.holds {
