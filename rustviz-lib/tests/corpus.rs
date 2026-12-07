@@ -19120,8 +19120,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r is the owner of the resource"
             "Move from s to t",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "s goes out of scope. No resource is dropped."
+            // agg5: y's line after the `if let` (L26-27). rustc rejects a
+            // use of y there (E0381, "possibly-uninitialized ... initialized
+            // here in some conditions"), but the only path that skips
+            // `y = s1` is borrowck's imaginary else edge: every path that
+            // runs assigns it (witness: agg5 artifacts probes/p995.rs).
+            "y is assigned on every path that runs. The borrow checker also checks an unreachable path that skips the assignment, so y can't be used here",
         ],
         must_not_contain: &[
+            // agg5 (rowplan2's queued false text): no path that runs skips
+            // the assignment.
+            "y may have no value here because it hasn't been assigned on every path",
             "which may run many times; the variables declared inside it are new on each pass",
             "f still owns its resource here",
             "p still owns its resource here",
@@ -24770,9 +24779,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=t's resource is moved",
             "=u's resource is moved",
             "=x acquires ownership of a new resource; its previous resource is dropped",
-            // D39/D57: F (left failing): n is assigned after the block's paths join, not on the tail row (jg1 F7/F8 root cause) (witness: probes/mir/block_assign_after_join.mir: `_5 = copy _7` in bb7, after the join)
-            // agg1: D, left failing (cluster BLOCK-ASSIGN-ROW (D, forbidden hit, known F))
-            "=n is assigned a new value",
+            // agg5: "=n is assigned a new value" was F only for its row: the
+            // tail row L16, which the `break` path skips (jg1 F7/F8). MIR
+            // stores n after the block's paths join (`_5 = move _16` in
+            // bb12, after the join at bb8), and n's mark now sits on the
+            // block's `};` row L17, where the text is true. The row is pinned
+            // by `destructuring_assign_block_rows_1253`, which fails on intR16.
+            // The staged receipts on x say x keeps its old value until then.
         ],
     },
     TooltipExpect {
@@ -72027,5 +72040,52 @@ fn never_fn_statement_is_said_once_per_call_and_place() {
         let tips = rv_elements(&svg, prefix);
         let said: usize = tips.iter().map(|(_, tip, ..)| tip.matches("`spin` never returns: it loops forever, so the code after it never runs").count()).sum();
         assert_eq!(said, 1, "{fixture} {prefix}: {tips:?}");
+    }
+}
+
+/// agg5 (BLOCK-ASSIGN-ROW, #1253): a destructuring assignment of a labelled
+/// block's or a `loop`'s value stores into its places where the block ends,
+/// after the `break` path and the tail path join (MIR: `x = move lhs`,
+/// `n = copy lhs` after the join), never on the tail's row, which the
+/// `break` path skips. The staged receipts on x before then say that x
+/// keeps its old value until it is assigned.
+#[test]
+fn destructuring_assign_block_rows_1253() {
+    for (fixture, assigned, tail, staged) in [
+        ("destructuring_assign_block_1253", ["n@L17:dot:", "x@L17:dot:"], ["n@L16:dot:", "x@L16:dot:"], "x@L16:dot:"),
+        ("destructuring_assign_block_1253", ["n@L31:dot:", "m@L31:dot:"], ["n@L30:dot:", "m@L30:dot:"], "x@L14:dot:"),
+        ("destructuring_assign_block_1253", ["n@L60:dot:", "x@L60:dot:"], ["n@L59:dot:", "x@L59:dot:"], "x@L57:dot:"),
+        ("destructuring_assign_loop_1253", ["n@L14:dot:", "x@L14:dot:"], ["n@L13:dot:", "x@L13:dot:"], "x@L13:dot:"),
+        ("destructuring_assign_loop_1253", ["m@L23:dot:", "y@L23:dot:"], ["m@L22:dot:", "y@L22:dot:"], "y@L22:dot:"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for prefix in assigned {
+            let tips = rv_elements(&svg, prefix);
+            assert!(tips.iter().any(|(_, tip, ..)| tip.contains("is assigned a new value") || tip.contains("acquires ownership of a new resource; its previous resource is dropped")),
+                "{fixture} {prefix}: the assignment isn't stated where the block ends: {tips:?}");
+        }
+        for prefix in tail {
+            let tips = rv_elements(&svg, prefix);
+            assert!(!tips.iter().any(|(_, tip, ..)| tip.contains("is assigned a new value") || tip.contains("acquires ownership of a new resource")),
+                "{fixture} {prefix}: the assignment is stated on the tail's row: {tips:?}");
+        }
+        let tips = rv_elements(&svg, staged);
+        assert!(tips.iter().all(|(_, tip, ..)| !tip.contains("acquires ownership")),
+            "{fixture} {staged}: a staged receipt says the place acquires its value: {tips:?}");
+    }
+}
+
+/// agg5 (1682, agg4's follow-up): a place with nothing to drop whose path
+/// ends at `quit()`, which never returns (`std::process::exit`): no scope
+/// ends there, so its mark doesn't say "c goes out of scope"; it says
+/// what the call means for it.
+#[test]
+fn never_returning_call_ends_a_copy_place_without_a_scope_end_1682() {
+    let svg = run_with_local_backend("known_bugs/1682_vec_macro_element_move").timeline_panel_string();
+    let tips = rv_elements(&svg, "c@L60:dot:");
+    assert!(!tips.is_empty(), "c@L60: no mark");
+    for (_, tip, ..) in &tips {
+        assert!(!tip.contains("goes out of scope"), "c@L60: {tip}");
+        assert!(tip.contains("`quit` never returns: it ends the program, so the code after it never runs. c holds no resource to drop"), "c@L60: {tip}");
     }
 }

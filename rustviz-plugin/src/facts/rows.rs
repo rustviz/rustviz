@@ -237,14 +237,18 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             match n {
                 hir::Node::Stmt(_) => {}
                 hir::Node::Block(b) => {
-                    // (Only a conditional right-hand side: its arms run on
-                    // the rows in between. A `loop`'s or labelled block's
-                    // value is complete at its `break` or tail, which the
-                    // staged rows already place.)
+                    // (Only a right-hand side whose paths run on the rows in
+                    // between: a conditional's arms, or a `loop`'s or
+                    // labelled block's `break`s and tail (agg5, #1253: MIR
+                    // stores `n = lhs` after those paths join, so it runs
+                    // where the block ends, never on the tail's row, which
+                    // the `break` path skips). The value a `break` or the
+                    // tail builds is staged on its own row.)
                     let branch = b.stmts.iter().any(|s| matches!(s.kind,
                         hir::StmtKind::Let(l) if matches!(l.source, hir::LocalSource::AssignDesugar)
                             && l.init.is_some_and(|init| matches!(init.kind,
-                                hir::ExprKind::If(..) | hir::ExprKind::Match(_, _, hir::MatchSource::Normal)))));
+                                hir::ExprKind::If(..) | hir::ExprKind::Match(_, _, hir::MatchSource::Normal)
+                                | hir::ExprKind::Loop(..) | hir::ExprKind::Block(_, Some(_))))));
                     return (branch && !b.span.from_expansion()).then_some(b.span);
                 }
                 _ => return None,

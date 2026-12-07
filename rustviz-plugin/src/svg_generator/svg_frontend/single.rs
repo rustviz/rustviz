@@ -10660,6 +10660,21 @@ impl<'a> Ctx<'a> {
                 }
                 Fx::Init => {
                     events.push("acquire");
+                    // agg5 (#1253): a staged transfer into a place that still
+                    // holds its own value, `(x, n) = 'blk: { … (t, 2) }`: the
+                    // value being prepared takes it here; the place itself
+                    // is assigned only where its statement finishes (its
+                    // own later store), and keeps its old value until then.
+                    let staged_from = self.body.model.transfers.iter()
+                        .find(|t| t.staged && t.row == b.row && t.destination == *name && matches!(t.how, "move" | "copy"))
+                        .filter(|_| before.is_some_and(has_value));
+                    let assigned_at = self.place.boundaries.iter().filter(|o| o.row > b.row && o.effects.contains(&Fx::Init) && o.staged.is_none())
+                        .map(|o| o.row).min();
+                    if let (Some(t), Some(at)) = (staged_from, assigned_at) {
+                        lines.push(format!("The value being prepared for {n} takes {}'s {}; {n} keeps its old value until it is assigned at L{at}",
+                            styled_name_html(&auto_deref_written(&t.source)), if t.how == "copy" { "value" } else { "resource" }));
+                        continue;
+                    }
                     lines.push(constructed.clone().unwrap_or_else(|| match self.parent_receipt(b) {
                         Some(source) => format!("{}, part of {source}", hm::event_dot_acquire(name)),
                         None => hm::event_dot_acquire(name),
@@ -14656,11 +14671,23 @@ fn render_with(
                     }
                 }
             }
+            // agg5 (1682): a place with nothing to drop whose arm's path
+            // ends at a `-> !` call that doesn't start a panic (`quit()`),
+            // its line ending there: no scope ends at the call, so its mark
+            // is the call's never-returns mark, as for the places rgap2's
+            // `never_departures` gives the call, never "c goes out of scope".
+            let never_patched = (b.never_returns.is_none() && b.structure == "fn_exit" && !b.leg.is_empty() && !continues_on_drawing
+                && (rap.is_ref() || rap.drops_nothing())
+                && b.route.as_ref().is_some_and(|r| r.kind.is_none() && r.written.is_none()))
+                .then(|| segment_location(b.point)).flatten()
+                .and_then(|at| body.diverging.get(&at).filter(|(call, panics, _)| !*panics && !call.is_empty())
+                    .map(|(call, ..)| ModelBoundary { call: Some(call.clone()), never_returns: Some((at, false)), ..b.clone() }));
+            let dot_b = never_patched.as_ref().unwrap_or(b);
             ctx.stated_effects.borrow_mut().clear();
             ctx.identity_ends.borrow_mut().clear();
             ctx.stated_ends.borrow_mut().clear();
             ctx.bare_exits.borrow_mut().clear();
-            let (events, mut lines, draw_drop, mut keys) = ctx.dot(b, starts, before, continues, continues_on_drawing,
+            let (events, mut lines, draw_drop, mut keys) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing,
                 reassigned, leaves_undivided);
             // (D82.3: a mark where a test's false path goes on says why,
             // keyed as the mark's last clause.)
