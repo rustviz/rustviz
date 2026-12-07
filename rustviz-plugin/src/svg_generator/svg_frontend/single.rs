@@ -58,6 +58,14 @@ pub(crate) struct SingleBody {
     /// Each branch's arm names as the default's arm texts use them
     /// ("If", "Else", a match arm's pattern), by branch key.
     pub arm_labels: BTreeMap<String, Vec<String>>,
+    /// vfix1 (NC1): the arms (by `arm_labels`' branch key and index)
+    /// whose pattern has an or-pattern, each with the MIR locations whose
+    /// statement is one alternative's own (rustc's binding of `x` in
+    /// `(true, x, y) | (false, y, x)` carries that `x`'s span) and that
+    /// alternative as written (`alternative_labels`): the arm's label names
+    /// every alternative, and a move only one of them makes is said on its
+    /// alternative's path.
+    pub alternative_labels: BTreeMap<(String, usize), BTreeMap<rustc_middle::mir::Location, String>>,
     /// Branches (keyed as `arm_labels`) a macro's expansion writes, not the student.
     pub macro_branches: BTreeSet<String>,
     /// Occurrence qualifiers, including compiler-identified `?` outcomes.
@@ -668,6 +676,13 @@ pub(crate) struct ExitWords {
 }
 
 impl SingleBody {
+    /// vfix1 (NC1): the or-pattern alternative, as written, whose own
+    /// statement is at `at` (`alternative_labels`: a location lies in one
+    /// pattern's span, so in at most one arm's).
+    pub(crate) fn alternative_of(&self, at: rustc_middle::mir::Location) -> Option<String> {
+        self.alternative_labels.values().find_map(|alternatives| alternatives.get(&at).cloned())
+    }
+
     /// cx-rv3-lfC N8: the outcome of the boolean test an exit's scope end
     /// is reached by (its input edge's block, `bool_arms`).
     fn exit_test(&self, end: &crate::facts::ScopeEnd) -> Option<&(String, bool)> {
@@ -995,6 +1010,99 @@ pub(crate) fn arm_labels(
         out.insert(key, labels);
     }
     out
+}
+
+/// vfix1 (NC1): `SingleBody::alternative_labels`. Each `match` arm's
+/// pattern (with its guard) and each `if let`'s pattern (its `if` arm) that
+/// has an or-pattern; for each MIR location whose span (rustc's own: a
+/// binding's statement has the binding's span) lies inside one
+/// alternative, the pattern as written with each or-pattern around that
+/// span narrowed to the alternative it lies in: `(true, x, y)` for the
+/// `x` of `(true, x, y) | (false, y, x)`, `Some(Ok(s))` for the first `s`
+/// of `Some(Ok(s) | Err(s))`. A location in no alternative (the arm's
+/// body, a test of the whole pattern) has no entry: its arm's label holds.
+pub(crate) fn alternative_labels<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFacts,
+) -> BTreeMap<(String, usize), BTreeMap<rustc_middle::mir::Location, String>> {
+    use rustc_hir::{ExprKind, Node, PatKind};
+    let sm = tcx.sess.source_map();
+    let mut out: BTreeMap<(String, usize), BTreeMap<rustc_middle::mir::Location, String>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for branch in facts.switches.iter().filter_map(|s| s.branch) {
+        let key = crate::facts::draw_model::branch_key(branch);
+        if !seen.insert(key.clone()) { continue; }
+        let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
+        let mut pats: Vec<(usize, &'tcx rustc_hir::Pat<'tcx>, Option<&'tcx rustc_hir::Expr<'tcx>>)> = Vec::new();
+        match expr.kind {
+            ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => pats.extend(arms.iter().enumerate().map(|(i, arm)| (i, arm.pat, arm.guard))),
+            // (An `if let`'s pattern, also each `let` of a let chain: the
+            // `if` arm's, arm 0.)
+            ExprKind::If(cond, ..) => {
+                let mut stack = vec![cond];
+                while let Some(e) = stack.pop() {
+                    match e.kind {
+                        ExprKind::Let(l) => pats.push((0, l.pat, None)),
+                        ExprKind::DropTemps(inner) => stack.push(inner),
+                        ExprKind::Binary(op, a, b) if op.node == rustc_hir::BinOpKind::And => { stack.push(a); stack.push(b); }
+                        _ => {}
+                    }
+                }
+            }
+            _ => continue,
+        }
+        for (arm, pat, guard) in pats {
+            if pat.span.from_expansion() { continue; }
+            let mut ors: Vec<(rustc_span::Span, &'tcx [rustc_hir::Pat<'tcx>])> = Vec::new();
+            struct Ors<'tcx>(Vec<(rustc_span::Span, &'tcx [rustc_hir::Pat<'tcx>])>);
+            impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Ors<'tcx> {
+                fn visit_pat(&mut self, p: &'tcx rustc_hir::Pat<'tcx>) {
+                    if let PatKind::Or(alts) = p.kind { self.0.push((p.span, alts)); }
+                    rustc_hir::intravisit::walk_pat(self, p);
+                }
+            }
+            let mut v = Ors(Vec::new());
+            rustc_hir::intravisit::Visitor::visit_pat(&mut v, pat);
+            ors.extend(v.0);
+            if ors.is_empty() { continue; }
+            let entry = out.entry((key.clone(), arm)).or_default();
+            let guard = guard.and_then(|g| sm.span_to_snippet(g.span).ok()).map(|g| crate::utils::one_line(&g));
+            for (block, data) in body.basic_blocks.iter_enumerated() {
+                for statement_index in 0..=data.statements.len() {
+                    let at = rustc_middle::mir::Location { block, statement_index };
+                    let span = body.source_info(at).span;
+                    if span.from_expansion() || !pat.span.contains(span) { continue; }
+                    let Some(text) = alternative_text(sm, pat.span, &ors, span) else { continue };
+                    let text = crate::utils::one_line(&text);
+                    entry.insert(at, match &guard { Some(g) => format!("{text} if {g}"), None => text });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `pattern` (its span) as written, with each or-pattern of `ors` that
+/// holds `span` replaced by its alternative that holds `span`; `None` when
+/// no or-pattern holds it, or one does and none of its alternatives do.
+fn alternative_text(sm: &rustc_span::source_map::SourceMap, pattern: rustc_span::Span,
+    ors: &[(rustc_span::Span, &[rustc_hir::Pat<'_>])], span: rustc_span::Span) -> Option<String> {
+    // (Outermost first: each one's chosen alternative holds the next.)
+    let mut chain: Vec<(rustc_span::Span, rustc_span::Span)> = Vec::new();
+    for (or, alts) in ors.iter().filter(|(or, _)| or.contains(span)) {
+        chain.push((*or, alts.iter().find(|alt| alt.span.contains(span))?.span));
+    }
+    if chain.is_empty() { return None; }
+    chain.sort_by_key(|(or, _)| std::cmp::Reverse(or.hi() - or.lo()));
+    let snippet = |s: rustc_span::Span| sm.span_to_snippet(s).ok();
+    let mut text = snippet(chain.last()?.1)?;
+    for k in (0..chain.len()).rev() {
+        let parent_span = if k == 0 { pattern } else { chain[k - 1].1 };
+        let parent = snippet(parent_span)?;
+        let lo = (chain[k].0.lo() - parent_span.lo()).0 as usize;
+        let hi = (chain[k].0.hi() - parent_span.lo()).0 as usize;
+        text = format!("{}{text}{}", parent.get(..lo)?, parent.get(hi..)?);
+    }
+    Some(text)
 }
 
 fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts) -> BTreeMap<String, Vec<String>> {
@@ -1524,8 +1632,59 @@ pub(crate) fn set_bodies(bodies: Vec<SingleBody>) {
 pub(crate) struct ClosureDrop {
     /// The closure expression's source row in the enclosing body.
     pub row: usize,
-    pub label: String,
+    /// The statement, with the drop's path condition (`closure_drop_text`).
+    pub text: String,
     pub effect: crate::facts::draw_model::EffectId,
+}
+
+/// vfix1 (NC2): a closure body's drop, said with the condition it runs on,
+/// as a `fn`'s drops are:
+/// - a drop only an early exit runs: "If the `?` at L6 returns early, out
+///   is dropped before the closure returns; otherwise out is moved into the
+///   closure's return value at L9" (the otherwise where the place's only
+///   move is that one and this is its only exit drop);
+/// - a scope-end drop that not every run of the closure reaches (MIR: its
+///   block doesn't dominate every `return`; an arm's local, a loop's, a
+///   place an early exit moved): "If the closure reaches the end of s's
+///   scope at L6, s is dropped there";
+/// - a drop a drop flag decides: "…, unless its value was moved out first
+///   (at L5, into the closure's return value)".
+///
+/// By the drop's own facts (`early_exit`, `how`, its MIR location), the
+/// place's other exit drops and the closure's `Move` facts of the place.
+#[allow(clippy::too_many_arguments)]
+fn closure_drop_text(label: &str, path: Option<&str>, how: &str, early_exit: Option<usize>, row: usize, every_run: bool,
+    exits: &BTreeMap<usize, Vec<Exit>>, moves: &[(String, usize, bool)], sole_exit_drop: bool) -> String {
+    let moves_of: Vec<&(String, usize, bool)> = path.map(|p| moves.iter().filter(|(m, ..)| m == p).collect()).unwrap_or_default();
+    let Some(exit_row) = early_exit else {
+        let text = match (every_run, path) {
+            (true, _) => format!("If the closure runs, {label} is dropped before the closure returns"),
+            (false, Some(_)) => format!("If the closure reaches the end of {label}'s scope at L{row}, {label} is dropped there"),
+            (false, None) => format!("If the closure reaches L{row}, {label} is dropped there"),
+        };
+        if how != "drops_if_init" { return text; }
+        let mut rows: Vec<String> = moves_of.iter().map(|(_, row, to_return)|
+            if *to_return { format!("at L{row}, into the closure's return value") } else { format!("at L{row}") }).collect();
+        rows.dedup();
+        return match rows.as_slice() {
+            [] => format!("{text}, unless its value was moved out first"),
+            _ => format!("{text}, unless its value was moved out first ({})", rows.join("; ")),
+        };
+    };
+    let row = exit_row;
+    let (cond, there) = match exits.get(&row).map(Vec::as_slice) {
+        Some([Exit::Try]) => (format!("the `?` at L{row} returns early"), false),
+        Some([Exit::Return]) => (format!("the closure returns through the `return` at L{row}"), false),
+        Some([Exit::BreakLoop]) => (format!("the loop ends through the `break` at L{row}"), true),
+        Some([Exit::BreakBlock]) => (format!("the block ends through the `break` at L{row}"), true),
+        Some([Exit::Continue]) => (format!("the loop goes on through the `continue` at L{row}"), true),
+        _ => (format!("the closure leaves early at L{row}"), true),
+    };
+    let text = if there { format!("If {cond}, {label} is dropped there") } else { format!("If {cond}, {label} is dropped before the closure returns") };
+    match moves_of.as_slice() {
+        [(_, m, true)] if sole_exit_drop && !there => format!("{text}; otherwise {label} is moved into the closure's return value at L{m}"),
+        _ => text,
+    }
 }
 
 /// F8: the closures written directly in `def_id`'s body (by their MIR
@@ -1538,12 +1697,34 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
     for b in bodies.iter().filter(|b| b.kind == "closure" && tcx.coroutine_kind(b.def_id).is_none() && tcx.opt_parent(b.def_id) == Some(def_id.to_def_id())) {
         let sm = tcx.sess.source_map();
         let row = sm.lookup_char_pos(tcx.def_span(b.def_id).source_callsite().lo()).line;
-        for ev in b.rows.iter().flat_map(|r| &r.facts) {
+        let exits = b.def_id.as_local().map(|local| exit_rows(tcx, local)).unwrap_or_default();
+        // (vfix1: the closure's moves out of its places, by row, and whether
+        // into its return value.)
+        let moves: Vec<(String, usize, bool)> = b.rows.iter().flat_map(|r| r.facts.iter().map(move |ev| (r.line, ev)))
+            .filter_map(|(line, ev)| match &ev.fact {
+                crate::facts::Fact::Move { path, to, .. } => Some((path.clone(), line, to == "<return>")),
+                _ => None,
+            }).collect();
+        let normal = |ev: &&crate::facts::schema::Ev| ev.drop_route != crate::facts::schema::DropRoute::Unwind;
+        let exit_drops = |p: &str| b.rows.iter().flat_map(|r| &r.facts).filter(normal)
+            .filter(|ev| matches!(&ev.fact, crate::facts::Fact::Drop { path, how, early_exit: Some(_), .. } if path == p && *how != "nothing_to_drop")).count();
+        // (Whether every run of the closure that returns passes a
+        // location: its block dominates each `return` of the closure's MIR.)
+        let mir = b.def_id.as_local().map(|local| &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body);
+        let every_run = |at: rustc_middle::mir::Location| mir.is_some_and(|mir| {
+            let dominators = mir.basic_blocks.dominators();
+            mir.basic_blocks.iter_enumerated().filter(|(_, data)| matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::Return))
+                .all(|(block, _)| dominators.dominates(at.block, block))
+        });
+        for (line, ev) in b.rows.iter().flat_map(|r| r.facts.iter().map(move |ev| (r.line, ev))) {
             if ev.drop_route == crate::facts::schema::DropRoute::Unwind { continue; }
-            let (label, role) = match &ev.fact {
-                crate::facts::Fact::Drop { path, how, .. } if *how != "nothing_to_drop" => (styled_name_html(&crate::expr_visitor_utils::display_text(path)), EffectKind::Drop),
-                crate::facts::Fact::TempDrop { what, remainder, .. } if remainder.value != crate::facts::schema::TempValue::Empty =>
-                    (format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), EffectKind::TempDrop),
+            let (text, role) = match &ev.fact {
+                crate::facts::Fact::Drop { path, how, early_exit, .. } if *how != "nothing_to_drop" =>
+                    (closure_drop_text(&styled_name_html(&crate::expr_visitor_utils::display_text(path)), Some(path), how, *early_exit, line,
+                        every_run(ev.occurrence.at), &exits, &moves, exit_drops(path) == 1), EffectKind::Drop),
+                crate::facts::Fact::TempDrop { what, remainder, early_exit, .. } if remainder.value != crate::facts::schema::TempValue::Empty =>
+                    (closure_drop_text(&format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), None, "drops", *early_exit, line,
+                        every_run(ev.occurrence.at), &exits, &moves, false), EffectKind::TempDrop),
                 _ => continue,
             };
             let slot = match &ev.fact {
@@ -1553,7 +1734,7 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
             let effect = EffectId { body: tcx.def_path_str(b.def_id), occurrence: ev.occurrence,
                 slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role };
             if out.iter().any(|d: &ClosureDrop| d.effect == effect) { continue; }
-            out.push(ClosureDrop { row, label, effect });
+            out.push(ClosureDrop { row, text, effect });
         }
     }
     out
@@ -1582,6 +1763,7 @@ pub(crate) fn single_body<'tcx>(
         branches: model.branch_rows.clone(),
         branch_hirs,
         arm_labels: arm_labels(tcx, facts),
+        alternative_labels: alternative_labels(tcx, body, facts),
         macro_branches: facts.switches.iter().filter_map(|s| s.branch)
             .filter(|branch| matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e) if e.span.from_expansion()))
             .map(|branch| crate::facts::draw_model::branch_key(branch)).collect(),
@@ -3163,8 +3345,13 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
             // comes before, on a path that goes on into the arm: it runs
             // whichever way the later tests go.)
             .filter(|(branch, arm)| !body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&transfer.at.block)))
-            .filter_map(|(branch, arm)|
-            body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
+            // (vfix1, NC1: on an or-pattern's arm, a statement of one
+            // alternative is said on that alternative's path, "On the
+            // (true, x, y) path"; the arm's label names them all.)
+            // (A statement of the whole pattern, `n` of `(n, (Some(x), _) |
+            // (_, Some(x)))`, runs whichever alternative matches: the arm's.)
+            .filter_map(|(branch, arm)| body.alternative_labels.get(&(branch.clone(), arm)).and_then(|a| a.get(&transfer.at)).cloned()
+                .or_else(|| body.arm_labels.get(&branch)?.get(arm).cloned())).collect();
         if !labels.is_empty() { return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html)); }
         if hedge { text = format!("Depending on the path, {text}"); }
     } else if hedge { text = format!("Depending on the path, {text}"); }
@@ -9128,7 +9315,13 @@ impl<'a> Ctx<'a> {
         let construction = b.at.filter(|_| !(reassigned_val && before.is_some_and(has_value)))
             .and_then(|at| self.body.model.constructions.iter().find(|c| c.at == at && c.column == *name && self.place.locals.contains(&c.local)));
         let resource = self.value_type(name, local).is_some_and(|t| t.resource);
-        let constructed = construction.filter(|_| b.staged.is_none()).map(|c| construction_title(name, resource, c));
+        let constructed = construction.filter(|_| b.staged.is_none()).map(|c| construction_title(name, resource, c))
+            // (vfix1, NC1: a binding of one or-pattern alternative gets this
+            // value only on that alternative's path.)
+            .map(|line| match b.at.and_then(|at| self.body.alternative_of(at)) {
+                Some(alternative) => format!("{}: {line}", crate::svg_generator::hover_messages::on_arm_path(&alternative, styled_name_html)),
+                None => line,
+            });
         let temporary = self.temporary();
         // K17 (D18): a receipt (an init, a value moved or copied in, a
         // borrow it holds) on a boundary whose own MIR sample leaves the
@@ -15839,9 +16032,10 @@ fn render_with(
         }
         // F8 (cn2, D46.3): a closure body with no panel states its drops on
         // the closure expression's row, by D46's homes there; nothing claims
-        // that the closure runs.
+        // that the closure runs, and a drop only some paths run says which
+        // (vfix1, `closure_drop_text`).
         for cd in &body.closure_drops {
-            let text = format!("If the closure runs, {} is dropped before the closure returns", cd.label);
+            let text = cd.text.clone();
             let mut identity = MarkIdentity::default();
             identity.effect(effect_token(&cd.effect));
             margin.entry(cd.row).or_default().push(("(closure)".to_owned(), vec![text.clone()], None, identity));
