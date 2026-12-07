@@ -85,9 +85,11 @@ pub(crate) struct SingleBody {
     /// CR23: also a part of an `if`'s `&&`/`||` condition ("`y.len() < 10`
     /// is true"): it runs before either arm is entered.
     pub chain_parts: BTreeMap<rustc_middle::mir::Location, String>,
-    /// CR23: the `chain_parts` in a plain `if` condition's `&&`/`||` (not a
-    /// let chain's), whose effects are said under their part's words.
-    pub condition_parts: BTreeSet<rustc_middle::mir::Location>,
+    /// CR23: the parts of a plain `if` condition's `&&`/`||` (not a let
+    /// chain's), whose effects are said under their part's words; intR12
+    /// (D58.3): also of any other `&&`/`||` (`release_ends::
+    /// in_conditional_part`). By location, the words.
+    pub condition_parts: BTreeMap<rustc_middle::mir::Location, String>,
     /// tr3 (D22): the binding a `?` gives its success value to (the
     /// desugaring's `Continue(val)`), by MIR local: the `?`'s operand as
     /// written, and what the value is in the operand's type ("Ok value");
@@ -1772,16 +1774,23 @@ pub(crate) fn single_body<'tcx>(
         before_arm: before_arm(body, facts),
         chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
-            // (intR12, D58.3: every `&&`/`||` part, not only an `if`'s
-            // condition: `let _ = stop && { s = … }` assigns s only if
-            // `stop` is true, in an arm's body as anywhere.)
-            .filter_map(|at| crate::facts::draw_model::release_ends::chain_path(tcx, body, at)?.words.map(|words| (at, words)))
-            .collect(),
+            .filter_map(|at| {
+                let path = crate::facts::draw_model::release_ends::chain_path(tcx, body, at)?;
+                (crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)
+                    || crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)).then_some(())?; Some((at, path.words?))
+            }).collect(),
+        // (intR12, D58.3: also a part of any other `&&`/`||`,
+        // `release_ends::in_conditional_part`: `let _ = stop && { s = … }`
+        // assigns s only if `stop` is true, in an arm's body as anywhere.)
         condition_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
-            .filter(|&at| crate::facts::draw_model::release_ends::chain_path(tcx, body, at).is_some_and(|path|
-                !crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)))
-            .collect(),
+            .filter_map(|at| {
+                use crate::facts::draw_model::release_ends as re;
+                let path = re::chain_path(tcx, body, at)?;
+                (!re::in_let_chain(tcx, body, at, &path)
+                    && (re::in_condition(tcx, body, at, &path) || re::in_conditional_part(tcx, body, at, &path))).then_some(())?;
+                Some((at, path.words?))
+            }).collect(),
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
         scrutinee_loans: scrutinee_loans(tcx, body, facts),
@@ -3340,8 +3349,7 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     // && { s = String::new(); … }`, runs only if the left side allows it:
     // "If `stop` is true: …", as CR23 says for ends. Inside an arm whose
     // label bkfix2 5 drops it is the only thing that qualifies the move.)
-    let part = body.condition_parts.contains(&transfer.at).then(|| body.chain_parts.get(&transfer.at)).flatten()
-        .map(|words| with_code_spans(&format!("if {words}")));
+    let part = body.condition_parts.get(&transfer.at).map(|words| with_code_spans(&format!("if {words}")));
     if let Some(cond) = exit { text = format!("{cond}: {text}"); }
     else if !leg.is_empty() {
         // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
@@ -13824,9 +13832,9 @@ fn render_with(
             if !shared_path {
                 let acting: Vec<_> = b.occurrences.iter().filter(|o| !matches!(o.id.role,
                     crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead)).collect();
-                let chain: BTreeSet<&String> = acting.iter().filter_map(|o| body.chain_parts.get(&o.id.occurrence.at)).collect();
+                let chain: BTreeSet<&String> = acting.iter().filter_map(|o| body.condition_parts.get(&o.id.occurrence.at)).collect();
                 if let (Some(words), true) = (chain.first(), chain.len() == 1 && !acting.is_empty()
-                    && acting.iter().all(|o| body.condition_parts.contains(&o.id.occurrence.at))) {
+                    && acting.iter().all(|o| body.condition_parts.contains_key(&o.id.occurrence.at))) {
                     let cond = with_code_spans(&format!("If {words}"));
                     lines = lines.into_iter().map(|line| if line.starts_with("If ") || (line.starts_with("On ") && line.contains(" path")) { line }
                         else { format!("{cond}: {line}") }).collect();

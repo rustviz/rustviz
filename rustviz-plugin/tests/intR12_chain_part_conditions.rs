@@ -76,6 +76,19 @@ pub fn push_in_match_arm(k: u8, stop: bool) {
     println!("{v:?}");
 }
 
+pub fn stored_chain(c: bool) -> bool {
+    let mut s = String::from("old");
+    let ok = c && { s = "set".to_owned(); true };
+    println!("{s}");
+    ok
+}
+
+pub fn or_in_call_arg(stop: bool) {
+    let mut t = String::from("a");
+    std::hint::black_box(stop || { t = "b".to_owned(); false });
+    println!("{t}");
+}
+
 fn main() {
     and_in_if_body(true, false);
     or_in_if_body(true, true);
@@ -85,4 +98,6 @@ fn main() {
     local_moved_in_arm(true, false);
     and_outside_arms(false);
     push_in_match_arm(0, false);
+    println!("{}", stored_chain(false));
+    or_in_call_arg(true);
 }

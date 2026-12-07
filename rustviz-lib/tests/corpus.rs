@@ -31657,9 +31657,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // was the only qualifier of a move in `stop && { s = … }` there: the
     // move read as unconditional. Each effect in the right side of a
     // `&&`/`||` now says the condition its part runs on, nested chains
-    // included. rustc witness (main): and/or/local/outside print "old",
-    // the `&&`/`if` pushes leave the Vec as it was, the `while` with n = 2
-    // and stop = true assigns s.
+    // included. rustc witness (main): and/or/local/outside/stored print
+    // "old" (or_in_call_arg "a"), the `&&`/`if` pushes leave the Vec as it
+    // was, the `while` with n = 2 and stop = true assigns s.
     TooltipExpect {
         name: "intR12_chain_part_conditions",
         must_contain: &[
@@ -31670,6 +31670,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If stop is true: Move from the value previously taken from t to s.",
             "If stop is true: v's resource is mutably borrowed by push; v can't be used while the borrow is live.",
             "If a is true: s's resource is moved to push",
+            // (A chain whose value is stored or passed on: its block's
+            // statements are conditional; the stored value is not.)
+            "If c is true: Move from the value returned by \"set\".to_owned to s.",
+            "If stop is false: Move from the value returned by \"b\".to_owned to t.",
+            "ok is bound to a copyable value",
         ],
         // (Every one of these effects is conditional; bkfix2 said them as
         // whole unconditional lines.)
@@ -31680,6 +31685,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=s acquires ownership of a new resource; its previous resource is dropped.",
             "=The value being prepared for s receives the value returned by String::new.",
             "=v's resource is mutably borrowed by push; v can't be used while the borrow is live. v is passed to push by mutable reference (as self, implicitly borrowed).",
+            "=Move from the value returned by \"set\".to_owned to s.",
+            "=Move from the value returned by \"b\".to_owned to t.",
+            "If c is true: ok is bound",
         ],
     },
 ];
