@@ -4897,6 +4897,84 @@ pub(crate) struct TempMoveModel {
     /// whether what stays of it there is dropped with the outermost one
     /// (no later move takes that one whole).
     pub staged_in: Option<(String, bool)>,
+    /// rgap (#1884, lfS 7): where `staged_in` stages the value, the later
+    /// moves out of the outermost temporary that take a part of it (`s`
+    /// of `(_, (((s, _), _), _))` takes field 0 of `pair()`'s value): each
+    /// one's location and source row, the part as written (`field 0`,
+    /// `field name`), its destination, and what of this value the
+    /// outermost temporary still holds after it.
+    pub staged_takes: Vec<StagedTake>,
+}
+
+/// `TempMoveModel::staged_takes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StagedTake {
+    pub at: rustc_middle::mir::Location,
+    pub row: usize,
+    pub part: String,
+    pub to: String,
+    pub rest: super::schema::TempValue,
+}
+
+/// `TempMoveModel::staged_takes`: follows `m`'s value through each
+/// enclosing temporary built around it (as `staged_in`), keeping its field
+/// path there, and reads the outermost one's part moves under that path
+/// (`TempMove::enclosing` gives what each enclosing field keeps).
+fn staged_takes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, m: &super::schema::TempMove) -> Vec<StagedTake> {
+    use super::schema::{EndProjection, TempValue};
+    fn staging<'a>(facts: &BodyFacts, m: &'a super::schema::TempMove) -> Option<&'a super::schema::TransientPlace> {
+        m.from.projection.is_empty().then_some(m.into.as_ref()).flatten()
+            .filter(|into| facts.temporary(into.local).is_some_and(|c| c.created_at == [m.at]))
+    }
+    let Some(into) = staging(facts, m) else { return Vec::new() };
+    let (mut outer, mut path) = (into.local, into.projection.clone());
+    let mut seen = BTreeSet::from([outer]);
+    while let Some(next) = facts.temporary(outer).and_then(|t| t.moves.iter().find_map(|m| staging(facts, m))) {
+        if !seen.insert(next.local) { break; }
+        let mut p = next.projection.clone();
+        p.extend(path);
+        (outer, path) = (next.local, p);
+    }
+    let Some(container) = facts.temporary(outer) else { return Vec::new() };
+    // (The type at `path` inside the outermost temporary, and the part's
+    // words below it: a tuple's index, a struct's field name.)
+    let mut ty = body.local_decls[outer].ty;
+    let mut variant: Option<rustc_abi::VariantIdx> = None;
+    let step = |ty: rustc_middle::ty::Ty<'tcx>, variant: Option<rustc_abi::VariantIdx>, e: &EndProjection| -> Option<(rustc_middle::ty::Ty<'tcx>, Option<rustc_abi::VariantIdx>, Option<String>)> {
+        match (ty.kind(), e) {
+            (rustc_middle::ty::TyKind::Tuple(fs), EndProjection::Field(i)) => Some((*fs.get(*i)?, None, Some(i.to_string()))),
+            (rustc_middle::ty::TyKind::Adt(def, args), EndProjection::Field(i)) => {
+                let v = if def.is_enum() { def.variant(variant?) } else { def.non_enum_variant() };
+                let f = v.fields.get(rustc_abi::FieldIdx::from_usize(*i))?;
+                Some((f.ty(tcx, args), None, Some(f.name.to_string())))
+            }
+            (rustc_middle::ty::TyKind::Adt(def, _), EndProjection::Downcast(v)) if def.is_enum() => Some((ty, Some(rustc_abi::VariantIdx::from_usize(*v)), None)),
+            _ => None,
+        }
+    };
+    for e in &path {
+        let Some((t, v, _)) = step(ty, variant, e) else { return Vec::new() };
+        (ty, variant) = (t, v);
+    }
+    let sm = tcx.sess.source_map();
+    let mut out = Vec::new();
+    for om in &container.moves {
+        if om.from.projection.len() <= path.len() || !om.from.projection.starts_with(&path) { continue; }
+        let Some(to) = om.to.clone().filter(|t| !t.ends_with("()") && !t.starts_with('<')) else { continue };
+        let (mut t, mut v) = (ty, variant);
+        let mut words = Vec::new();
+        for e in &om.from.projection[path.len()..] {
+            let Some((nt, nv, w)) = step(t, v, e) else { words.clear(); break };
+            (t, v) = (nt, nv);
+            if let Some(w) = w { words.push(w); }
+        }
+        if words.is_empty() { continue; }
+        let rest = om.enclosing.iter().find(|(p, _)| p.local == outer && p.projection == path).map(|(_, r)| *r).unwrap_or(TempValue::Empty);
+        let row = sm.lookup_char_pos(body.source_info(om.at).span.source_callsite().lo()).line;
+        let part = format!("field {}", words.join("."));
+        out.push(StagedTake { at: om.at, row, part, to, rest });
+    }
+    out
 }
 
 /// `TempMoveModel::staged_in`: a whole move into an aggregate temporary
@@ -10172,6 +10250,7 @@ impl BodyModel {
                     at: m.at, whole: m.from.projection.is_empty(),
                     part: m.field.clone().filter(|_| !m.from.projection.is_empty()),
                     to: m.to.clone(), after: m.after, staged_in: staged_in(tcx, body, facts, m),
+                    staged_takes: staged_takes(tcx, body, facts, m),
                 }).collect(),
             });
         }

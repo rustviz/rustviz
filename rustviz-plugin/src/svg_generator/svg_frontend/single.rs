@@ -223,6 +223,16 @@ pub(crate) struct SingleBody {
     /// also goes on normally, with the verb that says when it happens
     /// (`draw_model::panic_decided_on_its_row`, D41).
     pub diverging: BTreeMap<rustc_middle::mir::Location, (String, bool, Option<&'static str>)>,
+    /// rgap (D69.4): the calls of `diverging` that end the process
+    /// (`std::process::exit` / `abort`, by their diagnostic items): they run
+    /// no destructor and never unwind.
+    pub process_exits: BTreeSet<rustc_middle::mir::Location>,
+    /// rgap (#1884): the loans a never-returning call's cleanup releases,
+    /// by the call's location: each in MIR order, with its lender's local,
+    /// the place that held it (`guard.0`) and the value whose drop ends it
+    /// (`guard`). A panic the student wrote unwinds through them before the
+    /// lender's own drop.
+    pub unwind_releases: BTreeMap<rustc_middle::mir::Location, Vec<(usize, rustc_middle::mir::Local, String, String)>>,
     /// The rows a call of `diverging` that starts a panic is written on
     /// (`unreachable!()`): an arm that leaves there panics.
     pub panic_rows: BTreeSet<usize>,
@@ -1923,6 +1933,25 @@ pub(crate) fn single_body<'tcx>(
                     _ => None,
                 }).collect()
         },
+        process_exits: body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| match &data.terminator().kind {
+            rustc_middle::mir::TerminatorKind::Call { target: None, func, .. } => func.const_fn_def()
+                .filter(|(id, _)| ["process_exit", "process_abort"].iter().any(|s| tcx.is_diagnostic_item(rustc_span::Symbol::intern(s), *id)))
+                .map(|_| body.terminator_loc(bb)),
+            _ => None,
+        }).collect(),
+        unwind_releases: {
+            let mut out: BTreeMap<rustc_middle::mir::Location, Vec<(usize, rustc_middle::mir::Location, rustc_middle::mir::Local, String, String)>> = BTreeMap::new();
+            for ev in facts.rows.iter().flat_map(|r| &r.facts).filter(|ev| ev.drop_route == crate::facts::schema::DropRoute::Unwind) {
+                let (crate::facts::Fact::BorrowEnd { loan, holder, .. }, Some(exit)) = (&ev.fact, ev.occurrence.exit) else { continue };
+                let Some(lender) = facts.loans.iter().find(|l| l.loan == *loan).and_then(|l| l.lender_local) else { continue };
+                let place = ev.end_places.first().map_or_else(|| holder.clone(), |p| p.name.clone());
+                out.entry(exit).or_default().push((*loan, ev.occurrence.at, lender, place, holder.clone()));
+            }
+            out.into_iter().map(|(exit, mut ends)| {
+                ends.sort_by_key(|e| e.1);
+                (exit, ends.into_iter().map(|(loan, _, lender, place, holder)| (loan, lender, place, holder)).collect())
+            }).collect()
+        },
         panic_rows: {
             let running = crate::facts::draw_model::running_blocks(tcx, body);
             body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb))
@@ -2688,9 +2717,14 @@ fn segment_location(point: Option<SegmentPoint>) -> Option<rustc_middle::mir::Lo
 /// `process::exit` / `abort`: it runs no destructor and never unwinds, so
 /// no scope ends there.
 pub(super) fn process_exit_at(body: &SingleBody, b: &ModelBoundary) -> Option<String> {
-    segment_location(b.point).or(b.at).and_then(|at| body.diverging.get(&at))
+    segment_location(b.point).or(b.at).and_then(|at| process_exit_call(body, at))
+}
+
+/// rgap (D69.4): the call at `at`, as written, if it ends the process
+/// (`SingleBody::process_exits`, by diagnostic item, not by its name).
+pub(super) fn process_exit_call(body: &SingleBody, at: rustc_middle::mir::Location) -> Option<String> {
+    body.process_exits.contains(&at).then(|| body.diverging.get(&at)).flatten()
         .map(|(call, _, _)| call.trim_start_matches("std::").to_owned())
-        .filter(|call| matches!(call.as_str(), "process::exit" | "process::abort"))
 }
 
 pub(super) fn off_row_note(note: &str) -> bool {
@@ -6223,10 +6257,25 @@ fn stroke_cell<'a>(
         // another value on some path into the join, `r = &other` in a
         // one-line `if`: the joined cell says what the holder may refer to
         // there, the fall-through edge's only what it held before.)
+        // (rgap, #1869: nor where the holder's value moves on some path into
+        // the join, taking the loan to another holder, `if c { o4.inner =
+        // other; }` on one row: the joined cell names the holder the borrow
+        // checker keeps it for, o4; the fall-through edge's names the one it
+        // moved out of, other.)
         let holder_joins = |own: ObservedCell<'_>, joined: ObservedCell<'_>| {
             let (Ok(own), Ok(joined)) = (own.cell, joined.cell) else { return false };
             own.lent.iter().any(|l| joined.lent.iter().any(|j| j.loan == l.loan)
-                && joined.holder_sources.get(&l.holder).is_some_and(|js| own.holder_sources.get(&l.holder).is_none_or(|os| !js.is_subset(os))))
+                && (joined.holder_sources.get(&l.holder).is_some_and(|js| own.holder_sources.get(&l.holder).is_none_or(|os| !js.is_subset(os)))
+                    || {
+                        // (Only where the holder's value moves out on the
+                        // row, taking the loan with it on that path, and the
+                        // joined cell's one holder of it is another.)
+                        let held: Vec<_> = joined.lent.iter().filter(|j| j.loan == l.loan).collect();
+                        let moved = body.model.places.get(&l.holder).is_some_and(|p| p.boundaries.iter()
+                            .any(|b| b.row == row && b.effects.contains(&Fx::Move)));
+                        moved && held.len() == 1 && held[0].holder != l.holder
+                            && !joined.lent.iter().any(|j| j.holder == l.holder)
+                    }))
         };
         // (Only a conditional written on one row: a multi-line one's
         // stroke below its join reads the arms' own lanes.)
@@ -7953,6 +8002,25 @@ impl<'a> Ctx<'a> {
             .collect()
     }
 
+    /// rgap (#1884): the loans of this column a never-returning call's
+    /// cleanup (at `at`) releases, each where a holder's drop ends it
+    /// (`SingleBody::unwind_releases`): "guard is dropped first, which ends
+    /// guard.0's shared borrow of text: text's resource is no longer
+    /// immutably borrowed". Borrowck orders every such end before the
+    /// lender's own drop.
+    fn unwind_releases_at(&self, at: rustc_middle::mir::Location) -> Vec<String> {
+        let n = styled_name_html(self.rap.name());
+        let mut out: Vec<String> = Vec::new();
+        for (loan, _, place, holder) in self.body.unwind_releases.get(&at).into_iter().flatten()
+            .filter(|(_, lender, ..)| self.place.locals.contains(lender)) {
+            let (kind, adverb) = if self.body.loan_kinds.get(loan).is_some_and(|k| k.exclusive()) { ("mutable", "mutably") } else { ("shared", "immutably") };
+            let text = format!("{} is dropped first, which ends {}'s {kind} borrow of {n}: {n}'s {} is no longer {adverb} borrowed",
+                styled_name_html(holder), styled_name_html(place), noun(self.rap));
+            if !out.contains(&text) { out.push(text); }
+        }
+        out
+    }
+
     /// A cleanup drop's clause: "s's resource is dropped" for the whole
     /// column's value, else the drop's own wording ("the initialized parts
     /// remaining in p are dropped", "the value held in p.b is dropped").
@@ -8135,21 +8203,46 @@ impl<'a> Ctx<'a> {
         // moves can share one, `One(x) | Two(x, _)`.)
         let at: BTreeSet<rustc_middle::mir::Location> = self.place.boundaries.iter().filter(|o| o.row == b.row && o.leg == b.leg)
             .flat_map(|o| &o.occurrences).filter(|o| o.id.role == Fx::Move).map(|o| o.id.occurrence.at).collect();
-        type MoveKey = (bool, Option<String>, Option<String>, Option<(String, bool)>);
+        type MoveKey = (bool, Option<String>, Option<String>, Option<(String, bool)>, Vec<crate::facts::draw_model::StagedTake>);
         let mut moves: Vec<(MoveKey, Vec<TempValue>)> = Vec::new();
         for m in t.moves.iter().filter(|m| at.contains(&m.at)) {
-            let key = (m.whole, m.part.clone(), m.to.clone(), m.staged_in.clone());
+            let key = (m.whole, m.part.clone(), m.to.clone(), m.staged_in.clone(), m.staged_takes.clone());
             match moves.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, afters)) => if !afters.contains(&m.after) { afters.push(m.after); },
                 None => moves.push((key, vec![m.after])),
             }
         }
-        moves.into_iter().map(|((whole, part, to, staged), afters)| {
+        moves.into_iter().map(|((whole, part, to, staged, takes), afters)| {
             // (Into a larger temporary: the value lives on in it, so what
             // it leaves in this one is not its fate.)
             if let Some((noun, dropped_with)) = staged {
+                let that = noun.split_once(' ').map_or(noun.clone(), |(_, rest)| format!("that {rest}"));
+                // (rgap, lfS 7: the later moves that take parts of it out of
+                // that temporary, each where and on what path it runs, and
+                // what that temporary keeps of it, `staged_takes`.)
+                if !takes.is_empty() {
+                    let mut clauses: Vec<String> = Vec::new();
+                    for take in &takes {
+                        let row = *self.source_to_panel.get(&take.row).unwrap_or(&take.row);
+                        let leg = self.body.model.places.get(&take.to).and_then(|p| p.boundaries.iter()
+                            .find(|b| b.occurrences.iter().any(|o| o.id.occurrence.at == take.at)).map(|b| b.leg.clone()));
+                        let path = leg.filter(|l| !l.is_empty()).map(|l| format!("on {}", path_phrase(self.body, &l)));
+                        let lead = match (take.row == b.row, path) {
+                            (true, Some(path)) => format!("{}, its", upper_first(&path)),
+                            (true, None) => "Then its".to_owned(),
+                            (false, Some(path)) => format!("At L{row}, {path}, its"),
+                            (false, None) => format!("At L{row}, its"),
+                        };
+                        let rest = match take.rest {
+                            TempValue::Empty => format!("nothing of it that needs dropping is left in {that}"),
+                            _ if dropped_with => format!("{that} keeps the rest, which is dropped with it"),
+                            _ => format!("{that} keeps the rest"),
+                        };
+                        clauses.push(format!("{lead} {} is moved out into {}; {rest}", take.part, styled_name_html(&take.to)));
+                    }
+                    return format!("{n}'s value is moved into {noun}. {}", clauses.join(". "));
+                }
                 let rest = if dropped_with {
-                    let that = noun.split_once(' ').map_or(noun.clone(), |(_, rest)| format!("that {rest}"));
                     format!("; what isn't moved out of it later is dropped with {that}")
                 } else { String::new() };
                 return format!("{n}'s value is moved into {noun}{rest}");
@@ -9250,7 +9343,23 @@ impl<'a> Ctx<'a> {
                 let called = if b.call.as_deref().is_some_and(|c| !c.is_empty()) { format!("The call {}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default()))) }
                     else { "This closure call".to_owned() };
                 let closure_text = format!("{called} never returns: no path through the closure's body returns, so the code after the call never runs");
-                lines.push(if closure && (self.rap.is_ref() || self.rap.drops_nothing()) {
+                // (rgap, D69.4: a call that ends the process runs no
+                // destructor; "if it never ends or ends the program" would
+                // hedge what is certain.)
+                let exit_call = at.and_then(|at| process_exit_call(self.body, at));
+                // (rgap, #1884: what the panic's unwinding releases of this
+                // column before its own drop: a holder's destructor runs first.)
+                let releases = at.filter(|_| panics && !closure).map_or_else(Vec::new, |at| self.unwind_releases_at(at));
+                lines.push(if let Some(exit) = &exit_call {
+                    let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    if self.rap.is_ref() || self.rap.drops_nothing() {
+                        format!("`{exit}` ends the program here. {n} holds no resource to drop")
+                    } else if owned {
+                        format!("`{exit}` ends the program here without running any destructor, so {n}'s {res} is never dropped")
+                    } else {
+                        format!("`{exit}` ends the program here without running any destructor, so whatever {n} still holds is never dropped")
+                    }
+                } else if closure && (self.rap.is_ref() || self.rap.drops_nothing()) {
                     format!("{closure_text}. {n} holds no resource to drop")
                 } else if closure && drops.is_empty() {
                     format!("{closure_text}, and {n}'s timeline ends here")
@@ -9266,7 +9375,9 @@ impl<'a> Ctx<'a> {
                     let (clauses, whole) = if !clauses.is_empty() { (clauses.join("; "), whole) }
                         else if owned { (format!("{n}'s {res} is dropped"), true) }
                         else { (format!("whatever {n} still holds is dropped"), false) };
-                    if panics {
+                    if panics && !releases.is_empty() {
+                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {}. Then {n} goes out of scope here; {clauses} here", releases.join("; "))
+                    } else if panics {
                         format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {n} goes out of scope here; {clauses} here")
                     } else {
                         let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
@@ -12978,6 +13089,15 @@ impl<'a> Ctx<'a> {
                 if !lines.contains(&text) { lines.push(text); }
             }
             let written = *panics && *checked != Some("panics");
+            // (rgap, #1884: a loan of this column a holder's drop releases on
+            // the panic's way out, before this column's own drop.)
+            if *panics && checked.is_none() && !drops.is_empty() {
+                let releases = self.unwind_releases_at(at);
+                if !releases.is_empty() {
+                    let text = panic_unwinds(self.body, Some(self.rap.name().as_str()).filter(|_| b.leg.is_empty() || panic_exit.is_some()), b.row, &releases.join("; "));
+                    if !lines.contains(&text) { lines.push(text); }
+                }
+            }
             for d in drops.into_iter().filter(|_| written || unwind_notes()) {
                 let (clause, whole) = self.cleanup_drop_clause(d);
                 let clause = format!("{clause} here");
@@ -16460,18 +16580,35 @@ fn render_with(
                     // where "On this path" would name c's path, G3.)
                     let temp_records: Vec<&crate::facts::draw_model::DropRecord> = note_drops.get(&(row, name.clone(), text.clone())).into_iter().flatten()
                         .filter_map(|id| body.model.drop_records.iter().find(|d| d.id == *id)).collect();
+                    // (rgap: also one only an early exit runs, `ExitOnly`, the
+                    // argument temporary of `vec![s; count?]` that the `?`
+                    // drops: its text already names the exit's path.)
+                    use crate::facts::schema::DropRoute;
+                    let exit_only = !temp_records.is_empty() && temp_records.iter().all(|d| d.route == DropRoute::ExitOnly);
                     let temp_operands: BTreeSet<rustc_middle::mir::Local> = if transfer.is_none() && !temp_records.is_empty()
-                        && temp_records.iter().all(|d| d.temporary && d.route == crate::facts::schema::DropRoute::Normal) {
+                        && temp_records.iter().all(|d| d.temporary && matches!(d.route, DropRoute::Normal | DropRoute::ExitOnly)) {
                         temp_records.iter().flat_map(|d| body.temp_operands.get(&d.place.local).into_iter().flatten().copied()).collect()
                     } else { BTreeSet::new() };
-                    let named_text: Option<String> = text.strip_prefix(ON_THIS_PATH).filter(|_| !temp_operands.is_empty()).and_then(|rest| {
+                    // (Not again where lfL's K5 states that drop on the
+                    // operand's dot, "If the `?` here returns early, it drops
+                    // the resource moved from first into the temporary": a
+                    // value being built, `vec![first, next?]`; K5 marks that
+                    // dot `owner_drop_if_try_returns`.)
+                    // (There it keeps its earlier home: the drop census
+                    // reads this statement, which names the temporary.)
+                    let k5 = exit_only && pending_dots.iter().any(|d| d.body == body.function.body.index && !d.dead
+                        && Some(d.row) == y_of(row).map(|p| p.0) && d.locals.iter().any(|l| temp_operands.contains(l))
+                        && d.events.contains(&"owner_drop_if_try_returns"));
+                    let named_text: Option<String> = if exit_only && k5 { None }
+                        else if exit_only && !temp_operands.is_empty() && !text.starts_with(ON_THIS_PATH) { Some(text.clone()) }
+                        else { text.strip_prefix(ON_THIS_PATH).filter(|_| !temp_operands.is_empty()).and_then(|rest| {
                         let words: BTreeSet<Option<String>> = temp_records.iter().map(|d| body.temp_drop_paths.get(&d.id.occurrence.at).cloned().flatten()).collect();
                         match words.into_iter().collect::<Vec<_>>().as_slice() {
                             [Some(w)] if w.is_empty() => Some(upper_first(rest)),
                             [Some(w)] => Some(format!("{w}, {rest}")),
                             _ => None,
                         }
-                    });
+                    }) };
                     let said: &String = named_text.as_ref().unwrap_or(text);
                     // (A column as the drawing names it, `data-rv-var`.)
                     let at_home = |elem: &'static str, var: &str| contract::Home { elem, var: crate::expr_visitor_utils::display_text(var), line, at: None, inside: None };
@@ -16493,8 +16630,12 @@ fn render_with(
                         // nearest mark of an operand's column, "At L<n>: …",
                         // `unplaced`; never another column's mark of the row,
                         // nor a mark no line reaches.)
-                        no_home = true;
-                        break 'place None;
+                        // (rgap: an exit-only drop, whose text names its exit's
+                        // path, keeps the row's other homes below.)
+                        if !exit_only {
+                            no_home = true;
+                            break 'place None;
+                        }
                     }
                     let mut candidates: Vec<String> = Vec::new();
                     if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) {
