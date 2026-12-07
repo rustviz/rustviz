@@ -69238,22 +69238,41 @@ fn lfm_wave1_states_no_false_text() {
 /// drawn there. 1034's after_inner_loop: the `while` loop's two lanes run on
 /// past its end (L85) to the outer loop's `}` (L89), and the `if x` below
 /// divides q on the same two tracks. The body lane's padding said "q is the
-/// owner of the resource" from L85 to L89; the `if x` arm on that track says,
-/// truly, "q may have been moved out" (c = true, i = 0: q holds nothing at
-/// L91). Checked with rustc: `println!("{q}")` after the `while` is E0382.
-/// Fails on intR9, where the padding claims ownership.
+/// owner of the resource" from L85 to L89. Past the loop q may hold nothing
+/// (c = true, i = 0), and the `if x` arm on that track says so at L86-87.
+/// Checked with rustc and a `Drop`-printing type (c, i, x): `println!("{}",
+/// q.0)` after the `while` is E0382; (true, 0, false) drops nothing after
+/// "a". Now the padding is in the loop's joined state, "may have been moved
+/// out", except at L87-88, where the track is the `if x` arm's path after
+/// `q = String::from("c")` (q owns "c" there; rustc accepts a use). The
+/// body lane's path goes round to the `while`'s test, so past the body's
+/// rows the lane shows the path that leaves the loop.
+/// Fails on intR9, where the padding claims ownership from L85.
 #[test]
 fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
     let svg = run_with_local_backend("maybe_held_if_1034").timeline_panel_string();
-    let stretch = rv_elements_by_id(&svg, "q@L85-89:branch_line:");
-    assert!(!stretch.is_empty(), "q's lanes past the `while` loop are drawn");
-    for (id, tip, ..) in &stretch {
+    let after_loop = rv_elements_by_id(&svg, "q@L85-");
+    assert!(!after_loop.is_empty(), "q's lanes past the `while` loop are drawn");
+    for (id, tip, ..) in &after_loop {
         assert!(!tip.contains("q is the owner of the resource"), "{id}: {tip}");
         assert!(tip.contains("q may have been moved out, so it can't be used here"), "{id}: {tip}");
     }
-    // (The `if x` arm's stroke after `q = String::from("c")` holds on both
-    // paths drawn beside it: q owns "c". It stays.)
-    check_review_tip(&svg, "q@L87-88:branch_line:", &["q is the owner of the resource"], &[]);
+    for (id, tip, ..) in rv_elements_by_id(&svg, "q@L88-89:") {
+        assert!(!tip.contains("q is the owner of the resource"), "{id}: {tip}");
+    }
+    // (After `q = String::from("c")`, on the `if x` arm's track, q owns
+    // "c": the arm's stroke and the loop lane's piece beside it say so.)
+    let assigned = rv_elements_by_id(&svg, "q@L87-88:branch_line:");
+    assert!(assigned.iter().any(|(id, ..)| id.contains("_gray")), "the loop lane's piece at L87-88: {assigned:?}");
+    for (id, tip, ..) in &assigned {
+        assert!(tip.contains("q is the owner of the resource"), "{id}: {tip}");
+    }
+    // (The same loop, then `s = String::from("c")` on every path (1026's
+    // nested_after): the body lane past the `while` is maybe-moved up to
+    // that assignment, and owns "c" after it.)
+    let svg = run_with_local_backend("loop_drop_flags_1026").timeline_panel_string();
+    check_review_tip(&svg, "s@L20-21:branch_line:full_privilege_gray", &["s may have been moved out, so it can't be used here"], &["s is the owner"]);
+    check_review_tip(&svg, "s@L21-22:branch_line:full_privilege_gray", &["s is the owner of the resource"], &["moved out"]);
     // The whole case: no vertical stroke on a track another lane shares
     // over the same rows says the place owns its resource where the other
     // says it may have been moved out.
@@ -69283,11 +69302,12 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
 /// v into the loop's iterator (L3), which then holds the elements; each
 /// pass's `next` moves one out of it into s. The element arrow started on
 /// v's column, which holds nothing once v is moved, and detoured under the
-/// iterator's column. It leaves the iterator's column now. Fails on intR9.
+/// iterator's column. It leaves the iterator's column now, and says so (the
+/// contract's ARROW.R2: an arrow names its source). Fails on intR9.
 #[test]
 fn for_element_arrow_leaves_the_loops_iterator() {
     let svg = bk1_book("c8_15_vec_for_by_value");
-    check_review_tip(&svg, "(temporary)>s@L3:arrow:move", &["Move from each element of v to s"], &[]);
+    check_review_tip(&svg, "(temporary)>s@L3:arrow:move", &["Move of each element of v from (temporary), the `for` loop's iterator, to s"], &[]);
     assert!(rv_elements_by_id(&svg, "v>s@").is_empty(), "no arrow from v's column to s");
     check_review_tip(&svg, "v>(temporary)@L3:arrow:", &["Move from v into (temporary), the `for` loop's iterator"], &[]);
 }

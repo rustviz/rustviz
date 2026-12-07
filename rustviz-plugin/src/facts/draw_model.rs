@@ -1600,6 +1600,9 @@ pub(crate) struct Routes {
     /// The `for` loops' heads (`MatchSource::ForLoopDesugar` branches), by
     /// key: one pass of the body is drawn, so no place forks there.
     pub loop_heads: BTreeSet<String>,
+    /// The loop tests (`loop_branches`: a branch whose switch decides each
+    /// pass of a loop, a `while`'s condition), by key.
+    pub loop_tests: BTreeSet<String>,
     /// The drawn short circuits (`c && { … }`), by key: the operand that may
     /// be skipped is an arm, but the boolean result is the expression's own.
     pub short_circuits: BTreeSet<String>,
@@ -3273,6 +3276,9 @@ pub(crate) struct PlaceBranch {
     pub fork_cell: Option<Permission>,
     /// geoX (M3): the one arm that runs, where the others never do.
     pub live_arm: Option<usize>,
+    /// The branch is a loop's test (`Routes::loop_tests`): an arm that runs
+    /// the body goes round to the test again, never on to the join.
+    pub loop_test: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -3533,7 +3539,7 @@ pub(crate) fn plan_branches(
         }).collect();
         out.insert(key.clone(), PlaceBranch { forks, why, parent, fork, join, deferred, arms: place_arms, join_cell: join_cells.get(&key).cloned(),
             compiler_join: routes.compiler_joins.get(&key).copied(), binds_at_split, lead, lane: None, fork_cell: fork_cells.get(&key).cloned(),
-            live_arm });
+            live_arm, loop_test: routes.loop_tests.contains(&key) });
     }
     out
 }
@@ -8784,6 +8790,7 @@ impl BodyModel {
             rows
         };
         let mut routes = Routes::default();
+        routes.loop_tests = loop_branches.iter().map(|b| branch_key(*b)).collect();
         for (to, ..) in &targets {
             let span = body.source_info(*to).span.source_callsite();
             routes.target_rows.insert(*to, tcx.sess.source_map().lookup_char_pos(span.hi()).line);
@@ -12523,7 +12530,7 @@ mod tests {
             ("7.0".to_owned(), vec![Interval { from: 3, to: 5, state: own.clone() }]),
         ]);
         let branch = |forks| PlaceBranch { forks, why: "", parent: String::new(), fork: Some(3), join: Some(6), deferred: false, arms: Vec::new(), join_cell: None,
-            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None };
+            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None, loop_test: false };
         let spans = |forks| cover_spans(&legs, &BTreeMap::from([("7".to_owned(), branch(forks))]), &BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new())
             .into_iter().map(|c| (c.leg, c.from, c.to)).collect::<Vec<_>>();
         assert_eq!(spans(true), vec![(String::new(), 1, 3), (String::new(), 6, 9), ("7.0".to_owned(), 3, 5)]);
@@ -12537,7 +12544,7 @@ mod tests {
 
     fn dividing_branch(fork: usize, join: Option<usize>, arms: Vec<PlaceArm>) -> PlaceBranch {
         PlaceBranch { forks: true, why: "", parent: String::new(), fork: Some(fork), join, deferred: false, arms, join_cell: None,
-            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None }
+            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None, loop_test: false }
     }
 
     fn arm(index: usize, rows: Option<(usize, usize)>, exits: Vec<usize>, exit: Option<Permission>) -> PlaceArm {

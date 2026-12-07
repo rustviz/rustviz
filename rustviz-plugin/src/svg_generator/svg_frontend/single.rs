@@ -4449,9 +4449,17 @@ fn model_arrow_events(
                         ExternalEvent::MutableBorrow { .. } | ExternalEvent::PassByMutableReference { .. } => "Mutable borrow",
                         _ => "Immutable borrow",
                     };
-                    let (_, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
                     let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_place.clone().unwrap_or_else(|| to_ty.name()) };
-                    titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
+                    // (A `for` loop's element comes out of the loop's
+                    // iterator, the column the arrow leaves: "each element of
+                    // v" names what it is, the iterator where it is.)
+                    let from_iterator = rec.and_then(|r| r.source_place.as_ref()).is_some_and(|p| p.projection.is_empty()
+                        && body.model.temporaries.values().any(|t| t.iterator && t.local == p.local.index()));
+                    titles.insert(id, if from_iterator && matches!(&ev, ExternalEvent::Copy { .. } | ExternalEvent::Move { .. }) {
+                        format!("{what} of {} from {}, {}, to {}", styled_name_html(&place), styled_name_html(&from_ty.name()),
+                            crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER, styled_name_html(&to_name))
+                    } else { format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)) });
                 }
                 // K2 (lfG1, D23): a reference stored through another one, `*r =
                 // &t` with `r = &mut x`: the borrower is the place that keeps
@@ -14024,67 +14032,111 @@ fn render_with(
                     });
                     if kept.len() == before { break; }
                 }
-                for (p, q, state) in kept {
-                    let Some(state) = state else { continue };
-                    // (A track another lane's strokes share over some of the
-                    // stretch's rows, a later branch's arm laid on this
-                    // arm's x (a loop's lanes run on past its end, and an
-                    // `if` below it divides on them): the stretch stands for
-                    // those paths too, so it says only what holds on all of
-                    // them. Its own arm's value with another path's "may
-                    // have been moved" is "may have been moved".)
-                    let shared: Vec<Permission> = place.plan.lanes.iter()
-                        .filter(|(other, _)| **other != lane && (anchors.x_of(other) - x).abs() <= 0.5)
-                        .flat_map(|(_, other)| other.spans.iter().filter(|sp| sp.from < q && sp.to > p).map(|sp| sp.state.clone()))
-                        .collect();
-                    let state = if shared.is_empty() { state } else {
-                        crate::facts::draw_model::merge_permissions(&[vec![state.clone()], shared].concat()).unwrap_or(state)
+                for (p0, q0, state0) in kept {
+                    let Some(state0) = state0 else { continue };
+                    // (What the stretch says holds on every path drawn on it,
+                    // stretch of rows by stretch of rows; stretches in one
+                    // state are one stroke. A stretch with the arm's label
+                    // says no state: it stays one.)
+                    // - Where another lane's strokes share its track (an `if`
+                    //   below a loop divides on the loop's lanes, which run
+                    //   on past its end), it stands for that lane's path too:
+                    //   only what holds on both.
+                    // - Past the rows of an arm that runs a loop's body
+                    //   (`loop_test`), the arm's path goes round to the test,
+                    //   never on: those rows are the path that leaves the
+                    //   loop, in the state the sibling arm's strokes draw
+                    //   there (`q` after a `while` that may not have assigned
+                    //   it, which the borrow checker rejects a use of), else
+                    //   the arms' joined state. Where another lane shares the
+                    //   track there, the track is that lane's path.
+                    let spans_of = |other: &str, lo: usize, hi: usize| -> Vec<(usize, usize, Permission)> {
+                        place.plan.lanes.get(other).into_iter().flat_map(|l| l.spans.iter())
+                            .filter(|sp| sp.from < hi && sp.to > lo).map(|sp| (sp.from, sp.to, sp.state.clone())).collect()
                     };
-                    let gray = match state_of(rap, &state) {
-                        State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
-                        _ => State::FullPrivilege { s: LineState::Gray },
+                    let (shared, siblings) = if label.is_empty() {
+                        let shared: Vec<(usize, usize, Permission)> = place.plan.lanes.keys()
+                            .filter(|other| **other != lane && (anchors.x_of(other) - x).abs() <= 0.5)
+                            .flat_map(|other| spans_of(other, p0, q0)).collect();
+                        let went_round = branch.loop_test && own.is_some_and(|(_, hi)| p0 >= hi);
+                        let siblings: Option<Vec<(usize, usize, Permission)>> = went_round.then(|| branch.arms.iter()
+                            .filter(|a| a.index != arm.index).map(|a| arm_lane(&parent, key, a.index))
+                            .filter(|other| *other != lane).flat_map(|other| spans_of(&other, p0, q0)).collect());
+                        (shared, siblings)
+                    } else { (Vec::new(), None) };
+                    let merge = |states: Vec<Permission>| crate::facts::draw_model::merge_permissions(&states);
+                    let joined = || branch.join_cell.clone().or_else(|| merge(branch.arms.iter().filter_map(|a| a.exit.clone()).collect()));
+                    let mut cuts: Vec<usize> = shared.iter().chain(siblings.iter().flatten()).flat_map(|&(from, to, _)| [from, to])
+                        .filter(|&r| r > p0 && r < q0).chain([p0, q0]).collect();
+                    cuts.sort_unstable();
+                    cuts.dedup();
+                    let covering = |spans: &[(usize, usize, Permission)], p: usize, q: usize| -> Vec<Permission> {
+                        spans.iter().filter(|&&(from, to, _)| from < q && to > p).map(|(_, _, st)| st.clone()).collect()
                     };
-                    let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
-                    if y2 <= y1 { continue; }
-                    if recording {
-                        let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
-                        let inactive = (!label.is_empty()).then_some(label.as_str());
-                        contract::stroke(&ctx, rv_attrs::BRANCH_LINE, &lane, p, q, Some(&state), &gray, lines, hash, inactive);
+                    let mut pieces: Vec<(usize, usize, Permission)> = Vec::new();
+                    for w in cuts.windows(2) {
+                        let (p, q) = (w[0], w[1]);
+                        let on_track = covering(&shared, p, q);
+                        let state = match &siblings {
+                            // (Past a loop body's rows: the track's own path, else
+                            // the path that leaves the loop.)
+                            Some(siblings) => merge(on_track).or_else(|| merge(covering(siblings, p, q))).or_else(joined)
+                                .unwrap_or_else(|| state0.clone()),
+                            None if on_track.is_empty() => state0.clone(),
+                            None => merge([vec![state0.clone()], on_track].concat()).unwrap_or_else(|| state0.clone()),
+                        };
+                        match pieces.last_mut() {
+                            Some(last) if last.2 == state => last.1 = q,
+                            _ => pieces.push((p, q, state)),
+                        }
                     }
-                    let title = if label.is_empty() {
-                        let entry_state = state_of(rap, &state);
-                        stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, None, false, false, fork)
+                    for (p, q, state) in pieces {
+                        let gray = match state_of(rap, &state) {
+                            State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
+                            _ => State::FullPrivilege { s: LineState::Gray },
+                        };
+                        let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
+                        if y2 <= y1 { continue; }
+                        if recording {
+                            let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
+                            let inactive = (!label.is_empty()).then_some(label.as_str());
+                            contract::stroke(&ctx, rv_attrs::BRANCH_LINE, &lane, p, q, Some(&state), &gray, lines, hash, inactive);
+                        }
+                        let title = if label.is_empty() {
+                            let entry_state = state_of(rap, &state);
+                            stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, None, false, false, fork)
+                        }
+                            // Single mode draws no hover underlines, so the
+                            // stroke never points at "the underlined code".
+                            else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
+                        // Slanted in from the fork, out to the join, vertical on
+                        // the arm's column between.
+                        let top = if p == fork { anchors.top.get(&lane).copied().unwrap_or(fork_y) } else { anchors.on_lane(&lane, y1) };
+                        // (Not into a join the arm's scope end on the join row
+                        // ends it before.)
+                        let to_join = join_y.filter(|_| q == join && !ends_at(&at, &lane, join));
+                        let low = match to_join { Some(join_y) => anchors.bottom.get(&lane).copied().unwrap_or(join_y), None => anchors.on_lane(&lane, y2) };
+                        let mut segments = Vec::new();
+                        // (An arm entered on a dot of its own already has its
+                        // entry slant, in the state it entered with.)
+                        if p == fork && !entry_slants.contains(&lane) { segments.push((parent_x, fork_y, x, top)); }
+                        if low > top { segments.push((x, top, x, low)); }
+                        if let Some(join_y) = to_join { segments.push((x, low, parent_x, join_y)); }
+                        // (An inactive stretch renders the branch's control edges:
+                        // from its fork, into its join, where it reaches them.)
+                        let route = crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: String::new() };
+                        let control = |role| body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some((*key).clone()), role, point: None }, &route);
+                        let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites {
+                            from: (p == fork).then(|| control("fork")).flatten(), to: to_join.and_then(|_| control("join")), through: Vec::new(), rules: vec!["inactive_arm"] });
+                        for (sx, sy, ex, ey) in segments {
+                            strokes.push(((sx, sy as f64), (ex, ey as f64)));
+                            arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
+                                p1: (sx, sy as f64), p2: (ex, ey as f64), state: gray.clone(), title: title.clone(),
+                                inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{ident}"),
+                            });
+                        }
+                        bottom = bottom.max(y2);
                     }
-                        // Single mode draws no hover underlines, so the
-                        // stroke never points at "the underlined code".
-                        else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
-                    // Slanted in from the fork, out to the join, vertical on
-                    // the arm's column between.
-                    let top = if p == fork { anchors.top.get(&lane).copied().unwrap_or(fork_y) } else { anchors.on_lane(&lane, y1) };
-                    // (Not into a join the arm's scope end on the join row
-                    // ends it before.)
-                    let to_join = join_y.filter(|_| q == join && !ends_at(&at, &lane, join));
-                    let low = match to_join { Some(join_y) => anchors.bottom.get(&lane).copied().unwrap_or(join_y), None => anchors.on_lane(&lane, y2) };
-                    let mut segments = Vec::new();
-                    // (An arm entered on a dot of its own already has its
-                    // entry slant, in the state it entered with.)
-                    if p == fork && !entry_slants.contains(&lane) { segments.push((parent_x, fork_y, x, top)); }
-                    if low > top { segments.push((x, top, x, low)); }
-                    if let Some(join_y) = to_join { segments.push((x, low, parent_x, join_y)); }
-                    // (An inactive stretch renders the branch's control edges:
-                    // from its fork, into its join, where it reaches them.)
-                    let route = crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: String::new() };
-                    let control = |role| body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some((*key).clone()), role, point: None }, &route);
-                    let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites {
-                        from: (p == fork).then(|| control("fork")).flatten(), to: to_join.and_then(|_| control("join")), through: Vec::new(), rules: vec!["inactive_arm"] });
-                    for (sx, sy, ex, ey) in segments {
-                        strokes.push(((sx, sy as f64), (ex, ey as f64)));
-                        arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
-                            p1: (sx, sy as f64), p2: (ex, ey as f64), state: gray.clone(), title: title.clone(),
-                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{ident}"),
-                        });
-                    }
-                    bottom = bottom.max(y2);
                 }
             }
         }
