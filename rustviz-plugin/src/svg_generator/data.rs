@@ -526,6 +526,9 @@ pub struct Function {
     /// where this call is an operator's, in words with the expression in
     /// backticks (`the comparison `a == b``), set on the callee a borrow goes to.
     pub(crate) operator_phrase: Option<String>,
+    /// lfN (D22): the call is a method whose written receiver is a chain,
+    /// so `written` is the bare method (`map`).
+    pub(crate) chained_method: bool,
 }
 
 // ResourceTy is a wrapper for ResourceAccessPoints

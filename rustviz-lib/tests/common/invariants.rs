@@ -57,7 +57,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // The single-source renderer's own violations, listed when it became the only
     // renderer (D38, flip2): its keys beyond rv3, judged in the line's key reviews (D54:
     // the line's geometry is kept for 2.2; none judged false). Tracked under #1966.
-    ("assert_macro_args_817", "fork-without-dot", 1966),
     ("edition2024/dead_else_review_1873", "line-ends-nowhere", 1966),
     ("edition2024/if_let_chain_else_move", "drop-without-value", 1966),
     ("edition2024/if_let_chain_no_else_move", "drop-without-value", 1966),
@@ -66,9 +65,7 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("edition2024/progen_1906_2711_44_oracle_usable", "drop-without-value", 1966),
     ("edition2024/scrutinee_temp_split_chain_1386", "line-ends-nowhere", 1966),
     ("edition2024/temporary_let_chain_partly_moved", "line-ends-nowhere", 1966),
-    ("edition2024/two_ends_one_line_still_borrowed_1440", "line-ends-nowhere", 1966),
     ("if_let_temp_exit_fork_1360", "drop-without-value", 1966),
-    ("if_let_temp_exit_fork_1360", "fork-without-dot", 1966),
     ("if_let_temp_exit_fork_1360", "line-ends-nowhere", 1966),
     ("let_else_temp_fork_1481", "column-ends-without-scope-end", 1966),
     ("loop_back_edge_move_992", "line-starts-nowhere", 1966),

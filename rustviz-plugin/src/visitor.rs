@@ -9580,7 +9580,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         }).filter(|_| !matches!(head_rty, ResourceTy::Anonymous));
         let head_is_iterator = place_head && !head_moves_ref && storage.is_some_and(|it| it.identity)
           && matches!(iterand_evt, Some(Evt::Move));
-        let head_temp = storage.filter(|_| !head_is_iterator)
+        // The loop's iterator is the desugaring's own storage local
+        // (`IteratorStorage::storage`), a place of its own even when the
+        // head is an iterator that `into_iter` hands back unchanged: it
+        // gets its column, its drops and its exhaustion end.
+        let head_temp = storage
           .and_then(|it| self.note_for_head_temporary(head_arg, it.storage, expr, arms[0].pat.span));
         if let (Some(temp), Some(it)) = (&head_temp, storage) {
           self.iterator_temps.insert(*temp.hash(), it.storage);
