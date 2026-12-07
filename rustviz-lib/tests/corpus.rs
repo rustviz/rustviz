@@ -31266,6 +31266,210 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["The unique borrow of self ends"],
     },
+    // ─── vfix1 NC1: an or-pattern's move is said on its alternative's path ───
+    // Only one alternative of `A | B` matches (rustc witness
+    // probes/w/wor.rs: `(true, x, y) | (false, y, x)` gives x = t.1, never
+    // t.2 too). Since intR4 (lfE's tooltip_merge drops "Depending on the
+    // path" under a path label) both alternatives' moves were said under
+    // the whole arm's label, "On the A | B path: Move from t.1 to x. • On
+    // the A | B path: Move from t.2 to x": false. Each is now said on its
+    // own alternative's path (the MIR binding statement's span).
+    TooltipExpect {
+        name: "or_pattern_arm",
+        must_contain: &["On the Ok(s) path: Move from the Ok payload of r to s", "On the Err(s) path: Move from the Err payload of r to s"],
+        must_not_contain: &["Ok(s) | Err(s) path: Move from"],
+    },
+    TooltipExpect {
+        name: "or_pattern_arms",
+        must_contain: &[
+            "On the Some(Ok(s)) path: Move from the Ok payload of the Some payload of o to s",
+            "On the Some(Err(s)) path: Move from the Err payload of the Some payload of o to s",
+            "On the Ok(k) if k > 0 path: Copy from the Ok payload of n to k",
+            "On the Err(k) if k > 0 path: Copy from the Err payload of n to k",
+        ],
+        must_not_contain: &["Some(Ok(s) | Err(s)) path: Move from", "Ok(k) | Err(k) if k > 0 path: Copy from"],
+    },
+    TooltipExpect {
+        name: "or_pattern_different_places_copy",
+        must_contain: &["On the (x, 5) path: Copy from t.0 to x", "On the (5, x) path: Copy from t.1 to x"],
+        must_not_contain: &["(x, 5) | (5, x) path: Copy from"],
+    },
+    TooltipExpect {
+        name: "or_pattern_different_values",
+        must_contain: &[
+            "On the (Some(x), _) path: Move from the value previously taken from the Some payload of a to x",
+            "On the (_, Some(x)) path: Move from the value previously taken from the Some payload of b to x",
+        ],
+        must_not_contain: &["(Some(x), _) | (_, Some(x)) path: Move from"],
+    },
+    TooltipExpect {
+        name: "or_pattern_join_review",
+        must_contain: &[
+            "On the (0, x, y, _) path: Move from t.1 to x",
+            // (x takes t.2 in the second and third alternatives alike.)
+            "On the (1, y, x, _) and (_, _, x, y) paths: Move from t.2 to x",
+            "On the (_, _, x, y) path: Move from t.3 to y",
+            "On the (true, (x, _), y) path: Move from t.1.0 to x",
+            "On the (false, y, (x, _)) path: Move from t.2.0 to x",
+            "On the (true, x, y) path: Move from t.1 to x",
+            "On the (false, y, x) path: Move from t.2 to x",
+            // (The tuple temporary's fields: x gets a's value or b's, by alternative.)
+            "On the (true, x, y) path: x acquires ownership of the resource inside a new tuple: a (moved in)",
+            "On the (false, y, x) path: x acquires ownership of the resource inside a new tuple: b (moved in)",
+        ],
+        must_not_contain: &[
+            "(0, x, y, _) | (1, y, x, _) | (_, _, x, y) path: Move from",
+            "(true, (x, _), y) | (false, y, (x, _)) path: Move from",
+            "(true, (x, _), y) | (false, y, (x, _)) path: t.1.0 travels",
+            "(true, x, y) | (false, y, x) path: Move from",
+            "^• x acquires ownership of the resource inside a new tuple",
+            "^• y acquires ownership of the resource inside a new tuple",
+        ],
+    },
+    TooltipExpect {
+        name: "or_pattern_shadow",
+        must_contain: &["On the Ok(s) path: Move from the Ok payload of r to s₂", "On the Err(s) path: Move from the Err payload of r to s₂"],
+        must_not_contain: &["Ok(s) | Err(s) path: Move from"],
+    },
+    TooltipExpect {
+        name: "or_pattern_struct_different_places",
+        must_contain: &["On the (z, (5, _)) path: Copy from c.0 to z", "On the ((5, _), z) path: Copy from c.1 to z"],
+        must_not_contain: &["(z, (5, _)) | ((5, _), z) path: Copy from"],
+    },
+    TooltipExpect {
+        name: "or_pattern_tuple_scrutinee",
+        must_contain: &[
+            "On the (Some(x), _, _) path: Move from the value previously taken from the Some payload of a to x",
+            "On the (_, Some(x), _) path: Move from the value previously taken from the Some payload of b to x",
+        ],
+        must_not_contain: &["(Some(x), _, _) | (_, Some(x), _) path: Move from"],
+    },
+    TooltipExpect {
+        name: "or_pattern_ref_tuple_scrutinee",
+        must_contain: &[
+            "On the (Some(ref x), _) path: The referent, the Some payload of field 0 of a temporary value, holds the value moved out of the Some payload of a",
+            "On the (_, Some(ref x)) path: The referent, the Some payload of field 1 of a temporary value, holds the value moved out of the Some payload of b",
+        ],
+        must_not_contain: &["(Some(ref x), _) | (_, Some(ref x)) path: The referent"],
+    },
+    TooltipExpect {
+        name: "rv3_closure_review",
+        must_contain: &["On the Ok(n) if f() path: Copy from the Ok payload of candidate to n", "On the Err(n) if f() path: Copy from the Err payload of candidate to n"],
+        must_not_contain: &["Ok(n) | Err(n) if f() path: Copy from"],
+    },
+    TooltipExpect {
+        name: "rv3_issues/1804_or_pattern_sibling_bindings",
+        must_contain: &[
+            "On the (true, x, y) path: Move from t.1 to x",
+            "On the (false, y, x) path: Move from t.2 to x",
+            "On the (true, x, y) path: Move from t.2 to y",
+            "On the (false, y, x) path: Move from t.1 to y",
+        ],
+        must_not_contain: &["(true, x, y) | (false, y, x) path: Move from"],
+    },
+    // (The same class under an `if let`'s label, "On the If let path: Move
+    // from the Ok payload of r to s. • On the If let path: Move from the Err
+    // payload of r to s": the If let path is either alternative's.)
+    TooltipExpect {
+        name: "or_pattern_if_let",
+        must_contain: &["On the Ok(s) path: Move from the Ok payload of r to s", "On the Err(s) path: Move from the Err payload of r to s"],
+        must_not_contain: &["On the If let path: Move from the Ok payload of r to s", "On the If let path: Move from the Err payload of r to s"],
+    },
+    TooltipExpect {
+        name: "or_pattern_if_let_different_values_else",
+        must_contain: &["On the (Some(x), _) path: Move from the Some payload of t.0 to x", "On the (_, Some(x)) path: Move from the Some payload of t.1 to x"],
+        must_not_contain: &["On the If let path: Move from the Some payload of t.0 to x", "On the If let path: Move from the Some payload of t.1 to x"],
+    },
+    TooltipExpect {
+        name: "or_pattern_if_let_struct_different_places",
+        must_contain: &[
+            "On the (Some(x), _) path: Move from the Some payload of t.0 to x",
+            "On the (_, Some(x)) path: Move from the Some payload of t.1 to x",
+            "On the (Some(x), _) path: field n of the Some payload of t.0 travels with the moved value into x.n",
+        ],
+        must_not_contain: &["On the If let path: Move from the Some payload of t.0 to x", "On the If let path: field n of the Some payload of t.1 travels"],
+    },
+    TooltipExpect {
+        name: "or_pattern_if_let_tuple_scrutinee",
+        must_contain: &[
+            "On the (Some(x), _) path: Move from the value previously taken from the Some payload of a to x",
+            "On the (_, Some(x)) path: Move from the value previously taken from the Some payload of b to x",
+        ],
+        must_not_contain: &["On the If let path: Move from the value previously taken from the Some payload of"],
+    },
+    TooltipExpect {
+        name: "or_pattern_let_different_places_copy",
+        must_contain: &["On the (y, 5) path: Copy from t.0 to y", "On the (5, y) path: Copy from t.1 to y"],
+        must_not_contain: &["On the If let path: Copy from t.0 to y", "On the If let path: Copy from t.1 to y"],
+    },
+    TooltipExpect {
+        name: "or_pattern_nested_if_let",
+        must_contain: &[
+            "On the (n, (Some(x), _)) path: Move from the Some payload of t.1.0 to x",
+            "On the (n, (_, Some(x))) path: Move from the Some payload of t.1.1 to x",
+            // (n is bound outside the inner or-pattern: whichever matches.)
+            "On the If let path: Copy from t.0 to n",
+        ],
+        must_not_contain: &["On the If let path: Move from the Some payload of t.1", "Depending on which alternative"],
+    },
+    // ─── vfix1 NC2: a closure body's drops keep their path condition ───
+    // (ver13 s17/s43/s46; rustc witnesses probes/w/w17.rs, w46.rs and
+    // vfix1's probes/wc.rs: a closure's `out` returned in `Ok` is dropped
+    // only on the `?`'s early return; of `if flag { a } else { b }` only
+    // the other one is dropped; a `return`ed local, an arm's local, are
+    // not dropped on the paths that don't reach their scope's end.)
+    TooltipExpect {
+        name: "vfix1_closure_question_owned",
+        must_contain: &[
+            "At L3: if the `?` at L6 returns early, out is dropped before the closure returns; otherwise out is moved into the closure's return value at L9",
+            "At L3: if the `?` at L6 returns early, item is dropped before the closure returns",
+            "At L3: if the closure reaches the end of item's scope at L8, item is dropped there",
+        ],
+        must_not_contain: &["if the closure runs, out is dropped", "If the closure runs, out is dropped"],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_branch_return",
+        must_contain: &[
+            "At L2: if the closure runs, a is dropped before the closure returns, unless its value was moved out first (at L5, into the closure's return value)",
+            "At L2: if the closure runs, b is dropped before the closure returns, unless its value was moved out first (at L5, into the closure's return value)",
+        ],
+        must_not_contain: &["=pick owns a closure. At L2: if the closure runs, b is dropped before the closure returns. At L2: if the closure runs, a is dropped before the closure returns"],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_question_in_map",
+        must_contain: &["At L3: if the `?` at L6 returns early, nums is dropped before the closure returns; otherwise nums is moved into the closure's return value at L8"],
+        must_not_contain: &["if the closure runs, nums is dropped"],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_early_return",
+        must_contain: &["At L2: if the closure reaches the end of short's scope at L9, short is dropped there"],
+        must_not_contain: &["if the closure runs, short is dropped"],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_break_in_loop",
+        must_contain: &["At L2: if the loop ends through the `break` at L8, item is dropped there"],
+        // (Imprecise rather than false: the last pass's item is dropped at
+        // the break; the others are moved into out.)
+        must_not_contain: &["if the closure runs, item is dropped"],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_branch_local",
+        must_contain: &[
+            "At L2: if the closure reaches the end of s's scope at L6, s is dropped there",
+            "At L2: if the closure reaches the end of u's scope at L12, u is dropped there",
+            "At L2: if the closure runs, t is dropped before the closure returns, unless its value was moved out first (at L10)",
+        ],
+        must_not_contain: &["if the closure runs, s is dropped", "if the closure runs, u is dropped", "if the closure runs, t is dropped before the closure returns. "],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_two_questions",
+        must_contain: &[
+            "At L2: if the `?` at L4 returns early, out is dropped before the closure returns",
+            "At L2: if the `?` at L5 returns early, out is dropped before the closure returns",
+        ],
+        // (Two exits drop out: no single "otherwise".)
+        must_not_contain: &["if the closure runs, out is dropped", "otherwise out is moved"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

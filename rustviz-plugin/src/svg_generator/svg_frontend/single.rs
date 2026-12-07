@@ -3348,20 +3348,11 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
             // (vfix1, NC1: on an or-pattern's arm, a statement of one
             // alternative is said on that alternative's path, "On the
             // (true, x, y) path"; the arm's label names them all.)
-            .filter_map(|(branch, arm)| {
-                let alternatives = body.alternative_labels.get(&(branch.clone(), arm));
-                if let Some(alternative) = alternatives.and_then(|a| a.get(&transfer.at)) { return Some((alternative.clone(), Some(true))); }
-                Some((body.arm_labels.get(&branch)?.get(arm).cloned()?, alternatives.map(|_| false)))
-            }).collect();
-        if !labels.is_empty() {
-            // (An or-pattern arm's label says which arm, not which
-            // alternative: a move one alternative makes keeps saying it
-            // depends on that, where no alternative's own label says which.)
-            let or_arm = labels.iter().any(|(_, or)| *or == Some(false)) && !labels.iter().any(|(_, or)| *or == Some(true));
-            if hedge && or_arm { text = format!("Depending on which alternative of the pattern matches, {}", lower_first(&text)); }
-            let labels: Vec<String> = labels.into_iter().map(|(label, _)| label).collect();
-            return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html));
-        }
+            // (A statement of the whole pattern, `n` of `(n, (Some(x), _) |
+            // (_, Some(x)))`, runs whichever alternative matches: the arm's.)
+            .filter_map(|(branch, arm)| body.alternative_labels.get(&(branch.clone(), arm)).and_then(|a| a.get(&transfer.at)).cloned()
+                .or_else(|| body.arm_labels.get(&branch)?.get(arm).cloned())).collect();
+        if !labels.is_empty() { return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html)); }
         if hedge { text = format!("Depending on the path, {text}"); }
     } else if hedge { text = format!("Depending on the path, {text}"); }
     text
