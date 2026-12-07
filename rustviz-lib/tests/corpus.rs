@@ -60130,16 +60130,55 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     ("scope_drop_review", "skip@L60-61:branch_line:full_privilege#2", 2028),
     ("vfix2_loop_cursor_insert", "slot@L14-15:branch_line:full_privilege", 2028),
     ("vfix2_loop_cursor_insert", "slot@L17-19:line:full_privilege", 2028),
-    // A scrutinee temporary's arm that moved its payload: its line ends at
-    // the temporary's drop row, and the drop's dot is on the other lane.
-    // A renderer gap, not research: the facts give that path's end no
-    // boundary (the fixture's own comment wants the leg to end at the move).
-    ("edition2024/scrutinee_temp_split_chain_1386", "(temporary)@L17-19:branch_line:full_privilege", 2029),
-    ("edition2024/temporary_let_chain_partly_moved", "(temporary_3)@L25-28:line:full_privilege", 2029),
-    ("if_let_temp_exit_fork_1360", "(temporary)@L69-71:branch_line:full_privilege", 2029),
-    ("scrutinee_temp_split_1386", "(temporary)@L52-54:branch_line:full_privilege", 2029),
-    ("temporary_scrutinee_partly_moved", "(temporary_3)@L24-26:branch_line:full_privilege", 2029),
+    // An `if let` arm in a `loop` whose compiler join is the loop's head
+    // (its `else` returns): past the arm's nested `if n == 0 { break; }`,
+    // the MIR paths of the arm's code are labelled with the nested branch's
+    // arm alone (`17.1`, not `6.0/17.1`), so the end of the matched block,
+    // where the scrutinee temporary is dropped, is drawn on the trunk, not
+    // on the arm's lane, and the arm's line stops at the row before. The
+    // same function without the `loop` (`nested`) is drawn right: loop
+    // geometry (rowplan2; was #2029).
+    ("if_let_temp_exit_fork_1360", "(temporary)@L69-71:branch_line:full_privilege", 2028),
 ];
+
+/// #2029: a scrutinee temporary whose arm's pattern moves out everything in
+/// it that needs drop (`if let Ok(s) = make_res()`: `TempMove::after` is
+/// Empty) ends its line at that move, as bk1 W6 ends a struct moved out field
+/// by field: the temporary has no name, so nothing can use it, and drop
+/// elaboration drops nothing of it on that path (no drop fact, no mark).
+/// Before, the arm's line ran on, "Part of (temporary) was moved out", to
+/// the drop row of the other path and ended there at no mark. The move's dot
+/// says what left it and that nothing is left to drop. (Checked with a
+/// Drop-printing payload: on the matched path nothing is dropped at the end
+/// of the block.) A path drawn on the same lane that still holds the value
+/// further down keeps the line (`n > 0 && let Ok(u) = res()`'s `else`).
+#[test]
+fn scrutinee_temporary_emptied_by_its_arm_ends_at_the_move_2029() {
+    let emptied = |into: &str, temp: &str| format!("Part of {temp}'s value is moved out into {into}; nothing that needs dropping is left in {temp}");
+    // (fixture, the arm's move dot, the stroke that ran on past it, the dot's clause)
+    let cases = [
+        ("scrutinee_temp_split_1386", "(temporary)@L52:dot:move", "(temporary)@L52-54:branch_line:full_privilege", emptied("s", "(temporary)")),
+        ("scrutinee_temp_split_1386", "(temporary)@L60:dot:move", "(temporary)@L60-62:branch_line:full_privilege", emptied("s", "(temporary)")),
+        ("edition2024/scrutinee_temp_split_chain_1386", "(temporary)@L17:dot:move", "(temporary)@L17-19:branch_line:full_privilege", emptied("s", "(temporary)")),
+        ("temporary_scrutinee_partly_moved", "(temporary_3)@L24:dot:move", "(temporary_3)@L24-26:branch_line:full_privilege", emptied("u", "(temporary 3)")),
+        ("temporary_scrutinee_partly_moved", "(temporary_4)@L30:dot:move", "(temporary_4)@L30-32:branch_line:full_privilege", emptied("w", "(temporary 4)")),
+        ("edition2024/temporary_let_chain_partly_moved", "(temporary_3)@L25:dot:", "(temporary_3)@L25-28:line:full_privilege", emptied("w", "(temporary 3)")),
+    ];
+    for (name, dot, stroke, clause) in &cases {
+        let timeline = run_with_local_backend(name).timeline_panel_string();
+        let dots: Vec<String> = rv_elements_by_id(&timeline, dot).into_iter().map(|(_, tip, ..)| tip).collect();
+        assert!(dots.iter().any(|tip| tip.contains(clause.as_str())), "{name}: no {dot} saying {clause:?}; got {dots:?}");
+        assert!(!timeline.contains(&format!("data-rv-id=\"{stroke}\"")), "{name}: {stroke} still runs on past the move");
+    }
+    // (The `while let`'s `break` path held nothing: "still holds what is
+    // left of its resource" was false.)
+    let timeline = run_with_local_backend("temporary_scrutinee_partly_moved").timeline_panel_string();
+    assert!(!timeline.contains("data-rv-id=\"(temporary_4)@L33:dot:break_jump\""), "the break path is said to hold what is left of its resource");
+    // (Control: the `else` path of `n > 0 && let Ok(u) = res()` holds the
+    // temporary until its drop at L18; its line still reaches that drop.)
+    let timeline = run_with_local_backend("edition2024/temporary_let_chain_partly_moved").timeline_panel_string();
+    assert!(timeline.contains("data-rv-id=\"(temporary)@L16-18:"), "the else path's line into its drop at L18 is gone");
+}
 
 #[test]
 fn corpus_trunk_row_plan_geometry_1966() {

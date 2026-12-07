@@ -9514,7 +9514,13 @@ impl<'a> Ctx<'a> {
         let proj_moves = self.projected_moves_at(b, after_cell);
         let has_whole_move_out = self.arrows_at(b.row).any(|a| mine(&a))
             || before.is_some_and(has_value) && after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Moved { .. })));
-        let has_move_out = has_whole_move_out || !proj_moves.is_empty();
+        // (#2029: a compiler temporary's own move record, `TempInfo::moves`,
+        // at this boundary's MIR location is a move out of it, whatever the
+        // arm's first cell says: `if let Ok(s) = make_res()` moves the
+        // payload out on the fork's row.)
+        let temp_move_out = self.temporary().is_some_and(|t| b.occurrences.iter()
+            .any(|o| o.id.role == Fx::Move && t.moves.iter().any(|m| m.at == o.id.occurrence.at)));
+        let has_move_out = has_whole_move_out || !proj_moves.is_empty() || temp_move_out;
         // Checked-only moves have an effect but no runtime arrow. Parent
         // attachment boundaries can instead carry the child's arrow at the
         // same compiler occurrence. Both identify the projected source.
@@ -15507,7 +15513,16 @@ fn render_with(
                 // own stroke or dot on that row. Nothing is padded past a
                 // dot that ends the place on the arm's path (its drop, its
                 // scope end): the place has no value there.
-                let ended_at = (fork..=join).find(|&r| ends_at(&at, &lane, r));
+                // (#2029: nor past a move out on the arm after which no path
+                // of the arm holds the place: a scrutinee temporary whose
+                // payload the arm's pattern took, leaving nothing to drop.
+                // The arm runs those rows; its line ended at the move.)
+                let empties_at = |r: usize| at.get(&(lane.clone(), r)).is_some_and(|e| e.events.contains(&"move")) && {
+                    let after: Vec<&crate::facts::draw_model::Observation> = arm.legs.iter()
+                        .filter_map(|l| place.observations.get(l)).flatten().filter(|o| o.row > r).collect();
+                    !after.is_empty() && after.iter().all(|o| o.state.as_ref().is_none_or(|s| !has_value(s)))
+                };
+                let ended_at = (fork..=join).find(|&r| ends_at(&at, &lane, r) || empties_at(r));
                 // (Or another such stretch of the arm's that it meets: kept
                 // until every one left reaches ports at both ends.)
                 let mut kept: Vec<(usize, usize, Option<Permission>)> = stretches.into_iter()
