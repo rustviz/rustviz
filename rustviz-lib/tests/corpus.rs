@@ -2869,6 +2869,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "the value p points to is captured by closure g (a mutable reborrow through p); p can't be used while the borrow is live"
             "Closure h captures: t (mutably borrowed)",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "t's resource is captured (mutably borrowed) by closure h"
+            // (lfP: the capture lists name the captured place `*r` / `*p`,
+            // as rustc's capture analysis does (`debug r => (*((*_1).0: &String))`).)
+            "Closure len captures: *r (immutably reborrowed)",
+            "Closure g captures: *p (uniquely borrowed)",
         ],
         must_not_contain: &[
             // #1163: p points to an i32, a value.
@@ -2880,6 +2884,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: F (left failing): the closure captures *r (a &String to s), not r: r itself can be reassigned while len is live. True: len captures *r by shared reference (s, through r) (witness: probes/fh/closure_capture_deref.rs compiles with `r = &mut t` while len is live; probes/mir/closure_capture_deref.mir `debug r => (*((*_1).0: &String))`)
             "Closure len captures: r (immutably borrowed)",
             "Closure capture (mutable borrow) from r to f",
+            // (lfP: F, the same capture's other sentences named r, not *r.)
+            "Closure len captures a shared reference to r",
+            "Closure g captures a unique immutable reference to p",
+            "Closure f captures a mutable reference to r",
+            "Closure g captures: p (",
         ],
     },
     // ─── ManuallyDrop never drops what it wraps (#283) ───────────────
@@ -25099,7 +25108,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "`process::exit` ends the program here. q holds no resource to drop",
         ],
         must_not_contain: &[
-            // D39/D57: F (left failing): process::exit never returns, so q's scope never ends (witness: probes/fh/exit_no_scope_end.rs: no drop printed)
+            // D39/D57: F (fixed by lfP, R12): process::exit never returns, so q's scope never ends (witness: probes/fh/exit_no_scope_end.rs: no drop printed)
             "=q goes out of scope",
         ],
     },
@@ -26269,12 +26278,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,R1,R2): "The mutable borrow of s3 ends after the last use of r2. This borrow no longer restricts access to s3"
             // D39/D57: retired; covered by the contract census (REL.H1): "If h2.r holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the resource"
             "s3's resource is no longer mutably borrowed",
+            // (lfP: a shared reference made from a mutable loan says so.)
+            "t.0 holds a shared reference that relies on a mutable borrow; the borrow checker keeps that mutable borrow live while t.0 is in use",
+            "h.r holds a shared reference that relies on a mutable borrow; the borrow checker keeps that mutable borrow live while h.r is in use",
         ],
         must_not_contain: &[
             "Return mutably borrowed resource from r2 to s3",
             "=r2's immutable borrow ends",
             "=r's immutable borrow ends",
-            // D39/D57: F (left failing): t.0 keeps s *mutably* borrowed (downgrade), so "immutably borrows" is false (witness: probes/fh/downgrade_kind.rs: E0502 reading s)
+            // D39/D57: F (fixed by lfP): t.0 keeps s *mutably* borrowed (downgrade), so "immutably borrows" is false (witness: probes/fh/downgrade_kind.rs: E0502 reading s)
             "t.0 immutably borrows a resource",
             "Immutable borrow from s to t.0",
             "still immutably borrowed by t.0",
@@ -35550,10 +35562,18 @@ fn arrow_points(svg: &str, text: &str) -> Vec<Vec<(f64, f64)>> {
             .chain(start_tags(group, "path").into_iter().filter_map(|t| attr(t, "d")))
             .next();
         let Some(shaft) = shaft else { continue };
-        let nums: Vec<f64> = shaft
-            .split(|c: char| c == ' ' || c == ',')
-            .filter_map(|t| t.parse().ok())
-            .collect();
+        // (A hop arc, `A rx ry rot large sweep x y` (D56): only its end
+        // point is a point of the shaft; its radii and flags are not.)
+        let mut toks = shaft.split([' ', ',']).filter(|t| !t.is_empty()).peekable();
+        let mut nums: Vec<f64> = Vec::new();
+        while let Some(t) = toks.next() {
+            if t == "A" {
+                let arc: Vec<&str> = toks.by_ref().take(7).collect();
+                nums.extend(arc.get(5..).unwrap_or(&[]).iter().filter_map(|t| t.parse::<f64>().ok()));
+            } else if let Ok(n) = t.parse() {
+                nums.push(n);
+            }
+        }
         out.push(nums.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect());
     }
     out
@@ -40646,19 +40666,24 @@ fn struct_write_arrows_share_rows() {
         ("If p.b holds a borrow affecting y, that borrow ends here. It no longer restricts access to y", write, 15.0),
         ("Immutable borrow from z to p.a", write, 45.0),
         ("Immutable borrow from z to p.b", write, 30.0),
-        ("If p.a holds a shared borrow affecting z, that borrow ends here. It no longer restricts access to z", read, 0.0),
-        ("If p.b holds a shared borrow affecting z, that borrow ends here. It no longer restricts access to z", read, 15.0),
+        // (lfP: each field is the proven holder of its loan of z, stored
+        // once and never written again: a definite end, not the hedge.)
+        ("p.a's shared borrow of z ends. This borrow no longer restricts access to z", read, 0.0),
+        ("p.b's shared borrow of z ends. This borrow no longer restricts access to z", read, 15.0),
     ] {
-        if text.starts_with("If p.b holds") { continue; }
-        // D39/D57: R-required (left failing): at the println! (L52) the loans
-        // of z held by p.a and p.b end; single draws one arrow from p, "If p
-        // holds a shared borrow affecting z", a hedge where the model knows both
-        // fields hold &z (contract Borrow end forbidden), for two loans (D50).
+        if text.starts_with("If p.b holds a borrow affecting y") { continue; }
+        // (lfP, R6: at the println! (L52) the loans of z held by p.a and p.b
+        // end; each field releases its own loan with an arrow of its own (D23,
+        // D50). Before, one arrow from p stood for both.)
         let arrow = arrow_points(&svg, text);
         assert_eq!(arrow.len(), 1, "{}", text);
         let lowest = arrow[0].iter().map(|p| p.1).fold(f64::MIN, f64::max);
         let highest = arrow[0].iter().map(|p| p.1).fold(f64::MAX, f64::min);
         assert!(lowest <= row + below && highest >= row - 15.0, "{}: {:?}", text, arrow[0]);
+    }
+    // (lfP, R6: no one release from the whole p stands for the two field loans.)
+    for hedge in ["If p holds a shared borrow affecting z", "If p.a holds a shared borrow affecting z", "If p.b holds a shared borrow affecting z"] {
+        assert!(!forbidden_present(hedge, &timeline_tooltips(&svg)), "{hedge}");
     }
     // z's two borrows don't leave z along one trunk.
     let (to_a, to_b) = (arrow_points(&svg, "Immutable borrow from z to p.a"), arrow_points(&svg, "Immutable borrow from z to p.b"));
@@ -43574,7 +43599,8 @@ fn no_join_dot_floats_after_every_branch_moves() {
     // (R, geometry): diverging_branch_stops' t@L12 join dot ("t's value was
     // moved out on every path that reaches this point") is reached by no
     // line, as every arm that gets there moved t (single renderer).
-    let skip = |t: &str| t.contains("goes out of scope") || t.contains(" is dropped");
+    // (lfP, R12: a call that ends the process ends the timeline too.)
+    let skip = |t: &str| t.contains("goes out of scope") || t.contains(" is dropped") || t.contains("ends the program here");
     // Every snippet main drew such a dot in. tuple_scrutinee_exit_drops
     // also had the split of an `if` nested in an arm on x's column after
     // x was moved into the tuple: x isn't live there and no line leaves
@@ -50445,12 +50471,16 @@ fn returned_loan_has_no_slot_transfer_1898() {
     // (D36: a copied shared reference's arrow is a borrow event, titled as
     // the copy: "Copy from returned to slot; slot refers to q, like returned".)
     assert!(tooltip_of_id(&svg, "returned>slot@L56:arrow:static_borrow").is_some_and(|t| t.starts_with("Copy from returned to slot")));
-    // lfG1: R-required (left failing): slot's give-back of q's loan, which it
-    // holds from L56 through the reborrow of *returned, is drawn as an end of
-    // "the data behind returned" on slot's L57 dot, with no slot>q arrow.
+    // (lfP, R6: slot's give-back of the loan it holds from L56 through the
+    // reborrow of *returned, which is q's own slot (returned = &q), resolves
+    // to q's column: one slot>q arrow, a loan of the reference slot q, never
+    // of "the data behind q" (b, which q itself still borrows until L57).)
     let returns = elements.iter().filter(|e| e.kind == "arrow" && e.var.as_deref() == Some("slot")
         && e.to.as_deref() == Some("q")).count();
     assert_eq!(returns, 1, "only the later assignment supplies a loan to return");
+    let give_back = tooltip_of_id(&svg, "slot>q@L57:arrow:static_die").unwrap_or_default();
+    assert!(give_back.contains("slot's shared borrow of the reference slot q ends")
+        && !give_back.contains("the data behind q"), "slot>q@L57: {give_back}");
 }
 
 /// The panic call has no normal successor. Its argument still carries m's
@@ -60688,8 +60718,12 @@ fn single_mixed_release_mark_keeps_occurrences_intu2() {
     for (id, text, ..) in marks {
         assert!(id.contains("borrow_end"), "mixed loan kinds: {id}");
         assert!(!id.contains("mutable_die") && !id.contains("static_die"), "{id}");
-        assert!(text.contains("dest's mutable borrow ends"), "{text}");
-        assert!(text.contains("dest's immutable borrow ends"), "{text}");
+        // (lfP, G5 / K3: dest holds the one reference choose returns, to c
+        // or d, never both: the two ends are one "can refer to" line, as
+        // for v20 in 1823_shared_ref_of_mut_hedge (probes/fh/one_lender_per_path.rs).
+        // Was: "dest's mutable borrow ends" and "dest's immutable borrow ends".)
+        assert!(text.contains("dest can refer to c or d") || text.contains("The reference in dest can refer to c or d"), "{text}");
+        assert!(!text.contains("dest's mutable borrow ends") && !text.contains("dest's immutable borrow ends"), "{text}");
     }
 }
 

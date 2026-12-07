@@ -2246,6 +2246,15 @@ fn segment_location(point: Option<SegmentPoint>) -> Option<rustc_middle::mir::Lo
 /// D46.4, D58.1: a call mark's note that is a sentence of its own after
 /// the call's name: about another row ("At L<n>: …") or about a function
 /// that draws nothing ("Inside `f`: …").
+/// R12 (lfP): the call that ends the process where this boundary is,
+/// `process::exit` / `abort`: it runs no destructor and never unwinds, so
+/// no scope ends there.
+pub(super) fn process_exit_at(body: &SingleBody, b: &ModelBoundary) -> Option<String> {
+    segment_location(b.point).or(b.at).and_then(|at| body.diverging.get(&at))
+        .map(|(call, _, _)| call.trim_start_matches("std::").to_owned())
+        .filter(|call| matches!(call.as_str(), "process::exit" | "process::abort"))
+}
+
 pub(super) fn off_row_note(note: &str) -> bool {
     note.starts_with("At L") || note.starts_with("Inside ")
 }
@@ -3977,8 +3986,13 @@ fn model_arrow_events(
                         let loan_info = vd.state_table.loan(body.function, *loan);
                         // A loan of the reference column itself (its slot), not of
                         // what it points to: the model's `Lender::Column`.
+                        // (R6, lfP: or a reborrow `*returned` the model resolved
+                        // to the reference column it is, q with `returned =
+                        // &q`: a loan of q's own slot, never "the data behind q".)
+                        let rooted = |info: &crate::facts::LoanInfo| info.lender.starts_with('*')
+                            && info.lender_local.is_some() && column_local(&to.name()).is_some_and(|l| Some(l) != info.lender_local);
                         let of_ref_var = to.is_ref() && loan_info.is_some_and(|info|
-                            info.target_for(column_local(&to.name()), &to.name()) == BorrowTarget::BindingSlot);
+                            info.target_for(column_local(&to.name()), &to.name()) == BorrowTarget::BindingSlot || rooted(info));
                         if let Some(info) = loan_info {
                             // The model proves the end when every loan the arrow
                             // ends has this holder live and holding it there: by
@@ -4039,9 +4053,16 @@ fn model_arrow_events(
                             // `possible_lenders`: each lender's end keeps the "If q
                             // holds …" hedge, the holder's dot says which can.)
                             let alternatives = ends.first().is_some_and(|e| !possible_lenders(body, &vd.state_table, &from_name, from.is_ref(), e.row, true).is_empty());
+                            // (R6, lfP: a field the model resolved as the
+                            // holder of a loan stored, completely, only into it
+                            // and never written again (`field_holder`), `p.a`
+                            // of the live holder `p`: one reference, this loan.)
+                            let field_of = |h: &crate::facts::draw_model::EndHolder, _loan: usize| h.live
+                                && from_name.strip_prefix(h.place.name.as_str()).is_some_and(|rest| rest.starts_with('.'));
                             let definite = !alternatives && !ends.is_empty() && ends.iter().all(|end|
                                 end.holders.iter().any(|h| h.place.name == from_name && h.live
-                                    && (h.proven || direct(end.loan) && holds_only_ended(h) || holds_only_this(h, end.loan) || carries_only(h, end))));
+                                    && (h.proven || direct(end.loan) && holds_only_ended(h) || holds_only_this(h, end.loan) || carries_only(h, end))
+                                    || field_of(h, end.loan)));
                             // The legacy title adapter accepts one loan. For
                             // coalesced occurrences, use their common typed
                             // referent directly instead of dropping the proof.
@@ -4052,8 +4073,8 @@ fn model_arrow_events(
                             } else if let (true, None, Some(kind)) = (definite && (ends.len() == 1 || same_borrowed), &info.projected,
                                 crate::svg_generator::hover_messages::loan_kind_word(info)) {
                                 let column = styled_name_html(&to.name());
-                                let place = if matches!(lender, Some(Lender::Deref(_)))
-                                    || to.is_ref() && info.target_for(column_local(&to.name()), &to.name()) == BorrowTarget::Referent {
+                                let place = if !rooted(info) && (matches!(lender, Some(Lender::Deref(_)))
+                                    || to.is_ref() && info.target_for(column_local(&to.name()), &to.name()) == BorrowTarget::Referent) {
                                     format!("the data behind {column}")
                                 } else if of_ref_var {
                                     format!("the reference slot {column}")
@@ -4309,6 +4330,12 @@ fn model_arrow_events(
                             styled_name_html(v), crate::svg_generator::hover_messages::place_list(&lenders, "and"))
                     } else if rec.is_some_and(|r| !r.provenance_known) {
                         let kind = if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) { "mutable" } else { "shared" };
+                        // (R6, lfP: the loan is of a reference variable's own
+                        // slot, `|| &mut slot` with `slot: &i32`, not of what
+                        // it points to: "the binding slot".)
+                        let source = if named.is_none() && from_ty.extract_rap().is_some_and(|r| r.is_ref()) {
+                            format!("the binding {source}")
+                        } else { source };
                         format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint; the result's referent, if any, is not established here",
                             source, styled_name_html(&to_name), styled_name_html(v))
                     } else {
@@ -5898,6 +5925,36 @@ fn possible_lenders(body: &SingleBody, table: &StateTable, holder: &str, holder_
             .is_some_and(|c| c.holds.iter().filter(|l| ending.contains(l)).count() == 1)
     });
     if held_one { return Vec::new(); }
+    // (lfP, G5: a reborrow the holder holds, `v20.push(&*r20)`, made through
+    // loans that all end here with it and are the only others ending,
+    // `r20 = choose(&mut a20, &b20, f)`: the holder refers to one of their
+    // lenders, never to each.)
+    let reborrow_sources = ending.iter().find_map(|&id| {
+        let info = table.loan(body.function, id)?;
+        if !info.holders.iter().any(|h| h == holder) { return None; }
+        let made: BTreeSet<usize> = info.made_through.iter().copied().collect();
+        // (Every other loan ending here is one of its sources, or another
+        // loan of the same place it borrows, `*r20`.)
+        let others_ok = ending.iter().filter(|&&l| l != id && !made.contains(&l))
+            .all(|&l| table.loan(body.function, l).is_some_and(|o| o.lender == info.lender));
+        if made.len() < 2 || !made.is_subset(&ending) || !others_ok { return None; }
+        let mut lenders: Vec<String> = Vec::new();
+        for e in ends.iter().filter(|e| made.contains(&e.loan)) {
+            let words = match &e.lender {
+                Some(Lender::Column(l) | Lender::Deref(l)) if l.contains(" as ") || l.starts_with('(') => return None,
+                Some(Lender::Column(l)) => styled_name_html(l),
+                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                _ => return None,
+            };
+            if !lenders.contains(&words) { lenders.push(words); }
+        }
+        // (And the reference it was reborrowed through, which it names.)
+        if let (Some(last), Some(r)) = (lenders.last_mut(), info.lender.strip_prefix('*')) {
+            last.push_str(&format!(" (reborrowed through {})", styled_name_html(r)));
+        }
+        (lenders.len() > 1).then_some(lenders)
+    });
+    if let Some(lenders) = reborrow_sources { return lenders; }
     // (What the holder's slot can contain there, by MIR value flow, where
     // every reaching value is a borrow made in this body: decisive.)
     let contents: BTreeSet<usize> = ends.iter().flat_map(|e| e.holders.iter().filter(|h| h.place.name == holder))
@@ -8365,7 +8422,21 @@ impl<'a> Ctx<'a> {
                                     LoanKind::Unique => "uniquely borrowed",
                                     _ => "immutably borrowed",
                                 };
-                                shown(lender).map(|f| (f, how))
+                                // (lfP: a capture through a reference column,
+                                // `|| r.len()`, captures the place `*r`: a
+                                // reborrow of what r points to, not r itself.)
+                                let through = self.body.model.records_of(a).any(|r| r.place_label.as_deref()
+                                    .is_some_and(|l| l.strip_prefix('*') == Some(lender.as_str())));
+                                if through {
+                                    let how = match LoanKind::from_fact(kind) {
+                                        LoanKind::Mutable => "mutably reborrowed",
+                                        LoanKind::Unique => "uniquely borrowed",
+                                        _ => "immutably reborrowed",
+                                    };
+                                    shown(lender).map(|f| (format!("*{f}"), how))
+                                } else {
+                                    shown(lender).map(|f| (f, how))
+                                }
                             }
                             _ => None,
                         };
@@ -8407,9 +8478,16 @@ impl<'a> Ctx<'a> {
                         // `&5`, borrows nothing: no loan of a place.)
                         let constant = after_cell.is_some_and(|c| !c.holds.is_empty() && c.holds.iter()
                             .all(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.is_constant())));
+                        // (lfP: a shared reference made from a mutable loan,
+                        // `downgrade(&mut s)`'s result: it doesn't immutably
+                        // borrow anything; the mutable borrow it relies on
+                        // stays live while it is in use, E0502 on reading s.)
+                        let downgraded = !self.rap.is_mutref() && after_cell.is_some_and(|c| c.holds.iter()
+                            .any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.kind == "mut")));
                         lines.push(match pointee_value {
                             _ if constant => format!("{n} holds a {} reference to a constant; no variable is borrowed",
                                 if self.rap.is_mutref() { "mutable" } else { "shared" }),
+                            _ if downgraded => format!("{n} holds a shared reference that relies on a mutable borrow; the borrow checker keeps that mutable borrow live while {n} is in use"),
                             Some(value) if self.rap.is_mutref() => hm::event_dot_mut_borrow(name, value),
                             Some(value) => hm::event_dot_static_borrow(name, value),
                             None => format!("{n} holds a reference"),
@@ -9581,8 +9659,12 @@ impl<'a> Ctx<'a> {
                             } else if let Some(lenders) = staged {
                                 hm::event_dot_branch_value_borrows(name, &lenders, mutable)
                             } else if self.rap.is_closure() {
+                                // (lfP: a capture through a reference column is of
+                                // the place `*r` it points to, not of r.)
                                 let lenders: BTreeSet<_> = self.arrows_at(b.row).filter_map(|a| match a {
-                                    Arrow::Borrow { holder, lender, kind: k, .. } if holder == name && LoanKind::from_fact(k) == kind => shown(lender),
+                                    Arrow::Borrow { holder, lender, kind: k, .. } if holder == name && LoanKind::from_fact(k) == kind =>
+                                        shown(lender).map(|l| if self.body.model.records_of(a).any(|r| r.place_label.as_deref()
+                                            .is_some_and(|pl| pl.strip_prefix('*') == Some(lender.as_str()))) { format!("*{l}") } else { l }),
                                     _ => None,
                                 }).collect();
                                 let how = match kind { LoanKind::Mutable => "mutable", LoanKind::Unique => "unique immutable", _ => "shared" };
@@ -10232,11 +10314,25 @@ impl<'a> Ctx<'a> {
                                 // through the original loan, #1625.)
                                 let used_later = self.place.boundaries.iter().any(|o| o.row > b.row
                                     && (!o.last_uses.is_empty() || o.effects.iter().any(|e| !matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop))));
-                                let repointed = !used_later && self.body.model.places.get(r).is_some_and(|p| p.boundaries.iter()
+                                let repointed_here = self.body.model.places.get(r).is_some_and(|p| p.boundaries.iter()
                                     // (Repointed on the end's own row, where the end is the
                                     // repoint's: `r = &mut y; …; println!("{old}")`.)
                                     .any(|o| o.row > info.line && o.row == b.row && o.effects.contains(&Fx::Repoint)
                                         && (o.leg.is_empty() || o.leg == b.leg || b.leg.starts_with(&format!("{}/", o.leg)))));
+                                let repointed = !used_later && repointed_here;
+                                // (lfP, #1182: used after r is given another
+                                // reference, `first = &*r; r = &mut b; … first`:
+                                // rustc stops tracking first's borrow through r at
+                                // the write, but first still refers to what r
+                                // pointed to, kept borrowed by r's earlier loan
+                                // while first is in use. Nothing of first's ends.)
+                                if used_later && repointed_here && end.holders.iter().any(|h| h.place.name == *name && h.live) {
+                                    let text = format!("{} is given another reference here, so {n}'s borrow is no longer tracked through {}; {n} still refers to what {} pointed to before, which stays borrowed while {n} is in use",
+                                        styled_name_html(r), styled_name_html(r), styled_name_html(r));
+                                    for line in &mut end_lines {
+                                        if line.starts_with(&format!("{n}'s")) && line.contains(" borrow ends") { *line = text.clone(); }
+                                    }
+                                }
                                 if repointed {
                                     let kind = if matches!(info.kind, "mut" | "unique") { "mutable" } else { "shared" };
                                     let text = format!("{n}'s {kind} borrow through the previous reference in {} ends here", styled_name_html(r));
@@ -10900,7 +10996,18 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
-        }
+                    // R12 (lfP): a call that ends the process, `process::exit` /
+            // `abort`, ends no scope: it runs no destructor and never
+            // unwinds, so nothing in scope is dropped there or later.
+            if let Some(call) = process_exit_at(self.body, b) {
+                lines.truncate(scope_lines_from);
+                lines.push(if needs_drop && can_draw_drop {
+                    format!("`{call}` ends the program here without running any destructor, so {n}'s resource is never dropped")
+                } else {
+                    format!("`{call}` ends the program here. {n} holds no resource to drop")
+                });
+            }
+}
         // Render any `Note` annotations recorded for this place on `b.row`
         // (`TiedParamNote`, `ReslicedInPlace`, `DeadElseNote`, `DeadLoanNote`,
         // `ChainFail*`, `LoopMaybeInit`, `LoopExitKept`).

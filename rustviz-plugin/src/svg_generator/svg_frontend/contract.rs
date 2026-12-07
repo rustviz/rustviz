@@ -1727,6 +1727,11 @@ pub(super) fn dot(
         m.kinds.push("dot:drop");
         m.required.push(req("DROP.R1", "dot:drop", "scope_end", &[]));
     }
+    // (R12, lfP: nor at a call that ends the process, `process::exit`: no
+    // scope ends there; the mark says the program ends.)
+    if members.iter().any(|b| process_exit_at(ctx.body, b).is_some()) {
+        m.required.retain(|q| !(q.rule == "DROP.R1" && q.fact == "scope_end"));
+    }
     if structures.contains("fork") && m.kinds.is_empty() { m.kinds.push("dot:fork"); }
     if m.kinds.is_empty() { m.kinds.push("dot:other"); }
     // D27: a temporary has no binding and no scope the student can see.

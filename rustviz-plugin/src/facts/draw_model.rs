@@ -7073,12 +7073,65 @@ impl BodyModel {
                     }
 
                 }
+                // R6 (lfP): a loan stored into one drawn field of the holder,
+                // `p = P { a: &z, b: &z }`, is released by that field, p.a
+                // and p.b each with an arrow of its own, never by the whole
+                // p for both (D23: the place that keeps the reference).
+                let field_holder = |place: &EndPlace| -> Option<String> {
+                    let Fact::BorrowEnd { loan, .. } = &ev.fact else { return None };
+                    let info = facts.loans.iter().find(|i| i.loan == *loan)?;
+                    let [store] = info.holder_stores.as_slice() else { return None };
+                    (store.complete && store.place.local == place.local
+                        && store.place.projection.len() > place.projection.len()
+                        && store.place.projection.starts_with(&place.projection)
+                        && store.place.projection.iter().all(|p| matches!(p, EndProjection::Field(_)))
+                        && facts.columns.iter().any(|c| c.name == store.place.name)
+                        // (Nothing else writes the field, or the whole value,
+                        // after the store: the field still holds the loan.)
+                        && !assigned_between(body, Local::from_usize(place.local), store.occurrence.at, ev.occurrence.at)
+                        && !body.basic_blocks.iter_enumerated().any(|(bb, data)| data.statements.iter().enumerate().any(|(i, st)|
+                            rustc_middle::mir::Location { block: bb, statement_index: i } != store.occurrence.at
+                            && matches!(&st.kind, StatementKind::Assign(a) if a.0.local.index() == store.place.local
+                                && !a.0.projection.is_empty() && TransientPlace::new(tcx, a.0).projection.starts_with(&store.place.projection)))))
+                        .then(|| store.place.name.clone())
+                };
                 let holder = || end.and_then(|i| match &end_occurrences[i].endpoint {
-                    EndEndpoint::Holder(place) => Some(place.name.clone()),
+                    EndEndpoint::Holder(place) => Some(field_holder(place).unwrap_or_else(|| place.name.clone())),
                     EndEndpoint::LenderOnly => None,
                 });
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
-                    .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
+                    .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at).map(|l| match l {
+                        // R6 (lfP): a reborrow of what a reference points to,
+                        // `*returned` with `returned = &q`, is a loan of that
+                        // column's place: its release goes to the root lender
+                        // column, when the reference's own loan of it ends
+                        // here too (else the root stays restricted by it, and
+                        // the reborrow's end is "the data behind returned").
+                        Lender::Deref(through) => info.lender_local
+                            .filter(|_| borrowed_place(tcx, body, bwf, info).is_some_and(|p| p.projection.as_slice() == [ProjectionElem::Deref]))
+                            .zip(info.issue)
+                            .and_then(|(local, issue)| argument_referent(tcx, body, &flow, Place::from(local), issue)
+                                .filter(|p| p.projection.is_empty())
+                                // (Or the reference a call returned into an
+                                // immutable binding, whose return lender the
+                                // callee's body proves: `returned = just_return(.., &q)`.)
+                                .or_else(|| (body.local_decls[local].mutability == rustc_middle::mir::Mutability::Not).then(|| facts.call_relationships.calls.iter()
+                                    .find(|c| c.holders.as_ref().and_then(|h| h.result.as_ref())
+                                        .is_some_and(|r| r.destination.local == local.index() && r.destination.projection.is_empty())))
+                                    .flatten().and_then(|c| c.return_lender.as_ref())
+                                    .filter(|l| l.projection.is_empty())
+                                    .map(|l| Place::from(Local::from_usize(l.local))))
+                                // (`*returned` is q's place itself: the same type,
+                                // not a view of q's data, `*first3: str` of a String.)
+                                .filter(|p| tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)
+                                    == tcx.erase_and_anonymize_regions(tcx.mk_place_deref(Place::from(local)).ty(body, tcx).ty)))
+                            .filter(|p| p.projection.is_empty())
+                            .filter(|p| info.made_through.iter().any(|m| facts.loans.iter().any(|o| o.loan == *m
+                                && o.lender_local == Some(p.local) && o.end_lines.contains(&row))))
+                            .and_then(|p| facts.bindings.locals.get(&p.local).cloned())
+                            .map_or(Lender::Deref(through), Lender::Column),
+                        l => l,
+                    }));
                 if let Some(mut a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
                     // (A borrow whose reference is stored through another
                     // reference into a column's data, `*refs.get_mut(0).unwrap()
@@ -7980,11 +8033,39 @@ impl BodyModel {
                         // restricts nothing: no lender to name.)
                         let candidates: Vec<_> = slot.loans.intersection(&result.argument_loans)
                             .filter(|id| !superseded.contains(id) && !static_loan(facts, **id, 0)).collect();
+                        // R6 (lfP): a loan made on the call's row that reaches
+                        // the call inside a closure argument, `wrap(&a, || &mut
+                        // b)`, `keep(|| &mut slot)`. The result is tied to it
+                        // by the signature: the facts can't say which
+                        // reference it holds, but the loan is kept live while
+                        // the result is in use. Such a call still gets an
+                        // arrow per loan made on its row: a definite one where
+                        // a payload of the callee's body is that argument's
+                        // reference, else the lifetime-constraint hedge. A
+                        // loan made before the call (`x`'s, inside `slot`)
+                        // reaches the result only from inside an argument's
+                        // value; its lender's stroke states that, not an arrow.
+                        let closure_carried = |info: &LoanInfo| -> bool {
+                            let Some(issue) = info.issue else { return false };
+                            info.line == call.row && args.iter().filter_map(|a| a.node.place())
+                                .filter(|p| p.ty(body, tcx).ty.is_closure())
+                                .any(|p| flow.flow.carries(p, call.location, issue, super::flow::Stop::At(&flow.displayed)))
+                        };
+                        let direct_loan = |info: &LoanInfo| loan_argument_referent(tcx, body, &flow, call.location, info)
+                            .is_some_and(|p| Some(p.local) == info.lender_local);
+                        let closure_mixed = candidates.len() > 1 && referent.is_none() && candidates.iter().any(|&&id|
+                            facts.loans.iter().find(|i| i.loan == id).is_some_and(|i| !direct_loan(i) && closure_carried(i)));
+                        // (The loan whose argument a payload of the callee's
+                        // body returns, always: `Some((x, f()))`'s field 0.)
+                        let payload_proves = |info: &LoanInfo| call.return_payloads.iter().any(|p| p.always_present()
+                            && p.sources.len() == 1
+                            && p.lender.as_ref().is_some_and(|l| Some(Local::from_usize(l.local)) == info.lender_local))
+                            && direct_loan(info);
                         // More than one region loan is a restriction, not a
                         // field-origin proof: no one of them is the result's
                         // referent. G5: each is drawn as a lender the result
                         // can refer to, never as the one it does.
-                        let tied: Vec<String> = if candidates.len() > 1 && referent.is_none() {
+                        let tied: Vec<String> = if closure_mixed { Vec::new() } else if candidates.len() > 1 && referent.is_none() {
                             let roots: Option<BTreeSet<_>> = candidates.iter().map(|&&id|
                                 facts.loans.iter().find(|info| info.loan == id)?.lender_local).collect();
                             // (Only loans the call's own arguments carry, each a
@@ -8014,6 +8095,7 @@ impl BodyModel {
                                 && facts.columns.iter().any(|c| c.name == other.place.name));
                             if has_child { continue; }
                             let Some(info) = facts.loans.iter().find(|i| i.loan == loan_id && i.runs && matches!(i.source, "borrow" | "untracked")) else { continue };
+                            if closure_mixed && info.line != call.row { continue; }
                             let (Some(lender_col), original_place) = loan_lender(info) else { continue };
                             let referent = referent.or_else(|| loan_argument_referent(tcx, body, &flow, call.location, info));
                             // (Through an earlier call's result a compiler
@@ -8040,7 +8122,7 @@ impl BodyModel {
                             rec.call = callee.clone();
                             rec.protocol = occurrence_protocol(tcx, body, call.location);
                             rec.via = callee.clone();
-                            rec.provenance_known = provenance_known;
+                            rec.provenance_known = provenance_known || closure_mixed && payload_proves(info);
                             rec.tied_lenders = tied.clone();
                             rec.loan = Some(loan_id);
                             rec.place = lender_place.map(|p| format!("{p:?}"));
