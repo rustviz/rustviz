@@ -4644,6 +4644,9 @@ pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &
         return if copy { format!("Copy of {result} to the caller") } else { format!("Move from {result} to the caller") };
     }
     match (copy, named_call) {
+        // (lfQ, R7: "the value the inline closure returns", never "the
+        // inline closure()".)
+        (true, _) if f.inline_closure => format!("Copy of {} to the caller", call_returns(f, "the value")),
         (true, true) => format!("Copy of the value {}() returns to the caller", styled_fn),
         (true, false) => format!("Copy from {} to the caller", styled_fn),
         _ => format!("Move from {} to the caller", styled_fn),

@@ -525,6 +525,9 @@ pub(crate) struct ArrowRecord {
     /// T4/T3: the call(s) whose signature ties a borrowed argument to the
     /// returned or stored holder (e.g., `"as_str"`, `"downgrade"`, `"Box::new"`).
     pub via: Option<String>,
+    /// lfQ (R7): the producer is a closure written where it is called,
+    /// `(|| 7)()`: drawn from a function node "the inline closure".
+    pub inline_closure: bool,
     /// lfQ (1888): a mutable loan a call (`via`) stores in its receiver as
     /// a shared reference (`nested.push(pick(&mut p, &q, f))`, where `pick`
     /// returns `&&String`): every argument that carries the loan into the
@@ -6824,7 +6827,7 @@ impl BodyModel {
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
                 effect: None, condition: None, wrapped_in: None, alternative: None,
-                operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None, capture_call: None,
+                operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None, inline_closure: false, capture_call: None,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -7727,6 +7730,10 @@ impl BodyModel {
                     let edge = Some(format!("{at:?} -> {:?}", next_bb.start_location()));
                     // (D13: a closure call's result comes from the written call `f(x)`.)
                     let callable = (protocol == Some("closure-call")).then(|| callable_column(tcx, body, facts, &flow, at)).flatten();
+                    // (lfQ, R7: a closure written where it is called, `(|| 7)()`:
+                    // no binding names it; its definition lies inside the call.)
+                    let inline_closure = protocol == Some("closure-call") && callable.is_none() && args.first().is_some_and(|a| matches!(
+                        a.node.ty(body, tcx).peel_refs().kind(), rustc_middle::ty::Closure(def, _) if fn_span.contains(tcx.def_span(*def))));
                     let traced = facts.value_flow.call_result_destinations(at);
                     if !traced.is_empty() {
                         for dest in traced {
@@ -7777,6 +7784,7 @@ impl BodyModel {
                                     rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                                     rec.destination_part = return_path_part(facts, local, &path);
                                     rec.callable = callable.as_ref().map(|(name, _)| name.clone());
+                                    rec.inline_closure = inline_closure;
                                     rec.callable_local = callable.as_ref().map(|(_, local)| *local);
                                     arrow_records.push(rec);
                                     record_locs.push(Some(at));
@@ -7799,6 +7807,7 @@ impl BodyModel {
                                         .and_then(|a| aggregate_noun(tcx, a.node.ty(body, tcx)))
                                         .map(|noun| format!("{noun} passed to {consumer_callee}"));
                                     rec.callable = callable.as_ref().map(|(name, _)| name.clone());
+                                    rec.inline_closure = inline_closure;
                                     rec.callable_local = callable.as_ref().map(|(_, local)| *local);
                                     rec.call = Some(consumer_callee);
                                     rec.consumer = Some(format!("{consumer_at:?}"));
@@ -7879,6 +7888,7 @@ impl BodyModel {
                                     let mut rec = record(&result, None, edge.clone(), Some("return"));
                                     rec.at = Some(format!("{at:?}"));
                                     rec.callable = callable.as_ref().map(|(name, _)| name.clone());
+                                    rec.inline_closure = inline_closure;
                                     rec.callable_local = callable.as_ref().map(|(_, local)| *local);
                                     rec.call = Some(callee.clone());
                                     rec.from_call = Some(callee.clone());
@@ -8732,10 +8742,15 @@ impl BodyModel {
             let uses = facts.loans.iter().filter(|info| info.runs && info.issue.is_some_and(|at| guard.contains(body.source_info(at).span)))
                 .filter_map(|info| {
                     let lender = info.lender_local?;
+                    // (A loan of the place itself, not of what it points to.)
+                    if info.lender.starts_with('*') { return None; }
                     // (The call the issued reference is passed to: an
                     // argument whose local the issue assigns.)
                     let issue = info.issue?;
                     let StatementKind::Assign(a) = &body[issue.block].statements.get(issue.statement_index)?.kind else { return None };
+                    // (A reference stored in a binding, `r = &s` in the guard,
+                    // outlives the guard: the binding states it.)
+                    if !a.0.projection.is_empty() || body.local_decls[a.0.local].is_user_variable() { return None; }
                     // (Through the copies and reborrows of it MIR makes,
                     // `_9 = &(*_8)`, to an argument.)
                     let mut into: BTreeSet<Local> = BTreeSet::from([a.0.local]);
@@ -8754,12 +8769,17 @@ impl BodyModel {
                         }
                         if into.len() == before { break; }
                     }
+                    if into.iter().any(|l| body.local_decls[*l].is_user_variable()) { return None; }
                     let (call_at, receiver) = body.basic_blocks.iter_enumerated().find_map(|(bb, d)| match &d.terminator().kind {
                         TerminatorKind::Call { args, .. } => args.iter().position(|arg| arg.node.place().is_some_and(|p| into.contains(&p.local)))
                             .map(|i| (body.terminator_loc(bb), i == 0)),
                         _ => None,
                     })?;
-                    let TerminatorKind::Call { func, fn_span, .. } = &body[call_at.block].terminator().kind else { return None };
+                    let TerminatorKind::Call { func, fn_span, destination, .. } = &body[call_at.block].terminator().kind else { return None };
+                    // (A loan the call's result can keep, `r = first(&v)` in
+                    // the guard, outlives the guard: its holder states it,
+                    // not the failed guard. Only loans that end in the guard.)
+                    if destination.ty(body, tcx).ty.walk().any(|g| g.as_region().is_some()) { return None; }
                     let own_call = receiver && occurrence_protocol(tcx, body, call_at) == Some("closure-call");
                     let to = if own_call { None } else { Some(callee_name(tcx, func, *fn_span)?) };
                     Some(GuardUse { lender, mutable: info.kind == "mut", to })

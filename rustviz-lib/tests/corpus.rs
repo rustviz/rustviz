@@ -50430,8 +50430,11 @@ fn shared_call_borrows_each_reference_slot_1888() {
         assert!(!holder.contains(&format!("immutably borrows the data {slot} points to")), "{holder}");
         let end = tooltip_of_id(&svg, &format!("refs>{slot}@L29:arrow:static_die")).unwrap();
         let want = format!("If refs holds a shared borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}");
-        // (Single adds the sentence "Ending the borrow doesn't move the value".)
-        assert_eq!(end, format!("{want}. Ending the borrow doesn't move the value"));
+        // (lfQ, D39: a reference slot's possible end no longer adds "Ending
+        // the borrow doesn't move the value", per-kind boilerplate (teaching
+        // contract §2), as `stored_call_result_keeps_each_input_loan_kind_1888`
+        // requires of the same kind of mark.)
+        assert_eq!(end, want);
     }
 }
 
@@ -65096,8 +65099,11 @@ fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
         // `std::process::exit(code)` never returns: code's scope never ends.
         ("never_fn_call_1553", "code@L28:dot:", "runs_no_further"),
         // `let n = g.len(); loop {}`: g and n never go out of scope.
-        ("loop_runs_on_1057", "n@L27:dot:", "runs_no_further"),
-        ("loop_runs_on_1057", "g@L27:dot:", "runs_no_further"),
+        // (lfQ, D39: their columns now run on to the empty loop's brace and
+        // end on its runs-on mark, "this loop never ends, so g is never
+        // dropped", pinned in `endless_loop_columns_end_at_the_loops_brace`.)
+        ("loop_runs_on_1057", "n@L29:dot:", "owner_go_out_of_scope"),
+        ("loop_runs_on_1057", "g@L29:dot:", "owner_go_out_of_scope"),
         // `panic!` at L32: guard is dropped only by the unwind (a note).
         ("diverging_field_holder_1884", "guard@L31:dot:", "runs_no_further"),
         // `if let Some(p) = it.next() { break p; }`: the body always breaks.

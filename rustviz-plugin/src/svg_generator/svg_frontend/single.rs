@@ -3090,8 +3090,22 @@ fn model_arrow_events(
             .and_then(|p| p.locals.iter().copied().next().filter(|_| p.locals.len() == 1));
         let is_caller = |name: &str| name == "the caller" || name == "caller" || name == "_0";
         let callee = |name: &str| name.trim_end_matches("()").to_owned();
+        // (lfQ, R7: the call an inline closure's node stands for, so two
+        // closures on one row are two nodes: set per arrow below.)
+        let inline_key: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
         let mut function = |name: &str, record_call: Option<&str>, is_result: bool| {
             let name = callee(name);
+            if name == INLINE_CLOSURE {
+                if let Some(key) = inline_key.borrow().clone() {
+                    let next = next_hash + made.len() as u64;
+                    let hash = *made.entry(format!("{INLINE_CLOSURE}@{key}")).or_insert(next);
+                    return Some(ResourceTy::Value(ResourceAccessPoint::Function(crate::svg_generator::data::Function {
+                        call_kind: Some(crate::facts::semantics::CallKind::Unknown), mir_result: false, mir_constructor: false, operator: false, call_receiver: None,
+                        receiver_has_empty_args: false, inline_closure: true, callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None,
+                        name, hash, drops_arg: Default::default(), rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None,
+                    })));
+                }
+            }
             let last = |s: &str| s.rsplit("::").next().unwrap_or(s).to_owned();
             if !record_call.is_some_and(|c| last(c) == last(&name)) { return None; }
             let identity = record_call.and_then(|name| body.model.call_kinds.get(name)).copied()
@@ -3332,6 +3346,13 @@ fn model_arrow_events(
             let callable = recs.iter().find_map(|r| r.callable.clone())
                 .filter(|c| column(c).is_some() && column(&from).is_none() && protocol(body, row, &from).is_some());
             let from = callable.clone().unwrap_or(from);
+            // (lfQ, R7: an inline closure's call result, `(|| 7)()`, has no
+            // column to come from: it comes from its own function node, the
+            // way a function call's result comes from its callee's.)
+            let inline_at = (callable.is_none() && column(&from).is_none()).then(|| recs.iter()
+                .find(|r| r.inline_closure).and_then(|r| r.producer_at().map(str::to_owned))).flatten();
+            *inline_key.borrow_mut() = inline_at.clone();
+            let from = if inline_at.is_some() { INLINE_CLOSURE.to_owned() } else { from };
             // D42/D22 (Book c8_15): what a `for` loop takes into its iterator
             // goes into the compiler temporary that holds it, a drawn column,
             // by the loop's call occurrence (`TempPlaceModel::for_loop_call`);
@@ -3535,7 +3556,9 @@ fn model_arrow_events(
             let (from_name, to_name) = (if rec.is_some_and(|r| r.from_call.is_some()) { callee(&from) } else { from.clone() }, to.clone());
             // D17: a call's result, named by its callee as written.
             let written = rec.and_then(|r| r.producer_at())
-                .and_then(|at| body.model.written_calls.get(at)).cloned();
+                .and_then(|at| body.model.written_calls.get(at)).cloned()
+                // (lfQ, R7: an inline closure's call, as `transfers` names it.)
+                .or_else(|| inline_at.is_some().then(|| "the inline closure call".to_owned()));
             let result_of = |noun: &str| match &written {
                 // (D19: an operator's result is named by its expression.)
                 Some(w) if crate::facts::draw_model::operator_written(w).is_some() =>
@@ -6678,6 +6701,9 @@ fn note_annotation_text(ev: &ExternalEvent, typed: &ResourceAccessPoint) -> Opti
         _ => return None,
     })
 }
+
+/// lfQ (R7): the function node of a closure written where it is called.
+const INLINE_CLOSURE: &str = "the inline closure";
 
 /// The dot events after which a column holds nothing more to state (the
 /// invariant checker's `END`, `PASS_END` and temporary drops).
