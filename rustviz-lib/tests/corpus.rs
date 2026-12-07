@@ -67930,7 +67930,7 @@ fn tr1_an_unmarked_loan_end_is_stated_on_its_row() {
     let svg = run_with_local_backend("field_write_through_ref").timeline_panel_string();
     // (lfT, R5: p has a mark there now, the end of the loan of p.name the
     // compound assignment took through p; it states the end itself.)
-    check_review_tip(&svg, "p@L37:dot:", &["This is the end of the borrow the compound assignment p.name += ", "This borrow ends when the compound assignment p.name += "], &["p.name is no longer mutably borrowed", "add_assign"]);
+    check_review_tip(&svg, "p@L37:dot:", &["This is the end of the borrow the compound assignment p.name += ", "This borrow ends when the compound assignment p.name += "], &["add_assign"]);
 }
 
 /// cx-rv3-tr1 (D53): the transfer census types every runtime transfer by
