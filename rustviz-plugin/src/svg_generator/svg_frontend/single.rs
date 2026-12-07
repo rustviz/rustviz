@@ -9983,9 +9983,17 @@ impl<'a> Ctx<'a> {
                     } else if reassign_drops.is_empty() {
                         // (lfN, R8: the store drops nothing, drop elaboration's
                         // records say, though the contents were there before
-                        // the row: they were moved out on it first, `*b = *b`.)
-                        lines.push(format!("A value is stored at {}. Its previous contents were moved out first on this row, so nothing is dropped",
-                            styled_name_html(&self.body.deref_writes.get(&(name.to_owned(), b.row)).cloned().unwrap_or_else(|| star.clone()))));
+                        // the row: they were moved out on it first, `*b = *b`.
+                        // agg1: only where a move out of *b is drawn on the
+                        // row; `*b += 1` on a Box<i32> copies the old value,
+                        // and an i32 needs no drop.)
+                        let written = styled_name_html(&self.body.deref_writes.get(&(name.to_owned(), b.row)).cloned().unwrap_or_else(|| star.clone()));
+                        let moved_out = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { from, .. } if from.as_str() == star.as_str()));
+                        lines.push(if moved_out {
+                            format!("A value is stored at {written}. Its previous contents were moved out first on this row, so nothing is dropped")
+                        } else {
+                            format!("A value is stored at {written}. Its old value needs no drop, so nothing is dropped")
+                        });
                     } else {
                         events.push("owner_drop_at_reassign");
                         if before.is_some_and(|p| p.init == "own" && !p.partial) { draw_drop = true; }
@@ -14591,7 +14599,20 @@ fn render_with(
         for write in body.model.owner_writes.iter().filter(|w| w.columns.iter().any(|c| c == rap.name())) {
             let Some(lane) = place.live.get(&write.row).map(|live| lane_at(&live.leg, write.row)) else { continue };
             let written = styled_name_html(&write.place);
-            let text = if write.update {
+            let text = if write.update && write.through_stored_ref {
+                // (agg1: `*slots[0] += 1` changes what the reference stored
+                // in slots[0] points to; slots's own value is only read.)
+                let kind = if write.resource { "resource" } else { "value" };
+                match write.place.strip_prefix('*') {
+                    Some(referent) => format!("The {kind} {} points to is modified through {written}", styled_name_html(referent)),
+                    None => format!("{written} is modified through a reference stored in {}", styled_name_html(rap.name())),
+                }
+            } else if write.update && rap.is_ref() {
+                // (A reference column never owns: `v[0] += k` with `v: &mut
+                // Vec<i32>` changes the resource v points to.)
+                format!("The {} {} points to is modified through {written}",
+                    if rap.points_to_copy() { "value" } else { "resource" }, styled_name_html(rap.name()))
+            } else if write.update {
                 format!("{}'s {} is modified through {written}", styled_name_html(rap.name()),
                     if rap.holds_value() { "value" } else { "resource" })
             } else if write.drops_old {

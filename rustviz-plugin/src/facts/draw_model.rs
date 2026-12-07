@@ -2558,7 +2558,9 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
         .and_then(|v| v.origin.call()).is_some_and(|call| matches!(&body[call.block].terminator().kind,
             TerminatorKind::Call { func, .. } if func.const_fn_def().is_some_and(|(def, _)|
                 tcx.trait_of_assoc(def).is_some_and(|t| tcx.is_lang_item(t, rustc_hir::LangItem::IndexMut)))));
-    Some(OwnerWrite { row, at, columns, place, drops_old, update, indexed, value })
+    let through_stored_ref = lhs.projection.iter().skip(1).any(|p| matches!(p, rustc_middle::mir::ProjectionElem::Deref));
+    let resource = tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, body.typing_env(tcx));
+    Some(OwnerWrite { row, at, columns, place, drops_old, update, indexed, value, through_stored_ref, resource })
 }
 
 /// One body's indexes for the attachment rules.
@@ -4829,6 +4831,12 @@ pub(crate) struct OwnerWrite {
     /// result (`the value String::from returns`) or a variable (`s`); else
     /// the named place MIR copies or moves it from (`a copy of *z`).
     pub value: Option<String>,
+    /// agg1: the store goes on through a reference read out of the borrowed
+    /// place (`*slots[0] += 1`: MIR `(*(*_t))`), so it changes what that
+    /// stored reference points to, not the columns' own value.
+    pub through_stored_ref: bool,
+    /// Whether the written place's type needs drop ("resource", #484).
+    pub resource: bool,
 }
 
 /// A pattern binding borrows a projected payload at this assignment. Its

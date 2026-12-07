@@ -819,9 +819,15 @@ impl<'tcx> Labels<'_, 'tcx> {
         // writes it, `n.next` for `n: &mut Box<Node>`, never MIR's
         // `(*(*n)).next`: `*n.next` would dereference the field.)
         let implicit = crate::facts::places::auto_derefs(self.tcx, root_ty, projection, true);
+        // (agg1: once the label is words, "field e of the Some payload of
+        // w", a further field or index is words too: `.part` appended would
+        // read as w's field, "… of w.part".)
+        let worded = |l: &str| l.starts_with("the ") || l.starts_with("field ") || l.starts_with("element ");
+        let mut prose = worded(&label);
         for (i, &elem) in projection.iter().enumerate() {
             let base = ty;
             ty = base.projection_ty(self.tcx, elem);
+            prose = prose || worded(&label);
             label = match elem {
                 ProjectionElem::Deref if implicit[i] => continue,
                 ProjectionElem::Deref => format!("(*{label})"),
@@ -829,20 +835,21 @@ impl<'tcx> Labels<'_, 'tcx> {
                 ProjectionElem::Field(field, _) => {
                     if let Some(v) = variant.take() {
                         let v = base.ty.ty_adt_def()?.variant(v);
+                        prose = true;
                         if v.fields.len() == 1 { format!("the {} payload of {label}", v.name) }
                         else { format!("field {} of the {} variant of {label}", v.fields[field].name, v.name) }
                     } else {
                         let field = base.ty.ty_adt_def().map(|a| a.non_enum_variant().fields[field].name.to_string())
                             .unwrap_or_else(|| field.index().to_string());
-                        if label.starts_with("the ") { format!("field {field} of {label}") } else { format!("{label}.{field}") }
+                        if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") }
                     }
                 }
                 // (A call's result, "the value returned by v.get", isn't
                 // indexed as written: `v.get[0]` would read as code.)
-                ProjectionElem::Index(local) if label.starts_with("the ") =>
+                ProjectionElem::Index(local) if prose =>
                     format!("element {} of {label}", self.place(Place::from(local), at, seen.clone())?),
                 ProjectionElem::Index(local) => format!("{label}[{}]", self.place(Place::from(local), at, seen.clone())?),
-                ProjectionElem::ConstantIndex { offset, from_end: false, .. } if label.starts_with("the ") => format!("element {offset} of {label}"),
+                ProjectionElem::ConstantIndex { offset, from_end: false, .. } if prose => format!("element {offset} of {label}"),
                 ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("{label}[{offset}]"),
                 ProjectionElem::ConstantIndex { offset, from_end: true, .. } => crate::facts::places::from_end_element(offset, &label),
                 ProjectionElem::Subslice { from, to, from_end } => if from_end {
