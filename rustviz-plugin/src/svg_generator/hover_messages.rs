@@ -658,7 +658,7 @@ pub fn event_dot_move_into_try(my_name: &str, target: Option<&str>, kind: TryMov
     }
 }
 
-fn returned_value_containing(path: &[crate::facts::value_flow::ReturnPart], mut payload: String) -> String {
+pub(crate) fn returned_value_containing(path: &[crate::facts::value_flow::ReturnPart], mut payload: String) -> String {
     use crate::facts::value_flow::ReturnPart;
     for part in path.iter().rev() {
         payload = match part {
@@ -5222,6 +5222,10 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
             let value = function_result_value(f);
             title = match (inside, wrapped) {
                 (None, Some(w)) if f.mir_result => format!("{styled_to_string} receives {w} holding {value}"),
+                // (agg2: a result the function returns inside what it builds,
+                // `Some(m())`: the caller receives the wrapper.)
+                (None, None) if f.mir_result && matches!(to, ResourceTy::Caller) && !f.result_path.is_empty() =>
+                    format!("{styled_to_string} receives {}", returned_value_containing(&f.result_path, function_result_in_path(f, &f.result_path))),
                 (None, None) if f.mir_result => format!("{styled_to_string} receives {value}"),
                 (None, Some(w)) if f.written.is_some() => format!("Copy of {} into {} held by {}", call_returns(f, "the value"), w, styled_to_string),
                 (None, None) if f.written.is_some() => format!("Copy of {} to {}", call_returns(f, "the value"), styled_to_string),

@@ -1615,16 +1615,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // assigned; `v` is moved into LOG, whose old Vec is dropped, so
         // `v` must not be shown as dropped at the end of main.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-CLAUSE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "COUNTER is a static: it lives for the whole program and is never dropped",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "COUNTER's value is copied",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "COUNTER is assigned a new value",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Move from v to LOG"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "LOG acquires ownership of a new resource; its previous resource (including every String it holds) is dropped",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-CLAUSE)
+            // agg2 (D82.2): stated on the row's mark, else the nearest one ("At L<n>:"), from MIR (`static_statements`)
             "LOG is a static: it lives for the whole program and is never dropped",
             "v's resource is moved",
             "v goes out of scope. No resource is dropped.",
@@ -2843,10 +2843,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "Mutable borrow from COUNTER to r"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "If r holds a borrow affecting COUNTER, that borrow ends here. It no longer restricts access to COUNTER"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-LEND)
-            "COUNTER's value is mutably borrowed by r; COUNTER can't be used while the borrow is live",
+            // agg2 (D82.2, witness ~/rv/cx/cx-rv3-agg2.artifacts/witness/static_mut_borrow.rs: rustc accepts
+            // `COUNTER += 1` while r is live; the borrow checker doesn't track a static mut's borrows):
+            // migrated (D34, contract STATIC.F1: no loan keeps a static borrowed, so the
+            // reference is said, not a borrow); was "COUNTER's value is mutably borrowed by r; COUNTER can't be used while the borrow is live"
+            "r holds a mutable reference to COUNTER",
         ],
         must_not_contain: &[
+            // agg2: false (witness static_mut_borrow.rs)
+            "COUNTER can't be used while the borrow is live",
             "r's mutable borrow ends (what it borrows from isn't shown)",
             "r's mutable borrow of *r ends",
         ],
@@ -10912,7 +10917,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Effects inside an `if` within a chain part last too. Before,
         // the else column showed s and z as untouched.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "s may have been moved: when the condition moves s to take and then turns out false, the else branch runs after that move, so s can't be used here",
             "z may have been assigned a new value: when the condition assigns to z and then turns out false, the else branch runs after that assignment, so here z holds either its previous value or the new one.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag)."
@@ -18108,7 +18113,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1): "u was moved before the loop ended: the condition moves u to first before it can turn out false, so the while loop ends after that move, and u can't be used after the loop"
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "v was moved before the loop ended: the condition moves v to z before it can turn out false, so the while loop ends after that move, and v can't be used after the loop"
             "v goes out of scope. No resource is dropped.",
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "q may have been moved: when the condition moves q to w and then turns out false, the while loop ends after that move, so q can't be used after the loop",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "q acquires ownership of a new resource. Its previous resource is dropped here only if q still holds it (Rust tracks this with a runtime drop flag)."
         ],
@@ -18640,12 +18645,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "ORIGIN.x is copied out of ORIGIN's value"
             "Copy from PRIMES[1] to p",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "PRIMES[1] is copied out of PRIMES's value"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-LEND)
-            "HITS's value is immutably borrowed by fetch_add",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
-            "TOTAL's value is copied",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STATIC-WRITE)
-            "TOTAL is assigned a new value",
+            // agg2 (D82.2): L26 has no mark; homed on the nearest one (p's, L25), "At L26:" (D58.4);
+            // migrated (D34, contract STATIC.F1: a static is never lent); was "HITS's value is immutably borrowed by fetch_add"
+            "At L26: a shared reference to HITS is passed to fetch_add",
+            // agg2 (D82.2): L28 has no mark; homed on the nearest one, "At L28:" (D58.4)
+            "At L28: TOTAL's value is copied",
+            // agg2 (D82.2): L28 has no mark; homed on the nearest one, "At L28:" (D58.4)
+            "At L28: TOTAL is assigned a new value",
             "PRIMES is a static: it lives for the whole program and is never dropped",
         ],
         must_not_contain: &[
@@ -20530,7 +20536,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // says so, as at a let-chain's else branch (#688). main drew the
         // guard's events in its own arm only.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "v may have been borrowed: when the guard on line 5 lends v to push and len and then turns out false, matching goes on with the next pattern. By then, v may have been changed by push.",
             "v goes out of scope. Its resource is dropped.",
         ],
@@ -20550,7 +20556,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // to a variable declared outside the condition … aren't supported yet").
         // Each end's row is pinned by `chain_reference_borrows_end_on_each_path`.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition turned out false before assigning &s to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20579,7 +20585,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // t's loan still ends at the write (`t.push(..)` in the body compiles).
         // main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition turned out false before assigning &s to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20602,7 +20608,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // condition lends it to, #688) and b's ends where the else branch
         // starts. main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the body is skipped but the assignment has happened, so after the if r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition turned out false before assigning &s to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20624,7 +20630,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // use there (`r.push('?')`): using s or t before it is E0499/E0502.
         // main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "r may have been assigned a new reference: when the condition assigns &mut s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the condition assigned &mut s to r before turning out false, s's resource is mutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s can't be used while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer mutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &mut s to r)"
@@ -20645,14 +20651,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // t's loan ends at the write. main refused the program ("match guards
         // that assign a new reference … aren't supported yet").
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "r may have been assigned a new reference: when the guard on line 7 assigns &s to r and then turns out false, matching goes on with the later arms after that assignment, so here r points to s or to t (the borrow checker counts every later arm as one that may run after a failed guard)",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3, witness ~/rv/cx/cx-rv3-agg2.artifacts/witness/guard_arm2.rs: arm 2 is entered only after the guard ran, so r points to s there; the None arm sees t): migrated; was "r may have been assigned a new reference: when the guard on line 7 assigns &s to r and then turns out false, matching goes on with the later arms after that assignment, so here r points to s or to t (the borrow checker counts every later arm as one that may run after a failed guard)"
+            "r was assigned a new reference: this arm is reached only after the guard on line 7 assigns &s to r and turns out false, so here r points to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 turned out false before assigning &s to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the guard on line 7 had assigned &s to r)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends here, so t's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the guard on line 7 had assigned &s to r)"
         ],
         must_not_contain: &[
+            // agg2 (D82.3): false at runtime in arm 2 (witness guard_arm2.rs)
+            "so here r points to s or to t",
             "can't be used after the if",
             "the else branch",
             // #1292: the later arms' dashed rest after r's last use there:
@@ -20666,7 +20675,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the match: s and t stay borrowed through the later arm and after the
         // match, to that read. main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "r may have been assigned a new reference: when the guard on line 7 assigns &s to r and then turns out false, matching goes on with the later arms after that assignment, so here r points to s or to t (the borrow checker counts every later arm as one that may run after a failed guard)",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 turned out false before assigning &s to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
@@ -20902,17 +20911,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // let` chains that assign a new reference … aren't supported yet").
         // Rows: `chain_call_reference_borrows_end_on_each_path`.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "r may have been assigned a new reference: when the condition assigns first(&v) to r and then turns out false, the else branch runs after that assignment, so here r points into v or to t",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3): migrated to the referents the model names (`reference_target_labels`); was "r may have been assigned a new reference: when the condition assigns first(&v) to r and then turns out false, the else branch runs after that assignment, so here r points into v or to t"
+            "r may have been assigned a new reference: when the condition assigns first(&v) to r and then turns out false, the else branch runs after that assignment, so here r points to an element of v or to t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points into v or to t here. If the condition assigned first(&v) to r before turning out false, v's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats v as borrowed either way: v is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points into v or to t here. If the condition turned out false before assigning first(&v) to r, t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so v's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned first(&v) to r)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so t's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned first(&v) to r)"
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "q may have been assigned a new reference: when the condition assigns s.as_str() to q and then turns out false, the else branch runs after that assignment, so here q points into s or into u",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3): migrated to the referents the model names (`reference_target_labels`); was "q may have been assigned a new reference: when the condition assigns s.as_str() to q and then turns out false, the else branch runs after that assignment, so here q points into s or into u"
+            "q may have been assigned a new reference: when the condition assigns s.as_str() to q and then turns out false, the else branch runs after that assignment, so here q points to data within s or to data within u",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "q's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned s.as_str() to q)"
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "p may have been assigned a new reference: when the condition assigns &w[0] to p and then turns out false, the body is skipped but the assignment has happened, so after the if p points into w or to u",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3): migrated to the referents the model names (`reference_target_labels`); was "p may have been assigned a new reference: when the condition assigns &w[0] to p and then turns out false, the body is skipped but the assignment has happened, so after the if p points into w or to u"
+            "p may have been assigned a new reference: when the condition assigns &w[0] to p and then turns out false, the body is skipped but the assignment has happened, so after the if p points to an element of w or to u",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "w's resource may be immutably borrowed by p (p points into w or to u); either way, w is read-only until p's borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "p's borrow ends here, so u's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &w[0] to p)"
         ],
@@ -20928,12 +20940,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // later arm starts with r pointing into v or to t, both borrowed to r's
         // last use there. main refused the program.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "r may have been assigned a new reference: when the guard on line 11 assigns first(&v) to r and then turns out false, matching goes on with the later arms after that assignment, so here r points into v or to t (the borrow checker counts every later arm as one that may run after a failed guard)",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3, witness ~/rv/cx/cx-rv3-agg2.artifacts/witness/guard_arm2.rs: arm 2 is entered only after the guard ran, so r points to s there; the None arm sees t): migrated; was "r may have been assigned a new reference: when the guard on line 11 assigns first(&v) to r and then turns out false, matching goes on with the later arms after that assignment, so here r points into v or to t (the borrow checker counts every later arm as one that may run after a failed guard)"
+            "r was assigned a new reference: this arm is reached only after the guard on line 11 assigns first(&v) to r and turns out false, so here r points to an element of v",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points into v or to t here. If the guard on line 11 turned out false before assigning first(&v) to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends here, so v's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the guard on line 11 had assigned first(&v) to r)"
         ],
         must_not_contain: &[
+            // agg2 (D82.3): false at runtime in arm 2 (witness guard_arm2.rs)
+            "so here r points to an element of v or to t",
             "v may have been immutably borrowed: when the guard on line 11 lends v to first",
             // #1292, as in match_guard_assigns_ref_603.
             "r has no value yet",
@@ -20948,15 +20963,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // after the `if`: c, d and t stay borrowed to that read (`c.push` /
         // `t.push` before it are E0502, after it compile). main refused both.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s, into a or into b",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3): migrated to the referents the model names (`reference_target_labels`); was "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s, into a or into b"
+            "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to data within s, to data within a or to data within b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s, into a or into b here. If the condition turned out false before assigning &s to r, a's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats a as borrowed either way: a is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s, into a or into b here. If the condition turned out false before assigning &s to r, b's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats b as borrowed either way: b is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so a's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so b's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "q may have been assigned a new reference: when the condition assigns longest(&c, &d) to q and then turns out false, the else branch runs after that assignment, so here q points into c, into d or to t",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3): migrated to the referents the model names (`reference_target_labels`); was "q may have been assigned a new reference: when the condition assigns longest(&c, &d) to q and then turns out false, the else branch runs after that assignment, so here q points into c, into d or to t"
+            "q may have been assigned a new reference: when the condition assigns longest(&c, &d) to q and then turns out false, the else branch runs after that assignment, so here q points to data within c, to data within d or to data within t",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "c's resource may be immutably borrowed by q (q points into c, into d or to t); either way, c is read-only until q's borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,R1,R2): "d's resource may be immutably borrowed by q (q points into c, into d or to t); either way, d is read-only until q's borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "q's borrow ends here, so t's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned longest(&c, &d) to q)"
@@ -20974,8 +20991,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // no column. On the else path r points to s or to the literal; s is
         // borrowed to the else's `println!` either way. main refused it.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
-            "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to a string literal",
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
+            // agg2 (D82.3): migrated to the referents the model names (`reference_target_labels`); was "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to s or to a string literal"
+            "r may have been assigned a new reference: when the condition assigns &s to r and then turns out false, the else branch runs after that assignment, so here r points to data within s or to \"hi\"",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to a string literal here. If the condition assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)"
         ],
@@ -21639,10 +21657,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
              w, which k captured, is dropped during the call",
             "m is moved into the call (FnOnce::call_once takes its receiver by value). After the move, m cannot be called again unless it is reinitialized. \
              q, which m captured, is dropped during the call",
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a Some value holding the value m() returns",
+            // agg2 (RESULT-WRAP): the returned call result is named inside the value the caller receives (value flow `returned_paths`), D17 wording; was "The caller receives a Some value holding the value m() returns"
+            "The caller receives a Some value holding the value returned by m",
         ],
         must_not_contain: &[
+            // agg2 (RESULT-WRAP): false: the caller receives the Some value that holds it
+            "The caller receives the value returned by m",
             "f's value is copied",
             "g's value is copied",
             "h's value is copied",
@@ -27889,8 +27909,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the resource an earlier iteration gave m is dropped here first",
             "a later time round",
             // D39/D57: F (left failing): the 'outer loop runs at most once: its only pass breaks 'outer (witness: probes/fh/outer_runs_once.rs: at most 1 pass)
-            // agg1: D, left failing (cluster LOOP-NOTE (D, forbidden hit))
-            "which may run many times",
+            // agg2 (D82.1 = D69.9): retired; "which may run many times" is true of
+            // the control-flow graph the borrow checker uses (labeled()'s outer
+            // loop has a back edge in MIR); it is false only if you know `n`, and
+            // RustViz doesn't evaluate values: "which may run many times"
         ],
     },    TooltipExpect {
         name: "same_line_borrows_1529",
@@ -29262,7 +29284,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // with an or-pattern, a false guard can send matching to the same
         // arm's next alternative.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster COND-EFFECT-WHY)
+            // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             "guard_t may have been immutably borrowed: when the guard on line 13 lends guard_t to store_false and then turns out false, matching goes on with the next pattern",
         ],
         must_not_contain: &["that borrow has ended", "those borrows have ended", "with the later arms"],
@@ -30100,15 +30122,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; MOVEIN.R1): "z acquires ownership of an array with the resource c() returns at index 0"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; MOVEIN.R1): "z acquires ownership of an Ok value holding the resource c() returns"
             "z acquires ownership of the resource c() returns",
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a tuple whose first element is the resource c() returns",
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a Record value with the resource c() returns in field value",
+            // agg2 (RESULT-WRAP): the returned call result is named inside the value the caller receives (value flow `returned_paths`), D17 wording; was "The caller receives a tuple whose first element is the resource c() returns"
+            "The caller receives a tuple whose first element is the resource returned by c",
+            // agg2 (RESULT-WRAP): the returned call result is named inside the value the caller receives (value flow `returned_paths`), D17 wording; was "The caller receives a Record value with the resource c() returns in field value"
+            "The caller receives a Record value with the resource returned by c in field value",
             // D57 (agg1): migrated; the fact is stated in current words; was "The caller receives an Ok value holding the value c() returns"
             "If c() returns Ok, the caller receives an Ok value holding the value inside it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVEIN.R1,R2): "If c() returns Ok, z acquires ownership of the value inside it. Otherwise the `?` exits early."
         ],
         must_not_contain: &[
+            // agg2 (RESULT-WRAP): false: the caller receives the tuple, Record or Ok value that holds it
+            "The caller receives the value returned by c",
             "c's resource is moved to z",
             "c's resource is moved to the caller",
             "Move from c to z",
@@ -30134,8 +30158,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from moved to take",
             // D39/D57: migrated (template D17-returns); was "The caller receives the value answer() returns"
             "The caller receives the value returned by answer",
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a Some value holding a tuple whose second element is the value answer() returns",
+            // agg2 (RESULT-WRAP): the fact is stated on answer's call mark (the transfer census's fold note), in current words; was "The caller receives a Some value holding a tuple whose second element is the value answer() returns"
+            "The value returned by answer is returned to field 1 of the Some payload of the return value for the caller",
             "right's resource is moved to the caller",
             "owned's resource is moved to the caller",
             // D39/D57: retired; covered by the contract census (INIT.R2): "pending's resource is moved into the `?`. If pending is `Ok`, the returned value can be an Ok value holding the value inside it if execution reaches that construction. If pending is `Err`, the `?` returns early."
@@ -30207,8 +30231,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1): "n is initialized with the value Make() returns, converted to u8"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE,TRANSFER; COPY.R1,R3; INIT.R1): "n is initialized with a copy of the value pointed to by the reference inside the Option MakeRef() returns"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE): "Copy of the value pointed to by the reference inside the Option MakeRef() returns to n"
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a tuple whose first element is the value answer() returns",
+            // agg2 (RESULT-WRAP): the fact is stated on answer's call mark (the transfer census's fold note), in current words; was "The caller receives a tuple whose first element is the value answer() returns"
+            "answer: The value returned by answer is returned to field 0 of the return value for the caller",
             // D39/D57: retired; covered by the contract census (INIT.R2): "a's resource is moved into the `?`. If a is `Ok`, the returned value can be an Ok value holding a Pair value with the value inside it in field 0 if execution reaches that construction. If a is `Err`, the `?` returns early."
         ],
         must_not_contain: &[
@@ -30239,15 +30263,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // payload, a generic result can be u32, and Mutex owns a std
         // synchronization primitive regardless of the target's drop glue.
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a tuple whose first element is the value empty() returns",
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a tuple whose first element is the value generic() returns",
-            // D39/D57: R-required (left failing; agg1 class B, cluster RESULT-WRAP)
-            "The caller receives a Some value holding the resource c() returns",
+            // agg2 (RESULT-WRAP): the returned call result is named inside the value the caller receives (value flow `returned_paths`), D17 wording; was "The caller receives a tuple whose first element is the value empty() returns"
+            "The caller receives a tuple whose first element is the value returned by empty",
+            // agg2 (RESULT-WRAP): the returned call result is named inside the value the caller receives (value flow `returned_paths`), D17 wording; was "The caller receives a tuple whose first element is the value generic() returns"
+            "The caller receives a tuple whose first element is the value returned by generic",
+            // agg2 (RESULT-WRAP): the returned call result is named inside the value the caller receives (value flow `returned_paths`), D17 wording; a Mutex<u32> is a value, not a resource, under D70/D72.2 (std locks follow Linux drop glue; `always_needs_drop` is false); was "The caller receives a Some value holding the resource c() returns"
+            "The caller receives a Some value holding the value returned by c",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT): "Move from make to the caller. The caller receives a tuple whose first element is the resource make() returns"
         ],
         must_not_contain: &[
+            // agg2 (RESULT-WRAP): false: the caller receives the Some value that holds it
+            "The caller receives the value returned by c",
             "the resource empty() returns",
             "the resource generic() returns",
             "a Some value holding the value c() returns",

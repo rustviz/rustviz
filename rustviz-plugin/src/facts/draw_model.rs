@@ -1502,27 +1502,117 @@ pub(crate) struct LoopSpan {
 #[derive(Clone, Debug)]
 pub(crate) struct GuardUse { pub lender: Local, pub mutable: bool, pub to: Option<String> }
 
-/// lfQ: every match guard of the body (not in a closure), with the row of
-/// the arm after it: the arm matching goes on with when the guard is false.
-pub(crate) fn guard_falls(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> Vec<(rustc_span::Span, usize)> {
-    struct V<'tcx> { tcx: TyCtxt<'tcx>, out: Vec<(rustc_span::Span, usize)> }
+/// D82.3: where a test leads when it turns out false after an effect of
+/// the test itself that lasts: the next arm after a match guard (`Guard`,
+/// with the guard's row), the `else` branch of an `if`, the code after an
+/// `if` with no `else`, or the code after a `while` loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CondPath { Guard(usize), Else, NoElse, While }
+
+/// D82.3 (lfQ's guard notes, generalized): a test that can turn out false
+/// after it moved, lent or reassigned a place. `uses`: the loans of
+/// places it passes to calls (match guards only; a let-chain's are the
+/// walk's `ChainFailUse` notes). `moves`: each place it moves, with where
+/// to (`Fact::Move`'s `to`). `repoints`: each reference it gives a new
+/// referent, with the assigned expression as written. All read from the
+/// MIR facts whose source span lies in the test.
+#[derive(Clone, Debug)]
+pub(crate) struct CondFall {
+    pub path: CondPath,
+    pub fail_row: usize,
+    pub uses: Vec<GuardUse>,
+    pub moves: Vec<(String, String)>,
+    pub repoints: Vec<(String, Option<String>, BTreeSet<usize>)>,
+}
+
+/// D82.3: what a test that turned out false had done to one place, for
+/// the place's mark where the false path goes on (`CondFall`).
+#[derive(Clone, Debug, Default)]
+pub struct CondWhy {
+    /// The test's path: `None` reads as a match guard's on its row.
+    pub path: Option<CondPathKind>,
+    /// The guard's row (`CondPathKind::Guard`).
+    pub guard_row: usize,
+    /// Per loan of the place the test passed to a call: mutable, and the
+    /// callee (`None`: the place's own call, as its receiver).
+    pub uses: Vec<(bool, Option<String>)>,
+    /// Where the test moved the place (`take`, `w`).
+    pub moved_to: Vec<String>,
+    /// The test gave the reference a new referent: the expression assigned
+    /// as written, if known, and the locals its new loans lend (the
+    /// `Fact::Repoint`'s `new`).
+    pub repoint: Option<(Option<String>, BTreeSet<usize>)>,
+}
+
+/// `CondPath` without its row, for the mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CondPathKind { Guard, Else, NoElse, While }
+
+/// D82.3: every test of the body (not in a closure) that can turn out
+/// false and send control elsewhere: a match guard (to the next arm's
+/// row), an `if`'s condition (to its `else`'s row, or with no `else` to
+/// the row where the `if` ends) and a `while`'s condition (to the row
+/// where the loop ends). Each with the test's span.
+pub(crate) fn cond_falls(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> Vec<(rustc_span::Span, usize, CondPath)> {
+    use rustc_hir::{ExprKind, LoopSource};
+    struct V<'tcx> { tcx: TyCtxt<'tcx>, out: Vec<(rustc_span::Span, usize, CondPath)>, whiles: Vec<rustc_hir::HirId> }
     impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
         fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            if let rustc_hir::ExprKind::Closure(..) = e.kind { return; }
-            if let rustc_hir::ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) = e.kind {
-                for pair in arms.windows(2) {
-                    let (Some(guard), next) = (pair[0].guard, &pair[1]) else { continue };
-                    if guard.span.from_expansion() { continue; }
-                    let row = self.tcx.sess.source_map().lookup_char_pos(next.pat.span.source_callsite().lo()).line;
-                    self.out.push((guard.span, row));
+            if let ExprKind::Closure(..) = e.kind { return; }
+            let line = |pos| self.tcx.sess.source_map().lookup_char_pos(pos).line;
+            match e.kind {
+                ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => {
+                    for pair in arms.windows(2) {
+                        let (Some(guard), next) = (pair[0].guard, &pair[1]) else { continue };
+                        if guard.span.from_expansion() { continue; }
+                        let row = line(next.pat.span.source_callsite().lo());
+                        self.out.push((guard.span, row, CondPath::Guard(line(guard.span.lo()))));
+                    }
+                }
+                // (A `while`'s desugared `if cond { body } else { break }`:
+                // its false path leaves the loop.)
+                ExprKind::Loop(block, _, LoopSource::While, _) if !e.span.source_callsite().from_expansion() => {
+                    if let Some(ExprKind::If(cond, ..)) = block.expr.map(|x| &x.kind) {
+                        self.whiles.push(block.expr.unwrap().hir_id);
+                        self.out.push((cond.span, line(e.span.source_callsite().hi()), CondPath::While));
+                    }
+                }
+                ExprKind::If(cond, _, els) if !self.whiles.contains(&e.hir_id) && !e.span.from_expansion() && !cond.span.from_expansion() => {
+                    match els {
+                        Some(els) => self.out.push((cond.span, line(els.span.lo()), CondPath::Else)),
+                        None => self.out.push((cond.span, line(e.span.hi()), CondPath::NoElse)),
+                    }
+                }
+                _ => {}
+            }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    let mut v = V { tcx, out: Vec::new(), whiles: Vec::new() };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
+    v.out
+}
+
+/// D82.3: the assigned expression of the assignment `at` (a MIR statement
+/// inside `cond`) as written: the right side of the HIR assignment whose
+/// span holds the statement's.
+fn assigned_expr(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, cond: rustc_span::Span, at: rustc_span::Span) -> Option<String> {
+    struct V { cond: rustc_span::Span, at: rustc_span::Span, out: Option<(rustc_span::Span, rustc_span::Span)> }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            if let rustc_hir::ExprKind::Assign(_, rhs, _) = e.kind {
+                // (The innermost assignment holding the statement.)
+                if self.cond.contains(e.span) && e.span.contains(self.at) && self.out.is_none_or(|(o, _)| o.contains(e.span)) {
+                    self.out = Some((e.span, rhs.span));
                 }
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }
     }
-    let mut v = V { tcx, out: Vec::new() };
+    let mut v = V { cond, at, out: None };
     rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
-    v.out
+    let (_, rhs) = v.out?;
+    tcx.sess.source_map().span_to_snippet(rhs).ok().filter(|s| !s.contains('\n'))
 }
 
 pub(crate) fn body_loops(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> Vec<LoopSpan> {
@@ -1651,10 +1741,9 @@ pub(crate) struct Routes {
     pub exit_rows: BTreeMap<usize, usize>,
     /// The body's loops (`body_loops`).
     pub loops: Vec<LoopSpan>,
-    /// lfQ: for each match guard, its row, the row of the next arm (where
-    /// matching goes on when the guard turns out false), and the loans it
-    /// issues.
-    pub guard_falls: Vec<(usize, usize, Vec<GuardUse>)>,
+    /// lfQ, D82.3: each test that can turn out false after an effect of its
+    /// own (`CondFall`).
+    pub cond_falls: Vec<CondFall>,
     /// The calls that run and never return (no normal successor: a
     /// `panic!`, `process::exit`, a `-> !` function), by row, with the
     /// callee as written, the call's location, and whether the callee is
@@ -3208,10 +3297,10 @@ pub(crate) struct ModelBoundary {
     /// That call's MIR location, and whether it starts a panic.
     #[serde(skip)]
     pub never_returns: Option<(rustc_middle::mir::Location, bool)>,
-    /// lfQ (`guard_fail`): the guard's row and, per loan it issued of the
-    /// place, whether it is mutable and what it goes to (`None`: the place's
-    /// own call, `f(n)`, as its receiver; else the callee).
-    pub guard_uses: Option<(usize, Vec<(bool, Option<String>)>)>,
+    /// lfQ, D82.3 (`guard_fail`, or a mark already on the row): what a test
+    /// that turned out false before this row did to the place (`CondWhy`).
+    #[serde(skip)]
+    pub cond_why: Option<CondWhy>,
     /// Task A: the boundary's sites in the body's arena, in phase order (a
     /// sample's input, its effects in MIR order, its output; one site for
     /// a structural or control boundary).
@@ -3223,7 +3312,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, guard_uses: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }
     }
 }
 
@@ -9302,9 +9391,12 @@ impl BodyModel {
             }
         }
         routes.loops = body_loops(tcx, function.body.expect_local());
-        routes.guard_falls = guard_falls(tcx, function.body.expect_local()).into_iter().map(|(guard, row)| {
-            let guard_row = tcx.sess.source_map().lookup_char_pos(guard.lo()).line;
-            let uses = facts.loans.iter().filter(|info| info.runs && info.issue.is_some_and(|at| guard.contains(body.source_info(at).span)))
+        let def_id = function.body.expect_local();
+        routes.cond_falls = cond_falls(tcx, def_id).into_iter().map(|(guard, row, path)| {
+            // (A let-chain's or `while`'s loans passed to calls are stated
+            // by the walk's notes; only a guard's are read here.)
+            let uses = facts.loans.iter().filter(|info| matches!(path, CondPath::Guard(_))
+                    && info.runs && info.issue.is_some_and(|at| guard.contains(body.source_info(at).span)))
                 .filter_map(|info| {
                     let lender = info.lender_local?;
                     // (A loan of the place itself, not of what it points to.)
@@ -9349,7 +9441,47 @@ impl BodyModel {
                     let to = if own_call { None } else { Some(callee_name(tcx, func, *fn_span)?) };
                     Some(GuardUse { lender, mutable: info.kind == "mut", to })
                 }).collect();
-            (guard_row, row, uses)
+            // (The moves and new referents the test's own code makes, by
+            // their MIR sites, D82.3.)
+            let inside = |ev: &Ev| guard.contains(body.source_info(ev.occurrence.at).span);
+            let mut moves = Vec::new();
+            let mut repoints = Vec::new();
+            // (A test after `at` that can turn out false when it runs: a
+            // switch of the test's own code reachable from it, other than one
+            // on the variant of a value the test just built, `let Some(z) =
+            // Some(k)`, which always matches.)
+            let fails_after = |at: rustc_middle::mir::Location| {
+                let built = |local: Local| body.basic_blocks.iter().flat_map(|d| &d.statements).any(|st| matches!(&st.kind,
+                    StatementKind::Assign(a) if a.0.as_local() == Some(local) && matches!(a.1, Rvalue::Aggregate(..))));
+                let known = |block: rustc_middle::mir::BasicBlock| match &body[block].terminator().kind {
+                    TerminatorKind::SwitchInt { discr, .. } => discr.place().and_then(|d| body[block].statements.iter().rev().find_map(|st| match &st.kind {
+                        StatementKind::Assign(a) if a.0 == d => match &a.1 { Rvalue::Discriminant(p) => Some(p.projection.is_empty() && built(p.local)), _ => Some(false) },
+                        _ => None,
+                    })).unwrap_or(false),
+                    _ => true,
+                };
+                let mut seen = BTreeSet::new();
+                let mut todo = vec![at.block];
+                while let Some(block) = todo.pop() {
+                    if !seen.insert(block) || !guard.contains(body.source_info(body.terminator_loc(block)).span) && block != at.block { continue; }
+                    if matches!(body[block].terminator().kind, TerminatorKind::SwitchInt { .. }) && !known(block) { return true; }
+                    todo.extend(body[block].terminator().successors());
+                }
+                false
+            };
+            for ev in facts.rows.iter().flat_map(|r| &r.facts).filter(|ev| inside(ev)) {
+                match &ev.fact {
+                    Fact::Move { path, to, in_macro: None } if !moves.contains(&(path.clone(), to.clone())) && fails_after(ev.occurrence.at) =>
+                        moves.push((path.clone(), to.clone())),
+                    Fact::Repoint { holder, new, .. } if !repoints.iter().any(|(h, _, _): &(String, Option<String>, BTreeSet<usize>)| h == holder) => {
+                        let span = body.source_info(ev.occurrence.at).span;
+                        let lenders = facts.loans.iter().filter(|l| new.contains(&l.loan)).filter_map(|l| l.lender_local).map(|l| l.as_usize()).collect();
+                        repoints.push((holder.clone(), assigned_expr(tcx, def_id, guard, span), lenders));
+                    }
+                    _ => {}
+                }
+            }
+            CondFall { path, fail_row: row, uses, moves, repoints }
         }).collect();
         // geoM (M1): an arm of a loop's test (a `for`'s or `while`'s body)
         // whose written exits are all `break`s: its path goes on past the
@@ -12451,25 +12583,55 @@ impl BodyModel {
                 boundaries.push(ModelBoundary { row: sp.from, leg: sp.leg.clone(), structure: "join", changed: true, point, branch, looped, looped_exit, sites: vec![site], ..Default::default() });
             }
         }
-        // lfQ (D44): a guard that borrows the place (`Some(n) if f(n)`) and
-        // turns out false sends matching on to the next arm: that arm's first
-        // row, on its lane, says what the guard may have done to the place
-        // (the walk's failed-guard note). A mark of its own there when the
-        // place has none on that row and lane.
-        for (guard_row, next_row, uses) in &routes.guard_falls {
-            let mut mine: Vec<(bool, Option<String>)> = uses.iter().filter(|u| locals.contains(&u.lender)).map(|u| (u.mutable, u.to.clone())).collect();
-            mine.dedup();
-            if mine.is_empty() { continue; }
-            for pb in plan_branches.values().filter(|pb| pb.forks) {
-                for arm in pb.arms.iter().filter(|a| a.rows.is_some_and(|(from, _)| from == *next_row)) {
-                    let Some(leg) = arm.legs.first() else { continue };
-                    let lane = lane_of(&plan_branches, leg, *next_row, true);
-                    if boundaries.iter().any(|b| b.row == *next_row && lane_of(&plan_branches, &b.leg, b.row, true) == lane) { continue; }
-                    let Some(span) = lanes.get(&lane).and_then(|l| l.spans.iter().find(|sp| sp.from <= *next_row && sp.to > *next_row)) else { continue };
-                    let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
-                    let site = arena.derived(place_ix, "guard_fail", span.sites.from, route, *next_row);
-                    boundaries.push(ModelBoundary { row: *next_row, leg: span.leg.clone(), structure: "guard_fail", guard_uses: Some((*guard_row, mine.clone())), sites: vec![site], ..Default::default() });
+        // lfQ (D44), D82.3: a test that moves, lends or gives a reference a
+        // new referent and then turns out false (a match guard, an `if`'s or a
+        // `while`'s condition) sends control on with that effect done: where
+        // the false path goes on (the next arm, the `else`, past the `if` or
+        // the loop), the place's mark on that row and lane says why the place
+        // holds what it holds there. A mark of its own there when the place
+        // has none on that row and lane.
+        for fall in &routes.cond_falls {
+            let row = fall.fail_row;
+            let mut uses: Vec<(bool, Option<String>)> = fall.uses.iter().filter(|u| locals.contains(&u.lender)).map(|u| (u.mutable, u.to.clone())).collect();
+            uses.dedup();
+            let part = |path: &str| path == name || path.strip_prefix(name).is_some_and(|rest| rest.starts_with(['.', '[']));
+            let mut moved_to: Vec<String> = fall.moves.iter().filter(|(path, _)| part(path)).map(|(_, to)| to.trim_end_matches("()").to_owned()).collect();
+            moved_to.dedup();
+            let repoint = fall.repoints.iter().find(|(holder, _, _)| holder == name).map(|(_, rhs, lenders)| (rhs.clone(), lenders.clone()));
+            if uses.is_empty() && moved_to.is_empty() && repoint.is_none() { continue; }
+            let (path, guard_row) = match fall.path {
+                CondPath::Guard(line) => (CondPathKind::Guard, line),
+                CondPath::Else => (CondPathKind::Else, 0),
+                CondPath::NoElse => (CondPathKind::NoElse, 0),
+                CondPath::While => (CondPathKind::While, 0),
+            };
+            // (The lanes the false path goes on on: an arm that starts on the
+            // row, the next arm's or the `else`'s; else a lane through it.)
+            let mut lanes_at: Vec<String> = plan_branches.values().filter(|pb| pb.forks).flat_map(|pb| &pb.arms)
+                .filter(|a| matches!(path, CondPathKind::Guard | CondPathKind::Else) && a.rows.is_some_and(|(from, _)| from == row))
+                .filter_map(|a| a.legs.first()).map(|leg| lane_of(&plan_branches, leg, row, true)).collect();
+            if lanes_at.is_empty() {
+                lanes_at = lanes.iter().filter(|(_, l)| l.spans.iter().any(|sp| sp.from <= row && sp.to > row)).map(|(lane, _)| lane.clone()).collect();
+            }
+            lanes_at.sort();
+            lanes_at.dedup();
+            for lane in lanes_at {
+                let Some(span) = lanes.get(&lane).and_then(|l| l.spans.iter().find(|sp| sp.from <= row && sp.to > row)) else { continue };
+                // (A move explains only a place that may have been moved there:
+                // the paths that failed the test before it left it whole.)
+                let moved_to = if span.state.init == "maybe" { moved_to.clone() } else { Vec::new() };
+                if uses.is_empty() && moved_to.is_empty() && repoint.is_none() { continue; }
+                let why = CondWhy { path: Some(path), guard_row, uses: uses.clone(), moved_to, repoint: repoint.clone() };
+                // (The place's mark already on the row and lane says it.)
+                let here: Vec<usize> = boundaries.iter().enumerate()
+                    .filter(|(_, b)| b.row == row && lane_of(&plan_branches, &b.leg, b.row, true) == lane).map(|(i, _)| i).collect();
+                if let Some(&i) = here.iter().find(|&&i| boundaries[i].structure == "join").or(here.first()) {
+                    boundaries[i].cond_why = Some(why);
+                    continue;
                 }
+                let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
+                let site = arena.derived(place_ix, "guard_fail", span.sites.from, route, row);
+                boundaries.push(ModelBoundary { row, leg: span.leg.clone(), structure: "guard_fail", cond_why: Some(why), sites: vec![site], ..Default::default() });
             }
         }
         // A call that never returns, on the row a lane's line ends on with
