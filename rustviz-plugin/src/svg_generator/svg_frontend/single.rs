@@ -1932,7 +1932,12 @@ pub(crate) fn single_body<'tcx>(
             let running = crate::facts::draw_model::running_blocks(tcx, body);
             body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb))
                 .filter_map(|(bb, data)| match &data.terminator().kind {
-                    rustc_middle::mir::TerminatorKind::Call { target: None, func, .. } => crate::facts::callee_divergence(tcx, func)
+                    // (A function or closure of the student's crate, whose body
+                    // says how it leaves: a call of `process::exit` itself keeps
+                    // R12's and the never-returning call's own words.)
+                    rustc_middle::mir::TerminatorKind::Call { target: None, func, .. } if func.const_fn_def().is_some_and(|(def, args)| def.is_local()
+                        || args.types().next().is_some_and(|t| matches!(t.kind(), rustc_middle::ty::TyKind::Closure(id, _) if id.is_local()))) =>
+                        crate::facts::callee_divergence(tcx, func)
                         .filter(|k| *k != crate::facts::Divergence::Panics).map(|k| (body.terminator_loc(bb), k)),
                     _ => None,
                 }).collect()
@@ -5295,8 +5300,8 @@ fn model_arrow_events(
                         let more = if body.model.return_is_ref { ". The caller receives a reference, so the borrow continues." } else { "" };
                         titles.insert(id, format!("{}{more}", clauses.join("; ")));
                     } else if let Some(title) = titles.get(&id).cloned() {
-                        let paths: BTreeSet<_> = body.model.return_paths.iter().filter(|path|
-                            recs.iter().any(|r| r.at.as_deref() == Some(format!("{:?}", path.at).as_str())))
+                        let paths: BTreeSet<_> = body.model.return_paths.iter().filter(|path| path.own
+                            && recs.iter().any(|r| r.at.as_deref() == Some(format!("{:?}", path.at).as_str())))
                             .map(|path| path.leg.as_str()).collect();
                         if paths.iter().any(|leg| !leg.is_empty()) {
                             titles.insert(id, paths.into_iter().map(|leg| on_path(body, leg, title.clone())).collect::<Vec<_>>().join("; "));
@@ -8047,6 +8052,11 @@ fn never_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
     let mut out: Vec<(usize, String, String)> = Vec::new();
     for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb)) {
         let rustc_middle::mir::TerminatorKind::Call { target: None, func, fn_span, .. } = &data.terminator().kind else { continue };
+        // (A function or closure of the student's crate: a call of the
+        // standard library's `process::exit` says it on its own marks, R12.)
+        let ours = func.const_fn_def().is_some_and(|(def, args)| def.is_local()
+            || args.types().next().is_some_and(|t| matches!(t.kind(), rustc_middle::ty::TyKind::Closure(id, _) if id.is_local())));
+        if !ours { continue; }
         let Some(kind) = crate::facts::callee_divergence(tcx, func).filter(|k| *k != crate::facts::Divergence::Panics) else { continue };
         let at = body.terminator_loc(bb);
         let call = crate::facts::draw_model::written_call(tcx, func, *fn_span);
@@ -8760,6 +8770,16 @@ impl<'a> Ctx<'a> {
     fn consumer_words(&self, b: &ModelBoundary, role: Fx) -> Option<String> {
         use crate::facts::draw_model::transfer_census::Consumer;
         let occurrences: Vec<_> = b.occurrences.iter().filter(|o| o.id.role == role).map(|o| o.id.occurrence).collect();
+        // (agg4, COPY-DEST: a copy into a macro's own binding, `dbg!(x)`,
+        // has no inventory destination; its arrow record, by the same MIR
+        // effect, names the macro it goes into, as a move's does.)
+        if role == Fx::Copy {
+            let ids: Vec<_> = b.occurrences.iter().filter(|o| o.id.role == role).map(|o| &o.id).collect();
+            if let Some(name) = self.body.model.arrow_records.iter().filter(|r| r.effect.as_ref().is_some_and(|e| ids.contains(&e)))
+                .filter_map(|r| r.destination_label.as_deref()).find(|m| m.ends_with('!') && !m.contains(' ')) {
+                return Some(name.to_owned());
+            }
+        }
         let item = self.body.model.transfer_inventory.iter().find(|i| i.id.role == role && occurrences.contains(&i.id.occurrence)
             && match &i.id.slot {
                 crate::facts::draw_model::EffectSlot::Place(p) => self.place.locals.contains(&p.local),
@@ -11459,7 +11479,7 @@ impl<'a> Ctx<'a> {
                         let stored: BTreeSet<&String> = self.body.model.arrow_records.iter()
                             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
-                            .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
+                            .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan))).flatten()
                             .filter(|(receiver, callee)| receiver != name && holder.strip_suffix("()")
                                 .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str())))
                             .map(|(receiver, _)| receiver).collect();
@@ -11470,13 +11490,20 @@ impl<'a> Ctx<'a> {
                         // (tr2: a call whose result keeps the borrow, by its
                         // signature, passed straight to one that stores it in
                         // its receiver: `w.push(first(rx))`.)
-                        let passed_on: BTreeSet<(&String, &String)> = self.body.model.arrow_records.iter()
+                        // (agg4: never where the lending call itself stores the
+                        // reference, `v.store(&mut j, &k)`: what store returns
+                        // keeps nothing; a later call that stores v's reference,
+                        // `out.push(first(&v))`, is that call's.)
+                        let passed_on: BTreeSet<(&String, &String)> = if stored.is_empty() { self.body.model.arrow_records.iter()
                             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
                             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
+                            .filter(|stores| !stores.iter().any(|(_, callee)| holder.strip_suffix("()")
+                                .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str()))))
+                            .flatten()
                             .filter(|(receiver, callee)| receiver != name && holder.strip_suffix("()")
                                 .is_some_and(|h| h.rsplit("::").next() != Some(callee.as_str())))
-                            .map(|(receiver, callee)| (receiver, callee)).collect();
+                            .map(|(receiver, callee)| (receiver, callee)).collect() } else { BTreeSet::new() };
                         if let ([(receiver, callee)], Some(call)) = (passed_on.iter().collect::<Vec<_>>().as_slice(), holder.strip_suffix("()")) {
                             let call = call.rsplit("::").next().unwrap_or(call);
                             let text = format!("The value {} returns keeps this borrow; {} stores it in {}, so the borrow lasts while {} is in use",

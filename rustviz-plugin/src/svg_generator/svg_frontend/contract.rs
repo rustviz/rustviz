@@ -2543,7 +2543,11 @@ fn param_arrival(body: &SingleBody, panel: &dyn Fn(usize) -> Option<usize>, row:
 fn stored_keepers(body: &SingleBody, row: usize, to: &str, loan: Option<usize>) -> Vec<String> {
     // (Only the call this borrow goes to on its row: a later call that
     // stores what holds the reference, `vr.push(r)`, is that call's.)
-    if let Some((receiver, _)) = loan.filter(|_| to.ends_with("()")).and_then(|l| body.model.stored_in_receiver.get(&l)) {
+    // (agg4: the store by the call this borrow goes to, `to`, where the loan
+    // is stored more than once; else the last, as before.)
+    let call = to.strip_suffix("()").map(|c| c.rsplit("::").next().unwrap_or(c));
+    if let Some((receiver, _)) = loan.filter(|_| to.ends_with("()")).and_then(|l| body.model.stored_in_receiver.get(&l))
+        .and_then(|stores| stores.iter().find(|(_, callee)| Some(callee.as_str()) == call).or(stores.last())) {
         return endpoint(receiver).into_iter().collect();
     }
     let Some((_, targets)) = super::deref_store_targets(body, to, row) else { return Vec::new() };

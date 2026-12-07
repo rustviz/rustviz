@@ -10,6 +10,12 @@ pub(crate) struct ReturnPath {
     pub leg: String,
     #[serde(skip)]
     pub arguments: BTreeSet<Option<Local>>,
+    /// agg4: the path is the store's own sample's, not the block's next
+    /// sample's (`returns`' fallback). Only a path of its own qualifies a
+    /// return arrow's title; the fallback's leg can be a loop's exit, which
+    /// has no words ("On this control-flow path").
+    #[serde(skip)]
+    pub own: bool,
 }
 
 pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Vec<ReturnPath> {
@@ -35,9 +41,10 @@ pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                 SegmentPoint::After(l) => (l.statement_index, 1),
                 SegmentPoint::Edge { from, .. } => (from.statement_index, 2),
             }).into_iter().collect::<Vec<_>>();
-            let samples = if own.is_empty() { later() } else { own };
+            let mine = !own.is_empty();
+            let samples = if mine { own } else { later() };
             for sample in samples {
-                out.push(ReturnPath { at, row: sample.row, leg: leg_label(&sample.leg), arguments: arguments.clone() });
+                out.push(ReturnPath { at, row: sample.row, leg: leg_label(&sample.leg), arguments: arguments.clone(), own: mine });
             }
         }
     }

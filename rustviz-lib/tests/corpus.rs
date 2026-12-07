@@ -2298,8 +2298,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to r"
             "r's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the value",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Move from c to dbg!"
-            // D39/D57: R-required (left failing; agg1 class B, cluster COPY-DEST)
-            "Copy from x to dbg!",
+            // agg4 (COPY-DEST): `dbg!(x)` copies x into the macro's own binding; the copy's arrow record names the macro
+            // (as the move's does: "c's value is moved to dbg!"). No arrow: dbg! has no column (D43). Was "Copy from x to dbg!".
+            "x's value is copied into dbg!",
             "c goes out of scope",
             // `write!(f, …)` inside the Debug impl: f is borrowed
             // mutably by write_fmt, self.w is read.
@@ -13861,9 +13862,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // agg4 (TIED-UNRETURNED): `both`'s If arm returns `&self.s` as `&str` through `Deref::deref`, `_0 = &(*_5)`: that store now
             // has its return path. Worded with its path, as the sibling pins were migrated (D57); was "other isn't returned on this path. …".
             "On the If path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
-            // agg4: the same for `by_match`'s `0 =>` arm and `pick`'s Else arm.
+            // agg4: the same for `by_match`'s `0 =>` arm and `pick`'s Else arm (`&mut self.s` / `other`).
             "On the 0 path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
-            "On the Else path: self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            "On the Else path: self isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
             // D57 (agg1): migrated; the fact is stated in current words; was "self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
             "On the Else path: self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,H1): "other's immutable borrow ends"
@@ -29727,10 +29728,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "known_bugs/1732_stored_loan_kinds",
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "push stores a shared reference in dest (dest isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of d live",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "store stores a shared reference in v (v isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of k live",
+            // agg4 (A, D57): the fact is stated in current words on d's lend: `choose`'s result, which can refer to d,
+            // is passed on (through `id`) to push, which stores it in dest. Was "push stores a shared reference in dest (dest
+            // isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of d live".
+            "The value choose returns keeps this borrow; push stores it in dest, so the borrow lasts while dest is in use",
+            // agg4: `v.store(&mut j, &k)` stores the references in v itself (store returns `()`): `stored_in_receiver`
+            // kept only the last call that stores a loan (`out.push(first(&v))`), so k's and j's dots said "The value store
+            // returns keeps this borrow; push stores it in out", which is false. Was "store stores a shared reference in v
+            // (v isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of k live".
+            "store stores the new reference in v",
             // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
             "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p live",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
@@ -29743,6 +29749,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the mutable borrow of k live",
             "the mutable borrow of s live",
             "the mutable borrow of t live",
+            // agg4: store returns `()`; it stores the references in v itself.
+            "The value store returns keeps this borrow",
         ],
     },
     TooltipExpect {
