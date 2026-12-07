@@ -875,8 +875,13 @@ pub(super) fn resolve<'tcx>(
         // call until it returned, and its own loan ends with that reborrow.
         // The holder acts on this mark, the end of its lend, as a call that
         // reads it on its own row does: not D12's dead holder.)
-        let lent_ends_here = ending.iter().any(|&other| other != loan && facts.loans.iter().any(|o| o.loan == other
-            && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())));
+        // (Only a reborrow no variable holds, the call's own argument, on
+        // the call's return edge: one a variable keeps, `result =
+        // longest(.., s)`, ends where that variable stops, not here.)
+        let returns_here = at == body.terminator_loc(at.block) && matches!(&body[at.block].terminator().kind,
+            TerminatorKind::Call { target: Some(target), .. } if ev.occurrence.successor == Some(target.start_location()));
+        let lent_ends_here = returns_here && ending.iter().any(|&other| other != loan && facts.loans.iter().any(|o| o.loan == other
+            && o.holders.is_empty() && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())));
         let used_on_edge = last == Some(at) || read_after || dropped_here || read_on_mark || overwritten || lent_ends_here;
         let available = release_holder(facts, &place).is_some() && (installed || has_value
             && used_on_edge);
