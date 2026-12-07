@@ -8991,7 +8991,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     // A line can have contributions from several paths. Only mark it
     // unreachable if none of its MIR locations execute.
-    let run_lines: BTreeSet<usize> = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block)).map(|(_, r)| *r).collect();
+    let mut run_lines: BTreeSet<usize> = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block)).map(|(_, r)| *r).collect();
+    // vfix8: a loop's back edge that runs jumps back at the loop's closing
+    // `}`: its `goto` (to a block that dominates it) spans the whole loop,
+    // and the drawing shows the jump there (the loop's end mark). The row
+    // model puts a jump on the row its path had reached (`is_jump`), so
+    // without this a `while true` whose exit never runs would count that
+    // `}` row as code that never runs, with the exit's own storage ends.
+    {
+        let dominators = body.basic_blocks.dominators();
+        run_lines.extend(body.basic_blocks.iter_enumerated()
+            .filter(|(bb, data)| !data.is_cleanup && executes_at(*bb))
+            .filter(|(bb, data)| matches!(data.terminator().kind, TerminatorKind::Goto { target } if dominators.dominates(target, *bb)))
+            .map(|(bb, _)| cx.r.line_hi(cx.r.span_of(body.terminator_loc(bb)))));
+    }
     // geoX (M3): the body's one dead-region set. The blocks the borrow
     // checker checks that never run: past a constant `switchInt` edge or a
     // pattern that can't fail (`FalseEdge`'s imaginary target), both left
@@ -9005,8 +9018,18 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .map(|(_, r)| *r)
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
-    let dead_regions = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
+    let mut dead_regions = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
         &|span| cx.r.line_lo(span));
+    // vfix7: the code inside those regions that no path reaches even in
+    // the borrow checker's CFG (after a diverging expression): not in this
+    // body at all, so the borrow checker doesn't check it. From the MIR as
+    // built, before `SimplifyCfg` removed it.
+    let unreachable_lines: BTreeSet<usize> = super::notes::unreachable_built_spans(def_id.expect_local()).into_iter()
+        .map(|span| cx.r.line_lo(span))
+        .filter(|r| *r >= first_line && *r <= last_line)
+        .collect();
+    let code_rows: BTreeSet<usize> = cx.rows.row.values().copied().collect();
+    super::notes::with_unreachable(&mut dead_regions, &unreachable_lines, &code_rows);
     // lfI (K13): the rows where such blocks share the row with code that
     // runs: each row its own region (a run line between two splits them).
     // (Code the student wrote that does something: an assignment or a
@@ -9022,9 +9045,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .map(|(_, r)| *r)
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
-    let partly_dead = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
+    let mut partly_dead = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
         &|span| cx.r.line_lo(span)).into_iter().flat_map(|r| (r.rows.0..=r.rows.1).filter(|row| partly_dead_lines.contains(row))
-            .map(move |row| super::notes::DeadRegion { rows: (row, row), cause: r.cause }).collect::<Vec<_>>()).collect::<Vec<_>>();
+            .map(move |row| super::notes::DeadRegion { rows: (row, row), cause: r.cause, unreachable: Vec::new() }).collect::<Vec<_>>()).collect::<Vec<_>>();
+    super::notes::with_unreachable(&mut partly_dead, &unreachable_lines, &code_rows);
     // (The code of the body's last statement or tail, as MIR spans place it:
     // with some, all on blocks that never run, the normal end never runs.
     // An always-taken `return` leaves first.)

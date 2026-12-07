@@ -4114,14 +4114,38 @@ pub fn event_dot_dead_else_note(my_name: &String) -> String {
 /// D15: the note on a stroke drawn beside rows that never run (dead code
 /// the borrow checker still checks): the path that runs jumps over them.
 /// `rows`: the dead rows it goes around, as `(first, last)` ranges.
-pub fn jump_stroke_note(rows: &[(usize, usize)]) -> String {
+/// `unreachable`: the rows among them (panel lines) holding code no path
+/// reaches even in the borrow checker's CFG (after a `return`, `break`,
+/// `panic!`, …), which it doesn't check.
+pub fn jump_stroke_note(rows: &[(usize, usize)], unreachable: &[(usize, usize)]) -> String {
     let ranges: Vec<String> = rows.iter().map(|&(first, last)|
         if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") }).collect();
     let rows = match ranges.as_slice() {
         [.., last] if ranges.len() > 1 => format!("{} and {last}", ranges[..ranges.len() - 1].join(", ")),
         _ => ranges.concat(),
     };
-    format!("This path goes around {rows}, code that never runs (the borrow checker still checks it).")
+    let except = if unreachable.is_empty() { String::new() } else { format!(", except the unreachable code {}", rows_phrase(unreachable)) };
+    format!("This path goes around {rows}, code that never runs (the borrow checker still checks it{except}).")
+}
+
+/// Rows as a phrase: "on L9", "from L9 to L10", "on L9 and from L12 to
+/// L13".
+fn rows_phrase(rows: &[(usize, usize)]) -> String {
+    let parts: Vec<String> = rows.iter().map(|&(lo, hi)| if lo >= hi { format!("on L{lo}") } else { format!("from L{lo} to L{hi}") }).collect();
+    match parts.as_slice() {
+        [.., last] if parts.len() > 1 => format!("{} and {last}", parts[..parts.len() - 1].join(", ")),
+        _ => parts.concat(),
+    }
+}
+
+/// vfix7: what the borrow checker checks of code that never runs. Code a
+/// constant or an irrefutable pattern skips is in its CFG and checked;
+/// code after a diverging expression (`unreachable`, panel rows) is code
+/// no path reaches, which rustc removes before borrow checking.
+fn checked_sentence(unreachable: &[(usize, usize)]) -> String {
+    if unreachable.is_empty() { return "The borrow checker still checks it as if it could run.".to_owned(); }
+    format!("The borrow checker still checks it as if it could run, except the unreachable code {}: no path can reach it, so the compiler doesn't borrow-check it.",
+        rows_phrase(unreachable))
 }
 
 /// A write to `lender` drawn inside its borrow by `borrower`, on a path
@@ -5715,7 +5739,9 @@ pub enum DeadWhy { Pattern(Option<usize>), Constant(Option<usize>, bool), Unknow
 // names no row past its own).
 // `within`: the function or closure the code is in, where another one's
 // code shares its rows.
-pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Option<&str>) -> String {
+// `unreachable`: the rows in the region (panel lines) holding code no
+// path reaches at all, which the borrow checker doesn't check.
+pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> String {
     let code = match rows {
         Some((lo, hi)) if lo == hi => format!("the code on L{lo}"),
         Some((lo, hi)) => format!("the code from L{lo} to L{hi}"),
@@ -5732,13 +5758,13 @@ pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Opti
         DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
         DeadWhy::Unknown => String::new(),
     };
-    format!("{code} never runs{why}. The borrow checker still checks it as if it could run.")
+    format!("{code} never runs{why}. {}", checked_sentence(unreachable))
 }
 
 /// lfI (K13): code that never runs on a row whose other code runs (a
 /// one-line `else { … }` after a pattern that always matches), on the
 /// marks of that row.
-pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>) -> String {
+pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> String {
     let code = match row {
         Some(row) => format!("some of the code on L{row}"),
         None => "some of the code on this line".to_owned(),
@@ -5754,7 +5780,7 @@ pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>) 
         DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
         DeadWhy::Unknown => String::new(),
     };
-    format!("{code} never runs{why}. The borrow checker still checks it as if it could run.")
+    format!("{code} never runs{why}. {}", checked_sentence(unreachable))
 }
 
 // On the marks at a join only the borrow checker reaches, where no code

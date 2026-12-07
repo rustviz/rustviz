@@ -2112,7 +2112,14 @@ fn dead_region_note(region: &crate::facts::notes::DeadRegion, source_to_panel: &
     let panel = |row: usize| source_to_panel.get(&row).copied();
     let (lo, hi) = region.rows;
     let rows = if rows { Some((panel(lo)?, panel(hi)?)) } else { None };
-    Some(crate::svg_generator::hover_messages::note_dead_region(rows, dead_why(region.cause, source_to_panel), within))
+    let unreachable = panel_runs(&region.unreachable, source_to_panel);
+    Some(crate::svg_generator::hover_messages::note_dead_region(rows, dead_why(region.cause, source_to_panel), within, &unreachable))
+}
+
+/// Source-row runs as the panel numbers them (a run the panel doesn't
+/// show both ends of is left out).
+fn panel_runs(runs: &[(usize, usize)], source_to_panel: &BTreeMap<usize, usize>) -> Vec<(usize, usize)> {
+    runs.iter().filter_map(|(lo, hi)| Some((*source_to_panel.get(lo)?, *source_to_panel.get(hi)?))).collect()
 }
 
 /// Why code never runs, its rows as the panel numbers them.
@@ -15362,6 +15369,11 @@ fn render_with(
                     let jumped: Vec<(usize, usize)> = body.dead_regions.iter()
                         .map(|r| (r.rows.0.max(from + 1), r.rows.1.min(to - 1))).filter(|(lo, hi)| lo <= hi)
                         .filter_map(|(lo, hi)| Some((*source_to_panel.get(&lo)?, *source_to_panel.get(&hi)?))).collect();
+                    // (vfix7: the code among them no path reaches, which
+                    // the borrow checker doesn't check.)
+                    let unreachable: Vec<(usize, usize)> = body.dead_regions.iter().flat_map(|r| r.unreachable.iter())
+                        .map(|&(lo, hi)| (lo.max(from + 1), hi.min(to - 1))).filter(|(lo, hi)| lo <= hi)
+                        .filter_map(|(lo, hi)| Some((*source_to_panel.get(&lo)?, *source_to_panel.get(&hi)?))).collect();
                     // (geoM: a `break`'s path, beside the code it skips.)
                     let is_break_jump = |o: &crate::facts::draw_model::LaneSpan| (o.sites.rules == ["break"] || o.sites.rules == ["loop_exit"] || o.sites.rules == ["break_port"])
                         && body.exits.get(&o.from.max(first)).is_some_and(|e| e.iter().any(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock)));
@@ -15386,8 +15398,8 @@ fn render_with(
                     let note = if is_break_jump(span) { break_note(from) }
                     else if span.sites.rules == ["break"] || span.sites.rules == ["loop_exit"] || span.sites.rules == ["break_port"] {
                         "This path leaves the loop at its head and goes on where the loop ends, without running the loop's body.".to_owned()
-                    } else if jumped.is_empty() { crate::svg_generator::hover_messages::jump_stroke_note(&[(from + 1, to - 1)]) }
-                    else { crate::svg_generator::hover_messages::jump_stroke_note(&jumped) };
+                    } else if jumped.is_empty() { crate::svg_generator::hover_messages::jump_stroke_note(&[(from + 1, to - 1)], &unreachable) }
+                    else { crate::svg_generator::hover_messages::jump_stroke_note(&jumped, &unreachable) };
                     let title = format!("{}. {}", base.trim_end_matches('.'), note);
                     let pieces = [(x_in, y1, jx, y1 + SLANT, title.clone()), (jx, y1 + SLANT, jx, y2 - SLANT, title.clone()), (jx, y2 - SLANT, x_out, y2, title.clone())];
                     // (geoM: a `break`'s path is one path of a conditional,
@@ -16613,15 +16625,30 @@ fn render_with(
             }
         }
         // lfI (K13): code that never runs on a row whose other code runs:
-        // its note on each dot of that row in this function (none: no
-        // home, the row's own marks are where it is read).
+        // its note on each dot of that row in this function. (vfix8, D58.4:
+        // a row with no dot, `if false { …; return; take(s); }` on one
+        // line: a statement note of the row, which the placement below
+        // homes on the row's other marks (a stroke across it), else on the
+        // nearest mark of the function, "At L<n>: …".)
         for region in &body.partly_dead {
             let row = region.rows.0;
             let within = region_owner(bodies, body, region);
             let note = crate::svg_generator::hover_messages::note_partly_dead(source_to_panel.get(&row).copied(),
-                dead_why(region.cause, &source_to_panel), within);
+                dead_why(region.cause, &source_to_panel), within, &panel_runs(&region.unreachable, &source_to_panel));
+            let mut homed = false;
             for d in pending_dots.iter_mut().filter(|d| d.body == body.function.body.index && rv_attrs::line_of(d.row, &vd.row_lines) == Some(row)) {
                 d.push_note_once(titles::DotNote::Other(note.clone()));
+                homed = true;
+            }
+            if !homed {
+                // (Placed off its row, it reads "At L<n>: some of the code
+                // on this line never runs …".)
+                let note = crate::svg_generator::hover_messages::note_partly_dead(None,
+                    dead_why(region.cause, &source_to_panel), within, &panel_runs(&region.unreachable, &source_to_panel));
+                let notes = scope_notes.entry((row, String::new())).or_default();
+                if !notes.contains(&note) { notes.push(note.clone()); }
+                margin_kinds.insert(note, "note:unreachable");
+                note_identity.entry((row, String::new())).or_default().origin("unreachable_region");
             }
         }
         // geoX: a loop with code that never runs in it, none of whose rows

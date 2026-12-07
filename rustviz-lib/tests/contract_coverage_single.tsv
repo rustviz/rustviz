@@ -384,7 +384,6 @@ p4_iterator_review	OWN.C1	3	0
 p4_iterator_review	REL.H1	1	0
 p4_iterator_storage	OWN.C1	1	0
 p4_loop_review	CENSUS.TRANSFER	1	0
-p4_loop_review	NOTE.LOOP	1	0
 p4_owner_segments_review	REL.R2	1	0
 p4_replay_review	REL.H1	1	0
 pattern_fixes_1169_1181_1177	CENSUS.TRANSFER	1	0
@@ -519,3 +518,6 @@ value_if_arm_reads_then_yields_1410	CENSUS.RESULT	1	0
 # 'moved' reason; CENSUS.TRANSFER x2, the match guard's RefForGuard borrow of o (L54) and its end. Counted debt, not text it adds.
 vfix5_chain_operand_conditions	CENSUS.TRANSFER	2	0
 vfix5_chain_operand_conditions	OWN.C3	3	0
+# vfix8 (cx-rv3-vfix8): vfix7's 4 counted NOTE.LOOP misses (vfix7_constant_dead_code_checked 1, vfix7_unreachable_in_dead_region 3)
+# are gone: a loop whose body lies wholly in code that never runs is exempt (`exempt:never_runs`, as D58.4's loops that draw nothing).
+# The same exemption takes p4_loop_review NOTE.LOOP 1 -> 0 (`constant_condition`'s `while false` at L91).
