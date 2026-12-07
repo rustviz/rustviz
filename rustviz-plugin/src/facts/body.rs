@@ -8920,8 +8920,18 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .map(|(_, r)| *r)
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
-    let dead_regions = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
+    let mut dead_regions = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
         &|span| cx.r.line_lo(span));
+    // vfix7: the code inside those regions that no path reaches even in
+    // the borrow checker's CFG (after a diverging expression): not in this
+    // body at all, so the borrow checker doesn't check it. From the MIR as
+    // built, before `SimplifyCfg` removed it.
+    let unreachable_lines: BTreeSet<usize> = super::notes::unreachable_built_spans(def_id.expect_local()).into_iter()
+        .map(|span| cx.r.line_lo(span))
+        .filter(|r| *r >= first_line && *r <= last_line)
+        .collect();
+    let code_rows: BTreeSet<usize> = cx.rows.row.values().copied().collect();
+    super::notes::with_unreachable(&mut dead_regions, &unreachable_lines, &code_rows);
     // lfI (K13): the rows where such blocks share the row with code that
     // runs: each row its own region (a run line between two splits them).
     // (Code the student wrote that does something: an assignment or a
@@ -8937,9 +8947,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .map(|(_, r)| *r)
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
-    let partly_dead = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
+    let mut partly_dead = super::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
         &|span| cx.r.line_lo(span)).into_iter().flat_map(|r| (r.rows.0..=r.rows.1).filter(|row| partly_dead_lines.contains(row))
-            .map(move |row| super::notes::DeadRegion { rows: (row, row), cause: r.cause }).collect::<Vec<_>>()).collect::<Vec<_>>();
+            .map(move |row| super::notes::DeadRegion { rows: (row, row), cause: r.cause, unreachable: Vec::new() }).collect::<Vec<_>>()).collect::<Vec<_>>();
+    super::notes::with_unreachable(&mut partly_dead, &unreachable_lines, &code_rows);
     // (The code of the body's last statement or tail, as MIR spans place it:
     // with some, all on blocks that never run, the normal end never runs.
     // An always-taken `return` leaves first.)

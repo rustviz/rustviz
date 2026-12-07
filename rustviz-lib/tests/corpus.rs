@@ -31796,6 +31796,82 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the value rx points to or x's value",
         ],
     },
+    // ─── vfix7: unreachable code isn't borrow-checked ───
+    // Code a constant condition skips is still borrow-checked (E0382 on a
+    // use after a move there), but code after a diverging expression
+    // (`return`, `break`, `continue`, `panic!`, `process::exit`, `loop {}`,
+    // a `-> !` call) is unreachable: rustc removes it from MIR before
+    // borrow checking. Each function of the fixture has such code inside an
+    // `if false` block and still uses `s` after `take(s)` there, so it
+    // compiles only because that move isn't checked. intR13 said the
+    // borrow checker checks the whole block.
+    TooltipExpect {
+        name: "vfix7_unreachable_in_dead_region",
+        must_contain: &[
+            // after_return: L22 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L22: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L19–L24, code that never runs (the borrow checker still checks it, except the unreachable code on L22).",
+            // after_break: L35 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L35: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L32–L37, code that never runs (the borrow checker still checks it, except the unreachable code on L35).",
+            // after_labeled_break: L48 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L48: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L45–L50, code that never runs (the borrow checker still checks it, except the unreachable code on L48).",
+            // after_continue: L61 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L61: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L58–L65, code that never runs (the borrow checker still checks it, except the unreachable code on L61).",
+            // after_panic: L76 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L76: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L73–L78, code that never runs (the borrow checker still checks it, except the unreachable code on L76).",
+            // after_exit: L89 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L89: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L86–L91, code that never runs (the borrow checker still checks it, except the unreachable code on L89).",
+            // after_endless_loop: L102 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L102: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L99–L104, code that never runs (the borrow checker still checks it, except the unreachable code on L102).",
+            // after_never_call: L115 is the unreachable code
+            "The borrow checker still checks it as if it could run, except the unreachable code on L115: no path can reach it, so the compiler doesn't borrow-check it.",
+            "This path goes around L112–L117, code that never runs (the borrow checker still checks it, except the unreachable code on L115).",
+        ],
+        must_not_contain: &[
+            "The code from L19 to L24 never runs: the condition at L18 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L19–L24, code that never runs (the borrow checker still checks it).",
+            "The code from L32 to L37 never runs: the condition at L31 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L32–L37, code that never runs (the borrow checker still checks it).",
+            "The code from L45 to L50 never runs: the condition at L44 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L45–L50, code that never runs (the borrow checker still checks it).",
+            "The code from L58 to L65 never runs: the condition at L57 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L58–L65, code that never runs (the borrow checker still checks it).",
+            "The code from L73 to L78 never runs: the condition at L72 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L73–L78, code that never runs (the borrow checker still checks it).",
+            "The code from L86 to L91 never runs: the condition at L85 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L86–L91, code that never runs (the borrow checker still checks it).",
+            "The code from L99 to L104 never runs: the condition at L98 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L99–L104, code that never runs (the borrow checker still checks it).",
+            "The code from L112 to L117 never runs: the condition at L111 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L112–L117, code that never runs (the borrow checker still checks it).",
+        ],
+    },
+    // vfix7: the checked case keeps its sentence: `if false`, `while false`
+    // and a `match` on a constant are in MIR and borrow-checked.
+    TooltipExpect {
+        name: "vfix7_constant_dead_code_checked",
+        must_contain: &[
+            "The code on L11 never runs: the condition at L10 is always `false`. The borrow checker still checks it as if it could run.",
+            "The code from L18 to L19 never runs: the condition at L17 is always `false`. The borrow checker still checks it as if it could run.",
+            "This path goes around L18–L19, code that never runs (the borrow checker still checks it).",
+            "s's resource would be moved to take here, but this code never runs; the borrow checker still checks it as if it could run",
+        ],
+        must_not_contain: &["unreachable code", "borrow-check it"],
+    },
+    // vfix7: code after a diverging expression, outside any block a
+    // constant skips: nothing says the borrow checker checks it. (A guard:
+    // intR13 already says nothing about this code.)
+    TooltipExpect {
+        name: "vfix7_unreachable_after_diverging",
+        must_contain: &[],
+        must_not_contain: &["borrow checker still checks", "still checks it", "This path never runs"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -63932,9 +64008,9 @@ fn single_n2_notes_follow_compiler_reachability() {
     // lane the program never takes.)
     assert!(tip("old@L25-26:line:").contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"),
         "{}", tip("old@L25-26:line:"));
-    assert!(tip("old@L21-25:line:").contains("This path goes around L22\u{2013}L24, code that never runs"), "{}", tip("old@L21-25:line:"));
+    assert!(tip("old@L21-25:line:").contains("This path goes around L22–L24, code that never runs"), "{}", tip("old@L21-25:line:"));
     // (D15: write's runtime path jumps beside the rows that never run.)
-    assert!(tip("write@L21-25:line:").contains("write holds a copyable value. This path goes around L22\u{2013}L24, code that never runs (the borrow checker still checks it)"),
+    assert!(tip("write@L21-25:line:").contains("write holds a copyable value. This path goes around L22–L24, code that never runs (the borrow checker still checks it)"),
         "{}", tip("write@L21-25:line:"));
     // A guard that always fails: its arm's body never runs; s keeps its value.
     // (B2: the arm's run ends at the join's site. geoX: its inactive
@@ -63951,7 +64027,7 @@ fn single_n2_notes_follow_compiler_reachability() {
     assert!(tip("s@L44:dot:").contains("one pass through this loop, which may run many times"), "{}", tip("s@L44:dot:"));
     // The shadowed arm: rustc's imaginary edge is its only way in.
     // (D15: k's runtime path jumps beside the shadowed arm's rows.)
-    assert!(tip("k@L57-61:line:").contains("This path goes around L58\u{2013}L60, code that never runs"), "{}", tip("k@L57-61:line:"));
+    assert!(tip("k@L57-61:line:").contains("This path goes around L58–L60, code that never runs"), "{}", tip("k@L57-61:line:"));
     // Nothing drawn beside the dead `else` (`nothing_beside` draws no column
     // at all): (vis3, D44) no margin glyph, and with no mark of its own row
     // or a later one, the note isn't put on an earlier mark (G6). (D46.4,
@@ -67361,7 +67437,7 @@ fn single_geox_dead_regions_and_ending_arms() {
     for var in ["a", "b"] {
         let jumps = b2_jumps(&svg, var);
         check(jumps.iter().any(|(a, _, tip)| *a == 10 && tip.contains("goes around L11, code"))
-            && !jumps.iter().any(|(.., tip)| tip.contains("L11\u{2013}L12")), format!("issue_1909_review_exits: {var} jumps L11 only: {jumps:?}"));
+            && !jumps.iter().any(|(.., tip)| tip.contains("L11–L12")), format!("issue_1909_review_exits: {var} jumps L11 only: {jumps:?}"));
     }
     // rv3_issues/1743_return_if_rebox: nothing runtime past the `return`.
     let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
@@ -67389,7 +67465,7 @@ fn single_geox_dead_regions_and_ending_arms() {
     // n2_note_lanes `checked_join`: old jumps the dead `else` (L22-L24) on
     // its own line; no fork into a gray lane.
     let svg = run_with_local_backend("n2_note_lanes").timeline_panel_string();
-    check(b2_jumps(&svg, "old").iter().any(|(.., tip)| tip.contains("goes around L22\u{2013}L24")), format!("n2_note_lanes: old {:?}", b2_jumps(&svg, "old")));
+    check(b2_jumps(&svg, "old").iter().any(|(.., tip)| tip.contains("goes around L22–L24")), format!("n2_note_lanes: old {:?}", b2_jumps(&svg, "old")));
     check(ids(&svg, "old@L20:dot:").is_empty(), "n2_note_lanes: no fork of old at L20".into());
     // p4_loop_review: guard is dropped at the `break`s (L113, L116).
     let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();

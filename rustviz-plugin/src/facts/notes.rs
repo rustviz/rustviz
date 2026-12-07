@@ -30,6 +30,71 @@ pub(crate) enum DeadCause {
 pub(crate) struct DeadRegion {
     pub rows: (usize, usize),
     pub cause: DeadCause,
+    /// The rows within `rows` (as `(first, last)` runs) that hold code no
+    /// path reaches, even in the borrow checker's CFG: code after a
+    /// diverging expression (`return`, `break`, `panic!`, a `-> !` call).
+    /// rustc builds it into MIR unreachable and removes it before the
+    /// borrow checker runs, so it isn't checked (`unreachable_built_spans`).
+    pub unreachable: Vec<(usize, usize)>,
+}
+
+thread_local! {
+    /// Per body (by its `LocalDefId`'s index), the spans of the code in
+    /// its MIR as built that no edge from its entry reaches (`record_built`).
+    static UNREACHABLE_BUILT: std::cell::RefCell<BTreeMap<u32, Vec<rustc_span::Span>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// Records, from a body's MIR as built (`build_mir_inner_impl`, before
+/// `mir_built`'s `SimplifyCfg` removes the blocks no edge reaches, so
+/// before the borrow checker), the spans of the code in those blocks: what
+/// the student wrote after a diverging expression. Only code that does
+/// something (an assignment, a call, a test), not a scope's storage
+/// markers, drops, jumps or a block's `()` value.
+pub(crate) fn record_built<'tcx>(tcx: TyCtxt<'tcx>, def: rustc_span::def_id::LocalDefId, body: &Body<'tcx>) {
+    let mut reached = BTreeSet::new();
+    let mut work = vec![rustc_middle::mir::START_BLOCK];
+    while let Some(b) = work.pop() {
+        if reached.insert(b) { work.extend(body.basic_blocks[b].terminator().successors()); }
+    }
+    let mut spans = Vec::new();
+    // (A block that ends `unreachable` is the builder's own: the
+    // `otherwise` of a match that is exhaustive, not code after a jump.)
+    for (_, data) in body.basic_blocks.iter_enumerated().filter(|(b, _)| !reached.contains(b))
+        .filter(|(_, data)| !matches!(data.terminator.as_ref().map(|t| &t.kind), Some(TerminatorKind::Unreachable))) {
+        for st in &data.statements {
+            // (A block's or loop's `()` value spans the whole block: no code
+            // of its first row.)
+            if matches!(&st.kind, StatementKind::Assign(a) if !a.0.ty(body, tcx).ty.is_unit())
+                || matches!(st.kind, StatementKind::FakeRead(..) | StatementKind::PlaceMention(..)) {
+                spans.push(st.source_info.span);
+            }
+        }
+        let does_something = |term: &&rustc_middle::mir::Terminator<'_>| matches!(term.kind, TerminatorKind::Call { .. } | TerminatorKind::TailCall { .. }
+            | TerminatorKind::Assert { .. } | TerminatorKind::SwitchInt { .. } | TerminatorKind::InlineAsm { .. } | TerminatorKind::Yield { .. });
+        spans.extend(data.terminator.as_ref().filter(does_something).map(|term| term.source_info.span));
+    }
+    UNREACHABLE_BUILT.with(|m| { m.borrow_mut().insert(def.local_def_index.as_u32(), spans); });
+}
+
+/// The spans `record_built` recorded for `def` (none if its MIR was never
+/// built in this session).
+pub(crate) fn unreachable_built_spans(def: rustc_span::def_id::LocalDefId) -> Vec<rustc_span::Span> {
+    UNREACHABLE_BUILT.with(|m| m.borrow().get(&def.local_def_index.as_u32()).cloned().unwrap_or_default())
+}
+
+/// Each region's `unreachable` runs: the lines of `unreachable` within its
+/// rows, a run broken where a row with checked code lies between two.
+pub(crate) fn with_unreachable(regions: &mut [DeadRegion], unreachable: &BTreeSet<usize>, checked_rows: &BTreeSet<usize>) {
+    for region in regions {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for &r in unreachable.range(region.rows.0..=region.rows.1) {
+            match runs.last_mut() {
+                Some((_, hi)) if checked_rows.range(*hi + 1..r).next().is_none() => *hi = r,
+                _ => runs.push((r, r)),
+            }
+        }
+        region.unreachable = runs;
+    }
 }
 
 /// The store a `let … else` makes to one of its bindings (`x = (o as
@@ -74,11 +139,11 @@ pub(crate) fn dead_regions<'tcx>(
         for &r in &lines {
             match run {
                 Some((lo, hi)) if !run_lines.iter().any(|&x| x > hi && x < r) => run = Some((lo, r)),
-                Some(done) => { out.push(DeadRegion { rows: done, cause }); run = Some((r, r)); }
+                Some(done) => { out.push(DeadRegion { rows: done, cause, unreachable: Vec::new() }); run = Some((r, r)); }
                 None => run = Some((r, r)),
             }
         }
-        if let Some(done) = run { out.push(DeadRegion { rows: done, cause }); }
+        if let Some(done) = run { out.push(DeadRegion { rows: done, cause, unreachable: Vec::new() }); }
     }
     out.sort_by_key(|r| r.rows);
     out

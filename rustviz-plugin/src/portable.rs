@@ -33,6 +33,14 @@ use rustc_middle::ty::{self, TyCtxt};
 /// `rustc_utils`' borrowck-facts capture plus the portable drop glue.
 pub fn override_queries(session: &rustc_session::Session, providers: &mut rustc_middle::util::Providers) {
   rustc_utils::mir::borrowck_facts::override_queries(session, providers);
+  // (The code no edge reaches, from MIR as built: `mir_built`'s
+  // `SimplifyCfg` removes it before the borrow checker sees the body,
+  // `facts::notes::record_built`.)
+  providers.hooks.build_mir_inner_impl = |tcx, def| {
+    let built = (rustc_interface::DEFAULT_QUERY_PROVIDERS.hooks.build_mir_inner_impl)(tcx, def);
+    crate::facts::notes::record_built(tcx, def, &built);
+    built
+  };
   providers.queries.adt_drop_tys = |tcx, def_id| {
     if is_platform_sync(tcx, def_id) {
       return Ok(ty::List::empty());
