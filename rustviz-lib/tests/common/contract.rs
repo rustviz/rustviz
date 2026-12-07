@@ -339,7 +339,7 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             let p = arg(0);
             match p {
                 "<payload>" => any(&lc, &["payload", "inside", "contents", "some(", "ok(", "err(", "field", "value in", "variant"]),
-                _ if p.starts_with('*') => names(text, p) || any(&lc, &["points to", "referent", "pointee", "contents", "through"]),
+                _ if p.starts_with('*') => names(text, p) || any(&lc, &["points to", "pointed to by", "referent", "pointee", "contents", "through"]),
                 _ => names(text, p) || p.rsplit_once('.').is_some_and(|(_, f)| names(text, f)) || p.split('[').next().is_some_and(|b| b != p && text.contains(&format!("{b}["))),
             }
         }
@@ -452,7 +452,9 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             _ => any(&lc, &["borrow checker", "checked", "never runs", "imaginary", "never reaches"]),
         },
         "box_freed" => any(&lc, &["allocation", "freed", "heap", "box"]),
-        "pointee" => any(&lc, &["points to", "referent", "pointee", "through"]) || text.contains(&format!("*{}", arg(0))),
+        // (S1: `place_wording` names a dereference after words "the value
+        // pointed to by …".)
+        "pointee" => any(&lc, &["points to", "pointed to by", "referent", "pointee", "through"]) || text.contains(&format!("*{}", arg(0))),
         _ => false,
     }
 }

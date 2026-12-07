@@ -5924,7 +5924,7 @@ pub(crate) fn projected_call_result(
             }
             ResultProjection::Field(name) => format!("field {} of {value}", styled_name_html(name)),
             ResultProjection::Element { offset: Some(offset), from_end: false } => format!("element {offset} of {value}"),
-            ResultProjection::Element { offset: Some(offset), from_end: true } => crate::facts::places::from_end_element(*offset, &value),
+            ResultProjection::Element { offset: Some(offset), from_end: true } => crate::facts::place_wording::from_end_element(*offset, &value),
             ResultProjection::Element { offset: None, .. } => format!("an element of {value}"),
             ResultProjection::Subslice { from, to, from_end } => {
                 let end = if *from_end { if *to == 0 { String::new() } else { format!("len - {to}") } } else { to.to_string() };

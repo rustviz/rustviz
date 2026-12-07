@@ -1135,6 +1135,9 @@ pub struct LoanInfo {
     /// Base local of the actual borrowed place, including projected places.
     #[serde(serialize_with = "optional_local", skip_serializing_if = "Option::is_none")]
     pub lender_local: Option<rustc_middle::mir::Local>,
+    /// The borrowed place as the student writes it (`place_wording`): "the
+    /// Some payload of o", "an element of v", `next` for a deref coercion's
+    /// `**next`. `lender` is the model's identity label.
     #[serde(skip)]
     pub(crate) reference_label: Option<String>,
     #[serde(skip)]

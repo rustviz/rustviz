@@ -3401,12 +3401,10 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     let (source, destination) = match (same, source_local, destination_local) {
         (true, Some(s), Some(d)) if s != d => (told_apart(body, &transfer.source, Some(s), &BTreeSet::new()),
             told_apart(body, &transfer.destination, Some(d), &BTreeSet::new())),
-        // (lfE: a field reached through a reference as the student writes
-        // it, `self.n`, not MIR's `(*self).n`: auto-deref is invisible in
-        // the source.)
-        _ => (styled_name_html(&auto_deref_written(&transfer.source)),
+        // (Both as the student writes them, `place_wording`.)
+        _ => (styled_name_html(&transfer.source),
             if transfer.destination.contains('`') { with_code_spans(&transfer.destination) }
-            else { styled_name_html(&auto_deref_written(&transfer.destination)) }),
+            else { styled_name_html(&transfer.destination) }),
     };
     let destination = if transfer.staged { format!("the value being prepared for {destination}") } else { destination };
     // (D46.4: a call's result handed to another call, by callee and type.)
@@ -3834,7 +3832,7 @@ fn model_arrow_events(
             // with no source form (`arr[_]`, `(opt as Some).0`) isn't named:
             // the title says it's part of the column.
             let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. } | Arrow::Return { .. }))
-                .and_then(|r| payload_source(body, arrow).or_else(|| r.place_label.as_deref().and_then(source_place_label)));
+                .and_then(|r| payload_source(body, arrow).or_else(|| r.place_words.clone()));
             let to_place = match arrow {
                 // (lfJ, K14: `*()` is the `*` operator's call, no place.)
                 Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to.starts_with('*') && !to.ends_with("()") => Some(to.clone()),
@@ -5642,44 +5640,6 @@ fn receiver_call(body: &SingleBody, rec: Option<&crate::facts::draw_model::Arrow
     let method = written.strip_prefix(from)?.strip_prefix('.')?;
     (method == to.trim_end_matches("()").rsplit("::").next()? && method.chars().all(|c| c.is_alphanumeric() || c == '_'))
         .then(|| format!("{written}()"))
-}
-
-/// A MIR place label as the student writes it: a field reached through a
-/// reference, `(*self).n`, is `self.n` (auto-deref). A label with a
-/// downcast, `(opt as Some).0`, or an unknown index, `arr[_]`, has no
-/// source form; a pointee keeps its label (`*slots[_]` is not part of
-/// `slots`).
-fn source_place_label(label: &str) -> Option<String> {
-    if label.contains("[_]") { return label.starts_with('*').then(|| label.to_owned()); }
-    let Some(rest) = label.strip_prefix("(*") else { return (!label.starts_with('(')).then(|| label.to_owned()) };
-    let (base, path) = rest.split_once(')')?;
-    (!base.is_empty() && base.chars().all(|c| c.is_alphanumeric() || c == '_') && path.starts_with('.') && !path.contains(['(', ' ']))
-        .then(|| format!("{base}{path}"))
-}
-
-/// lfE: a label with each field reached through a reference written as
-/// the student writes it: MIR's `(*self).n` is `self.n` (auto-deref is
-/// invisible in the source), also inside a phrase ("a shared reference to
-/// `self.n`"). lfH: so is an element, `(*v)[0]` is `v[0]` (indexing
-/// auto-derefs too), and a whole dereference is written `*y`, not `(*y)`.
-/// The census reads places the same way (`contract::place_written`).
-fn auto_deref_written(label: &str) -> String {
-    let mut out = label.to_owned();
-    let mut from = 0;
-    while let Some(start) = out[from..].find("(*").map(|i| from + i) {
-        from = start + 2;
-        let Some(len) = out[from..].find(')') else { break };
-        let base = out[from..from + len].to_owned();
-        let place = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '*');
-        if base.is_empty() || !base.chars().all(place) || base.starts_with('.') || base.ends_with('.') { continue; }
-        // (A field is `.` and a name; `.` and a space ends a sentence.)
-        let after = &out[from + len + 1..];
-        let projected = after.starts_with('[') || after.strip_prefix('.').is_some_and(|f| f.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
-        let written = if projected { base } else { format!("*{base}") };
-        out.replace_range(start..from + len + 1, &written);
-        from = 0;
-    }
-    out
 }
 
 /// One drawn arrow can coalesce alternatives (`A(x) | B(x)`) or several
@@ -8985,7 +8945,7 @@ impl<'a> Ctx<'a> {
             // Only attach the new exact label when this record identifies
             // the displayed source column itself.
             let part = r.from_columns.iter().any(|c| c == self.rap.name()).then(||
-                payload_source(self.body, &r.arrow).or_else(|| r.place_label.as_deref().and_then(source_place_label))).flatten()
+                payload_source(self.body, &r.arrow).or_else(|| r.place_words.clone())).flatten()
                 .or_else(|| field.then(|| from.clone()));
             // (Where it goes, as the clause says it: D19's expression for
             // an operator, D22's iterator for a `for` loop.)
@@ -9150,8 +9110,9 @@ impl<'a> Ctx<'a> {
     }
 
     /// G1: an array element a transfer reads, as MIR's constant index names
-    /// it (`a[0][0]`, the transfer's own source label for this record's
-    /// source place), when the model's place label only says `a[_]`.
+    /// it (`a[0][0]`): the transfer's own source label (`place_wording`)
+    /// for this record's source place, when the model's place label only
+    /// says `a[_]`.
     fn exact_element(&self, rec: &crate::facts::draw_model::ArrowRecord) -> Option<String> {
         if !rec.place_label.as_deref().is_some_and(|l| l.contains("[_]")) { return None; }
         let at = rec.at.as_ref()?;
@@ -9162,7 +9123,7 @@ impl<'a> Ctx<'a> {
         let mut all: Vec<String> = labels.collect();
         all.sort_by_key(String::len);
         let label = all.first()?.clone();
-        (all.iter().all(|l| l.starts_with(&label)) && label.contains('[') && !label.contains("[_]") && !label.contains(' ')).then_some(label)
+        (all.iter().all(|l| l.starts_with(&label)) && label.contains('[') && !label.contains(' ')).then_some(label)
     }
 
     /// Projected moves out of `name` on `row` (e.g. `*b`, `arr[0]`, `(opt as Some).0`),
@@ -9180,7 +9141,8 @@ impl<'a> Ctx<'a> {
                     let record = self.body.model.arrow_records.iter().filter(|r| r.at == at && at.is_some())
                         .find(|r| r.place_label.as_ref() == Some(field));
                     if let Some(effect) = record.and_then(|r| r.effect.as_ref()) { self.stated_effects.borrow_mut().push(effect.clone()); }
-                    let label = record.and_then(|r| payload_source(self.body, &r.arrow).or_else(|| self.exact_element(r))).unwrap_or_else(|| field.clone());
+                    let label = record.and_then(|r| payload_source(self.body, &r.arrow).or_else(|| self.exact_element(r)).or_else(|| r.place_words.clone()))
+                        .unwrap_or_else(|| field.clone());
                     if !out.iter().any(|(f, _)| f == &label) {
                         out.push((label, dest));
                     }
@@ -9191,15 +9153,14 @@ impl<'a> Ctx<'a> {
             if arrow_row(&rec.arrow) != row || self.body.model.source_is_part(rec, name) != Some(true) { continue; }
             if rec.payload_label.is_some() && (rec.at != at || at.is_none()) { continue; }
             let Arrow::Move { to, .. } = &rec.arrow else { continue };
-            let Some(label) = rec.place_label.as_deref() else { continue };
-            let payload = payload_source(self.body, &rec.arrow).or_else(|| self.exact_element(rec));
-            let display = payload.as_deref().unwrap_or(label);
-            // (A part of a Box's contents, `(*b)[0]`, is a place the student can name;
-            // a downcast, `(opt as Some).0`, is not.)
-            if (!display.starts_with('(') || display.starts_with("(*")) && !out.iter().any(|(f, _)| f == display) {
+            // (As the student writes it: a variant's part by its payload, when
+            // every occurrence agrees, `place_wording`'s words else.)
+            let Some(display) = payload_source(self.body, &rec.arrow).or_else(|| self.exact_element(rec))
+                .or_else(|| rec.place_words.clone()) else { continue };
+            if !out.iter().any(|(f, _)| *f == display) {
                 if let Some(effect) = &rec.effect { self.stated_effects.borrow_mut().push(effect.clone()); }
                 let dest = if to == crate::facts::draw_model::RETURN_PLACE_NAME || to == "the caller" { Some("<return>".to_owned()) } else { destination(to) };
-                out.push((display.to_owned(), dest));
+                out.push((display, dest));
             }
         }
         out
@@ -10699,7 +10660,7 @@ impl<'a> Ctx<'a> {
                             (_, None) if (!to_caller || !moves_whole) && partial_move.is_some() => {
                                 let (record, to) = partial_move.unwrap();
                                 let source = payload_source(self.body, &record.arrow)
-                                    .or_else(|| record.place_label.as_deref().and_then(source_place_label));
+                                    .or_else(|| record.place_words.clone());
                                 let what = source.as_deref().map(styled_name_html).unwrap_or_else(|| format!("the value inside {n}"));
                                 // (What a Box held, `*b`, leaving it: "*b's resource is
                                 // moved", as for `drop(*b)`.)
@@ -11048,10 +11009,7 @@ impl<'a> Ctx<'a> {
                     let lend_part = |holder: &str, kind: LoanKind| -> Option<String> {
                         let labels: BTreeSet<String> = self.body.model.arrow_records.iter().filter(|r| matches!(&r.arrow,
                                 Arrow::Borrow { lender, holder: h, kind: k, row } if *row == b.row && lends_here(lender) && h == holder && LoanKind::from_fact(k) == kind))
-                            .map(|r| r.payload_label.clone().or_else(|| r.place_label.as_deref().and_then(|l| l.strip_suffix("[_]"))
-                                .map(|base| format!("an element of {}", base.strip_prefix("(").and_then(|b| b.strip_suffix(")")).unwrap_or(base))))
-                                // (Else the place as the source writes it, `**b`.)
-                                .or_else(|| r.place_label.as_deref().and_then(source_place_label)))
+                            .map(|r| r.payload_label.clone().or_else(|| r.place_words.clone()))
                             .collect::<Option<BTreeSet<String>>>()?;
                         (labels.len() == 1).then(|| labels.into_iter().next()).flatten()
                     };

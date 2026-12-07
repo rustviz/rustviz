@@ -5,12 +5,16 @@ use rustc_hir::{ByRef, Expr, ExprKind, Mutability, Pat, PatKind};
 use rustc_middle::mir::{Body, BorrowKind, Location, Place, ProjectionElem, Rvalue, StatementKind};
 use rustc_middle::ty::{Ty, TyCtxt};
 use rustc_span::Span;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct BorrowSpelling<'tcx> {
     expressions: BTreeMap<Span, (Mutability, Ty<'tcx>)>,
     patterns: BTreeMap<Span, Mutability>,
+    /// Expressions a deref coercion borrows through dereferences the
+    /// source doesn't write: `next` in `cur = next` (`next: &mut
+    /// Box<List>`, `cur: &mut List`), adjusted `**` then `&mut`.
+    coercions: BTreeSet<Span>,
 }
 
 struct SourceBorrows<'tcx> {
@@ -20,6 +24,13 @@ struct SourceBorrows<'tcx> {
 
 impl<'tcx> Visitor<'tcx> for SourceBorrows<'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
+        use rustc_middle::ty::adjustment::{Adjust, AutoBorrow};
+        let adjustments = self.typeck.expr_adjustments(expr);
+        if !expr.span.from_expansion()
+            && matches!(adjustments.last().map(|a| &a.kind), Some(Adjust::Borrow(AutoBorrow::Ref(..))))
+            && adjustments.iter().filter(|a| matches!(a.kind, Adjust::Deref(_))).count() >= 2 {
+            self.spelling.coercions.insert(expr.span.with_parent(None));
+        }
         if let ExprKind::AddrOf(rustc_hir::BorrowKind::Ref, mutability, _) = expr.kind {
             if !expr.span.from_expansion() {
                 if let Some(ty) = self.typeck.expr_ty_opt(expr) {
@@ -104,6 +115,14 @@ impl<'tcx> BorrowSpelling<'tcx> {
             && super::call_wording::operand_borrow(body, at, Place::from(place.local))
                 .is_some_and(|(issue, _)| body.source_info(issue).span.with_parent(None) == span);
         !through_written_borrow
+    }
+
+    /// #2025: the borrow at `at` is a deref coercion's, of the contents of
+    /// what the source writes (`cur = next`, MIR `&mut (*(*next))`).
+    pub(super) fn is_deref_coercion(&self, body: &Body<'tcx>, at: Location) -> bool {
+        body[at.block].statements.get(at.statement_index).is_some_and(|statement|
+            matches!(&statement.kind, StatementKind::Assign(a) if matches!(a.1, Rvalue::Ref(..)))
+                && self.coercions.contains(&statement.source_info.span.with_parent(None)))
     }
 
     /// D36: a shared reborrow `&(*y)` the source doesn't write, of a whole

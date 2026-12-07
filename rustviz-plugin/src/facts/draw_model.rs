@@ -14,6 +14,7 @@
 //! The single-source renderer (`svg_frontend/single.rs`) draws from it:
 //! `single_body` builds one model per drawn body.
 use crate::row_space::RowOf;
+use super::place_wording::{self, Root, Style};
 use super::legs::{Boundary as LegBoundary, Sample};
 use super::table::{DrawKey, FunctionStart, Init, RowCell, RowPlanColumn, StateTable};
 use super::{BodyFacts, DropRoute, EndPlace, EndProjection, Ev, Fact, LoanInfo, Occurrence, SegmentPoint, SourceArm, TransientPlace};
@@ -511,8 +512,13 @@ pub(crate) struct ArrowRecord {
     /// call, never that it is passed here.
     #[serde(skip)]
     pub receiver_call_row: Option<usize>,
-    /// The same place in source terms (`*list[_]`, `pair.0`, `*b`).
+    /// The same place in source terms (`*list[_]`, `pair.0`, `*b`): the
+    /// identity the model compares (S2 keys it by MIR local).
     pub place_label: Option<String>,
+    /// The same place as the student writes it (`place_wording`): `self.n`,
+    /// "an element of v". `None` for a variant's part, which
+    /// `payload_label` names when every occurrence agrees.
+    pub place_words: Option<String>,
     /// A typed enum projection in teaching language. The MIR spelling in
     /// `place_label` remains the identity used by the model.
     pub payload_label: Option<String>,
@@ -900,7 +906,9 @@ fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures:
     seen
 }
 
-/// A MIR place in source terms: `*b`, `pair.0`, `list[_]`, `(*v)[_]`.
+/// A MIR place's identity label: `*b`, `pair.0`, `list[_]`, `(*v)[_]`, the
+/// key the model compares places by (S2 keys them by MIR local). Not
+/// student words: `place_wording` spells places for tooltips.
 /// Resolves single-assignment temporary derefs (`**_4` -> `*gx`, `*_9` -> `*d2`)
 /// and returns `None` when the root local is still an unnamed compiler temporary,
 /// so MIR names (`_N`) never reach student tooltips.
@@ -940,7 +948,17 @@ pub(crate) fn resolved_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, f
 /// multi-field variants. No parsing of a printed MIR place is involved.
 fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
     let place = super::resolve_temp_deref(tcx, body, place);
-    super::places::payload_words(tcx, body, facts.bindings.locals.get(&place.local)?.clone(), place)
+    if !place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
+    let root = Root::code(facts.bindings.locals.get(&place.local)?.clone());
+    place_wording::spell(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
+}
+
+/// An arrow record's place as the student writes it (`ArrowRecord::place_words`).
+fn record_place_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+    let place = super::resolve_temp_deref(tcx, body, place);
+    if place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
+    let root = Root::code(facts.bindings.locals.get(&place.local)?.clone());
+    place_wording::spell(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
 
 /// A literal is a real destination even when MIR stages it in an unnamed
@@ -2642,7 +2660,8 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
         let traced = flow.flow.value(op.place()?, at, super::flow::Stop::At(&stop)).definite()?.clone();
         let super::flow::Origin::Place(source) = traced.origin else { return None };
         let copied = traced.copied || matches!(op, rustc_middle::mir::Operand::Copy(_));
-        resolved_place_label(tcx, body, facts, source).map(|(label, _)| if copied { format!("a copy of {label}") } else { label })
+        let label = payload_label(tcx, body, facts, source).or_else(|| record_place_words(tcx, body, facts, source))?;
+        Some(if copied { format!("a copy of {label}") } else { label })
     };
     let value = value.or_else(stored);
     if lhs_span.from_expansion() { return None; }
@@ -2997,6 +3016,8 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
         let part = if place.projection.is_empty() { "" } else { "an initialized part of " };
         format!("{part}the temporary created by {}", temporary_source_words(what))
     }
+        // (The identity label: the drop census and the column statements
+        // compare it with column names. Follow-up: words, `record_place_words`.)
         else { displayed.and_then(|p| payload_label(tcx, body, facts, p)
             .or_else(|| resolved_place_label(tcx, body, facts, p).map(|p| p.0)))? };
     // An owned payload's conservative fact may survive after refinement
@@ -5644,57 +5665,14 @@ pub(crate) struct StoredReference {
     pub optional: bool,
 }
 
+/// A reference's target as the student writes it: from a variable, or
+/// from "a temporary value", an element known only as "an element of v".
 fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
-    let mut label = facts.bindings.locals.get(&place.local).cloned()
-        .or_else(|| facts.temps.iter().any(|t| t.local == place.local).then(|| "a temporary value".to_owned()))?;
-    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
-    let mut prose = !facts.bindings.locals.contains_key(&place.local);
-    let mut dereferenced = false;
-    // (#2025: `b.s` for `b: &Box<P>`, as the student writes it, never
-    // `(**b).s`.)
-    let implicit = super::places::auto_derefs(tcx, body.local_decls[place.local].ty, place.projection, false);
-    for (i, step) in place.projection.iter().enumerate() {
-        let base = ty;
-        ty = base.projection_ty(tcx, step);
-        match step {
-            ProjectionElem::Deref if implicit[i] && !prose => {}
-            ProjectionElem::Deref => {
-                label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") };
-                dereferenced = true;
-            }
-            ProjectionElem::Downcast(..) => {}
-            ProjectionElem::Field(field, _) => {
-                if matches!(base.ty.kind(), rustc_middle::ty::Closure(..)) {
-                    label = format!("a capture of {label}");
-                    prose = true;
-                } else if let Some(variant) = base.variant_index {
-                    let variant = base.ty.ty_adt_def()?.variant(variant);
-                    let payload = format!("the {} payload of {label}", variant.name);
-                    label = if variant.fields.len() == 1 { payload }
-                        else { format!("field {} of {payload}", variant.fields[field].name) };
-                    prose = true;
-                } else {
-                    let field = match base.ty.kind() {
-                        rustc_middle::ty::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
-                        _ => field.index().to_string(),
-                    };
-                    label = if prose { format!("field {field} of {label}") }
-                        else if dereferenced { format!("({label}).{field}") } else { format!("{label}.{field}") };
-                }
-                dereferenced = false;
-            }
-            ProjectionElem::ConstantIndex { offset, from_end: false, .. } => {
-                label = format!("element {offset} of {label}"); prose = true;
-            }
-            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => {
-                label = super::places::from_end_element(offset, &label); prose = true;
-            }
-            ProjectionElem::Index(_) => { label = format!("an element of {label}"); prose = true; }
-            ProjectionElem::Subslice { .. } => { label = format!("a slice of {label}"); prose = true; }
-            _ => return None,
-        }
-    }
-    Some(label)
+    let root = match facts.bindings.locals.get(&place.local) {
+        Some(name) => Root::code(name.clone()),
+        None => Root::words(facts.temps.iter().any(|t| t.local == place.local).then(|| "a temporary value".to_owned())?),
+    };
+    place_wording::spell(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
 
 /// `pointee`: the type the reference points to, when known.
@@ -6153,7 +6131,7 @@ pub(crate) fn temporary_source_words(what: &str) -> String {
     }
 }
 
-/// The place a name in words (`payload_words`' "the Some payload of x",
+/// The place a name in words (`place_wording`'s "the Some payload of x",
 /// "field a of the P payload of x") is a part of; any other name as it is.
 pub(crate) fn payload_base(name: &str) -> &str {
     let mut name = name;
@@ -6227,7 +6205,7 @@ pub(crate) fn return_path_part(facts: &BodyFacts, local: Local, path: &[super::v
             rest = i + 1;
         }
     }
-    (rest < path.len()).then(|| transfers::component(&best, &path[rest..]))
+    (rest < path.len()).then(|| place_wording::component(&best, &path[rest..]))
 }
 
 /// T2: the call a statement stages an operand for (`_5 = move s` before
@@ -6462,7 +6440,7 @@ fn describe_call_part<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: rustc_mi
                 format!("field {name} of {phrase}")
             }
             ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("element {offset} of {phrase}"),
-            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => super::places::from_end_element(offset, &phrase),
+            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => place_wording::from_end_element(offset, &phrase),
             ProjectionElem::Index(_) => format!("an element of {phrase}"),
             ProjectionElem::Subslice { from, to: 0, from_end: true } => format!("the part of {phrase} from element {from} on"),
             ProjectionElem::Subslice { from, to, from_end: true } => format!("the part of {phrase} from element {from}, without its last {to}"),
@@ -6682,6 +6660,7 @@ struct ReturnOrigin<'tcx> {
     from_col: String,
     place: Option<Place<'tcx>>,
     place_label: Option<String>,
+    place_words: Option<String>,
     projected: bool,
     transfer: &'static str,
     via: Option<String>,
@@ -6739,6 +6718,7 @@ fn returned_from<'tcx>(
         let resolved = resolved_place_label(tcx, body, facts, place);
         out.push(ReturnOrigin {
             from_col: col, place: Some(place), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+            place_words: record_place_words(tcx, body, facts, place),
             projected: resolved.is_some_and(|(_, proj)| proj), transfer: how, via,
             copy_value: Some(matches!(how, "shared" | "mut") || tcx.type_is_copy_modulo_regions(typing_env, ty)),
         });
@@ -6791,7 +6771,7 @@ fn returned_from<'tcx>(
         if let Some(end) = facts.call_relationships.call(*call).and_then(|c| c.return_lender.as_ref()).filter(|_| whole) {
             let local = Local::from_usize(end.local);
             if let Some(col) = facts.bindings.locals.get(&local) {
-                out.push(ReturnOrigin { from_col: col.clone(), place: None, place_label: Some(end.name.clone()),
+                out.push(ReturnOrigin { from_col: col.clone(), place: None, place_label: Some(end.name.clone()), place_words: Some(end.name.clone()),
                     projected: !end.projection.is_empty(), transfer: kind, via, copy_value: Some(true) });
                 continue;
             }
@@ -7353,6 +7333,7 @@ impl BodyModel {
                 place: moved.map(|(p, _)| format!("{p:?}")),
                 source_place: moved.zip(at).map(|((p, _), at)| source_place(p, at)),
                 coercion_input: false, copied_reference: None, macro_alias: None, receiver_call_row: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+                place_words: moved.and_then(|(p, _)| record_place_words(tcx, body, facts, p)),
                 // A call may have several operands. Its individual argument
                 // records below supply the operand; the first argument alone
                 // cannot identify a fact's payload.
@@ -7789,6 +7770,7 @@ impl BodyModel {
                         rec.place = Some(format!("{place:?}"));
                         rec.source_place = Some(source_place(place, ev.occurrence.at));
                         rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                        rec.place_words = record_place_words(tcx, body, facts, place);
                         rec.payload_label = (ev.occurrence.at.statement_index < body[ev.occurrence.at.block].statements.len())
                             .then(|| payload_label(tcx, body, facts, place)).flatten();
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
@@ -8183,6 +8165,7 @@ impl BodyModel {
                         rec.source_place = origin.place.map(|p| source_place(p, at));
                         rec.from_columns = origin.place.map_or_else(Vec::new, |p| source_columns(tcx, facts, p));
                         rec.place_label = origin.place_label;
+                        rec.place_words = origin.place_words;
                         rec.payload_label = origin.place.and_then(|p| payload_label(tcx, body, facts, p));
                         rec.projected = origin.projected;
                         rec.via = origin.via;
@@ -8318,6 +8301,7 @@ impl BodyModel {
                             rec.source_place = Some(source_place(p, at));
                             let resolved = resolved_place_label(tcx, body, facts, p);
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                            rec.place_words = record_place_words(tcx, body, facts, p);
                             rec.payload_label = payload_label(tcx, body, facts, p);
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty));
@@ -8330,6 +8314,7 @@ impl BodyModel {
                         rec.place = Some(format!("{p:?}"));
                         let resolved = resolved_place_label(tcx, body, facts, p);
                         rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                        rec.place_words = record_place_words(tcx, body, facts, p);
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, p);
                     }
@@ -8434,6 +8419,7 @@ impl BodyModel {
                                     rec.protocol = protocol;
                                     rec.place = Some(format!("{destination:?}"));
                                     rec.place_label = resolved_place_label(tcx, body, facts, *destination).map(|(l, _)| l);
+                                    rec.place_words = record_place_words(tcx, body, facts, *destination);
                                     rec.copy_value = Some(ret_copy);
                                     rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                                     rec.destination_part = return_path_part(facts, local, &path);
@@ -8584,6 +8570,7 @@ impl BodyModel {
                             rec.protocol = protocol;
                             rec.place = Some(format!("{destination:?}"));
                             rec.place_label = resolved_place_label(tcx, body, facts, *destination).map(|(l, _)| l);
+                            rec.place_words = record_place_words(tcx, body, facts, *destination);
                             rec.copy_value = Some(ret_copy);
                                     rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                             arrow_records.push(rec);
@@ -8771,6 +8758,7 @@ impl BodyModel {
                             rec.source_place = lender_place.map(|p| source_place(p, call.location));
                             let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                            rec.place_words = lender_place.and_then(|p| record_place_words(tcx, body, facts, p));
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             arrow_records.push(rec);
                             record_locs.push(Some(call.location));
@@ -8818,6 +8806,7 @@ impl BodyModel {
                             rec.source_place = lender_place.map(|p| source_place(p, call.location));
                             let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                            rec.place_words = lender_place.and_then(|p| record_place_words(tcx, body, facts, p));
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             arrow_records.push(rec);
                             record_locs.push(Some(call.location));
@@ -8945,6 +8934,7 @@ impl BodyModel {
                     rec.source_place = lender_place.zip(info.issue).map(|(p, at)| source_place(p, at));
                     let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                     rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                    rec.place_words = lender_place.and_then(|p| record_place_words(tcx, body, facts, p));
                     rec.projected = resolved.is_some_and(|(_, proj)| proj);
                     arrow_records.push(rec);
                     record_locs.push(info.issue);

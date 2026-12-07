@@ -22359,7 +22359,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "duo is partially moved: duo[0] was moved out, so duo can't be used as a whole; duo[1] is still in it",
             "Move from three[0] to e",
             "three[0]'s resource is moved",
-            "Partial copy from nums to x",
+            "Copy from nums[0] to x",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "x is initialized with a copy of a value inside nums"
         ],
         must_not_contain: &[
@@ -37545,7 +37545,7 @@ fn an_if_let_arm_that_moves_out_on_the_split_row_starts_there() {
         // split on the `if let` row. Their arrows leave from that dot.
         let split = dots_listing_tooltip(&timeline, "msg has a separate timeline path for each branch of this conditional");
         let arm = dots_where(&timeline, |l| l.iter().any(|t| same_note(t, "Part of msg's resource (field 1 of the Pair payload of msg) is moved to s"))
-            && l.iter().any(|t| t.trim_end_matches('.').ends_with("Copy from field 0 of the Pair variant of msg to n")));
+            && l.iter().any(|t| t.trim_end_matches('.').ends_with("Copy from field 0 of the Pair payload of msg to n")));
         assert_eq!((split.len(), arm.len()), (1, 1), "dots: {split:?} {arm:?}");
         assert!((split[0].1 - row).abs() < 1.0 && arm[0].1 > split[0].1 && arm[0].1 < row + 30.0, "{split:?} {arm:?} row {row}");
         assert!(!timeline_tooltips(&timeline).iter().any(|t| t == "msg's resource is moved"), "whole-value move claimed");
@@ -38820,7 +38820,7 @@ fn single_source_text_port_pins_1966() {
     let cases: &[(&str, &str, Option<usize>, &[&str], &[&str])] = &[
         // Acquire-on-move false teaching on projected moves (slice pattern & Box deref)
         ("slice_patterns_all_elems_1302", "arr", Some(9),
-            &["arr is partially moved: arr[0] was moved out", "arr[1] is still in it", "Partial move from arr to a"],
+            &["arr is partially moved: arr[0] was moved out", "arr[1] is still in it", "Move from arr[0] to a"],
             &["arr acquires ownership"]),
         ("box_payload_whole_move_898", "b1", Some(13),
             &["Part of b1's resource (*b1) is moved to x", "b1's contents were moved out"],
@@ -52500,11 +52500,11 @@ fn same_field_same_lender_has_two_returns_1888() {
 fn extend_borrowing_a_field_inside_an_element_still_draws_the_holder_1888() {
     let svg = run_with_local_backend("known_bugs/1632_extend_field_loan").timeline_panel_string();
     let part = "the `.0` of an element of p2.0";
-    // (Single: the arrows run from the exact field place, p2.0; the issue arrow says "Mutable borrow from p2.0 to z
-    // (via extend)" and the lender's dot states the loan.)
+    // (Single: the arrows run from the exact field place, p2.0; the issue arrow names the borrowed
+    // place as the source writes it (S1, `place_wording`) and the lender's dot states the loan.)
     let issue = tooltip_of_id(&svg, "p2.0>z@L60:arrow:mutable_borrow").unwrap();
     let end = tooltip_of_id(&svg, "z>p2.0@L61:arrow:mutable_die").unwrap();
-    assert!(issue.contains(&"Mutable borrow from p2.0 to z (via extend)".to_string()), "{issue}");
+    assert!(issue.contains(&"Mutable borrow from field 0 of an element of p2.0 to z (via extend)".to_string()), "{issue}");
     assert_eq!(end, format!("z's mutable borrow of {part} ends"));
     let call = tooltip_of_id(&svg, "p2.0@L60:dot:").unwrap();
     // (lfJ, K2/D23: z, which extend stores the reference in, keeps the
@@ -52538,7 +52538,7 @@ fn projected_receiver_loan_kinds_and_ends_1898() {
                 let from = format!("{place}.0");
                 let tip = tooltip_of_id(&svg, &format!("{from}>{holder}@L{row}:arrow:{event}_borrow")).unwrap();
                 let word = if field == 0 { "Immutable" } else { "Mutable" };
-                assert!(tip.contains(&format!("{word} borrow from {from} to {holder} (via {method})")), "{tip}");
+                assert!(tip.contains(&format!("{word} borrow from field {field} of an element of {from} to {holder} (via {method})")), "{tip}");
                 assert!(!tip.contains(" as Some)"), "{tip}");
                 let dot = tooltip_of_id(&svg, &format!("{from}@L{row}:dot:")).unwrap();
                 let lend = if field == 0 { "immutably" } else { "mutably" };
@@ -54005,7 +54005,7 @@ fn p4_reference_segments_pin_review_wording() {
     check_review_tip(&svg, "slot@L74-78:line:",
         &["**slot is mutably borrowed by kept"], &["the value slot points to is mutably borrowed"]);
     check_review_tip(&svg, "input@L84-85:line:",
-        &["field 0 of the Only variant"], &["the value input points to is mutably borrowed", "as Only"]);
+        &["the Only payload of *input"], &["the value input points to is mutably borrowed", "as Only"]);
     for row in [91, 92] {
         let (_, title) = column_line_at(&svg, "r", row);
         assert_review_title(&title[0], &["A mutable borrow of r.items is reserved", "Shared reads of r.items are allowed until the call starts"],
@@ -54049,7 +54049,7 @@ fn p4_reference_segments_pin_review_existing_programs() {
 
     let svg = run_with_local_backend("rv3_call_holder_review").timeline_panel_string();
     check_review_tip(&svg, "self@L7-8:line:",
-        &["the flagged field of the Occupied variant", "borrowed by flagged"], &["(*self as Occupied)"]);
+        &["field flagged of the Occupied payload of *self", "borrowed by flagged"], &["(*self as Occupied)"]);
 
     let svg = run_with_local_backend("rv3_1916_drop_holder_short_circuit").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
@@ -60921,7 +60921,9 @@ fn missing_transfers_m2_t1_to_t4() {
     assert!(tip(&svg, "String::from>r@L84:arrow:move").is_none(), "borrowed temporary must not draw a move into &String");
     // T2 slice elements + no false acquire-on-move dot (`arr@L9`).
     let svg = run_with_local_backend("slice_patterns_all_elems_1302").timeline_panel_string();
-    assert_eq!(tip(&svg, "br>b@L36:arrow:move").as_deref(), Some("Partial move from br to b"));
+    // (S1: the arrow names the element it moves, as `place_wording` spells
+    // a pattern's element, not the whole br.)
+    assert_eq!(tip(&svg, "br>b@L36:arrow:move").as_deref(), Some("Move from br[1] to b"));
     let dot = tip(&svg, "arr@L9:dot:move").expect("arr element move dot");
     assert!(!dot.contains("acquires ownership"), "{dot}");
     // T2 untracked projected borrow (`o` is `&t`, `(x, _) => ...`).
@@ -61171,7 +61173,7 @@ fn value_origins_exact_variant_payloads() {
     assert!(tip.contains("field body of the Write payload of message"), "{tip}");
     // (intT1e: ast-copysrc's exact transfer clause replaces the generic
     // copy sentence on this dot; it names the same field.)
-    assert!(tip.contains("Copy from field code of the Write variant of message to code"), "{tip}");
+    assert!(tip.contains("Copy from field code of the Write payload of message to code"), "{tip}");
     assert!(!tip.contains("message's resource is moved"), "copying code must not turn the payload move into a whole move: {tip}");
     // ElaborateDrops: on this let-else's return edge p is None, so no
     // String destructor runs. Refining the mixed payload move/copy must
@@ -63272,9 +63274,9 @@ fn single_projection_caller_gets_coerced_type() {
     // "lifetime constraints; its referent is not established" no longer
     // applies there.)
     // (D44: the receipt is on a mark of its row.)
-    let stating = d44_marks_stating(&svg, 63, "shared reference to (*the value returned by Box::leak) to &[i32] is returned to the caller");
+    let stating = d44_marks_stating(&svg, 63, "shared reference to the value pointed to by the value returned by Box::leak to &[i32] is returned to the caller");
     assert!(stating.iter().any(|m| m.tip.contains("data it points to is not copied")), "{stating:?}");
-    assert!(stating.iter().all(|m| !m.tip.contains("is returned to the caller") || !m.tip.contains("mutable reference to (*the value returned by Box::leak) to &[i32]")), "{stating:?}");
+    assert!(stating.iter().all(|m| !m.tip.contains("is returned to the caller") || !m.tip.contains("mutable reference to the value pointed to by the value returned by Box::leak to &[i32]")), "{stating:?}");
     check_review_tip(&svg, "Box::leak>caller@L66:arrow:",
         &["caller receives a mutable reference", "data it points to is not copied"], &["caller receives a shared reference"]);
 }
@@ -63468,7 +63470,7 @@ fn single_t2_call_results_keep_their_target() {
     for (id, required, forbidden) in [
         // (D17: "The value returned by String::from", the callee as written.)
         ("String::from>ip@L24:arrow:move", "The value returned by String::from is moved into the V6 payload of ip", "Move from String::from to ip"),
-        ("Box::new>list@L25:arrow:move", "The value returned by Box::new is moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
+        ("Box::new>list@L25:arrow:move", "The value returned by Box::new is moved into field 1 of the Cons payload of list", "Move from Box::new to list"),
         ("Rc::clone>b@L27:arrow:move", "makes another Rc to the same value (nothing is copied), now owned by b", "Move from Rc::clone to b"),
         ("f@L19:dot:", "The caller receives the value returned by f", "f's value is moved"),
         // (D21: a macro creates its value; it has no callee the student wrote.)
@@ -63511,8 +63513,8 @@ fn single_t2_result_census_keeps_distinct_calls() {
 fn single_t2_book_folded_transfers_keep_their_fact() {
     for (fixture, id, required, forbidden) in [
         ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value returned by f", "f's value is moved"),
-        ("book/c15_02_cons_list", "Box::new>list@L9:arrow:move", "moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
-        ("book/x07_cons_qualified", "Box::new>list@", "of the Cons variant of list", "Move from Box::new to list"),
+        ("book/c15_02_cons_list", "Box::new>list@L9:arrow:move", "moved into field 1 of the Cons payload of list", "Move from Box::new to list"),
+        ("book/x07_cons_qualified", "Box::new>list@", "of the Cons payload of list", "Move from Box::new to list"),
         ("book/c6_01_enum_data", "String::from>loopback@L8:arrow:move", "moved into the V6 payload of loopback", "Move from String::from to loopback"),
         ("book/c15_05_rc_strong_count", "Rc::clone>b@L5:arrow:move", "another Rc to the same value (nothing is copied)", "Move from Rc::clone to b"),
         ("book/c8_10_format_macro", "s@L5:dot:", "s receives the value returned by format!", "moved"),
@@ -67221,8 +67223,8 @@ fn geof1_keys(name: &str, svg: &str, invariant: &str) -> Vec<String> {
 fn single_geof1_two_loans_into_one_holder_keep_their_kinds_1898() {
     let name = "mixed_stored_loans_exit_1884";
     let svg = run_with_local_backend(name).timeline_panel_string();
-    check_review_tip(&svg, "pair.0>refs@L7:arrow:mutable_borrow", &["Mutable borrow from pair.0 to refs (via push)"], &[]);
-    check_review_tip(&svg, "pair.0>refs@L7:arrow:static_borrow", &["Immutable borrow from pair.0 to refs (via push)"], &[]);
+    check_review_tip(&svg, "pair.0>refs@L7:arrow:mutable_borrow", &["Mutable borrow from field 1 of an element of pair.0 to refs (via push)"], &[]);
+    check_review_tip(&svg, "pair.0>refs@L7:arrow:static_borrow", &["Immutable borrow from field 0 of an element of pair.0 to refs (via push)"], &[]);
     let holder: Vec<String> = rv_elements(&svg, "refs@L7:dot:").into_iter().map(|(id, ..)| id).collect();
     assert!(holder.iter().any(|id| id.contains("static_borrow") && id.contains("mutable_borrow")), "{holder:?}");
     check_review_tip(&svg, "refs>pair.0@L9:arrow:mutable_die", &["refs's mutable borrow of the `.1` of an element of pair.0 ends"], &["shared"]);
