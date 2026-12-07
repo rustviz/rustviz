@@ -200,6 +200,9 @@ pub(crate) struct SingleBody {
     /// The transfers (by MIR location) whose value is read from a static,
     /// with the static's path.
     pub static_sources: BTreeMap<rustc_middle::mir::Location, String>,
+    /// agg3 (D83): each store of a reference into a static, by MIR
+    /// location, with the static's path (`static_reference_stores`).
+    pub static_reference_stores: BTreeMap<rustc_middle::mir::Location, String>,
     /// tr2: the parameters a `_` pattern takes (`fn consume(_: T)`): the
     /// argument arrives from the caller but binds no name, so no column
     /// draws it. Its position (1-based), what its header note says, and
@@ -269,6 +272,10 @@ pub(crate) struct SingleBody {
     /// uses, which has no column (`static_statements`): (source line,
     /// static, sentence), in MIR order.
     pub static_statements: Vec<(usize, String, String)>,
+    /// agg3 (MD-DROP): each `ManuallyDrop::drop(&mut place)` call, from
+    /// MIR: (source line, the place as written, sentence), homed on the
+    /// place's own mark on that row (`manual_drops`).
+    pub manual_drops: Vec<(usize, String, String)>,
     /// agg2 (RESULT-WRAP): a returned call's place inside the returned
     /// value, by the call's location (`ArrowRecord::at`'s spelling), and
     /// whether its result owns a resource (`always_needs_drop`: an `Option`
@@ -1908,9 +1915,11 @@ pub(crate) fn single_body<'tcx>(
             .filter(|(row, _)| !facts.dead_regions.iter().any(|r| r.rows.0 <= row + 1 && *row <= r.rows.1 + 1)).collect(),
         boundary_hirs: BTreeMap::new(),
         static_sources: BTreeMap::new(),
+        static_reference_stores: BTreeMap::new(),
         wild_params: Vec::new(),
         local_calls: local_calls(tcx, body),
         static_statements: static_statements(tcx, body),
+        manual_drops: manual_drops(tcx, body).into_iter().chain(op_assign_index_writes(tcx, body)).collect(),
         returned_paths: facts.value_flow.returned_paths().into_iter().map(|(at, path)| {
             let resource = (at.statement_index == body[at.block].statements.len()).then(|| match &body[at.block].terminator().kind {
                 rustc_middle::mir::TerminatorKind::Call { destination, .. } =>
@@ -2036,8 +2045,12 @@ pub(crate) fn single_body<'tcx>(
         annotations,
         model,
     };
+    out.static_reference_stores = static_reference_stores(tcx, body);
+    // (agg3, D83: a reference into a static, `&PRIMES` returned, names it
+    // as a copy out of one does.)
     out.static_sources = out.model.transfers.iter()
-        .filter_map(|t| Some((t.at, tcx.def_path_str(crate::facts::notes::static_source(tcx, body, t.at)?)))).collect();
+        .filter_map(|t| Some((t.at, crate::facts::notes::static_source(tcx, body, t.at).map(|d| tcx.def_path_str(d))
+            .or_else(|| t.reference.then(|| out.static_reference_stores.get(&t.at).cloned()).flatten())?))).collect();
     out.boundary_hirs = boundary_hirs(tcx, body, &out.model);
     (out.vec_elements, out.constant_returns, out.static_references) = returned_parts(tcx, body, &out.model.transfers);
     out.temp_drop_paths = temp_drop_paths(tcx, body, facts, &out.model, &out.arm_labels, &out.macro_branches);
@@ -8041,6 +8054,133 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
     with_clause
 }
 
+/// agg3 (OPCALL-INDEX): an overloaded compound assignment into an
+/// indexed element, `names[0] += "!"` (the operator trait's method, by its
+/// lang item, called on `&mut *index_mut(&mut names, 0)`): the collection's
+/// element is changed inside the call, which MIR shows as no write of
+/// ours. (source line, the collection, sentence).
+fn op_assign_index_writes<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> Vec<(usize, String, String)> {
+    use rustc_middle::mir::{Local, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
+    let items = tcx.lang_items();
+    let op_assign = [items.add_assign_trait(), items.sub_assign_trait(), items.mul_assign_trait(), items.div_assign_trait(),
+        items.rem_assign_trait(), items.bitand_assign_trait(), items.bitor_assign_trait(), items.bitxor_assign_trait(),
+        items.shl_assign_trait(), items.shr_assign_trait()];
+    let name_of = |local: Local| body.var_debug_info.iter().find_map(|v| match v.value {
+        rustc_middle::mir::VarDebugInfoContents::Place(p) if p.as_local() == Some(local) => Some(v.name.to_string()),
+        _ => None,
+    });
+    let assigned = |local: Local| body.basic_blocks.iter().flat_map(|d| &d.statements).find_map(|st| match &st.kind {
+        StatementKind::Assign(a) if a.0.as_local() == Some(local) => Some(&a.1), _ => None,
+    });
+    let trait_of = |func: &Operand<'tcx>| match *func.ty(&body.local_decls, tcx).kind() {
+        rustc_middle::ty::TyKind::FnDef(method, _) => tcx.trait_of_assoc(method),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for data in body.basic_blocks.iter() {
+        let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind else { continue };
+        if fn_span.from_expansion() || !trait_of(func).is_some_and(|t| op_assign.contains(&Some(t))) { continue; }
+        // (The receiver: `&mut (*_r)`, `_r` the result of `index_mut`.)
+        let Some(recv) = args.first().and_then(|a| a.node.place()).and_then(|p| p.as_local()) else { continue };
+        let index_call = |local: Local| body.basic_blocks.iter().any(|d| matches!(&d.terminator().kind,
+            TerminatorKind::Call { func, destination, .. } if destination.as_local() == Some(local)
+                && trait_of(func).is_some_and(|t| Some(t) == items.index_mut_trait())));
+        // (Through the reborrows MIR stages the receiver in.)
+        let mut result = recv;
+        for _ in 0..4 {
+            if index_call(result) { break; }
+            let Some(Rvalue::Ref(_, _, p)) = assigned(result) else { break };
+            if p.projection.as_slice() != [ProjectionElem::Deref] { break; }
+            result = p.local;
+        }
+        if !index_call(result) { continue; }
+        let Some((index_span, collection)) = body.basic_blocks.iter().find_map(|d| match &d.terminator().kind {
+            TerminatorKind::Call { func, args, destination, .. } if destination.as_local() == Some(result)
+                && trait_of(func).is_some_and(|t| Some(t) == items.index_mut_trait()) => {
+                let mut arg = args.first()?.node.place()?.as_local()?;
+                // (Through the argument's reborrow, `&mut (*_t)`.)
+                for _ in 0..4 {
+                    let Some(Rvalue::Ref(_, _, c)) = assigned(arg) else { return None };
+                    // (The indexing as written, `names[0]`: the call's own span.)
+                    if let Some(c) = c.as_local().filter(|&c| name_of(c).is_some()) { return Some((d.terminator().source_info.span, c)); }
+                    if c.projection.as_slice() != [ProjectionElem::Deref] { return None; }
+                    arg = c.local;
+                }
+                None
+            }
+            _ => None,
+        }) else { continue };
+        let Some(label) = name_of(collection) else { continue };
+        let Ok(written) = tcx.sess.source_map().span_to_snippet(index_span) else { continue };
+        // (A span of the brackets alone names the collection first.)
+        let written = if written.starts_with('[') { format!("{label}{written}") } else { written };
+        let noun = if crate::facts::value_flow::always_needs_drop(tcx, body.local_decls[collection].ty, body.typing_env(tcx)) { "resource" } else { "value" };
+        let line = tcx.sess.source_map().lookup_char_pos(fn_span.lo()).line;
+        out.push((line, label.clone(), format!("{}'s {noun} is modified through {}, only if indexing succeeds", styled_name_html(&label), styled_name_html(&written))));
+    }
+    out
+}
+
+/// agg3 (MD-DROP): `ManuallyDrop::drop(&mut md)` runs the wrapped
+/// value's destructor by hand (the standard library's inherent
+/// `ManuallyDrop::drop`, by its impl's type, as `manually_drop_take`
+/// finds `take`): what it drops, named by the place the `&mut` borrows.
+fn manual_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> Vec<(usize, String, String)> {
+    use rustc_middle::mir::{Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
+    let name_of = |local: rustc_middle::mir::Local| body.var_debug_info.iter().find_map(|v| match v.value {
+        rustc_middle::mir::VarDebugInfoContents::Place(p) if p.as_local() == Some(local) => Some(v.name.to_string()),
+        _ => None,
+    });
+    let mut out = Vec::new();
+    for data in body.basic_blocks.iter() {
+        let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind else { continue };
+        let rustc_middle::ty::TyKind::FnDef(method, _) = *func.ty(&body.local_decls, tcx).kind() else { continue };
+        let ours = tcx.item_name(method).as_str() == "drop" && tcx.impl_of_assoc(method).is_some_and(|imp|
+            tcx.impl_opt_trait_ref(imp).is_none() && tcx.type_of(imp).skip_binder().ty_adt_def().is_some_and(|d| d.is_manually_drop()));
+        if !ours || fn_span.from_expansion() { continue; }
+        // (The argument is a `&mut` of the wrapper, `_t = &mut md`.)
+        let Some(arg) = args.first().and_then(|a| a.node.place()).and_then(|p| p.as_local()) else { continue };
+        let source = |local: rustc_middle::mir::Local| body.basic_blocks.iter().flat_map(|d| &d.statements).find_map(|st| match &st.kind {
+            StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
+                Rvalue::Ref(_, _, p) => Some(*p),
+                Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => Some(*p),
+                _ => None,
+            },
+            _ => None,
+        });
+        // (Through the argument's reborrow, `_19 = &mut (*_20)` with
+        // `_20 = &mut md`.)
+        let Some(mut place) = source(arg) else { continue };
+        for _ in 0..4 {
+            if place.projection.as_slice() != [ProjectionElem::Deref] || name_of(place.local).is_some() { break; }
+            let Some(next) = source(place.local) else { break };
+            place = next;
+        }
+        let Some(mut label) = name_of(place.local) else { continue };
+        let mut ty = body.local_decls[place.local].ty;
+        let mut named = true;
+        for elem in place.projection.iter() {
+            match elem {
+                ProjectionElem::Field(f, field_ty) => {
+                    match ty.kind() {
+                        rustc_middle::ty::TyKind::Adt(def, _) if def.is_struct() => label = format!("{label}.{}", def.non_enum_variant().fields[f].name),
+                        rustc_middle::ty::TyKind::Tuple(_) => label = format!("{label}.{}", f.index()),
+                        _ => { named = false; break; }
+                    }
+                    ty = field_ty;
+                }
+                _ => { named = false; break; }
+            }
+        }
+        if !named { continue; }
+        let line = tcx.sess.source_map().lookup_char_pos(fn_span.lo()).line;
+        let text = format!("{} drops the value {} wraps, by hand: its destructor runs here, so that value must not be used again",
+            styled_name_html("ManuallyDrop::drop"), styled_name_html(&label));
+        out.push((line, label, text));
+    }
+    out
+}
+
 fn append_drop_note(dots: &mut [SingleDot], index: usize, text: &str, identity: &MarkIdentity, line_key: Option<LineKey>) {
     let d = &dots[index];
     let key = (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
@@ -9326,7 +9466,11 @@ impl<'a> Ctx<'a> {
             let targets: Vec<crate::facts::draw_model::ReferenceTarget> = (b.row..(b.row + 8).min(next))
                 .filter_map(|row| reference_contents_at(self.place, &b.leg, row).flatten()).flatten().cloned().collect();
             let (new, old): (Vec<_>, Vec<_>) = targets.into_iter().partition(|t| !t.constant && lenders.contains(&t.place.local));
-            let (new, old) = (titles::reference_target_labels(&new), titles::reference_target_labels(&old));
+            // (agg3: a parameter's referent is named by the parameter's
+            // place, `*t`, as written: "q points to *t or to *s".)
+            let named = |targets: Vec<crate::facts::draw_model::ReferenceTarget>| titles::reference_target_labels(
+                &targets.into_iter().map(|mut t| { t.caller = false; t }).collect::<Vec<_>>());
+            let (new, old) = (named(new), named(old));
             let list = |labels: Vec<&String>| {
                 let list: Vec<String> = labels.into_iter().map(|l| format!("to {l}")).collect();
                 match list.as_slice() {
@@ -9777,6 +9921,31 @@ impl<'a> Ctx<'a> {
             }
             _ => {}
         }
+        // agg3 (DEAD-JOIN, D46.2/D62): a join on this row that only the
+        // borrow checker's imaginary path (a dead `else`'s move, which it
+        // still checks) makes "maybe", with no join mark of the place's
+        // own: the runtime value and the checker's view go on this mark,
+        // as a join mark says them (`state_maybe`).
+        // (Only the first mark from the row the "maybe" starts on, with no
+        // join mark of the place since: a later one is the same state.)
+        let maybe_from = self.place.observations.get(&b.leg).and_then(|obs| {
+            let maybe = |o: &&crate::facts::draw_model::Observation| o.state.as_ref().is_some_and(|p| p.init == "maybe");
+            let mut from = None;
+            for o in obs.iter().filter(|o| o.row < b.row) {
+                if !maybe(&o) { from = None; } else if from.is_none() { from = Some(o.row); }
+            }
+            // (On the mark's own row, the join comes first: what follows
+            // it there is the mark's own effect.)
+            from.or_else(|| obs.iter().filter(|o| o.row == b.row).find(maybe).map(|o| o.row))
+        });
+        if b.structure != "join" && !self.rap.is_ref()
+            && before_cell.is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("imaginary"))
+            && maybe_from.is_some_and(|from| !self.place.boundaries.iter().any(|o| o.row >= from && o.row < b.row
+                || o.row == b.row && o.structure == "join"))
+        {
+            let text = hm::state_maybe(name, Some("imaginary"));
+            if !lines.contains(&text) { lines.push(text); }
+        }
 
         // S2: the binding comes into existence here, where its `let`
         // finishes (`BindingCompletion`): before the row's other effects,
@@ -10186,6 +10355,11 @@ impl<'a> Ctx<'a> {
                                 .filter_map(|&l| self.table.loan(self.body.function, l)).collect();
                             !held.is_empty() && held.iter().all(|i| i.kind == "mut")
                         });
+                        // (agg3, D83: a reference into a static isn't one to
+                        // a constant; the static's own statement on this row
+                        // says what it holds, `static_statements`.)
+                        let into_static = b.at.is_some_and(|at| self.body.static_reference_stores.contains_key(&at));
+                        if constant && into_static { continue; }
                         lines.push(match pointee_value {
                             _ if constant => format!("{n} holds a {} reference to a constant; no variable is borrowed",
                                 if self.rap.is_mutref() { "mutable" } else { "shared" }),
@@ -12034,6 +12208,30 @@ impl<'a> Ctx<'a> {
                             let pointer = self.deeper_through([end.loan]).unwrap_or_else(|| name.clone());
                             end_lines.push(hm::event_dot_reserved_repoint_end(name, &pointer, by.as_deref(), value));
                         } else if lender_side && end.reason == EndReason::LoanEnds {
+                            // (agg3, OR-PAT-UNREACHABLE-LEND: a loan made only on a
+                            // path that never runs but that the borrow checker
+                            // checks, `(ref x, _) | (_, ref x)`'s second
+                            // alternative, has no lend mark on this column: what
+                            // its end gives back is said first.)
+                            // (A mutable one's restriction is already said on the
+                            // column's stroke: "treats t.1 as exclusively borrowed
+                            // here, even though the alternative … never runs".)
+                            if let Some(i) = info.filter(|i| !i.runs && i.source == "borrow" && !mutable)
+                                .filter(|_| !self.place.boundaries.iter().any(|o| o.effects.contains(&Fx::Borrow) && o.loans.contains(&end.loan)))
+                            {
+                                // (Not where the same holder's lend of this column is
+                                // drawn: a binding the or-pattern's alternatives both
+                                // make, `ref a` in each, has a loan per alternative.)
+                                let holder = i.direct_holder.clone().or_else(|| i.holders.first().cloned());
+                                let drawn = |h: &String| self.place.boundaries.iter().filter(|o| o.effects.contains(&Fx::Borrow)).flat_map(|o| &o.loans)
+                                    .filter_map(|&l| self.table.loan(self.body.function, l))
+                                    .any(|other| other.runs && (other.direct_holder.as_ref() == Some(h) || other.holders.contains(h)));
+                                if let Some(holder) = holder.filter(|h| !drawn(h)) {
+                                    let how = if mutable { "mutably" } else { "immutably" };
+                                    end_lines.push(format!("{} borrows {n} {how} only on a path that never runs; the borrow checker still checks that path, so it treats {n} as borrowed by {} until here",
+                                        styled_name_html(&holder), styled_name_html(&holder)));
+                                }
+                            }
                             events.push(if mutable { "mutable_reacquire" } else if kind == LoanKind::Shared { "static_reacquire" } else { "borrow_reacquire" });
                             // (lfT: a loan of a field reached through this
                             // reference, `self.n` of `self`, is that field's:
@@ -17452,6 +17650,52 @@ fn render_with(
             append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
         }
     }
+    // agg3 (MD-DROP): on the wrapper's own mark on the call's row, else
+    // the row's or the nearest one (D46, D58.4).
+    for body in bodies {
+        let ix = body.function.body.index;
+        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        for (line, label, text) in &body.manual_drops {
+            let line = source_to_panel.get(line).copied().unwrap_or(*line);
+            let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
+                .map(|(i, d)| ((line_of_row(d.row).abs_diff(line), d.var != *label, line_of_row(d.row), d.x), i)).min_by_key(|(key, _)| *key);
+            let Some(((distance, ..), i)) = near else { continue };
+            let text = if distance == 0 { text.clone() } else { format!("At L{line}: {text}") };
+            append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
+        }
+    }
+    // agg3 (DEAD-JOIN, D46.2/D62): a place moved on every path that runs
+    // where borrow checking still counts a path, which never runs, that
+    // leaves it holding a value (`Cell::borrowck_maybe`: the block a
+    // `break` leaves past an `if true`'s dead fall-through). It draws no
+    // line there, so nothing says it: the first row it holds, on the
+    // place's own mark there, else the row's (D46), else the nearest one
+    // "At L<n>:" (D58.4).
+    for body in bodies {
+        let ix = body.function.body.index;
+        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        for place in body.model.places.values() {
+            let mut rows: Vec<usize> = place.observations.values().flatten().map(|o| o.row).collect();
+            rows.sort_unstable();
+            rows.dedup();
+            let checked = |row: usize| vd.state_table.incoming_cell(body.function, &place.name, row).is_some_and(|c| c.borrowck_maybe
+                && c.init == crate::facts::table::Init::Moved && c.local.is_some_and(|l| place.locals.contains(&l)));
+            let Some(&first) = rows.iter().find(|&&row| checked(row)) else { continue };
+            // (On the place's own first mark from there on, while the state
+            // holds: another column's mark would only crowd it.)
+            let line = source_to_panel.get(&first).copied().unwrap_or(first);
+            let own = |d: &SingleDot| d.var == place.name && d.locals.iter().any(|l| place.locals.contains(l));
+            let Some((i, d)) = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead && own(d) && line_of_row(d.row) >= line)
+                .min_by_key(|(_, d)| (line_of_row(d.row), d.x)) else { continue };
+            let mark_row = rows.iter().copied().filter(|&r| source_to_panel.get(&r).copied().unwrap_or(r) <= line_of_row(d.row)).max().unwrap_or(first);
+            // (Not a mark that gives it a value again: what it says is the
+            // new value.)
+            if !checked(mark_row) || d.events.contains(&"acquire") { continue; }
+            let me = styled_name_html(&place.name);
+            let text = format!("{me} was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so {me} can't be used here");
+            append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
+        }
+    }
     // lfM (R3, D54.1 extended to `continue`): a loop body's closing brace
     // that states a `continue`'s scope end there ("If the loop goes on
     // through the `continue` at L27, v goes out of scope here") puts it on
@@ -17864,6 +18108,55 @@ fn no_home_class(body: &SingleBody, stated: &Stated, transfer: Option<usize>) ->
     NoHomeClass::Other
 }
 
+/// A place reached through a static's address: `*_2` with `_2 = const
+/// {alloc: &T}`, also through the reborrows and copies MIR stages it in
+/// (rustc's static identity, `check_static_ptr`).
+fn through_static<'a, 'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, place: rustc_middle::mir::Place<'tcx>,
+    assigned: &dyn Fn(rustc_middle::mir::Local) -> Option<&'a rustc_middle::mir::Rvalue<'tcx>>, depth: usize) -> Option<rustc_hir::def_id::DefId> {
+    use rustc_middle::mir::{Operand, Rvalue};
+    if depth > 8 || place.projection.first() != Some(&rustc_middle::mir::ProjectionElem::Deref) { return None; }
+    match assigned(place.local) {
+        Some(Rvalue::Use(Operand::Constant(c))) => c.check_static_ptr(tcx),
+        Some(Rvalue::Ref(_, _, p)) => through_static(tcx, *p, assigned, depth + 1),
+        Some(Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _)) if p.projection.is_empty() =>
+            through_static(tcx, tcx.mk_place_deref(*p), assigned, depth + 1),
+        _ => None,
+    }
+}
+
+/// agg3 (D83): the static a reference made or passed on by `rvalue`
+/// points into (`&PRIMES`, `&ORIGIN.x`, the `&[i32]` cast of `&PRIMES`).
+fn static_reference_read<'a, 'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, rvalue: &rustc_middle::mir::Rvalue<'tcx>,
+    assigned: &dyn Fn(rustc_middle::mir::Local) -> Option<&'a rustc_middle::mir::Rvalue<'tcx>>) -> Option<rustc_hir::def_id::DefId> {
+    use rustc_middle::mir::{Operand, Rvalue};
+    match rvalue {
+        Rvalue::Ref(_, _, p) => through_static(tcx, *p, assigned, 0),
+        Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _) if p.projection.is_empty() =>
+            through_static(tcx, tcx.mk_place_deref(*p), assigned, 0),
+        _ => None,
+    }
+}
+
+/// agg3 (D83): every store of a reference into a static (`r = &(*_3)` with
+/// `_3 = const {alloc: &i32}`), by MIR location: the static's path.
+fn static_reference_stores<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<rustc_middle::mir::Location, String> {
+    use rustc_middle::mir::StatementKind;
+    let assigned = |local: rustc_middle::mir::Local| body.basic_blocks.iter().flat_map(|data| &data.statements).find_map(|st| match &st.kind {
+        StatementKind::Assign(a) if a.0.as_local() == Some(local) => Some(&a.1), _ => None,
+    });
+    let mut out = BTreeMap::new();
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (statement_index, st) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(a) = &st.kind else { continue };
+            if !a.0.ty(body, tcx).ty.is_ref() { continue; }
+            if let Some(def) = static_reference_read(tcx, &a.1, &assigned) {
+                out.insert(rustc_middle::mir::Location { block, statement_index }, tcx.def_path_str(def));
+            }
+        }
+    }
+    out
+}
+
 /// D58.4: the transfers into an element of the `Vec` a returned `vec!`
 /// creates (`SingleBody::vec_elements`), the returned constants
 /// (`SingleBody::constant_returns`) and the references to a `static`
@@ -17873,31 +18166,16 @@ fn no_home_class(body: &SingleBody, stated: &Stated, transfer: Option<usize>) ->
 /// identity, `check_static_ptr`).
 fn returned_parts<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>,
     transfers: &[crate::facts::draw_model::transfers::Transfer]) -> (BTreeSet<usize>, BTreeSet<usize>, BTreeSet<usize>) {
-    use rustc_middle::mir::{Local, Operand, Place, Rvalue, StatementKind, TerminatorKind, RETURN_PLACE};
+    use rustc_middle::mir::{Local, Operand, Rvalue, StatementKind, TerminatorKind, RETURN_PLACE};
     let assigned = |local: Local| body.basic_blocks.iter().flat_map(|data| &data.statements).find_map(|st| match &st.kind {
         StatementKind::Assign(a) if a.0.as_local() == Some(local) => Some(&a.1), _ => None,
     });
-    // (A place reached through a static's address: `*_2` with `_2 = const
-    // {alloc: &T}`, also through the reborrows and copies MIR stages it in.)
-    fn through_static<'a, 'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, place: Place<'tcx>, assigned: &dyn Fn(Local) -> Option<&'a Rvalue<'tcx>>, depth: usize) -> bool {
-        if depth > 8 || place.projection.first() != Some(&rustc_middle::mir::ProjectionElem::Deref) { return false; }
-        match assigned(place.local) {
-            Some(Rvalue::Use(Operand::Constant(c))) => c.check_static_ptr(tcx).is_some(),
-            Some(Rvalue::Ref(_, _, p)) => through_static(tcx, *p, assigned, depth + 1),
-            Some(Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _)) if p.projection.is_empty() =>
-                through_static(tcx, tcx.mk_place_deref(*p), assigned, depth + 1),
-            _ => false,
-        }
-    }
     let reads_static = |t: &crate::facts::draw_model::transfers::Transfer| body[t.at.block].statements.get(t.at.statement_index).is_some_and(|s| match &s.kind {
         StatementKind::Assign(a) => match &a.1 {
-            Rvalue::Ref(_, _, p) => through_static(tcx, *p, &assigned, 0),
-            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _) if p.projection.is_empty() =>
-                through_static(tcx, tcx.mk_place_deref(*p), &assigned, 0),
             // (A field of a returned aggregate: the operand it reads.)
             Rvalue::Aggregate(_, ops) => t.proof.operand.and_then(|o| ops.get(rustc_abi::FieldIdx::from_usize(o)))
-                .and_then(Operand::place).is_some_and(|p| p.projection.is_empty() && through_static(tcx, tcx.mk_place_deref(p), &assigned, 0)),
-            _ => false,
+                .and_then(Operand::place).is_some_and(|p| p.projection.is_empty() && through_static(tcx, tcx.mk_place_deref(p), &assigned, 0).is_some()),
+            rvalue => static_reference_read(tcx, rvalue, &assigned).is_some(),
         },
         _ => false,
     });
