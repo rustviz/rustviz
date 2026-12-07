@@ -41,6 +41,7 @@ mod iterators;
 pub(crate) mod legs;
 mod liveness;
 pub(crate) mod notes;
+pub(crate) mod place_wording;
 pub(crate) mod places;
 pub(crate) mod polonius_share;
 pub(crate) mod repoints;

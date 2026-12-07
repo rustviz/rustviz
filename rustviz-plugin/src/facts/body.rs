@@ -1808,7 +1808,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                         };
                         // An enum variant's payload has no place expression
                         // (`w.0` on an Option is E0609): say it in words, as
-                        // `payload_words` does for MIR places. A part of a
+                        // `place_wording` does for MIR places. A part of a
                         // place already in words is a "field of" it.
                         let prose = d.starts_with("the ") || d.starts_with("field ");
                         match kind {
@@ -3289,7 +3289,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             activation.insert(idx, a);
             reserved_places.insert(idx, bp);
         }
-        let lender_name = cx.name(bp);
+        // (#2025: a deref coercion's lender is the place the student wrote,
+        // `next` in `cur = next`, never MIR's `**next`.)
+        let written = super::place_wording::coerced_from(tcx, body, bp)
+            .filter(|_| cx.borrow_spelling.is_deref_coercion(body, *loc)).unwrap_or(bp);
+        let lender_name = cx.name(written).or_else(|| cx.name(bp));
         if let Some(hs) = holders_any.get(&bi) {
             for (_, h) in hs {
                 if !holders.contains(h) && Some(h) != lender_name.as_ref() {
@@ -3373,7 +3377,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             issued_on: cx.rows.edge_at(*loc),
             issuance_path: issuance_path(*loc),
             lender_local: Some(bp.local),
-            reference_label: cx.names.variant_field_label(tcx, body, bp),
+            reference_label: cx.names.words(tcx, body, written),
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
@@ -4060,7 +4064,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let alias = super::places::name_projections(root.clone(), &mut ty, projection.as_slice());
                 // (The alias names no Rust place, `o.0` for `o`'s Some
                 // payload: what the student reads is the typed payload.)
-                if let Some(words) = super::places::payload_words(tcx, body, root.clone(), install.place) {
+                if let Some(words) = super::place_wording::spell(tcx, super::place_wording::Root::code(root.clone()),
+                    body.local_decls[install.place.local].ty, install.place.projection, super::place_wording::Style::Words) {
                     payload_holders.insert(alias.clone(), words);
                 }
                 alias

@@ -169,28 +169,12 @@ impl<'tcx> Names<'tcx> {
         Some((place.local, array, label))
     }
 
-    /// A variant field has no Rust place expression. Use the ADT's
-    /// declared variant and field rather than the debug downcast spelling.
-    pub(super) fn variant_field_label(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
-        let (_, skip, _) = self.root(place)?;
-        let i = (skip..place.projection.len()).find(|&i| matches!(place.projection[i], ProjectionElem::Downcast(..)))?;
-        let prefix = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..i]) };
-        let base = self.name(tcx, body, prefix)?;
-        let adt = prefix.ty(body, tcx).ty.ty_adt_def()?;
-        let ProjectionElem::Downcast(_, variant) = place.projection[i] else { return None };
-        let variant = adt.variant(variant);
-        let label = match place.projection.get(i + 1) {
-            Some(ProjectionElem::Field(field, _)) if i + 2 == place.projection.len() =>
-                if variant.ctor_kind().is_some() {
-                    format!("field {} of the {} variant in {base}", field.index(), variant.name)
-                } else {
-                    format!("the {} field of the {} variant in {base}", variant.fields[*field].name, variant.name)
-                },
-            Some(ProjectionElem::Field(field, _)) =>
-                format!("part of the {} field of the {} variant in {base}", variant.fields[*field].name, variant.name),
-            _ => format!("the {} variant in {base}", variant.name),
-        };
-        Some(label)
+    /// The place as the student writes it (`place_wording`), from the
+    /// variable it starts at; an element known only as "an element of v".
+    pub(super) fn words(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
+        let (root, skip, _) = self.root(place)?;
+        let ty = place_ty_prefix(tcx, body, place, skip);
+        super::place_wording::spell(tcx, super::place_wording::Root::code(root), ty, &place.projection[skip..], super::place_wording::Style::Words)
     }
 
     /// Describe projections that cannot be written as a named source place.
@@ -388,43 +372,6 @@ pub(super) fn project_ty<'tcx>(ty: Ty<'tcx>, e: &PlaceElem<'tcx>) -> Ty<'tcx> {
     }
 }
 
-/// A place through an enum variant in teaching words ("the Some payload
-/// of o", "field b of the Pair payload of e"), from the typed projection:
-/// such a place has no Rust place expression (`o.0` is E0609).
-pub(super) fn payload_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, root: String, place: Place<'tcx>) -> Option<String> {
-    if !place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
-    let mut label = root;
-    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
-    let mut prose = false;
-    for elem in place.projection.iter() {
-        let base = ty;
-        ty = base.projection_ty(tcx, elem);
-        match elem {
-            ProjectionElem::Downcast(..) => {}
-            ProjectionElem::Field(field, _) => {
-                if let Some(variant) = base.variant_index {
-                    let variant = base.ty.ty_adt_def()?.variant(variant);
-                    let payload = format!("the {} payload of {label}", variant.name);
-                    label = if variant.fields.len() == 1 { payload }
-                        else { format!("field {} of {payload}", variant.fields[field].name) };
-                    prose = true;
-                } else {
-                    let field = match base.ty.kind() {
-                        TyKind::Adt(adt, _) if !adt.is_enum() => adt.non_enum_variant().fields.get(field)?.name.to_string(),
-                        TyKind::Adt(..) => return None,
-                        _ => field.index().to_string(),
-                    };
-                    label = if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") };
-                }
-            }
-            ProjectionElem::Deref => label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") },
-            // An unknown element is not an exact payload location.
-            _ => return None,
-        }
-    }
-    Some(label)
-}
-
 /// `root` followed by `proj`, written the way the source would.
 pub(super) fn name_projections<'tcx>(root: String, ty: &mut Ty<'tcx>, proj: &[PlaceElem<'tcx>]) -> String {
     let mut name = root;
@@ -505,47 +452,4 @@ pub fn column_projection<'tcx>(body: &Body<'tcx>, place: Place<'tcx>, skip: usiz
         ty = project_ty(ty, &e);
     }
     true
-}
-
-/// #2025: which steps of `projection` (from a place of type `root`) are
-/// the source's auto-deref: a run of dereferences of references or Boxes
-/// that a field access or an index expression follows (`n.next` for MIR's
-/// `(*(*n)).next`, `n: &mut Box<Node>`; `s[i]` for `(*s)[i]`). The source
-/// writes none of them. A raw pointer has no auto-deref; a variant's
-/// payload (`match *r`) isn't a field access, and MIR's constant indices
-/// and subslices come from patterns, `let [a, b] = *arr;`, whose
-/// dereference the source can write. `index`: an index expression counts
-/// (for a formatter that writes `v[i]`; prose, "an element of *v", names
-/// what is indexed).
-pub(crate) fn auto_derefs<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, projection: &[PlaceElem<'tcx>], index: bool) -> Vec<bool> {
-    let mut ty = rustc_middle::mir::PlaceTy::from_ty(root);
-    let pointer: Vec<bool> = projection.iter().map(|&elem| {
-        let base = ty;
-        ty = base.projection_ty(tcx, elem);
-        elem == ProjectionElem::Deref && (base.ty.is_ref() || base.ty.is_box())
-    }).collect();
-    let mut implicit = vec![false; projection.len()];
-    for i in (0..projection.len()).rev() {
-        implicit[i] = pointer[i] && match projection.get(i + 1) {
-            Some(ProjectionElem::Field(..)) => true,
-            Some(ProjectionElem::Index(_)) => index,
-            Some(ProjectionElem::Deref) => implicit[i + 1],
-            _ => false,
-        };
-    }
-    implicit
-}
-
-/// CR74: the element `offset` places from the end of `of`, as MIR's
-/// `ConstantIndex { from_end: true }` counts it (1 is the last one), in
-/// words a student reads one way: "the last element of `v`", "the
-/// second-to-last element of `v`", never "element 1 from the end".
-pub(crate) fn from_end_element(offset: u64, of: &str) -> String {
-    let ordinal = match offset {
-        0 | 1 => return format!("the last element of {of}"),
-        2 => "second".to_owned(),
-        3 => "third".to_owned(),
-        n => format!("{n}{}", if (11..=13).contains(&(n % 100)) { "th" } else { match n % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" } }),
-    };
-    format!("the {ordinal}-to-last element of {of}")
 }

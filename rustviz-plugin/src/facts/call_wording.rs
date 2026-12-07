@@ -414,14 +414,10 @@ pub(crate) fn payload_borrow<'tcx>(
     if !adt.is_enum() || adt.variant(*variant).fields.len() != 1 {
         return None;
     }
-    let mut ty = body.local_decls[p.local].ty;
-    let root = bindings.locals.get(&p.local)?.clone();
-    let parent = if let Some(first) = prefix.iter().position(|step| matches!(step, ProjectionElem::Downcast(..))) {
-        let base = super::places::name_projections(root, &mut ty, &prefix[..first]);
-        format!("the inner {} of {base}", adt.variant(*variant).name)
-    } else {
-        super::places::name_projections(root, &mut ty, prefix)
-    };
+    // (CR33: the enum the payload is of, "the Some payload of o" for
+    // `Some(Ok(x))`, never "the inner Ok of o".)
+    let root = super::place_wording::Root::code(bindings.locals.get(&p.local)?.clone());
+    let parent = super::place_wording::spell(tcx, root, body.local_decls[p.local].ty, prefix, super::place_wording::Style::Words)?;
     let kind = match kind {
         rustc_middle::mir::BorrowKind::Shared => "shared",
         rustc_middle::mir::BorrowKind::Mut { .. } => "mutable",
