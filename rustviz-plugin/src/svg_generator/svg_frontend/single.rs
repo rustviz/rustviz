@@ -3519,31 +3519,34 @@ fn model_arrow_events(
             // goes on into the next. `v.first() && .. v.last()` on one row
             // are two `deref` calls, into two calls. Else the row's first
             // hop out of the call.)
+            // (CR48: each hop's call by the occurrence its records reach.)
             let to = if matches!(arrow, Arrow::Borrow { .. }) && column(&from).is_some() && column(&to).is_none()
-                && protocol(body, row, &to) == Some(Protocol::Deref) {
+                && protocol_in(body, recs.iter().copied(), row, &to) == Some(Protocol::Deref) {
                 let mut next = to.clone();
+                let mut hop: Vec<&crate::facts::draw_model::ArrowRecord> = recs.clone();
                 let mut into: BTreeSet<String> = recs.iter().filter_map(|r| r.consumer.clone()).collect();
                 for _ in 0..4 {
                     let by_occurrence = body.model.arrow_records.iter().find_map(|r| match &r.arrow {
                         Arrow::Move { from: f, to: t, row: r_row } if *r_row == row && callee(f) == callee(&next)
-                            && r.producer_at().is_some_and(|at| into.contains(at)) => Some((t.clone(), r.consumer.clone())),
+                            && r.producer_at().is_some_and(|at| into.contains(at)) => Some((t.clone(), r.consumer.clone(), vec![r])),
                         _ => None,
                     });
-                    let Some((n, consumer)) = by_occurrence.or_else(|| body.model.arrows.iter().find_map(|a| match a {
-                        Arrow::Move { from: f, to: t, row: r } if *r == row && callee(f) == callee(&next) && *t != next => Some((t.clone(), None)),
+                    let Some((n, consumer, records)) = by_occurrence.or_else(|| body.model.arrows.iter().find_map(|a| match a {
+                        Arrow::Move { from: f, to: t, row: r } if *r == row && callee(f) == callee(&next) && *t != next => Some((t.clone(), None, body.model.records_of(a).collect())),
                         _ => None,
                     })) else { break };
                     next = n;
+                    hop = records;
                     into = consumer.into_iter().collect();
-                    if protocol(body, row, &next) != Some(Protocol::Deref) { break; }
+                    if protocol_in(body, hop.iter().copied(), row, &next) != Some(Protocol::Deref) { break; }
                 }
-                if next.ends_with("()") && protocol(body, row, &next).is_none() { next } else { to }
+                if next.ends_with("()") && protocol_in(body, hop.iter().copied(), row, &next).is_none() { next } else { to }
             } else { to };
             // D40.1: a closure call's result is drawn from the closure's
             // column, the way a function call's result is drawn from its
             // callee (the value `f` returns).
             let callable = recs.iter().find_map(|r| r.callable.clone())
-                .filter(|c| column(c).is_some() && column(&from).is_none() && protocol(body, row, &from).is_some());
+                .filter(|c| column(c).is_some() && column(&from).is_none() && protocol_in(body, recs.iter().copied(), row, &from).is_some());
             let from = callable.clone().unwrap_or(from);
             // (lfQ, R7: an inline closure's call result, `(|| 7)()`, has no
             // column to come from: it comes from its own function node, the
@@ -3593,7 +3596,7 @@ fn model_arrow_events(
             // (CR16: a column passed to a literal pattern's comparison keeps
             // its mark, "passed to the pattern comparison"; only a call's
             // result handed to it, `s.as_str()` into `eq`, folds.)
-            if [&from, &to].iter().any(|n| column(n).is_none() && !matches!(protocol(body, row, n), None | Some(Protocol::Pattern))) {
+            if [&from, &to].iter().any(|n| column(n).is_none() && !matches!(protocol_in(body, recs.iter().copied(), row, n), None | Some(Protocol::Pattern))) {
                 skip(arrow, if recs.iter().any(|r| r.callable.is_some()) { "closure_call_result" } else { "protocol" });
                 continue;
             }
@@ -4600,7 +4603,7 @@ fn model_arrow_events(
                         |w| styled_name_html(crate::facts::draw_model::operator_written(w).unwrap_or(w)));
                     let to = styled_name_html(&to_place.clone().unwrap_or_else(|| to_ty.name()));
                     let what = if matches!(ev, ExternalEvent::Copy { .. }) { "Copy" } else { "Move" };
-                    let pattern = protocol(body, row, &to_name) == Some(Protocol::Pattern);
+                    let pattern = protocol_in(body, recs.iter().copied(), row, &to_name) == Some(Protocol::Pattern);
                     let title = match (&origin.part, origin.borrow) {
                         // (CR16, D13: the comparison MIR makes for a string
                         // literal pattern receives nothing the student wrote:
@@ -5047,7 +5050,23 @@ fn model_arrow_events(
                     // (D46.4: a capture's logo is the call its closure goes to.)
                     let call: BTreeSet<String> = into.iter().cloned().chain(recs.iter().filter_map(|r| r.capture_call.clone())).collect();
                     logos.push((body.function.body.index, row, id, call));
-                    call_inputs.push((row, into.clone(), from_name.clone()));
+                    // (CR48: and the call the loan reaches through the
+                    // implicit `deref` calls it goes into first, `s.trim()`
+                    // on a `String`, by MIR location: each `deref` call's
+                    // result goes on into the next call.)
+                    let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
+                    let mut reach = into.clone();
+                    let mut at: BTreeSet<String> = body.model.arrow_records.iter().filter(|r| r.loan.is_some_and(|l| loans.contains(&l)))
+                        .filter_map(|r| r.consumer.clone()).filter(|c| body.deref_calls.contains_key(c)).collect();
+                    for _ in 0..4 {
+                        let next: BTreeSet<String> = body.model.arrow_records.iter()
+                            .filter(|r| matches!(r.arrow, Arrow::Move { .. }) && r.producer_at().is_some_and(|p| at.contains(p)))
+                            .filter_map(|r| r.consumer.clone()).collect();
+                        reach.extend(next.iter().cloned());
+                        at = next.into_iter().filter(|c| body.deref_calls.contains_key(c)).collect();
+                        if at.is_empty() { break; }
+                    }
+                    call_inputs.push((row, reach, from_name.clone()));
                     into_call.push((id, into));
                 }
                 out.push((r, ev));
@@ -5268,38 +5287,80 @@ fn capture_implicit(capture: &Option<String>, named: Option<&str>, from: &Resour
     })
 }
 
-fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
-    let callee = callee.trim_end_matches("()");
-    let last = callee.rsplit("::").next().unwrap_or(callee);
-    // The model's tag (A's `ArrowRecord::protocol` / `from_protocol`, from the
-    // call's lang item) decides where there is one: a call on this row to this callee.
-    let mut tag = None;
-    for r in &body.model.arrow_records {
-        if arrow_row(&r.arrow) == line && r.call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
-            tag = tag.or(match r.protocol {
-                Some("for-loop") => Some(Protocol::ForLoop),
-                Some("try") => Some(Protocol::Try),
-                Some("closure-call") => Some(Protocol::Call),
-                Some("deref") => Some(Protocol::Deref),
-                Some("index") => Some(Protocol::Index),
-                Some("pattern") => Some(Protocol::Pattern),
-                _ => None,
-            });
-        }
-        if (arrow_row(&r.arrow) == line || r.call_result.as_ref().is_some_and(|o| o.row == line))
-            && r.from_call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
-            tag = tag.or(match r.from_protocol {
-                Some("for-loop") => Some(Protocol::ForLoop),
-                Some("try") => Some(Protocol::Try),
-                Some("closure-call") => Some(Protocol::Call),
-                Some("deref") => Some(Protocol::Deref),
-                Some("index") => Some(Protocol::Index),
-                Some("pattern") => Some(Protocol::Pattern),
-                _ => None,
-            });
+impl Protocol {
+    /// D13: the model's tag (`ArrowRecord::protocol`, `from_protocol`).
+    fn from_tag(tag: Option<&str>) -> Option<Protocol> {
+        match tag? {
+            "for-loop" => Some(Protocol::ForLoop),
+            "try" => Some(Protocol::Try),
+            "closure-call" => Some(Protocol::Call),
+            "deref" => Some(Protocol::Deref),
+            "index" => Some(Protocol::Index),
+            "pattern" => Some(Protocol::Pattern),
+            _ => None,
         }
     }
-    tag
+}
+
+/// CR48: the call occurrences (MIR locations, `bb3[4]`) that a callee's
+/// name, `deref` or `deref()`, stands for among `records` on `line`, each
+/// with its D13 protocol (the model's tag, from the call's lang item and
+/// `CallSource`). A record's `call` is the call at its `consumer` (else at
+/// its own location), tagged `protocol`; its `from_call` the call at
+/// `producer_at`, tagged `from_protocol`. Two calls of one name on a row,
+/// the student's `w.deref()` beside `s.trim()`'s implicit `Deref::deref`,
+/// are two occurrences.
+fn named_calls<'a>(records: impl IntoIterator<Item = &'a crate::facts::draw_model::ArrowRecord>, line: usize, callee: &str)
+    -> BTreeMap<&'a str, Option<Protocol>> {
+    let callee = callee.trim_end_matches("()");
+    let last = callee.rsplit("::").next().unwrap_or(callee);
+    let named = |c: &Option<String>| c.as_deref().is_some_and(|c| c.trim_end_matches("()").rsplit("::").next() == Some(last));
+    let mut calls: BTreeMap<&str, Option<Protocol>> = BTreeMap::new();
+    for r in records {
+        if arrow_row(&r.arrow) == line && named(&r.call) {
+            if let Some(at) = r.consumer.as_deref().or(r.at.as_deref()) {
+                let tag = calls.entry(at).or_default();
+                *tag = tag.or(Protocol::from_tag(r.protocol));
+            }
+        }
+        if (arrow_row(&r.arrow) == line || r.call_result.as_ref().is_some_and(|o| o.row == line)) && named(&r.from_call) {
+            if let Some(at) = r.producer_at() {
+                let tag = calls.entry(at).or_default();
+                *tag = tag.or(Protocol::from_tag(r.from_protocol));
+            }
+        }
+    }
+    calls
+}
+
+/// CR48: the one protocol `calls` agree on; `None` when they don't
+/// (none, or two occurrences of one name that are different constructs).
+fn agreed(calls: &BTreeMap<&str, Option<Protocol>>) -> Option<Option<Protocol>> {
+    let mut tags = calls.values().copied();
+    let first = tags.next()?;
+    tags.all(|t| t == first).then_some(first)
+}
+
+/// D13: the protocol of the call `callee` names on `line`, where every call
+/// of that name on the row is the same construct (`named_calls`). CR48: a
+/// row with two that differ, `w.deref()` beside an implicit `deref`, can't
+/// say which one is meant: a caller with the transfer in hand asks
+/// `protocol_in` with its records.
+fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
+    let calls = named_calls(&body.model.arrow_records, line, callee);
+    agreed(&calls).unwrap_or_else(|| calls.values().copied().find(Option::is_some).flatten())
+}
+
+/// CR48: the protocol of the call `callee` names in `records` (one
+/// transfer's, one loan's): by the occurrences those records reach. Records
+/// that name no occurrence of it (a borrow statement before its call,
+/// `_8 = &v`) leave it to the row (`protocol`).
+fn protocol_in<'a>(body: &SingleBody, records: impl IntoIterator<Item = &'a crate::facts::draw_model::ArrowRecord>, line: usize, callee: &str) -> Option<Protocol> {
+    let calls = named_calls(records, line, callee);
+    match agreed(&calls) {
+        Some(tag) => tag,
+        None => protocol(body, line, callee),
+    }
 }
 
 
@@ -5427,7 +5488,8 @@ pub(super) fn protocol_construct(body: &SingleBody, loan: usize) -> Option<Strin
                 "deref" | "deref_mut" => format!("the dereference `{e}`"),
                 _ => crate::svg_generator::hover_messages::operator_borrower(method, Some(&format!("`{e}`"))),
             }));
-        let construct = written.or_else(|| match protocol(body, *row, holder) {
+        // (CR48: the call by the occurrences this loan's records reach.)
+        let construct = written.or_else(|| match protocol_in(body, body.model.arrow_records.iter().filter(|r| r.loan == Some(loan)), *row, holder) {
             Some(Protocol::Index) => Some("the indexing".to_owned()),
             Some(Protocol::Deref) => Some("the implicit dereference".to_owned()),
             Some(Protocol::Try) => Some("the `?` operator".to_owned()),
@@ -5477,7 +5539,8 @@ fn loan_call_result(body: &SingleBody, loan: usize) -> Option<String> {
 
 pub(super) fn loan_call(body: &SingleBody, loan: usize) -> Option<String> {
     let calls: BTreeSet<String> = body.model.arrow_records.iter().filter(|r| r.loan == Some(loan)).filter_map(|r| match &r.arrow {
-        Arrow::Borrow { holder, row, .. } if holder.ends_with("()") && protocol(body, *row, holder).is_none() => Some(holder.trim_end_matches("()").to_owned()),
+        Arrow::Borrow { holder, row, .. } if holder.ends_with("()")
+            && protocol_in(body, body.model.arrow_records.iter().filter(|r| r.loan == Some(loan)), *row, holder).is_none() => Some(holder.trim_end_matches("()").to_owned()),
         _ => None,
     }).collect();
     (calls.len() == 1).then(|| calls.into_iter().next()).flatten()
@@ -6140,14 +6203,30 @@ fn part_transfer_boundaries(body: &SingleBody, place: &crate::facts::draw_model:
     out
 }
 
+/// CR48: the protocol of the call `holder` that a lend on `row` goes to,
+/// by the occurrences the lend's own records reach: the borrows of a lent
+/// place (`lends_here`) by `holder` (of `loans`, when it has any; a call's
+/// own record may carry none), and the calls where those loans end.
+fn lend_protocol(body: &SingleBody, row: usize, holder: &str, loans: &BTreeSet<usize>, lends_here: &dyn Fn(&str) -> bool) -> Option<Protocol> {
+    let records = body.model.arrow_records.iter().filter(|r| match &r.arrow {
+        Arrow::Borrow { lender, holder: h, row: rr, .. } => *rr == row && h == holder && lends_here(lender)
+            && (loans.is_empty() || r.loan.is_none_or(|l| loans.contains(&l))),
+        Arrow::Release { loan, row: rr, .. } => *rr == row && loans.contains(loan),
+        _ => false,
+    });
+    protocol_in(body, records, row, holder)
+}
+
 /// tr3: who a part's loan is lent to, from the transfer's own holder:
 /// an operator's expression (D19), the construct a desugared call is
 /// (D22), the closure a capture goes into, the call, or the place that
 /// keeps the reference. Styled.
 fn part_borrower(body: &SingleBody, table: &StateTable, row: usize, holder: &str, kind: LoanKind, loans: &BTreeSet<usize>, lends_here: &dyn Fn(&str) -> bool) -> String {
-    let records = body.model.arrow_records.iter().filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row: rr }
-        if *rr == row && lends_here(lender) && h == holder && LoanKind::from_fact(k) == kind));
-    let operator: BTreeSet<String> = records.filter_map(|r| r.at.as_ref().and_then(|at| body.operator_borrows_at.get(&(at.clone(), holder.to_owned()))))
+    let records: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row: rr }
+        if *rr == row && lends_here(lender) && h == holder && LoanKind::from_fact(k) == kind)).collect();
+    // (CR48: the holder's call by the occurrences this lend's records reach.)
+    let protocol = lend_protocol(body, row, holder, loans, lends_here);
+    let operator: BTreeSet<String> = records.iter().filter_map(|r| r.at.as_ref().and_then(|at| body.operator_borrows_at.get(&(at.clone(), holder.to_owned()))))
         .map(|(method, expression)| crate::svg_generator::hover_messages::operator_borrower(method, expression.as_deref())).collect();
     if let (1, Some(words)) = (operator.len(), operator.first()) {
         // (D23: an implicit dereference's reference is the place's that
@@ -6163,7 +6242,7 @@ fn part_borrower(body: &SingleBody, table: &StateTable, row: usize, holder: &str
             .filter_map(|h| body.model.payload_holders.get(&h).cloned().or_else(|| shown(&h))).collect()
     };
     let joined = |names: Vec<String>| names.iter().map(|k| styled_name_html(k)).collect::<Vec<_>>().join(" or ");
-    match protocol(body, row, holder) {
+    match protocol {
         Some(Protocol::ForLoop) => return "the `for` loop's iterator".to_owned(),
         Some(Protocol::Try) => return "the `?` operator".to_owned(),
         // (D23: `let x = &mut v[0];`: x keeps the reference the indexing
@@ -6177,7 +6256,7 @@ fn part_borrower(body: &SingleBody, table: &StateTable, row: usize, holder: &str
         _ => {}
     }
     if let Some(call) = callee.strip_prefix("closure ") { return format!("the closure passed to {}", styled_name_html(call)); }
-    if protocol(body, row, holder) == Some(Protocol::Deref) || !operator.is_empty() && holder.ends_with("()") && operator.iter().all(|w| w == "an implicit dereference") {
+    if protocol == Some(Protocol::Deref) || !operator.is_empty() && holder.ends_with("()") && operator.iter().all(|w| w == "an implicit dereference") {
         let names = keepers();
         return if names.is_empty() { String::new() } else { joined(names) };
     }
@@ -8028,7 +8107,7 @@ impl<'a> Ctx<'a> {
         let name = self.rap.name();
         self.arrows_at(row).find_map(|a| match a {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if to == name
-                && !self.body.model.places.contains_key(from) => protocol(self.body, row, from),
+                && !self.body.model.places.contains_key(from) => protocol_in(self.body, self.body.model.records_of(a), row, from),
             _ => None,
         })
     }
@@ -8209,6 +8288,11 @@ impl<'a> Ctx<'a> {
             }
         }
         (!parts.is_empty()).then(|| parts.join(" or "))
+    }
+
+    /// CR48: `lend_protocol`.
+    fn lend_protocol(&self, row: usize, holder: &str, loans: &BTreeSet<usize>, lends_here: &dyn Fn(&str) -> bool) -> Option<Protocol> {
+        lend_protocol(self.body, row, holder, loans, lends_here)
     }
 
     fn part_borrower(&self, row: usize, holder: &str, kind: LoanKind, loans: &BTreeSet<usize>, lends_here: &dyn Fn(&str) -> bool) -> String {
@@ -9547,7 +9631,18 @@ impl<'a> Ctx<'a> {
                             _ => None,
                         }))).or(aggregate).or_else(|| fact_move.filter(|i| i.from == *name).and_then(|i| self.fact_destination(&i.to)))
                             .or_else(|| self.macro_or_callee(b.row, AnnKind::Move).map(|(c, _)| c));
-                        let folded = to.as_deref().and_then(|to| protocol(self.body, b.row, to)).or_else(|| row_to.as_deref().and_then(|to| protocol(self.body, b.row, to)))
+                        // (CR48: the destination's call by the occurrence the
+                        // move's records reach: the exact transfer's, else the
+                        // row's move's.)
+                        let row_records: Vec<&crate::facts::draw_model::ArrowRecord> = self.arrows_at(b.row).filter(mine)
+                            .find(|a| matches!(a, Arrow::Return { .. } | Arrow::Move { .. }))
+                            .map(|a| self.body.model.records_of(a).collect()).unwrap_or_default();
+                        let to_records: Vec<&crate::facts::draw_model::ArrowRecord> = match exact_transfer {
+                            Some(r) if matches!(r.arrow, Arrow::Return { .. } | Arrow::Move { .. }) => vec![r],
+                            _ => row_records.clone(),
+                        };
+                        let folded = to.as_deref().and_then(|to| protocol_in(self.body, to_records.iter().copied(), b.row, to))
+                            .or_else(|| row_to.as_deref().and_then(|to| protocol_in(self.body, row_records.iter().copied(), b.row, to)))
                             .filter(|p| *p != Protocol::Deref);
                         // (T2: a payload moved out of the place, `(opt as Some).0`,
                         // and where it went.)
@@ -9877,7 +9972,7 @@ impl<'a> Ctx<'a> {
                     let mut row_arrows: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| !elsewhere(a)).collect();
                     // (tr3: a part's loan is first said as lent to the call it
                     // is passed to, then the place that keeps the result.)
-                    row_arrows.sort_by_key(|a| (matches!(a, Arrow::Borrow { holder, .. } if protocol(self.body, b.row, holder) == Some(Protocol::Deref)),
+                    row_arrows.sort_by_key(|a| (matches!(a, Arrow::Borrow { holder, .. } if protocol_in(self.body, self.body.model.records_of(a), b.row, holder) == Some(Protocol::Deref)),
                         part.is_some() && !matches!(a, Arrow::Borrow { holder, .. } if holder.ends_with("()") || holder.starts_with("closure "))));
                     for a in row_arrows {
                         if let Arrow::Borrow { lender, holder, kind, .. } = a {
@@ -9894,7 +9989,7 @@ impl<'a> Ctx<'a> {
                                 // (Two loans on the row, two calls' receivers, are each
                                 // stated: G6. Arrows of one loan, and the implicit
                                 // deref, fold into the first one's clause.)
-                                let deref = protocol(self.body, b.row, holder) == Some(Protocol::Deref);
+                                let deref = protocol_in(self.body, self.body.model.records_of(a), b.row, holder) == Some(Protocol::Deref);
                                 // (One drawn arrow can stand for several loans to
                                 // calls of one function, `r.len(); … r.len()`:
                                 // each loan, at its own effect, is a lend.)
@@ -10016,9 +10111,10 @@ impl<'a> Ctx<'a> {
                         // `l` of `let l = pick(&self.items, …)`, holds it
                         // after the call, as its own dot and the strokes say.)
                         if let Some(part) = part.as_deref() {
-                            let call = |h: &str| (h.ends_with("()") || h.starts_with("closure ")) && protocol(self.body, b.row, h) != Some(Protocol::Deref);
+                            let call = |h: &str, loans: &BTreeSet<usize>| (h.ends_with("()") || h.starts_with("closure "))
+                                && self.lend_protocol(b.row, h, loans, &lends_here) != Some(Protocol::Deref);
                             // (Its event only with its clause.)
-                            if !call(&holder) && lends.iter().any(|(h, k, ..)| *k == kind && call(h)) { events.pop(); continue; }
+                            if !call(&holder, &lend_loans) && lends.iter().any(|(h, k, _, _, _, loans)| *k == kind && call(h, loans)) { events.pop(); continue; }
                             // (A macro's formatting temporary, `println!("{}", c.x)`:
                             // the macro written; else nothing names it.)
                             let by = if holder.starts_with('<') {
@@ -10031,9 +10127,9 @@ impl<'a> Ctx<'a> {
                             // (Who keeps the loan after the call: the place its
                             // result is stored in, `it`, or a `for` loop's iterator.)
                             let mut kept: Vec<String> = Vec::new();
-                            if call(&holder) {
+                            if call(&holder, &lend_loans) {
                                 for (h, k, _, _, _, loans) in &lends {
-                                    if *k != kind || call(h) || h.starts_with('<') || loans.is_disjoint(&lend_loans) && !loans.is_empty() { continue; }
+                                    if *k != kind || call(h, loans) || h.starts_with('<') || loans.is_disjoint(&lend_loans) && !loans.is_empty() { continue; }
                                     let w = self.part_borrower(b.row, h, kind, loans, &lends_here);
                                     if !w.is_empty() && !kept.contains(&w) { kept.push(w); }
                                 }
@@ -10071,7 +10167,7 @@ impl<'a> Ctx<'a> {
                             continue;
                         }
                         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
-                        if let Some(p) = protocol(self.body, b.row, &holder).filter(|p| macro_by.is_none() && !matches!(p, Protocol::Deref | Protocol::Pattern)) {
+                        if let Some(p) = self.lend_protocol(b.row, &holder, &lend_loans, &lends_here).filter(|p| macro_by.is_none() && !matches!(p, Protocol::Deref | Protocol::Pattern)) {
                             let how = if mutable { "mutably" } else { "immutably" };
                             // (D52: the indexing as written, `v[0]`, by the
                             // operator call the borrow is passed to.)
@@ -10114,32 +10210,37 @@ impl<'a> Ctx<'a> {
                             } else {
                                 Some(hm::event_dot_lend_to_loop_iterator(name, mutable, self.rap.holds_value()))
                             }).flatten();
-                        let calls: BTreeSet<_> = self.body.model.arrow_records.iter().filter(|r|
+                        let call_records: Vec<_> = self.body.model.arrow_records.iter().filter(|r|
                             matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                                 if *row == b.row && lends_here(lender)
                                     && *h == holder && LoanKind::from_fact(k) == kind))
                             .flat_map(|r| r.call.iter().chain(r.loan
                                 .and_then(|id| self.table.loan(self.body.function, id))
-                                .and_then(|loan| loan.to_call.as_ref()))).collect();
+                                .and_then(|loan| loan.to_call.as_ref())).map(move |c| (r, c))).collect();
+                        let calls: BTreeSet<&String> = call_records.iter().map(|(_, c)| *c).collect();
                         // (BORROW.holder/CALL: the row's lend annotations, except
                         // those naming the call another loan of this place on the
                         // row is passed to: `&o` held by x beside `o.as_mut()`.
                         // An implicit `deref` names no call.)
-                        let loan_calls = |r: &crate::facts::draw_model::ArrowRecord| r.call.iter().chain(r.loan
+                        let loan_calls = |r: &'a crate::facts::draw_model::ArrowRecord| r.call.iter().chain(r.loan
                             .and_then(|id| self.table.loan(self.body.function, id))
-                            .and_then(|loan| loan.to_call.as_ref())).cloned().collect::<Vec<_>>();
-                        let written = |c: &String| protocol(self.body, b.row, c) != Some(Protocol::Deref);
+                            .and_then(|loan| loan.to_call.as_ref())).map(move |c| (r, c)).collect::<Vec<_>>();
+                        // (CR48: a call by the occurrences its record and that
+                        // record's loan reach.)
+                        let written = |(r, c): &(&crate::facts::draw_model::ArrowRecord, &String)| protocol_in(self.body,
+                            self.body.model.arrow_records.iter().filter(|x| std::ptr::eq(*x, *r) || r.loan.is_some() && x.loan == r.loan), b.row, c)
+                            != Some(Protocol::Deref);
                         // (A call name as an annotation names it: `closure map`,
                         // the closure passed to map, is map's.)
                         let bare = |c: &str| c.strip_prefix("closure ").unwrap_or(c).trim_end_matches("()").to_owned();
-                        let own_calls: BTreeSet<String> = calls.iter().filter(|c| written(c)).map(|c| bare(c)).collect();
+                        let own_calls: BTreeSet<String> = call_records.iter().filter(|rc| written(rc)).map(|(_, c)| bare(c)).collect();
                         // (The calls other loans of this place on the row go to:
                         // not this lend's loans, whichever arrow draws them.)
                         let other_calls: BTreeSet<String> = self.body.model.arrow_records.iter().filter(|r|
                             matches!(&r.arrow, Arrow::Borrow { lender, row, .. }
                                 if *row == b.row && lends_here(lender))
                                 && !r.loan.is_some_and(|l| lend_loans.contains(&l)))
-                            .flat_map(loan_calls).filter(|c| written(c)).map(|c| bare(&c)).filter(|c| !own_calls.contains(c)).collect();
+                            .flat_map(loan_calls).filter(|rc| written(rc)).map(|(_, c)| bare(c)).filter(|c| !own_calls.contains(c)).collect();
                         let about_this = |a: &&Annotation| !other_calls.iter().any(|c|
                             a.ingredients.iter().any(|i| matches!(i, Ingredient::Callee(_))) && ann_matches_callee(a, Some(c)));
                         let mut lend_anns: Vec<&Annotation> = self.annotations(b.row, AnnKind::Lend { mutable }).into_iter().filter(about_this).collect();
@@ -10149,6 +10250,17 @@ impl<'a> Ctx<'a> {
                             lend_anns = self.body.annotations.iter().filter(|a| a.line == b.row && a.key.place == *name
                                 && a.key.kind.same_effect(AnnKind::Lend { mutable }))
                                 .filter(|a| own_calls.iter().any(|c| ann_matches_callee(a, Some(c)))).collect();
+                        }
+                        // (CR48: of a row's calls, `v[index(&v)].len()`, the
+                        // annotations of the call this lend's loans go to,
+                        // by its occurrence, where one names it.)
+                        let names_own = |a: &&Annotation| a.ingredients.iter().any(|i| matches!(i, Ingredient::Callee(c)
+                            if own_calls.iter().any(|o| o == c || c.rsplit("::").next() == Some(o.as_str()))));
+                        if lend_anns.iter().any(names_own) { lend_anns.retain(names_own); }
+                        else if !own_calls.is_empty() {
+                            let row_own: Vec<&Annotation> = self.body.annotations.iter().filter(|a| a.line == b.row && a.key.place == *name
+                                && a.key.kind.same_effect(AnnKind::Lend { mutable })).filter(names_own).collect();
+                            if !row_own.is_empty() { lend_anns = row_own; }
                         }
                         // (lfM, R2: the callee comes from this lend's own kind.
                         // `same_effect` pairs a shared and a mutable lend, so
@@ -10487,14 +10599,14 @@ impl<'a> Ctx<'a> {
                         // `Two { a: &s1 }` into `&str`, `hello(&m)`: what the
                         // reference goes to, from the call's result type.)
                         let derefs: BTreeSet<&(bool, String)> = self.arrows_at(b.row).filter(|a|
-                            matches!(a, Arrow::Borrow { lender, holder: h, .. } if lends_here(lender) && protocol(self.body, b.row, h) == Some(Protocol::Deref))
+                            matches!(a, Arrow::Borrow { lender, holder: h, .. } if lends_here(lender) && protocol_in(self.body, self.body.model.records_of(a), b.row, h) == Some(Protocol::Deref))
                             && self.body.model.records_of(a).any(|r| r.loan.is_some_and(|l| lend_loans.contains(&l))))
                             .flat_map(|a| self.body.model.records_of(a)).filter_map(|r| r.at.as_ref().and_then(|at| self.body.deref_calls.get(at))).collect();
                         if let [(mutable, target)] = derefs.into_iter().collect::<Vec<_>>()[..] {
                             let inside = if self.rap.is_ref() { format!("the value {n} points to") } else { n.clone() };
                             let line = format!("The borrow goes through `{}` to the {} inside {inside}", if *mutable { "DerefMut" } else { "Deref" }, styled_name_html(target));
                             if !lines.contains(&line) { lines.push(line); }
-                        } else if protocol(self.body, b.row, &holder) == Some(Protocol::Deref) {
+                        } else if self.lend_protocol(b.row, &holder, &lend_loans, &lends_here) == Some(Protocol::Deref) {
                             // (mf6, D13, G4: where no `Deref` call carries the loan,
                             // a deref coercion the compiler inserts, `&s2` as a
                             // `&str`, folds into this lend: what is passed on.)

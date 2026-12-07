@@ -781,14 +781,19 @@ fn collapse_roles(notes: &mut Vec<Note>) {
     for o in roles.iter().flatten() { if !o.place.is_empty() { *counts.entry(o.place.as_str()).or_default() += 1; } }
     let Some(place) = counts.iter().max_by_key(|(_, n)| **n).map(|(x, _)| (*x).to_owned()) else { return };
     // (The call the place is lent to, where one lend names it: its end's
-    // notes go together only with that call's.)
+    // notes go together only with that call's. CR48: a lend to a construct,
+    // "the indexing", beside one to a call, `v[index(&v)]`, is a second
+    // lend, and which of them a "no longer borrowed" note ends isn't said.)
     let calls: BTreeSet<String> = notes.iter().filter_map(|n| {
         let body = n.plain_body();
         let (x, rest) = lead_name(&body)?;
         if x != place { return None; }
-        ["'s resource is ", "'s value is ", " is "].iter().find_map(|p| rest.strip_prefix(p))
-            .and_then(|r| ["immutably borrowed by ", "mutably borrowed by ", RESERVED_BY].iter().find_map(|p| r.strip_prefix(p)))
-            .and_then(lead_name).map(|(c, _)| c.to_owned())
+        let by = ["'s resource is ", "'s value is ", " is "].iter().find_map(|p| rest.strip_prefix(p))
+            .and_then(|r| ["immutably borrowed by ", "mutably borrowed by ", RESERVED_BY].iter().find_map(|p| r.strip_prefix(p)))?;
+        // (A two-phase lend's reservation, "by the call to `push`", is the
+        // same call's.)
+        let by = by.strip_prefix("the call to ").unwrap_or(by);
+        Some(lead_name(by).map_or_else(String::new, |(c, _)| c.to_owned()))
     }).collect();
     let call = (calls.len() == 1).then(|| calls.into_iter().next()).flatten();
     // (Each group's members, by role and path, in note order.)
@@ -946,6 +951,39 @@ mod tests {
             format!("• This is the last use of this reference in {t} on this path. {t} goes out of scope."),
             format!("• {t} is no longer immutably borrowed. This borrow ends when {p} returns."),
         ]);
+    }
+
+    #[test]
+    fn construct_lend_beside_call_lend_keeps_ends_apart() {
+        // (CR48: `v[index(&v)].len()`: the indexing's loan and index's.
+        // After index returns, the indexing still borrows v: "no longer
+        // borrowed" is the indexing's end, when len returns.)
+        let (v, index, len) = (c("v"), c("index"), c("len"));
+        let lines = vec![
+            format!("• {v}'s resource is immutably borrowed by the indexing; {v} is read-only while the borrow is live."),
+            format!("• {v}'s resource is immutably borrowed by {index}; {v} is read-only while the borrow is live."),
+            format!("• This borrow ends, but another loan of {v} is still live."),
+            format!("• {v} stays borrowed by the indexing."),
+            format!("• This borrow ends when {index} returns."),
+            format!("• {v}'s resource is no longer immutably borrowed."),
+            format!("• This borrow ends when {len} returns."),
+        ];
+        assert_eq!(consolidate(lines.clone()), lines);
+    }
+
+    #[test]
+    fn reservation_is_the_same_calls_lend() {
+        // (A two-phase lend stated with its reservation: one call's.)
+        let (q, put) = (c("q"), c("put"));
+        let lines = vec![
+            format!("• {q}'s resource is mutably borrowed by {put}; {q} can't be used while the borrow is live."),
+            format!("• {q} is reserved for a mutable borrow by the call to {put}: until that call starts, {q} can still be read, but not changed or moved."),
+            format!("• The mutable borrow of {q} ends."),
+            format!("• {q}'s resource is no longer mutably borrowed."),
+            format!("• This borrow ends when {put} returns."),
+        ];
+        let out = consolidate(lines);
+        assert!(out.contains(&format!("• {q}'s resource is no longer mutably borrowed. This borrow ends when {put} returns.")), "{out:#?}");
     }
 
     #[test]

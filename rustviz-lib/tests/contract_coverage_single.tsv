@@ -172,6 +172,10 @@
 # exhaustion end "When the iterator runs out of items, the `for` loop's borrow of items ends" and no longer adds "last used at L11 by
 # its holder, the `for` loop's iterator". The census at the pair>items fold on L11 (holder: the `for` loop's iterator) looks for the
 # holder's name beside the end clause and the new sentence names the loop, not the iterator. The end is stated, and true (D18).
+# nrfix4 (CR48): new fixture nrfix4_index_fn_in_index CENSUS.RESULT 1: in `v[index(&v)]` the usize the student's index
+# returns is copied into the indexing as its index; that Move (index -> Index::index) is folded as a protocol transfer and stated
+# nowhere, as on the base build (the same skip; an omission, not false text). Follow-up: say it as "Copy from the value returned by
+# index into the indexing", as `v[i]` says for a variable.
 aggregate_hold_end_1941	CENSUS.TRANSFER	2	0
 aggregate_operand_loans_1657	CENSUS.TRANSFER	4	0
 aggregate_operand_loans_1657	G3	1	0
@@ -337,6 +341,7 @@ mut_ref_moved_into_result_1128	OWN.C4	1	0
 mut_ref_param_into_holder_1289	OWN.C4	1	0
 mut_ref_param_into_holder_1289	REL.H1	1	0
 nested_extended_temporary	CENSUS.TRANSFER	2	0
+nrfix4_index_fn_in_index	CENSUS.RESULT	1	0
 one_line_arm_join_leg_1321	OWN.C4	3	0
 one_line_join_below_1392	CENSUS.TRANSFER	1	0
 one_line_join_below_1392	OWN.C4	7	0
