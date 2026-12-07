@@ -41354,6 +41354,7 @@ fn plugin_output_is_deterministic() {
     // (Every run of every case renders at once, each on its own
     // `cargo rv-plugin`; they are compared in order below.)
     let runs: Vec<(&str, usize)> = DETERMINISM_CASES.iter().flat_map(|name| (1..=DETERMINISM_RUNS).map(move |run| (*name, run))).collect();
+    plugin_env(); // (here, as the first render did, not in a worker)
     let mut renders = par_map(&runs, |(name, _)| render_uncached(name)).into_iter();
     for name in DETERMINISM_CASES {
         let mut renders = renders.by_ref().take(DETERMINISM_RUNS).collect::<Vec<_>>().into_iter();
@@ -41386,6 +41387,7 @@ fn plugin_output_ignores_line_endings() {
     let names: Vec<&str> = DETERMINISM_CASES.iter().chain(&["approx_runtime_borrow_685", "sync_lock_resource"]).copied().collect();
     // (Both renders of every program run at once; compared in order below.)
     let runs: Vec<(&str, bool)> = names.iter().flat_map(|name| [(*name, false), (*name, true)]).collect();
+    plugin_env(); // (here, as the first render did, not in a worker)
     let mut renders = par_map(&runs, |(name, crlf)| {
         let lf = read_corpus(name).replace("\r\n", "\n");
         render_source(&if *crlf { lf.replace('\n', "\r\n") } else { lf }).map_err(|e| e.to_string())
@@ -59682,10 +59684,12 @@ fn corpus_row_plan_geometry(trunk: bool) {
     let mut findings = String::from("fixture\tcheck\tdetail\n");
     let (mut strokes, mut proven, mut disconnected, mut dot_gaps, mut past_stop, mut dead_claims) =
         (0, 0, 0, 0, 0, 0);
+    // (A failed render or an SVG that doesn't parse is reported by the
+    // loop below, in order, as the serial loop did.)
     let results = par_map(&names, |name| {
-        let rv = run_with_local_backend(name);
+        let rv = render_cell(name).ok()?;
         let svg = rv.timeline_panel_string();
-        let doc = roxmltree::Document::parse(&svg).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let doc = match roxmltree::Document::parse(&svg) { Ok(doc) => doc, Err(e) => return Some(Err(format!("{name}: {e}"))) };
         let geometry = common::geometry::parse(&doc);
         let checks = if trunk { geometry.check_trunk(None) } else { geometry.check_arms(None) };
         let mut gaps = String::new();
@@ -59693,9 +59697,11 @@ fn corpus_row_plan_geometry(trunk: bool) {
             if gap.kind == "DisplayMark" { continue; }
             writeln!(gaps, "{name}\t{}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind, gap.reason).unwrap();
         }
-        (checks, gaps)
+        Some(Ok((checks, gaps)))
     });
-    for (name, (checks, name_gaps)) in names.into_iter().zip(results) {
+    for (name, result) in names.into_iter().zip(results) {
+        run_with_local_backend(&name);
+        let (checks, name_gaps) = result.expect("rendered").unwrap_or_else(|e| panic!("{e}"));
         strokes += checks.strokes;
         proven += checks.proven;
         disconnected += checks.connectivity.len();
@@ -63760,6 +63766,12 @@ fn render_with_env(fixture: &str, vars: &[(&str, &str)]) -> serde_json::Value {
 /// `render_with_env`, and what the plugin printed on stderr (its
 /// `RV3_*_DUMP` lines).
 fn render_with_env_stderr(fixture: &str, vars: &[(&str, &str)]) -> (serde_json::Value, String) {
+    read_plugin_output(fixture, plugin_output_with_env(fixture, vars))
+}
+
+/// The `cargo rv-plugin` run of `render_with_env_stderr`, unread, so a
+/// test that runs several at once (`par_map`) can read them in order.
+fn plugin_output_with_env(fixture: &str, vars: &[(&str, &str)]) -> std::process::Output {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
     fs::create_dir(&src).unwrap();
@@ -63769,8 +63781,12 @@ fn render_with_env_stderr(fixture: &str, vars: &[(&str, &str)]) -> (serde_json::
         dir.path().join("rust-toolchain.toml")).unwrap();
     fs::write(src.join("lib.rs"), read_corpus(fixture)).unwrap();
     plugin_env();
-    let out = Command::new("cargo").arg("rv-plugin").envs(vars.iter().copied()).env_remove("CARGO_TARGET_DIR")
-        .current_dir(dir.path()).output().unwrap();
+    Command::new("cargo").arg("rv-plugin").envs(vars.iter().copied()).env_remove("CARGO_TARGET_DIR")
+        .current_dir(dir.path()).output().unwrap()
+}
+
+/// `render_with_env_stderr`'s reading of a run: it must have succeeded.
+fn read_plugin_output(fixture: &str, out: std::process::Output) -> (serde_json::Value, String) {
     assert!(out.status.success(), "{fixture}: {}", String::from_utf8_lossy(&out.stderr));
     (serde_json::from_slice(&out.stdout).unwrap(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
@@ -70185,10 +70201,11 @@ fn geow1_arrow_search_is_row_local() {
     let runs: Vec<(&str, Option<String>)> = cases.iter()
         .flat_map(|(fixture, lines)| std::iter::once((*fixture, None)).chain(lines.iter().map(|line| (*fixture, Some(line.to_string())))))
         .chain([(tail, None), (tail, Some("28,46".to_string()))]).collect();
-    let mut renders = par_map(&runs, |(fixture, omit)| match omit {
-        None => render_with_env(fixture, &[]),
-        Some(lines) => render_with_env(fixture, &[("RV3_OMIT_ARROW_LINES", lines)]),
-    }).into_iter();
+    plugin_env(); // (here, as the first render did, not in a worker)
+    let mut renders = runs.iter().zip(par_map(&runs, |(fixture, omit)| match omit {
+        None => plugin_output_with_env(fixture, &[]),
+        Some(lines) => plugin_output_with_env(fixture, &[("RV3_OMIT_ARROW_LINES", lines)]),
+    })).map(|((fixture, _), out)| read_plugin_output(fixture, out).0);
     for (fixture, lines) in cases {
         let full = arrow_geometry(renders.next().unwrap()["timeline_panel"].as_str().unwrap());
         for line in lines {
@@ -70226,11 +70243,12 @@ fn geow1_more_probes_redraw_only_rows_that_ran_out() {
         ("arrow_heads_1316", false), ("holder_moved", false), ("box_holds_mut_ref_1282", false)];
     // (Both renders of every fixture run at once; read in order below.)
     let runs: Vec<(&str, bool)> = cases.iter().flat_map(|(fixture, _)| [(*fixture, false), (*fixture, true)]).collect();
-    let mut renders = par_map(&runs, |(fixture, more)| if *more {
-        render_with_env_stderr(fixture, &[("RV3_ROW_PROBES", "600")])
+    plugin_env(); // (here, as the first render did, not in a worker)
+    let mut renders = runs.iter().zip(par_map(&runs, |(fixture, more)| if *more {
+        plugin_output_with_env(fixture, &[("RV3_ROW_PROBES", "600")])
     } else {
-        render_with_env_stderr(fixture, &[("RV3_SPENT_DUMP", "1")])
-    }).into_iter();
+        plugin_output_with_env(fixture, &[("RV3_SPENT_DUMP", "1")])
+    })).map(|((fixture, _), out)| read_plugin_output(fixture, out));
     for (fixture, runs_out) in cases {
         let (json, err) = renders.next().unwrap();
         let spent: BTreeSet<&str> = err.lines().filter_map(|l| l.strip_prefix("RV3_SPENT\t")).collect();
@@ -70283,7 +70301,9 @@ fn geow1_the_arrow_search_counts_what_the_checker_finds() {
         "testBorrow", "aggregate_operand_loans_1657", "geometry_1907/rv3_1907_1127_12_arrow_along_leg", "return_tail_tied_params",
         "field_lenders_1354", "constructor_provenance_st2", "deferred_init_loop_break"];
     // (All the renders, the last one's too, run at once; read in order below.)
-    let mut renders = par_map(&fixtures, |fixture| render_with_env_stderr(fixture, &[("RV3_NO_UNTANGLE", "1"), ("RV3_COST_DUMP", "1")])).into_iter();
+    plugin_env(); // (here, as the first render did, not in a worker)
+    let mut renders = fixtures.iter().zip(par_map(&fixtures, |fixture| plugin_output_with_env(fixture, &[("RV3_NO_UNTANGLE", "1"), ("RV3_COST_DUMP", "1")])))
+        .map(|(fixture, out)| read_plugin_output(fixture, out));
     for fixture in &fixtures[..fixtures.len() - 1] {
         let (json, err) = renders.next().unwrap();
         let checker = checker_arrow_findings(json["timeline_panel"].as_str().unwrap());
@@ -70310,8 +70330,10 @@ fn geow1_no_arrow_stage_adds_a_violation() {
         "destructure_cycle_1343", "field_lenders_1354", "iter_mut_holder_1399", "one_line_arm_rows_1187", "or_pattern_struct_different_places",
         "p4_join_review", "p4_one_row_boxes", "repoint_review", "rv3_part_loan_titles", "rv3_temporary_places", "t2_result_targets"];
     // (All the renders run at once; read in order below.)
-    let renders = par_map(&fixtures, |fixture| render_with_env_stderr(fixture, &[("RV3_ARROW_AUDIT", "1")]));
-    for (fixture, (json, err)) in fixtures.into_iter().zip(renders) {
+    plugin_env(); // (here, as the first render did, not in a worker)
+    let renders = par_map(&fixtures, |fixture| plugin_output_with_env(fixture, &[("RV3_ARROW_AUDIT", "1")]));
+    for (fixture, out) in fixtures.into_iter().zip(renders) {
+        let (json, err) = read_plugin_output(fixture, out);
         let counts: Vec<(&str, usize)> = err.lines().filter_map(|l| l.strip_prefix("RV3_ARROW_AUDIT\t"))
             .map(|l| { let f: Vec<&str> = l.split('\t').collect(); (f[0], f[1].parse().unwrap()) }).collect();
         assert_eq!(counts.first().map(|c| c.0), Some("start"), "{fixture}: {counts:?}");
@@ -70790,9 +70812,9 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
     // says it may have been moved out.
     let names = property_snippets();
     prerender(names.iter().map(String::as_str));
-    let found: Vec<String> = par_map(&names, |name| {
+    let found_per_name = par_map(&names, |name| {
         let mut found = Vec::new();
-        let svg = run_with_local_backend(name).timeline_panel_string();
+        let svg = render_cell(name).ok()?.timeline_panel_string();
         let strokes: Vec<_> = rv_elements_by_id(&svg, "").into_iter()
             .filter(|(id, _, xs, ys)| id.contains(":branch_line:") && (xs.0 - xs.1).abs() <= 0.5 && ys.1 - ys.0 > 0.5).collect();
         for (i, a) in strokes.iter().enumerate() {
@@ -70806,8 +70828,14 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
                 }
             }
         }
-        found
-    }).into_iter().flatten().collect();
+        Some(found)
+    });
+    let mut found = Vec::new();
+    for (name, found_in) in names.iter().zip(found_per_name) {
+        // (A failed render panics here, in order, as the serial loop did.)
+        run_with_local_backend(name);
+        found.extend(found_in.expect("rendered"));
+    }
     assert!(found.is_empty(), "one track, two claims:\n{}", found.join("\n"));
 }
 
