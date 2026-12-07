@@ -5879,8 +5879,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from string2 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use"
             // D39/D57: retired; covered by the contract census (OWN.C1,R1,R2): "The borrow checker keeps string1 borrowed while result is in use because result could refer to either input. string1 is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (OWN.C1,R1,R2): "The borrow checker keeps string2 borrowed while result is in use because result could refer to either input. string2 is read-only while the borrow is live"
-            "If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1",
-            "If result holds a shared borrow affecting string2, that borrow ends here. It no longer restricts access to string2",
+            "result's shared borrow of string1 ends. The borrow checker kept string1 borrowed because result could refer to it. This borrow no longer restricts access to string1" /* bkfix2 2, D78 */,
+            "result's shared borrow of string2 ends. The borrow checker kept string2 borrowed because result could refer to it. This borrow no longer restricts access to string2" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "string1's resource is immutably borrowed by result",
@@ -6968,8 +6968,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Immutable borrow from a to w: first_word's signature gives the reference it returns the same lifetime as its argument",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to w: first_word's signature gives the reference it returns the same lifetime as its argument"
-            "If w holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If w holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "w's shared borrow of a ends. The borrow checker kept a borrowed because w could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "w's shared borrow of b ends. The borrow checker kept b borrowed because w could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             ", through the reference first_word returned",
@@ -7003,8 +7003,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Immutable borrow from a to r",
             "Immutable borrow from b to r",
-            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "r's shared borrow of a ends. The borrow checker kept a borrowed because r could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "r's shared borrow of b ends. The borrow checker kept b borrowed because r could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "r's shared borrow of *r ends",
@@ -12246,12 +12246,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from a to x: x is a reference copied out of the value pick returned; pick's signature gives that value the same lifetime as both arguments. At the caller, both stay borrowed while x is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to x: x is a reference copied out of the value pick returned; pick's signature gives that value the same lifetime as both arguments. At the caller, both stay borrowed while x is in use"
-            "If x holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If x holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "x's shared borrow of a ends. The borrow checker kept a borrowed because x could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "x's shared borrow of b ends. The borrow checker kept b borrowed because x could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from a to y: y is a reference copied out of o; o borrows from a and b, so it may point into either, and both stay borrowed while y is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to y: y is a reference copied out of o; o borrows from a and b, so it may point into either, and both stay borrowed while y is in use"
-            "If y holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If y holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "y's shared borrow of a ends. The borrow checker kept a borrowed because y could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "y's shared borrow of b ends. The borrow checker kept b borrowed because y could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from a to l: l is a reference copied out of the value two returned"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to r: r is a reference copied out of the value two returned"
             // lfG1 (K10): migrated from the hedge "If l holds …": l's value can carry no loan but this one (the facts' holders), so the end is stated; was "If l holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
@@ -16021,7 +16021,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from z to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "z's resource is immutably borrowed by q; z is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "q holds a value that immutably borrows z's resource (q isn't a reference itself)"
-            "If q holds a shared borrow affecting z, that borrow ends here. It no longer restricts access to z",
+            "q's shared borrow of z ends. The borrow checker kept z borrowed because q could refer to it. This borrow no longer restricts access to z" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Immutable borrow from a to t: Some's signature gives the value it returns the same lifetime as its argument; t isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t holds a borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Immutable borrow from b to t: Some's signature gives the value it returns the same lifetime as its argument; t isn't a reference, but its value holds one"
@@ -22391,8 +22391,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "z's shared borrow of o ends. This borrow no longer restricts access to o",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial mutable borrow from m to mx"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If mx holds a borrow affecting m, that borrow ends here. It no longer restricts access to m"
-            "If pq holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If pq holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "pq's shared borrow of a ends. The borrow checker kept a borrowed because pq could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "pq's shared borrow of b ends. The borrow checker kept b borrowed because pq could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             // #1368: no lender was named, and a and b were drawn freed at
@@ -23434,11 +23434,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "outlives_bound_1125",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s1 to r1: shorten's signature lets the reference it returns point into both arguments (a lifetime bound like `'a: 'b` lets a longer-lived reference stand in for a shorter one). At the caller, both stay borrowed while r1 is in use"
-            "If r1 holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If r1 holds a shared borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
+            "r1's shared borrow of s1 ends. The borrow checker kept s1 borrowed because r1 could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "r1's shared borrow of t1 ends. The borrow checker kept t1 borrowed because r1 could refer to it. This borrow no longer restricts access to t1" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from t2 to r2: pick's signature lets the reference it returns point into both arguments (a lifetime bound like `'a: 'b` lets a longer-lived reference stand in for a shorter one). The code in pick has return paths from both tied inputs. At the caller, both stay borrowed while r2 is in use"
-            "If r2 holds a shared borrow affecting t2, that borrow ends here. It no longer restricts access to t2",
-            "If r3 holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3",
+            "r2's shared borrow of t2 ends. The borrow checker kept t2 borrowed because r2 could refer to it. This borrow no longer restricts access to t2" /* bkfix2 2, D78 */,
+            "r3's shared borrow of s3 ends. The borrow checker kept s3 borrowed because r3 could refer to it. This borrow no longer restricts access to s3" /* bkfix2 2, D78 */,
             // (A field holds one reference: one return names both, #1354.)
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in p4.text no longer keeps s4 or t4 borrowed. The borrow checker can still restrict both through other references"
         ],
@@ -23471,7 +23471,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "A shared reference to b6 is passed by value to std::mem::replace; std::mem::replace's signature lets it store this reference in r6, so b6 stays borrowed while r6 is in use",
             // Q7 (P2-1b, ends from the facts): _old is never used; r6 gives b6 back where it is last used. (_old holds r6's old reference to a: it never pointed to b6.)
             // D39/D57: retired; covered by the contract census (REL.C2): "_old's immutable borrow ends"
-            "If r6 holds a shared borrow affecting b6, that borrow ends here. It no longer restricts access to b6",
+            "r6's shared borrow of b6 ends. The borrow checker kept b6 borrowed because r6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             // The stored-in suffix was missing; the borrow ended at the call.
@@ -23848,8 +23848,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // then pointed elsewhere.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If first holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
-            "If part holds a shared borrow affecting c, that borrow ends here. It no longer restricts access to c",
-            "If n holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p",
+            "part's shared borrow of c ends. The borrow checker kept c borrowed because part could refer to it. This borrow no longer restricts access to c" /* bkfix2 2, D78 */,
+            "n's shared borrow of p ends. The borrow checker kept p borrowed because n could refer to it. This borrow no longer restricts access to p" /* bkfix2 2, D78 */,
             // D39/D57: R-required (left failing): census records it as missing (REL.H1:name)
             "If one holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
             // kept's last use ends the old borrow on both arms, even
@@ -23897,13 +23897,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // runs `q = &e`); was the must_contain "q's shared borrow of d ends. …",
             // the false text itself. The flow facts can't yet tell this join from a
             // match guard's imaginary edge (match_guard_assigns_ref_603), see report.
-            "If q holds a shared borrow affecting d, that borrow ends here. It no longer restricts access to d",
+            "q's shared borrow of d ends. The borrow checker kept d borrowed because q could refer to it. This borrow no longer restricts access to d" /* bkfix2 2, D78 */,
             // nrfix5 2: two possible lenders are "neither" (was "none of them";
             // `nrfix5_two_possible_lenders_are_neither` forbids it corpus-wide).
             "q can refer to d or e; neither stays borrowed through q after this",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "m's mutable borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "t's shared borrow of h ends. This borrow no longer restricts access to h. Ending the borrow doesn't move the resource"
-            "If u holds a shared borrow affecting k, that borrow ends here. It no longer restricts access to k. Ending the borrow doesn't move the resource",
+            "u's shared borrow of k ends. The borrow checker kept k borrowed because u could refer to it. This borrow no longer restricts access to k. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
             "d has a separate timeline path for each branch of this conditional",
         ],
         must_not_contain: &["q's shared borrow of d ends", "q's immutable borrow of d ends; this is the borrow of d"],
@@ -23933,10 +23933,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // r2 to a: each gives back the borrow the other made. Main's
         // arrows named each variable's old lender.
         must_contain: &[
-            "If r1 holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "r1's shared borrow of b ends. The borrow checker kept b borrowed because r1 could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If r2 holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "m1 stops using its mutable reference. The borrow checker can keep the loan live through other holders."
-            "If m2 holds a mutable borrow affecting c, that borrow ends here. It no longer restricts access to c",
+            "m2's mutable borrow of c ends. The borrow checker kept c borrowed because m2 could refer to it. This borrow no longer restricts access to c" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "r1's shared borrow of a ends",
@@ -23954,7 +23954,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // two, so they can't go in must_not_contain.)
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r1's shared borrow of a ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource"
-            "If r1 holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "r1's shared borrow of b ends. The borrow checker kept b borrowed because r1 could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // Q7 (P2-1b, ends from the facts): r2 isn't used after the call
             // (its own end there); r3 and r4 are read on line 25, where r4,
             // the last holder the facts name, gives both lenders back and r3's
@@ -23968,7 +23968,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r5's shared borrow of e ends. This borrow no longer restricts access to e. Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r6's shared borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource"
             // mem::swap: exactly exchanged (#1230).
-            "If r7 holds a shared borrow affecting h, that borrow ends here. It no longer restricts access to h",
+            "r7's shared borrow of h ends. The borrow checker kept h borrowed because r7 could refer to it. This borrow no longer restricts access to h" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If r8 holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g"
         ],
         must_not_contain: &[
@@ -24574,15 +24574,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from x2 to r2",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If r2 holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2"
             "Move from x3 to r3",
-            "If r3 holds a mutable borrow affecting s3, that borrow ends here. It no longer restricts access to s3",
-            "If r3 holds a mutable borrow affecting t3, that borrow ends here. It no longer restricts access to t3",
+            "r3's mutable borrow of s3 ends. The borrow checker kept s3 borrowed because r3 could refer to it. This borrow no longer restricts access to s3" /* bkfix2 2, D78 */,
+            "r3's mutable borrow of t3 ends. The borrow checker kept t3 borrowed because r3 could refer to it. This borrow no longer restricts access to t3" /* bkfix2 2, D78 */,
             "Copy from x4 to r4",
-            "If r4 holds a shared borrow affecting s4, that borrow ends here. It no longer restricts access to s4",
+            "r4's shared borrow of s4 ends. The borrow checker kept s4 borrowed because r4 could refer to it. This borrow no longer restricts access to s4" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; REF.R1,R2): "Immutable borrow from s5 to r5: as_str's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If r5 holds a shared borrow affecting s5, that borrow ends here. It no longer restricts access to s5"
             "Copy from y6 to r6",
-            "If r6 holds a shared borrow affecting a6, that borrow ends here. It no longer restricts access to a6",
-            "If r6 holds a shared borrow affecting b6, that borrow ends here. It no longer restricts access to b6",
+            "r6's shared borrow of a6 ends. The borrow checker kept a6 borrowed because r6 could refer to it. This borrow no longer restricts access to a6" /* bkfix2 2, D78 */,
+            "r6's shared borrow of b6 ends. The borrow checker kept b6 borrowed because r6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (INIT.R1): "The assignment to h7.r takes place after the branches join. Immutable reborrow from x7 to h7.r"
             // (A field holds one reference: one return names both, #1354.)
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in h7.r no longer keeps t7 or s7 borrowed. The borrow checker can still restrict both through other references"
@@ -24609,10 +24609,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: R-required (left failing): needs the partial move (which part, where to): not stated, and no census record checks it
             "Partial immutable borrow from o1 to x1",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R3; INIT.R1,R2): "Copy from x1 to r1"
-            "If r1 holds a shared borrow affecting o1, that borrow ends here. It no longer restricts access to o1",
+            "r1's shared borrow of o1 ends. The borrow checker kept o1 borrowed because r1 could refer to it. This borrow no longer restricts access to o1" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial immutable borrow from o2 to x2"
             "Copy from x2 to r2",
-            "If r2 holds a shared borrow affecting o2, that borrow ends here. It no longer restricts access to o2",
+            "r2's shared borrow of o2 ends. The borrow checker kept o2 borrowed because r2 could refer to it. This borrow no longer restricts access to o2" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "r1's shared borrow of x1 ends",
@@ -25121,21 +25121,21 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b1 to s1: s1 points into what the reference pick2 returned points to; pick2's signature gives that reference the same lifetime as both arguments. The code in pick2 has return paths from both tied inputs. At the caller, both stay borrowed while s1 is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "a1's resource is immutably borrowed by s1; a1 is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "b1's resource is immutably borrowed by s1; b1 is read-only while the borrow is live"
-            "If s1 holds a shared borrow affecting a1, that borrow ends here. It no longer restricts access to a1",
-            "If s1 holds a shared borrow affecting b1, that borrow ends here. It no longer restricts access to b1",
+            "s1's shared borrow of a1 ends. The borrow checker kept a1 borrowed because s1 could refer to it. This borrow no longer restricts access to a1" /* bkfix2 2, D78 */,
+            "s1's shared borrow of b1 ends. The borrow checker kept b1 borrowed because s1 could refer to it. This borrow no longer restricts access to b1" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from a2 to s2: s2 points into what the reference pick2 returned points to; pick2's signature gives that reference the same lifetime as both arguments. The code in pick2 has return paths from both tied inputs. At the caller, both stay borrowed while s2 is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If s2 holds a borrow affecting a2, that borrow ends here. It no longer restricts access to a2"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If s2 holds a borrow affecting b2, that borrow ends here. It no longer restricts access to b2"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If s3 holds a borrow affecting a3, that borrow ends here. It no longer restricts access to a3"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If s3 holds a borrow affecting b3, that borrow ends here. It no longer restricts access to b3"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b4 to s4: s4 points into what the reference pick_p returned points to; pick_p's signature gives that reference the same lifetime as both arguments. The code in pick_p has return paths from both tied inputs. At the caller, both stay borrowed while s4 is in use"
-            "If s4 holds a shared borrow affecting a4, that borrow ends here. It no longer restricts access to a4",
-            "If s4 holds a shared borrow affecting b4, that borrow ends here. It no longer restricts access to b4",
-            "If s5 holds a shared borrow affecting a5, that borrow ends here. It no longer restricts access to a5",
-            "If s5 holds a shared borrow affecting b5, that borrow ends here. It no longer restricts access to b5",
+            "s4's shared borrow of a4 ends. The borrow checker kept a4 borrowed because s4 could refer to it. This borrow no longer restricts access to a4" /* bkfix2 2, D78 */,
+            "s4's shared borrow of b4 ends. The borrow checker kept b4 borrowed because s4 could refer to it. This borrow no longer restricts access to b4" /* bkfix2 2, D78 */,
+            "s5's shared borrow of a5 ends. The borrow checker kept a5 borrowed because s5 could refer to it. This borrow no longer restricts access to a5" /* bkfix2 2, D78 */,
+            "s5's shared borrow of b5 ends. The borrow checker kept b5 borrowed because s5 could refer to it. This borrow no longer restricts access to b5" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from a6 to s6: s6 points into what the reference pick_mut returned points to; pick_mut's signature gives that reference the same lifetime as both arguments. The code in pick_mut has return paths from both tied inputs. At the caller, both stay borrowed while s6 is in use"
-            "If s6 holds a mutable borrow affecting a6, that borrow ends here. It no longer restricts access to a6",
-            "If s6 holds a mutable borrow affecting b6, that borrow ends here. It no longer restricts access to b6",
+            "s6's mutable borrow of a6 ends. The borrow checker kept a6 borrowed because s6 could refer to it. This borrow no longer restricts access to a6" /* bkfix2 2, D78 */,
+            "s6's mutable borrow of b6 ends. The borrow checker kept b6 borrowed because s6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             // The binding's lenders used to be left out, and the call's
@@ -25278,10 +25278,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // borrow on e's column only.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from b to r: store_s's signature lets it store this reference in r"
-            "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "r's shared borrow of b ends. The borrow checker kept b borrowed because r could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's shared borrow of a ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Mutable borrow from d to m: store_m's signature lets it store this reference in m"
-            "If m holds a mutable borrow affecting d, that borrow ends here. It no longer restricts access to d",
+            "m's mutable borrow of d ends. The borrow checker kept d borrowed because m could refer to it. This borrow no longer restricts access to d" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "b is passed to store_s by shared reference. store_s may read it; store_s's signature lets it store this reference in r, so b stays borrowed while r is in use"
         ],
         must_not_contain: &[
@@ -25294,12 +25294,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // reference variable and returned from it at its last use.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from b1 to r1: store_s's signature lets it store this reference in r1"
-            "If r1 holds a shared borrow affecting b1, that borrow ends here. It no longer restricts access to b1",
+            "r1's shared borrow of b1 ends. The borrow checker kept b1 borrowed because r1 could refer to it. This borrow no longer restricts access to b1" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from b2 to r2: store's signature lets it store this reference in r2"
-            "If r2 holds a shared borrow affecting b2, that borrow ends here. It no longer restricts access to b2",
+            "r2's shared borrow of b2 ends. The borrow checker kept b2 borrowed because r2 could refer to it. This borrow no longer restricts access to b2" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from b3 to r3: store's signature lets it store this reference in r3"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Immutable borrow from b4 to r4: std::mem::replace's signature lets it store this reference in r4"
-            "If r4 holds a shared borrow affecting b4, that borrow ends here. It no longer restricts access to b4",
+            "r4's shared borrow of b4 ends. The borrow checker kept b4 borrowed because r4 could refer to it. This borrow no longer restricts access to b4" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Immutable borrow from b5 to r5: store_s's signature lets it store this reference in r5"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If r5 holds a shared borrow affecting b5, that borrow ends here. It no longer restricts access to b5"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from b6 to r6: std::mem::replace's signature lets it store this reference in r6"
@@ -25398,8 +25398,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r2's mutable borrow of s2 ends. This borrow no longer restricts access to s2. Ending the borrow doesn't move the resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "x2's mutable reference is moved (not the resource it points to)"
             "Move from y3 to r3",
-            "If r3 holds a mutable borrow affecting s3, that borrow ends here. It no longer restricts access to s3",
-            "If r3 holds a mutable borrow affecting t3, that borrow ends here. It no longer restricts access to t3",
+            "r3's mutable borrow of s3 ends. The borrow checker kept s3 borrowed because r3 could refer to it. This borrow no longer restricts access to s3" /* bkfix2 2, D78 */,
+            "r3's mutable borrow of t3 ends. The borrow checker kept t3 borrowed because r3 could refer to it. This borrow no longer restricts access to t3" /* bkfix2 2, D78 */,
             "y3 goes out of scope",
         ],
         must_not_contain: &[
@@ -26660,14 +26660,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The assignment to best takes place after the branches join. Immutable borrow from b to best",
             // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
             "The assignment to best takes place after the branches join. Immutable borrow from e to best",
-            "If best holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If best holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "best's shared borrow of a ends. The borrow checker kept a borrowed because best could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "best's shared borrow of b ends. The borrow checker kept b borrowed because best could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
-            "If best holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e. Ending the borrow doesn't move the resource",
+            "best's shared borrow of e ends. The borrow checker kept e borrowed because best could refer to it. This borrow no longer restricts access to e. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
             // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
             "The assignment to m takes place after the branches join. Mutable borrow from t to m",
-            "If m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If m holds a mutable borrow affecting t, that borrow ends here. It no longer restricts access to t",
+            "m's mutable borrow of s ends. The borrow checker kept s borrowed because m could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
+            "m's mutable borrow of t ends. The borrow checker kept t borrowed because m could refer to it. This borrow no longer restricts access to t" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "Copy from best to best",
@@ -26887,8 +26887,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (INIT.R1; JOIN.R1): "t is bound to a value (in all branches above)"
             "Immutable borrow from s to a",
             "Immutable borrow from u to a",
-            "If a holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If a holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            "a's shared borrow of s ends. The borrow checker kept s borrowed because a could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
+            "a's shared borrow of u ends. The borrow checker kept u borrowed because a could refer to it. This borrow no longer restricts access to u" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "a holds a value that immutably borrows s's resource (a isn't a reference itself)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "a holds a value that immutably borrows u's resource (a isn't a reference itself)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "a's immutable borrow ends"
@@ -26900,16 +26900,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "v's immutable borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to m: Some's signature gives the value it returns the same lifetime as its argument; m isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from u to m: Some's signature gives the value it returns the same lifetime as its argument; m isn't a reference, but its value holds one"
-            "If m holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            "m's shared borrow of s ends. The borrow checker kept s borrowed because m could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
             "If m holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to e: Some's signature gives the value it returns the same lifetime as its argument; e isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from u to e: Some's signature gives the value it returns the same lifetime as its argument; e isn't a reference, but its value holds one"
-            "If e holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If e holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            "e's shared borrow of s ends. The borrow checker kept s borrowed because e could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
+            "e's shared borrow of u ends. The borrow checker kept u borrowed because e could refer to it. This borrow no longer restricts access to u" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to n: Some's signature gives the value it returns the same lifetime as its argument; n isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from u to n: Some's signature gives the value it returns the same lifetime as its argument; n isn't a reference, but its value holds one"
-            "If n holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If n holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            "n's shared borrow of s ends. The borrow checker kept s borrowed because n could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
+            "n's shared borrow of u ends. The borrow checker kept u borrowed because n could refer to it. This borrow no longer restricts access to u" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Immutable borrow from s to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one"
             "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "q holds a value that immutably borrows s's resource (q isn't a reference itself)"
@@ -27005,8 +27005,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s2 to o: Some's signature gives the value it returns the same lifetime as its argument; o isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "o holds a value that immutably borrows s1's resource (o isn't a reference itself)"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "o holds a value that immutably borrows s2's resource (o isn't a reference itself)"
-            "If o holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If o holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            "o's shared borrow of s1 ends. The borrow checker kept s1 borrowed because o could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "o's shared borrow of s2 ends. The borrow checker kept s2 borrowed because o could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
             "Immutable borrow from t1 to v",
             "Immutable borrow from t2 to v",
             "If v holds a shared borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
@@ -27015,22 +27015,22 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "v goes out of scope. Its resource is dropped, but not the data it borrowed.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "Immutable borrow from a1 to arr"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "Immutable borrow from a2 to arr"
-            "If arr holds a shared borrow affecting a1, that borrow ends here. It no longer restricts access to a1",
-            "If arr holds a shared borrow affecting a2, that borrow ends here. It no longer restricts access to a2",
+            "arr's shared borrow of a1 ends. The borrow checker kept a1 borrowed because arr could refer to it. This borrow no longer restricts access to a1" /* bkfix2 2, D78 */,
+            "arr's shared borrow of a2 ends. The borrow checker kept a2 borrowed because arr could refer to it. This borrow no longer restricts access to a2" /* bkfix2 2, D78 */,
             // A reference copied out of such a value later borrows what
             // it holds.
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from m1 to x: x is a reference copied out of m"
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in d.a no longer keeps s2 or m1 borrowed. The borrow checker can still restrict both through other references"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from v1 to it: iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; it isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Immutable borrow from v2 to it: iter's signature gives the value it returns the same lifetime as the reference passed as its receiver; it isn't a reference, but its value holds one"
-            "If it holds a shared borrow affecting v1, that borrow ends here. It no longer restricts access to v1",
-            "If it holds a shared borrow affecting v2, that borrow ends here. It no longer restricts access to v2",
+            "it's shared borrow of v1 ends. The borrow checker kept v1 borrowed because it could refer to it. This borrow no longer restricts access to v1" /* bkfix2 2, D78 */,
+            "it's shared borrow of v2 ends. The borrow checker kept v2 borrowed because it could refer to it. This borrow no longer restricts access to v2" /* bkfix2 2, D78 */,
             // A branch whose value names a variable it declares (`let r =
             // &w1; Some(r)`): w holds r's borrow, which outlives r.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Immutable borrow from w1 to w: Some's signature gives the value it returns the same lifetime as its argument; w isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from w2 to w: Some's signature gives the value it returns the same lifetime as its argument; w isn't a reference, but its value holds one"
-            "If w holds a shared borrow affecting w1, that borrow ends here. It no longer restricts access to w1",
-            "If w holds a shared borrow affecting w2, that borrow ends here. It no longer restricts access to w2",
+            "w's shared borrow of w1 ends. The borrow checker kept w1 borrowed because w could refer to it. This borrow no longer restricts access to w1" /* bkfix2 2, D78 */,
+            "w's shared borrow of w2 ends. The borrow checker kept w2 borrowed because w could refer to it. This borrow no longer restricts access to w2" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1): "Mutable borrow from p1 to pm: Some's signature gives the value it returns the same lifetime as its argument; pm isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1): "Mutable borrow from p2 to pm: Some's signature gives the value it returns the same lifetime as its argument; pm isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from p1 to r: r is a reference moved out of pm; pm borrows from p1 and p2, so it may point into either, and both stay borrowed while r is in use"
@@ -27061,24 +27061,24 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Immutable borrow from s1 to a",
             "Immutable borrow from s2 to a",
-            "If a holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If a holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            "a's shared borrow of s1 ends. The borrow checker kept s1 borrowed because a could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "a's shared borrow of s2 ends. The borrow checker kept s2 borrowed because a could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s1's resource is immutably borrowed by a; s1 is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s2's resource is immutably borrowed by a; s2 is read-only while the borrow is live"
             "Immutable borrow from t1 to b",
             "Immutable borrow from t2 to b",
-            "If b holds a shared borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
-            "If b holds a shared borrow affecting t2, that borrow ends here. It no longer restricts access to t2",
+            "b's shared borrow of t1 ends. The borrow checker kept t1 borrowed because b could refer to it. This borrow no longer restricts access to t1" /* bkfix2 2, D78 */,
+            "b's shared borrow of t2 ends. The borrow checker kept t2 borrowed because b could refer to it. This borrow no longer restricts access to t2" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from u1 to x"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from u2 to x"
-            "If x holds a shared borrow affecting u1, that borrow ends here. It no longer restricts access to u1",
-            "If x holds a shared borrow affecting u2, that borrow ends here. It no longer restricts access to u2",
+            "x's shared borrow of u1 ends. The borrow checker kept u1 borrowed because x could refer to it. This borrow no longer restricts access to u1" /* bkfix2 2, D78 */,
+            "x's shared borrow of u2 ends. The borrow checker kept u2 borrowed because x could refer to it. This borrow no longer restricts access to u2" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from w1 to y"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from w2 to y"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from h1 to h: Some's signature gives the value it returns the same lifetime as its argument; h isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from h2 to h: Some's signature gives the value it returns the same lifetime as its argument; h isn't a reference, but its value holds one"
-            "If h holds a shared borrow affecting h1, that borrow ends here. It no longer restricts access to h1",
-            "If h holds a shared borrow affecting h2, that borrow ends here. It no longer restricts access to h2",
+            "h's shared borrow of h1 ends. The borrow checker kept h1 borrowed because h could refer to it. This borrow no longer restricts access to h1" /* bkfix2 2, D78 */,
+            "h's shared borrow of h2 ends. The borrow checker kept h2 borrowed because h could refer to it. This borrow no longer restricts access to h2" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "what it borrows from isn't shown",
@@ -27097,15 +27097,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // resource", reference wording) and never ended them: s and u
         // read as lent to k until their scope end.
         must_contain: &[
-            "If k holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If k holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            "k's shared borrow of s ends. The borrow checker kept s borrowed because k could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
+            "k's shared borrow of u ends. The borrow checker kept u borrowed because k could refer to it. This borrow no longer restricts access to u" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "k owns a value that can hold references (k isn't a reference itself). k holds a copyable value. The borrow checker keeps s and u borrowed while k is in use"
             "u's resource is no longer immutably borrowed",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from m1 to r: r is a reference moved out of km; km borrows from m1 and m2, so it may point into either, and both stay borrowed while r is in use"
             "km owns a value that can hold references (km isn't a reference itself). The borrow checker keeps m1 and m2 borrowed while km is in use",
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
-            "If kr holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s. Ending the borrow doesn't move the resource",
-            "If kr holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u. Ending the borrow doesn't move the resource",
+            "kr's shared borrow of s ends. The borrow checker kept s borrowed because kr could refer to it. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
+            "kr's shared borrow of u ends. The borrow checker kept u borrowed because kr could refer to it. This borrow no longer restricts access to u. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "=k immutably borrows a resource",
@@ -27126,7 +27126,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (INIT.R1): "The assignment to q takes place after the branches join. Immutable borrow from a to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (INIT.R1): "The assignment to q takes place after the branches join. Immutable borrow from b to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one"
-            "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "q's shared borrow of a ends. The borrow checker kept a borrowed because q could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
             "If v holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Copy from k to n"
             // #1463: each borrow is acquired on its own branch.
@@ -27147,16 +27147,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // that one's scope (and y never gave it back); with a holder, a
         // constructor around the conditional or a `let x;` the same.
         must_contain: &[
-            "If y holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If y holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If w holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If w holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If h holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If h holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If k holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If k holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If x holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If x holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            "y's shared borrow of s1 ends. The borrow checker kept s1 borrowed because y could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "y's shared borrow of s2 ends. The borrow checker kept s2 borrowed because y could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
+            "w's shared borrow of s1 ends. The borrow checker kept s1 borrowed because w could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "w's shared borrow of s2 ends. The borrow checker kept s2 borrowed because w could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
+            "h's shared borrow of s1 ends. The borrow checker kept s1 borrowed because h could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "h's shared borrow of s2 ends. The borrow checker kept s2 borrowed because h could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
+            "k's shared borrow of s1 ends. The borrow checker kept s1 borrowed because k could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "k's shared borrow of s2 ends. The borrow checker kept s2 borrowed because k could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
+            "x's shared borrow of s1 ends. The borrow checker kept s1 borrowed because x could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "x's shared borrow of s2 ends. The borrow checker kept s2 borrowed because x could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "r's shared borrow of s1 ends",
@@ -27208,8 +27208,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; optional (contract §2: route narration): "q has a separate timeline path for each branch of this conditional"
             // D39/D57: retired; optional (contract §2: route narration): "m has a separate timeline path for each branch of this conditional"
-            "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If m holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "q's shared borrow of a ends. The borrow checker kept a borrowed because q could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "m's shared borrow of a ends. The borrow checker kept a borrowed because m could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
             // D1 (decisions 12-01): the arm's dot says what its value borrows; MIR stores it into w after the join.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "This branch's value immutably borrows b's resource; it is stored in w.o after the branches join."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If w.o holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
@@ -27241,17 +27241,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // a resource and never gave a or b back.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "q owns a value that can hold references (q isn't a reference itself). q holds a copyable value. The borrow checker keeps a and b borrowed while q is in use"
-            "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If q holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "If q2 holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If q2 holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "If m holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If m holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "q's shared borrow of a ends. The borrow checker kept a borrowed because q could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "q's shared borrow of b ends. The borrow checker kept b borrowed because q could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
+            "q2's shared borrow of a ends. The borrow checker kept a borrowed because q2 could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "q2's shared borrow of b ends. The borrow checker kept b borrowed because q2 could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
+            "m's shared borrow of a ends. The borrow checker kept a borrowed because m could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "m's shared borrow of b ends. The borrow checker kept b borrowed because m could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             "If h holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If h holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If h holds a borrow affecting d, that borrow ends here. It no longer restricts access to d"
-            "If g holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If g holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "g's shared borrow of a ends. The borrow checker kept a borrowed because g could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
+            "g's shared borrow of b ends. The borrow checker kept b borrowed because g could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t.0 holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t.0 holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
             // D39/D57: retired; covered by the contract census (OWN.R1): "u.0 owns a value that can hold references (u.0 isn't a reference itself). u.0 holds a copyable value. The borrow checker keeps a and b borrowed while u.0 is in use"
@@ -27280,18 +27280,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // State::Invalid (no text to forbid; the invariant check pins it).
         must_contain: &[
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
-            "If r holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1. Ending the borrow doesn't move the resource",
-            "If r holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2. Ending the borrow doesn't move the resource",
-            "If rs holds a shared borrow affecting n1, that borrow ends here. It no longer restricts access to n1",
-            "If rs holds a shared borrow affecting n2, that borrow ends here. It no longer restricts access to n2",
-            "If rt holds a mutable borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
-            "If rt holds a mutable borrow affecting t2, that borrow ends here. It no longer restricts access to t2",
-            "If ra holds a mutable borrow affecting a1, that borrow ends here. It no longer restricts access to a1",
-            "If ra holds a mutable borrow affecting a2, that borrow ends here. It no longer restricts access to a2",
-            "If ri holds a mutable borrow affecting i1, that borrow ends here. It no longer restricts access to i1",
-            "If ri holds a mutable borrow affecting i2, that borrow ends here. It no longer restricts access to i2",
-            "If rf holds a mutable borrow affecting f1, that borrow ends here. It no longer restricts access to f1",
-            "If rf holds a mutable borrow affecting f2, that borrow ends here. It no longer restricts access to f2",
+            "r's mutable borrow of m1 ends. The borrow checker kept m1 borrowed because r could refer to it. This borrow no longer restricts access to m1. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
+            "r's mutable borrow of m2 ends. The borrow checker kept m2 borrowed because r could refer to it. This borrow no longer restricts access to m2. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
+            "rs's shared borrow of n1 ends. The borrow checker kept n1 borrowed because rs could refer to it. This borrow no longer restricts access to n1" /* bkfix2 2, D78 */,
+            "rs's shared borrow of n2 ends. The borrow checker kept n2 borrowed because rs could refer to it. This borrow no longer restricts access to n2" /* bkfix2 2, D78 */,
+            "rt's mutable borrow of t1 ends. The borrow checker kept t1 borrowed because rt could refer to it. This borrow no longer restricts access to t1" /* bkfix2 2, D78 */,
+            "rt's mutable borrow of t2 ends. The borrow checker kept t2 borrowed because rt could refer to it. This borrow no longer restricts access to t2" /* bkfix2 2, D78 */,
+            "ra's mutable borrow of a1 ends. The borrow checker kept a1 borrowed because ra could refer to it. This borrow no longer restricts access to a1" /* bkfix2 2, D78 */,
+            "ra's mutable borrow of a2 ends. The borrow checker kept a2 borrowed because ra could refer to it. This borrow no longer restricts access to a2" /* bkfix2 2, D78 */,
+            "ri's mutable borrow of i1 ends. The borrow checker kept i1 borrowed because ri could refer to it. This borrow no longer restricts access to i1" /* bkfix2 2, D78 */,
+            "ri's mutable borrow of i2 ends. The borrow checker kept i2 borrowed because ri could refer to it. This borrow no longer restricts access to i2" /* bkfix2 2, D78 */,
+            "rf's mutable borrow of f1 ends. The borrow checker kept f1 borrowed because rf could refer to it. This borrow no longer restricts access to f1" /* bkfix2 2, D78 */,
+            "rf's mutable borrow of f2 ends. The borrow checker kept f2 borrowed because rf could refer to it. This borrow no longer restricts access to f2" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[],
     },
@@ -27314,13 +27314,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (INIT.R1): "The assignment to yu takes place after the branches join. Mutable borrow from s1 to yu"
             // D39/D57: R-required (left failing): needs the join state and why: not stated, and no census record checks it
             "ru is moved into the branch result. The assignment to yu takes place after the branches join.",
-            "If yu holds a mutable borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If yu holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            "yu's mutable borrow of s1 ends. The borrow checker kept s1 borrowed because yu could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "yu's mutable borrow of s2 ends. The borrow checker kept s2 borrowed because yu could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "ya owns a value that can hold references (ya isn't a reference itself). ya holds a copyable value. The borrow checker keeps s1 and s2 borrowed while ya is in use"
-            "If ya holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If ya holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If q holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If q holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            "ya's shared borrow of s1 ends. The borrow checker kept s1 borrowed because ya could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "ya's shared borrow of s2 ends. The borrow checker kept s2 borrowed because ya could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
+            "q's shared borrow of s1 ends. The borrow checker kept s1 borrowed because q could refer to it. This borrow no longer restricts access to s1" /* bkfix2 2, D78 */,
+            "q's shared borrow of s2 ends. The borrow checker kept s2 borrowed because q could refer to it. This borrow no longer restricts access to s2" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
             "y is initialized with a copy of r",
@@ -27603,9 +27603,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // lfG1: F (left failing, K3 G5): c may point at x, y or z after the
             // chain (the fixture's comment), so the end of x's loan is only possible; was
             // "c's shared borrow of x ends. This borrow no longer restricts access to x. …"
-            "If c holds a shared borrow affecting x, that borrow ends here. It no longer restricts access to x",
-            "If c holds a shared borrow affecting y, that borrow ends here. It no longer restricts access to y",
-            "If c holds a shared borrow affecting z, that borrow ends here. It no longer restricts access to z",
+            "c's shared borrow of x ends. The borrow checker kept x borrowed because c could refer to it. This borrow no longer restricts access to x" /* bkfix2 2, D78 */,
+            "c's shared borrow of y ends. The borrow checker kept y borrowed because c could refer to it. This borrow no longer restricts access to y" /* bkfix2 2, D78 */,
+            "c's shared borrow of z ends. The borrow checker kept z borrowed because c could refer to it. This borrow no longer restricts access to z" /* bkfix2 2, D78 */,
             "c can refer to x or y or z; none of them stays borrowed through c after this",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "c's mutable borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the resource"
         ],
@@ -28951,7 +28951,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
             "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
             "If r2 holds a shared borrow affecting a2, that borrow ends here. It no longer restricts access to a2. Ending the borrow doesn't move the resource",
-            "If r3 holds a shared borrow affecting a3, that borrow ends here. It no longer restricts access to a3. Ending the borrow doesn't move the resource",
+            "r3's shared borrow of a3 ends. The borrow checker kept a3 borrowed because r3 could refer to it. This borrow no longer restricts access to a3. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[],
     },
@@ -31062,7 +31062,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // crfix3 (CR18): a pattern over several lines is labelled on one line.
     TooltipExpect {
         name: "crfix3_multiline_pattern_label",
-        must_contain: &["On the Some(s) path: Move from the Some payload of o to s."],
+        // (bkfix2 5: L7 is inside the arm's own rows, so the move needs no
+        // path; the label is still written on one line where it is used.)
+        must_contain: &["Move from the Some payload of o to s.", "This segment is for the Some(s) branch."],
         must_not_contain: &["Some(\n"],
     },
     // crfix3 (CR14, CR18b): `&v\n[0]` borrows v for first on the
@@ -31098,7 +31100,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // …") is joined to the scope end's sentence, not "at L5..".
     TooltipExpect {
         name: "box_rebox_contents_1423",
-        must_contain: &["s goes out of scope. No resource is dropped: its value was moved to Box::new() at L5. On this path, *b's value is dropped here."],
+        must_contain: &["s goes out of scope. No resource is dropped: its value was moved to Box::new at L5. On this path, *b's value is dropped here."],
         must_not_contain: &["at L5.."],
     },
     TooltipExpect {
@@ -32163,7 +32165,7 @@ fn rv_elements_by_id(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64),
             }
         }
         let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-        let tip = n.attribute("data-tooltip-text").map(plain).unwrap_or_default();
+        let tip = n.attribute("data-tooltip-text").map(|t| plain(&common::contract::expand_lead_in(t))).unwrap_or_default();
         out.push((n.attribute("data-rv-id").unwrap().to_owned(), tip, range(&xs), range(&ys)));
     }
     out
@@ -32496,7 +32498,7 @@ fn deferred_local_try_drops_only_when_initialized_1904() {
     // a D10 exit dot labelled with the `?` early-return path;
     // the success path is x's continuing stroke.
     check_review_tip(&svg, "x@L79:dot:exit_path_drop", &[
-    "On the early-return path through the `?` expression at L79",
+    "On the early-return `?` at L79 path",
     "x's resource is dropped here if it is initialized (a runtime drop flag decides)",
 ], &["x's resource is dropped.", "if the branch that ran assigned it"]);
 }
@@ -32605,7 +32607,7 @@ fn enum_payload_drop_flags_follow_the_exit_1904() {
     // The residual and success exits both test the remaining Some payload's
     // flag in ElaborateDrops.
     check_review_tip(&svg, "maybe@L18:dot:exit_path_drop", &[
-        "On the early-return path through the `?` expression at L18, maybe goes out of scope. A value inside maybe may have been moved out above. Rust uses drop flags to drop the values that are still there.",
+        "On the early-return `?` at L18 path, maybe goes out of scope. A value inside maybe may have been moved out above. Rust uses drop flags to drop the values that are still there.",
         "For Some, a runtime drop flag tracks whether maybe still holds its String payload.",
     ], &["maybe's resource (including the String it holds, if any) is dropped."]);
 }
@@ -32938,7 +32940,7 @@ fn one_line_arms_review_1871() {
     check_review_tip(&tl, residual,
         // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
         &[retired("If the `?` here returns early, s's resource is dropped"), retired("If the `?` succeeds, s's resource isn't dropped here"),
-          "On the early-return path through the `?` expression at L37, s goes out of scope here; s's resource is dropped here"],
+          "On the early-return `?` at L37 path, s goes out of scope here; s's resource is dropped here"],
         &[]);
     assert!(y_of("s@L37:dot:branch") <= y_of(residual));
     check_review_tip(&tl, "s@L37-38:line:partial_privilege", &["r holds a shared borrow"], &["no longer immutably borrowed"]);
@@ -35107,6 +35109,12 @@ fn same_note(line: &str, text: &str) -> bool {
 fn has_note(tip: &str, text: &str) -> bool {
     let mut c = text.chars();
     tip.contains(text) || c.next().is_some_and(|f| tip.contains(&(f.to_uppercase().collect::<String>() + c.as_str())))
+        // (bkfix2 5: a note under a path's lead-in is a bullet, and starts
+        // with a capital: "On the If path: The resource …".)
+        || text.split_once(": ").is_some_and(|(lead, rest)| {
+            let mut r = rest.chars();
+            r.next().is_some_and(|f| f.is_lowercase() && tip.contains(&format!("{lead}: {}{}", f.to_uppercase(), r.as_str())))
+        })
 }
 
 /// `line == drop`, or (D10) the same drop stated for its exit path.
@@ -36088,7 +36096,11 @@ fn write_through_ref_comes_before_its_borrow_end() {
             let at = |c: &str| dots[0].iter().position(|l| l.starts_with(c) || l.contains(&format!(", {c}"))
                 // (D20: "When this assignment runs, the value at *y is modified through y".)
                 || l.contains(&format!(", {}{}", c[..1].to_lowercase(), &c[1..]))).unwrap_or_else(|| panic!("{r}: no {c:?} in {:?}", dots[0]));
-            let (read, write, ended) = (at(&format!("*{r}'s value is copied")), at(&format!("The value at *{r} is modified through {r}")), at(&end));
+            // (bkfix2 7: the write names x's referent as x's own note does,
+            // "An element of v is modified through x (at *x)".)
+            let write = dots[0].iter().position(|l| l.contains(&format!(" is modified through {r} (at *{r})")))
+                .unwrap_or_else(|| panic!("{r}: no write in {:?}", dots[0]));
+            let (read, ended) = (at(&format!("*{r}'s value is copied")), at(&end));
             assert!(read < write && write < ended, "{r}: the dot ending its borrow reads {:?}: the write must come before the end", dots[0]);
             continue;
         }
@@ -36952,11 +36964,11 @@ fn tooltip_lines(timeline_svg: &str) -> Vec<Vec<String>> {
             Some(end) => &chunk[..end],
             None => continue,
         };
-        let unescaped = raw
+        let unescaped = common::contract::expand_lead_in(&raw
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
-            .replace("&amp;", "&");
+            .replace("&amp;", "&"));
         let lines = unescaped
             .split("<br>")
             .map(|line| {
@@ -41812,7 +41824,7 @@ fn return_drops_what_the_branch_owns() {
             let found = tooltip_lines(&rv.timeline_panel_string()).iter().filter(|lines| lines.iter().map(|t| t.strip_prefix("On normal completion of this scope: ").unwrap_or(t)).any(|t| t == drop || t == each_pass
                 // (for a 0 count, the pin is about the brace the exit never reaches: an
                 // exit's own D10 statement on its row doesn't count against it)
-                || (scope_end(t) && same_outcome(t) && !(*count == 0 && (t.starts_with("If the ") || t.starts_with("On the early-return path") || t.starts_with("On the exit path"))))
+                || (scope_end(t) && same_outcome(t) && !(*count == 0 && (t.starts_with("If the ") || t.starts_with("On the early-return ") || t.starts_with("On the exit path"))))
                 || t.strip_suffix(" Rust tracks this with a runtime drop flag.").is_some_and(|t| t == drop) || exit_drop_clause_is(t, &drop))).count();
             // D39: migrated; single states each exit's drop on its own D10
             // dot (a `?` exit too, which the old wording didn't count), so a
@@ -45580,7 +45592,8 @@ fn param_writes_are_drawn_on_the_parameter() {
             Some("When the iterator runs out of items, the `for` loop's borrow of the data behind r ends")),
         ("s", closes[4], "s's resource is no longer mutably borrowed", None),
         ("t", code_row_y(&code, "*y = 7;"), "y no longer borrows the resource t points to",
-            Some("t stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns")),
+            // (bkfix2 3: t's stop, once, by its last use.)
+            Some("t was last used at L21 on this path; the caller's borrow continues at least until the call returns")),
         ("q", code_row_y(&code, "*q = vec![9];"),
             "*q is assigned a new value through q, changing *u in the caller's value; the old value is dropped and the new one stored there",
             Some("q's mutable borrow ends; this is the borrow of the data behind u")),
@@ -45849,10 +45862,12 @@ fn adapter_loops_over_a_mut_ref_keep_it_borrowed_and_draw_writes() {
 /// * r read after the conditional: both stay borrowed to that read.
 fn check_chain_release(svg: &str, holder: &str, lender: &str, line: usize) {
     let arrow = format!("{holder}>{lender}@L{line}:arrow:static_die");
+    // (bkfix2 2, D78: r's region holds both loans until this read, so the
+    // end is definite and says why the lender stayed borrowed.)
     check_review_tip(svg, &arrow, &[
-        &format!("If {holder} holds a shared borrow affecting {lender}"),
+        &format!("{holder}'s shared borrow of {lender} ends. The borrow checker kept {lender} borrowed because {holder} could refer to it"),
         &format!("no longer restricts access to {lender}"),
-    ], &[&format!("{holder}'s shared borrow of {lender} ends")]);
+    ], &[&format!("If {holder} holds a shared borrow affecting {lender}")]);
     let dot = format!("{lender}@L{line}:dot:");
     assert_eq!(rv_elements(svg, &dot).iter().filter(|(id, ..)| id.contains("static_reacquire")).count(), 1, "{dot}");
 }
@@ -45956,7 +45971,8 @@ fn ref_passed_into_an_adapter_stays_borrowed_until_the_loop_ends() {
     // b at the loop's brace in `chained`.)
     let single_rows = [
         ("b", zips[0], "b's reference is copied (not the resource it points to)"),
-        ("b", closes[0], "b stops using its reference derived from the caller's borrow"),
+        // (bkfix2 3: b's stop, once: b never uses it on this path.)
+        ("b", closes[0], "b stops using its reference derived from the caller's borrow: it doesn't use this borrow again on this path; the caller's borrow continues at least until the call returns"),
         // (cn2w2: the move names where it goes, `zip(b)`.)
         ("b", zips[1], "b's mutable reference is moved to zip (not the resource it points to)"),
         // (D39/lfE: the hold end is said once, D14's clause.)
@@ -46591,7 +46607,7 @@ fn a_boxed_closure_keeps_its_borrows_until_dropped() {
     let kept_end = next_row(row("g(&1)"), "}");
     // (Single, D14: self is a `&mut self` parameter; its own borrow doesn't end in the callee. Its last use and that
     // the caller's value stays borrowed are stated on the dot where g is dropped.)
-    let self_end: Vec<f64> = dots_with_all(&tl, &["self was last used at L21 on this path; the caller's value stays borrowed"]).into_iter().map(|(_, y)| y).collect();
+    let self_end: Vec<f64> = dots_with_all(&tl, &["self was last used at L21 on this path; the caller's borrow continues at least until the call returns"]).into_iter().map(|(_, y)| y).collect();
     assert_eq!(self_end, vec![kept_end], "self's borrow must end where g is dropped");
     // D39: retired; contract fact LEND.R1 is stated in other words (no missing record); `self's mutable borrow ends` keeps the end row (single renderer)
     // local: s stays borrowed past `println!` until g is dropped.
@@ -46954,8 +46970,10 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
     check_review_tip(&tl, "q@L23:dot:", &["q's immutable borrow of d ends"], &[]);
     check_review_tip(&tl, "q>d@L26:arrow:static_die",
         // D39: retired; stated on another mark (G4 / D25 migrate selector); teaching-contract s2 hedges where the model knows (exact wording replaces) (single renderer)
-        &[retired("If q holds a shared borrow affecting d"), "no longer restricts access to d", retired("Ending the borrow doesn't move")],
-        &["q's shared borrow of d ends"]);
+        // (bkfix2 2, D78: after the join q's region holds the loan of d and
+        // the repoint's loan, so d stays borrowed to L26 on every path.)
+        &["q's shared borrow of d ends. The borrow checker kept d borrowed because q could refer to it", "no longer restricts access to d", retired("Ending the borrow doesn't move")],
+        &["If q holds a shared borrow affecting d"]);
     assert_eq!(rv_elements(&tl, "q@L26:dot:").iter().filter(|(id, _, ..)| id.contains("static_die")).count(), 1);
     assert_eq!(ys("f's resource is no longer mutably borrowed"),
         vec![row("if c { m = &mut g; }"), row("m.push('!');")]);
@@ -47084,9 +47102,9 @@ fn a_try_after_an_argument_drops_what_the_argument_holds() {
         assert!(dots_where(&tl, |lines| lines.iter().any(|l| has_note(l, &moved))).iter().any(|(_, y)| *y == row(line)), "{name}: the move on {line:?}");
         // (D44, vis2: no margin note; the statement, which names its `?`'s
         // row and column, is on a mark of that row: a dot, else a stroke.)
-        let at = format!("the `?` expression at L{n}:");
+        let at = format!("the early-return `?` at L{n}:");
         let tips = timeline_tooltips(&tl);
-        assert!(tips.iter().any(|tip| tip.contains("On the early-return path through the `?` expression") && tip.contains(&at)
+        assert!(tips.iter().any(|tip| tip.contains("On the early-return `?` at") && tip.contains(&at)
             && tip.contains(&format!("the temporary created by {name} is dropped here"))), "{name}: {tips:?}");
     }
     let doc = roxmltree::Document::parse(&tl).unwrap();
@@ -47095,7 +47113,7 @@ fn a_try_after_an_argument_drops_what_the_argument_holds() {
         let drops: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some(name)
             && n.attribute("data-rv-line") == Some(line)
             && n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "owner_go_out_of_scope"))
-            && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("early-return path through the `?` expression"))).collect();
+            && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("early-return `?` at L"))).collect();
         assert_eq!(drops.len(), 1);
         assert_eq!(drops[0].attribute("data-rv-drop"), None);
     }
@@ -48871,10 +48889,13 @@ fn holder_local_ref_borrow_ends() {
         // moves the reference into x.
         // y5 holds them until the `while let` loop is over (87), not just
         // x's first use (86).
+        // (bkfix2 1: where the pattern doesn't match, y1's, y2's and y3's
+        // loans ended after their last use on the row above, as s1@L19 says:
+        // the holder's dot says so, bkfix2_each_fix_holds_beyond_its_book_figure.)
         ("cond_holder_local_ref_1475",
-         &["y1@L19:dot:mutable_die", "s1@L19:dot:mutable_reacquire", "s2@L19:dot:mutable_reacquire",
-           "y2@L31:dot:mutable_die", "s1@L31:dot:mutable_reacquire", "s2@L31:dot:mutable_reacquire",
-           "y3@L45:dot:move", "y3@L46:dot:mutable_die",
+         &["y1@L19:dot:loan_end", "s1@L19:dot:mutable_reacquire", "s2@L19:dot:mutable_reacquire",
+           "y2@L31:dot:loan_end", "s1@L31:dot:mutable_reacquire", "s2@L31:dot:mutable_reacquire",
+           "y3@L45:dot:move", "y3@L46:dot:loan_end",
            "y5@L87:dot:mutable_die", "s1@L87:dot:mutable_reacquire"][..],
          &["s1@L19-20:line:revoked_privilege", "s2@L19-20:line:revoked_privilege",
            "y1@L18:dot:mutable_die", "y2@L30:dot:mutable_die",
@@ -48999,7 +49020,7 @@ fn branch_local_ref_ends_with_scope() {
         ("assign_branch_reborrow_holder_1482",
          &["r@L18:dot:mutable_lend\"", "r@L19:dot:ref_go_out_of_scope\"", "r@L21:dot:mutable_lend\"",
            "r@L22:dot:ref_go_out_of_scope\"", "v@L22:dot:branch_join+owner_drop_at_reassign\"", "r2@L42:dot:mutable_lend\"",
-           "q@L59:dot:mutable_lend\"", "y@L85:dot:mutable_die", "t.0@L104:dot:mutable_die"][..],
+           "q@L59:dot:mutable_lend\"", "y@L85:dot:loan_end", "t.0@L104:dot:loan_end"][..],
          &["r@L18:dot:mutable_lend+mutable_die", "r@L21:dot:mutable_lend+mutable_die", "r2@L42:dot:mutable_lend+mutable_die",
            "q@L59:dot:mutable_lend+mutable_die",
            "y@L84:dot:mutable_die",
@@ -49196,7 +49217,8 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
     // accepts it after `r.len()` and at the else arm's start.
     assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
         "r no longer borrows the resource m points to",
-        "m stops using its reference derived from the caller's borrow",
+        // (bkfix2 3: m's own stop, once: its last use, L44.)
+        "m was last used at L44 on this path; the caller's borrow continues at least until the call returns",
     ]);
     assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
         "Copy from h.r to r",
@@ -50483,9 +50505,12 @@ fn join_review_conditional_writes_test_the_value_at_the_write() {
         // (D39/lfE: an assignment on only some paths is said by its path's
         // label, "On the If path: …", or, with none, "Depending on the
         // path"; the doubled hedge is gone.)
+        // (bkfix2 5: L18 is inside the `if outer` block, so its arm label
+        // goes. The model has no path for the `stop &&` part on that row,
+        // which the old label didn't name either: follow-up.)
         let tips = rv_elements(&svg, &format!("s@L{row}:dot:"));
         assert!(tips.iter().any(|(_, tip, ..)| has_note(tip, "if it still holds it")
-            && (tip.contains("Depending on the path") || tip.contains(" path: "))), "s@L{row}: {tips:?}");
+            && (row == 18 || tip.contains("Depending on the path") || tip.contains(" path: "))), "s@L{row}: {tips:?}");
         assert!(!tips.iter().any(|(_, tip, ..)| tip.contains("only if no branch above moved it") || tip.contains("path: Depending on the path")), "s@L{row}: {tips:?}");
     }
     for row in [18, 23] {
@@ -50653,8 +50678,9 @@ fn closure_argument_lends_mutably_into_the_call_result_1689() {
     let mutable = "After wrap returns, value may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of b live while value is in use";
     assert_closure_arrow(&svg, shared, "a", "value", call..last_use);
     assert_closure_arrow(&svg, mutable, "b", "value", call..last_use);
-    assert_closure_arrow(&svg, "If value holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a", "value", "a", last_use..next);
-    assert_closure_arrow(&svg, "If value holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b", "value", "b", last_use..next);
+    // (bkfix2 2, D78: value's region holds both loans until its last use.)
+    assert_closure_arrow(&svg, "value's shared borrow of a ends. The borrow checker kept a borrowed because value could refer to it", "value", "a", last_use..next);
+    assert_closure_arrow(&svg, "value's mutable borrow of b ends. The borrow checker kept b borrowed because value could refer to it", "value", "b", last_use..next);
     for must_not_contain in ["Immutable borrow from b to value", "Mutable borrow from a to value", "Mutable borrow from b to value"] {
         assert!(!forbidden_present(must_not_contain, &tips), "{must_not_contain}");
     }
@@ -50699,7 +50725,8 @@ fn moved_closure_result_preserves_the_exclusive_loan_1689() {
     // mutable borrow immediately after that use compiles.
     let rv = render_cell(CLOSURE_RESULT_1689).unwrap();
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    assert_closure_arrow(&svg, "If moved holds a mutable borrow affecting exclusive_b, that borrow ends here. It no longer restricts access to exclusive_b", "moved", "exclusive_b",
+    // (bkfix2 2, D78: moved's region holds both loans until its last use.)
+    assert_closure_arrow(&svg, "moved's mutable borrow of exclusive_b ends. The borrow checker kept exclusive_b borrowed because moved could refer to it", "moved", "exclusive_b",
         code_row_y(&code, r#"println!("{shared_a} {moved:?}");"#)..code_row_y(&code, "let _ = &mut exclusive_b;"));
     let must_not_contain = "moved's shared borrow of exclusive_b ends. This borrow no longer restricts access to exclusive_b";
     assert!(!forbidden_present(must_not_contain, &timeline_tooltips(&svg)), "{must_not_contain}");
@@ -50738,7 +50765,11 @@ fn conditional_closure_results_follow_each_call_1689() {
         let arrows = arrow_points(&svg, &tip);
         let [arrow] = arrows.as_slice() else { panic!("{lender}: expected one arrow, got {arrows:?}") };
         assert!((call..bound).contains(&arrow[0].1), "{lender}: {arrow:?} does not start in its call's arm");
-        let end = format!("If {holder} holds a mutable borrow affecting {lender}, that borrow ends here. It no longer restricts access to {lender}");
+        // (bkfix2 2, D78: joined's region holds both calls' loans; maybe_ref
+        // holds one, and keeps the hedge.)
+        let end = if holder == "joined" {
+            format!("{holder}'s mutable borrow of {lender} ends. The borrow checker kept {lender} borrowed because {holder} could refer to it")
+        } else { format!("If {holder} holds a mutable borrow affecting {lender}, that borrow ends here. It no longer restricts access to {lender}") };
         assert_closure_arrow(&svg, &end, holder, lender, code_row_y(&code, last_use)..code_row_y(&code, after_use));
     }
 }
@@ -53366,7 +53397,7 @@ fn p4_conditional_join_reads_exact_incoming_edges() {
     // (intU8: with mf1's `?` fix the continuing lane rejoins, so single
     // mode's dot is the exit path's own drop, `exit_path_drop`, with the
     // same text; select it by row, not by event.)
-    check_review_tip(&svg, "value@L38:dot:", &["early-return path", "resource is dropped"], &["runtime drop flag"]);
+    check_review_tip(&svg, "value@L38:dot:", &["early-return `?`", "resource is dropped"], &["runtime drop flag"]);
     check_review_tip(&svg, "assigned@L49:dot:owner_go_out_of_scope", &["only if a value remains initialized", "runtime drop flag"], &["was moved"]);
 }
 
@@ -53509,8 +53540,8 @@ fn p4_review_residual_drops_use_each_conversion_edge() {
     // continuations never execute it: each `?` still drops `shared`.
     // D39: migrated; single states each `?` exit's drop with its source position (D10).
     // (intR5 D39: migrated; lfE's merge (intR4) names both exits in one note,
-    // "On the early-return path through … at L97:C12, and on … at L97:C25: …".)
-    let shared = tips.iter().flatten().filter(|l| l.starts_with("On the early-return path through the `?` expression at L97:C12, and on the early-return path through the `?` expression at L97:C25:")
+    // "On the early-return `?` at L97:C12 path, and on … at L97:C25 path: …"; bkfix2 4: one phrasing.)
+    let shared = tips.iter().flatten().filter(|l| l.starts_with("On the early-return `?` at L97:C12 path, and on the early-return `?` at L97:C25 path:")
         && l.contains("shared's resource is dropped here")).count();
     assert_eq!(shared, 1, "{tips:?}");
     // `a?; if c { drop(local); } b?;`: the first `?` always drops local. The
@@ -53518,9 +53549,9 @@ fn p4_review_residual_drops_use_each_conversion_edge() {
     // D39: migrated; both `?` exits are stated on local's one L103 dot (D40.2): the first
     // drops local outright, the second only if it is still initialized (drop flag).
     let local = tooltip_lines(&svg).into_iter().flatten()
-        .filter(|l| l.starts_with("On the early-return path through the `?` expression at L103:")).collect::<Vec<_>>();
-    assert!(local.iter().any(|l| l.contains("L103:C5,") && l.ends_with("local's resource is dropped here.") && !l.contains("drop flag")), "{local:?}");
-    assert!(local.iter().any(|l| l.contains("L103:C31,") && l.contains("dropped here if it is initialized") && l.contains("runtime drop flag")), "{local:?}");
+        .filter(|l| l.starts_with("On the early-return `?` at L103:")).collect::<Vec<_>>();
+    assert!(local.iter().any(|l| l.contains("L103:C5 path,") && l.ends_with("local's resource is dropped here.") && !l.contains("drop flag")), "{local:?}");
+    assert!(local.iter().any(|l| l.contains("L103:C31 path,") && l.contains("dropped here if it is initialized") && l.contains("runtime drop flag")), "{local:?}");
 }
 
 #[test]
@@ -57738,7 +57769,10 @@ fn issue_1957_exchange_of_a_shared_reference_payload_preserves_the_copyable_hold
         &["payload's mutable borrow of the Some payload of slot ends. This borrow no longer restricts access to the Some payload of slot."], &[]);
     assert!(rv_elements(&svg, "other>").iter().any(|(id, tip, ..)| id.contains("@L12:arrow:static_die")
         && tip.contains("other") && tip.contains("shared borrow") && tip.contains("ends")), "missing shared holder end at other’s last use");
-    for wrong in ["If other holds a shared borrow affecting slot", "other's shared borrow of b ends",
+    // (bkfix2 2, D78: the swap unifies other's lifetime with slot's, so
+    // other's region holds the loans of a and b until L12: definite.)
+    assert!(tips.iter().any(|t| t.contains("other's shared borrow of b ends. The borrow checker kept b borrowed because other could refer to it")), "{tips:#?}");
+    for wrong in ["If other holds a shared borrow affecting slot", "If other holds a shared borrow affecting b",
         "If slot holds a shared borrow affecting a, that borrow ends here", "(slot as Some).0"] {
         assert!(!forbidden_present(wrong, &tips), "{wrong}");
     }
@@ -59569,12 +59603,12 @@ fn single_exit_cleanup_is_not_reassignment() {
         ("known_bugs/1585_unused_ref_binding_nested_return", "x3", "16", "x3's resource is dropped here"),
         ("exit_maybe_init_1436", "p", "88", "if it is initialized"),
         ("try_in_loop_two_on_a_line", "note", "13", "note's resource is dropped here"),
-        ("rv3_review_value_results", "b", "38", "On the early-return path through the `?` expression at"),
+        ("rv3_review_value_results", "b", "38", "On the early-return `?` at"),
         // P5 draws this MIR cleanup on the source `?` exit itself;
         // preserve that link instead of inventing a replacement.
         // (bkfix 14: one `?` on the row, so no column.)
-        ("edition2024/progen_1906_2711_42_oracle_borrowed", "s", "28", "expression at L28, s goes out of scope"),
-        ("edition2024/progen_1906_2711_44_oracle_usable", "s", "20", "expression at L20, s goes out of scope"),
+        ("edition2024/progen_1906_2711_42_oracle_borrowed", "s", "28", "`?` at L28 path, s goes out of scope"),
+        ("edition2024/progen_1906_2711_44_oracle_usable", "s", "20", "`?` at L20 path, s goes out of scope"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let text = drawn_clauses(&svg, variable, row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
@@ -59585,9 +59619,9 @@ fn single_exit_cleanup_is_not_reassignment() {
     let svg = run_with_local_backend("rv3_review_value_results").timeline_panel_string();
     let text = drawn_clauses(&svg, "b", "38").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
     assert_review_title(&text, &[
-        "expression at L38:C18, b goes out of scope here; any resource",
+        "`?` at L38:C18 path, b goes out of scope here; any resource",
         "in its active variant is dropped here",
-        "expression at L38:C22, b goes out of scope here; no resource is dropped because its value was moved out",
+        "`?` at L38:C22 path, b goes out of scope here; no resource is dropped because its value was moved out",
     ], &["b's resource is dropped here"]);
     // Both successful `?`s continue to the println!, and x3 survives
     // the fallthrough alternative of the nested if. Exit cleanup must
@@ -60053,7 +60087,8 @@ fn single_copy_and_write_contract_1966() {
         ("book/x08_mut_ref_deref_compound_main", "r", 4,
             &["n is modified through r"], &["old value is dropped"]),
         ("book/c8_05_vec_for_mut", "i", 4,
-            &["v[_] is modified through i"], &["old value is dropped"]),
+            // (bkfix2 7: the element named as i's own note names it.)
+            &["An element of v is modified through i (at *i)"], &["old value is dropped", "v[_] is modified"]),
         ("p4_indexed_review", "alias", 48,
             &["*alias is assigned a new value through alias, changing p"], &["alias is borrowed here"]),
         ("dead_loan_write_796", "p", 56,
@@ -60813,8 +60848,9 @@ fn single_scope_move_reason_uses_the_displayed_source_line() {
     // MIR moves at source L20/L23; hidden helper declarations and skip
     // directives leave them at displayed L17/L21. Use the panel mapping.
     for (fixture, row, var, target, moved_row) in [
-        ("if_inside_for", 18, "s", "consume()", 17),
-        ("union_basic", 22, "u", "show()", 21),
+        // (bkfix2 10: the call by its name, as its move arrow names it.)
+        ("if_inside_for", 18, "s", "consume", 17),
+        ("union_basic", 22, "u", "show", 21),
     ] {
         let text = single_scope_row_text(fixture, row, Some(var));
         assert!(text.contains(&format!("value was moved to {target} at L{moved_row}")), "{fixture}: {text}");
@@ -61345,7 +61381,7 @@ fn single_join_replacement_and_definite_initialization_use_inputs() {
 #[test]
 fn single_scope_end_move_reason_follows_the_mir_type_intt1f() {
     let u = single_scope_row_text("union_basic", 22, Some("u"));
-    assert!(u.contains("Nothing is dropped: its value was moved to show() at L21"), "{u}");
+    assert!(u.contains("Nothing is dropped: its value was moved to show at L21"), "{u}");
     assert!(!u.contains("resource"), "{u}");
     let i = single_scope_row_text("book/c6_03_plus_one", 4, Some("i"));
     assert!(i.contains("i goes out of scope"), "{i}");
@@ -62087,7 +62123,7 @@ fn single_s1_lifecycle_follows_reaching_effects() {
     assert!(!body_end.contains("continue"), "{body_end}");
     // Bound, moved and ended on one row (preserves ast-capture's fix).
     let t = single_scope_row_text(fx, 69, Some("t"));
-    assert!(t.contains("No resource is dropped: its value was moved to drop() at L69"), "{t}");
+    assert!(t.contains("No resource is dropped: its value was moved to drop at L69"), "{t}");
     assert!(!t.contains("never assigned"), "{t}");
 }
 
@@ -62410,8 +62446,8 @@ fn edge_truth_residual_drop_occurrences() {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tips = |var: &str, row| rv_elements(&svg, &format!("{var}@L{row}:dot")).into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
         let exit = tips("replacement", row);
-        assert!(exit.contains(&format!("`?` expression at L{row}:C5, replacement goes out of scope here; replacement's resource is dropped here")), "{exit}");
-        assert!(exit.contains(&format!("`?` expression at L{row}:C30, replacement goes out of scope here; no resource is dropped because its value was moved out")), "{exit}");
+        assert!(exit.contains(&format!("`?` at L{row}:C5 path, replacement goes out of scope here; replacement's resource is dropped here")), "{exit}");
+        assert!(exit.contains(&format!("`?` at L{row}:C30 path, replacement goes out of scope here; no resource is dropped because its value was moved out")), "{exit}");
         let normal = tips("replacement", end);
         assert!(normal.contains("No resource is dropped"), "{normal}");
         assert!(!normal.contains("Its resource is dropped") && !normal.contains("value held in replacement is dropped"), "{normal}");
@@ -62854,7 +62890,8 @@ fn tr1_branch_producer_names_staged_destination_on_its_path() {
     // (vis3, D44: no margin glyph; th has no mark before L96, so the
     // statement is on a mark across L95, the stroke beside it.)
     assert!(common::contract::svg_marks(&svg).iter().any(|m| m.line <= 95 && 95 <= m.line_end.unwrap_or(m.line)
-        && m.text.contains("Else path") && m.text.contains("prepared for th")
+        // (bkfix2 5: L95 is inside the `else` block, so "At L95:" says the path.)
+        && m.text.contains("At L95: the value being prepared for th")
         && m.text.contains("String::new")), "The call produces th's value on the else path, before the final store");
 }
 
@@ -63470,7 +63507,7 @@ fn single_intu6_merged_marks_carry_their_identity() {
 fn single_intu6_temporary_drop_on_a_try_exit_names_the_question_mark() {
     let svg = run_with_local_backend("call_arg_before_try_1195").timeline_panel_string();
     // (D44: on a mark of its row, not a margin glyph.)
-    let stating = d44_marks_stating(&svg, 14, "On the early-return path through the `?` expression at L14:C13, the temporary created by");
+    let stating = d44_marks_stating(&svg, 14, "On the early-return `?` at L14:C13 path, the temporary created by");
     assert!(!stating.is_empty(), "the operand's drop statement");
     assert!(stating.iter().all(|m| !m.tip.contains("If the `?` here returns early")), "{stating:?}");
 }
@@ -63877,7 +63914,7 @@ fn single_mf1_parameter_scope_goes_on_past_a_question_mark_in_an_arm() {
             && m.text.split(['|', '•']).map(str::trim).any(|c| c.starts_with(&format!("{var} goes out of scope"))));
         if says_scope_end(early) { failures.push(format!("{fixture}: {var}'s scope doesn't end at L{early}: {dots:#?}")); }
         if !says_scope_end(end) { failures.push(format!("{fixture}: {var}'s scope ends at L{end}: {dots:#?}")); }
-        if !dots.iter().any(|m| m.line == exit && m.text.contains(&format!("On the early-return path through the `?` expression at L{exit}"))) {
+        if !dots.iter().any(|m| m.line == exit && m.text.contains(&format!("On the early-return `?` at L{exit}"))) {
             failures.push(format!("{fixture}: the early-return path's scope end at L{exit} stays: {dots:#?}"));
         }
         let judged = common::contract::check(fixture, &svg, &rv.facts().unwrap()["contract"]);
@@ -63989,7 +64026,8 @@ fn single_ends1_end_reasons_and_paths() {
             "The borrow checker keeps this loan live until o2's last use, because o2's single lifetime also covers the reference o2 held before."],
             &["The borrow checker kept it borrowed until"]),
         // A caller's loan goes on (D14), on the `?`'s early return.
-        ("book/x15_question_in_main_style", "b@L4:dot:", &["On the early-return `?` at L4 path: b doesn't use this borrow again on this path; the caller's value stays borrowed."],
+        // (bkfix2 3: one statement of b's stop on that path.)
+        ("book/x15_question_in_main_style", "b@L4:dot:", &["On the early-return `?` at L4 path: b stops using its reference derived from the caller's borrow: it doesn't use this borrow again on this path; the caller's borrow continues at least until the call returns."],
             &["If the `?` here returns early, on the"]),
         // Paths. An arm, from the switch edge's committed arm.
         // (bk1 W5: this entry pinned "On the If path: largest's immutable
@@ -64163,8 +64201,9 @@ fn single_wt1_same_named_bindings_are_told_apart() {
 fn single_wt1_one_receipt_clause_per_transfer() {
     let receipts = |tip: &str| tip.split('•').filter(|c| c.contains("receives the value returned by") || c.contains("receives the value created by")).count();
     for (fixture, id, clause) in [
-        ("closure_capture_arm_tail_1523", "s5@L22:dot:", "On the Else path: the value being prepared for s5 receives the value returned by String::from"),
-        ("closure_capture_arm_tail_1523", "t4@L44:dot:", "On the Else path: the value being prepared for t4 receives the value returned by String::from"),
+        // (bkfix2 5: each row is inside its `else` block: no path label.)
+        ("closure_capture_arm_tail_1523", "s5@L22:dot:", "The value being prepared for s5 receives the value returned by String::from"),
+        ("closure_capture_arm_tail_1523", "t4@L44:dot:", "The value being prepared for t4 receives the value returned by String::from"),
         // (D21: `vec!` creates its value.)
         ("holder_closure_ref", "v@L2:dot:", "v receives the value created by vec!"),
         ("branch_call_ref_match", "a@L4:dot:", "a receives the value returned by String::from"),
@@ -64882,7 +64921,7 @@ fn geob_marks(svg: &str) -> Vec<GeobMark> {
         if xs.is_empty() || ys.is_empty() { continue; }
         let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
         out.push(GeobMark { id: a("data-rv-id"), var: a("data-rv-var"), kind: a("data-rv-kind"), event: a("data-rv-event"), leg: a("data-rv-leg"),
-            state: a("data-rv-state"), tip: n.attribute("data-tooltip-text").map(plain).unwrap_or_default(), xs: range(&xs), ys: range(&ys) });
+            state: a("data-rv-state"), tip: n.attribute("data-tooltip-text").map(|t| plain(&common::contract::expand_lead_in(t))).unwrap_or_default(), xs: range(&xs), ys: range(&ys) });
     }
     out
 }
@@ -65184,7 +65223,7 @@ fn single_terminal_clauses_bind_their_exit() {
         "K055: the first `?`'s exit drop is stated at the brace as the normal path's: {end:?}");
     assert!(any(&end, "replacement goes out of scope. No resource is dropped: its value was moved to s at L76."), "K055: {end:?}");
     assert!(any(&dot_clauses(&sites, "replacement", 76),
-        "On the early-return path through the `?` expression at L76:C5, replacement goes out of scope here; replacement's resource is dropped here."),
+        "On the early-return `?` at L76:C5 path, replacement goes out of scope here; replacement's resource is dropped here."),
         "K055: the first `?`'s exit no longer states its drop");
     // `same_row`: `if c { drop(p.a); return; } else { return; }`. One
     // cleanup drops p for both returns; on the `if` return p.a was moved
@@ -65230,7 +65269,7 @@ fn single_terminal_clauses_bind_their_exit() {
     for (fixture, row, call, other) in [("edition2024/if_let_chain_no_else_move", 12, 11, "If the condition is false"), ("edition2024/if_let_chain_else_move", 16, 15, "On the Else path")] {
         let marks = dot_clauses(&svg(fixture), "a", row);
         assert!(any(&marks, &format!("{other}, a goes out of scope. Its resource is dropped.")), "{fixture}: {marks:?}");
-        assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume() at L{call}.")), "{fixture}: {marks:?}");
+        assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume at L{call}.")), "{fixture}: {marks:?}");
         assert!(!any(&marks, "a goes out of scope. Its resource is dropped."), "{fixture}: an unconditional drop contradicts the move: {marks:?}");
     }
 
@@ -66278,7 +66317,7 @@ fn sk1_strokes(name: &str, var: &str, line: usize) -> Vec<String> {
     doc.descendants().filter(|n| n.attribute("data-rv-var") == Some(var)
             && matches!(n.attribute("data-rv-kind"), Some("line" | "branch_line" | "bracket"))
             && n.attribute("data-rv-id").is_some_and(covers))
-        .filter_map(|n| n.attribute("data-tooltip-text")).map(plain).collect()
+        .filter_map(|n| n.attribute("data-tooltip-text")).map(|t| plain(&common::contract::expand_lead_in(t))).collect()
 }
 
 /// sk1 (a): an owner's stroke names every holder of its loans and every
@@ -68028,7 +68067,7 @@ fn intp_a_statement_on_a_multi_row_stroke_names_its_line() {
     check_review_tip(&svg, "v2@L4:dot:", &["On this path, the temporary created by vec![2, 3, 4] is dropped here"], &[]);
     check_review_tip(&svg, "v1@L4-5:line:", &["v1 is the owner of the resource"], &["the temporary"]);
     let svg = run_with_local_backend("call_arg_before_try_1195").timeline_panel_string();
-    check_review_tip(&svg, "q@L17-18:line:", &["On the early-return path through the `?` expression at L17:C14", "At L17: if the `?` succeeds"],
+    check_review_tip(&svg, "q@L17-18:line:", &["On the early-return `?` at L17:C14 path", "At L17: if the `?` succeeds"],
         &["At L17: on the early-return path"]);
     let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
     let tips: Vec<String> = rv_elements_by_id(&svg, "").into_iter().map(|(_, tip, ..)| tip).collect();
@@ -68267,7 +68306,8 @@ fn cn2_pin(fixture: &str, mark: &str, must: &[&str], must_not: &[&str]) {
 fn cn2_a_guards_false_edge_and_its_binding_are_named() {
     cn2_pin("book/c6_10_match_guard", "n@L4:dot",
         &["n's value is immutably borrowed while the guard x < 0 runs: x refers to n there",
-          "If the guard x < 0 is false: n's value is no longer immutably borrowed"],
+          // (bkfix2 3: the guard's borrow ends on both ways out of it: one note.)
+          "n's value is no longer immutably borrowed on either path out of the guard x < 0"],
         &["On an outgoing branch", "n's value is immutably borrowed by a reference"]);
     cn2_pin("edition2024/chain_multiline_split_1291", "o@L97:dot",
         &["If the guard bump(r) is false, the shared borrow of the value inside o ends"], &["If this match guard fails"]);
@@ -68325,7 +68365,7 @@ fn cn2_a_tuple_part_goes_where_its_field_goes() {
 #[test]
 fn cn2_a_call_results_keeper_is_named_on_its_path() {
     cn2_pin("rv3_1935_53", "v@L17:dot:static_lend", &["If the ? succeeds, r5 keeps this borrow: v stays borrowed while r5 is in use"], &[]);
-    cn2_pin("rv3_1935_53", "v@L17:dot:owner_go_out_of_scope", &[], &["early-return path through the `?` expression at L17:C18, r5 keeps"]);
+    cn2_pin("rv3_1935_53", "v@L17:dot:owner_go_out_of_scope", &[], &["early-return path through the `?` expression at L17:C18, r5 keeps", "early-return `?` at L17:C18 path, r5 keeps"]);
     cn2_pin("one_line_else_if_rows_1426", "v1@L13:dot", &["If the pattern matches, x1 keeps this borrow: v1 stays borrowed while x1 is in use"], &[]);
     cn2_pin("book/c9_04_question_option", "v@L2:dot", &["If the ? succeeds, x keeps this borrow: the resource v points to stays borrowed while x is in use"],
         &["x keeps this borrow: v stays borrowed"]);
@@ -69893,7 +69933,9 @@ fn geow2_a_panic_arm_departs_with_its_drop_on_its_own_lane() {
     check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"], &[]);
     // (D71.3: `if v.len() > 100 { panic!(..) }` has no `else`.)
     check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the path where the condition is false."], &["panic", "else branch"]);
-    check_review_tip(&svg, "v@L5:dot:", &["A branch exits without reaching this join"], &[]);
+    // (bkfix2 8: no arm assigns v: the leaving branch takes nothing from
+    // what it holds, so the join doesn't say it contributes no value.)
+    check_review_tip(&svg, "v@L5:dot:", &["On every path that reaches this point, v holds a resource"], &["A branch exits without reaching this join"]);
     assert!(rv_elements_by_id(&svg, "v@L4-").is_empty(), "no stroke of v goes on below its drop at L4");
     for fixture in ["book/c9_06_panic_branch", "exit_panic_drops", "match_diverging_arm", "assign_diverging_rhs_1142", "exit_if_no_else_panic"] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -70447,4 +70489,63 @@ fn nrfix5_a_lend_end_is_one_note_on_small_marks() {
         }
     }
     assert!(split.is_empty(), "{} split: {:#?}", split.len(), &split[..split.len().min(10)]);
+}
+
+/// bkfix2 (Book pass on intR11, simple fixes 1-10): each fix holds beyond
+/// the Book figure it was found in. Every expectation was read against
+/// what rustc does, never copied from the plugin.
+#[test]
+fn bkfix2_each_fix_holds_beyond_its_book_figure() {
+    let tips_of = |fixture: &str| timeline_tooltips(&run_with_local_backend(fixture).timeline_panel_string());
+    // 1: an `if let` holder's loan ended after its last use at L4; on the
+    // path where the pattern doesn't match nothing ends it at L7.
+    let tl = run_with_local_backend("if_let_holder_end_row_712").timeline_panel_string();
+    check_review_tip(&tl, "o@L7:dot:loan_end", &["If the pattern doesn't match: o's mutable borrow ended after its last use at L"], &["This mutable borrow ends here"]);
+    let tl = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
+    check_review_tip(&tl, "t@L104:dot:", &["t.0's mutable borrow ended after its last use at L103 on this path"], &["This mutable borrow ends here"]);
+    // (Control: a loan the holder's lifetime kept, D2, does end at the
+    // region's end, where the mark says why.)
+    let tl = run_with_local_backend("borrow_end_nll").timeline_panel_string();
+    check_review_tip(&tl, "hold@L21:dot:", &["This shared borrow ends here", "The borrow checker kept it borrowed until other's last use"], &[]);
+    // 2 (D78): after `exchange(&mut r1, &mut r2)` r1's region holds both
+    // loans until its last use: each end is definite.
+    let tips = tips_of("exchange_two_mut_refs_1249");
+    for lender in ["a", "b"] {
+        let want = format!("r1's shared borrow of {lender} ends. The borrow checker kept {lender} borrowed because r1 could refer to it");
+        assert!(tips.iter().any(|t| t.contains(&want)), "{want}: {tips:#?}");
+        assert!(!tips.iter().any(|t| t.contains(&format!("If r1 holds a shared borrow affecting {lender}"))), "{tips:#?}");
+    }
+    // 3: one stop per path. d8 never uses its reference on this path.
+    let tl = run_with_local_backend("arm_binding_value_1327").timeline_panel_string();
+    check_review_tip(&tl, "d8@L61:dot:", &["d8 stops using its reference derived from the caller's borrow: it doesn't use this borrow again on this path; the caller's borrow continues at least until the call returns"],
+        &["d8 stops using its reference derived from the caller's borrow;"]);
+    // (Both ways out of `self.w > other.w && …` end self's use on L7.)
+    let tl = run_with_local_backend("bk1_book_pass").timeline_panel_string();
+    check_review_tip(&tl, "self@L7:dot:", &["self's last use of the caller's shared reference in this function"],
+        &["On an outgoing branch", "is false: self's last use"]);
+    // 4: one phrasing for a `?`'s early return.
+    let tips = tips_of("borrow_through_aggregate_1340");
+    assert!(tips.iter().any(|t| t.contains("On the early-return `?` at L67 path, hv goes out of scope here")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("early-return path through the `?` expression")), "{tips:#?}");
+    // 5: inside an `if` body, no arm label (the inner `if`'s case stays).
+    let tl = run_with_local_backend("arm_value_after_early_exit_1501").timeline_panel_string();
+    check_review_tip(&tl, "s@L10:dot:", &["If the condition is false: Move from s to the value being prepared for t"], &["On the If path, if the condition is false"]);
+    // 6: an iterator's loan ending on the loop's exit edge names that path.
+    let tips = tips_of("shared_iter_loop_1081");
+    assert!(tips.iter().any(|t| t.contains("When the iterator runs out of items, the shared borrow of the data behind r ends")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("On an alternative control-flow path from this row")), "{tips:#?}");
+    // 7: a store through e to its whole referent names it as e's note did.
+    let tl = run_with_local_backend("lent_fork_join_dots_1371").timeline_panel_string();
+    check_review_tip(&tl, "e@L32:dot:", &["When this assignment runs, an element of v is modified through e (at *e)"],
+        &["the value at *e is modified", "e is a mutable reference to an element of v"]);
+    // 8: no "contributes no value" on a column no arm assigns.
+    let tl = run_with_local_backend("arm_value_after_early_exit_1501").timeline_panel_string();
+    forbid_on(&tl, "c@L34-36:line:", &["contributes no value here"]);
+    // 9: m2 exists only on the path that borrowed through m.
+    let tips = tips_of("edition2024/rv3_1955_07");
+    assert!(tips.iter().any(|t| t.starts_with("m2's mutable borrow of the data behind m ends")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("On this path, m2's")), "{tips:#?}");
+    // 10: a call by its name, as its move arrow names it.
+    let tl = run_with_local_backend("edition2024/progen_1906_1127_51_oracle_moved").timeline_panel_string();
+    check_review_tip(&tl, "tp@L13:dot:", &["its value was moved to split at L11"], &["split()"]);
 }

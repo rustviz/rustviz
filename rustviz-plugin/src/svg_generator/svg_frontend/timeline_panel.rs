@@ -3578,7 +3578,13 @@ fn render_generic_arrow(
         if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&id).cloned()) { title = given; }
         // (G3: the release's path, in place of a bare "On this path".)
         if let Some(words) = ARROW_PATHS.with(|t| t.borrow().get(&id).cloned()) {
-            title = format!("{words}: {}", title.strip_prefix("On this path, ").unwrap_or(&title));
+            let bare = title.strip_prefix("On this path, ").unwrap_or(&title);
+            // (bkfix2 9: no words, a holder that exists only on the path its
+            // loan was taken on: no "On this path" either.)
+            title = if words.is_empty() {
+                let mut c = bare.chars();
+                c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+            } else { format!("{words}: {bare}") };
         }
     }
     if layout.unique_closure_captures.contains(&id) && !layout.aggregate_titles.contains_key(&id) {

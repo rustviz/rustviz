@@ -870,6 +870,14 @@ fn collapse_roles(notes: &mut Vec<Note>) {
 
 /// A note stated on several paths: once, naming them (D40.2); also
 /// stated with no path, it holds on every path and keeps no label.
+/// `a` with no path and `b` on a guard's false edge, both a borrow's end:
+/// the guard's test.
+fn guard_edge(a: &Note, b: &Note) -> Option<String> {
+    if !a.labels.is_empty() || a.suffix || b.suffix || !a.body.contains("no longer") { return None; }
+    let [Label::Phrase(p, false)] = b.labels.as_slice() else { return None };
+    p.strip_prefix("If the guard ")?.strip_suffix(" is false").map(str::to_owned)
+}
+
 fn merge_paths(notes: &mut Vec<Note>) {
     let mut out: Vec<Note> = Vec::new();
     for note in notes.drain(..) {
@@ -883,10 +891,17 @@ fn merge_paths(notes: &mut Vec<Note>) {
             && (!p.labels.is_empty() && !note.labels.is_empty() && (p.key() == note.key() || p.labels.iter().chain(&note.labels)
                     .all(|l| matches!(l, Label::Path(_)) || matches!(l, Label::Phrase(text, _) if text.starts_with("On "))))
                 || arms_only(p) && arms_only(&note)
-                // (bkfix2 3, Book c6_10 n@L4: a note stated with no path holds
-                // on every path; the same note on a test's edge, "If the guard
-                // `x < 0` is false: …", restates it.)
-                || p.labels.is_empty() != note.labels.is_empty() && !p.suffix && !note.suffix)) {
+                || guard_edge(p, &note).is_some() || guard_edge(&note, p).is_some())) {
+            // (bkfix2 3, Book c6_10 n@L4: a borrow's end stated with no path
+            // and again on a guard's false edge, "If the guard `x < 0` is
+            // false: …", ends on both ways out of the guard: one note,
+            // naming it, F2.)
+            if let Some(test) = guard_edge(prev, &note).or_else(|| guard_edge(&note, prev)) {
+                prev.labels.clear();
+                prev.suffix = false;
+                prev.body = format!("{} on either path out of the guard {test}.", no_period(&prev.body));
+                continue;
+            }
             if prev.key() != note.key() { prev.suffix = false; }
             if prev.labels.is_empty() || note.labels.is_empty() { prev.labels.clear(); }
             else {

@@ -247,7 +247,7 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             state: n.attribute("data-rv-state").map(str::to_owned),
             drop: a("data-rv-drop") == "true",
             compiler_ids,
-            tip: plain(raw),
+            tip: plain(&super::contract::expand_lead_in(raw)),
             lines: raw.split("<br>").map(plain).collect(),
             xs: range(&xs),
             ys: range(&ys),

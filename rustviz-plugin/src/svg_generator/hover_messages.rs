@@ -4892,7 +4892,8 @@ pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value
 /// last use, so the end is definite, and says why the lender stayed
 /// borrowed.
 pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str) -> String {
-    let (holder, lender) = (styled_name_html(holder), styled_name_html(lender));
+    // (`lender` is the place as words, already styled.)
+    let holder = styled_name_html(holder);
     format!("{holder}'s {kind} borrow of {lender} ends. The borrow checker kept {lender} borrowed because {holder} could refer to it. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
 }
 
