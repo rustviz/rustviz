@@ -10557,6 +10557,10 @@ impl<'a> Ctx<'a> {
                         }
                         if lender_side && end.reason == EndReason::LoanEnds {
                             events.push(if mutable { "mutable_reacquire" } else if kind == LoanKind::Shared { "static_reacquire" } else { "borrow_reacquire" });
+                            // (lfT: a loan of a field reached through this
+                            // reference, `self.n` of `self`, is that field's:
+                            // never "the borrow of self".)
+                            let lent = if field_through { match &end.lender { Some(Lender::Column(l)) => styled_name_html(l), _ => n.clone() } } else { n.clone() };
                             let still_lent = end.remaining.as_ref().is_some_and(|loans| !loans.is_empty());
                             let unrestricted = end.remaining.as_ref().is_some_and(Vec::is_empty);
                             if still_lent {
@@ -10577,7 +10581,7 @@ impl<'a> Ctx<'a> {
                                 // itself: that says what it borrowed, below.)
                                 end_lines.push(format!("This loan no longer restricts access to {n}."));
                             } else if kind == LoanKind::Unique {
-                                end_lines.push(format!("The unique borrow of {n} ends; that loan no longer restricts access."));
+                                end_lines.push(format!("The unique borrow of {lent} ends; that loan no longer restricts access."));
                             } else if !matches!(kind, LoanKind::Shared | LoanKind::Mutable) {
                                 end_lines.push(format!("A borrow of {n} ends here"));
                             } else if self.rap.is_ref() {
@@ -10660,7 +10664,7 @@ impl<'a> Ctx<'a> {
                             // `closure apply`, is that closure's, as its lend says.)
                             if let Some(call) = info.and_then(|i| i.to_call.as_deref()).and_then(|c| c.strip_prefix("closure "))
                                 .filter(|_| matches!(end.endpoint, EndEndpoint::LenderOnly)) {
-                                end_lines.push(format!("The closure passed to {} no longer borrows {n}.", styled_name_html(call)));
+                                end_lines.push(format!("The closure passed to {} no longer borrows {lent}.", styled_name_html(call)));
                             }
                             // REL.C3: why it ends here, one clause per reason
                             // (D2's region on the end line itself; D12 when no

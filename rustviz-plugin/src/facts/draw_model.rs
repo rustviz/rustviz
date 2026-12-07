@@ -10176,10 +10176,23 @@ impl BodyModel {
         // Preserve MIR order within each boundary, including distinct ends
         // that happen to have identical display coordinates.
         for place in places.values_mut().chain(places_by_local.values_mut()).chain(places_by_locals.values_mut()) {
+            // (lfT, R5: a reference column whose referent's field is a loan's
+            // lender, `self.n` captured by `find`'s closure through `self`:
+            // the loan's end on this column's sample is an effect on it, its
+            // mark, though no other fact acts there. The renderer states a
+            // field reached through a reference on the reference's column.)
+            let reference = place.locals.iter().any(|l| body.local_decls[*l].ty.is_ref());
             for boundary in &mut place.boundaries {
                 boundary.ends = end_occurrences.iter().enumerate().filter(|(_, end)|
                     boundary.sample == Some(end.sample)).map(|(i, _)| i).collect();
                 boundary.ends.sort_by_key(|&i| end_occurrences[i].order);
+                if reference && boundary.effects.is_empty() && boundary.selection.is_dot() && boundary.ends.iter().any(|&i| {
+                    let end = &end_occurrences[i];
+                    end.reason == EndReason::LoanEnds && matches!(&end.lender, Some(Lender::Column(l))
+                        if l.strip_prefix(place.name.as_str()).is_some_and(|rest| rest.starts_with('.')))
+                }) {
+                    boundary.effects.insert(EffectKind::BorrowEnd);
+                }
             }
         }
         // A late loan end does not erase the holder's true last-use mark.

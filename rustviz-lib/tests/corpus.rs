@@ -30674,6 +30674,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q.1 mutably borrows a resource",
         ],
     },
+    TooltipExpect {
+        name: "field_value_borrow_find_closure_1100",
+        // lfT (R5): `find`'s closure captures `self.n` uniquely through
+        // `self` until find returns (`});`). self gets a mark there that
+        // ends the capture, by the field it borrowed, so its stroke stops
+        // saying self.n is exclusively borrowed.
+        must_contain: &[
+            "The unique borrow of self.n ends; that loan no longer restricts access.",
+            "The closure passed to find no longer borrows self.n.",
+        ],
+        must_not_contain: &["The unique borrow of self ends"],
+    },
 ];
 
 #[test]
