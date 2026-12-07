@@ -917,7 +917,7 @@ pub(crate) fn conditional_end_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: ru
                 ExprKind::Match(_, _, source) => source == rustc_hir::MatchSource::Normal,
                 _ => false,
             };
-            if written { self.out.insert(self.tcx.sess.source_map().lookup_char_pos(e.span.hi()).line); }
+            if written { self.out.insert(self.tcx.end_row_of(e.span).0); }
             rustc_hir::intravisit::walk_expr(self, e);
         }
     }
@@ -8247,7 +8247,7 @@ fn never_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let at = body.terminator_loc(bb);
         let call = crate::facts::draw_model::written_call(tcx, func, *fn_span);
         if call.is_empty() { continue; }
-        let line = tcx.sess.source_map().lookup_char_pos(data.terminator().source_info.span.source_callsite().lo()).line;
+        let line = tcx.row_of(data.terminator().source_info.span.source_callsite()).0;
         // (By MIR's scope at the call, not its unwind drop records: a call
         // that can't unwind, `loop {}`, has none, `scope_call_can_unwind`.)
         for (place, whole) in crate::facts::scope_at_call(tcx, body, at) {
@@ -17880,7 +17880,7 @@ fn render_with(
     // else the row's, else its own nearest, "At L<n>:" (D46, D58.4).
     for body in bodies {
         let ix = body.function.body.index;
-        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        let line_of_row = |display_row: usize| svg_rows.panel_line(SvgRow(display_row)).0;
         for (line, label, text) in &body.never_drops {
             // (intR16: also where a never-returning path's own end says it,
             // under rgap2's "On the path that calls …:" prefix or for
