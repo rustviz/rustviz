@@ -31693,6 +31693,109 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If c is true: ok is bound",
         ],
     },
+    // vfix5: every effect in the right side of a `&&` / `||` says its
+    // condition wherever the chain's value goes (a `let`, a function's
+    // value, a call argument, a `while` condition, a match guard, a nested
+    // chain, a closure passed in the right side): moves, borrows, calls,
+    // the value received, a temporary made there and its drop. The left side and the binding of the place the
+    // chain's value goes to are unconditional. intR12 said each of these as
+    // a whole unconditional line, false when the left side short-circuits
+    // (the fixture's `main` prints `consume(..)` only when it runs).
+    TooltipExpect {
+        name: "vfix5_chain_operand_conditions",
+        must_contain: &[
+            "If c is true: s's resource is moved to consume",
+            "If c is true: Move from s to consume",
+            "If c is true: ok receives the value returned by consume",
+            "ok is bound to a copyable value",
+            "If c is true: the value returned by consume is returned to the caller.",
+            "If c is false: t's resource is moved to consume.",
+            "If c is false: Move from t to consume",
+            "If c is false: the value returned by consume is returned to the caller.",
+            "If c is true: The bool returned by consume is passed to report.",
+            "If c is true: v is passed to check by shared reference. check may read it",
+            "If n < 2 is true: v is passed to grow by mutable reference. grow may read or write it",
+            "If n > 0 is true: v is passed to check by shared reference. check may read it",
+            "If n > 0 is true: v's resource is immutably borrowed by check; v is read-only while the borrow is live.",
+            "If a is true and b is false: s's resource is moved to consume",
+            "If a is true and b is false: Move from s to consume",
+            "If a is true: b's value is copied",
+            "If c is true: s's resource is moved into the closure passed to apply",
+            "If c is true: Move from s into the closure passed to apply",
+            "x's resource is moved to consume",
+            "Move from x to consume",
+            "If consume(x) is true: y's resource is moved to consume",
+            "If consume(x) is true: Move from y to consume",
+            "If c is true: A temporary holds the value that make returns.",
+            "If c is true: (temporary), the temporary created by make(), is dropped here.",
+            "If c is true: The value make returns is moved into (temporary), which holds it",
+            "If c is true: made receives the value returned by named",
+            "made is bound to a copyable value.",
+        ],
+        must_not_contain: &[
+            "=s's resource is moved to consume",
+            "=Move from s to consume",
+            "=s.0's immutable reference is moved to consume with s (not the value it points to)",
+            "=ok receives the value returned by consume",
+            "=ok receives the value returned by consume.",
+            "=The value returned by consume is returned to the caller.",
+            "=t's resource is moved to consume",
+            "=t's resource is moved to consume.",
+            "=Move from t to consume",
+            "=The bool returned by consume is passed to report.",
+            "=v is passed to check by shared reference. check may read it",
+            "=v is passed to grow by mutable reference. grow may read or write it",
+            "=v's resource is immutably borrowed by check; v is read-only while the borrow is live.",
+            "=b's value is copied",
+            "=r receives the value returned by consume",
+            "=s's resource is moved into the closure passed to apply",
+            "=Move from s into the closure passed to apply",
+            "=ok receives the value returned by apply",
+            "=y's resource is moved to consume",
+            "=Move from y to consume",
+            "=A temporary holds the value that make returns.",
+            "=(temporary), the temporary created by make(), is dropped here.",
+            "=The value make returns is moved into (temporary), which holds it",
+            "=made receives the value returned by named",
+            // (Both paths bind the place the chain's value goes to, and
+            // both run the left side.)
+            "is true: ok is bound",
+            "is false: ok is bound",
+            "is true: r is bound",
+            "is true: made is bound",
+            "is true: x's resource",
+            "is true: Move from x",
+        ],
+    },
+    // vfix5 (ver13b NC4): a store through a reference another place stores
+    // (`**r += 1`, `r` from `slot.as_mut()`) writes what that reference
+    // points to, never the place storing it: `slot` keeps the same
+    // reference (the fixture's `main` checks it), `a` is written. Through
+    // `Option<&mut T>`, `&mut &mut T`, `&mut Box<&mut T>`, a struct's `&mut`
+    // field, a `Vec<&mut T>`; an owned `Box` is written (control). intR12
+    // said the storing place "is modified through r when r points into it".
+    TooltipExpect {
+        name: "vfix5_write_through_stored_reference",
+        must_contain: &[
+            "a's value is modified through r",
+            "**rr is assigned a new value through rr; this changes x's value.",
+            "c's value is modified through q",
+            "d's value is modified through p",
+            "e's value is modified through w when w points into it (w points into e's or g's value)",
+            "own's resource is modified through k.",
+        ],
+        must_not_contain: &[
+            "slot's value is modified through r",
+            "bx's resource is modified through q",
+            "refs's resource is modified through w",
+            "h's value is modified through p",
+            "or slot's value",
+            "bx's resource or c's value",
+            "or refs's resource",
+            "or h's value",
+            "the value rx points to or x's value",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -37863,7 +37966,12 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // `sum`, new to the corpus, which vfix3 draws the same: next's loan of
 // `(*cur as Cons).1` (L21) and the coercion `cur = next` (L21) have no
 // drawn endpoint. Not text: the census of drawn arrows.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 85), ("copy", 10), ("end", 135), ("move", 1)];
+// (vfix5: borrow 85 -> 86, one transfer of a program new to the corpus,
+// `vfix5_chain_operand_conditions`'s `guard` (L54, `Some(n) if n > 0 &&
+// check(&v)`): the match guard's own borrow of o for n (MIR's `RefForGuard`
+// local) has no named destination, as for every guard binding. Not text:
+// the census of drawn arrows.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 86), ("copy", 10), ("end", 135), ("move", 1)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For

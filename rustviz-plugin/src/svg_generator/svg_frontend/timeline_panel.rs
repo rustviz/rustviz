@@ -3819,6 +3819,13 @@ fn render_generic_arrow(
                 title = format!("{n} is called here. The call {} {n} through a {} reference", if mutable { "may read or write" } else { "may read" },
                     if mutable { "mutable" } else { "shared" }, n = styled_name_html(&function.name));
             }
+            // (vfix5: a call in the right side of a `&&`/`||`, `n < 2 &&
+            // grow(&mut v)`, is made only if the left side allows it: its
+            // mark says so, "If `n < 2` is true: …", as the borrow's dot.)
+            if let Some(words) = given_arrow(id).then(|| ARROW_PATHS.with(|t| t.borrow().get(&id).cloned())).flatten()
+                .filter(|w| w.starts_with("If ") && !title.starts_with("If ")) {
+                title = format!("{words}: {title}");
+            }
             // The call icon shares the dot of the borrow it makes
             // (see `DotLayer::add_call`).
             dots.add_call(

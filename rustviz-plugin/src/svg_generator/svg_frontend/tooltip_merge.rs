@@ -493,6 +493,14 @@ fn arms_only(note: &Note) -> bool {
     !note.suffix && note.labels.iter().all(|l| matches!(l, Label::Path(_)))
 }
 
+/// vfix5: whether a note's only qualifier is a `&&`/`||` part's test, "If
+/// `c` is true" (CR23, `release_ends::chain_path`'s words), not a guard's
+/// edge (G3) or a let chain's parts ("If `o` matches `Some(x)` and …").
+fn chain_test_only(note: &Note) -> bool {
+    !note.suffix && !note.labels.is_empty() && note.labels.iter().all(|l| matches!(l, Label::Phrase(p, false)
+        if p.starts_with("If ") && !p.starts_with("If the guard") && !p.contains(" matches ") && (p.ends_with(" is true") || p.ends_with(" is false"))))
+}
+
 fn subsume(notes: &mut Vec<Note>) {
     let mut gone = vec![false; notes.len()];
     // A caller's loan's hold end, said three or four ways (D14, D40.2).
@@ -729,11 +737,17 @@ fn drop_repeated_sentences(notes: &mut Vec<Note>) {
     for note in notes.iter_mut() {
         let key = note.key();
         let arms = arms_only(note);
+        let test = chain_test_only(note);
         let parts = sentences(&note.body);
         let mut kept = Vec::new();
         for (k, s) in parts.into_iter().enumerate() {
             let n = norm(&s);
             if k > 0 && !note.labels.is_empty() && everywhere.contains(&n) { continue; }
+            // (vfix5: on a row where one path runs a `&&`'s right side and
+            // the other doesn't, `let ok = c && consume(s)`, a statement
+            // both paths make, "`ok` is bound to a copyable value", is said
+            // once, with no condition: it holds either way.)
+            if test && everywhere.contains(&n) { continue; }
             // (c6_08: with "no payload remains to drop", the same nothing
             // said of the value and of the resource.)
             if payload_gone && (n == "No resource is dropped" || lead_name(n.strip_prefix("No value inside ").unwrap_or(""))
