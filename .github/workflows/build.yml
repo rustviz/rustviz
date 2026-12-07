@@ -125,12 +125,14 @@ jobs:
           # RustViz 3: the issue cases (rv3_issues.rs) fail on a case that
           # fails without `xfail` or passes with one.
           RV3_ISSUES_STRICT: '1'
-        run: cargo test --workspace --exclude rustviz --locked
+        # --no-fail-fast: a failing test binary (e.g. corpus) must not hide
+        # the others (shapes, render_budget, rv3_issues) (D80).
+        run: cargo test --workspace --exclude rustviz --locked --no-fail-fast
 
       - name: cargo test -p rustviz
         env:
           RV_RUNNER: local
-        run: cargo test -p rustviz --locked
+        run: cargo test -p rustviz --locked --no-fail-fast
 
       - name: Frontend unit tests (link codec, telemetry client)
         # `cargo xtask setup` ran `npm install`, so tsx is available.
