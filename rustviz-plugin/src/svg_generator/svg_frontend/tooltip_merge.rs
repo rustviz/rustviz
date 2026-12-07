@@ -463,7 +463,17 @@ pub(crate) fn consolidate(lines: Vec<String>) -> Vec<String> {
     collapse_roles(&mut notes);
     // (One note left of several is no list.)
     if before > 1 && notes.len() == 1 && notes[0].bullet { notes[0].bullet = false; }
-    let out: Vec<String> = notes.iter().map(render).collect();
+    // (bkfix2 5, Book c10_01 item@L6: notes all on one path name it once,
+    // as the list's lead-in, "If the condition is false:", then the notes.)
+    let hoist = notes.len() > 1 && notes.iter().all(|n| n.bullet && !n.suffix && !n.labels.is_empty() && n.key() == notes[0].key());
+    let lead = hoist.then(|| {
+        const MARK: &str = "\u{0}";
+        let head = render(&Note { bullet: false, labels: notes[0].labels.clone(), body: MARK.to_owned(), suffix: false });
+        let head = head.split(MARK).next().unwrap_or("").trim_end().trim_end_matches([',', ':']).to_owned();
+        for n in notes.iter_mut() { n.labels.clear(); }
+        format!("{head}:")
+    });
+    let out: Vec<String> = lead.into_iter().chain(notes.iter().map(render)).collect();
     // (Nothing to merge: the lines as they were written.)
     if out.len() == original.len() && out.iter().zip(&original).all(|(a, b)| a == *b) { return lines; }
     out.iter().map(|n| unmark(n)).collect()
@@ -647,6 +657,34 @@ fn subsume(notes: &mut Vec<Note>) {
         if let Some(j) = (0..notes.len()).find(|&j| j != i && !gone[j] && notes[j].key() == notes[i].key()
             && (notes[j].plain_body() == ends || notes[j].plain_body() == format!("{ends}. Ending the borrow does not move the borrowed data"))) {
             join(notes, &mut gone, i, j);
+        }
+    }
+    // bkfix2 7: a store through a reference to its whole referent, "`v[_]`
+    // is modified through `i` (at `*i`)", beside what the reference refers
+    // to, "`i` is a mutable reference to an element of `v`": one note,
+    // naming the referent as the reference's note does ("An element of `v`
+    // is modified through `i` (at `*i`)").
+    for i in 0..notes.len() {
+        if gone[i] { continue; }
+        let body = notes[i].plain_body();
+        let Some((r, what)) = lead_name(&body).and_then(|(r, rest)| Some((r.to_owned(), rest.strip_prefix(" is a mutable reference to ")?.to_owned()))) else { continue };
+        if what.contains("(initially") || what.starts_with("the caller's") || sentences(&body).len() != 1 { continue; }
+        let tail = format!(" is modified through {} (at {})", code(&r), code(&format!("*{r}")));
+        // (The written place's words, after any lead-in, "When this
+        // assignment runs, ": "the value at `*i`", or a place's name.)
+        let subject = |body: &str| -> Option<usize> {
+            let head = no_period(body).strip_suffix(tail.as_str())?;
+            let at = format!("he value at {}", code(&format!("*{r}")));
+            if let Some(lead) = head.strip_suffix(at.as_str()) { return Some(lead.len().saturating_sub(1)); }
+            let open = head.rfind(O)?;
+            (head.ends_with(C) && !head[open..].contains(' ')).then_some(open)
+        };
+        if let Some(j) = (0..notes.len()).find(|&j| j != i && !gone[j] && notes[j].key() == notes[i].key()
+            && subject(&notes[j].body).is_some() && sentences(&notes[j].body).len() == 1) {
+            let at = subject(&notes[j].body).expect("checked");
+            let lead = notes[j].body[..at].to_owned();
+            notes[j].body = format!("{lead}{}{tail}.", if lead.is_empty() { upper_first(&what) } else { what.clone() });
+            gone[i] = true;
         }
     }
     let mut k = 0;
@@ -844,7 +882,11 @@ fn merge_paths(notes: &mut Vec<Note>) {
         if let Some(prev) = out.iter_mut().find(|p| norm(&p.body) == body
             && (!p.labels.is_empty() && !note.labels.is_empty() && (p.key() == note.key() || p.labels.iter().chain(&note.labels)
                     .all(|l| matches!(l, Label::Path(_)) || matches!(l, Label::Phrase(text, _) if text.starts_with("On "))))
-                || arms_only(p) && arms_only(&note))) {
+                || arms_only(p) && arms_only(&note)
+                // (bkfix2 3, Book c6_10 n@L4: a note stated with no path holds
+                // on every path; the same note on a test's edge, "If the guard
+                // `x < 0` is false: …", restates it.)
+                || p.labels.is_empty() != note.labels.is_empty() && !p.suffix && !note.suffix)) {
             if prev.key() != note.key() { prev.suffix = false; }
             if prev.labels.is_empty() || note.labels.is_empty() { prev.labels.clear(); }
             else {

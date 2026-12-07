@@ -4886,6 +4886,16 @@ pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value
         styled_name_html(holder))
 }
 
+/// D78: the end of a loan the holder's region contains beside others,
+/// one of several lenders it could refer to (`longest(&string1,
+/// &string2)`): the borrow checker kept each borrowed until the holder's
+/// last use, so the end is definite, and says why the lender stayed
+/// borrowed.
+pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str) -> String {
+    let (holder, lender) = (styled_name_html(holder), styled_name_html(lender));
+    format!("{holder}'s {kind} borrow of {lender} ends. The borrow checker kept {lender} borrowed because {holder} could refer to it. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
+}
+
 /// An end arrow is anchored on the lender's column. Only an identified
 /// loan supplies its kind and borrowed place. A holder can carry different
 /// loans on different incoming paths.
