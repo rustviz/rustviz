@@ -463,6 +463,12 @@ pub(crate) struct ArrowRecord {
     /// stays the borrow checker's. (y's name, y's local, the holder's local.)
     #[serde(skip)]
     pub copied_reference: Option<(String, Local, Local)>,
+    /// bkfix 1: a hand-off a macro's expansion makes to its own calls,
+    /// named by the enclosing value (`p` for `println!("{}", p.y)`): the
+    /// column of the place it refers to (`p.y`), which the renderer draws
+    /// instead, or names as the part passed where it has no column.
+    #[serde(skip)]
+    pub macro_alias: Option<String>,
     /// The same place in source terms (`*list[_]`, `pair.0`, `*b`).
     pub place_label: Option<String>,
     /// A typed enum projection in teaching language. The MIR spelling in
@@ -2731,6 +2737,11 @@ pub(crate) struct DropRecord {
     /// A projection covered by the containing scope end's proven outcome.
     #[serde(skip)]
     pub scope: Option<super::schema::ScopeEnd>,
+    /// bkfix 16 (Book c13_06): for a temporary, the columns lent beside it,
+    /// whose references MIR passes in the same aggregate or call as the
+    /// temporary's own reference (`assert_eq!(v2, vec![2, 3, 4])` builds
+    /// `(&v2, &temp)`): the drawing's marks for that hand-off.
+    pub lent_with: Vec<String>,
 }
 
 fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
@@ -2787,8 +2798,41 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
                 .or_else(|| (candidates.len() == 1).then(|| candidates[0])).cloned()
         });
     if scope.as_ref().is_some_and(|end| !end.effect.runs()) { how = "nothing_to_drop"; }
+    let lent_with = if temporary && column.is_none() { lent_beside(tcx, body, facts, typed.local) } else { Vec::new() };
     Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
-        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope })
+        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope, lent_with })
+}
+
+/// The columns whose references are operands of the same aggregate or call
+/// as a reference to `temp` (each reference a local assigned `&place`).
+fn lent_beside<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, temp: rustc_middle::mir::Local) -> Vec<String> {
+    let mut refs: BTreeMap<rustc_middle::mir::Local, Place<'tcx>> = BTreeMap::new();
+    for data in body.basic_blocks.iter() {
+        for st in &data.statements {
+            if let StatementKind::Assign(a) = &st.kind {
+                if let (Some(r), Rvalue::Ref(_, _, place)) = (a.0.as_local(), &a.1) { refs.insert(r, *place); }
+            }
+        }
+    }
+    let of = |op: &rustc_middle::mir::Operand<'tcx>| op.place().and_then(|p| p.as_local()).and_then(|l| refs.get(&l).copied());
+    let mut groups: Vec<Vec<Place<'tcx>>> = Vec::new();
+    for data in body.basic_blocks.iter() {
+        for st in &data.statements {
+            if let StatementKind::Assign(a) = &st.kind {
+                if let Rvalue::Aggregate(_, ops) = &a.1 { groups.push(ops.iter().filter_map(of).collect()); }
+            }
+        }
+        if let TerminatorKind::Call { args, .. } = &data.terminator().kind {
+            groups.push(args.iter().filter_map(|a| of(&a.node)).collect());
+        }
+    }
+    let mut out = Vec::new();
+    for group in groups.iter().filter(|g| g.iter().any(|p| p.local == temp && p.projection.is_empty())) {
+        for p in group.iter().filter(|p| p.local != temp) {
+            if let Some(column) = column_of_place(tcx, facts, *p) { if !out.contains(&column) { out.push(column); } }
+        }
+    }
+    out
 }
 
 /// D25 (cx-rv3-lfC): temporaries one row makes from the same expression,
@@ -6885,7 +6929,7 @@ impl BodyModel {
                 arrow: arrow.clone(), ends: Vec::new(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
                 place: moved.map(|(p, _)| format!("{p:?}")),
                 source_place: moved.zip(at).map(|((p, _), at)| source_place(p, at)),
-                coercion_input: false, copied_reference: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+                coercion_input: false, copied_reference: None, macro_alias: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
                 // A call may have several operands. Its individual argument
                 // records below supply the operand; the first argument alone
                 // cannot identify a fact's payload.
@@ -7351,6 +7395,13 @@ impl BodyModel {
                     }
                     if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
                         rec.copy_value = Some(true);
+                        // (bkfix 11, D36: a whole shared reference returned as
+                        // written, `largest`, where MIR reborrows `*largest`:
+                        // the caller gets a copy of it.)
+                        if rec.transfer == "shared" {
+                            rec.copied_reference = spelling.implicit_shared_copy(tcx, body, ev.occurrence.at)
+                                .and_then(|y| Some((facts.bindings.locals.get(&y)?.clone(), y, rustc_middle::mir::RETURN_PLACE)));
+                        }
                     }
                     // (bk1 W4: a loan a `match`'s or `if let`'s scrutinee takes,
                     // `match &opt`: each arm binding that reborrows through it
@@ -7768,6 +7819,16 @@ impl BodyModel {
                 }
               }
               for (name, how, alternative, origin, loan_at) in operand_names(tcx, body, facts, &flow, &arg.node, at) {
+                // (bkfix 1: a reference a macro's expansion hands to its own
+                // calls, `Argument::new_display(&*args.1)` for
+                // `println!("{}", p.x(), p.y)`, refers to the place the macro
+                // borrowed, `p.y`; MIR names it by the enclosing value, `p`,
+                // whose own reference no argument is. Where that place's own
+                // column has its hand-off to the call on the row, this one
+                // is dropped below; a place with no hand-off of its own,
+                // `self.data` through `self`, keeps it.)
+                let alias = (fn_span.from_expansion() && callee.ends_with('!') && matches!(how, "Lend" | "LendMut"))
+                    .then(|| origin.and_then(|p| column_of_place(tcx, facts, p))).flatten().filter(|c| *c != name);
                 // (The operand as MIR passes it: a temporary's defining
                 // borrow or move names the projected place, `*b`, `v[_]`.)
                 let passed = match &arg.node {
@@ -7831,9 +7892,27 @@ impl BodyModel {
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, p);
                     }
+                    // (bkfix 1: the column of the place a macro's own call is
+                    // handed, `p.y`, `h7.r`.)
+                    rec.macro_alias = alias.clone();
+                    // (bkfix 15: the borrow a method's receiver passes, already
+                    // drawn where it is made, from its loan, `list.sort_by_key(|r| ..)`'s
+                    // `&mut list` on the call's first row: not again on the
+                    // row the call's terminator is filed on.)
+                    // (Only a method's receiver, the borrow its call makes of
+                    // `self`, by the callee's signature: a reference made in an
+                    // argument, `take(loop { break ra; })`, is drawn where the
+                    // call gets it.)
+                    let receiver = operand == 0 && func.const_fn_def().is_some_and(|(def, _)|
+                        matches!(tcx.def_kind(def), rustc_hir::def::DefKind::AssocFn) && tcx.associated_item(def).is_method());
+                    let drawn_at_issue = receiver && matches!(arrow, Arrow::Borrow { .. }) && passed.is_some_and(|p| arrow_records.iter().any(|r| matches!((&r.arrow, &arrow),
+                            (Arrow::Borrow { lender: l1, holder: h1, kind: k1, row: r1 }, Arrow::Borrow { lender: l2, holder: h2, kind: k2, row: r2 })
+                                if l1 == l2 && h1 == h2 && k1 == k2 && r1 != r2)
+                        && r.loan.and_then(|l| facts.loans.iter().find(|i| i.loan == l)).and_then(|i| i.issue)
+                            .is_some_and(|issue| flow.flow.carries(p, at, issue, super::flow::Stop::At(&flow.displayed)))));
                     // (D13: a call a macro makes internally, `format_args!`'s
                     // `Argument::new_display`, is not one the student wrote.)
-                    if call_runs && !macro_made {
+                    if call_runs && !macro_made && !drawn_at_issue {
                         arrow_records.push(rec);
                         record_locs.push(Some(at));
                         arrows.push(arrow);

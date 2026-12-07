@@ -114,7 +114,10 @@ impl Label {
             // path through the `?` expression at L2:C13", "On the
             // early-return `?` at L2:C13 path".)
             Label::Phrase(p, _) if p.contains("early-return") && p.contains('?') =>
-                format!("early-return:{}", plain(p).split_whitespace().find(|w| w.starts_with('L') && w.contains(":C")).unwrap_or("")),
+                // (`L2:C13`, or `L2` where the line has one `?`, bkfix 14.)
+                format!("early-return:{}", plain(p).split_whitespace()
+                    .find(|w| w.strip_prefix('L').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())))
+                    .map_or("", |w| w.trim_end_matches(|c: char| !c.is_ascii_digit()))),
             Label::Phrase(p, _) => format!("phrase:{}", plain(p).to_lowercase()),
         }
     }

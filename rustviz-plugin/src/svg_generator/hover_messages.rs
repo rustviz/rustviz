@@ -975,7 +975,7 @@ pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_o
 pub(crate) fn event_dot_lend_typed(
     name: &str, dest: &str, kind: crate::facts::semantics::LoanKind,
     target: crate::facts::semantics::BorrowTarget,
-    value_type: Option<crate::facts::semantics::ValueType>, staged: bool,
+    value_type: Option<crate::facts::semantics::ValueType>, staged: bool, part: Option<&str>, through_ref: bool,
 ) -> String {
     use crate::facts::semantics::{BorrowTarget, LoanKind};
     let n = styled_name_html(name);
@@ -987,7 +987,15 @@ pub(crate) fn event_dot_lend_typed(
     let what = match target {
         BorrowTarget::BindingSlot => format!("The reference stored in {n}"),
         BorrowTarget::Referent => format!("The {noun} behind {n}"),
-        BorrowTarget::Projected => format!("A projected place of {n}"),
+        // (bkfix 6: the part as the loan's place names it, "The `Write`
+        // payload of `*self`", "An element of `*list`", `**b`; else part of
+        // the column's value, or, through a reference, which owns nothing,
+        // data behind it.)
+        BorrowTarget::Projected => part.map_or_else(|| if through_ref { format!("Data behind {n}") } else { format!("Part of {n}") }, |p| {
+            let p = styled_name_html(p);
+            let mut c = p.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+        }),
         BorrowTarget::Value => format!("{n}'s {noun}"),
         BorrowTarget::Unknown => n.clone(),
     };
@@ -4450,9 +4458,11 @@ fn phrase_html(name: &str) -> Option<String> {
         return Some(format!("{head} on the successful `?` path"));
     }
     // Words, then a place: "a shared reference to REST".
-    const LEADS: [&str; 20] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
+    // (bkfix 8: "the call to " before "the call ": "the call to `add_one`",
+    // never "the call `to add_one`".)
+    const LEADS: [&str; 21] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
         "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
-        "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call ",
+        "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call to ", "the call ",
         "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index ",
         "a reference in ", "the static ", "the indexing ", "the dereference "];
     for lead in LEADS {

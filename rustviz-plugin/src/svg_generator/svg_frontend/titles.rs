@@ -483,6 +483,11 @@ pub(crate) fn owner_value_title(
     (side.fallback_owner_title)(&State::FullPrivilege { s: LineState::Full }, with_row)
 }
 
+/// The region-only clause's hedge on what a holder's value contains. A
+/// title that also names the contents (`stored_reference_title`: "`v1_iter`
+/// is an iterator over data within `v1`") drops it (bkfix 9).
+pub(crate) const REFERENCES_UNKNOWN: &str = "; this does not establish which references it contains";
+
 /// Contents and lifetime restrictions have separate evidence in the cell.
 /// Use the same clause at initialization and on the following stroke.
 pub(crate) fn model_holder_title(
@@ -510,7 +515,7 @@ pub(crate) fn model_holder_title(
         if sources.iter().all(Option::is_some) && !sources.is_empty() {
             let names: Vec<_> = sources.into_iter().flatten().collect();
             if matches!(cell.occupancy, Occupancy::RegionRestrictionOnly(_)) {
-                title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}; this does not establish which references it contains", names.join(" and ")));
+                title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}{REFERENCES_UNKNOWN}", names.join(" and ")));
             } else {
                 title.push_str(&format!(". The borrow checker keeps {} borrowed while {n} is in use", names.join(" and ")));
                 kept.extend(names);

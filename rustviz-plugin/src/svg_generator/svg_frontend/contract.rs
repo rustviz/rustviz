@@ -1066,7 +1066,8 @@ fn macro_panic_end(body: &SingleBody, end: &crate::facts::draw_model::EndOccurre
         .any(|n| n.ends.iter().any(|&i| std::ptr::eq(&body.model.ends[i], end)) && matches!(n.condition, crate::facts::draw_model::ReleaseCondition::MacroAlternative)))
 }
 
-fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, m: &mut Mark, kind: &'static str) {
+fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, m: &mut Mark, kind: &'static str,
+    own_mark: &dyn Fn(&crate::facts::draw_model::EndHolder) -> bool) {
     if with_index(body.function.body, |ix| ix.evidence.unrun_blocks.contains(&end.occurrence.at.block)).unwrap_or(false) { return; }
     end_path_requirements(body, end, m, kind);
     if let Some(region) = &end.region_holder {
@@ -1084,6 +1085,8 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
         if let Some(call) = &call { m.required.push(req("REL.C3", kind, "end_reason", &[call])); }
     }
     for h in &end.holders {
+        // (bkfix 10: owed on that holder's own mark, never this one.)
+        if own_mark(h) { continue; }
         if h.last_use.is_some() && (h.proven || h.live) && end.region_holder.is_none() {
             let last = format!("last_use:{}", h.place.name);
             let mut alternatives = vec![last.as_str()];
@@ -1536,7 +1539,7 @@ pub(super) fn dot(
             // (Folded off this row's path: the lender's note states it.)
             let folded = end.folded && b.row == end.row;
             if !folded && (holder.is_some() || lender || end.columns.contains(&name)) {
-                end_requirements(ctx.body, end, &mut m, kind);
+                end_requirements(ctx.body, end, &mut m, kind, &|h| ctx.holder_states_its_own_end(end, lender, b.row, &b.ends, h));
             }
             if let Some(h) = holder.filter(|_| !folded) {
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
