@@ -757,6 +757,8 @@ const BOOK: &[Snippet] = &[
         id: "c8_04_vec_for_ref",
         must_contain: &[
             "Immutable borrow from v to i",
+            // (nrfix5 3)
+            "L4 i is no longer immutably borrowed. This borrow ends when println! returns.",
             // (lfG2: the iterator's exhaustion end, stated where the loop ends, L5.)
             "L5 When the iterator runs out of items, the `for` loop's borrow of v ends. This borrow no longer restricts access to v",
             "v goes out of scope. Its resource is dropped.",
@@ -765,6 +767,8 @@ const BOOK: &[Snippet] = &[
             "i is the owner of the resource",
             // (bkfix 3)
             "=!L4 v stays borrowed while the `for` loop's iterator is in use.",
+            // (nrfix5 3: one note, not two bullets.)
+            "=!L4 This borrow ends when println! returns.",
         ],
         ..E
     },
@@ -1168,6 +1172,8 @@ const BOOK: &[Snippet] = &[
             "L10 If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1",
             "L10 If result holds a shared borrow affecting string2, that borrow ends here. It no longer restricts access to string2",
             "L11 string2 goes out of scope. Its resource is dropped.",
+            // (nrfix5 2)
+            "L10 result can refer to string1 or string2; neither stays borrowed through result after this",
             // Each branch of the tail `if` returns its reference (#674).
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from x is returned to the caller; the data it points to is not copied"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from y is returned to the caller; the data it points to is not copied"
@@ -1178,6 +1184,8 @@ const BOOK: &[Snippet] = &[
             "the resource result points to",
             "L9 string1's resource is no longer immutably borrowed",
             "L9 string2's resource is no longer immutably borrowed",
+            // (nrfix5 2: two possible lenders are "neither".)
+            "none of them stays borrowed through result",
         ],
         ..E
     },

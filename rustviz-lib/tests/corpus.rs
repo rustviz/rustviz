@@ -23892,7 +23892,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // the false text itself. The flow facts can't yet tell this join from a
             // match guard's imaginary edge (match_guard_assigns_ref_603), see report.
             "If q holds a shared borrow affecting d, that borrow ends here. It no longer restricts access to d",
-            "q can refer to d or e; none of them stays borrowed through q after this",
+            // nrfix5 2: two possible lenders are "neither" (was "none of them";
+            // `nrfix5_two_possible_lenders_are_neither` forbids it corpus-wide).
+            "q can refer to d or e; neither stays borrowed through q after this",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "m's mutable borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "t's shared borrow of h ends. This borrow no longer restricts access to h. Ending the borrow doesn't move the resource"
             "If u holds a shared borrow affecting k, that borrow ends here. It no longer restricts access to k. Ending the borrow doesn't move the resource",
@@ -36157,14 +36159,14 @@ fn coerced_and_pattern_borrows_end_at_last_use() {
     assert_eq!(ends.len(), 1, "{ends:?}");
     // lfG1 (K3, G5): s6 refers to one of its two reaching definitions'
     // referents, so the end names them as possible.
-    assert!(ends[0].1.contains("s6 can refer to") && ends[0].1.contains("none of them stays borrowed through s6 after this"), "{ends:?}");
+    assert!(ends[0].1.contains("s6 can refer to") && ends[0].1.contains("neither stays borrowed through s6 after this"), "{ends:?}");
     assert!(rv_elements(&svg, "s6@L51:dot:").iter().all(|(id, ..)| !id.contains("static_die")));
     check("pattern_ref_into_call_lenders_1368", &[
         ("a1's resource is no longer immutably borrowed", "println!(\"{}\", s1);", "if let Some(s1) = pick2(&a1, &b1) {"),
         ("b1's resource is no longer immutably borrowed", "println!(\"{}\", s1);", "if let Some(s1) = pick2(&a1, &b1) {"),
         // lfG1 (K3, G5): s3 holds the one reference pick returns, a3's or
         // b3's, so its end names them as possible.
-        ("s3 can refer to a3 or b3; none of them stays borrowed through s3 after this", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
+        ("s3 can refer to a3 or b3; neither stays borrowed through s3 after this", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
         ("a3's resource is no longer immutably borrowed", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
         ("a6's resource is no longer mutably borrowed", "s6.push('!');", "if let Some(s6) = pick_mut(&mut a6, &mut b6) {"),
     ]);
@@ -50891,9 +50893,9 @@ fn review_named_sequential_field_ends() {
     // the shared borrow of … : …", REL.C3), which the old pin counted with
     // them.
     let ends: Vec<_> = dots.iter().filter(|(_, _, t)| !t.starts_with("For the ") && t.contains("borrow")
-        && (t.contains(" ends") || t.contains("none of them stays borrowed"))).map(|(_, _, t)| t.as_str()).collect();
+        && (t.contains(" ends") || t.contains("neither stays borrowed") || t.contains("none of them stays borrowed"))).map(|(_, _, t)| t.as_str()).collect();
     assert_eq!(ends.len(), 3, "{ends:?}");
-    for expected in ["The earlier reference in h.r can refer to s or t; none of them stays borrowed through h.r after this",
+    for expected in ["The earlier reference in h.r can refer to s or t; neither stays borrowed through h.r after this",
         "h.r's immutable borrow ends; this is the borrow of t", "h.r's immutable borrow ends; this is the borrow of u"] {
         assert!(ends.iter().any(|t| t.contains(expected)), "{expected}: {ends:?}");
     }
@@ -59138,8 +59140,8 @@ fn fork_release_groups_reaching_reference_definitions_1884() {
     // lfG1 (K3, G5): one end, worded by what r can refer to, never one
     // definite end per lender ("r's mutable borrow ends; this is the borrow
     // of x" claims r holds x's reference; it holds x's or y's).
-    assert_eq!(holder.iter().filter(|(_, title, ..)| title.contains("r can refer to x or y; none of them stays borrowed through r after this")
-        || title.contains("r can refer to y or x; none of them stays borrowed through r after this")).count(), 1);
+    assert_eq!(holder.iter().filter(|(_, title, ..)| title.contains("r can refer to x or y; neither stays borrowed through r after this")
+        || title.contains("r can refer to y or x; neither stays borrowed through r after this")).count(), 1);
     assert!(holder.iter().all(|(_, title, ..)| !title.contains("r's mutable borrow ends; this is the borrow of")));
     assert!(holder.iter().all(|(_, title, ..)| !title.contains("r's mutable borrow of")));
     for lender in ["x", "y"] {
@@ -70230,4 +70232,112 @@ fn issue_2020_head_row_holds_s() {
         }
         check_review_tip(&tl, join, &[maybe], &[]);
     }
+}
+
+/// cx-rv3-nrfix5 1: of two arrows meeting head to tail at a column on one
+/// row, running one way past no other dot, the one that runs first is drawn
+/// level and the later one is stacked below it. `if let binding = input {
+/// saved = binding; }`: MIR moves `input` into `binding` (the pattern
+/// binding) before the arm moves `binding` into `saved`. Book c8_15 (once
+/// its element arrow leaves the `for` loop's iterator): `v` moves into the
+/// iterator before each element moves out of it into `s`. The base ordered
+/// the pair by model-arrow name instead.
+#[test]
+fn nrfix5_head_to_tail_arrows_stack_in_execution_order() {
+    // (A level arrow spans its head's 12 px; one stacked below its row
+    // spans the dip as well.)
+    let dips = |svg: &str, id: &str| {
+        let found = rv_elements(svg, id);
+        assert_eq!(found.len(), 1, "{id}: {found:?}");
+        let (_, _, _, ys) = &found[0];
+        ys.1 - ys.0 > 20.0
+    };
+    let svg = run_with_local_backend("dead_else_1873").timeline_panel_string();
+    assert!(!dips(&svg, "input>binding@L17:arrow:move"), "the first move, input into binding, stays level");
+    assert!(dips(&svg, "binding>saved@L17:arrow:move"), "the later move, binding into saved, is stacked below");
+    let svg = run_with_local_backend("book/c8_15_vec_for_by_value").timeline_panel_string();
+    if !rv_elements(&svg, "(temporary)>s@L3:arrow:move").is_empty() {
+        assert!(!dips(&svg, "v>(temporary)@L3:arrow:move"), "v moves into the iterator first: level");
+        assert!(dips(&svg, "(temporary)>s@L3:arrow:move"), "each element moves into s later: stacked below");
+    }
+}
+
+/// cx-rv3-nrfix5 2 (Book c10_07): two possible lenders are "neither",
+/// never "none of them"; three or more stay "none of them".
+#[test]
+fn nrfix5_two_possible_lenders_are_neither() {
+    let svg = run_with_local_backend("book/c10_07_longest_inner_scope").timeline_panel_string();
+    check_review_tip(&svg, "result@L10:",
+        &["result can refer to string1 or string2; neither stays borrowed through result after this"],
+        &["none of them stays borrowed"]);
+    let svg = run_with_local_backend("rv3_issues/1689_extend_mixed_tuple").timeline_panel_string();
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("The borrow checker kept b mutably borrowed, and a immutably borrowed, while v was in use; neither stays borrowed through v after this")),
+        "two kept lenders are neither");
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("The borrow checker kept a mutably borrowed, and b and c immutably borrowed, while saved was in use; none of them stays borrowed through saved after this")),
+        "three kept lenders stay none of them");
+    // (Every such sentence in the corpus counts its lenders.)
+    let names = all_fixtures();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut wrong = Vec::new();
+    for name in &names {
+        let Ok(rv) = render_cell(name) else { continue };
+        for t in timeline_tooltips(&rv.timeline_panel_string()) {
+            for (head, word) in [("; none of them stays borrowed through ", false), ("; neither stays borrowed through ", true)] {
+                let Some(at) = t.find(head) else { continue };
+                let before = &t[..at];
+                let count = match before.rfind(" can refer to ") {
+                    Some(i) => before[i..].matches(" or ").count() + 1,
+                    // ("kept k and p borrowed", "kept b mutably borrowed,
+                    // and a immutably borrowed,": the names listed.)
+                    None => {
+                        let Some(i) = before.rfind("kept ") else { continue };
+                        let mut list = before[i + 5..].split(" while ").next().unwrap_or_default().to_owned();
+                        for kind in [" immutably borrowed,", " mutably borrowed,", " borrowed"] { list = list.replace(kind, ","); }
+                        list.replace(", and ", ", ").replace(" and ", ", ").split(',').filter(|n| !n.trim().is_empty()).count()
+                    }
+                };
+                let two = count == 2;
+                if two != word { wrong.push(format!("{name}: {t}")); }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// cx-rv3-nrfix5 3 (Book c8_04 i@L4): the end of a lend to a call is one
+/// note on a mark of any size, the place no longer borrowed first, then
+/// when the call returns. The base split them into two bullets on marks of
+/// four notes or fewer.
+#[test]
+fn nrfix5_a_lend_end_is_one_note_on_small_marks() {
+    let svg = run_with_local_backend("book/c8_04_vec_for_ref").timeline_panel_string();
+    let tips = rv_elements(&svg, "i@L4:");
+    assert!(tips.iter().any(|(_, t, ..)| t.contains("i is no longer immutably borrowed. This borrow ends when println! returns.")), "{tips:?}");
+    let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("p's resource is no longer mutably borrowed. This borrow ends when add returns.")));
+    // (Nowhere in the corpus does a mark that lends its place to one call
+    // state that the place is free and when the borrow ends as two notes.)
+    let names = all_fixtures();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut split = Vec::new();
+    for name in &names {
+        let Ok(rv) = render_cell(name) else { continue };
+        for lines in tooltip_lines(&rv.timeline_panel_string()) {
+            for w in lines.windows(2) {
+                let (free, when) = (&w[0], &w[1]);
+                let Some(call) = when.strip_prefix("This borrow ends when ").and_then(|r| r.strip_suffix(" returns.")) else { continue };
+                let Some(place) = free.strip_suffix(" is no longer immutably borrowed.").or_else(|| free.strip_suffix(" is no longer mutably borrowed.")) else { continue };
+                let place = place.strip_suffix("'s resource").or_else(|| place.strip_suffix("'s value")).unwrap_or(place);
+                // (Where the place is lent to that one call only: with two,
+                // `collapse_roles` joins no lend end on a mark of any size.)
+                let lent_to: BTreeSet<&str> = lines.iter().filter(|l| l.starts_with(place))
+                    .filter_map(|l| l.split_once("mutably borrowed by ")).filter_map(|(_, r)| r.split_once(';')).map(|(c, _)| c).collect();
+                if lent_to.len() == 1 && lent_to.contains(call) {
+                    split.push(format!("{name}: {lines:?}"));
+                }
+            }
+        }
+    }
+    assert!(split.is_empty(), "{} split: {:#?}", split.len(), &split[..split.len().min(10)]);
 }

@@ -724,8 +724,12 @@ fn drop_repeated_sentences(notes: &mut Vec<Note>) {
 /// itself, the place's own borrow's end (its lender ends that note, as
 /// REL.F2 reads it), notes on other paths, a second note of one kind and
 /// any note it doesn't recognize stay as they are. Every sentence is kept.
+/// (nrfix5, Book c8_04 i@L4: a lend's end is one note on a mark of any
+/// size, "`i` is no longer immutably borrowed. This borrow ends when
+/// `println!` returns."; the other roles are joined only on crowded marks.)
 fn collapse_roles(notes: &mut Vec<Note>) {
-    if notes.len() <= 4 { return; }
+    if notes.len() < 2 { return; }
+    let crowded = notes.len() > 4;
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
     enum Role { State, LendEnd, Hold }
     // (A note's role, its kind within the role, the place it is about,
@@ -805,6 +809,7 @@ fn collapse_roles(notes: &mut Vec<Note>) {
         // (The place's own borrow's end stays a note of its own: the notes
         // are read by their first clause, and its lender ends it, REL.F2.)
         if o.kind == "ends" { continue; }
+        if !crowded && o.role != Role::LendEnd { continue; }
         let members = groups.entry((o.role, notes[i].key())).or_default();
         // (One note of a kind per group.)
         if members.iter().any(|&m| roles[m].as_ref().is_some_and(|x| x.kind == o.kind)) { continue; }
@@ -907,9 +912,23 @@ mod tests {
         ];
         assert_eq!(consolidate(lines), vec![
             format!("• {r} is immutably borrowed by {p}; {r} is read-only while the borrow is live. {p} borrows {r} for formatting through an implicit shared reference, so {r} isn't moved. A shared reference to {r} is passed to {p}. The reference itself is transferred; the data it points to is not copied."),
+            // (nrfix5, Book c8_04: the lend's end is one note on a small
+            // mark too; it was two bullets.)
+            format!("• {r} is no longer immutably borrowed. This borrow ends when {p} returns."),
+        ]);
+    }
+
+    /// nrfix5: on a small mark, only a lend's end is joined; with no lend
+    /// naming the call, "this borrow" isn't known to be the place's, and
+    /// the notes stay apart.
+    #[test]
+    fn small_marks_join_only_a_known_lend_end() {
+        let (r, p) = (c("r"), c("println!"));
+        let lines = vec![
             format!("• {r} is no longer immutably borrowed."),
             format!("• This borrow ends when {p} returns."),
-        ]);
+        ];
+        assert_eq!(consolidate(lines.clone()), lines);
     }
 
     #[test]
