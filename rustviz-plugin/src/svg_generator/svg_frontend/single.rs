@@ -9793,9 +9793,17 @@ impl<'a> Ctx<'a> {
                     } else if reassign_drops.is_empty() {
                         // (lfN, R8: the store drops nothing, drop elaboration's
                         // records say, though the contents were there before
-                        // the row: they were moved out on it first, `*b = *b`.)
-                        lines.push(format!("A value is stored at {}. Its previous contents were moved out first on this row, so nothing is dropped",
-                            styled_name_html(&self.body.deref_writes.get(&(name.to_owned(), b.row)).cloned().unwrap_or_else(|| star.clone()))));
+                        // the row: they were moved out on it first, `*b = *b`.
+                        // agg1: only where a move out of *b is drawn on the
+                        // row; `*b += 1` on a Box<i32> copies the old value,
+                        // and an i32 needs no drop.)
+                        let written = styled_name_html(&self.body.deref_writes.get(&(name.to_owned(), b.row)).cloned().unwrap_or_else(|| star.clone()));
+                        let moved_out = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { from, .. } if from.as_str() == star.as_str()));
+                        lines.push(if moved_out {
+                            format!("A value is stored at {written}. Its previous contents were moved out first on this row, so nothing is dropped")
+                        } else {
+                            format!("A value is stored at {written}. Its old value needs no drop, so nothing is dropped")
+                        });
                     } else {
                         events.push("owner_drop_at_reassign");
                         if before.is_some_and(|p| p.init == "own" && !p.partial) { draw_drop = true; }

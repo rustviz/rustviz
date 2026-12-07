@@ -362,8 +362,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "b acquires ownership of a resource",
             // D57 (agg1): migrated; the fact is stated in current words; was "the resource b points to is modified through *b"
             "A value is stored at *b",
+            // agg1: `*b += 1` copies the old i32 (MIR `AddWithOverflow(copy
+            // (*_1), 1)`); nothing was moved out first, and an i32 needs no drop.
+            "Its old value needs no drop, so nothing is dropped",
         ],
         must_not_contain: &[
+            "Its previous contents were moved out first on this row",
             "*b acquires ownership of a resource",
         ],
     },
@@ -6374,7 +6378,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is no longer mutably borrowed",
             "s has a separate timeline path for each branch of this conditional",
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "r's borrow has ended on this path. Its reference slot is still initialized."
-            // D57: retired; each arm states r's end on its own path (REL.H1: "r's mutable borrow ends; this is the borrow of s" at L6, and on the Else path at L8); r's lane ends in the arms, so there is no join mark for r to carry a summary: "r's borrow ended in each branch above"
+            // D57: retired; each arm states r's end on its own path (REL.H1: "r's mutable borrow ends; this is the borrow of s" at L6, and on the Else path at L8); the join at L10 draws no mark for r, so there is no join tooltip to carry this summary: "r's borrow ended in each branch above"
         ],
         must_not_contain: &["r isn't moved in any of the branches above"],
     },
@@ -24457,12 +24461,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `chain_multiline_split_1291`.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (INIT.R1): "r1's borrow ended in each branch above"
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r2's borrow ended in each branch above"
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r3's borrow ended in each branch above"
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r3 isn't moved in any of the branches above"
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "None of the branches above assigned r3. It still holds its shared reference"
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r5's borrow ended in each branch above"
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r6's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r2's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r3's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r3 isn't moved in any of the branches above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "None of the branches above assigned r3. It still holds its shared reference"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r5's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r6's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "r2's mutable borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1): "r3's immutable borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,R1,R2): "a's value is no longer mutably borrowed"
@@ -24674,8 +24678,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // lone `if let` over two lines and a `match` guard on a line of
         // its own.
         must_contain: &[
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r4's borrow ended in each branch above"
-            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the holder's lane ends in the arms, so there is no join mark to carry a summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "q's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "r4's borrow ended in each branch above"
+            // D57: retired; each arm states the end on its own path (REL.H1: "rN's immutable borrow ends" / "doesn't use this borrow again on this path"); the join draws no mark for the holder, so there is no join tooltip to carry this summary (as jg1 retired the same summary in outer_ref_end_in_match_arm under JOIN.R1): "q's borrow ended in each branch above"
             // D39/D57: retired; covered by the contract census (JOIN.R1,R2): "r's borrow ended in each branch above"
         ],
         must_not_contain: &[
