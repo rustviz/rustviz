@@ -225,6 +225,30 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         must_contain: &["On the (Some(x), None) path: Move from", "On the (None, Some(x)) path: Move from"],
         must_not_contain: &["| (None, Some(x)) path: Move from"],
     },
+    // vfix5 (short-circuit operands): in `c && consume(s)` (a let and a
+    // return value) s moves to consume only if c is true; if c is false s
+    // is dropped at its scope end. Moved here from KNOWN_WRONG (intR13).
+    ShapeExpect {
+        name: "s0_short_circuit_operand",
+        must_contain: &["If c is true: s's resource is moved to consume", "If c is true: Move from s to consume"],
+        must_not_contain: &["=s's resource is moved to consume", "=Move from s to consume"],
+    },
+    // NC4 (ver13b, fixed by vfix5): `**r += 1` writes a through the reference
+    // stored in slot / in refs' elements; slot and refs are not modified
+    // (slot's pointer is unchanged). Moved here from KNOWN_WRONG (intR13).
+    // d2's remaining "when r points into it (r points into a's or b's value)"
+    // is imprecise (r points into refs' elements; vfix5 follow-up 2), so only
+    // the referent's name is pinned.
+    ShapeExpect {
+        name: "v13b_f03_option_mut_juggle",
+        must_contain: &["a's value is modified through r"],
+        must_not_contain: &["slot's value is modified through r", "slot's resource is modified through r"],
+    },
+    ShapeExpect {
+        name: "v13b_d2_vec_of_mut_refs",
+        must_contain: &["a's value is modified through r", "b's value is modified through r"],
+        must_not_contain: &["refs's resource is modified through r", "refs's value is modified through r"],
+    },
     // CR17 (crtri): the trait default method's body is drawn.
     ShapeExpect {
         name: "cr_n08_omitted",
@@ -237,13 +261,8 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
 /// issue or round that owns the fix (CLAUDE.md: say so next to it). The
 /// test fails when an entry's text is gone: move it to `must_not_contain`.
 const KNOWN_WRONG: &[(&str, &str, &str)] = &[
-    // vfix5's class (short-circuit operands): s moves only if c is true.
-    ("s0_short_circuit_operand", "=s's resource is moved to consume", "vfix5 (short-circuit operands)"),
-    ("s0_short_circuit_operand", "=Move from s to consume", "vfix5 (short-circuit operands)"),
-    // NC4 (ver13b): `**r += 1` writes a (through the reference stored in
-    // slot / refs), never the owner that stores the reference.
-    ("v13b_f03_option_mut_juggle", "slot's value is modified through r when r points into it", "NC4 (vfix5, `**r` wording)"),
-    ("v13b_d2_vec_of_mut_refs", "refs's resource is modified through r when r points into it", "NC4 (vfix5, `**r` wording)"),
+    // Empty since intR13: vfix5 fixed S0's four entries (short-circuit
+    // operands and NC4), now `must_not_contain` pins in SHAPE_TOOLTIPS.
 ];
 
 // ─── Rendering ──────────────────────────────────────────────────────
