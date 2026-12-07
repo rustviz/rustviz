@@ -1772,16 +1772,15 @@ pub(crate) fn single_body<'tcx>(
         before_arm: before_arm(body, facts),
         chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
-            .filter_map(|at| {
-                let path = crate::facts::draw_model::release_ends::chain_path(tcx, body, at)?;
-                (crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)
-                    || crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)).then_some(())?; Some((at, path.words?))
-            }).collect(),
+            // (intR12, D58.3: every `&&`/`||` part, not only an `if`'s
+            // condition: `let _ = stop && { s = … }` assigns s only if
+            // `stop` is true, in an arm's body as anywhere.)
+            .filter_map(|at| crate::facts::draw_model::release_ends::chain_path(tcx, body, at)?.words.map(|words| (at, words)))
+            .collect(),
         condition_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
             .filter(|&at| crate::facts::draw_model::release_ends::chain_path(tcx, body, at).is_some_and(|path|
-                !crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)
-                && crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)))
+                !crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)))
             .collect(),
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
@@ -3337,6 +3336,12 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
         text.push_str(&format!(". {} is a static: it lives for the whole program and is never dropped", styled_name_html(item)));
     }
     let inside = |branch: &String, arm: usize| body.model.arm_rows.get(&(branch.clone(), arm)).is_some_and(|&(first, last)| first < transfer.row && transfer.row < last);
+    // (intR12, D58.3: a transfer in the right side of a `&&`/`||`, `stop
+    // && { s = String::new(); … }`, runs only if the left side allows it:
+    // "If `stop` is true: …", as CR23 says for ends. Inside an arm whose
+    // label bkfix2 5 drops it is the only thing that qualifies the move.)
+    let part = body.condition_parts.contains(&transfer.at).then(|| body.chain_parts.get(&transfer.at)).flatten()
+        .map(|words| with_code_spans(&format!("if {words}")));
     if let Some(cond) = exit { text = format!("{cond}: {text}"); }
     else if !leg.is_empty() {
         // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
@@ -3370,12 +3375,17 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
             .filter_map(|(branch, arm)| alternative(branch, *arm).or_else(||
                 (unlabeled || !inside(branch, *arm)).then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
             .collect();
-        if !labels.is_empty() { return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html)); }
+        if !labels.is_empty() {
+            let on = crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html);
+            return match part { Some(part) => format!("{on}, {part}: {text}"), None => format!("{on}: {text}") };
+        }
+        if let Some(part) = part { return format!("{}: {text}", upper_first(&part)); }
         // (Nor "Depending on the path" there: the row is the arm's own,
         // every arm of its leg encloses it.)
         let own_arm = !arms.is_empty() && arms.iter().all(|(branch, arm)| inside(branch, *arm));
         if hedge && !own_arm { text = format!("Depending on the path, {text}"); }
-    } else if hedge { text = format!("Depending on the path, {text}"); }
+    } else if let Some(part) = part { text = format!("{}: {text}", upper_first(&part)); }
+    else if hedge { text = format!("Depending on the path, {text}"); }
     text
 }
 

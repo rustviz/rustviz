@@ -436,34 +436,42 @@ pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Opti
     use rustc_hir::{BinOpKind, ExprKind, Node};
     let start = body.location_to_hir_id(at);
     let mut child = start;
+    // (The innermost `&&`/`||` whose right side holds `at`, then the
+    // conditions of the chains around it whose right side holds that one:
+    // intR12, `n > 0 && (stop && { s = … })` assigns s only if both hold.)
+    let mut innermost: Option<rustc_hir::HirId> = None;
+    let mut conditions: Vec<String> = Vec::new();
     for (parent, node) in tcx.hir_parent_iter(start) {
         if let Node::Expr(e) = node {
             match e.kind {
-                ExprKind::Closure(..) => return None,
+                ExprKind::Closure(..) => break,
                 ExprKind::Binary(op, lhs, rhs) if matches!(op.node, BinOpKind::And | BinOpKind::Or) && rhs.hir_id == child => {
-                    if super::is_macro_expansion(e.span) { return None; }
-                    // lfO (#1884): a let-chain's part runs once every part
-                    // before it succeeded, on the way into the `if` arm and
-                    // into its `else` (a later part can still fail): its path
-                    // is those parts, never the `If` arm's.
-                    if contains_let(e) {
+                    if super::is_macro_expansion(e.span) || contains_let(e) {
+                        if innermost.is_some() { break; }
+                        if super::is_macro_expansion(e.span) { return None; }
+                        // lfO (#1884): a let-chain's part runs once every part
+                        // before it succeeded, on the way into the `if` arm and
+                        // into its `else` (a later part can still fail): its path
+                        // is those parts, never the `If` arm's.
                         let words = let_chain_words(tcx, lhs).unwrap_or_else(|| "the earlier parts of the condition succeed".to_owned());
                         return Some(PathId { branch: crate::facts::draw_model::branch_key(parent), arm: 0, kind: PathKind::Chain, words: Some(words) });
                     }
                     let and = op.node == BinOpKind::And;
                     let (side, operator) = (if and { "true" } else { "false" }, if and { "&&" } else { "||" });
-                    let words = match code_snippet(tcx, lhs.span) {
+                    conditions.push(match code_snippet(tcx, lhs.span) {
                         Some(t) => format!("`{t}` is {side}"),
                         None => format!("the left side of the `{operator}` is {side}"),
-                    };
-                    return Some(PathId { branch: crate::facts::draw_model::branch_key(parent), arm: 0, kind: PathKind::Chain, words: Some(words) });
+                    });
+                    innermost.get_or_insert(parent);
                 }
                 _ => {}
             }
         }
         child = parent;
     }
-    return None;
+    let parent = innermost?;
+    conditions.reverse();
+    return Some(PathId { branch: crate::facts::draw_model::branch_key(parent), arm: 0, kind: PathKind::Chain, words: Some(conditions.join(" and ")) });
 
     /// The words for a let-chain's parts `e` (all of them hold): "`o`
     /// matches `Some(x)`", "`x > 5` is true", joined by "and".

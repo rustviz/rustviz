@@ -31652,6 +31652,36 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["reference to **next to cur", "A borrow of cur ends here", "=cur's mutable borrow ends"],
     },
+    // ─── intR12 (D58.3): a `&&` / `||` part's effects say its condition ───
+    // bkfix2 5 dropped an arm's label inside the arm's body, and that label
+    // was the only qualifier of a move in `stop && { s = … }` there: the
+    // move read as unconditional. Each effect in the right side of a
+    // `&&`/`||` now says the condition its part runs on, nested chains
+    // included. rustc witness (main): and/or/local/outside print "old",
+    // the `&&`/`if` pushes leave the Vec as it was, the `while` with n = 2
+    // and stop = true assigns s.
+    TooltipExpect {
+        name: "intR12_chain_part_conditions",
+        must_contain: &[
+            "If stop is true: Move from the value returned by String::new to s.",
+            "If go is false: Move from the value returned by String::new to s.",
+            "If n > 0 is true and stop is true: Move from the value returned by String::new to s.",
+            "If stop is true: s's resource is moved to take",
+            "If stop is true: Move from the value previously taken from t to s.",
+            "If stop is true: v's resource is mutably borrowed by push; v can't be used while the borrow is live.",
+            "If a is true: s's resource is moved to push",
+        ],
+        // (Every one of these effects is conditional; bkfix2 said them as
+        // whole unconditional lines.)
+        must_not_contain: &[
+            "=Move from the value returned by String::new to s.",
+            "=Move from the value previously taken from t to s.",
+            "=s's resource is moved to take",
+            "=s acquires ownership of a new resource; its previous resource is dropped.",
+            "=The value being prepared for s receives the value returned by String::new.",
+            "=v's resource is mutably borrowed by push; v can't be used while the borrow is live. v is passed to push by mutable reference (as self, implicitly borrowed).",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -50898,12 +50928,16 @@ fn join_review_conditional_writes_test_the_value_at_the_write() {
         // label, "On the If path: …", or, with none, "Depending on the
         // path"; the doubled hedge is gone.)
         // (bkfix2 5: L18 and L23 are inside their arms' blocks, so the arm
-        // labels go. The model has no path for the `stop &&` part on those
-        // rows, which the old labels didn't name either: follow-up.)
+        // labels go.)
+        // (intR12, D58.3: each `s = String::new()` is in the right side of
+        // `stop && …` and runs only if `stop` is true; that part's
+        // condition qualifies it, in an arm's body as at L10. bkfix2 said
+        // the move at L18 and L23 with no condition at all.)
         let tips = rv_elements(&svg, &format!("s@L{row}:dot:"));
         assert!(tips.iter().any(|(_, tip, ..)| has_note(tip, "if it still holds it")
-            && (row != 10 || tip.contains("Depending on the path") || tip.contains(" path: "))), "s@L{row}: {tips:?}");
-        assert!(!tips.iter().any(|(_, tip, ..)| tip.contains("only if no branch above moved it") || tip.contains("path: Depending on the path")), "s@L{row}: {tips:?}");
+            && has_note(tip, "If stop is true: Move from the value returned by String::new to s")), "s@L{row}: {tips:?}");
+        assert!(!tips.iter().any(|(_, tip, ..)| tip.contains("only if no branch above moved it") || tip.contains("path: Depending on the path")
+            || tip.contains("\u{2022} Move from the value returned by String::new to s") || tip.contains("Depending on the path, move from the value returned by String::new")), "s@L{row}: {tips:?}");
     }
     for row in [18, 23] {
         let outgoing = format!("s@L{row}-");
