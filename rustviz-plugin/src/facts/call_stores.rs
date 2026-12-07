@@ -56,7 +56,7 @@ pub(super) fn receiver_ties<'tcx>(
     }
     loop {
         let before = regions.len();
-        for (clause, _) in tcx.predicates_of(def).predicates.iter() {
+        for (clause, _) in declared_bounds(tcx, def) {
             if let Some(bound) = clause.as_region_outlives_clause() {
                 let rustc_middle::ty::OutlivesPredicate(from, to) = bound.skip_binder();
                 if !from.is_static() && regions.contains(&to) { regions.insert(from); }
@@ -136,7 +136,7 @@ pub(crate) fn result_ties<'tcx>(
     // (A type parameter whose instantiation holds no lifetime carries no loan.)
     let carries_regions = |index: u32| actual.get(index as usize)
         .is_some_and(|arg| arg.walk().any(|arg| matches!(arg.kind(), GenericArgKind::Lifetime(_))));
-    let predicates = tcx.predicates_of(def).predicates;
+    let predicates = declared_bounds(tcx, def);
     // The lifetimes `regions` and those the declared bounds make outlive
     // one of them; the type parameters bounded by one of them.
     let close = |mut regions: HashSet<Region<'tcx>>, mut types: BTreeSet<u32>| {
@@ -195,6 +195,20 @@ pub(crate) fn result_ties<'tcx>(
         if !tied.is_empty() && tied.iter().all(|&i| names(i)) { referents.extend(tied); }
     }
     Some(ResultTie { inputs, referents, library })
+}
+
+/// The bounds declared on `def` and on the items around it: a method's
+/// own `where` clauses and its impl's or trait's (`impl<'a, 'b: 'a> S<'a,
+/// 'b> { fn f(..) }`), which `predicates_of(def).predicates` leaves out.
+fn declared_bounds<'tcx>(tcx: TyCtxt<'tcx>, def: rustc_hir::def_id::DefId) -> Vec<(rustc_middle::ty::Clause<'tcx>, rustc_span::Span)> {
+    let mut out = Vec::new();
+    let mut next = Some(def);
+    while let Some(id) = next {
+        let predicates = tcx.predicates_of(id);
+        out.extend(predicates.predicates.iter().copied());
+        next = predicates.parent;
+    }
+    out
 }
 
 /// Whether a place of type `pointee` might be reached from a value of type

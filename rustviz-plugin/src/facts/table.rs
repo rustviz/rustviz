@@ -13,7 +13,7 @@ use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State, SyntheticCell, SyntheticCells, TransientPlace};
+use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State, SyntheticCell, SyntheticCells, TransientPlace};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -512,7 +512,6 @@ impl RowCells {
 
 #[derive(Debug)]
 struct BodyTable {
-    borrowed_result: bool,
     closure_captures: BTreeMap<String, usize>,
     closure_capture_list: BTreeMap<String, Vec<(String, &'static str)>>,
     first_line: usize,
@@ -644,15 +643,7 @@ struct ArmBoundaryCells {
 
 #[derive(Debug)]
 struct LoopCells {
-    breaks: Vec<LoopBreakCells>,
     exhaustion_releases: Vec<super::IteratorRelease>,
-}
-
-#[derive(Debug)]
-struct LoopBreakCells {
-    jump: rustc_hir::HirId,
-    landing_row: Option<usize>,
-    before_shared_storage_ends: Option<(BTreeSet<Local>, Cells)>,
 }
 
 #[derive(Debug)]
@@ -1794,17 +1785,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             synthetic_join: bounds.join.as_ref().map(|state| state.synthetic.clone()),
         })).collect())
     }).collect();
-    let loops = b.loops.iter().map(|(&target, state)| {
-        let breaks = state.edges.iter().filter(|edge| edge.kind == LoopEdgeKind::Break).filter_map(|edge| {
-            Some(LoopBreakCells {
-                jump: edge.jump?,
-                landing_row: edge.landing_row,
-                before_shared_storage_ends: edge.shared_storage_ends.as_ref().filter(|_| edge.runs)
-                    .map(|ends| (ends.clone(), cells_of(&edge.state))),
-            })
-        }).collect();
-        (target, LoopCells { breaks, exhaustion_releases: state.exhaustion_releases.clone() })
-    }).collect();
+    let loops = b.loops.iter().map(|(&target, state)|
+        (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone() })).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|
         it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)
             .flat_map(|binding| binding.loans.intersection(&it.loans))).map(|&loan| (it.storage, loan))).collect();
@@ -1868,7 +1850,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             executable: join.incoming.iter().filter(|edge| edge.runs).map(|edge| edge.synthetic.clone()).collect(),
         }))
     }).collect();
-    BodyTable { borrowed_result: b.borrowed_result,
+    BodyTable {
         iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
         row_plan_points, legs: b.legs.map_cells(|state| (cells_of(state), state.synthetic.clone())), cleanup_rows,
         #[cfg(test)]

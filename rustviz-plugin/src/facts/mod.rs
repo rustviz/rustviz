@@ -68,10 +68,10 @@ pub fn enabled() -> bool {
     std::env::var_os("RV3_FACTS").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-/// Facts of every fn, method and closure body in the visualized file.
-pub fn collect_crate(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> CrateFacts {
-    let mut bodies = Vec::new();
-    let mut errors = Vec::new();
+/// The fn, method and closure bodies in the visualized file the fact
+/// layer covers, in source order (a closure after the body it is in).
+/// The drawing (`plugin.rs`) draws the same bodies, minus closures.
+pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
     let mut owners: Vec<_> = tcx
         .hir_body_owners()
         .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn | DefKind::Closure))
@@ -80,29 +80,28 @@ pub fn collect_crate(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Crate
             !sp.from_expansion() && in_target(sp)
         })
         .collect();
-    // Source order; a closure after the body it is in.
     owners.sort_by_key(|d| {
         let sp = tcx.def_span(*d);
         (tcx.is_closure_like(d.to_def_id()), sp.lo())
     });
-    for def_id in owners {
+    owners
+}
+
+/// Facts of every body `body_owners` lists. A body the fact layer panics
+/// on is recorded in `errors` (the drawing then fails, naming it).
+pub fn collect_crate(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> CrateFacts {
+    let mut bodies = Vec::new();
+    let mut errors = Vec::new();
+    for def_id in body_owners(tcx, in_target) {
         let func = tcx.def_path_str(def_id.to_def_id());
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::maybe_fail("facts", &func);
             let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def_id);
             body::body_facts(tcx, bwf, func.clone())
         }));
         match r {
             Ok(b) => bodies.push(b),
-            Err(e) => {
-                // Handled here: not the panic a later failure reports.
-                crate::forget_last_panic();
-                let msg = e
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_else(|| "panic".into());
-                errors.push(format!("{}: {}", func, msg));
-            }
+            Err(e) => errors.push(crate::BodyFailure::caught(&func, &*e)),
         }
     }
     CrateFacts { version: VERSION, bodies, errors }

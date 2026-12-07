@@ -6428,7 +6428,6 @@ mod tests {
             exit_state: None,
             diverges: false,
             exits: Vec::new(),
-            break_jump: None,
             entry_state: None,
         }
     }

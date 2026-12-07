@@ -567,6 +567,10 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   pub body_facts: Option<&'a crate::facts::BodyFacts>,
   effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
   pub bwf: &'a BodyWithBorrowckFacts<'tcx>,
+  /// Polonius' output for `bwf`, computed on first use (`polonius()`):
+  /// the queries in `mir_data.rs` each recomputed it, which made a
+  /// body's time grow about cubically with its length.
+  pub(crate) polonius: std::cell::OnceCell<Option<polonius_engine::Output<rustc_borrowck::consumers::RustcFacts>>>,
 
   // Data structure used to represent active loans
   // borrower name -> RefData
@@ -1347,6 +1351,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let reference_effects = crate::facts::repoints::ReferenceEffects::new(tcx, mir_body, body_facts);
     let release_owners = crate::end_placement::Owners::new(tcx, mir_body, bwf, body_facts, &reference_effects);
     ExprVisitor {
+      polonius: std::cell::OnceCell::new(),
       pattern_loans: BTreeMap::new(),
       body_facts,
       effects,

@@ -30547,6 +30547,105 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[],
     },
+    // ─── crfix1 ───────────────────────────────────────────────────────
+    // #2018 (CR01): a Box-linked list walked in a loop used to recurse
+    // forever in Flow::value (stack overflow after minutes). The pins are
+    // true texts of the render: n.next is moved out, so only n.val and the
+    // Box's allocation are dropped at the end of each pass.
+    TooltipExpect {
+        name: "box_list_while_let_2018",
+        must_contain: &[
+            "Part of n's resource (n.next) is moved to cur",
+            "n goes out of scope at the end of each pass. n.next was moved out earlier, so only n.val is dropped. The Box's heap allocation is freed.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "box_list_while_let_link_only_2018",
+        must_contain: &[
+            "n goes out of scope at the end of each pass. n.next was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cons_list_while_let_2018",
+        must_contain: &[
+            "Part of rest's resource (*rest) is moved to list",
+            "rest goes out of scope at the end of each pass. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
+        ],
+        must_not_contain: &[],
+    },
+    // CR17: a trait's provided method is drawn (greet's n and self).
+    TooltipExpect {
+        name: "trait_default_method_drawn",
+        must_contain: &[
+            "n receives the value returned by self.name",
+            "n goes out of scope. No resource is dropped: its value was moved into n + \"!\" at L6.",
+        ],
+        must_not_contain: &[],
+    },
+    // CR19: `if let Some(Pair { a, b: _ }) = Some(p)`: a takes p.a from the
+    // `Some(p)` temporary (component_dests didn't look through the
+    // `Downcast` of `(tmp as Some).0.a`); `b: _` binds nothing, so p.b is
+    // dropped with the temporary.
+    TooltipExpect {
+        name: "enum_payload_destructure_temp",
+        must_contain: &[
+            "p.a goes into the temporary created by Some(p), and a takes it from there.",
+            "p.b goes into the temporary created by Some(p); no binding takes it, so it is dropped with the temporary.",
+        ],
+        must_not_contain: &["p.a goes into the temporary created by Some(p); no binding takes it"],
+    },
+    // CR22: a loop over a constant non-empty range is certain to run its
+    // first pass; with the `break` it runs exactly once.
+    TooltipExpect {
+        name: "const_range_loop_enters",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
+    TooltipExpect {
+        name: "const_range_loop_enters_second",
+        must_contain: &[
+            "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)",
+            "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
+        ],
+        must_not_contain: &["may not run at all"],
+    },
+    // CR22: `1..=1` is `RangeInclusive::new(1, 1)`, non-empty; s is moved on
+    // every path, so nothing is left for its scope end.
+    TooltipExpect {
+        name: "inclusive_range_loop_enters",
+        must_contain: &[
+            "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)",
+            "s goes out of scope. No resource is dropped: its value was moved out earlier.",
+        ],
+        must_not_contain: &["may not run at all", "s may have been moved out", "runtime drop flag"],
+    },
+    // CR22 control: `0..n` may be empty.
+    TooltipExpect {
+        name: "param_range_loop_may_skip",
+        must_contain: &["(RustViz draws one pass through this loop, which may not run at all.)"],
+        must_not_contain: &["it never runs a second"],
+    },
+    // CR22: `for _ in 0..1 { ..; break; }` (in_loop) and `while true { if c
+    // { ..; break; } else { break; } }` (while_both_break) both enter.
+    TooltipExpect {
+        name: "one_line_join_below_1392",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
+    // CR22: first_iteration's `for _ in 0..2 { s = String::new(); break; }`
+    // assigns s on its one pass.
+    TooltipExpect {
+        name: "issue_1909_review_drop",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
+    TooltipExpect {
+        name: "loop_break_join_1296",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_not_contain: &["may not run at all"],
+    },
 ];
 
 #[test]

@@ -345,6 +345,8 @@ fn place_ty_prefix<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tc
 pub(super) fn project_ty<'tcx>(ty: Ty<'tcx>, e: &PlaceElem<'tcx>) -> Ty<'tcx> {
     match e {
         ProjectionElem::Field(_, fty) => *fty,
+        // (These name the type the place has from here on.)
+        ProjectionElem::OpaqueCast(t) | ProjectionElem::UnwrapUnsafeBinder(t) => *t,
         ProjectionElem::Deref => ty.builtin_deref(true).unwrap_or(ty),
         ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => match ty.kind() {
             TyKind::Array(t, _) | TyKind::Slice(t) => *t,
@@ -376,7 +378,8 @@ pub(super) fn payload_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, root: St
                     prose = true;
                 } else {
                     let field = match base.ty.kind() {
-                        TyKind::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
+                        TyKind::Adt(adt, _) if !adt.is_enum() => adt.non_enum_variant().fields.get(field)?.name.to_string(),
+                        TyKind::Adt(..) => return None,
                         _ => field.index().to_string(),
                     };
                     label = if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") };

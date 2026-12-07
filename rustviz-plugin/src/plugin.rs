@@ -170,21 +170,29 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // it (`emit_borrow_ends`); it also feeds the state table and, if
   // `RV3_FACTS` asks for them, the JSON dump.
   let crate_facts = crate::facts::collect_crate(tcx, &in_target);
+  // A body the fact layer failed on would be drawn without its facts (or
+  // not at all): fail the render instead, naming it.
+  if let Some(failure) = crate_facts.errors.first() {
+    failure.clone().fail();
+  }
   let mut state_table = crate::facts::table::StateTable::from_facts(&crate_facts);
   // MIR locations and loan ids are local to the exact body.
   let body_facts = |def_id: rustc_hir::def_id::LocalDefId| {
     crate_facts.bodies.iter().find(|b| b.def_id == def_id.to_def_id())
   };
-  // The single-source drawing model, built in shadow for its census
-  // (`RV3_DRAW_MODEL_CENSUS`); nothing draws from it yet.
-  let draw_model_census = crate::facts::draw_model::census_enabled();
-  let mut draw_models: Vec<crate::facts::draw_model::BodyModel> = Vec::new();
   // Every body's model for the single-source renderer.
   let mut single_bodies: Vec<crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody> = Vec::new();
 
-  
-  
-  // loop through top-level hir items
+  // The bodies drawn: every fn and method body the fact layer covers
+  // (`facts::body_owners`), so facts and drawing cover the same bodies:
+  // free fns (nested and in inline `mod`s too), impl methods and trait
+  // default methods. Closures are drawn inside the body they are in.
+  let drawn: HashSet<rustc_hir::def_id::LocalDefId> = crate::facts::body_owners(tcx, &in_target).into_iter()
+    .filter(|d| !tcx.is_closure_like(d.to_def_id())).collect();
+  // What to do, in item order (struct fields' annotations and the bodies
+  // share the hash counter): `// rustviz: hide` markers are applied here.
+  enum Step<'a> { Fields(&'a [rustc_hir::FieldDef<'a>]), Body(rustc_hir::def_id::LocalDefId) }
+  let mut steps: Vec<Step<'_>> = Vec::new();
   for id in tcx.hir_free_items() {
     let item = tcx.hir_item(id);
     // Compiler-generated items — chiefly the impls that
@@ -200,9 +208,9 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     // `// rustviz: hide` on a struct, enum, union, impl, use, trait, type
     // alias, const or static (#814): drop the whole item (leading
     // attributes, so `#[derive(..)]`, included) from the code panel, as for
-    // a hidden fn. A hidden `impl` is not traced either, like a hidden fn.
-    // `fn`s handle their own marker below; a marker on a `mod` or anywhere
-    // else hides nothing.
+    // a hidden fn. A hidden `impl` or `trait` is not traced either, like a
+    // hidden fn. `fn`s handle their own marker below; a marker on a `mod`
+    // or anywhere else hides nothing.
     if !matches!(item.kind, ItemKind::Fn { .. } | ItemKind::Mod(..)) {
       let sm = tcx.sess.source_map();
       let first = sm.lookup_char_pos(item.span.lo()).line;
@@ -213,182 +221,112 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
       {
         start -= 1;
       }
-      if let Some(m) = (start..=first).find(|l| hide_marker_lines.contains(l)) {
+      if (start..=first).any(|l| hide_marker_lines.contains(&l)) {
         for l in start..=last {
           hidden_source_lines.insert(l);
         }
         if start >= 2 && a_map.get(&(start - 1)).map(|l| l.trim().is_empty()).unwrap_or(false) {
           hidden_source_lines.insert(start - 1);
         }
-        if matches!(item.kind, ItemKind::Impl(_)) {
+        if matches!(item.kind, ItemKind::Impl(_) | ItemKind::Trait { .. }) {
           continue;
         }
       }
     }
     match &item.kind {
-      ItemKind::Struct(_ident, _generics, vardata) => {
-        match vardata {
-          rustc_hir::VariantData::Struct{fields, ..} => {
-            // annotate all the struct fields
-            if fields.len() > 0 {
-              for field in fields.iter(){
-                let line = tcx.sess.source_map().lookup_char_pos(field.span.lo()).line;
-                let line_str = &a_map[&line];
-                annotate_struct_field(line_str, & mut owner_to_hash, & mut a_line_map , & mut rap_hash_num, &field, &tcx);
-              }
-            }
-          }
-          _ => {}
-        }
-      }
-      ItemKind::Impl(imp) => {
-        for item_ref in imp.items.iter() {
-          let impl_item = tcx.hir_impl_item(*item_ref);
-          if let rustc_hir::ImplItemKind::Fn(fn_sig, body_id) = &impl_item.kind {
-            let local_def_id = impl_item.owner_id.def_id;
-            let hir_body = tcx.hir_body(*body_id);
-            let bwf = borrowck_facts::get_body_with_borrowck_facts(tcx, local_def_id);
-            let body = &bwf.body;
-            let output = matches!(fn_sig.decl.output, FnRetTy::Return(_));
-            let fn_start_line = tcx.sess.source_map().lookup_char_pos(fn_sig.span.lo()).line;
-
-            // Marker on the fn signature line — leave the body
-            // un-traced. Call sites in non-skipped fns will still
-            // emit events whose endpoint is the Function RAP for
-            // this fn (created by `add_fn` when the call is
-            // visited), so moves into / out of it still appear.
-            if skip_lines.contains(&fn_start_line) {
-              if hide_marker_lines.contains(&fn_start_line) {
-                let body_end_line = tcx.sess.source_map()
-                  .lookup_char_pos(hir_body.value.span.hi()).line;
-                for l in fn_start_line..=body_end_line {
-                  hidden_source_lines.insert(l);
-                }
-                if fn_start_line >= 2
-                  && a_map.get(&(fn_start_line - 1))
-                    .map(|s| s.trim().is_empty()).unwrap_or(false)
-                {
-                  hidden_source_lines.insert(fn_start_line - 1);
-                }
-              }
-              continue;
-            }
-
-            if let Some(facts) = body_facts(local_def_id).filter(|_| draw_model_census) {
-              let function = crate::facts::table::FunctionStart { body: local_def_id.to_def_id(), line: fn_start_line };
-              draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function, &[]));
-            }
-            // Each body's events in a Vec of their own: the passes after the
-            // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
-            // one they moved an earlier fn's events about (#1532).
-            let mut fn_events: Vec<(usize, ExternalEvent)> = Vec::new();
-            let mut visitor = ExprVisitor::new(
-              tcx, body, hir_body, bwf, body_facts(body.source.def_id().expect_local()), fn_start_line,
-              &mut line_map2, &mut fn_events, rap_hash_num, &a_map,
-              &mut a_line_map, &mut owner_to_hash, &mut ids, output, &skip_lines,
-            );
-            visitor.facts = body_facts(local_def_id);
-            visitor.visit_body(hir_body);
-            if let Some(facts) = body_facts(local_def_id){
-              // (After the walk: the model binds the columns it registered.)
-              let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
-              let annotations = visitor.annotations.iter().cloned().collect();
-              single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-                tcx, body, bwf, facts, &state_table, local_def_id, fn_start_line, &shared, annotations));
-              if let Some(single_body) = single_bodies.last_mut() {
-                single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, local_def_id, &crate_facts.bodies);
-              }
-            }
-            visitor.emit_borrow_ends();
-            visitor.mark_temp_moves(0);
-            visitor.collect_approx_notes(hir_body);
-            approx_notes.append(&mut visitor.approx_notes);
-            rap_hash_num = visitor.rap_hashes;
-            visitor.record_assignment_order(&mut row_layout.assignment_order);
-            row_layout.append(&mut visitor.row_layout);
-            state_table.end_loans.append(&mut visitor.end_loans);
-            binding_columns.append(&mut visitor.binding_columns);
-            moves_out_first.append(&mut visitor.moves_out_first);
-            columns.add_body(tcx, impl_item.owner_id, fn_start_line, visitor.raps);
-            pre_events.append(&mut fn_events);
-          }
-        }
-      }
-      ItemKind::Fn { sig: fn_sig, body: body_id, ident: _, .. } => {
-        let hir_body = tcx.hir_body(*body_id);
-        let def_id = tcx.hir_body_owner_def_id(*body_id);
-        let bwf = borrowck_facts::get_body_with_borrowck_facts(tcx, def_id);
-        let body = &bwf.body;
-        let output = match fn_sig.decl.output {
-          FnRetTy::Return(_ty) => {
-            true
-          }
-          _ => false
-        };
-        let fn_start_line = tcx.sess.source_map().lookup_char_pos(fn_sig.span.lo()).line;
-
-        // Marker on the fn signature line — leave the body
-        // un-traced. Call sites in non-skipped fns will still emit
-        // events whose endpoint is the Function RAP for this fn
-        // (created by `add_fn` when the call is visited), so moves
-        // into / out of it still appear.
-        if skip_lines.contains(&fn_start_line) {
-          if hide_marker_lines.contains(&fn_start_line) {
-            let body_end_line = tcx.sess.source_map()
-              .lookup_char_pos(hir_body.value.span.hi()).line;
-            for l in fn_start_line..=body_end_line {
-              hidden_source_lines.insert(l);
-            }
-            if fn_start_line >= 2
-              && a_map.get(&(fn_start_line - 1))
-                .map(|s| s.trim().is_empty()).unwrap_or(false)
-            {
-              hidden_source_lines.insert(fn_start_line - 1);
-            }
-          }
-          continue;
-        }
-
-        if let Some(facts) = body_facts(def_id).filter(|_| draw_model_census) {
-          let function = crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line };
-          draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function, &[]));
-        }
-        // Each body's events in a Vec of their own: the passes after the
-        // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
-        // one they moved an earlier fn's events about (#1532).
-        let mut fn_events: Vec<(usize, ExternalEvent)> = Vec::new();
-        let mut visitor = ExprVisitor::new(
-          tcx, body, hir_body, bwf, body_facts(body.source.def_id().expect_local()), fn_start_line,
-          &mut line_map2, &mut fn_events, rap_hash_num, &a_map,
-          &mut a_line_map, &mut owner_to_hash, &mut ids, output, &skip_lines,
-        );
-        visitor.facts = body_facts(def_id);
-        visitor.visit_body(hir_body);
-        if let Some(facts) = body_facts(def_id){
-          // (After the walk: the model binds the columns it registered.)
-          let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
-          let annotations = visitor.annotations.iter().cloned().collect();
-          single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-            tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, annotations));
-          if let Some(single_body) = single_bodies.last_mut() {
-            single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
-          }
-        }
-        visitor.emit_borrow_ends();
-        visitor.mark_temp_moves(0);
-        visitor.collect_approx_notes(hir_body);
-        approx_notes.append(&mut visitor.approx_notes);
-        rap_hash_num = visitor.rap_hashes;
-        visitor.record_assignment_order(&mut row_layout.assignment_order);
-        row_layout.append(&mut visitor.row_layout);
-        state_table.end_loans.append(&mut visitor.end_loans);
-        binding_columns.append(&mut visitor.binding_columns);
-        moves_out_first.append(&mut visitor.moves_out_first);
-        columns.add_body(tcx, item.owner_id, fn_start_line, visitor.raps);
-        pre_events.append(&mut fn_events);
-      },
+      ItemKind::Struct(_ident, _generics, rustc_hir::VariantData::Struct { fields, .. }) => steps.push(Step::Fields(fields)),
+      ItemKind::Fn { .. } => steps.push(Step::Body(item.owner_id.def_id)),
+      ItemKind::Impl(imp) => steps.extend(imp.items.iter().map(|i| Step::Body(i.owner_id.def_id))),
+      ItemKind::Trait { items, .. } => steps.extend(items.iter().map(|i| Step::Body(i.owner_id.def_id))),
       _ => {}
     }
+  }
+
+  for step in steps {
+    let def_id = match step {
+      Step::Fields(fields) => {
+        // annotate all the struct fields (not one a macro wrote: its
+        // line is the macro's, maybe in another file)
+        for field in fields.iter().filter(|f| !f.span.from_expansion()) {
+          let line = tcx.sess.source_map().lookup_char_pos(field.span.lo()).line;
+          let Some(line_str) = a_map.get(&line) else { continue };
+          annotate_struct_field(line_str, &mut owner_to_hash, &mut a_line_map, &mut rap_hash_num, field, &tcx);
+        }
+        continue;
+      }
+      Step::Body(def_id) if drawn.contains(&def_id) => def_id,
+      Step::Body(_) => continue,
+    };
+    let Some(fn_sig) = tcx.hir_node_by_def_id(def_id).fn_sig() else { continue };
+    let hir_body = tcx.hir_body_owned_by(def_id);
+    let fn_start_line = tcx.sess.source_map().lookup_char_pos(fn_sig.span.lo()).line;
+
+    // Marker on the fn signature line — leave the body un-traced. Call
+    // sites in non-skipped fns will still emit events whose endpoint is
+    // the Function RAP for this fn (created by `add_fn` when the call is
+    // visited), so moves into / out of it still appear.
+    if skip_lines.contains(&fn_start_line) {
+      if hide_marker_lines.contains(&fn_start_line) {
+        let body_end_line = tcx.sess.source_map()
+          .lookup_char_pos(hir_body.value.span.hi()).line;
+        for l in fn_start_line..=body_end_line {
+          hidden_source_lines.insert(l);
+        }
+        if fn_start_line >= 2
+          && a_map.get(&(fn_start_line - 1))
+            .map(|s| s.trim().is_empty()).unwrap_or(false)
+        {
+          hidden_source_lines.insert(fn_start_line - 1);
+        }
+      }
+      continue;
+    }
+
+    let bwf = borrowck_facts::get_body_with_borrowck_facts(tcx, def_id);
+    let body = &bwf.body;
+    let output = matches!(fn_sig.decl.output, FnRetTy::Return(_));
+    let facts = body_facts(def_id);
+    // Each body's events in a Vec of their own: the passes after the
+    // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
+    // one they moved an earlier fn's events about (#1532).
+    let mut fn_events: Vec<(usize, ExternalEvent)> = Vec::new();
+    let mut visitor = ExprVisitor::new(
+      tcx, body, hir_body, bwf, facts, fn_start_line,
+      &mut line_map2, &mut fn_events, rap_hash_num, &a_map,
+      &mut a_line_map, &mut owner_to_hash, &mut ids, output, &skip_lines,
+    );
+    visitor.facts = facts;
+    visitor.visit_body(hir_body);
+    if let Some(facts) = facts {
+      // (After the walk: the model binds the columns it registered.)
+      let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
+      let annotations = visitor.annotations.iter().cloned().collect();
+      // A panic in this body's model or renderer fails the render,
+      // naming the body (not an unnamed internal error).
+      let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::maybe_fail("model", &facts.func);
+        let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
+          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, annotations);
+        single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
+        single_body
+      }));
+      match built {
+        Ok(single_body) => single_bodies.push(single_body),
+        Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
+      }
+    }
+    visitor.emit_borrow_ends();
+    visitor.mark_temp_moves(0);
+    visitor.collect_approx_notes(hir_body);
+    approx_notes.append(&mut visitor.approx_notes);
+    rap_hash_num = visitor.rap_hashes;
+    visitor.record_assignment_order(&mut row_layout.assignment_order);
+    row_layout.append(&mut visitor.row_layout);
+    state_table.end_loans.append(&mut visitor.end_loans);
+    binding_columns.append(&mut visitor.binding_columns);
+    moves_out_first.append(&mut visitor.moves_out_first);
+    columns.add_body(tcx, rustc_hir::OwnerId { def_id }, fn_start_line, visitor.raps);
+    pre_events.append(&mut fn_events);
   }
 
   // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies
@@ -397,12 +335,21 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     if is_generated_item(item) || !in_target(item.span) {
       continue;
     }
+    // The fn's name on its line (not a fn a macro wrote: its line is the
+    // macro's, maybe in another file).
+    let mut annotate_fn = |fn_ident: rustc_span::Ident, line_span: rustc_span::Span| {
+      if line_span.from_expansion() || fn_ident.span.from_expansion() {
+        return;
+      }
+      let line = tcx.sess.source_map().lookup_char_pos(line_span.lo()).line;
+      if let Some(line_str) = a_map.get(&line) {
+        annotate_toplevel_fn(fn_ident, line_str, &columns.functions, &mut a_line_map, &mut rap_hash_num, &tcx);
+      }
+    };
     match &item.kind {
       ItemKind::Fn { sig: fn_sig, ident: fn_ident, .. } => {
-        let line = tcx.sess.source_map().lookup_char_pos(fn_sig.span.lo()).line;
-        let line_str = &a_map[&line];
         if fn_ident.as_str() != "main" {
-          annotate_toplevel_fn(*fn_ident, line_str, &columns.functions, &mut a_line_map, &mut rap_hash_num, &tcx);
+          annotate_fn(*fn_ident, fn_sig.span);
         }
       }
       ItemKind::Enum(_ident, _generics, e_def) => {
@@ -412,17 +359,22 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
           // annotated for them (#907).
           let ctor_name = variant.ident.name.as_str().to_owned();
           let parent_name = tcx.hir_name(tcx.parent_hir_id(variant.hir_id)).as_str().to_owned();
-          annotate_enum_variant(ctor_name.as_str(), parent_name.as_str(), &variant, &columns.functions, & mut a_line_map, &tcx);
+          annotate_enum_variant(ctor_name.as_str(), parent_name.as_str(), variant, &columns.functions, & mut a_line_map, &tcx);
         }
       }
       ItemKind::Impl(imp) => {
         for item_ref in imp.items.iter() {
           let impl_item = tcx.hir_impl_item(*item_ref);
           if matches!(impl_item.kind, rustc_hir::ImplItemKind::Fn(_, _)) {
-            let fn_ident = impl_item.ident;
-            let line = tcx.sess.source_map().lookup_char_pos(fn_ident.span.lo()).line;
-            let line_str = &a_map[&line];
-            annotate_toplevel_fn(fn_ident, line_str, &columns.functions, &mut a_line_map, &mut rap_hash_num, &tcx);
+            annotate_fn(impl_item.ident, impl_item.ident.span);
+          }
+        }
+      }
+      ItemKind::Trait { items: trait_items, .. } => {
+        for item_ref in trait_items.iter() {
+          let trait_item = tcx.hir_trait_item(*item_ref);
+          if matches!(trait_item.kind, rustc_hir::TraitItemKind::Fn(_, rustc_hir::TraitFn::Provided(_))) {
+            annotate_fn(trait_item.ident, trait_item.ident.span);
           }
         }
       }
@@ -442,7 +394,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // Pass information to svg-generator
   crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
   crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
-  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout, draw_models) {
+  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout) {
     Ok(_) => {}
     Err(e) => {
       eprintln!("{}", e);

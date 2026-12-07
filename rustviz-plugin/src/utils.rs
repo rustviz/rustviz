@@ -256,8 +256,7 @@ impl RV1Helper {
     approx_notes: Vec<ApproxNote>,
     write_to_cwd: bool,
     facts: Option<serde_json::Value>,
-    state_table: crate::facts::table::StateTable, row_layout: crate::event_order::RowLayout,
-    draw_models: Vec<crate::facts::draw_model::BodyModel>) -> Result<()> {
+    state_table: crate::facts::table::StateTable, row_layout: crate::event_order::RowLayout) -> Result<()> {
     let mut keys_to_remove: Vec<usize> = Vec::new();
     for (k, v) in line_map.iter() {
       if v.is_empty() {
@@ -274,12 +273,7 @@ impl RV1Helper {
 
 
     // send stuff to RV1
-    // (The census names synthetic columns as the walk registered them.)
-    let synthetic_places = if draw_models.is_empty() { Default::default() } else { row_layout.synthetic_places.clone() };
     let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, num_raps, fn_start_lines, shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, state_table, row_layout)?;
-    if !draw_models.is_empty() {
-      crate::facts::draw_model::census(&draw_models, &rv.timeline_panel, &synthetic_places);
-    }
     // RV3_CONTRACT: the coverage check's records, beside the facts.
     let mut facts = facts;
     if let (Some(contract), Some(serde_json::Value::Object(f))) =

@@ -2754,7 +2754,6 @@ pub struct BranchData {
   pub diverges: bool,
   // See ExtBranchData::exits.
   pub exits: Vec<BranchExit>,
-  pub(crate) break_jump: Option<(rustc_hir::HirId, rustc_hir::HirId)>,
   // Checked state at this fork, as carried into this arm.
   pub entry_state: Option<State>,
 }
@@ -4084,7 +4083,7 @@ impl Visualizable for VisualizationData {
                             is_member: false, 
                             owner: 0
                           }, e_data: new_b_history, exit_state: None, diverges: b.diverges, entry_state: None,
-                            exits: b.exits.clone(), break_jump: b.break_jump });
+                            exits: b.exits.clone() });
                     }
 
                     b_history.push((line_number,  
@@ -4361,7 +4360,7 @@ impl Visualizable for VisualizationData {
                             is_member: false, 
                             owner: 0
                         }, e_data: b_history, exit_state: None, diverges: branch.diverges, entry_state: None,
-                            exits: branch.exits.clone(), break_jump: branch.break_jump });
+                            exits: branch.exits.clone() });
                     }
                     maybe_append_event(self, &is.clone(), Event::Branch { 
                                         join: join_id.and_then(|id| self.state_table.join_cell(body, id, var)).cloned().map(std::rc::Rc::new),

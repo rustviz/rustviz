@@ -71,6 +71,11 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("loop_back_edge_move_992", "line-starts-nowhere", 1966),
     ("loop_break_join_1296", "line-ends-nowhere", 1966),
     ("one_line_arm_rows_1187", "arrow-along-leg", 1966),
+    // crfix1's CR22 control fixture: inside a `for _ in 0..n` loop that
+    // moves s and breaks, s's line is drawn "may have been moved out" before
+    // the move (false; the base draws the same). #2020.
+    ("param_range_loop_may_skip", "event-on-dead-column", 2020),
+    ("param_range_loop_may_skip", "line-starts-nowhere", 2020),
     // D50, D59 (geoW2): with identity (`arrow_cost::one_arrow`), 1888's two
     // loans of t on one row and their two ends were already this key and an
     // `arrows-overlap` (coincident shafts and heads) on the base; the bundle

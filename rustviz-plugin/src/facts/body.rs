@@ -8909,6 +8909,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut input = state_at(&[from], false, false, None, None, Some(SegmentPoint::Before(from)));
         let mut output = state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to }));
         let Some((mut before, after)) = input.synthetic.remove(&storage).zip(output.synthetic.remove(&storage)) else { continue };
+        #[cfg(test)]
         let mut input_at = from;
         if iterator.slice_iter && before.init == super::table::Init::Own
             && !before.holds.contains(&loan) && end.end_places.is_empty() {
@@ -8920,13 +8921,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && borrow.borrowed_place().as_local() == Some(iterator.storage)).then_some(at)
             });
             let Some(receipt) = receipts.next().filter(|_| receipts.next().is_none()) else { continue };
-            input_at = receipt;
-            let Some(cell) = state_at(&[input_at], false, false, None, None, Some(SegmentPoint::Before(input_at)))
+            #[cfg(test)]
+            { input_at = receipt; }
+            let Some(cell) = state_at(&[receipt], false, false, None, None, Some(SegmentPoint::Before(receipt)))
                 .synthetic.remove(&storage) else { continue };
             before = cell;
         }
         if before.holds.contains(&loan) && !after.holds.contains(&loan) {
-            exhaustion_releases.entry(target).or_default().push(IteratorRelease { storage, loan, edge: end.occurrence, input_at, before, after });
+            exhaustion_releases.entry(target).or_default().push(IteratorRelease {
+                #[cfg(test)] storage, loan, edge: end.occurrence, #[cfg(test)] input_at, #[cfg(test)] before, #[cfg(test)] after,
+            });
         }
     }
     let mut loops = rustc_data_structures::fx::FxIndexMap::default();
@@ -8997,6 +9001,46 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 && real_successor_blocks(&drop_body, e.from.block).contains(&e.to.block));
         let next_iteration = (!executable_backedges.is_empty())
             .then(|| state_at(&executable_backedges, true, false, None, None, None));
+        // The first pass is certain when no running path from the loop's
+        // entry takes an exhaustion exit (a `for` loop's `None`, a `while`
+        // condition's `false`) before a back edge brings it round again.
+        // The runtime CFG already takes a constant condition's one edge
+        // (`while true`) and a constant nonempty range's first `Some`
+        // (`for _ in 0..2`, `runtime::enter_nonempty_ranges`).
+        let always_enters = {
+            let original = |b: rustc_middle::mir::BasicBlock| original_blocks.get(&b).copied().unwrap_or(b);
+            // (An exit inside a block, not on its terminator's edge, is
+            // taken whenever its block runs: blocks run straight through.)
+            let inside = |from: Location, b| original(b) == from.block && from != body.terminator_loc(from.block);
+            let edge_is = |from: Location, to: Location, b, t| original(b) == from.block
+                && from == body.terminator_loc(from.block) && original(t) == to.block;
+            let backedge_blocks: BTreeSet<_> = backedges.iter().map(|l| l.block).collect();
+            let mut work: Vec<_> = entries.iter().flat_map(|from| runtime_blocks(from.block))
+                .flat_map(|b| real_successor_blocks(&rt_body, b))
+                .filter(|t| executes.contains(t) && original(*t) == at.block).collect();
+            // (No entry edge into the head: the head is the body's first
+            // block, or the entry's effects were absorbed into it. Start at
+            // the head's first-pass copy, else at the head.)
+            if work.is_empty() {
+                work = runtime_copies.get(&at.block).filter(|c| !c.is_empty()).cloned()
+                    .unwrap_or_else(|| vec![at.block]).into_iter().filter(|b| executes.contains(b)).collect();
+            }
+            let mut seen = BTreeSet::new();
+            let mut skips = false;
+            while let Some(b) = work.pop() {
+                if skips || !seen.insert(b) { continue; }
+                if exits.iter().any(|e| e.exhaustion && inside(e.from, b)) { skips = true; }
+                if exits.iter().any(|e| inside(e.from, b)) { continue; }
+                for t in real_successor_blocks(&rt_body, b) {
+                    if !executes.contains(&t) { continue; }
+                    if exits.iter().any(|e| e.exhaustion && edge_is(e.from, e.to, b, t)) { skips = true; }
+                    let leaves = exits.iter().any(|e| edge_is(e.from, e.to, b, t));
+                    let round_again = t == at.block && backedge_blocks.contains(&original(b));
+                    if !leaves && !round_again { work.push(t); }
+                }
+            }
+            !skips
+        };
         let runtime_exits: Vec<_> = exits.iter().filter(|e| running(e.from, e.to)).map(|e| e.from).collect();
         let continuation = (!runtime_exits.is_empty()).then(|| {
             let first = &exits[0];
@@ -9158,7 +9202,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         loops.insert(id, LoopState {
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
             exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
-            constant_pruned_backedge, changes,
+            constant_pruned_backedge, always_enters, changes,
         });
     }
 
@@ -9533,13 +9577,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     replaced
                 };
                 let test_moves: BTreeSet<_> = moves.iter().copied().filter(|&at| in_test(at)).collect();
-                let test_move = test_moves.first().filter(|_| test_moves.len() == 1 && effect_on_every_path(&test_moves))
-                    .and_then(|&at| Some((at, *cx.rows.row.get(&at)?)));
                 let test_writes = writes.iter().copied().filter(|&at| in_test(at)).collect::<BTreeSet<_>>();
                 changes.insert(name.clone(), JoinChange {
                     moved, wrote, writes_on_all_paths, entry_maybe, replaces_moved, staged_result, result_store,
                     moves_on_all_paths: effect_on_every_path(&moves),
-                    test_moved: !test_moves.is_empty(), test_move,
+                    test_moved: !test_moves.is_empty(),
                     test_wrote: !test_writes.is_empty(),
                     test_writes_on_all_paths: writes_on_all_paths && effect_on_every_path(&test_writes),
                     writes_away,
@@ -10233,6 +10275,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         exact_reborrow_parents,
         usable_after_release,
         segment_points,
+        #[cfg(test)]
         synthetic_cleanup,
         row_plan_points: boundary_points,
         legs,

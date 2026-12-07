@@ -318,11 +318,11 @@ fn projected_drops(
   facts: &BodyFacts, effects: &ReferenceEffects<'_, '_>, loan: usize,
 ) -> Option<BTreeMap<(usize, Occurrence), DroppedFieldLoan>> {
   let mut drops = facts.rows.iter().flat_map(|row| &row.facts).filter_map(|ev| {
-    let Fact::Drop { ref path, at_reassign: true, how, .. } = ev.fact else { return None };
+    let Fact::Drop { at_reassign: true, how, .. } = ev.fact else { return None };
     facts.reassign_drop_loans.get(&ev.location)?.contains(&loan)
-      .then_some((ev, path, how == "drops_if_init"))
+      .then_some((ev, how == "drops_if_init"))
   });
-  let (drop, parent, conditional) = drops.next().filter(|(first, ..)|
+  let (drop, conditional) = drops.next().filter(|(first, ..)|
     drops.all(|(other, ..)| first.occurrence == other.occurrence))?;
   let mut fields = effects.ends(loan).filter(|end| end.release && end.fact.location == drop.location)
     .flat_map(|end| &end.fact.end_places).filter(|place|
@@ -339,7 +339,7 @@ fn projected_drops(
     } else {
       return None;
     };
-    result.insert(end.key(), DroppedFieldLoan { field: field.name.clone(), holder: parent.clone(), replacement });
+    result.insert(end.key(), DroppedFieldLoan { #[cfg(test)] field: field.name.clone(), replacement });
   }
   result.values().any(|drop| drop.replacement.is_none()).then_some(result)
 }

@@ -747,6 +747,11 @@ pub(crate) fn exit_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::d
         fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
             use rustc_hir::ExprKind;
             let exit = match e.kind {
+                // (not the `break` a `for` / `while` loop desugars to: no
+                // `break` is written there. A `?` in a `try` block breaks
+                // out of the block, and stays an exit.)
+                ExprKind::Break(..) if matches!(e.span.desugaring_kind(),
+                    Some(rustc_span::DesugaringKind::ForLoop | rustc_span::DesugaringKind::WhileLoop)) => None,
                 ExprKind::Break(dest, _) => Some(match dest.target_id.ok().map(|t| self.tcx.hir_node(t)) {
                     Some(rustc_hir::Node::Expr(rustc_hir::Expr { kind: ExprKind::Loop(..), .. })) => Exit::BreakLoop,
                     _ => Exit::BreakBlock,
@@ -758,7 +763,8 @@ pub(crate) fn exit_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::d
                 _ => None,
             };
             if let Some(exit) = exit {
-                let line = self.tcx.sess.source_map().lookup_char_pos(e.span.lo()).line;
+                // (An exit a macro writes is on the macro call's line.)
+                let line = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo()).line;
                 let row = self.out.entry(line).or_default();
                 if !row.contains(&exit) { row.push(exit); }
             }
@@ -843,7 +849,7 @@ pub(crate) fn arm_labels(
     let mut out = BTreeMap::new();
     for switch in &facts.switches {
         let Some(branch) = switch.branch else { continue };
-        let key = format!("{:?}", branch.local_id);
+        let key = crate::facts::draw_model::branch_key(branch);
         if out.contains_key(&key) { continue; }
         let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
         let labels = match expr.kind {
@@ -879,13 +885,13 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
                 else { return None };
             Some(format!("{outcome} `?` at L{}:C{}", pos.line, pos.col.0 + 1))
         }).collect();
-        if let Some(names) = names { labels.insert(format!("{:?}", branch.local_id), names); }
+        if let Some(names) = names { labels.insert(crate::facts::draw_model::branch_key(branch), names); }
     }
     // (A macro's own branch, `assert_eq!`'s `if`, is no path the student
     // wrote: it has no label.)
     for branch in facts.switches.iter().filter_map(|s| s.branch)
         .chain(facts.legs.samples.iter().flat_map(|s| s.leg.iter().map(|a| a.branch))) {
-        if crate::facts::draw_model::is_macro_expansion(tcx.hir_span(branch)) { labels.remove(&format!("{:?}", branch.local_id)); }
+        if crate::facts::draw_model::is_macro_expansion(tcx.hir_span(branch)) { labels.remove(&crate::facts::draw_model::branch_key(branch)); }
     }
     labels
 }
@@ -897,7 +903,7 @@ fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFact
     let mut entries: BTreeMap<String, BTreeMap<usize, BTreeSet<BasicBlock>>> = BTreeMap::new();
     for switch in &facts.switches {
         let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
-        entries.entry(format!("{:?}", branch.local_id)).or_default().entry(arm).or_default().insert(switch.edge.successor);
+        entries.entry(crate::facts::draw_model::branch_key(branch)).or_default().entry(arm).or_default().insert(switch.edge.successor);
     }
     let mut out = BTreeMap::new();
     for (key, arms) in entries {
@@ -947,7 +953,7 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
             let (PatKind::TupleStruct(ref path, _, _) | PatKind::Struct(ref path, _, _)) = arm.pat.kind else { return None };
             let variant = adt.variant_of_res(typeck.qpath_res(path, arm.pat.hir_id));
             tcx.is_lang_item(variant.def_id, LangItem::ControlFlowContinue).then_some(i)
-        }).and_then(|i| labels.get(&format!("{:?}", branch.local_id))?.get(i)) else { continue };
+        }).and_then(|i| labels.get(&crate::facts::draw_model::branch_key(branch))?.get(i)) else { continue };
         // The MIR's own edge: the `ControlFlow` discriminant switch sends
         // `Continue` (variant 0) to its target.
         let switch_block = switch.edge.switch.block;
@@ -1129,7 +1135,7 @@ pub(crate) fn fieldless_arms(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::f
         for (index, arm) in arms.iter().enumerate() {
             if let PatKind::Expr(PatExpr { kind: PatExprKind::Path(QPath::Resolved(_, path)), .. }) = arm.pat.kind {
                 if matches!(path.res, Res::Def(DefKind::Ctor(_, CtorKind::Const), _)) {
-                    out.insert((format!("{:?}", branch.local_id), index));
+                    out.insert((crate::facts::draw_model::branch_key(branch), index));
                 }
             }
         }
@@ -1397,7 +1403,7 @@ pub(crate) fn single_body<'tcx>(
 ) -> SingleBody {
     let function = FunctionStart { body: def_id.to_def_id(), line: fn_line };
     let model = BodyModel::build(tcx, body, bwf, facts, table, function, shared);
-    let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b))).collect();
+    let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (crate::facts::draw_model::branch_key(b), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
     let mut out = SingleBody {
         drops: scope::DropFacts::new(tcx, body, facts, &model.never_returning),
@@ -1410,7 +1416,7 @@ pub(crate) fn single_body<'tcx>(
         arm_labels: arm_labels(tcx, facts),
         macro_branches: facts.switches.iter().filter_map(|s| s.branch)
             .filter(|branch| matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e) if e.span.from_expansion()))
-            .map(|branch| format!("{:?}", branch.local_id)).collect(),
+            .map(|branch| crate::facts::draw_model::branch_key(branch)).collect(),
         path_labels: path_labels(tcx, facts),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
@@ -14131,13 +14137,14 @@ fn render_with(
             painted.branch_cols.extend(segments.iter().filter(|s| (s.p1.0 - s.p2.0).abs() <= 0.5).map(|s| (s.p1, s.p2)));
             let arm = place.plan.lanes[&lane].arm.as_ref().expect("an arm lane");
             let branch = &plan[&arm.branch];
-            let own = branch.arms.iter().find(|a| a.index == arm.index).expect("a reserved arm");
+            let Some(own) = branch.arms.iter().find(|a| a.index == arm.index) else { continue };
+            let Ok(branch_id) = arm.branch.parse() else { continue };
             segments.sort_by(|a, b| a.p1.1.total_cmp(&b.p1.1).then(a.p2.1.total_cmp(&b.p2.1)));
             let own_y = own.rows.and_then(|(lo, hi)| Some((y_of(lo)?.1 as f64, y_of(hi)?.1 as f64)));
             let stop_at = exits_at.get(&lane).filter(|&&row| !at.contains_key(&(lane.clone(), row)))
                 .and_then(|&row| Some((anchors.x_of(&lane), anchors.on_lane(&lane, y_of(row)?.1) as f64)));
             let paint = layout::ArmPaint {
-                rap, hash, branch: arm.branch.parse().expect("model HIR local id"), arm: arm.index, own_y,
+                rap, hash, branch: branch_id, arm: arm.index, own_y,
                 split_row: branch.fork.and_then(|row| y_of(row)).map_or(0.0, |(_, y)| y as f64),
                 row_lines: Some(&vd.row_lines), stop_at, unreachable: false,
             };
@@ -15923,7 +15930,7 @@ fn temp_drop_paths(tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::
     let mut hirs: BTreeMap<String, rustc_hir::HirId> = BTreeMap::new();
     for s in &facts.switches {
         let (Some(branch), Some(arm)) = (s.branch, s.arm) else { continue };
-        let key = format!("{:?}", branch.local_id);
+        let key = crate::facts::draw_model::branch_key(branch);
         if !labels.contains_key(&key) || macro_branches.contains(&key) { continue; }
         hirs.insert(key.clone(), branch);
         entries.entry(key).or_default().entry(arm).or_default().push(s.edge.successor);

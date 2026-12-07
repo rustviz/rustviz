@@ -374,7 +374,16 @@ pub(crate) struct Flow<'a, 'tcx> {
     /// Memoized value queries (place, location, contents?) and those in progress.
     memo: RefCell<BTreeMap<(PlaceKey, Location, u64), Provenance<'tcx>>>,
     active: RefCell<BTreeSet<(PlaceKey, Location, u64)>>,
+    /// The projection lengths of the value queries in progress, per
+    /// (local, location, stop set). A query that re-enters one of them with
+    /// a longer projection is following a value around a loop one lap
+    /// further (`cur = (*cur).next` on a `Box`-linked list: `cur`, then
+    /// `(*((cur as Some).0)).next`, ...), so the key alone never repeats.
+    active_roots: RefCell<BTreeMap<(Local, Location, u64), Vec<usize>>>,
 }
+
+/// A backstop on nested value queries, past the lap guard in `Flow::value`.
+const MAX_VALUE_DEPTH: usize = 256;
 
 /// The successors a block's terminator takes at runtime: the real target
 /// of a borrowck-only edge, the taken target of a switch on a constant,
@@ -502,6 +511,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let mut flow = Self {
             tcx, body, defs, made, returns, entry: BTreeMap::new(), runs,
             memo: RefCell::new(BTreeMap::new()), active: RefCell::new(BTreeSet::new()),
+            active_roots: RefCell::new(BTreeMap::new()),
         };
         // The fixed point, in reverse postorder.
         let order: Vec<BasicBlock> = body.basic_blocks.reverse_postorder().iter().copied()
@@ -664,6 +674,16 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let key = (place_key(place), at, stop.key());
         if let Some(done) = self.memo.borrow().get(&key) { return done.clone(); }
         if !self.active.borrow_mut().insert(key.clone()) { return Provenance::unknown(Unknown::Cycle); }
+        let root = (place.local, at, key.2);
+        let laps = {
+            let roots = self.active_roots.borrow();
+            roots.get(&root).is_some_and(|lens| lens.iter().any(|&l| l < place.projection.len()))
+        };
+        if laps || self.active.borrow().len() > MAX_VALUE_DEPTH {
+            self.active.borrow_mut().remove(&key);
+            return Provenance::unknown(Unknown::Cycle);
+        }
+        self.active_roots.borrow_mut().entry(root).or_default().push(place.projection.len());
         let result = match self.supplying(place, at) {
             Err(why) => Provenance::unknown(why),
             Ok(defs) => {
@@ -677,6 +697,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             }
         };
         self.active.borrow_mut().remove(&key);
+        if let Some(lens) = self.active_roots.borrow_mut().get_mut(&root) { lens.pop(); }
         self.memo.borrow_mut().insert(key, result.clone());
         result
     }

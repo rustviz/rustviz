@@ -1,4 +1,4 @@
-//! Single-source drawing model, built in shadow (round A1 of
+//! Single-source drawing model (designed in round A1 of
 //! `docs/rustviz3/single-source-drawing.md`).
 //!
 //! For each function, place and control-flow leg, the model lists the
@@ -11,8 +11,8 @@
 //! `StateTable::transitions`, whose `marked` / `receipt` callbacks come
 //! from walk events.
 //!
-//! Nothing draws from the model yet. `RV3_DRAW_MODEL_CENSUS` compares it
-//! with the walk's dots (`census`), and reports the fact holes it finds.
+//! The single-source renderer (`svg_frontend/single.rs`) draws from it:
+//! `single_body` builds one model per drawn body.
 use super::legs::{Boundary as LegBoundary, Sample};
 use super::table::{DrawKey, FunctionStart, Init, RowCell, RowPlanColumn, StateTable};
 use super::{BodyFacts, DropRoute, EndPlace, EndProjection, Ev, Fact, LoanInfo, Occurrence, SegmentPoint, SourceArm, TransientPlace};
@@ -22,6 +22,40 @@ use rustc_middle::ty::TyCtxt;
 use rustc_utils::BodyExt;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The model's debugging switches, read from the environment once (they
+/// were read inside the per-place and per-switch loops): `RV3_LANE_DEBUG`,
+/// `RV3_*_DUMP` and `RV3_*_CENSUS` print to stderr; `RV3_DRAW_MODEL_DUMP`
+/// names a place (`name`, or `name*`).
+pub(crate) struct DebugSwitches {
+    pub lane: bool,
+    pub site_census: bool,
+    pub route_dump: bool,
+    pub flow_dump: bool,
+    pub arrow_dump: bool,
+    pub site_dump: bool,
+    pub instance_dump: bool,
+    pub seam_census: bool,
+    pub model_dump: Option<String>,
+}
+
+pub(crate) fn debug() -> &'static DebugSwitches {
+    static SWITCHES: std::sync::OnceLock<DebugSwitches> = std::sync::OnceLock::new();
+    SWITCHES.get_or_init(|| {
+        let on = |name: &str| std::env::var_os(name).is_some();
+        DebugSwitches {
+            lane: on("RV3_LANE_DEBUG"),
+            site_census: on("RV3_SITE_CENSUS"),
+            route_dump: on("RV3_ROUTE_DUMP"),
+            flow_dump: on("RV3_FLOW_DUMP"),
+            arrow_dump: on("RV3_ARROW_DUMP"),
+            site_dump: on("RV3_SITE_DUMP"),
+            instance_dump: on("RV3_INSTANCE_DUMP"),
+            seam_census: on("RV3_SEAM_CENSUS"),
+            model_dump: std::env::var("RV3_DRAW_MODEL_DUMP").ok(),
+        }
+    })
+}
 
 #[path = "transfers.rs"]
 pub(crate) mod transfers;
@@ -1099,11 +1133,13 @@ fn arrow_instances(
         _ => true,
     };
     let mut out: Vec<ArrowInstance> = Vec::new();
+    // (Each record's release kind, once: not per arrow.)
+    let record_kinds: Vec<_> = records.iter().map(|r| release_kind(records, ends, &r.arrow)).collect();
     for (index, arrow) in arrows.iter().enumerate() {
         let kind = release_kind(records, ends, arrow);
         let mine: Vec<usize> = (0..records.len()).filter(|&i| match (&records[i].arrow, arrow) {
             (Arrow::Release { holder: h1, lender: l1, row: r1, .. }, Arrow::Release { holder: h2, lender: l2, row: r2, .. }) =>
-                h1 == h2 && l1 == l2 && r1 == r2 && release_kind(records, ends, &records[i].arrow) == kind,
+                h1 == h2 && l1 == l2 && r1 == r2 && record_kinds[i] == kind,
             (a, b) => a == b,
         }).collect();
         // (Components of the `one` relation; the instances in execution order.)
@@ -1689,7 +1725,7 @@ impl Routes {
         // (A returning arm of a `?`'s own match is that `?`'s early return:
         // the exit written is the `?`, task C.)
         let tried: Vec<usize> = (0..self.exits.len()).filter(|&i| returning && self.exits[i].0.kind == ExitKind::Try
-            && arm.rsplit_once('.').is_some_and(|(branch, _)| format!("{:?}", self.exits[i].0.hir.local_id) == branch)).collect();
+            && arm.rsplit_once('.').is_some_and(|(branch, _)| crate::facts::draw_model::branch_key(self.exits[i].0.hir) == branch)).collect();
         match (&written[..], &tried[..]) {
             ([exit], _) | ([], [exit]) => Some(self.route_of(*exit)),
             _ if returning => Some(Route { kind: None, site: None, row, written: None, leaves_fn: true, leaves: Vec::new(), outlived: false }),
@@ -3048,7 +3084,9 @@ impl Default for ModelBoundary {
 /// (`{:?}` of the branch's local id), as leg labels and `branch_rows` name
 /// it. Only branches of two arms or more (`decided_sample`).
 pub(crate) fn branch_key(branch: rustc_hir::HirId) -> String {
-    format!("{:?}", branch.local_id)
+    // (The local id's number, not its `Debug` text, which a nightly may
+    // change; `arm_branch_id` reads it back.)
+    branch.local_id.as_u32().to_string()
 }
 
 /// A compiler arm as the model's typed arm.
@@ -3799,7 +3837,7 @@ pub(crate) fn lane_plan(
         lanes_of.push((key, lane));
     }
     let branches: &BTreeMap<String, PlaceBranch> = branches;
-    if std::env::var_os("RV3_LANE_DEBUG").is_some() {
+    if debug().lane {
         let st = |p: &Option<Permission>| p.as_ref().map_or("-".to_string(), |p| format!("{}{}{}{}{}", p.init, if p.partial { "P" } else { "" }, if p.shared { "S" } else { "" }, if p.mutable { "M" } else { "" },
             match p.reference_live { Some(true) => "+", Some(false) => "~", None => "" }));
         for (leg, points) in per_leg {
@@ -4125,7 +4163,7 @@ pub(crate) fn lane_plan(
         // to the arm's first. (Not for a guarded arm's attempt reached
         // through a sibling of the same branch, `k.0/k.1`: its edge leaves
         // that sibling's test, not the sibling's rows.)
-        let (key, _) = leg_arm_list(leg).last().cloned().expect("an arm");
+        let Some((key, _)) = leg_arm_list(leg).last().cloned() else { continue };
         let through_sibling = leg_arm_list(leg).iter().filter(|(b, _)| *b == key).count() > 1;
         let fork = branches.get(&key).and_then(|b| b.fork).filter(|f| *f <= first.row).unwrap_or(first.row.saturating_sub(1));
         if let Some(prev) = ancestors.iter().filter(|_| !through_sibling).find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= fork && o.row < first.row.max(1))) {
@@ -4448,7 +4486,7 @@ pub(crate) fn lane_plan(
         }
         let tied: Vec<usize> = held_by.iter().copied().filter(|&i| rank(i, *row, held_by) == best).collect();
         let chosen = tied.iter().copied().find(|&i| held.get(lane).is_some_and(|&h| runs[h].leg == runs[i].leg)).unwrap_or(tied[0]);
-        if std::env::var_os("RV3_LANE_DEBUG").is_some() {
+        if debug().lane {
             let st = |p: &Permission| format!("{}{}{}{}{}", p.init, if p.partial { "P" } else { "" }, if p.shared { "S" } else { "" }, if p.mutable { "M" } else { "" },
                 match p.reference_live { Some(true) => "+", Some(false) => "~", None => "" });
             let r = &runs[chosen];
@@ -4777,30 +4815,6 @@ pub(crate) struct IdentityCensus {
     /// Arrow records with an endpoint that is no displayed column, call or
     /// caller (the model's, before any routing).
     pub endpoints_unresolved: usize,
-}
-
-impl IdentityCensus {
-    pub(crate) fn add(&mut self, other: &Self) {
-        self.effects += other.effects;
-        self.with_place += other.with_place;
-        self.with_loan += other.with_loan;
-        self.untyped += other.untyped;
-        self.with_edge += other.with_edge;
-        self.checked_only += other.checked_only;
-        self.cleanup += other.cleanup;
-        self.with_cells += other.with_cells;
-        self.without_cells += other.without_cells;
-        self.structural_boundaries += other.structural_boundaries;
-        self.arrows += other.arrows;
-        self.arrows_with_effect += other.arrows_with_effect;
-        self.call_parts += other.call_parts;
-        self.call_parts_described += other.call_parts_described;
-        self.alternatives += other.alternatives;
-        for (why, n) in &other.contents { *self.contents.entry(why.clone()).or_default() += n; }
-        for (class, n) in &other.provenance { *self.provenance.entry(*class).or_default() += n; }
-        for (class, n) in &other.reference_provenance { *self.reference_provenance.entry(*class).or_default() += n; }
-        self.endpoints_unresolved += other.endpoints_unresolved;
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -6939,7 +6953,7 @@ impl BodyModel {
         // (RV3_SITE_CENSUS: every fact effect, with its source row, so the
         // census can tell an effect no mark binds from a clause with no
         // MIR effect.)
-        let census = std::env::var_os("RV3_SITE_CENSUS").is_some();
+        let census = debug().site_census;
         let mut drop_records = Vec::new();
         for row in &facts.rows {
             for ev in &row.facts {
@@ -9129,7 +9143,7 @@ impl BodyModel {
             if data.is_cleanup { continue; }
             let TerminatorKind::SwitchInt { .. } = data.terminator().kind else { continue };
             let at = body.terminator_loc(block);
-            let dbg = std::env::var("RV3_DRAW_MODEL_DUMP").is_ok();
+            let dbg = debug().model_dump.is_some();
             if facts.switches.iter().any(|s| s.edge.switch == at && s.branch.is_some()) { continue; }
             let hir = body.location_to_hir_id(at);
             let short = std::iter::once((hir, tcx.hir_node(hir))).chain(tcx.hir_parent_iter(hir)).take(4).find_map(|(_, node)| match node {
@@ -9424,7 +9438,7 @@ impl BodyModel {
             let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some());
             let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end).filter(|_| !cut)
                 .map(|join| join_below_arms(*branch, join, &arm_ends, &end_rows));
-            branch_rows.insert(format!("{:?}", branch.local_id), (Some(*fork), join));
+            branch_rows.insert(crate::facts::draw_model::branch_key(*branch), (Some(*fork), join));
         }
         for (branch, _) in &fork_rows {
             let arms = match tcx.hir_node(*branch) {
@@ -9533,7 +9547,7 @@ impl BodyModel {
         for e in &mut exit_points {
             if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(exec::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
         }
-        if std::env::var_os("RV3_ROUTE_DUMP").is_some() {
+        if debug().route_dump {
             let loc = |l: &rustc_middle::mir::Location| format!("{l:?}");
             let locs = |ls: &BTreeSet<rustc_middle::mir::Location>| ls.iter().map(loc).collect::<Vec<_>>().join(",");
             eprintln!("RV3_ROUTE fn {body_name} line {} acyclic {} loops {}", function.line, exec_order.acyclic,
@@ -9719,7 +9733,7 @@ impl BodyModel {
             };
             let mut contents: BTreeMap<_, _> = observations.iter().map(|(key, points)| {
                 let (contents, targets, raw) = resolve(points);
-                if std::env::var_os("RV3_FLOW_DUMP").is_some() {
+                if debug().flow_dump {
                     eprintln!("FLOW {} {key:?} at {points:?} {column:?} -> {contents:?} {raw:?}", model.name);
                 }
                 *identity.contents.entry(contents.as_ref().err().copied().unwrap_or("known").to_owned()).or_default() += 1;
@@ -10146,7 +10160,7 @@ impl BodyModel {
         }
         writes.sort();
         writes.dedup();
-        if std::env::var_os("RV3_ARROW_DUMP").is_some() {
+        if debug().arrow_dump {
             for end in &end_occurrences {
                 if let Ok(json) = serde_json::to_string(end) { eprintln!("END {json}"); }
             }
@@ -10296,7 +10310,7 @@ impl BodyModel {
             if let Ok(all) = definitions.as_mut() { all.sort(); all.dedup(); }
             arena.sites[i].value = Some(sites::ValueId { place, definitions });
         }
-        if std::env::var_os("RV3_SITE_DUMP").is_some() {
+        if debug().site_dump {
             eprintln!("RV3_SITE_DUMP {}:{} {}", function.body.index.as_u32(), tcx.def_path_str(function.body), serde_json::to_string(&arena).unwrap_or_default());
         }
         // Task E: each record's source stores (`ArrowRecord::source_stores`):
@@ -10369,7 +10383,7 @@ impl BodyModel {
         let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &locations, &rpo);
         let record_exec = arrow_records.iter().map(|r| r.at.as_ref().and_then(|a| locations.get(a))
             .map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index))).collect();
-        if std::env::var_os("RV3_INSTANCE_DUMP").is_some() {
+        if debug().instance_dump {
             for i in &arrow_instances {
                 let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
                 eprintln!("RV3_INSTANCE {} {:?} {}/{} {ats:?}", tcx.def_path_str(function.body), arrows[i.arrow], i.slot, i.of);
@@ -10936,12 +10950,12 @@ impl BodyModel {
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
             let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
             if content_changed && matches!(selection, Selection::SamePermission | Selection::Unchanged | Selection::Lifetime) { selection = Selection::Unexplained; }
-            if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == format!("{name}*")) {
+            if debug().model_dump.as_deref().is_some_and(|v| v.strip_suffix('*') == Some(&name[..])) {
                 eprintln!("DUMPALL {name} #{index} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?}->{:?} {:?} content {:?} -> {:?} effect {}", sample.row,
                     sample.boundary, sample.input, sample.output, before.as_ref().map(|p| p.init), after.as_ref().map(|p| p.init), effects,
                     input.map(|a| content(a.cell)), output.map(|b| content(b.cell)), sample.effect);
             }
-            if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) && (key_changed || !effects.is_empty()) {
+            if debug().model_dump.as_deref().is_some_and(|v| v == &name[..]) && (key_changed || !effects.is_empty()) {
                 eprintln!("DUMP {name} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?} {:?}", sample.row,
                     sample.boundary, sample.input, sample.output, effects, selection);
             }
@@ -10996,7 +11010,7 @@ impl BodyModel {
         // before): their leg, row and route.
         let mut passing: Vec<(String, usize, Route)> = Vec::new();
         // A function exit ends every place that still has a cell there.
-        if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == format!("{name}*")) {
+        if debug().model_dump.as_deref().is_some_and(|v| v.strip_suffix('*') == Some(&name[..])) {
             for (row, leg, point) in terminals {
                 eprintln!("DUMPALL {name} terminal row {row} leg [{}] {point:?} cell {}", leg_label(leg), table.row_plan_cell(function, column, *point).is_some());
             }
@@ -11191,13 +11205,13 @@ impl BodyModel {
                 forked_keys.insert(branch_key(*branch));
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
                 joins.push(join);
-                arm_joins.push(join.or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(_, j)| *j)));
+                arm_joins.push(join.or_else(|| branch_rows.get(&crate::facts::draw_model::branch_key(*branch)).and_then(|(_, j)| *j)));
                 // The fork and join are dots of this place's own.
                 // (lfN, R9/D29: a branch with no switch fact of its own, a
                 // `?`'s match, forks on the row the branch's rows give it, as
                 // its join falls back to them: a fork is a mark.)
                 let fork = fork_rows.iter().find(|(b, _)| b == branch).map(|(_, row)| *row)
-                    .or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(f, _)| *f));
+                    .or_else(|| branch_rows.get(&crate::facts::draw_model::branch_key(*branch)).and_then(|(f, _)| *f));
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
@@ -11401,7 +11415,7 @@ impl BodyModel {
             points.insert(at, Observation { row, state: cell, at: point_locations(point).first().copied(), site });
             cell_after.entry((label, row)).or_insert(CellRef::Point(point));
         }
-        if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) {
+        if debug().model_dump.as_deref().is_some_and(|v| v == &name[..]) {
             for (label, points) in &per_leg {
                 eprintln!("DUMP {name} leg [{label}] points {:?}", points.iter().map(|o| (o.row, o.state.as_ref().map(|p| p.init))).collect::<Vec<_>>());
             }
@@ -11681,7 +11695,10 @@ impl BodyModel {
                             if let Some(fs) = first_state.filter(|fs| fork_cell.as_ref().is_none_or(|fc| !gains(fs, fc))) {
                                 let later = points.iter().filter(|o| o.row > first).find(|o| o.state.as_ref().is_some_and(|s| gains(s, &fs)));
                                 let borrowed = |row: usize| boundaries.iter().any(|b| b.leg == *leg && b.row >= first && b.row <= row && b.effects.contains(&EffectKind::Borrow));
-                                if let Some(ls) = later.filter(|o| !borrowed(o.row) && fork_cell.as_ref().is_none_or(|fc| !gains(o.state.as_ref().unwrap(), fc) || true))
+                                // (Where the later state gains a loan over the fork's too:
+                                // the borrow checker's imaginary way in from the earlier
+                                // guard brings it even then; `match_guard_assigns_ref_603`.)
+                                if let Some(ls) = later.filter(|o| !borrowed(o.row))
                                     .and_then(|o| o.state.clone()).filter(|ls| (ls.init, ls.partial) == (fs.init, fs.partial)) {
                                     entering = vec![fs, ls];
                                     imaginary = true;
@@ -11716,7 +11733,7 @@ impl BodyModel {
                 }
             }
         }
-        if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LANE_PLACE {name} {} body {}", function.line, function.body.index.as_u32()); }
+        if debug().lane { eprintln!("RV3_LANE_PLACE {name} {} body {}", function.line, function.body.index.as_u32()); }
         // (D15: the rows whose code never runs, `BodyFacts::dead_lines`,
         // and those with code that runs.)
         let span = lane_points.values().flatten().map(|o| o.row).min().zip(lane_points.values().flatten().map(|o| o.row).max());
@@ -11985,7 +12002,7 @@ impl BodyModel {
                 // brace (D13, D30), so only where the run reaching the brace
                 // owns a whole value: not a temporary whose payload a pattern
                 // moved out.)
-                if std::env::var_os("RV3_LANE_DEBUG").is_some() {
+                if debug().lane {
                     eprintln!("RV3_LOOP_END {name} lane {lane:?} end {} span {}..{} {} marked {marked} ended {ended} ends {}", lp.end, span.from, span.to, span.state.init, lp.ends);
                 }
                 if marked || ended || span.state.init != "own" { continue; }
@@ -11995,7 +12012,7 @@ impl BodyModel {
                 boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, sites: vec![site], ..Default::default() });
             }
         }
-        if std::env::var_os("RV3_SEAM_CENSUS").is_some() {
+        if debug().seam_census {
             for (lane, l) in &lanes {
                 for (i, sp) in l.spans.iter().enumerate() {
                     if sp.arrival != Arrival::Seam || i > 0 && l.spans[i - 1].to == sp.from { continue; }
@@ -12070,130 +12087,6 @@ pub(crate) fn plan_gaps(place: &PlaceModel) -> Vec<(&'static str, &'static str, 
         }
     }
     out
-}
-
-// ---------------------------------------------------------------------------
-// The shadow comparator (`RV3_DRAW_MODEL_CENSUS`).
-// ---------------------------------------------------------------------------
-
-pub(crate) fn census_enabled() -> bool {
-    std::env::var_os("RV3_DRAW_MODEL_CENSUS").is_some()
-}
-
-#[derive(Default, Serialize)]
-struct Census {
-    /// Walk dots on a model place's row with no model boundary there, by
-    /// the dot's kinds.
-    walk_only: BTreeMap<String, usize>,
-    /// Model boundaries with no walk dot, by the boundary's effects (or
-    /// "state" for a state change with no effect).
-    model_only: BTreeMap<String, usize>,
-    matched: usize,
-    /// Walk dots on a row where the place has no model cell at all.
-    holes_under_walk_dots: usize,
-    /// Rows where a place's cell vanishes between two cells with a value.
-    fact_holes: usize,
-    /// Unobserved ranges inside places' extents, over every leg.
-    unobserved: usize,
-    unplaced: BTreeMap<String, usize>,
-    /// Samples per selection class, over every place.
-    selections: BTreeMap<Selection, usize>,
-    /// Changed samples each attachment rule made effects.
-    attachments: BTreeMap<Attachment, usize>,
-    effects: usize,
-    placed: usize,
-    not_drawn: usize,
-    items: Vec<(&'static str, String, usize, String)>,
-    /// M0's identity census, summed over the bodies.
-    identity: IdentityCensus,
-}
-
-/// Compare the models with the walk's dots in the rendered timeline and
-/// print one JSON line to stderr. Rows are source lines; a dot's column is
-/// its ID's name without the `#n` of a repeated column.
-pub(crate) fn census(models: &[BodyModel], timeline_svg: &str, synthetic_places: &BTreeMap<u64, TransientPlace>) {
-    let mut dots: BTreeMap<(String, usize), BTreeSet<String>> = BTreeMap::new();
-    for id in timeline_svg.split("data-rv-id=\"").skip(1).filter_map(|rest| rest.split('"').next()) {
-        let Some((column, rest)) = id.split_once("@L") else { continue };
-        let Some((row, rest)) = rest.split_once(':') else { continue };
-        let Some(kinds) = rest.strip_prefix("dot:") else { continue };
-        let Ok(row) = row.parse::<usize>() else { continue };
-        let column = column.split_once('#').map_or(column, |(name, _)| name);
-        dots.entry((column.to_owned(), row)).or_default().insert(kinds.to_owned());
-    }
-    let mut out = Census::default();
-    for model in models {
-        out.identity.add(&model.identity);
-        out.effects += model.coverage.effects;
-        out.placed += model.coverage.placed;
-        out.not_drawn += model.coverage.not_drawn;
-        for u in &model.coverage.unplaced {
-            *out.unplaced.entry(format!("{:?}: {}", u.kind, u.reason)).or_default() += 1;
-            out.items.push(("unplaced", u.place.clone(), u.row, format!("{:?}: {}", u.kind, u.reason)));
-        }
-        for (name, place) in &model.places {
-            for (selection, n) in &place.selections { *out.selections.entry(*selection).or_insert(0) += n; }
-            for (rule, n) in &place.attachments { *out.attachments.entry(*rule).or_insert(0) += n; }
-            for row in &place.unexplained {
-                out.items.push(("unexplained", name.clone(), *row, String::new()));
-            }
-            out.fact_holes += place.holes.len();
-            out.unobserved += place.unobserved.values().map(Vec::len).sum::<usize>();
-            for row in &place.holes {
-                out.items.push(("fact_hole", name.clone(), *row, String::new()));
-            }
-            let boundary_rows: BTreeMap<usize, &ModelBoundary> = place.boundaries.iter().map(|b| (b.row, b)).collect();
-            let cell_rows: BTreeSet<usize> = place.legs.values().flatten().flat_map(|i| i.from..=i.to)
-                .chain(place.boundaries.iter().map(|b| b.row)).collect();
-            for ((column, row), kinds) in dots.range((name.clone(), model.first_line)..=(name.clone(), model.last_line)) {
-                debug_assert_eq!(column, name);
-                let kinds = kinds.iter().cloned().collect::<Vec<_>>().join("|");
-                if boundary_rows.contains_key(row) {
-                    out.matched += 1;
-                } else if !cell_rows.contains(row) {
-                    out.holes_under_walk_dots += 1;
-                    out.items.push(("hole_under_walk_dot", name.clone(), *row, kinds));
-                } else {
-                    *out.walk_only.entry(kinds.clone()).or_default() += 1;
-                    out.items.push(("walk_only", name.clone(), *row, kinds));
-                }
-            }
-            for (row, boundary) in boundary_rows {
-                if dots.contains_key(&(name.clone(), row)) { continue; }
-                let kind = if boundary.selection == Selection::Unexplained { "unexplained".to_owned() }
-                    else if boundary.effects.is_empty() { boundary.structure.to_owned() }
-                    else { boundary.effects.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join("+") };
-                *out.model_only.entry(kind.clone()).or_default() += 1;
-                out.items.push(("model_only", name.clone(), row, format!("{kind} ({})", boundary.structure)));
-            }
-        }
-    }
-    if let Ok(json) = serde_json::to_string(&out) {
-        eprintln!("RV3_DRAW_MODEL_CENSUS {json}");
-    }
-    // The model's effects in the annotation census's `RV3_EFF` layout, for
-    // the clause-coverage report run over the model instead of raw facts.
-    if std::env::var_os("RV3_DRAW_MODEL_EFF").is_some() {
-        // A synthetic column's label, as the walk registered it (the
-        // header's `data-hash` names the column; the row layout its place).
-        let labels: BTreeMap<String, String> = header_labels(timeline_svg).into_iter()
-            .filter_map(|(hash, label)| Some((synthetic_name(synthetic_places.get(&hash)?), label))).collect();
-        for model in models {
-            for e in &model.effects {
-                let place = labels.get(&e.place).or_else(|| labels.get(e.place.split(['.', '[']).next().unwrap_or(&e.place)))
-                    .unwrap_or(&e.place);
-                eprintln!("RV3_MEFF\t{}\t{}\t{}\t{}\t{}\t{}", model.fn_line, e.row, place, e.kind, e.hir, e.ancestors.join(","));
-            }
-        }
-    }
-}
-
-/// Column headers in a timeline SVG: `data-hash` to `data-rv-var`.
-fn header_labels(svg: &str) -> Vec<(u64, String)> {
-    svg.split('<').filter(|tag| tag.contains("data-rv-kind=\"header\"")).filter_map(|tag| {
-        let attr = |name: &str| tag.split(&format!("{name}=\"")).nth(1)?.split('"').next().map(str::to_owned);
-        Some((attr("data-hash")?.parse().ok()?, attr("data-rv-var")?))
-    }).collect()
 }
 
 #[cfg(test)]

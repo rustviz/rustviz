@@ -740,9 +740,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // notice how we generate new temporaries (_4 and _5)
     // Consequently, when we get the borrow data we see a borrow between (_5 and _2)
     // Which doesn't allow us to trace it back to the borrowed and assigned place in the source code (c, a)
+    /// Polonius' output for this body, computed once (the queries below
+    /// all read it).
+    pub(crate) fn polonius(&self) -> Option<&Output<RustcFacts>> {
+        self.polonius.get_or_init(|| self.bwf.input_facts.as_ref().map(|f| Output::compute(f, Algorithm::Naive, true))).as_ref()
+    }
+
     pub fn gather_borrow_data(&self, body_with_facts: &BodyWithBorrowckFacts<'tcx>) -> Vec<MIRBorrowData>{
-        // compute output facts using polonius
-        let p_output = Output::compute(&body_with_facts.input_facts.as_ref().unwrap(), Algorithm::Naive, true);
+        let p_output = self.polonius().expect("borrowck facts with Polonius input");
 
         // compute local to name map
         let loc_to_source_name = &self.raps.bindings.locals;
@@ -914,7 +919,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 }
             }
         }
-        let p_output = Output::compute(facts, Algorithm::Naive, true);
+        let Some(p_output) = self.polonius() else { return out };
         #[expect(clippy::disallowed_methods, clippy::iter_over_hash_type, reason = "collected into a BTreeSet")]
         for origins in p_output.origin_contains_loan_at.values() {
             for (origin, held) in origins.iter() {
@@ -939,7 +944,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     /// in.
     pub(crate) fn local_last_live_line(&self, local: Local, lines: (usize, usize)) -> Option<usize> {
         let bwf = self.bwf;
-        let p_output = Output::compute(bwf.input_facts.as_ref().unwrap(), Algorithm::Naive, true);
+        let p_output = self.polonius().expect("borrowck facts with Polonius input");
         #[expect(clippy::disallowed_methods, reason = "only takes the greatest line")]
         let last = p_output.var_live_on_entry.iter()
             .filter(|(_, vars)| vars.contains(&local))
@@ -1006,8 +1011,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 }
             }
         }
-        let facts = bwf.input_facts.as_ref()?;
-        let p_output = Output::compute(facts, Algorithm::Naive, true);
+        let p_output = self.polonius()?;
         let mut held: BTreeSet<Loan> = BTreeSet::new();
         #[expect(clippy::disallowed_methods, clippy::iter_over_hash_type, reason = "collected into a BTreeSet")]
         for origins in p_output.origin_contains_loan_at.values() {
@@ -1045,8 +1049,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             ty = self.field_ty_named(ty, f)?;
         }
         self.split_regions(ty, false, &mut own, &mut through, 0);
-        let facts = bwf.input_facts.as_ref()?;
-        let p_output = Output::compute(facts, Algorithm::Naive, true);
+        let p_output = self.polonius()?;
         let mut own_loans: BTreeSet<Loan> = BTreeSet::new();
         let mut through_loans: BTreeSet<Loan> = BTreeSet::new();
         #[expect(clippy::disallowed_methods, clippy::iter_over_hash_type, reason = "collected into BTreeSets")]

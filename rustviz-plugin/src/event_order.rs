@@ -2956,8 +2956,9 @@ pub(crate) struct AssignmentOccurrence {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DroppedFieldLoan {
+    /// The dropped field (read only by the #1778 unit test, `release_tests`).
+    #[cfg(test)]
     pub(crate) field: String,
-    pub(crate) holder: String,
     /// Whether this is a replacement drop, and whether it is conditional.
     pub(crate) replacement: Option<bool>,
 }

@@ -98,10 +98,9 @@ fn definition_step<'tcx>(body: &Body<'tcx>, pred: rustc_middle::mir::BasicBlock,
 
 /// Trace a receiver through references and the language's Deref protocol.
 /// An opaque call never supplies a guessed lender.
-fn receiver_column<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
+fn receiver_column<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, names: &super::places::Names<'tcx>,
     mut at: Location, mut place: Place<'tcx>, root: bool,
 ) -> Option<String> {
-    let names = super::places::Names::new(tcx, body);
     let mut seen = std::collections::HashSet::new();
     while seen.insert((at, place)) {
         if let Some((name, _, _)) = names.root(place) {
@@ -186,7 +185,7 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         let TerminatorKind::Call { args, .. } = &body[call.location.block].terminator().kind else { continue };
         let Some(receiver) = args.first().and_then(|a| a.node.place()) else { continue };
         let TyKind::Closure(def, args) = *receiver.ty(body, tcx).ty.kind() else { continue };
-        let Some(name) = receiver_column(tcx, body, call.location, receiver, false) else { continue };
+        let Some(name) = receiver_column(tcx, body, &names, call.location, receiver, false) else { continue };
         let mut fates = Vec::new();
         for (field, outcomes) in call.capture_fates.iter().enumerate() {
             // A by-reference field's fate describes the reference, not the
@@ -246,7 +245,7 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         if !standard { continue; }
         let Some(arg) = args.first().and_then(|a| a.node.place()) else { continue };
         let at = body.terminator_loc(bb);
-        if let Some(column) = receiver_column(tcx, body, at, arg, true) {
+        if let Some(column) = receiver_column(tcx, body, &names, at, arg, true) {
             guards.insert(destination.local, (at, column));
         }
     }
