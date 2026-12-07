@@ -519,3 +519,9 @@ value_if_arm_reads_then_yields_1410	CENSUS.RESULT	1	0
 # 'moved' reason; CENSUS.TRANSFER x2, the match guard's RefForGuard borrow of o (L54) and its end. Counted debt, not text it adds.
 vfix5_chain_operand_conditions	CENSUS.TRANSFER	2	0
 vfix5_chain_operand_conditions	OWN.C3	3	0
+# vfix7 (cx-rv3-vfix7): new fixtures carry a pre-existing gap, the same on intR13 (the probe-diff shows only the dead-region
+# wording changed): NOTE.LOOP for a loop wholly inside code that never runs (`while false`, a `loop`/`for` inside `if false`).
+# No one-pass note is drawn there; the dead-region note already says the loop never runs, so the rule likely shouldn't
+# apply (follow-up: exempt loops inside a dead region, as D58.4 exempts loops that draw nothing). Counted debt.
+vfix7_constant_dead_code_checked	NOTE.LOOP	1	0
+vfix7_unreachable_in_dead_region	NOTE.LOOP	3	0
