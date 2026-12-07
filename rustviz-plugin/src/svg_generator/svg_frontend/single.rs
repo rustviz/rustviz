@@ -16431,10 +16431,13 @@ fn render_with(
                     // the resource moved from first into the temporary": a
                     // value being built, `vec![first, next?]`; K5 marks that
                     // dot `owner_drop_if_try_returns`.)
-                    let k5 = exit_only.then(|| pending_dots.iter().find(|d| d.body == body.function.body.index && !d.dead
+                    let k5 = exit_only.then(|| pending_dots.iter().position(|d| d.body == body.function.body.index && !d.dead
                         && Some(d.row) == y_of(row).map(|p| p.0) && d.locals.iter().any(|l| temp_operands.contains(l))
-                        && d.events.contains(&"owner_drop_if_try_returns")).map(|d| d.var.clone())).flatten();
-                    if let Some(column) = k5 {
+                        && d.events.contains(&"owner_drop_if_try_returns"))).flatten();
+                    if let Some(index) = k5 {
+                        // (That mark states this drop: it carries its identity.)
+                        pending_dots[index].identity.extend(identity);
+                        let column = pending_dots[index].var.clone();
                         for d in &temp_records { contract::drop_target(&d.id, &column, line); }
                         continue;
                     }

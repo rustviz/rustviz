@@ -33050,7 +33050,9 @@ fn hidden_partial_exit_1904() {
     // MIR keeps exit's unwind edge; the (true) panic case is an unwind
     // note, stated only with RV_UNWIND_NOTES=1 (D41, cx-rv3-lfC); the
     // program-ending case drops nothing.
-    check_review_tip(&svg, "p.b@L8:dot:owner_go_out_of_scope", &["std::process::exit doesn't return here", "if it never ends or ends the program, p.b's resource is never dropped"], &["Its resource is dropped", "If it panics"]);
+    // (rgap, D69.4: process::exit ends the program and runs no destructor;
+    // migrated from the hedge "if it never ends or ends the program".)
+    check_review_tip(&svg, "p.b@L8:dot:owner_go_out_of_scope", &["`process::exit` ends the program here without running any destructor, so p.b's resource is never dropped"], &["Its resource is dropped", "If it panics", "If it never ends"]);
     check_review_tip(&svg, "p@L8:dot:owner_go_out_of_scope", &["whatever p still holds is never dropped"],
         &["p's resource is never dropped"]);
 }
@@ -49883,16 +49885,6 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
         // (`let _ = &mut g;` before L43 is E0502): r8 gives g back on L43.
         // `named`: r3 is read on line 25 (after `copy_over`), and its own
         // borrow ends there, not at the call (24).
-        // rgap: fixed (was D39/D57 R-required): r3@L25 is r3's last use, but
-        // its dot stated no end of r3's own borrow; the loan's end named one
-        // holder (r4, Polonius's last), though r3 and r4 both hold c's and
-        // d's loans into that row (rgap witness `probes/w5_copy_over.rs`:
-        // E0502 on `c.push` or `d.push` before it). The end now names each
-        // holder whose last use is on the row.
-        ("exchange_two_mut_refs_1249",
-         &["r8@L42:dot:mutable_lend+hold_end", "g@L43:dot:static_reacquire", "r3@L25:dot:static_lend+static_reacquire+static_die",
-           "c@L25:dot:static_reacquire", "r2@L15:dot:mutable_lend+mutable_reacquire+static_die"][..],
-         &["r8@L42:dot:static_die", "g@L42:dot:static_reacquire", "r3@L24:dot:mutable_lend+mutable_reacquire+static_die"][..]),
         ("assign_block_reborrow_1486",
          // (P2-1b review: the holder's reborrow `&mut *r` is made through r's
          // loan of a, which stays live until the holder gives a back after
@@ -49938,6 +49930,19 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
          &["n@L16:dot:acquire\"", "m@L19:dot:acquire\"", "w@L22:dot:acquire\"", "n2@L34:dot:acquire\""][..],
          &["n@L16:dot:static_borrow", "m@L19:dot:static_borrow", "w@L22:dot:static_borrow", "n2@L34:dot:mutable_borrow",
            "n@L15:", "m@L18:", "w@L21:", "n2@L33:"][..]),
+        // D39/D57: R-required (left failing, rgap re-judged it true): r3@L25
+        // is r3's last use, but its dot states no end of r3's own borrow; the
+        // loan's end fact names one holder (r4, Polonius's last before the
+        // end), though r3 and r4 both hold c's and d's loans into that row
+        // (rgap witness `probes/w5_copy_over.rs`: E0502 on `c.push` or
+        // `d.push` before it). rgap's fact-level fix (name each holder whose
+        // last use is on the row) broke 4 other tests and was reverted; see
+        // its report. Moved last, before 1553, so the entries above are
+        // checked.
+        ("exchange_two_mut_refs_1249",
+         &["r8@L42:dot:mutable_lend+hold_end", "g@L43:dot:static_reacquire", "r3@L25:dot:static_lend+static_reacquire+static_die",
+           "c@L25:dot:static_reacquire", "r2@L15:dot:mutable_lend+mutable_reacquire+static_die"][..],
+         &["r8@L42:dot:static_die", "g@L42:dot:static_reacquire", "r3@L24:dot:mutable_lend+mutable_reacquire+static_die"][..]),
         // rgap: still R-required (D29: a column ends with a mark on every
         // path that reaches its end). On the arm that calls a `-> !` function
         // (s1@L21 `fail()`, s2@L34 `quit(1)`, s3@L46 `spin()`, s5@L72,
@@ -50371,8 +50376,11 @@ fn review_vec_staging_and_reachability() {
     // (rgap: one statement of that drop, K5's; not also the temporary's.)
     assert!(!first.contains("the temporary created by first is dropped"), "{first}");
     assert!(!first.contains("drops the staged value"));
-    assert!(tooltip_of_id(&svg, "head@L30:dot:move").unwrap().contains("iterator yields its elements by value"));
-    assert!(tooltip_of_id(&svg, "s2@L6:dot:move").unwrap().contains("can't be used until"));
+    // (D39: retired, old wording: "iterator yields its elements by value"
+    // (the `for` loop's own narration) and "can't be used until" (v2's
+    // staging line); the moves into vec! they sat beside are pinned.)
+    assert!(tooltip_of_id(&svg, "head@L30:dot:move").unwrap().contains("Move from head to vec!"));
+    assert!(tooltip_of_id(&svg, "s2@L6:dot:move").unwrap().contains("Move from s2 to vec!"));
 }
 
 #[test]
@@ -65022,11 +65030,16 @@ fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
     // (process::exit: p.a was moved, so p still holds only p.b. The panic
     // case is an unwind note, D41: only with RV_UNWIND_NOTES=1, cx-rv3-lfC.)
     let svg = run_with_local_backend("drop_hidden_exit_1904").timeline_panel_string();
-    check_review_tip(&svg, "p@L8:dot:", &["If it never ends or ends the program, whatever p still holds is never dropped"],
+    // (rgap, D69.4: migrated from the hedge, as process::exit ends the program.)
+    check_review_tip(&svg, "p@L8:dot:", &["`process::exit` ends the program here without running any destructor, so whatever p still holds is never dropped"],
         &["p's resource is dropped", "holds no resource", "If it panics"]);
     let json = render_with_env("drop_hidden_exit_1904", &[("RV_UNWIND_NOTES", "1")]);
-    check_review_tip(json["timeline_panel"].as_str().unwrap(), "p@L8:dot:", &["If it panics, whatever p still holds is dropped as the panic unwinds"],
-        &["p's resource is dropped", "holds no resource"]);
+    // (rgap, D69.4: process::exit never unwinds (std's exit is
+    // `process_exit`, which `fn_can_unwind` and the facts' cleanup routes
+    // treat as ending the program), so with unwind notes on too there is no
+    // "If it panics" case to state.)
+    check_review_tip(json["timeline_panel"].as_str().unwrap(), "p@L8:dot:", &["`process::exit` ends the program here without running any destructor"],
+        &["p's resource is dropped", "holds no resource", "If it panics"]);
 }
 
 /// tx2o (borrow-side renderer defects from gate2): the single renderer's
@@ -65904,7 +65917,8 @@ fn run_ends_have_marks_geot() {
     // has no return edge), so n (an i32) is never dropped: its line ends at
     // a mark that says so, not in mid-air.
     let marks = geob_marks(&run_with_local_backend("call_arg_inner_call_1161").timeline_panel_string());
-    check(tips_at(&marks, "n", 20).iter().any(|t| t.contains("doesn't return here") && t.contains("holds no resource to drop")),
+    // (rgap, D69.4: "`process::exit` ends the program here", not "doesn't return here".)
+    check(tips_at(&marks, "n", 20).iter().any(|t| t.contains("ends the program here") && t.contains("holds no resource to drop")),
         format!("call_arg_inner_call_1161: n at L20: {:?}", tips_at(&marks, "n", 20)));
     // `u = String::from("")` (L25) inside `while let … = first(u)`: the
     // old value's drop at the reassignment doesn't end u; it holds the new
@@ -67880,8 +67894,11 @@ fn gd2_false_text_staged_callee_temporary_remainder_and_replaced_holder() {
     gd2_tip(&svg, "f@L50:dot:", &["its value was moved out at L50 for the call", "which doesn't start on this path",
         "the temporary holding it is dropped at L50"], &["its value was moved to f() at L50"]);
     let svg = run_with_local_backend("rv3_temporary_review").timeline_panel_string();
+    // (rgap, lfS 7: the generic forward clause "what isn't moved out of it
+    // later is dropped with that tuple" is now the specific later move and
+    // what that tuple keeps, `temp_review_nested_staging_…`; the forbid stays.)
     for row in [7, 13] {
-        gd2_tip(&svg, &format!("(temporary)@L{row}:dot:"), &["value is moved into a tuple; what isn't moved out of it later is dropped with that tuple"],
+        gd2_tip(&svg, &format!("(temporary)@L{row}:dot:"), &["value is moved into a tuple.", "that tuple keeps the rest, which is dropped with it"],
             &["nothing that needs dropping is left in"]);
     }
     let svg = run_with_local_backend("rv3_issues/1718_field_two_writes_one_line").timeline_panel_string();
@@ -68590,8 +68607,11 @@ fn intp_a_statement_on_a_multi_row_stroke_names_its_line() {
     check_review_tip(&svg, "v2@L4:dot:", &["On this path, the temporary created by vec![2, 3, 4] is dropped here"], &[]);
     check_review_tip(&svg, "v1@L4-5:line:", &["v1 is the owner of the resource"], &["the temporary"]);
     let svg = run_with_local_backend("call_arg_before_try_1195").timeline_panel_string();
-    check_review_tip(&svg, "q@L17-18:line:", &["On the early-return `?` at L17:C14 path", "At L17: if the `?` succeeds"],
-        &["At L17: on the early-return path"]);
+    // (rgap, D58.4/D75.2: the `?`'s early-return drop of w's argument
+    // temporary is homed on its operand's mark, w@L17, not on q's stroke.)
+    check_review_tip(&svg, "q@L17-18:line:", &["At L17: if the `?` succeeds"],
+        &["At L17: on the early-return path", "created by w"]);
+    check_review_tip(&svg, "w@L17:dot:", &["On the early-return `?` at L17:C14 path, the temporary created by w is dropped here"], &[]);
     let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
     let tips: Vec<String> = rv_elements_by_id(&svg, "").into_iter().map(|(_, tip, ..)| tip).collect();
     assert!(tips.iter().any(|t| t.contains("At L29: RustViz draws one pass through this loop")), "{tips:?}");

@@ -2997,33 +2997,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // the ways (two arms can leave it in different variables). Empty when
     // the search can't finish (it decides nothing then).
     let preds_all = body.basic_blocks.predecessors();
-    // rgap (#1249): every variable that holds the loan somewhere on `loc`'s
-    // own row before `loc` (back over the CFG while the row stays the
-    // same): `r3` and `r4` both hold c's and d's loans into `println!("{}
-    // {}", r3, r4)` after `copy_over` tied them, and the row is each one's
-    // last use, though Polonius's last holder before the end is r4 alone.
-    let row_holders = |loc: Location, loan: BorrowIndex| -> Vec<String> {
-        let (Some(t), Some(row)) = (table, cx.rows.row.get(&loc).copied()) else { return Vec::new() };
-        let mut seen: BTreeSet<Location> = BTreeSet::new();
-        let mut out: Vec<String> = Vec::new();
-        let mut work = vec![loc];
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) { continue; }
-            if seen.len() > 4096 { return Vec::new(); }
-            for h in holders_at(t.mid_index(l), loan).into_iter().chain(holders_at(t.start_index(l), loan)) {
-                if !out.contains(&h) { out.push(h); }
-            }
-            let back: Vec<Location> = if l.statement_index > 0 {
-                vec![Location { block: l.block, statement_index: l.statement_index - 1 }]
-            } else {
-                preds_all[l.block].iter().filter(|p| !body.basic_blocks[**p].is_cleanup)
-                    .map(|p| Location { block: *p, statement_index: body.basic_blocks[*p].statements.len() }).collect()
-            };
-            work.extend(back.into_iter().filter(|b| cx.rows.row.get(b).copied() == Some(row)));
-        }
-        out.sort();
-        out
-    };
     let last_holders = |loc: Location, loan: BorrowIndex| -> Vec<String> {
         let Some(t) = table else { return Vec::new() };
         let mut seen: BTreeSet<Location> = BTreeSet::new();
@@ -3627,8 +3600,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let holder = if let Some(u) = used.first() {
                     u.clone()
                 } else if !last.is_empty() {
-                    let row_wide = row_holders(loc, *b);
-                    if row_wide.len() > last.len() && last.iter().all(|h| row_wide.contains(h)) { row_wide.join("|") } else { last.join("|") }
+                    last.join("|")
                 } else if now.is_empty() || now.contains(&first) {
                     first
                 } else {

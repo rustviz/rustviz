@@ -2624,9 +2624,7 @@ fn roles(facts: &BodyFacts, ev: &Ev) -> Vec<(String, &'static str)> {
         Fact::Move { path, to, .. } => vec![(path.clone(), "Move"), (to.clone(), "Init")],
         Fact::Copy { path, to, .. } => vec![(path.clone(), "Copy"), (to.clone(), "Init")],
         Fact::Borrow { lender, holder, .. } => vec![(lender.clone(), "Lend"), (holder.clone(), "Borrow")],
-        // (Several holders whose last use ends the loan, `r3|r4`: each.)
-        Fact::BorrowEnd { lender, holder, .. } => std::iter::once((lender.clone(), "Release"))
-            .chain(holder.split('|').map(|h| (h.to_owned(), "HolderEnd"))).collect(),
+        Fact::BorrowEnd { lender, holder, .. } => vec![(lender.clone(), "Release"), (holder.clone(), "HolderEnd")],
         Fact::HoldEnd { holder, .. } => vec![(holder.clone(), "HolderEnd")],
         Fact::Repoint { holder, .. } => vec![(holder.clone(), "Borrow")],
         Fact::Drop { path, .. } => vec![(path.clone(), "Drop")],
