@@ -1214,7 +1214,8 @@ pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: b
 /// reserved, the place can still be read (`readers`, those that borrow it
 /// there), but not changed or moved; from the call on it can't be used.
 /// `through`: the borrow is of what the reference column points to, through
-/// `pointer` (the column, or `*slot` for `(**slot).push(..)`).
+/// `pointer` (the column, or `*slot` for `(**slot).push(..)`; empty for a
+/// borrow of the reference variable itself).
 pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_value: bool, through: bool, readers: &[String]) -> String {
     let me = styled_name_html(my_name);
     let ptr = styled_name_html(pointer);
@@ -1225,7 +1226,11 @@ pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_val
         [one] => format!(" (as {one} does here)"),
         many => format!(" (as {} do here)", join_names(many)),
     };
-    if through {
+    if through && pointer.is_empty() {
+        // (The reference variable itself, `r.take(r.len())` with
+        // `take(&mut self)` on `&mut Vec`: as `event_dot_mut_lend_ref_var`.)
+        format!("{me} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live")
+    } else if through {
         format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
             held(holds_value))
     } else {
@@ -1322,9 +1327,7 @@ pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&Stri
         return event_dot_mut_reacquire_ref_var(ref_name);
     }
     match borrower {
-        // (A phrase starts the sentence: "The pattern comparison …".)
-        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r,
-            borrower_html(b).strip_prefix("the ").map_or_else(|| borrower_html(b), |rest| format!("The {rest}")), noun),
+        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r, sentence_start(&borrower_html(b)), noun),
         None => format!("the {1} {0} points to is no longer borrowed through {0}", r, noun),
     }
 }
@@ -1360,7 +1363,12 @@ pub fn event_dot_lend_deep(ref_name: &String, pointer: &str, via: &str, target_n
 // Where the borrow of event_dot_lend_deep ends.
 pub fn event_dot_reacquire_deep(pointer: &str, borrower: &String, holds_value: bool) -> String {
     let place = styled_name_html(pointer);
-    format!("{1} no longer borrows the {2} {0} points to", place, borrower_html(borrower), held(holds_value))
+    format!("{1} no longer borrows the {2} {0} points to", place, sentence_start(&borrower_html(borrower)), held(holds_value))
+}
+
+/// A phrase that starts a sentence: "The pattern comparison …" (CR16).
+pub(crate) fn sentence_start(phrase: &str) -> String {
+    phrase.strip_prefix("the ").map_or_else(|| phrase.to_owned(), |rest| format!("The {rest}"))
 }
 
 /// A dot where one reference's borrow ends and a copy of it takes the

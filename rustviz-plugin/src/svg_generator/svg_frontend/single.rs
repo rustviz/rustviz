@@ -9986,7 +9986,12 @@ impl<'a> Ctx<'a> {
                             let value = if through { value_type.is_none_or(|t| !t.resource) } else { self.rap.holds_value() };
                             // (Through a reference to a reference, `(**slot).push(..)`:
                             // what `*slot` points to, as the plain lend says it.)
-                            let pointer = through.then(|| self.deeper_through(lend_loans.iter().copied())).flatten().unwrap_or_else(|| name.clone());
+                            // (Or the reference variable itself, a loan of its slot:
+                            // `r.take(..)` with `take(&mut self)` on `&mut Vec`.)
+                            let slot = through && lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l)).all(|i| !i.lender.starts_with('*'));
+                            let pointer = if slot { String::new() } else {
+                                through.then(|| self.deeper_through(lend_loans.iter().copied())).flatten().unwrap_or_else(|| name.clone())
+                            };
                             lines[lend_at] = hm::event_dot_reserved_lend(name, &pointer, &by, value, through, &readers);
                         }
                         // (K2: the keeper, then the reference it was written
@@ -10618,9 +10623,10 @@ impl<'a> Ctx<'a> {
                                 // was given is still its own, or only reserved
                                 // for it until it starts, `v.push(v.len())`.)
                                 let is_call = |l: &&crate::facts::schema::Lent| l.iterator.is_none() && l.holder.ends_with("()");
-                                let calls: BTreeSet<(String, bool, Option<String>)> = end.remaining.iter().flatten().filter(is_call)
+                                let calls: BTreeSet<(String, bool, Option<String>, Option<String>)> = end.remaining.iter().flatten().filter(is_call)
                                     .filter_map(|l| shown(self.body, &l.holder).map(|c| (c, l.kind == "reserved",
-                                        self.table.loan(self.body.function, l.loan).map(|i| i.lender.clone())))).collect();
+                                        self.table.loan(self.body.function, l.loan).map(|i| i.lender.clone()),
+                                        protocol_construct(self.body, l.loan)))).collect();
                                 let holders: BTreeSet<_> = end.remaining.iter().flatten().filter(|l| !is_call(l)).filter_map(|l|
                                     if l.iterator.is_some() && l.holder.ends_with("()") { Some(hm::LOOP_ITERATOR_HOLDER.to_owned()) } else { shown(self.body, &l.holder) }).collect();
                                 if !holders.is_empty() {
@@ -10630,11 +10636,14 @@ impl<'a> Ctx<'a> {
                                 // (Through a reference, the loan is of what it
                                 // points to: `*r` for `r.push(r.len())`, the
                                 // remaining loan's own place.)
-                                for (call, reserved, lender) in calls {
+                                for (call, reserved, lender, construct) in calls {
                                     let what = lender.filter(|l| self.rap.is_ref() && l.starts_with('*') && !l.contains(['(', '[', ' ']))
                                         .map_or_else(|| n.clone(), |l| styled_name_html(&l));
-                                    end_lines.push(if reserved { format!("{what} stays reserved for a mutable borrow by {}.", styled_name_html(&call)) }
-                                        else { format!("{what} stays borrowed by {}.", styled_name_html(&call)) });
+                                    // (D52: a desugared call by its construct, "the
+                                    // indexing slots[0]", never `index`.)
+                                    let by = construct.map_or_else(|| styled_name_html(&call), |c| with_code_spans(&c));
+                                    end_lines.push(if reserved { format!("{what} stays reserved for a mutable borrow by {by}.") }
+                                        else { format!("{what} stays borrowed by {by}.") });
                                 }
                             } else if !unrestricted && !(self.rap.is_ref() && !self.rap.is_mutref() && end.borrowed.as_ref().is_some_and(|p|
                                 self.place.locals.contains(&p.local)
@@ -10715,7 +10724,7 @@ impl<'a> Ctx<'a> {
                                     EndEndpoint::LenderOnly => info.and_then(|info| info.to_call.clone()).map(|c| c.trim_end_matches("()").to_owned()),
                                 };
                                 end_lines.push(match borrower {
-                                    Some(b) => format!("{} no longer borrows the {what} {held} points to", hm::borrower_html(&b)),
+                                    Some(b) => format!("{} no longer borrows the {what} {held} points to", hm::sentence_start(&hm::borrower_html(&b))),
                                     None => format!("The {what} {held} points to is no longer borrowed through {n}"),
                                 });
                             } else {
