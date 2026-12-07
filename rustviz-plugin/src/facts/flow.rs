@@ -302,10 +302,11 @@ impl Stop<'_> {
 
 /// A place as a memo key, without its types: hashing a type with
 /// region variables panics in some compiler sessions.
-type PlaceKey = (Local, Vec<(u8, u64, u64)>);
+type PlaceKey = (Local, Vec<ElemKey>);
+type ElemKey = (u8, u64, u64);
 
-fn place_key(place: Place<'_>) -> PlaceKey {
-    (place.local, place.projection.iter().map(|elem| match elem {
+fn elem_key(elem: PlaceElem<'_>) -> ElemKey {
+    match elem {
         ProjectionElem::Deref => (0, 0, 0),
         ProjectionElem::Field(f, _) => (1, f.index() as u64, 0),
         ProjectionElem::Index(l) => (2, l.index() as u64, 0),
@@ -313,7 +314,70 @@ fn place_key(place: Place<'_>) -> PlaceKey {
         ProjectionElem::Subslice { from, to, from_end } => (5 + u8::from(from_end), from, to),
         ProjectionElem::Downcast(_, v) => (7, v.index() as u64, 0),
         _ => (8, 0, 0),
-    }).collect())
+    }
+}
+
+fn place_key(place: Place<'_>) -> PlaceKey {
+    (place.local, place.projection.iter().map(elem_key).collect())
+}
+
+/// The queries in progress in one recursive walk over reference values
+/// (`reference_targets`, `carries`, `may_carry`). Each step of such a walk
+/// asks a fresh `Flow::value` query, so `value`'s own lap guard never sees
+/// the chain; the walk keeps its own cycle criterion (#2023):
+/// - a place query re-entered at the same location on the same root, with
+///   the same projection or one extending it: the value one pass further
+///   round a loop (`cur`, then `(*((cur as Some).0)).next`, ...);
+/// - a call-result query re-entered on the same call with the same path
+///   or one extending it: a call whose result, from an earlier pass of a
+///   loop, feeds its own receiver (`while let Some(n) = cur.as_mut() {
+///   cur = &mut n.next; }`).
+///
+/// A query cut there is unknown. `MAX_WALK_DEPTH` is a backstop only.
+#[derive(Default)]
+struct Walk {
+    places: Vec<(Location, PlaceKey)>,
+    calls: Vec<(Location, Vec<ElemKey>)>,
+}
+
+/// A backstop on a walk's nesting, past its cycle criterion.
+const MAX_WALK_DEPTH: usize = 256;
+
+impl Walk {
+    /// Enter a place query; `false`: it laps one in progress (cut it).
+    fn enter(&mut self, at: Location, key: PlaceKey) -> bool {
+        let laps = self.places.iter().any(|(a, k)| *a == at && k.0 == key.0 && key.1.starts_with(&k.1));
+        if laps || self.places.len() + self.calls.len() >= MAX_WALK_DEPTH { return false; }
+        self.places.push((at, key));
+        true
+    }
+
+    fn leave(&mut self) { self.places.pop(); }
+
+    /// Enter a call-result query; `false`: it laps one in progress.
+    fn enter_call(&mut self, call: Location, path: &[PlaceElem<'_>]) -> bool {
+        let path: Vec<ElemKey> = path.iter().copied().map(elem_key).collect();
+        let laps = self.calls.iter().any(|(c, p)| *c == call && path.starts_with(p));
+        if laps || self.places.len() + self.calls.len() >= MAX_WALK_DEPTH { return false; }
+        self.calls.push((call, path));
+        true
+    }
+
+    fn leave_call(&mut self) { self.calls.pop(); }
+
+    /// This exact place query is in progress.
+    fn in_progress(&self, at: Location, key: &PlaceKey) -> bool {
+        self.places.iter().any(|(a, k)| *a == at && k == key)
+    }
+}
+
+/// The queries an "on some path" walk (`carries`, `may_carry`) has
+/// answered or is answering: each is asked once, and a lap of one in
+/// progress is cut.
+#[derive(Default)]
+struct Seen {
+    done: BTreeSet<(Location, PlaceKey)>,
+    walk: Walk,
 }
 
 /// Place comparison by MIR identity: fields and variants by index, a
@@ -857,7 +921,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// or a loan's first holder as evidence about a pointer's contents.
     pub(crate) fn reference_targets(&self, place: Place<'tcx>, at: Location,
         calls: &super::call_relationships::CallRelationships) -> ReferenceTargets<'tcx> {
-        self.reference_targets_inner(place, at, calls, &mut BTreeSet::new())
+        self.reference_targets_inner(place, at, calls, &mut Walk::default())
     }
 
     /// Reference-valued components of a product or enum, selected by typed
@@ -901,10 +965,8 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     }
 
     fn reference_targets_inner(&self, place: Place<'tcx>, at: Location,
-        calls: &super::call_relationships::CallRelationships,
-        active: &mut BTreeSet<(PlaceKey, Location)>) -> ReferenceTargets<'tcx> {
-        let key = (place_key(place), at);
-        if !active.insert(key.clone()) { return ReferenceTargets::unknown("cycle"); }
+        calls: &super::call_relationships::CallRelationships, walk: &mut Walk) -> ReferenceTargets<'tcx> {
+        if !walk.enter(at, place_key(place)) { return ReferenceTargets::unknown("cycle"); }
         let provenance = self.value(place, at, Stop::Contents);
         let mut out = ReferenceTargets::default();
         for why in provenance.unknown {
@@ -917,8 +979,8 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     // of its remaining elements. A back-edge through that
                     // preserving operation contributes no new target. Other
                     // writes and opaque iterator constructors stay unknown.
-                    if !active.contains(&(place_key(place), write)) {
-                        out.add(self.reference_targets_inner(place, write, calls, active));
+                    if !walk.in_progress(write, &place_key(place)) {
+                        out.add(self.reference_targets_inner(place, write, calls, walk));
                     }
                     continue;
                 }
@@ -937,7 +999,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         for traced in provenance.alternatives {
             out.add(match traced.origin {
                 Origin::Borrow { at: issued, referent, .. } => {
-                    let mut targets = self.target_address(&referent, calls, active);
+                    let mut targets = self.target_address(&referent, calls, walk);
                     if let Some(StatementKind::Assign(a)) = self.body[issued.block].statements.get(issued.statement_index).map(|s| &s.kind) {
                         if let Rvalue::Ref(_, _, borrowed) = a.1 {
                             if reference_deref(self.tcx, self.body, borrowed).is_some() {
@@ -951,12 +1013,12 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 }
                 Origin::Place(p) if p.ty(self.body, self.tcx).ty.is_ref() =>
                     ReferenceTargets::one(self.tcx.mk_place_deref(p)),
-                Origin::CallResult { call, projection } => self.call_targets(call, &projection, calls, active),
+                Origin::CallResult { call, projection } => self.call_targets(call, &projection, calls, walk),
                 Origin::Constant { at } => ReferenceTargets::constant(at),
                 _ => ReferenceTargets::unknown("not a reference origin"),
             });
         }
-        active.remove(&key);
+        walk.leave();
         out
     }
 
@@ -974,14 +1036,14 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     }
 
     fn target_address(&self, origin: &Origin<'tcx>, calls: &super::call_relationships::CallRelationships,
-        active: &mut BTreeSet<(PlaceKey, Location)>) -> ReferenceTargets<'tcx> {
+        walk: &mut Walk) -> ReferenceTargets<'tcx> {
         match origin {
             Origin::Place(p) | Origin::Temporary(p) => ReferenceTargets::one(*p),
             Origin::CallResult { call, projection } => {
                 let Some(deref) = projection.iter().position(|p| *p == ProjectionElem::Deref) else {
                     return ReferenceTargets::unknown("borrow of a call result");
                 };
-                let mut out = self.call_targets(*call, &projection[..deref], calls, active);
+                let mut out = self.call_targets(*call, &projection[..deref], calls, walk);
                 let suffix = &projection[deref + 1..];
                 if !suffix.is_empty() {
                     for target in &mut out.targets {
@@ -1007,9 +1069,18 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         }
     }
 
+    /// The referents of the reference at `path` in the result of the call
+    /// at `call`.
     fn call_targets(&self, call: Location, path: &[PlaceElem<'tcx>],
-        calls: &super::call_relationships::CallRelationships,
-        active: &mut BTreeSet<(PlaceKey, Location)>) -> ReferenceTargets<'tcx> {
+        calls: &super::call_relationships::CallRelationships, walk: &mut Walk) -> ReferenceTargets<'tcx> {
+        if !walk.enter_call(call, path) { return ReferenceTargets::unknown("cycle"); }
+        let out = self.call_result_targets(call, path, calls, walk);
+        walk.leave_call();
+        out
+    }
+
+    fn call_result_targets(&self, call: Location, path: &[PlaceElem<'tcx>],
+        calls: &super::call_relationships::CallRelationships, walk: &mut Walk) -> ReferenceTargets<'tcx> {
         use super::call_relationships::{Projection, ReturnSource};
         use rustc_middle::ty::TyKind;
         use rustc_span::{sym, Symbol};
@@ -1021,11 +1092,11 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let Some((def, generics)) = func.const_fn_def() else { return ReferenceTargets::unknown("indirect call"); };
         let result_ty = destination.project_deeper(path, tcx).ty(body, tcx).ty;
         let receiver = args.first().and_then(|a| a.node.place());
-        let receiver_targets = |active: &mut BTreeSet<_>| receiver.map_or_else(
+        let receiver_targets = |walk: &mut Walk| receiver.map_or_else(
             || ReferenceTargets::unknown("constant receiver"),
-            |p| self.reference_targets_inner(p, call, calls, active));
+            |p| self.reference_targets_inner(p, call, calls, walk));
         if path.is_empty() && tcx.is_diagnostic_item(Symbol::intern("convert_identity"), def) {
-            return receiver_targets(active);
+            return receiver_targets(walk);
         }
         let standard = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def,
             tcx.erase_and_anonymize_regions(generics)).ok().flatten().is_some_and(|instance| {
@@ -1038,7 +1109,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let slice = receiver_ty.is_some_and(|ty| matches!(ty.kind(), TyKind::Slice(_) | TyKind::Array(..) | TyKind::Str));
         let protocol = super::draw_model::call_protocol(tcx, func);
         if path.is_empty() && standard && protocol == Some("deref") {
-            let mut out = receiver_targets(active);
+            let mut out = receiver_targets(walk);
             if receiver_ty.is_some_and(|ty| ty.is_box()) {
                 for target in &mut out.targets {
                     if target.within { return ReferenceTargets::unknown("box in a view"); }
@@ -1051,7 +1122,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         }
         if path.is_empty() && (tcx.is_diagnostic_item(Symbol::intern("string_as_str"), def)
             || standard && protocol == Some("index") && (string || vec || slice)) {
-            let mut out = receiver_targets(active);
+            let mut out = receiver_targets(walk);
             for target in &mut out.targets { target.within = true; }
             return out;
         }
@@ -1070,7 +1141,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             let mut out = ReferenceTargets::default();
             for traced in all {
                 match traced.origin {
-                    Origin::Place(p) | Origin::Temporary(p) => out.add(self.reference_targets_inner(p, call, calls, active)),
+                    Origin::Place(p) | Origin::Temporary(p) => out.add(self.reference_targets_inner(p, call, calls, walk)),
                     _ => { out.unknown.insert("iterator receiver address"); }
                 }
             }
@@ -1083,7 +1154,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         }
         if path.is_empty() && (tcx.is_diagnostic_item(Symbol::intern("slice_iter"), def)
             || inherent && slice && name.as_str() == "iter_mut") {
-            let mut out = receiver_targets(active);
+            let mut out = receiver_targets(walk);
             for target in &mut out.targets { target.within = true; }
             out.iterator = true;
             return out;
@@ -1091,7 +1162,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         if path.is_empty() && standard && tcx.is_lang_item(def, rustc_hir::LangItem::IntoIterIntoIter) {
             if receiver.is_some_and(|p| tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)
                 == tcx.erase_and_anonymize_regions(result_ty)) || slice || vec {
-                let mut out = receiver_targets(active);
+                let mut out = receiver_targets(walk);
                 if !slice && !vec && !out.iterator {
                     return ReferenceTargets::unknown("iterator origin not established");
                 }
@@ -1102,7 +1173,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         }
         if inherent && (slice && option_payload && matches!(name.as_str(), "first" | "first_mut" | "last" | "last_mut")
             || path.is_empty() && vec && matches!(name.as_str(), "as_slice" | "as_mut_slice")) {
-            let mut out = receiver_targets(active);
+            let mut out = receiver_targets(walk);
             for target in &mut out.targets { target.within = true; }
             return out;
         }
@@ -1110,7 +1181,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             if let Some(receiver) = receiver {
                 let steps = [Projection::Variant(1), Projection::Field(0)];
                 if let Some(payload) = super::call_relationships::project(tcx, body, receiver, &steps) {
-                    return self.reference_targets_inner(payload.project_deeper(path, tcx), call, calls, active);
+                    return self.reference_targets_inner(payload.project_deeper(path, tcx), call, calls, walk);
                 }
             }
         }
@@ -1119,7 +1190,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             if let Some(receiver) = receiver {
                 let source = tcx.mk_place_deref(receiver);
                 if name.as_str() == "take" && !path.is_empty() {
-                    return self.reference_targets_inner(source.project_deeper(path, tcx), call, calls, active);
+                    return self.reference_targets_inner(source.project_deeper(path, tcx), call, calls, walk);
                 }
                 if option_payload && matches!(name.as_str(), "as_ref" | "as_mut") {
                     let Some(payload) = super::call_relationships::project(tcx, body, source,
@@ -1127,7 +1198,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     let provenance = self.place_of(payload, call, Stop::Contents);
                     let mut out = ReferenceTargets::default();
                     if !provenance.unknown.is_empty() { out.unknown.insert("option receiver address"); }
-                    for traced in provenance.alternatives { out.add(self.target_address(&traced.origin, calls, active)); }
+                    for traced in provenance.alternatives { out.add(self.target_address(&traced.origin, calls, walk)); }
                     return out;
                 }
             }
@@ -1151,7 +1222,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     out.unknown.insert("constant argument");
                     continue;
                 };
-                let mut targets = self.reference_targets_inner(arg, call, calls, active);
+                let mut targets = self.reference_targets_inner(arg, call, calls, walk);
                 for target in &mut targets.targets { target.within = true; }
                 targets.iterator = false;
                 out.add(targets);
@@ -1184,12 +1255,12 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             let erase = |ty| tcx.erase_and_anonymize_regions(ty);
             let source_ty = source.ty(body, tcx).ty;
             let mut targets = if erase(source_ty) == erase(result_ty) || view && source_ty.is_ref() {
-                self.reference_targets_inner(source, call, calls, active)
+                self.reference_targets_inner(source, call, calls, walk)
             } else if result_ty.builtin_deref(true).is_some_and(|ty| erase(ty) == erase(source_ty)) || view {
                 let provenance = self.place_of(source, call, Stop::Contents);
                 let mut targets = ReferenceTargets::default();
                 if !provenance.unknown.is_empty() { targets.unknown.insert("call input address"); }
-                for traced in provenance.alternatives { targets.add(self.target_address(&traced.origin, calls, active)); }
+                for traced in provenance.alternatives { targets.add(self.target_address(&traced.origin, calls, walk)); }
                 targets
             } else { ReferenceTargets::unknown("call input type") };
             if view { for target in &mut targets.targets { target.within = true; } }
@@ -1244,7 +1315,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// at `issue` made: the reference itself, a copy of it, or a reborrow
     /// through it, on some path.
     pub(crate) fn carries(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
-        self.carries_inner(place, at, issue, stop, Calls::Protocols, &mut BTreeSet::new())
+        self.carries_inner(place, at, issue, stop, Calls::Protocols, &mut Seen::default())
     }
 
     /// Whether every value `place` can hold at `at` carries the loan issued
@@ -1254,7 +1325,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     pub(crate) fn always_carries(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
         let provenance = self.value(place, at, stop);
         provenance.complete().is_some_and(|values| values.iter()
-            .all(|t| self.traced_carries(t, issue, stop, Calls::Signatures, &mut BTreeSet::new())))
+            .all(|t| self.traced_carries(t, issue, stop, Calls::Signatures, &mut Seen::default())))
     }
 
     /// `always_carries`, where each value is a borrow of a temporary that
@@ -1265,18 +1336,22 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         provenance.complete().is_some_and(|values| values.iter().all(|t| !t.through.contains(&issue)
             && matches!(&t.origin, Origin::Borrow { at, referent, .. } if *at != issue
                 && matches!(&**referent, Origin::Temporary(p)
-                    if self.carries_inner(*p, *at, issue, stop, Calls::Signatures, &mut BTreeSet::new())))))
+                    if self.carries_inner(*p, *at, issue, stop, Calls::Signatures, &mut Seen::default())))))
     }
 
     fn carries_inner(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>, calls: Calls,
-        seen: &mut BTreeSet<(Location, PlaceKey)>) -> bool {
-        if !seen.insert((at, place_key(place))) { return false; }
+        seen: &mut Seen) -> bool {
+        let key = place_key(place);
+        // (Cut on a lap: no evidence that it carries the loan.)
+        if !seen.done.insert((at, key.clone())) || !seen.walk.enter(at, key) { return false; }
         let provenance = self.value(place, at, stop);
-        provenance.alternatives.iter().any(|t| self.traced_carries(t, issue, stop, calls, seen))
+        let carries = provenance.alternatives.iter().any(|t| self.traced_carries(t, issue, stop, calls, seen));
+        seen.walk.leave();
+        carries
     }
 
     fn traced_carries(&self, t: &Traced<'tcx>, issue: Location, stop: Stop<'_>, calls: Calls,
-        seen: &mut BTreeSet<(Location, PlaceKey)>) -> bool {
+        seen: &mut Seen) -> bool {
         t.through.contains(&issue) || match &t.origin {
             Origin::Borrow { at, referent, .. } => *at == issue
                 || referent.call().is_some_and(|call| self.call_carries(call, issue, stop, calls, seen))
@@ -1296,7 +1371,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// result to an argument (`id(&s)`'s parameter, `v.iter()`'s `&self`),
     /// as the borrow checker keeps that argument's loans for the result.
     fn call_carries(&self, call: Location, issue: Location, stop: Stop<'_>, calls: Calls,
-        seen: &mut BTreeSet<(Location, PlaceKey)>) -> bool {
+        seen: &mut Seen) -> bool {
         let TerminatorKind::Call { func, args, destination, .. } = &self.body.basic_blocks[call.block].terminator().kind else { return false };
         let inputs = match calls {
             Calls::Protocols if matches!(super::draw_model::call_protocol(self.tcx, func), Some("deref" | "index")) => BTreeSet::from([0]),
@@ -1334,17 +1409,17 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 let at = Location { block, statement_index };
                 let Some(base) = base_of(a.0) else { continue };
                 if overlaps(self.tcx, erase(a.0.ty(body, self.tcx).ty), target, false)
-                    && self.may_carry(base, at, def.at, &mut BTreeSet::new()) { out.push(at); }
+                    && self.may_carry(base, at, def.at, &mut Seen::default()) { out.push(at); }
             }
             let at = body.terminator_loc(block);
             match &data.terminator().kind {
                 TerminatorKind::Call { args, destination, .. } => {
                     let into = base_of(*destination).is_some_and(|base|
                         overlaps(self.tcx, erase(destination.ty(body, self.tcx).ty), target, false)
-                            && self.may_carry(base, at, def.at, &mut BTreeSet::new()));
+                            && self.may_carry(base, at, def.at, &mut Seen::default()));
                     let through = args.iter().filter_map(|arg| arg.node.place()).any(|place|
                         overlaps(self.tcx, erase(place.ty(body, self.tcx).ty), target, true)
-                            && self.may_carry(place, at, def.at, &mut BTreeSet::new()));
+                            && self.may_carry(place, at, def.at, &mut Seen::default()));
                     if into || through { out.push(at); }
                 }
                 TerminatorKind::InlineAsm { .. } => out.push(at),
@@ -1356,8 +1431,17 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
 
     /// Whether the value in `place` at `at` may derive from the reference
     /// the borrow at `issue` made (an unknown source may).
-    fn may_carry(&self, place: Place<'tcx>, at: Location, issue: Location, seen: &mut BTreeSet<(Location, String)>) -> bool {
-        if !seen.insert((at, format!("{place:?}"))) { return false; }
+    fn may_carry(&self, place: Place<'tcx>, at: Location, issue: Location, seen: &mut Seen) -> bool {
+        let key = place_key(place);
+        if !seen.done.insert((at, key.clone())) { return false; }
+        // (A lap is unknown, and an unknown source may carry the borrow.)
+        if !seen.walk.enter(at, key) { return true; }
+        let may = self.may_carry_value(place, at, issue, seen);
+        seen.walk.leave();
+        may
+    }
+
+    fn may_carry_value(&self, place: Place<'tcx>, at: Location, issue: Location, seen: &mut Seen) -> bool {
         let provenance = self.value(place, at, Stop::Contents);
         !provenance.unknown.is_empty() || provenance.alternatives.iter().any(|t| t.through.contains(&issue) || match &t.origin {
             Origin::Borrow { at: issued, referent, .. } => *issued == issue || match &**referent {
@@ -1372,7 +1456,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         })
     }
 
-    fn call_may_carry(&self, call: Location, issue: Location, seen: &mut BTreeSet<(Location, String)>) -> bool {
+    fn call_may_carry(&self, call: Location, issue: Location, seen: &mut Seen) -> bool {
         let TerminatorKind::Call { args, .. } = &self.body.basic_blocks[call.block].terminator().kind else { return true };
         args.iter().filter_map(|a| a.node.place()).any(|p| self.may_carry(p, call, issue, seen))
     }

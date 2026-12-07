@@ -31266,6 +31266,93 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["The unique borrow of self ends"],
     },
+    // ─── vfix3: #2023 ─────────────────────────────────────────────────
+    // A cursor over a Box-linked list through `as_mut()` (and its
+    // siblings) made Flow::call_targets / target_address recurse without
+    // end: stack overflow, or (the `take()` walk) minutes and ~10 GB. Each
+    // of the first five renders nothing on the base. The pins are true
+    // texts of the render, read against Rust: overwriting `cur` kills the
+    // loans of `*cur` (that is what lets the loop compile), a write
+    // through `n` or `l` changes data the list owns, and `take()` leaves
+    // `None` behind, so nothing is left to drop when `cur` is reassigned
+    // or goes out of scope.
+    // (Known wrong, filed or fixed elsewhere, not pinned either way:
+    // "cur's mutable borrow ends" at the end of a pass is NC3, fixed by
+    // vfix2; "... travels with the moved value into *n.next" for a moved
+    // reference and the `*n.next` spelling are limitation issues.)
+    TooltipExpect {
+        name: "cursor_as_mut_2023",
+        must_contain: &[
+            "Assigning cur ends this borrow of *cur: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
+            "n.next is mutably borrowed by cur through n; n.next can't be used while the borrow is live",
+            "cur is a mutable reference to the caller's value (initially *head)",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cursor_as_mut_main_2023",
+        must_contain: &[
+            "head's resource is modified through n",
+            "On the path that leaves the loop: head's resource is no longer mutably borrowed.",
+            "head goes out of scope. No resource is dropped: its value was moved into head.map_or() at L11.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cursor_take_2023",
+        must_contain: &[
+            "cur acquires ownership of a new resource. Its previous value has nothing left to drop here, so nothing is dropped.",
+            "n goes out of scope at the end of each pass. Its resource is dropped (including the Node it holds).",
+            "The Box's heap allocation is freed here.",
+            "cur goes out of scope. No value inside cur remains to drop here.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cursor_nested_option_box_2023",
+        must_contain: &[
+            "The resource n points to is modified through l",
+            "n.leaf is mutably borrowed by as_mut through n, then kept borrowed by l; n.leaf can't be used while the borrow is live.",
+            "Assigning cur ends this borrow of *cur: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cursor_loop_match_2023",
+        must_contain: &[
+            "If the pattern matches, n keeps this borrow: the resource cur points to stays borrowed while n is in use.",
+            "cur still holds its reference where the loop goes back to its start",
+            "On the None path: This is the end of the borrow as_mut took.",
+        ],
+        must_not_contain: &[],
+    },
+    // The three shapes below rendered on the base as well; they pin the
+    // same class of walk (as_deref_mut, a recursive enum by reference, a
+    // `for` over a list iterator).
+    TooltipExpect {
+        name: "cursor_as_deref_mut_2023",
+        must_contain: &[
+            "The resource cur points to is modified through n",
+            "Assigning cur ends this borrow of *cur: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cursor_cons_ref_2023",
+        must_contain: &[
+            "next immutably borrows field 1 of the Cons payload of *cur.",
+            "Copy from list to cur. The reference itself is transferred; the data it points to is not copied.",
+        ],
+        must_not_contain: &[],
+    },
+    TooltipExpect {
+        name: "cursor_for_list_iter_2023",
+        must_contain: &[
+            "v immutably borrows a value.",
+            "*v's value is copied.",
+        ],
+        must_not_contain: &[],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

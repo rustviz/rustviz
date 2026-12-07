@@ -6191,20 +6191,34 @@ fn traced_call<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
 /// of its contents). A custom `Deref` or an unknown source is no place.
 fn referent_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>,
     place: Place<'tcx>, at: rustc_middle::mir::Location) -> Option<Place<'tcx>> {
+    referent_place_through(tcx, body, flow, place, at, &mut Vec::new())
+}
+
+/// `referent_place`, with the calls whose receivers are being followed:
+/// a call met again is its own result from an earlier pass of a loop
+/// feeding its receiver (#2023), and that referent is not known.
+fn referent_place_through<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>,
+    place: Place<'tcx>, at: rustc_middle::mir::Location, calls: &mut Vec<rustc_middle::mir::Location>) -> Option<Place<'tcx>> {
     let resolved = flow.flow.place_of(place, at, flow.stop());
     match &resolved.definite()?.origin {
         super::flow::Origin::Place(p) => Some(*p),
         super::flow::Origin::CallResult { call, projection } if projection.first() == Some(&ProjectionElem::Deref) => {
+            if calls.contains(call) { return None; }
             let TerminatorKind::Call { func, args, .. } = &body[call.block].terminator().kind else { return None };
             let receiver = args.first()?.node.place()?;
+            calls.push(*call);
             // (The standard library's indexing returns a reference into the
             // indexed value: the referent is inside the receiver's.)
-            if call_protocol(tcx, func) == Some("index") && std_impl(tcx, body, func) && !projection[1..].contains(&ProjectionElem::Deref) {
-                return referent_place(tcx, body, flow, tcx.mk_place_deref(receiver), *call);
-            }
-            if call_protocol(tcx, func) != Some("deref") || projection.len() != 1 { return None; }
-            let base = referent_place(tcx, body, flow, tcx.mk_place_deref(receiver), *call)?;
-            standard_deref_referent(tcx, body, base)
+            let referent = if call_protocol(tcx, func) == Some("index") && std_impl(tcx, body, func) && !projection[1..].contains(&ProjectionElem::Deref) {
+                referent_place_through(tcx, body, flow, tcx.mk_place_deref(receiver), *call, calls)
+            } else if call_protocol(tcx, func) != Some("deref") || projection.len() != 1 {
+                None
+            } else {
+                referent_place_through(tcx, body, flow, tcx.mk_place_deref(receiver), *call, calls)
+                    .and_then(|base| standard_deref_referent(tcx, body, base))
+            };
+            calls.pop();
+            referent
         }
         _ => None,
     }
