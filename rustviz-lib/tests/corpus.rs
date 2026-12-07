@@ -30756,7 +30756,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[
             "v's resource is immutably borrowed by len",
-            "v is passed to len",
+            "v is passed to len by shared reference (as self, implicitly borrowed)",
             // (After index returns, the indexing still borrows v.)
             "v's resource is no longer immutably borrowed. This borrow ends when index returns",
         ],
