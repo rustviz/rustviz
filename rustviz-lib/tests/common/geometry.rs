@@ -586,11 +586,13 @@ impl Geo {
 
     /// On a displaced track, a hop leaves a gap in the straight shaft where
     /// the branch leg crosses. Derive the intersection from the drawn leg.
+    /// (D81.3: the return may end on an arm's port below its source row,
+    /// where borrowck ends the loan; it never ends above it.)
     pub fn return_clears_off_row_legs(&self, var: &str, to: &str, line: &str, branch: &str) -> bool {
         self.arrows.iter().any(|a| {
             if a.var != var || a.to != to || a.line != line || a.event != "static_die" { return false }
             let Some((source, target)) = self.endpoint_dots(a) else { return false };
-            if source.y != target.y { return false }
+            if target.y < source.y { return false }
             let mut legs = self.segs.iter().filter(|s| !s.main && s.var == branch).peekable();
             legs.peek().is_some() && legs.all(|s| a.pieces.iter().all(|&(p, q)| {
                 if p.1 == source.y || p.1 != q.1 || s.a.1 == s.b.1 { return true }

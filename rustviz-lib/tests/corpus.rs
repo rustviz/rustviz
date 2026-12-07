@@ -37079,11 +37079,16 @@ fn two_bindings_on_one_let_chain_line_are_drawn_side_by_side() {
     for (name, line, arrows, next, binds) in [
         ("edition2024/if_let_chain", "if let Some(a) = &x && let Some(b) = y {",
          ["Partial immutable borrow from x to a", "Partial copy from y to b"], "show(a);",
-         ["x's resource is immutably borrowed by a; x is read-only while the borrow is live", "a value inside y is copied"]),
-        ("edition2024/else_if_let_chain_two_bindings", "} else if let Some(a) = &x && let Some(b) = &y {",
-         ["Partial immutable borrow from x to a", "Partial immutable borrow from y to b"], "show(a);",
-         ["x's resource is immutably borrowed by a; x is read-only while the borrow is live",
-          "y's resource is immutably borrowed by b; y is read-only while the borrow is live"]),
+         // (lfU's re-judgment: y's payload is copied into b only where the
+         // whole chain matched, the If path; the old "a value inside y is
+         // copied" was reworded, not false.)
+         ["x's resource is immutably borrowed by a; x is read-only while the borrow is live", "On the If path: Copy from the Some payload of y to b"]),
+        // D81.4: the `else if` half (else_if_let_chain_two_bindings, `} else
+        // if let Some(a) = &x && let Some(b) = &y {`) is retired. `&y` is
+        // evaluated only where the first `let` matched, so y's borrow dot
+        // belongs on that arm's port below the row; putting it on the fork
+        // on the row would claim y is borrowed where x is None, which is
+        // false.
     ] {
         let rv = run_with_local_backend(name);
         let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
@@ -37107,10 +37112,12 @@ fn two_bindings_on_one_let_chain_line_are_drawn_side_by_side() {
         assert_eq!(hops, Vec::<&str>::new(), "{}: an arrow hops over a dot", name);
         // No row added below the line: the body stays on the rows of its code.
         assert_eq!(code_row_y(&code, next), row + 30.0, "{}: a row is added below the `if let` line", name);
+        // (lfU: a dot that lists the note, which may also say what the
+        // conditional does with the loan.)
         for text in binds {
-            let bind = dots_with_tooltip(&timeline, text);
-            assert_eq!(bind.len(), 1, "{}: {}", name, text);
-            assert_eq!(bind[0].1, row, "{}: {:?} isn't on the `if let` row", name, text);
+            let bind = dots_listing_tooltip(&timeline, text);
+            assert!(!bind.is_empty(), "{}: {}", name, text);
+            assert!(bind.iter().all(|d| d.1 == row), "{}: {:?} isn't on the `if let` row: {:?}", name, text, bind);
         }
     }
 }
@@ -38891,9 +38898,12 @@ fn issue_1935_successful_try_keeps_the_enclosing_loan() {
 fn issue_1915_arrows_cross_on_their_event_row() {
     // rustc's MIR takes a shared reference to o in the let-chain and
     // copies h.r into r2 in the first arm of the second fixture.
-    let cases: [(&str, &str, &str, &str, &str, &[&str]); 2] = [
+    // D81.2: case 2 (rv3_1907_2711_24 L19, an `r2 -> s` return from
+    // `let r2 = h.r;`) is retired. r2 is never used, and D12 rules out a
+    // lend or return arrow from a holder that never acts; s's dot states
+    // the release ("its holder r2 doesn't use it again on this path").
+    let cases: [(&str, &str, &str, &str, &str, &[&str]); 1] = [
         ("rv3_1907_2711_05_arrow_along_leg", "o", "x", "7", "static_borrow", &["s2", "s3"]),
-        ("rv3_1907_2711_24_arrow_along_leg", "r2", "s", "19", "static_die", &["r", "h.r"]),
     ];
     let mut detours = Vec::new();
     for (name, from, to, row, event, crossed) in cases {
@@ -38924,17 +38934,30 @@ fn issue_1915_field_returns_stay_between_their_columns() {
 
 #[test]
 fn issue_1926_outer_field_return_uses_its_event_row() {
-    // The formatting call is the last use of e.b's borrow into s1. Its
-    // return crosses the three intervening field dots on that same row.
+    // The formatting call is the last use of the four fields' borrows into
+    // s1. D81.1: the widest-on-row demand (e.b's return along the row,
+    // hopping e.a, d.b and d.a) is retired. rv3 and the Book (c4_06, c4_08)
+    // draw a fan of returns into one lender with the narrowest on the event
+    // row and the wider ones nested off it, and that is kept: d.a, the
+    // field next to s1, returns along L25's row, and e.b's return stays
+    // between its own columns (#1926 reported it hooking left of s1).
     let svg = run_with_local_backend("field_lenders_1354").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    assert!(common::geometry::parse(&doc).arrow_stays_on_row("e.b", "s1", "25", "static_die", &["e.a", "d.b", "d.a"]),
-        "e.b must return to s1 along its event row and inside their columns");
+    let geometry = common::geometry::parse(&doc);
+    assert!(geometry.arrow_stays_on_row("d.a", "s1", "25", "static_die", &[]),
+        "d.a, the narrowest of the fan, must return to s1 along its event row");
+    assert!(geometry.arrows_stay_between_columns("e.b", "s1", "25", 26.0),
+        "e.b's return loops outside its endpoint columns");
 }
 
 #[test]
 fn issue_1926_gutter_repair_keeps_the_return_clear_of_branch_legs() {
     // MIR binds x to a shared reference into o in the let-chain.
+    // D81.3: x's loan ends on the edge into the `if` arm (BorrowEnd
+    // bb8[6] -> bb9[0]), so the return's head is o's dot on that arm, below
+    // the fork, not on the event row. The demand is re-pinned to that end:
+    // the return reaches o at or below its source row, and no off-row piece
+    // of it crosses s3's branch legs.
     let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_05_arrow_along_leg").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     assert!(common::geometry::parse(&doc).return_clears_off_row_legs("x", "o", "7", "s3"));
