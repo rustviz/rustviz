@@ -30681,14 +30681,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "nrfix2_twophase_repoint",
         must_contain: &[
-            "The resource q points to is reserved for a mutable borrow by push through q: until q is given a new reference or that call starts, it can still be read through q, but not changed",
-            "q is given a new reference before push starts, so the reservation for push no longer restricts q; later uses of q go through the new reference. push still gets a mutable reference to the resource q pointed to before",
-            "The resource p points to is reserved for a mutable borrow by add through p: until p is given a new reference or that call starts, it can still be read through p, but not changed",
-            "p is given a new reference before add starts, so the reservation for add no longer restricts p",
-            "The resource h.r points to is reserved for a mutable borrow by push through h.r: until h.r is given a new reference or that call starts, it can still be read through h.r, but not changed",
-            "h.r is given a new reference before push starts, so the reservation for push no longer restricts h.r",
-            "The resource m points to is reserved for a mutable borrow by push through m: until m is given a new reference or that call starts, it can still be read through m (as len does here), but not changed",
-            "m is given a new reference before push starts, so the reservation for push no longer restricts m",
+            "The resource q points to is reserved for a mutable borrow by push through q: until q is made to point elsewhere or that call starts, it can still be read through q, but not changed",
+            "q is given a new reference before push starts, so the reservation for push no longer restricts q; later uses of q go through the new reference",
+            "push still gets a mutable reference to the resource q pointed to before",
+            "The resource p points to is reserved for a mutable borrow by add through p: until p is made to point elsewhere or that call starts, it can still be read through p, but not changed",
+            "p is given a new reference before add starts, so the reservation for add no longer restricts p; later uses of p go through the new reference",
+            "The resource h.r points to is reserved for a mutable borrow by push through h.r: until h.r is made to point elsewhere or that call starts, it can still be read through h.r, but not changed",
+            "h.r is given a new reference before push starts, so the reservation for push no longer restricts h.r; later uses of h.r go through the new reference",
+            "The resource m points to is reserved for a mutable borrow by push through m: until m is made to point elsewhere or that call starts, it can still be read through m (as len does here), but not changed",
+            "m is given a new reference before push starts, so the reservation for push no longer restricts m; later uses of m go through the new reference",
         ],
         must_not_contain: &[
             "The resource q points to is mutably borrowed by push through q; q can't be used while the borrow is live",
@@ -30705,19 +30706,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "nrfix2_operator_calls",
         must_contain: &[
-            "The result of s + \"!\" is this branch's value",
+            "The result of s + \"!\" is this branch's value; it is stored in r after the branches join",
             "The compound assignment *r += \"c\" no longer borrows the resource r points to",
             "slots stays borrowed while the indexing slots[ *slots[0] ] uses it",
-            "The String returned by String::from is passed to the + operator",
+            "The + operator: The String returned by String::from is passed to the + operator",
             "t is passed to the + operator by shared reference",
+            "The compound assignment *r += \"c\" may read or write through it (mutable reborrow — r can't be used until the compound assignment *r += \"c\" has been evaluated)",
         ],
-        must_not_contain: &["The result of the call to +", "add_assign", "until index returns", "passed to +", "+ may read"],
+        must_not_contain: &["The result of the call to +", "add_assign", "until index returns", "passed to +", "+ may read", "+= \"c\" returns"],
     },
     // nrfix2: a binding the student named `_5` is not MIR's temporary `_5`
     // (the `make("b")` temporary): the temporary's drop isn't `_5`'s.
     TooltipExpect {
         name: "nrfix2_underscore_temp",
-        must_contain: &["the temporary created by make(\"b\"), is dropped here"],
+        must_contain: &["(temporary), the temporary created by make(\"b\"), is dropped here"],
         must_not_contain: &["The temporary value is dropped here"],
     },
 ];

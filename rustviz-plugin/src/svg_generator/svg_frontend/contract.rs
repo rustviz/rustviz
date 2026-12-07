@@ -815,11 +815,23 @@ pub(super) fn construct_holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeMap<String, 
 
 /// The OWN.C1 requirement for holder `h`: its name, or the construct that
 /// holds the scrutinee's loan (fx9).
+/// (D19/D52: or a desugared call's construct, "the indexing `v[0]`", which
+/// the text names instead of its method, `index`.)
 pub(super) fn holder_req(ctx: &Ctx<'_>, cell: Option<&Cell>, kind: &'static str, h: &str) -> Req {
-    match cell.and_then(|c| construct_holders(ctx, c).get(h).copied()) {
-        Some(w) => req("OWN.C1", kind, "holder_name", &[h, w]),
+    if let Some(w) = cell.and_then(|c| construct_holders(ctx, c).get(h).copied()) {
+        return req("OWN.C1", kind, "holder_name", &[h, w]);
+    }
+    match cell.and_then(|c| c.lent.iter().filter(|l| endpoint(&l.holder).as_deref() == Some(h)).find_map(|l| construct_words(ctx.body, l.loan))) {
+        Some(w) => req("OWN.C1", kind, "holder_name", &[h, &w]),
         None => req("OWN.C1", kind, "name", &[h]),
     }
+}
+
+/// D52: the words of the construct a desugared call that took `loan` is
+/// (`super::protocol_construct`), without its expression: "the indexing".
+fn construct_words(body: &SingleBody, loan: usize) -> Option<String> {
+    let c = super::protocol_construct(body, loan)?;
+    Some(c.split('`').next().unwrap_or(&c).trim().to_owned()).filter(|w| !w.is_empty())
 }
 
 fn holders(ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
@@ -1621,7 +1633,11 @@ pub(super) fn dot(
                         // loop may be named by that iterator, as OWN.C1's.)
                         let iterator = with_index(ctx.body.function.body,
                             |ix| ix.evidence.iterator_loans.contains(&l.loan) && ix.evidence.in_iterator_rows(l.loan, row)).unwrap_or(false);
-                        m.required.push(if iterator { req("REL.C1", kind, "names_any", &[&h, "<iterator>"]) } else { req("REL.C1", kind, "name", &[&h]) });
+                        // (D52: a desugared call by its construct, as the text names it.)
+                        let construct = construct_words(ctx.body, l.loan);
+                        m.required.push(if iterator { req("REL.C1", kind, "names_any", &[&h, "<iterator>"]) }
+                            else if let Some(w) = &construct { req("REL.C1", kind, "holder_name", &[&h, w]) }
+                            else { req("REL.C1", kind, "name", &[&h]) });
                     }
                 }
             } else if !folded && end.columns.contains(&name) {

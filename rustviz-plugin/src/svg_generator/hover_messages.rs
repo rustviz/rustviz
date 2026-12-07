@@ -1237,7 +1237,7 @@ pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_val
         // own end says so, `event_dot_reserved_repoint_end`.)
         // (`me`: the reference that is given a new one, the column, `r` of
         // a reservation through `*r`.)
-        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until {me} is given a new reference or that call starts, it can still be read through {ptr}{as_}, but not changed",
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until {me} is made to point elsewhere or that call starts, it can still be read through {ptr}{as_}, but not changed",
             held(holds_value))
     } else if through {
         format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
@@ -5211,6 +5211,11 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
         let reborrow_suffix: String = match external_event {
             ExternalEvent::PassByMutableReference { is_reborrow: true, terminal: Some(_), .. } => format!(
                 " (mutable reborrow — {} cannot be used while the reborrow is live)", styled_from_name,
+            ),
+            // (D19: an operator's expression doesn't return; it is evaluated.)
+            ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } if function.operator || function.operator_phrase.is_some() => format!(
+                " (mutable reborrow — {} can't be used until {} has been evaluated)",
+                styled_from_name, styled_fn_name,
             ),
             ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } => format!(
                 " (mutable reborrow — {} can't be used until {} returns)",
