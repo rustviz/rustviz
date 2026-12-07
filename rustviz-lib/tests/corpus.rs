@@ -2298,8 +2298,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to r"
             "r's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the value",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "Move from c to dbg!"
-            // D39/D57: R-required (left failing; agg1 class B, cluster COPY-DEST)
-            "Copy from x to dbg!",
+            // agg4 (COPY-DEST): `dbg!(x)` copies x into the macro's own binding; the copy's arrow record names the macro
+            // (as the move's does: "c's value is moved to dbg!"). No arrow: dbg! has no column (D43). Was "Copy from x to dbg!".
+            "x's value is copied into dbg!",
             "c goes out of scope",
             // `write!(f, …)` inside the Debug impl: f is borrowed
             // mutably by write_fmt, self.w is read.
@@ -13636,8 +13637,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "return_tail_tied_params",
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster TIED-UNRETURNED)
-            "x isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
+            // agg4 (TIED-UNRETURNED): `lit`'s literal arm, `_0 = &(*_4)` with `_4 = const "none"`, now has its return path
+            // (`edge_truth::returns` takes the block's next sample for a store into `_0` that has none of its own). Worded with
+            // its path, as the sibling pins below were migrated (D57); was "x isn't returned on this path. The signature ties this input …".
+            "On the Else path: x isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
             // D57 (agg1): migrated; the fact is stated in current words; was "x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
             "On the Else path: x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D57 (agg1): migrated; the fact is stated in current words; was "y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
@@ -13856,8 +13859,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57 (agg1): migrated; the fact is stated in current words; was "a reference to self.v[0], reborrowed through self, is returned to the caller; the data it points to is not copied"
             "A reference into self.v (from the indexing self.v[0]), reborrowed through self, is returned to the caller; the data it points to is not copied",
             "a mutable reference to self.s, reborrowed through self, is returned to the caller; the data it points to is not copied",
-            // D39/D57: R-required (left failing; agg1 class B, cluster TIED-UNRETURNED)
-            "other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // agg4 (TIED-UNRETURNED): `both`'s If arm returns `&self.s` as `&str` through `Deref::deref`, `_0 = &(*_5)`: that store now
+            // has its return path. Worded with its path, as the sibling pins were migrated (D57); was "other isn't returned on this path. …".
+            "On the If path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // agg4: the same for `by_match`'s `0 =>` arm and `pick`'s Else arm (`&mut self.s` / `other`).
+            "On the 0 path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            "On the Else path: self isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
             // D57 (agg1): migrated; the fact is stated in current words; was "self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
             "On the Else path: self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,H1): "other's immutable borrow ends"
@@ -29021,10 +29028,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "never_fn_call_1553",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "`quit` ends the program here without running any destructor: s2's resource is never dropped"
-            // D39/D57: R-required (left failing; agg1 class B, cluster NEVER-FN)
-            "`spin` never returns: it loops forever, so the code after it never runs and s3's resource is never dropped",
+            // agg4 (NEVER-FN): `spin`'s own MIR (`loop {}`, no return, no call) says it loops forever
+            // (`callee_divergence`). It can't unwind, so its call has no unwind drop records
+            // (`scope_call_can_unwind`): what is in scope comes from MIR's scope at the call. s3's line goes
+            // on past L46 (the `if` leaves s3 alone), so the statement is on s3's nearest own mark, "At L46:"
+            // (D46, D58.4); was "`spin` never returns: it loops forever, so the code after it never runs and s3's …".
+            "At L46: `spin` never returns: it loops forever, so the code after it never runs and s3's resource is never dropped",
+            // agg4 (NEVER-FN): `quit` ends the process on every path of its body (`std::process::exit`).
+            "At L34: `quit` never returns: it ends the program, so the code after it never runs and s2's resource is never dropped",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "`maybe` never returns. If it panics, the unwinding drops s4's resource here; if it loops forever or ends the program instead, s4's resource is never dropped"
-            // D39/D57: R-required (left failing; agg1 class B, cluster NEVER-FN)
+            // agg4 (NEVER-FN): on s7's own mark on the call's row.
             "`spin` never returns: it loops forever, so the code after it never runs and s7's resource is never dropped",
         ],
         must_not_contain: &[],
@@ -29037,8 +29050,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "closure_never_call_1562",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (DROP.R1): "`q` ends the program here without running any destructor: s2's resource is never dropped"
-            // D39/D57: R-required (left failing; agg1 class B, cluster NEVER-FN)
+            // agg4 (NEVER-FN): the closure's MIR loops forever; on the row's mark (w's call), D46.
             "`w` never returns: it loops forever, so the code after it never runs and s3's resource is never dropped",
+            // agg4 (NEVER-FN): `q`'s body ends the process.
+            "`q` never returns: it ends the program, so the code after it never runs and s2's resource is never dropped",
             // D39/D57: retired; optional (D41: unwind/panic-path notes are off by default): "`m` never returns. If it panics, the unwinding drops s5's resource here; if it loops forever or ends the program instead, s5's resource is never dropped"
         ],
         must_not_contain: &[],
@@ -29718,10 +29733,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "known_bugs/1732_stored_loan_kinds",
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "push stores a shared reference in dest (dest isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of d live",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "store stores a shared reference in v (v isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of k live",
+            // agg4 (A, D57): the fact is stated in current words on d's lend: `choose`'s result, which can refer to d,
+            // is passed on (through `id`) to push, which stores it in dest. Was "push stores a shared reference in dest (dest
+            // isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of d live".
+            "The value choose returns keeps this borrow; push stores it in dest, so the borrow lasts while dest is in use",
+            // agg4: `v.store(&mut j, &k)` stores the references in v itself (store returns `()`): `stored_in_receiver`
+            // kept only the last call that stores a loan (`out.push(first(&v))`), so k's and j's dots said "The value store
+            // returns keeps this borrow; push stores it in out", which is false. Was "store stores a shared reference in v
+            // (v isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of k live".
+            "store stores the new reference in v",
             // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
             "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p live",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
@@ -29734,6 +29754,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the mutable borrow of k live",
             "the mutable borrow of s live",
             "the mutable borrow of t live",
+            // agg4: store returns `()`; it stores the references in v itself.
+            "The value store returns keeps this borrow",
         ],
     },
     TooltipExpect {
@@ -29892,8 +29914,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "Mutable borrow from left or right to held.item: wrap's signature gives the struct it returns the same lifetime as its argument. wrap receives a shared reborrow of the reference returned by choose_mut. The code in choose_mut has return paths from both inputs. At the caller, both stay borrowed while held.item is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from right to picked: select's signature gives the reference it returns the same lifetime as the references stored in its first argument. At the caller, both stay borrowed while picked is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "A mutable reference through r is passed to save (as self). save may read or write through it (mutable reborrow — r can't be used while the reborrow is live); save's signature lets it store this reference in out, so r stays borrowed while out is in use"
-            // D39/D57: R-required (left failing; agg1 class B, cluster TIED-UNRETURNED)
-            "x isn't returned on this path. The signature ties references carried by the inputs to the result lifetime 'a, so the caller keeps their referents borrowed while it uses the result.",
+            // agg4 (TIED-UNRETURNED): `carried`'s literal arm (`_0 = &(*_5)`) now has its return path. Worded with its path, as the
+            // sibling pins were migrated (D57); was "x isn't returned on this path. The signature ties references carried by the inputs …".
+            "On the Else path: x isn't returned on this path. The signature ties references carried by the inputs to the result lifetime 'a, so the caller keeps their referents borrowed while it uses the result.",
         ],
         must_not_contain: &[
             "The result of restricted may point into either",
@@ -30631,10 +30654,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "assign_branch_reborrow_holder_1482",
         // D3 on y's None edge: no "If y holds" hedge about a known path.
-        must_contain: &[],
+        // agg4 (REL-HEDGE, D3/D78): the hedge was on the release of the reborrow through r2 (`Some(r2)`
+        // stores `&mut *r2` in y), which MIR kills at `StorageDead(r2)` at the end of the `else` that
+        // declared r2: on that path y surely holds it, and the borrow of s2 that r2 made goes on in y
+        // (s2 stays borrowed until x's last use at L45).
+        must_contain: &[
+            "r2 goes out of scope here, so y's mutable borrow through r2 ends. y still holds the borrow of s2 that r2 made, so s2 stays borrowed",
+            // (ctor: two `r`s share the column, one per arm: which loan r made isn't named.)
+            "r goes out of scope here, so y's mutable borrow through r ends",
+        ],
         must_not_contain: &[
             // D39/D57: R-required (left failing): If y holds … hedge on the None edge, where y holds nothing (D3; contract REL forbidden hedge)
-            // agg1: D, left failing (cluster REL-HEDGE (D, forbidden hit, known R-required))
             "If y holds a mutable borrow affecting",
             "y contains no reference payload on this branch.",
         ],
@@ -57769,7 +57799,12 @@ fn issue_1962_empty_one_line_arm_uses_its_own_reference_state() {
     // live in o10 until L109) and never says p10 can read and write there; o10's release is the arrow.
     check_review_tip(&svg, "p10@L108:dot:conditional_release", &["On the Else path, the mutable borrow of the data behind p10 ends"], &[]);
     check_review_tip(&svg, "p10@L108-109:line:revoked_privilege", &["The resource p10 points to is mutably borrowed through p10"], &["can read and write", "borrow through r10"]);
-    check_review_tip(&svg, "o10>p10@L109:arrow:mutable_die", &["If o10 holds a mutable borrow affecting the data behind p10"], &[]);
+    // agg4 (REL-HEDGE, D78): o10's region holds the reborrow of *p10 beside the loan of b10, so the
+    // release at its last use is definite, as o10>a10's and o10>b10's are; was "If o10 holds a mutable
+    // borrow affecting the data behind p10" (bkfix's K3 hedge, superseded by D78).
+    check_review_tip(&svg, "o10>p10@L109:arrow:mutable_die",
+        &["o10's mutable borrow of the data behind p10 ends. The borrow checker kept the data behind p10 borrowed because o10 could refer to it"],
+        &["If o10 holds"]);
 }
 
 #[test]

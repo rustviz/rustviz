@@ -236,6 +236,10 @@ pub(crate) struct SingleBody {
     /// (`guard`). A panic the student wrote unwinds through them before the
     /// lender's own drop.
     pub unwind_releases: BTreeMap<rustc_middle::mir::Location, Vec<(usize, rustc_middle::mir::Local, String, String)>>,
+    /// agg4 (NEVER-FN): how each call of `diverging` leaves where the
+    /// called body says so and nothing unwinds (`callee_divergence`): it
+    /// loops forever, or ends the process. Nothing in scope is dropped.
+    pub never_kinds: BTreeMap<rustc_middle::mir::Location, crate::facts::Divergence>,
     /// The rows a call of `diverging` that starts a panic is written on
     /// (`unreachable!()`): an arm that leaves there panics.
     pub panic_rows: BTreeSet<usize>,
@@ -276,6 +280,13 @@ pub(crate) struct SingleBody {
     /// MIR: (source line, the place as written, sentence), homed on the
     /// place's own mark on that row (`manual_drops`).
     pub manual_drops: Vec<(usize, String, String)>,
+    /// agg4 (NEVER-FN): each column in scope at a call that never returns
+    /// because its body loops forever or ends the process (`never_kinds`),
+    /// with what that means for it, by the call's unwind drop records:
+    /// nothing of it is ever dropped. A place whose line goes on past the
+    /// call's row (the call in a branch that leaves the place alone) has
+    /// no mark there to say it: the line, the column, the statement.
+    pub never_drops: Vec<(usize, String, String)>,
     /// agg2 (RESULT-WRAP): a returned call's place inside the returned
     /// value, by the call's location (`ArrowRecord::at`'s spelling), and
     /// whether its result owns a resource (`always_needs_drop`: an `Option`
@@ -1920,6 +1931,7 @@ pub(crate) fn single_body<'tcx>(
         local_calls: local_calls(tcx, body),
         static_statements: static_statements(tcx, body),
         manual_drops: manual_drops(tcx, body).into_iter().chain(op_assign_index_writes(tcx, body)).collect(),
+        never_drops: never_drops(tcx, body, &model),
         returned_paths: facts.value_flow.returned_paths().into_iter().map(|(at, path)| {
             let resource = (at.statement_index == body[at.block].statements.len()).then(|| match &body[at.block].terminator().kind {
                 rustc_middle::mir::TerminatorKind::Call { destination, .. } =>
@@ -1978,6 +1990,20 @@ pub(crate) fn single_body<'tcx>(
                 ends.sort_by_key(|e| e.1);
                 (exit, ends.into_iter().map(|(loan, _, lender, place, holder)| (loan, lender, place, holder)).collect())
             }).collect()
+        },
+        never_kinds: {
+            let running = crate::facts::draw_model::running_blocks(tcx, body);
+            body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb))
+                .filter_map(|(bb, data)| match &data.terminator().kind {
+                    // (A function or closure of the student's crate, whose body
+                    // says how it leaves: a call of `process::exit` itself keeps
+                    // R12's and the never-returning call's own words.)
+                    rustc_middle::mir::TerminatorKind::Call { target: None, func, .. } if func.const_fn_def().is_some_and(|(def, args)| def.is_local()
+                        || args.types().next().is_some_and(|t| matches!(t.kind(), rustc_middle::ty::TyKind::Closure(id, _) if id.is_local()))) =>
+                        crate::facts::callee_divergence(tcx, func)
+                        .filter(|k| *k != crate::facts::Divergence::Panics).map(|k| (body.terminator_loc(bb), k)),
+                    _ => None,
+                }).collect()
         },
         panic_rows: {
             let running = crate::facts::draw_model::running_blocks(tcx, body);
@@ -4885,8 +4911,13 @@ fn model_arrow_events(
                             let several = held.len() > 1 && ends.first().is_some_and(|first| held.iter().all(|&l| body.model.ends.iter().any(|e| e.loan == l
                                 && e.row == first.row && e.reason == crate::facts::draw_model::EndReason::LoanEnds
                                 && e.holders.iter().any(|h| h.place.name == from_name && h.live && h.last_use == Some(e.row)))));
+                            // (agg4, REL-HEDGE under D78: or a lender reached through
+                            // the reference column, `Lender::Deref`, "the data behind
+                            // p10": the holder's region holds that reborrow beside
+                            // its other loans just the same.)
+                            let behind = matches!(lender, Some(Lender::Deref(l)) if *l == to.name());
                             let possible_title = (!definite && (alternatives || several) && !ends.is_empty() && info.projected.is_none()
-                                && matches!(lender, Some(Lender::Column(l)) if *l == to.name())
+                                && matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == to.name())
                                 && ends.iter().all(|end| end.reason == crate::facts::draw_model::EndReason::LoanEnds
                                     && end.holders.iter().any(|h| h.place.name == from_name && h.live && h.last_use == Some(end.row)
                                         && !h.through_referent && !h.repointed_away && !h.reassigned_here)
@@ -4894,7 +4925,8 @@ fn model_arrow_events(
                                     && !end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Region(_)))))
                                 .then(|| crate::svg_generator::hover_messages::loan_kind_word(info)).flatten()
                                 .map(|kind| crate::svg_generator::hover_messages::possible_lender_end_title(&from_name, kind,
-                                    &if of_ref_var { format!("the reference slot {}", styled_name_html(&to.name())) } else { styled_name_html(&to.name()) },
+                                    &if behind { format!("the data behind {}", styled_name_html(&to.name())) }
+                                        else if of_ref_var { format!("the reference slot {}", styled_name_html(&to.name())) } else { styled_name_html(&to.name()) },
                                     if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" }));
                             // (bkfix2 9: no "On this path" where the holder is
                             // given a value only by this loan, `Message::Write(s)`
@@ -4904,7 +4936,35 @@ fn model_arrow_events(
                                     || !info.direct_holders.is_empty() && info.direct_holders.iter().all(|h| *h == from_name))
                                 && body.model.places.get(&from_name).is_some_and(|p| p.boundaries.iter().filter(|b| b.effects.contains(&Fx::Init)).map(|b| b.at).collect::<BTreeSet<_>>().len() == 1);
                             if bound_by_loan { paths.entry(id).or_default(); }
+                            // (agg4, REL-HEDGE, D3/D78: a reborrow through a reference
+                            // column that MIR kills where that reference goes out of
+                            // scope, `StorageDead(r2)` at the end of the `else` that
+                            // declared it, `Some(r2)` stored in y: on this path the
+                            // holder surely holds it, so no "If y holds …" hedge. What
+                            // ends is the reborrow through r2; the borrow r2 made, which
+                            // the holder's region also holds, goes on.)
+                            // (Any binding the column draws: two `r`s in sibling arms
+                            // share one.)
+                            let scope_locals: BTreeSet<rustc_middle::mir::Local> = body.model.column_places.get(&to.name())
+                                .map(|ps| ps.iter().filter(|p| p.projection.is_empty()).map(|p| p.local).collect()).unwrap_or_default();
+                            let scope_title = (behind && !ends.is_empty()
+                                && ends.iter().all(|end| scope_locals.iter().any(|local| body.scope_end_sites.get(local).is_some_and(|sites| sites.contains(&end.occurrence.at)))
+                                    && end.holders.iter().any(|h| h.place.name == from_name && h.live)))
+                                .then(|| crate::svg_generator::hover_messages::loan_kind_word(info)).flatten().map(|kind| {
+                                    let (h, r) = (styled_name_html(&from_name), styled_name_html(&to.name()));
+                                    let made: BTreeSet<String> = vd.state_table.loans(body.function).filter(|(l, i)| !ended.contains(l)
+                                        && i.holders.iter().any(|x| *x == from_name) && i.holders.iter().any(|x| *x == to.name())
+                                        && i.lender != to.name() && !i.lender.starts_with('*'))
+                                        .map(|(_, i)| i.lender.clone()).collect();
+                                    let rest = match made.iter().collect::<Vec<_>>().as_slice() {
+                                        [lender] => format!(" {h} still holds the borrow of {} that {r} made, so {} stays borrowed", styled_name_html(lender), styled_name_html(lender)),
+                                        _ => String::new(),
+                                    };
+                                    format!("{r} goes out of scope here, so {h}'s {kind} borrow through {r} ends.{rest}")
+                                });
                             if let Some(title) = region_title.clone() {
+                                titles.insert(id, title);
+                            } else if let Some(title) = scope_title {
                                 titles.insert(id, title);
                             } else if let Some(title) = possible_title {
                                 titles.insert(id, title);
@@ -5337,8 +5397,8 @@ fn model_arrow_events(
                         let more = if body.model.return_is_ref { ". The caller receives a reference, so the borrow continues." } else { "" };
                         titles.insert(id, format!("{}{more}", clauses.join("; ")));
                     } else if let Some(title) = titles.get(&id).cloned() {
-                        let paths: BTreeSet<_> = body.model.return_paths.iter().filter(|path|
-                            recs.iter().any(|r| r.at.as_deref() == Some(format!("{:?}", path.at).as_str())))
+                        let paths: BTreeSet<_> = body.model.return_paths.iter().filter(|path| path.own
+                            && recs.iter().any(|r| r.at.as_deref() == Some(format!("{:?}", path.at).as_str())))
                             .map(|path| path.leg.as_str()).collect();
                         if paths.iter().any(|leg| !leg.is_empty()) {
                             titles.insert(id, paths.into_iter().map(|leg| on_path(body, leg, title.clone())).collect::<Vec<_>>().join("; "));
@@ -8121,6 +8181,58 @@ fn op_assign_index_writes<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rust
     out
 }
 
+/// agg4 (NEVER-FN): how a call that never returns leaves, as a clause:
+/// "it loops forever", "it ends the program".
+fn never_kind_words(kind: crate::facts::Divergence) -> &'static str {
+    match kind {
+        crate::facts::Divergence::LoopsForever => "loops forever",
+        crate::facts::Divergence::Exits => "ends the program",
+        crate::facts::Divergence::Panics => "panics",
+    }
+}
+
+/// agg4 (NEVER-FN): a call whose body loops forever or ends the process
+/// (`callee_divergence`), where `n` is in scope: the code after it never
+/// runs and nothing of `n`'s is dropped, neither there nor later. `held`
+/// is `n`'s noun and whether it owns its whole value there; `None` for a
+/// place with nothing to drop.
+fn never_kind_text(call: &str, kind: crate::facts::Divergence, n: &str, held: Option<(&str, bool)>) -> String {
+    let lead = format!("`{call}` never returns: it {}, so the code after it never runs", never_kind_words(kind));
+    match held {
+        None => format!("{lead}. {n} holds no resource to drop"),
+        Some((res, true)) => format!("{lead} and {n}'s {res} is never dropped"),
+        Some((_, false)) => format!("{lead} and whatever {n} still holds is never dropped"),
+    }
+}
+
+/// agg4 (NEVER-FN): `SingleBody::never_drops`.
+fn never_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, model: &BodyModel) -> Vec<(usize, String, String)> {
+    let running = crate::facts::draw_model::running_blocks(tcx, body);
+    let mut out: Vec<(usize, String, String)> = Vec::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb)) {
+        let rustc_middle::mir::TerminatorKind::Call { target: None, func, fn_span, .. } = &data.terminator().kind else { continue };
+        // (A function or closure of the student's crate: a call of the
+        // standard library's `process::exit` says it on its own marks, R12.)
+        let ours = func.const_fn_def().is_some_and(|(def, args)| def.is_local()
+            || args.types().next().is_some_and(|t| matches!(t.kind(), rustc_middle::ty::TyKind::Closure(id, _) if id.is_local())));
+        if !ours { continue; }
+        let Some(kind) = crate::facts::callee_divergence(tcx, func).filter(|k| *k != crate::facts::Divergence::Panics) else { continue };
+        let at = body.terminator_loc(bb);
+        let call = crate::facts::draw_model::written_call(tcx, func, *fn_span);
+        if call.is_empty() { continue; }
+        let line = tcx.sess.source_map().lookup_char_pos(data.terminator().source_info.span.source_callsite().lo()).line;
+        // (By MIR's scope at the call, not its unwind drop records: a call
+        // that can't unwind, `loop {}`, has none, `scope_call_can_unwind`.)
+        for (place, whole) in crate::facts::scope_at_call(tcx, body, at) {
+            let mine = crate::facts::schema::TransientPlace::new(tcx, place);
+            let Some(column) = model.column_places.iter().find(|(_, ps)| ps.contains(&mine)).map(|(c, _)| c.clone()) else { continue };
+            let text = never_kind_text(&call, kind, &styled_name_html(&column), Some(("resource", whole)));
+            if !out.iter().any(|(_, c, t)| *c == column && *t == text) { out.push((line, column, text)); }
+        }
+    }
+    out
+}
+
 /// agg3 (MD-DROP): `ManuallyDrop::drop(&mut md)` runs the wrapped
 /// value's destructor by hand (the standard library's inherent
 /// `ManuallyDrop::drop`, by its impl's type, as `manually_drop_take`
@@ -8861,6 +8973,16 @@ impl<'a> Ctx<'a> {
     fn consumer_words(&self, b: &ModelBoundary, role: Fx) -> Option<String> {
         use crate::facts::draw_model::transfer_census::Consumer;
         let occurrences: Vec<_> = b.occurrences.iter().filter(|o| o.id.role == role).map(|o| o.id.occurrence).collect();
+        // (agg4, COPY-DEST: a copy into a macro's own binding, `dbg!(x)`,
+        // has no inventory destination; its arrow record, by the same MIR
+        // effect, names the macro it goes into, as a move's does.)
+        if role == Fx::Copy {
+            let ids: Vec<_> = b.occurrences.iter().filter(|o| o.id.role == role).map(|o| &o.id).collect();
+            if let Some(name) = self.body.model.arrow_records.iter().filter(|r| r.effect.as_ref().is_some_and(|e| ids.contains(&e)))
+                .filter_map(|r| r.destination_label.as_deref()).find(|m| m.ends_with('!') && !m.contains(' ')) {
+                return Some(name.to_owned());
+            }
+        }
         let item = self.body.model.transfer_inventory.iter().find(|i| i.id.role == role && occurrences.contains(&i.id.occurrence)
             && match &i.id.slot {
                 crate::facts::draw_model::EffectSlot::Place(p) => self.place.locals.contains(&p.local),
@@ -9758,6 +9880,9 @@ impl<'a> Ctx<'a> {
                     if stated {
                         text.push_str(if panics { " As the panic unwinds, the temporary is dropped during cleanup." }
                             else { " If the call unwinds, the temporary is dropped during cleanup." });
+                    } else if let (false, Some(kind)) = (cleanup.is_empty(), b.never_returns.and_then(|(at, _)| self.body.never_kinds.get(&at))) {
+                        // (agg4, NEVER-FN: the called body says how it leaves.)
+                        text.push_str(&format!(" The call {}, so the temporary is never dropped.", never_kind_words(*kind)));
                     } else if !cleanup.is_empty() && !closure {
                         text.push_str(" If the call never ends or ends the program, the temporary is never dropped.");
                     } else if t.needs_drop && before.is_some_and(has_value) && !closure {
@@ -9792,6 +9917,9 @@ impl<'a> Ctx<'a> {
                 // (rgap, #1884: what the panic's unwinding releases of this
                 // column before its own drop: a holder's destructor runs first.)
                 let releases = at.filter(|_| panics && !closure).map_or_else(Vec::new, |at| self.unwind_releases_at(at));
+                // (agg4, NEVER-FN: a call whose body loops forever or ends the
+                // process drops nothing: said definitely, by the body's MIR.)
+                let known = at.and_then(|at| self.body.never_kinds.get(&at)).zip(b.call.as_deref().filter(|c| !c.is_empty()));
                 lines.push(if let Some(exit) = &exit_call {
                     let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
                     if self.rap.is_ref() || self.rap.drops_nothing() {
@@ -9801,6 +9929,9 @@ impl<'a> Ctx<'a> {
                     } else {
                         format!("`{exit}` ends the program here without running any destructor, so whatever {n} still holds is never dropped")
                     }
+                } else if let Some((kind, written)) = known {
+                    let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    never_kind_text(written, *kind, &n, (!self.rap.is_ref() && !self.rap.drops_nothing()).then_some((res, owned)))
                 } else if closure && (self.rap.is_ref() || self.rap.drops_nothing()) {
                     format!("{closure_text}. {n} holds no resource to drop")
                 } else if closure && drops.is_empty() {
@@ -11584,7 +11715,7 @@ impl<'a> Ctx<'a> {
                         let stored: BTreeSet<&String> = self.body.model.arrow_records.iter()
                             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
-                            .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
+                            .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan))).flatten()
                             .filter(|(receiver, callee)| receiver != name && holder.strip_suffix("()")
                                 .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str())))
                             .map(|(receiver, _)| receiver).collect();
@@ -11595,13 +11726,20 @@ impl<'a> Ctx<'a> {
                         // (tr2: a call whose result keeps the borrow, by its
                         // signature, passed straight to one that stores it in
                         // its receiver: `w.push(first(rx))`.)
-                        let passed_on: BTreeSet<(&String, &String)> = self.body.model.arrow_records.iter()
+                        // (agg4: never where the lending call itself stores the
+                        // reference, `v.store(&mut j, &k)`: what store returns
+                        // keeps nothing; a later call that stores v's reference,
+                        // `out.push(first(&v))`, is that call's.)
+                        let passed_on: BTreeSet<(&String, &String)> = if stored.is_empty() { self.body.model.arrow_records.iter()
                             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
                             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
+                            .filter(|stores| !stores.iter().any(|(_, callee)| holder.strip_suffix("()")
+                                .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str()))))
+                            .flatten()
                             .filter(|(receiver, callee)| receiver != name && holder.strip_suffix("()")
                                 .is_some_and(|h| h.rsplit("::").next() != Some(callee.as_str())))
-                            .map(|(receiver, callee)| (receiver, callee)).collect();
+                            .map(|(receiver, callee)| (receiver, callee)).collect() } else { BTreeSet::new() };
                         if let ([(receiver, callee)], Some(call)) = (passed_on.iter().collect::<Vec<_>>().as_slice(), holder.strip_suffix("()")) {
                             let call = call.rsplit("::").next().unwrap_or(call);
                             let text = format!("The value {} returns keeps this borrow; {} stores it in {}, so the borrow lasts while {} is in use",
@@ -13602,7 +13740,13 @@ impl<'a> Ctx<'a> {
             // lane: that end's mark says what happens to it, `never_returns`.)
             let path_end_said = self.place.boundaries.iter().any(|o| o.structure == "fn_exit" && o.row == b.row && o.leg == b.leg
                 && o.never_returns.is_some_and(|(x, _)| x == at));
-            if !*panics && !unwind_notes() && !drops.is_empty() && !path_end_said {
+            if let (false, false, Some(kind)) = (drops.is_empty(), path_end_said, self.body.never_kinds.get(&at)) {
+                // (agg4, NEVER-FN: the called body says how it leaves.)
+                let whole = drops.iter().all(|d| self.cleanup_drop_clause(d).1);
+                let owned = before.is_some_and(|p| p.init == "own" && !p.partial) && whole;
+                let text = never_kind_text(call, *kind, &n, Some((noun(self.rap), owned)));
+                if !lines.contains(&text) { lines.push(text); }
+            } else if !*panics && !unwind_notes() && !drops.is_empty() && !path_end_said {
                 let text = format!("{} doesn't return here, so the code after it never runs. If it never ends or ends the program, nothing is dropped", styled_name_html(call));
                 if !lines.contains(&text) { lines.push(text); }
             }
@@ -17661,6 +17805,26 @@ fn render_with(
                 .map(|(i, d)| ((line_of_row(d.row).abs_diff(line), d.var != *label, line_of_row(d.row), d.x), i)).min_by_key(|(key, _)| *key);
             let Some(((distance, ..), i)) = near else { continue };
             let text = if distance == 0 { text.clone() } else { format!("At L{line}: {text}") };
+            append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
+        }
+    }
+    // agg4 (NEVER-FN): what a call that loops forever or ends the process
+    // means for a place in scope that has no mark of its own saying it
+    // (its line goes on past the call's row): on its own mark on that row,
+    // else the row's, else its own nearest, "At L<n>:" (D46, D58.4).
+    for body in bodies {
+        let ix = body.function.body.index;
+        let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
+        for (line, label, text) in &body.never_drops {
+            if pending_dots.iter().any(|d| d.body == ix && d.lines.iter().any(|l| l == text)) { continue; }
+            let line = source_to_panel.get(line).copied().unwrap_or(*line);
+            let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
+                .map(|(i, d)| {
+                    let distance = line_of_row(d.row).abs_diff(line);
+                    ((distance > 0, distance > 0 && d.var != *label, distance, d.var != *label, line_of_row(d.row), d.x), i)
+                }).min_by_key(|(key, _)| *key);
+            let Some(((off_row, ..), i)) = near else { continue };
+            let text = if off_row { format!("At L{line}: {}", lower_first(text)) } else { text.clone() };
             append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
         }
     }

@@ -5415,7 +5415,10 @@ pub(crate) struct BodyModel {
     /// Loans a call stores in its mutable receiver (`rows.push(&row)`: the
     /// signature ties the argument to `*self` and its normal return stores
     /// it), with the receiver's name.
-    pub stored_in_receiver: BTreeMap<usize, (String, String)>,
+    /// agg4 (STORE): every call that stores the loan in its receiver, in
+    /// MIR order (`v.store(&mut j, &k)` stores k's loan in v; `out.push(first(&v))`
+    /// stores it again, in out): one map entry per loan lost the first.
+    pub stored_in_receiver: BTreeMap<usize, Vec<(String, String)>>,
     /// Loans whose reference is stored through another reference, and
     /// where that one points (`*refs.get_mut(0).unwrap() = &t1`: an
     /// element of refs).
@@ -11175,7 +11178,12 @@ impl BodyModel {
                     Some((callee.rsplit("::").next().unwrap_or(&callee).to_owned(), call.holders.as_ref()?.receiver.as_ref()?))
                 })
                 .flat_map(|(callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
-                    .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone())))).collect(),
+                    .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone()))))
+                .fold(BTreeMap::new(), |mut acc: BTreeMap<usize, Vec<(String, String)>>, (loan, store)| {
+                    let stores = acc.entry(loan).or_default();
+                    if !stores.contains(&store) { stores.push(store); }
+                    acc
+                }),
             stored_through,
             tied_only,
             places_by_locals, loop_heads,
