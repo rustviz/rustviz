@@ -31823,7 +31823,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If the loop ends through the `break` at L40 when c is false, k goes out of scope here; nothing is dropped because its value was moved out.",
             "If the function returns through the `return` at L48 and c is false, m's resource is moved to consume.",
             "If the function returns through the `return` at L48 when c is true, m goes out of scope here; m's resource is dropped here.",
-            "If the function returns through the `return` at L55, any initialized value still held by q is dropped here.",
+            "If the function returns through the `return` at L55, q goes out of scope here; any initialized value still held by q is dropped here.",
         ],
         must_not_contain: &[
             "If the function returns through the `return` at L19, t's value is dropped here",

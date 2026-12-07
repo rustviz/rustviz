@@ -726,13 +726,15 @@ impl SingleBody {
         if group.is_empty() { vec![end] } else { group }
     }
 
-    /// vfix6: one exit's ends that leave different things where no boolean
-    /// test tells them apart (`split` false, `tests_split`), as one end
-    /// (`ScopeEnd::across`): the exit drops the value on some of its paths
-    /// only, so none of them is stated alone. `None` where they leave the
-    /// same thing, or a test tells them apart.
+    /// vfix6: one exit's ends that drop differently (one drops the value,
+    /// another finds it moved) where no boolean test tells them apart
+    /// (`split` false, `tests_split`), as one end (`ScopeEnd::across`): the
+    /// exit drops the value on some of its paths only, so none of them is
+    /// stated alone. `None` where they drop alike (ends that differ only
+    /// in what part was moved keep their own words), or a test tells them
+    /// apart.
     fn exit_merged(&self, group: &[&crate::facts::ScopeEnd], split: bool) -> Option<crate::facts::ScopeEnd> {
-        (!split && group.len() > 1 && ends_differ(group)).then(|| crate::facts::ScopeEnd::across(group)).flatten()
+        (!split && group.iter().any(|e| e.effect != group[0].effect)).then(|| crate::facts::ScopeEnd::across(group)).flatten()
     }
 
     /// An exit's words, `cond`, with the test outcome its end is reached by
@@ -15861,6 +15863,9 @@ fn render_with(
             let merged = body.exit_merged(&group, split);
             let end = merged.as_ref().unwrap_or(end);
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
+            // (The merged end says the place leaves its scope there, as the
+            // exit's dot does, `exit_scope_title`.)
+            let text = if merged.is_some() { format!("{} goes out of scope here; {}", styled_name_html(name), lower_first(&text)) } else { text };
             let exit_words = |exit: Exit, end: &crate::facts::ScopeEnd| body.with_exit_test(body.exit_condition(exit, end.row, end.site.and_then(|s| body.exit_positions.get(&s).copied()),
                 *source_to_panel.get(&end.row).unwrap_or(&end.row), &BTreeSet::from([*local])), end, split);
             // (With the split, the ends that drop nothing say so under
