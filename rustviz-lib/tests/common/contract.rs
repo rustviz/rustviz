@@ -38,8 +38,45 @@ pub struct SvgMark {
     pub text: String,
 }
 
+/// bkfix2 5: a tooltip whose notes are all on one path names it once, as
+/// a lead-in line before its bullets ("If the condition is false:<br>• A<br>•
+/// B"). The lead-in qualifies every bullet, so the tests read each bullet
+/// with it, as the plugin wrote them before (`tooltip_merge::render`):
+/// "• If the condition is false: A<br>• If the condition is false: B".
+/// `t` is the attribute's decoded value, lines separated by `<br>`.
+pub fn expand_lead_in(t: &str) -> String {
+    let plain = |s: &str| {
+        let mut out = String::new();
+        let mut tag = false;
+        for c in s.chars() { match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} } }
+        out.trim().to_owned()
+    };
+    let parts: Vec<&str> = t.split("<br>").collect();
+    let [head, rest @ ..] = parts.as_slice() else { return t.to_owned() };
+    let lead = plain(head);
+    if rest.len() < 2 || !lead.ends_with(':') || lead.starts_with('\u{2022}') || !rest.iter().all(|p| plain(p).starts_with("\u{2022} ")) {
+        return t.to_owned();
+    }
+    const COMMA: [&str; 6] = ["On an outgoing branch", "If the function returns through ", "On an alternative control-flow path from this row",
+        "On an alternative path inside this macro invocation", "On the early-return ", "If this match guard fails"];
+    let comma = COMMA.iter().any(|c| lead.starts_with(c));
+    let head = head.trim_end().strip_suffix(':').unwrap_or(head);
+    rest.iter().map(|p| {
+        let body = p.trim_start().strip_prefix("\u{2022} ").unwrap_or(p);
+        if comma {
+            let mut c = body.chars();
+            let body = match (c.next(), c.next()) {
+                (Some(f), Some(g)) if f.is_ascii_uppercase() && g.is_ascii_lowercase() => f.to_ascii_lowercase().to_string() + &body[1..],
+                _ => body.to_owned(),
+            };
+            format!("\u{2022} {head}, {body}")
+        } else { format!("\u{2022} {head}: {body}") }
+    }).collect::<Vec<_>>().join("<br>")
+}
+
 /// A tooltip as a student reads it: no markup, `<br>` as ` | `.
 pub fn clean(t: &str) -> String {
+    let t = expand_lead_in(t);
     let mut out = String::with_capacity(t.len());
     let mut rest = t.replace("<br>", " | ").replace("<br/>", " | ");
     while let Some(i) = rest.find('<') {
@@ -119,6 +156,11 @@ pub fn names(text: &str, name: &str) -> bool {
 }
 
 fn names_as_written(text: &str, name: &str) -> bool {
+    // (bkfix2 7: an element place, `v[_]`, written as words: "an element of
+    // `v`", as the reference's own note names it.)
+    if let Some(base) = name.strip_suffix("[_]").filter(|b| !b.is_empty() && !b.contains(' ')) {
+        if names_exact(text, &format!("element of {base}")) { return true; }
+    }
     // (fx5: a place written as words ("a shared reference to x") that starts
     // a sentence is capitalized, not in code font.)
     if name.contains(' ') && name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {

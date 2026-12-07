@@ -5091,6 +5091,10 @@ pub(crate) struct BodyModel {
     /// loop's last row, or the exit row of the arm that goes on when its
     /// siblings leave (`break`, `return`, `let … else`).
     pub branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)>,
+    /// Each arm's own source rows, first to last (`Routes::arm_rows`), by
+    /// branch key and arm index.
+    #[serde(skip)]
+    pub arm_rows: BTreeMap<(String, usize), (usize, usize)>,
     /// Parameter columns and their whole MIR argument's Copy classification.
     /// Fields arrive with that argument, never as separate caller transfers.
     pub params: BTreeMap<String, ParamPart>,
@@ -10806,7 +10810,7 @@ impl BodyModel {
             drop_records, call_kinds, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows,
+            ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(),
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
             transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),

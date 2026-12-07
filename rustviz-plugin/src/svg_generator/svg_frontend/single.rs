@@ -3336,24 +3336,45 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     if let Some(item) = body.static_sources.get(&transfer.at) {
         text.push_str(&format!(". {} is a static: it lives for the whole program and is never dropped", styled_name_html(item)));
     }
+    let inside = |branch: &String, arm: usize| body.model.arm_rows.get(&(branch.clone(), arm)).is_some_and(|&(first, last)| first < transfer.row && transfer.row < last);
     if let Some(cond) = exit { text = format!("{cond}: {text}"); }
     else if !leg.is_empty() {
         // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
         // student wrote: its arm is no label.)
-        let labels: Vec<_> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
+        let arms: Vec<(String, usize)> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
             // (fx8: not the label of an arm whose entry the transfer's effect
             // comes before, on a path that goes on into the arm: it runs
             // whichever way the later tests go.)
             .filter(|(branch, arm)| !body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&transfer.at.block)))
-            // (vfix1, NC1: on an or-pattern's arm, a statement of one
-            // alternative is said on that alternative's path, "On the
-            // (true, x, y) path"; the arm's label names them all.)
-            // (A statement of the whole pattern, `n` of `(n, (Some(x), _) |
-            // (_, Some(x)))`, runs whichever alternative matches: the arm's.)
-            .filter_map(|(branch, arm)| body.alternative_labels.get(&(branch.clone(), arm)).and_then(|a| a.get(&transfer.at)).cloned()
-                .or_else(|| body.arm_labels.get(&branch)?.get(arm).cloned())).collect();
+            .collect();
+        // (bkfix2 5: nor the label of an arm whose own rows enclose the
+        // transfer's row, strictly inside its braces, Book c10_01's
+        // `largest = item;` in the `if` body: that row runs on that arm
+        // alone, as the drawing shows. Only where every other arm of the
+        // leg has a label of its own: a test on the row with none, `stop &&
+        // { s = … }`, keeps the enclosing arm's label as the path's.)
+        // (A branch forking on the row itself, `if a { x = 1 } else { … }`
+        // on one line, is such an arm.)
+        let unlabeled = arms.iter().any(|(branch, arm)| !inside(branch, *arm)
+            && body.arm_labels.get(branch).and_then(|l| l.get(*arm)).is_none()
+            && body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(transfer.row)));
+        // (vfix1, NC1: on an or-pattern's arm, a statement of one
+        // alternative is said on that alternative's path, "On the
+        // (true, x, y) path"; the arm's label names them all. intR12: that
+        // label is kept even where bkfix2 5 drops the arm's, since it says
+        // which alternative ran, which the arm's rows don't.)
+        // (A statement of the whole pattern, `n` of `(n, (Some(x), _) |
+        // (_, Some(x)))`, runs whichever alternative matches: the arm's.)
+        let alternative = |branch: &String, arm: usize| body.alternative_labels.get(&(branch.clone(), arm)).and_then(|a| a.get(&transfer.at)).cloned();
+        let labels: Vec<_> = arms.iter()
+            .filter_map(|(branch, arm)| alternative(branch, *arm).or_else(||
+                (unlabeled || !inside(branch, *arm)).then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
+            .collect();
         if !labels.is_empty() { return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html)); }
-        if hedge { text = format!("Depending on the path, {text}"); }
+        // (Nor "Depending on the path" there: the row is the arm's own,
+        // every arm of its leg encloses it.)
+        let own_arm = !arms.is_empty() && arms.iter().all(|(branch, arm)| inside(branch, *arm));
+        if hedge && !own_arm { text = format!("Depending on the path, {text}"); }
     } else if hedge { text = format!("Depending on the path, {text}"); }
     text
 }
@@ -4693,7 +4714,42 @@ fn model_arrow_events(
                                     && matches!(&r.arrow, Arrow::Borrow { holder, .. } if *holder == from_name)).peekable();
                                 lends.peek().is_some() && lends.all(|r| r.payload_label.is_some())
                             };
+                            // (D78: a release from one of several possible lenders,
+                            // `result = longest(&string1, &string2)`. The holder's
+                            // region contains each loan, so the borrow checker kept
+                            // each lender borrowed until the holder's last use,
+                            // whichever one it refers to: each end is definite, and
+                            // says why the lender stayed borrowed. Only where the
+                            // holder holds the loan at its end, at its last use, with
+                            // no other live holder and no region end.)
+                            let held: Vec<usize> = vd.state_table.loans(body.function).filter(|(l, i)| i.holders.iter().any(|h| *h == from_name)
+                                && i.lender != from_name && i.through.as_deref() != Some(from_name.as_str())
+                                && !vd.state_table.static_data(body.function, *l)).map(|(l, _)| l).collect();
+                            let several = held.len() > 1 && ends.first().is_some_and(|first| held.iter().all(|&l| body.model.ends.iter().any(|e| e.loan == l
+                                && e.row == first.row && e.reason == crate::facts::draw_model::EndReason::LoanEnds
+                                && e.holders.iter().any(|h| h.place.name == from_name && h.live && h.last_use == Some(e.row)))));
+                            let possible_title = (!definite && (alternatives || several) && !ends.is_empty() && info.projected.is_none()
+                                && matches!(lender, Some(Lender::Column(l)) if *l == to.name())
+                                && ends.iter().all(|end| end.reason == crate::facts::draw_model::EndReason::LoanEnds
+                                    && end.holders.iter().any(|h| h.place.name == from_name && h.live && h.last_use == Some(end.row)
+                                        && !h.through_referent && !h.repointed_away && !h.reassigned_here)
+                                    && end.holders.iter().all(|o| o.place.name == from_name || !o.live)
+                                    && !end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Region(_)))))
+                                .then(|| crate::svg_generator::hover_messages::loan_kind_word(info)).flatten()
+                                .map(|kind| crate::svg_generator::hover_messages::possible_lender_end_title(&from_name, kind,
+                                    &if of_ref_var { format!("the reference slot {}", styled_name_html(&to.name())) } else { styled_name_html(&to.name()) },
+                                    if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" }));
+                            // (bkfix2 9: no "On this path" where the holder is
+                            // given a value only by this loan, `Message::Write(s)`
+                            // binding `s = &(*self).0` in Book c6_11: it exists
+                            // only on the path the borrow was taken on.)
+                            let bound_by_loan = definite && fixed && (info.direct_holder.as_deref() == Some(from_name.as_str())
+                                    || !info.direct_holders.is_empty() && info.direct_holders.iter().all(|h| *h == from_name))
+                                && body.model.places.get(&from_name).is_some_and(|p| p.boundaries.iter().filter(|b| b.effects.contains(&Fx::Init)).map(|b| b.at).collect::<BTreeSet<_>>().len() == 1);
+                            if bound_by_loan { paths.entry(id).or_default(); }
                             if let Some(title) = region_title.clone() {
+                                titles.insert(id, title);
+                            } else if let Some(title) = possible_title {
                                 titles.insert(id, title);
                             } else if info.runs && info.whole.contains(&to.name()) && (ends.len() == 1 || !definite) && !(definite && part_lend) {
                                 named_ends.insert(id, definite);
@@ -4726,7 +4782,7 @@ fn model_arrow_events(
                                 } else { column };
                                 let plain = of_ref_var || crate::svg_generator::data::holds_copy_value(&to);
                                 titles.insert(id, crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place,
-                                    if plain { "value" } else { "resource" }, info.issued_on.is_some() || !info.issuance_path.is_empty()));
+                                    if plain { "value" } else { "resource" }, (info.issued_on.is_some() || !info.issuance_path.is_empty()) && !bound_by_loan));
                             } else if let Some(proj) = info.projected.as_ref().filter(|_| !alternatives) {
                                 let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
                                     .map_or(String::new(), |k| format!(" {k}"));
@@ -7443,7 +7499,10 @@ fn join_reason(name: &str, jc: &crate::facts::table::JoinCell, others_init: bool
         // not prove how many source branches moved the value.
         reason.push_str(&format!(". A branch that moved {n} {} before this join",
             if jc.leaving_moves.iter().all(|returns| *returns) { "returned" } else { "left" }));
-    } else if jc.has_leaving_paths {
+    } else if jc.has_leaving_paths && (jc.change.wrote || jc.change.writes_on_all_paths || jc.change.replaces_moved) {
+        // (bkfix2 8: only on a place some arm assigns, whose value the
+        // join's paths give it: on one no arm assigns, Book m_04 counter,
+        // the leaving branch takes nothing from what it holds.)
         reason.push_str(". A branch exits without reaching this join; it contributes no value here");
     }
     reason
@@ -11388,7 +11447,26 @@ impl<'a> Ctx<'a> {
                             // projected base) with no role the facts prove: state
                             // the exact loan's end or hand-off without inventing
                             // a holder or freeing the place's other loans.
-                            if end.reason == EndReason::LoanEnds {
+                            // (bkfix2 1: where this column, or a field of it, is the
+                            // holder whose last use, on an earlier row of this path,
+                            // is the end's one reason, Book c8_03 third@L6 on the
+                            // `None` path: the borrow ended after that use, as the
+                            // lender's mark says, never "This borrow ends here". A
+                            // call returning or another holder's use here does end
+                            // it here.)
+                            let ended_before = end.reason == EndReason::LoanEnds && !end.why.is_empty() && end.why.iter().all(|w| matches!(w,
+                                EndWhy::LastUsedAt(h, line) | EndWhy::LastUse(h, line) | EndWhy::Named(h, line)
+                                    if (h.name == *name || h.name.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('.'))) && *line != b.row));
+                            if ended_before {
+                                let word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
+                                events.push("loan_end");
+                                for why in &end.why {
+                                    if let EndWhy::LastUsedAt(h, line) | EndWhy::LastUse(h, line) | EndWhy::Named(h, line) = why {
+                                        let text = format!("{}'s{word} borrow ended after its last use at L{line} on this path.", styled_name_html(&h.name));
+                                        if !end_lines.contains(&text) { end_lines.push(text); }
+                                    }
+                                }
+                            } else if end.reason == EndReason::LoanEnds {
                                 let word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
                                 events.push("loan_end");
                                 end_lines.push(format!("This{word} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."));
@@ -11855,9 +11933,58 @@ impl<'a> Ctx<'a> {
                                 *text = format!("{}'s {kind_word} borrow of {n} ends here; {rest}", styled_name_html(&h));
                             }
                         }
+                        // (bkfix2 3: one statement of a holder's stop on a path.
+                        // Where the end's own reason already says the holder
+                        // stopped and the caller's value stays borrowed, "`v` was
+                        // last used at L2 on this path; …", "`b` doesn't use this
+                        // borrow again on this path; …", the generic "`v` stops
+                        // using its reference derived from the caller's borrow"
+                        // restates it, less exactly: Book c9_04 v@L3, x15 b@L4.)
+                        let stays = "; the caller's value stays borrowed.";
+                        if end_lines.iter().any(|l| l.ends_with(stays) && (l.starts_with(&format!("{n} was last used at L"))
+                            || *l == format!("{n} doesn't use this borrow again on this path{stays}"))) {
+                            // (And "The loan continues through another holder",
+                            // which only that generic line's stop subsumed.)
+                            let generic = format!("{n} stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns");
+                            end_lines.retain(|l| *l != generic && l != "The loan continues through another holder.");
+                            // (The kept line says how long the caller's borrow
+                            // goes on, as the generic one did.)
+                            // ("Doesn't use this borrow again" says when it stops
+                            // only together with "stops using", REL.H1.)
+                            let dead = format!("{n} doesn't use this borrow again on this path{stays}");
+                            for l in end_lines.iter_mut().filter(|l| l.starts_with(n.as_str()) && l.ends_with(stays)) {
+                                *l = if *l == dead {
+                                    format!("{n} stops using its reference derived from the caller's borrow: it doesn't use this borrow again on this path; the caller's borrow continues at least until the call returns.")
+                                } else {
+                                    format!("{}; the caller's borrow continues at least until the call returns.", &l[..l.len() - stays.len()])
+                                };
+                            }
+                        }
+                        // (bkfix2 3: a holder whose every end of this loan, on
+                        // every path of the body, is on this mark, each at its
+                        // last use on this row, `self.width > other.width &&
+                        // self.height > other.height` in Book c5_09: its stop is
+                        // the same whichever way the row's tests go, so it is
+                        // stated once, with no path. Only the holder's own stop.)
+                        let own_ends: Vec<_> = self.body.model.ends.iter().enumerate()
+                            .filter(|(_, e)| e.loan == end.loan && e.holders.iter().any(|h| h.place.name == *name)).collect();
+                        let everywhere = own_ends.len() > 1 && own_ends.iter().all(|(_, e)| e.row == b.row
+                            && e.holders.iter().any(|h| h.place.name == *name && h.last_use == Some(b.row)));
+                        // (Only a stop that reads the same on each path: not one
+                        // that says how the borrow goes on, which differs.)
+                        let own_stop = |l: &str| l.starts_with(&format!("{n}'s last use of the caller's "))
+                            || ["shared", "mutable"].iter().any(|k| l == format!("{n} stops using its {k} reference; the caller's value stays borrowed."))
+                            || l == format!("{n} stops using this reference; the caller's value stays borrowed.")
+                            || l == format!("This is the last use of this reference in {n} on this path.") || l == format!("This is the last use of this value in {n} on this path.");
                         // Which path the end is on, where the row doesn't show
                         // it (G3): the model's path (`EndOccurrence::path`).
                         for text in end_lines {
+                            // (Not on an exit's boundary, whose lines its exit's
+                            // words qualify: the row's own mark states it.)
+                            if everywhere && b.structure != "cleanup" && exit_cond.is_none() && own_stop(&text) {
+                                if !lines.contains(&text) { lines.push(text); }
+                                continue;
+                            }
                             let placed = on_end_path(self.body, self.table, end, b.row, &text);
                             if placed != text && end_path_words(self.body, end, b.row).is_some() { path_placed.insert(lines.len()); }
                             if reason_log.iter().any(|(loan, i, t)| *loan == end.loan && *i == index && *t == text) {
@@ -12660,8 +12787,10 @@ impl<'a> Ctx<'a> {
                         // the exits' written positions: `num(a)? + num(b)?` keeps it.)
                         Some((row, _)) if matches!(self.body.exits.get(row).map(Vec::as_slice), Some([Exit::Try]))
                             && self.body.exit_positions.values().filter(|(l, _)| l == row).collect::<BTreeSet<_>>().len() == 1 =>
-                            format!("On the early-return path through the `?` expression at L{row}"),
-                        Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}"),
+                            format!("On the early-return `?` at L{row} path"),
+                        // (bkfix2 4: one phrasing for a `?`'s early return, the
+                        // arm label's, "On the early-return `?` at L2 path".)
+                        Some((row, col)) => format!("On the early-return `?` at L{row}:C{col} path"),
                         None => "On an early-return path through `?` here".to_owned(),
                     },
                     Some([exit]) => self.body.exit_condition(*exit, end.row, end.site.and_then(|s| self.body.exit_positions.get(&s).copied()), end.row,
@@ -13908,6 +14037,7 @@ fn render_with(
                     .map(|label| crate::svg_generator::hover_messages::on_arm_path(&label, crate::svg_generator::hover_messages::escape_tooltip_name)))
             }).collect();
             use crate::facts::draw_model::ReleaseCondition;
+            let exhausted = note.ends.iter().all(|&i| body.model.ends[i].why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Exhausted(_))));
             let condition = match (note.condition, paths.first()) {
                 // (F2: the guard by its source, where the loan is its binding's.)
                 (ReleaseCondition::MatchGuardFails, _) => match info.and_then(|i| i.guard.as_ref()) {
@@ -13916,6 +14046,9 @@ fn render_with(
                 },
                 (ReleaseCondition::MacroAlternative, _) => "On an alternative path inside this macro invocation".to_owned(),
                 (ReleaseCondition::Alternative, Some(Some(words))) if paths.len() == 1 => words.clone(),
+                // (bkfix2 6: a `for` loop's iterator's loan, ending on the
+                // loop's exit edge, by that path: Book c4_07 bytes@L3.)
+                (ReleaseCondition::Alternative, _) if exhausted && !note.ends.is_empty() => "When the iterator runs out of items".to_owned(),
                 (ReleaseCondition::Alternative, _) => "On an alternative control-flow path from this row".to_owned(),
             };
             // (D41.1: a macro's own panicking leg, `assert_eq!`'s failure
@@ -13942,7 +14075,6 @@ fn render_with(
             // mark of its own row, which says the iterator ran out.
             let mut own = MarkIdentity::default();
             for &index in &note.ends { own.end(&body.model, index); }
-            let exhausted = note.ends.iter().all(|&i| body.model.ends[i].why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Exhausted(_))));
             if !own.effects.is_empty() && at.iter().any(|((_, r), e)| (r != row || exhausted && e.events.iter().any(|ev| ev.ends_with("_reacquire")))
                 && !e.events.contains(&"conditional_release")
                 && own.effects.iter().all(|t| e.identity.effects.contains(t))) { continue; }
@@ -15758,7 +15890,7 @@ fn render_with(
             if normal {
                 text = match drop.id.occurrence.exit.and_then(|_| body.exits.get(&drop.row)).map(Vec::as_slice) {
                     Some([Exit::Try]) => match body.drops.exit_position_of(drop.id.occurrence) {
-                        Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}, {}", lower_first(&text)),
+                        Some((row, col)) => format!("On the early-return `?` at L{row}:C{col} path, {}", lower_first(&text)),
                         None => format!("On an early-return path through `?`, {}", lower_first(&text)),
                     },
                     Some([exit]) => format!("{}, {}", body.exit_condition(*exit, drop.row, body.drops.exit_position_of(drop.id.occurrence),
