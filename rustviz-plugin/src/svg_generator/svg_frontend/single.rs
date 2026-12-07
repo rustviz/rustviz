@@ -9166,8 +9166,16 @@ impl<'a> Ctx<'a> {
         // no scope ends there; its mark says why the line does. Where the
         // line goes on for another path, it ends nothing, as at any call
         // that never returns.)
-        let closure_end = b.structure == "fn_exit" && b.never_returns.is_some_and(|(at, _)| self.body.model.never_returning.calls.contains(&at));
-        let closure_mark = closure_end && !continues_on_drawing;
+        // (rgap2, D29: or the end of an arm's path at a `-> !` call the
+        // place departs by, `Routes::never_departures`: the model gives it
+        // the call.)
+        let closure_end = b.structure == "fn_exit" && b.never_returns.is_some();
+        // (rgap2, D29: such a path on a row the place's line goes on past,
+        // a one-row arm, `let Some(n) = o else { fail() };`: the line can't
+        // divide there, so its mark says which path ends at the call.)
+        let never_path = closure_end && continues_on_drawing
+            && b.never_returns.is_some_and(|(at, _)| !self.body.model.never_returning.calls.contains(&at));
+        let closure_mark = closure_end && (!continues_on_drawing || never_path);
 
         match if closure_mark { "never_returns" } else { b.structure } {
             "fork" => {
@@ -9221,7 +9229,8 @@ impl<'a> Ctx<'a> {
             // code after it never runs, and whether anything is dropped
             // depends on how the call leaves (a panic unwinds and drops it).
             "never_returns" => if let Some(call) = &b.call {
-                events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
+                events.push(if never_path { "exit_path_scope_end" } else if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
+
                 let call = styled_name_html(call);
                 // TEMP: a temporary's line ends with the call; its cleanup
                 // drop is the call's own unwind record, if it has one.
@@ -9318,6 +9327,12 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 });
+                // (rgap2: a one-row arm's path, beside the one that goes on.)
+                if never_path {
+                    if let Some(last) = lines.last_mut() {
+                        *last = format!("On the path that calls {} at L{}: {last}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default())), b.row);
+                    }
+                }
                 }
             }
             // Where a loop's exits meet and the place holds its value on
