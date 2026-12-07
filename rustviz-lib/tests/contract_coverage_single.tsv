@@ -416,7 +416,12 @@ rv3_arrow_operand_provenance	CENSUS.TRANSFER	3	0
 rv3_arrow_operand_provenance	LEND.R1	1	0
 rv3_arrow_operand_provenance	LEND.R2	1	0
 rv3_call_holder_review	CENSUS.TRANSFER	13	0
-rv3_call_holder_review	G3	2	0
+# bkfix2 (D78): rv3_call_holder_review G3 2 -> 4. gamma@L75 and gamma@L110 owe "On the If path" for the end of the `&gamma`
+# borrow inside `if set { &gamma } else { &alpha }`. Neither dot says it on base either; base was credited only because the
+# hedged release arrow on that dot began "If right holds ..." (the word "If" matched the label "If"). D78 makes that release
+# definite ("right's shared borrow of gamma ends. The borrow checker kept gamma borrowed because right could refer to it"),
+# which removes the false credit. The dots' missing path is a pre-existing gap, filed as a follow-up in the bkfix2 report.
+rv3_call_holder_review	G3	4	0
 rv3_call_holders	CENSUS.TRANSFER	7	0
 rv3_call_relationships	OWN.C5	1	0
 rv3_call_result_projections	CENSUS.TRANSFER	1	0

@@ -2473,7 +2473,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "b's shared borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the value",
         ],
         must_not_contain: &[
-            // D39/D57: forbid removed, the text is true: c's own loan ends at its last use (L13); the tooltip says "This borrow no longer restricts access", true per loan (witness: probes/fh/per_loan_end.rs: x is written after a's last use): "c's shared borrow of x ends"
+            // D39/D57: forbid removed, the text is true: c's own loan ends at its last use (L13); the tooltip says "This borrow no longer restricts access", true per loan (witness: probes/fh/per_loan_end.rs: x is written after a's last use): /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If c holds a shared borrow affecting x"
             // D39/D57: forbid removed, the text is true: as 9 (a at L11) (witness: probes/fh/per_loan_end.rs): "a's shared borrow of x ends"
         ],
     },
@@ -9860,7 +9860,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from c to hold.r: make's signature",
             "Mutable borrow from u to h.r: M::new's signature",
             // A field of a struct handed its borrow back at the write.
-            "o.inner.r's shared borrow of e ends",
+            /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If o.inner.r holds a shared borrow affecting e",
         ],
     },
     // #609: the whole contents of a Box moved out (`take(*b)`): the contents'
@@ -10142,7 +10142,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "other.r's shared borrow of t ends",
             "other.r's shared borrow of b ends",
             "other.r's mutable borrow of u ends",
-            "o.inner.r's shared borrow of e ends",
+            /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If o.inner.r holds a shared borrow affecting e",
             "other.r's shared borrow of f ends",
             "other.r's shared borrow of p ends",
             // The new holder's lender, which is shown.
@@ -23877,7 +23877,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t's shared borrow of p ends",
             "n's shared borrow of t.name ends",
             "one's shared borrow of *u ends",
-            "w's mutable borrow of g ends",
+            /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If w holds a mutable borrow affecting g",
             "kept's shared borrow of *w ends",
         ],
     },
@@ -23906,7 +23906,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "u's shared borrow of k ends. The borrow checker kept k borrowed because u could refer to it. This borrow no longer restricts access to k. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
             "d has a separate timeline path for each branch of this conditional",
         ],
-        must_not_contain: &["q's shared borrow of d ends", "q's immutable borrow of d ends; this is the borrow of d"],
+        must_not_contain: &[/* bkfix2 2, D78: the release is definite; forbid the hedge */ "If q holds a shared borrow affecting d", "q's immutable borrow of d ends; this is the borrow of d"],
     },
     TooltipExpect {
         name: "dead_loan_note_sibling_branch_1153",
@@ -23939,10 +23939,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "m2's mutable borrow of c ends. The borrow checker kept c borrowed because m2 could refer to it. This borrow no longer restricts access to c" /* bkfix2 2, D78 */,
         ],
         must_not_contain: &[
-            "r1's shared borrow of a ends",
+            /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If r1 holds a shared borrow affecting a",
             "r2's shared borrow of b ends",
             "m1's mutable borrow of c ends",
-            "m2's mutable borrow of d ends",
+            /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If m2 holds a mutable borrow affecting d",
             "If m1 holds a mutable borrow affecting d, that borrow ends here",
         ],
     },
@@ -23974,7 +23974,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "r5's shared borrow of f ends",
             "r6's shared borrow of e ends",
-            "r7's shared borrow of g ends",
+            /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If r7 holds a shared borrow affecting g",
             "r8's shared borrow of h ends",
         ],
     },
@@ -27039,7 +27039,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If hold.o holds a shared borrow affecting f1, that borrow ends here. It no longer restricts access to f1",
         ],
         must_not_contain: &[
-            "w's shared borrow of w2 ends",
+            /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If w holds a shared borrow affecting w2",
             "hold.o's shared borrow of f1 ends",
             "o is initialized with a Some value",
             "=v goes out of scope. Its resource is dropped.",
@@ -27609,7 +27609,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c can refer to x or y or z; none of them stays borrowed through c after this",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C3,H1,R1,R2): "c's mutable borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the resource"
         ],
-        must_not_contain: &["c's shared borrow of x ends"],
+        must_not_contain: &[/* bkfix2 2, D78: the release is definite; forbid the hedge */ "If c holds a shared borrow affecting x"],
     },
     TooltipExpect {
         name: "let_else_temp_fork_1481",
@@ -50505,12 +50505,12 @@ fn join_review_conditional_writes_test_the_value_at_the_write() {
         // (D39/lfE: an assignment on only some paths is said by its path's
         // label, "On the If path: …", or, with none, "Depending on the
         // path"; the doubled hedge is gone.)
-        // (bkfix2 5: L18 is inside the `if outer` block, so its arm label
-        // goes. The model has no path for the `stop &&` part on that row,
-        // which the old label didn't name either: follow-up.)
+        // (bkfix2 5: L18 and L23 are inside their arms' blocks, so the arm
+        // labels go. The model has no path for the `stop &&` part on those
+        // rows, which the old labels didn't name either: follow-up.)
         let tips = rv_elements(&svg, &format!("s@L{row}:dot:"));
         assert!(tips.iter().any(|(_, tip, ..)| has_note(tip, "if it still holds it")
-            && (row == 18 || tip.contains("Depending on the path") || tip.contains(" path: "))), "s@L{row}: {tips:?}");
+            && (row != 10 || tip.contains("Depending on the path") || tip.contains(" path: "))), "s@L{row}: {tips:?}");
         assert!(!tips.iter().any(|(_, tip, ..)| tip.contains("only if no branch above moved it") || tip.contains("path: Depending on the path")), "s@L{row}: {tips:?}");
     }
     for row in [18, 23] {
