@@ -11970,7 +11970,10 @@ impl<'a> Ctx<'a> {
                             // checks, `(ref x, _) | (_, ref x)`'s second
                             // alternative, has no lend mark on this column: what
                             // its end gives back is said first.)
-                            if let Some(i) = info.filter(|i| !i.runs && i.source == "borrow")
+                            // (A mutable one's restriction is already said on the
+                            // column's stroke: "treats t.1 as exclusively borrowed
+                            // here, even though the alternative … never runs".)
+                            if let Some(i) = info.filter(|i| !i.runs && i.source == "borrow" && !mutable)
                                 .filter(|_| !self.place.boundaries.iter().any(|o| o.effects.contains(&Fx::Borrow) && o.loans.contains(&end.loan)))
                             {
                                 // (Not where the same holder's lend of this column is

@@ -13063,8 +13063,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "x immutably borrows t.1.0"
             // D57 (agg1): migrated; the fact is stated in current words; was "x immutably borrows t.1.0. The borrow checker also checks the unreachable pattern path, so t.1.0 is read-only while the borrow is live."
             "t.1.0's resource is immutably borrowed by x; t.1.0 is read-only while the borrow is live",
-            // D39/D57: R-required (left failing; agg1 class B, cluster OR-PAT-UNREACHABLE-LEND)
-            "x immutably borrows t.1.0. The borrow checker also checks the unreachable pattern path, so t.1.1 is read-only while the borrow is live.",
+            // agg3 (OR-PAT-UNREACHABLE-LEND): as or_pattern_ref_different_places; migrated; was "x immutably borrows
+            // t.1.0. The borrow checker also checks the unreachable pattern path, so t.1.1 is read-only while the borrow is live."
+            "x borrows t.1.1 immutably only on a path that never runs; the borrow checker still checks that path, so it treats t.1.1 as borrowed by x until here.",
         ],
         must_not_contain: &[
             // agg3: a's loan of t.0 runs (the first alternative); a second, per-alternative loan of it must not be called unreachable
