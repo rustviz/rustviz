@@ -4836,10 +4836,22 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
             // column of its own, which `s` borrows and which is dropped
             // when `f` returns (#691, #698). (Without drop, `s` borrows
             // a value with no column and `Caller` stands in.)
-            let value_col = (pat.hir_id == param.pat.hir_id && crate::facts::places::unnamed_parameter(param.pat, parameter_ty)).then(|| {
+            // (lfT, D75.5: `ref s` binding the whole parameter: its
+            // `(parameter N)` column, the MIR argument the facts name so.
+            // A `ref` binding of a part, `(ref a, b)`, keeps #691's column
+            // at the part's ABI place, `synthetic_places`, which the model
+            // doesn't draw.)
+            let whole = pat.hir_id == param.pat.hir_id && crate::facts::places::unnamed_parameter(param.pat, parameter_ty);
+            let value_col = (whole || own_param.as_ref().is_some_and(|o| o.drops)).then(|| {
               let pointee = ty.builtin_deref(false).unwrap();
-              let col = parameter_label(position);
-              self.raps.activate(&col, parameter);
+              let col = if whole {
+                let col = parameter_label(position);
+                self.raps.activate(&col, parameter);
+                col
+              } else {
+                self.param_value_count += 1;
+                if self.param_value_count == 1 { "(parameter)".to_owned() } else { format!("(parameter part {})", self.param_value_count) }
+              };
               let owner_id = param.hir_id.owner;
               let is_mut = bool_of_mut(ty.ref_mutability().unwrap());
               self.add_owner(col.clone(), is_mut, false, self.ty_is_plain(pointee, owner_id), self.ty_has_interior_mut(pointee, owner_id), self.current_scope, !self.inside_branch);
@@ -4863,6 +4875,11 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
               // The caller's value arrives in the column, and `s`
               // borrows it, both on the signature's line.
               let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+              if !whole {
+                if let Some(place) = parameter_place {
+                  self.row_layout.synthetic_places.insert(*col_rap.hash(), place.clone());
+                }
+              }
               self.mark_parameter_scope_end(parameter, *col_rap.hash());
               self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: own_param.clone(), in_pattern: None, rest: rest.take() });
               *self.unique_id += 1;
