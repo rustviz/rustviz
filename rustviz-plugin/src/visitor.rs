@@ -4759,19 +4759,19 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
     // the parameter and is dropped when the function returns. With no
     // binding to draw it on, it gets a `(parameter)` column, like the
     // value a `ref` binding borrows (#691), so the drop is stated (#1243).
+    // (lfT, D75.5: `(parameter N)`, N its place in the signature, the
+    // column of the MIR argument the facts name so, `places::unnamed_parameters`.)
+    let position = self.hir_body.params.iter().position(|p| p.hir_id == param.hir_id).map_or(1, |i| i + 1);
     if bindings.is_empty() {
       let ty = parameter_ty;
       let owner_id = param.hir_id.owner;
-      if self.needs_drop(ty, owner_id) {
+      if crate::facts::places::unnamed_parameter(param.pat, ty) {
         let line_num = span_to_line(&param.span, &self.tcx);
-        self.param_value_count += 1;
-        let col = parameter_label(self.param_value_count);
+        let col = parameter_label(position);
+        self.raps.activate(&col, parameter);
         self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
         self.mark_owner_type(&col, ty);
         let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
-        self.row_layout.synthetic_places.insert(*col_rap.hash(), crate::facts::TransientPlace {
-          local: parameter, projection: Vec::new(),
-        });
         self.mark_parameter_scope_end(parameter, *col_rap.hash());
         let fn_name = self.tcx.item_name(owner_id.to_def_id()).to_string();
         self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: None, in_pattern: None, rest: Some(ParamRest { fn_name, parts: Vec::new() }) });
@@ -4828,10 +4828,10 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
             // column of its own, which `s` borrows and which is dropped
             // when `f` returns (#691, #698). (Without drop, `s` borrows
             // a value with no column and `Caller` stands in.)
-            let value_col = own_param.as_ref().filter(|o| o.drops).map(|_| {
+            let value_col = (pat.hir_id == param.pat.hir_id && crate::facts::places::unnamed_parameter(param.pat, parameter_ty)).then(|| {
               let pointee = ty.builtin_deref(false).unwrap();
-              self.param_value_count += 1;
-              let col = parameter_label(self.param_value_count);
+              let col = parameter_label(position);
+              self.raps.activate(&col, parameter);
               let owner_id = param.hir_id.owner;
               let is_mut = bool_of_mut(ty.ref_mutability().unwrap());
               self.add_owner(col.clone(), is_mut, false, self.ty_is_plain(pointee, owner_id), self.ty_has_interior_mut(pointee, owner_id), self.current_scope, !self.inside_branch);
@@ -4855,9 +4855,6 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
               // The caller's value arrives in the column, and `s`
               // borrows it, both on the signature's line.
               let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
-              if let Some(place) = parameter_place {
-                self.row_layout.synthetic_places.insert(*col_rap.hash(), place.clone());
-              }
               self.mark_parameter_scope_end(parameter, *col_rap.hash());
               self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: own_param.clone(), in_pattern: None, rest: rest.take() });
               *self.unique_id += 1;

@@ -43999,11 +43999,13 @@ fn two_ref_params_borrow_arrows_are_apart_and_share_rows() {
     let sig = code_row_y(&code, "fn two(ref a: String, ref b: Vec<i32>) -> usize {");
     let body = code_row_y(&code, "a.len() + b.len()");
     assert_eq!(body - sig, 30.0, "the body is one row below the signature");
-    // D39/D57: R-required (left failing): single draws no column for the
-    // by-value parameters that `ref a` / `ref b` borrow, so these borrows
-    // have no arrow (D42) and their lender is named nowhere (D53: a `ref`
-    // binding in a parameter pattern borrows part of the argument).
-    for text in ["Immutable borrow from (parameter) to a", "Immutable borrow from (parameter 2) to b"] {
+    // D39/D57: R-required. Single drew no column for the by-value
+    // parameters that `ref a` / `ref b` borrow, so these borrows had no
+    // arrow (D42) and their lender was named nowhere (D53: a `ref` binding
+    // in a parameter pattern borrows part of the argument). lfT (D75.5):
+    // each gets a `(parameter N)` column, N its place in the signature
+    // (was "(parameter)" for the first, v2's #691 label).
+    for text in ["Immutable borrow from (parameter 1) to a", "Immutable borrow from (parameter 2) to b"] {
         let arrows = arrow_points(&timeline, text);
         assert_eq!(arrows.len(), 1, "{}", text);
         let level = arrows[0].iter().map(|p| p.1).fold(f64::MIN, f64::max);
@@ -67733,7 +67735,12 @@ fn cn2w2_producer_batch_b_states_its_facts() {
 #[test]
 fn cn2w2_a_ref_parameter_names_the_callers_argument() {
     let svg = run_with_local_backend("param_ref_binding_own").timeline_panel_string();
-    check_review_tip(&svg, "v@L11:dot:", &["The caller passes the argument for this parameter to grow by value, so grow owns it while v borrows it"], &[]);
+    // (lfT, D75.5, re-judged under D39: the argument grow owns has its own
+    // `(parameter 1)` column now, which states its arrival from the caller;
+    // v's mark says what v borrows, that column. Before, with no column,
+    // v's mark stated both.)
+    check_review_tip(&svg, "(parameter_1)@L11:dot:", &["(parameter 1) acquires ownership from the caller", "(parameter 1)'s resource is mutably borrowed by v"], &[]);
+    check_review_tip(&svg, "v@L11:dot:", &["v is a mutable reference to (parameter 1)"], &[]);
 }
 
 /// cx-rv3-cn2w2 (T122): `r.take(\n r.len()\n)`: the value r.len returns is

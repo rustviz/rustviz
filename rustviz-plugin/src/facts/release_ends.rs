@@ -880,8 +880,16 @@ pub(super) fn resolve<'tcx>(
         // longest(.., s)`, ends where that variable stops, not here.)
         let returns_here = at == body.terminator_loc(at.block) && matches!(&body[at.block].terminator().kind,
             TerminatorKind::Call { target: Some(target), .. } if ev.occurrence.successor == Some(target.start_location()));
+        // (And a holder whose every value here is this loan's own borrow:
+        // `ra = if local { &a } else { promoted() }` may hold no borrow of
+        // a, so it isn't said to end one.)
+        let holds_only_this = || mir_place(tcx, body, &TransientPlace { local, projection: place.projection.clone() })
+            .is_some_and(|slot| flow.flow.value(slot, at, crate::facts::flow::Stop::Contents).complete().is_some_and(|values|
+                !values.is_empty() && values.iter().all(|v| matches!(&v.origin,
+                    crate::facts::flow::Origin::Borrow { at: issued, .. } if info.issue == Some(*issued)))));
         let lent_ends_here = returns_here && ending.iter().any(|&other| other != loan && facts.loans.iter().any(|o| o.loan == other
-            && o.holders.is_empty() && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())));
+            && o.holders.is_empty() && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())))
+            && holds_only_this();
         let used_on_edge = last == Some(at) || read_after || dropped_here || read_on_mark || overwritten || lent_ends_here;
         let available = release_holder(facts, &place).is_some() && (installed || has_value
             && used_on_edge);

@@ -431,6 +431,12 @@ impl BodyRaps {
     self.active.get(column).copied()
   }
 
+  /// lfT (D75.5): a column for a MIR local with no binding of its own,
+  /// a `(parameter N)`.
+  pub(crate) fn activate(&mut self, column: &str, local: Local) {
+    self.active.insert(column.to_owned(), local);
+  }
+
   /// The registered columns that draw several MIR locals (same-name
   /// bindings in disjoint scopes share one), by column name with those
   /// locals: the single-source model builds a place for exactly each.
