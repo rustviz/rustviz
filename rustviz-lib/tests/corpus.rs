@@ -30722,7 +30722,60 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["(temporary), the temporary created by make(\"b\"), is dropped here"],
         must_not_contain: &["The temporary value is dropped here"],
     },
+    // nrfix4 (CR48): the student's `w.deref()` (an inherent method, no
+    // `Deref` impl) beside `s.trim()`'s implicit `Deref::deref` on one row.
+    // Each call is its own MIR occurrence: w goes to the student's deref,
+    // whose `&String` len reads; there is no deref coercion of w.
+    TooltipExpect {
+        name: "nrfix4_protocol_by_occurrence",
+        must_contain: &[
+            "w is passed to deref by shared reference (as self, implicitly borrowed). deref may read it",
+            "This is the end of the borrow deref took",
+            "len receives a shared reference to the String the reference returned by w.deref points to",
+            "The borrow goes through `Deref` to the str inside s",
+            "len receives a shared reference to the string slice returned by s.trim",
+        ],
+        must_not_contain: &[
+            "Through a deref coercion, the reference passed on points to the data w dereferences to",
+            "This is the end of the borrow the implicit dereference took",
+            "w is passed to len",
+        ],
+    },
+    // nrfix4 (CR48): `v[index(&v)]` lends v twice on one row: to the
+    // student's `index`, whose loan ends when it returns, and to the
+    // indexing, whose loan len's receiver keeps until len returns. v is
+    // never passed to len (the element is).
+    TooltipExpect {
+        name: "nrfix4_index_fn_in_index",
+        must_contain: &[
+            "v's resource is immutably borrowed by index; v is read-only while the borrow is live",
+            "v is passed to index by shared reference. index may read it",
+            "v's resource is immutably borrowed by the indexing; v is read-only while the borrow is live",
+            "This borrow ends when index returns",
+            "This borrow ends when len returns",
+        ],
+        must_not_contain: &[
+            "v's resource is immutably borrowed by len",
+            "v is passed to len",
+            // (After index returns, the indexing still borrows v.)
+            "v's resource is no longer immutably borrowed. This borrow ends when index returns",
+        ],
+    },
 ];
+
+// nrfix4 (CR48, D46): a call's result that no mark receives is said on
+// the column whose loan the producing call takes, through the implicit
+// `deref` (`s.trim()` on a `String`), never on another column of the row.
+#[test]
+fn nrfix4_call_result_said_on_its_own_column() {
+    let svg = run_with_local_backend("nrfix4_protocol_by_occurrence").timeline_panel_string();
+    let w = tooltip_of_id(&svg, "w@L18:dot:").expect("w's lend on the call row");
+    let s = tooltip_of_id(&svg, "s@L18:dot:").expect("s's lend on the call row");
+    let trim = "len receives a shared reference to the string slice returned by s.trim";
+    assert!(!w.contains(trim), "{w}");
+    assert!(s.contains(trim), "{s}");
+    assert!(w.contains("w is passed to deref by shared reference"), "{w}");
+}
 
 #[test]
 fn progen_6607_projected_reborrow_and_payload_marks() {
