@@ -17883,10 +17883,15 @@ fn render_with(
         let ix = body.function.body.index;
         let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
         for (line, label, text) in &body.never_drops {
-            // (intR16: also where a never-returning path's own end says it
-            // under rgap2's "On the path that calls …:" prefix.)
-            if pending_dots.iter().any(|d| d.body == ix && d.lines.iter().any(|l| l.contains(text.as_str()))) { continue; }
+            // (intR16: also where a never-returning path's own end says it,
+            // under rgap2's "On the path that calls …:" prefix or for
+            // "whatever s still holds": the same call's statement for the
+            // same place, once.)
+            let lead = text.split_once(", so the code after it never runs").map_or(text.as_str(), |(lead, _)| lead);
+            let named = styled_name_html(label);
             let line = source_to_panel.get(line).copied().unwrap_or(*line);
+            if pending_dots.iter().any(|d| d.body == ix && d.lines.iter().any(|l| l.contains(text.as_str())
+                || (line_of_row(d.row) == line && l.contains(lead) && l.contains(named.as_str())))) { continue; }
             let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
                 .map(|(i, d)| {
                     let distance = line_of_row(d.row).abs_diff(line);

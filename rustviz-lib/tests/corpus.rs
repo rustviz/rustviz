@@ -29046,7 +29046,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "`quit` never returns: it ends the program, so the code after it never runs and s2's resource is never dropped",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "`maybe` never returns. If it panics, the unwinding drops s4's resource here; if it loops forever or ends the program instead, s4's resource is never dropped"
             // agg4 (NEVER-FN): on s7's own mark on the call's row.
-            "`spin` never returns: it loops forever, so the code after it never runs and s7's resource is never dropped",
+            // intR16 (agg4 x rgap2): that mark is rgap2's path end of the one-row arm, which names the path it
+            // ends (`ref_old_loan_and_never_fn_ids_…`); agg4 pinned the sentence without the lead-in on agg3.
+            "On the path that calls spin() at L87: `spin` never returns: it loops forever, so the code after it never runs and s7's resource is never dropped",
         ],
         must_not_contain: &[],
     },
@@ -72008,5 +72010,22 @@ fn nfix1_returned_borrow_follows_the_signature() {
     for id in ["self@L14:dot:", "self@L17:dot:", "e@L35:dot:"] {
         let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no dot {id}"));
         assert!(tip.contains(passes), "{id} (tied by the signature): {tip}");
+    }
+}
+
+/// intR16 (agg4 x rgap2): a call of the crate's own function that loops
+/// forever (`spin`) states, once per place on the call's row, that the
+/// place's value is never dropped. rgap2's never-returning path end says it
+/// on the place's own mark ("whatever s still holds", or under "On the path
+/// that calls spin() at L87:"); agg4's home pass must not add a second copy
+/// beside it. (On the unmerged composition, 1876's s@L11 said it twice.)
+#[test]
+fn never_fn_statement_is_said_once_per_call_and_place() {
+    for (fixture, prefix) in [("nested_sibling_exit_1876", "s@L11:dot:"), ("never_fn_call_1553", "s7@L87:dot:"),
+        ("never_fn_call_1553", "s3@L46:dot:")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = rv_elements(&svg, prefix);
+        let said: usize = tips.iter().map(|(_, tip, ..)| tip.matches("`spin` never returns: it loops forever, so the code after it never runs").count()).sum();
+        assert_eq!(said, 1, "{fixture} {prefix}: {tips:?}");
     }
 }
