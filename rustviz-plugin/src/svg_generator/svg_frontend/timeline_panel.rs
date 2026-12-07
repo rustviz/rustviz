@@ -1364,6 +1364,11 @@ thread_local! {
     static ARROW_IDENTITY: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// G3: a given release arrow's path qualifier, by event id.
     static ARROW_PATHS: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// nrfix5: where each given arrow runs (`InstanceKey`), by event id,
+    /// for the order of a row's head-to-tail arrows (`row_order`).
+    static ARROW_EXEC: std::cell::RefCell<BTreeMap<usize, InstanceKey>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// nrfix5: the painter's dots by row, (column hash, x), for `row_order`.
+    static ARROW_ROW_DOTS: std::cell::RefCell<BTreeMap<usize, Vec<(u64, i64)>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 /// Task A: the identity attributes of a given arrow (empty for the walk's).
@@ -1698,6 +1703,7 @@ pub(super) fn render_given_arrows(
     ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
     ARROW_IDENTITY.with(|t| *t.borrow_mut() = identities);
     ARROW_PATHS.with(|t| *t.borrow_mut() = paths);
+    ARROW_EXEC.with(|t| *t.borrow_mut() = instances.clone());
     ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
     let PaintedMarks { positions, dots: painted_dots, glyphs, bars, legs, branch_cols, cols, brackets } = marks;
     // (The painter's dots go after what it put in each panel's layer, its
@@ -1705,6 +1711,10 @@ pub(super) fn render_given_arrows(
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
         .collect();
+    ARROW_ROW_DOTS.with(|t| {
+        let mut t = t.borrow_mut();
+        for &(hash, x, _, row) in &painted_dots { t.entry(row).or_default().push((hash, x)); }
+    });
     let dot_cols = painted_dots.iter().map(|&(hash, x, y, row)| ((x, y), (hash, rv_attrs::line_of(row, &vd.panel_lines).unwrap_or(row)))).collect();
     let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets, dot_cols,
         painted_dots: painted_dots.into_iter().map(|(hash, x, y, _)| (hash, x, y)).collect(), glyphs, glyph_at, ..Default::default() };
@@ -1726,6 +1736,8 @@ pub(super) fn render_given_arrows(
     ARROW_LOGO_NOTES.with(|t| t.borrow_mut().clear());
     ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
     ARROW_PATHS.with(|t| t.borrow_mut().clear());
+    ARROW_EXEC.with(|t| t.borrow_mut().clear());
+    ARROW_ROW_DOTS.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
     ARROW_NAMED_ENDS.with(|t| t.borrow_mut().clear());
     ARROW_END_YS.with(|t| t.borrow_mut().clear());
@@ -3241,7 +3253,7 @@ fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64
     let rows_of = |x: &ExternalEvent| bundle_members(x.get_id()).map_or(1, |(_, m)| m.len().div_ceil(2));
     let order = line_map.get(&row)
         .and_then(|evs| {
-            let before: Vec<&ExternalEvent> = evs.iter().filter(|x| !arrow_left_out(vd, x) && !later_instance(x) && (at(x) || tracked(x))).collect();
+            let before: Vec<&ExternalEvent> = row_order(row, evs).into_iter().filter(|x| !arrow_left_out(vd, x) && !later_instance(x) && (at(x) || tracked(x))).collect();
             let k = before.iter().position(|x| at(x))?;
             Some(before[..k].iter().map(|x| rows_of(x)).sum::<usize>())
         })
@@ -3251,6 +3263,53 @@ fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64
             if from.is_same_underlying(to) => 0,
         _ => order,
     }
+}
+
+/// nrfix5: a row's arrows in the order they are stacked on its line
+/// (`arrow_order_of`): the line map's, except that of two given arrows
+/// meeting head to tail at a column, `v` into `(temporary)` and
+/// `(temporary)` into `s` (three columns), the one that runs first
+/// (`ArrowInstance::exec`, one body) goes first, so it is drawn level and
+/// the later one is stacked below it.
+fn row_order(row: usize, evs: &[ExternalEvent]) -> Vec<&ExternalEvent> {
+    let mut out: Vec<&ExternalEvent> = evs.iter().collect();
+    let exec = |x: &ExternalEvent| ARROW_EXEC.with(|t| t.borrow().get(&x.get_id()).and_then(|k| Some((k.body, k.exec?))));
+    let column = |t: &ResourceTy| t.extract_rap().filter(|r| !r.is_fn()).map(|r| *r.hash());
+    let ends = |x: &ExternalEvent| { let (f, t) = ResourceAccessPoint_extract(x); (column(f), column(t)) };
+    // (Where an arrow's end is drawn, `fetch_timeline`.)
+    let x = |id: usize, hash: u64| ARROW_ENDS.with(|e| e.get()).and_then(|ends| ends.get(&(id, hash))).map(|c| c.x_val);
+    // (`p` into `q`, then `q` into `r`, running one way along the row
+    // (`q` between the two) past no other column's dot on the row: drawn
+    // level, neither passes over a dot. One that turns back, `q` into `p` beside `q` into `r`, is
+    // left in the line's order: whichever is level would run over a dot.)
+    let one_way = |first: &ExternalEvent, (p, q): (u64, u64), second: &ExternalEvent, r: u64| {
+        let (Some(xp), Some(xq), Some(xq2), Some(xr)) = (x(first.get_id(), p), x(first.get_id(), q), x(second.get_id(), q), x(second.get_id(), r)) else { return false };
+        // (And neither passes another column's dot on the row: level, it
+        // would hop over it; dipping, it would cross the arrows into or out
+        // of it, one_line_else_if_rows_1426, call_slot_transfers_1898.)
+        let clear = |a: i64, b: i64| ARROW_ROW_DOTS.with(|d| !d.borrow().get(&row).is_some_and(|dots| dots.iter()
+            .any(|&(h, x)| h != p && h != q && h != r && x > a.min(b) && x < a.max(b))));
+        xq == xq2 && (xp < xq && xq < xr || xp > xq && xq > xr) && clear(xp, xq) && clear(xq, xr)
+    };
+    // (`b` runs before `a`, and one's head is the other's tail.)
+    let earlier = |a: &ExternalEvent, b: &ExternalEvent| {
+        let ((Some(af), Some(at)), (Some(bf), Some(bt))) = (ends(a), ends(b)) else { return false };
+        let chained = at == bf && af != bt && one_way(a, (af, at), b, bt) || bt == af && bf != at && one_way(b, (bf, bt), a, at);
+        chained && af != at && bf != bt && matches!((exec(a), exec(b)), (Some((ab, ae)), Some((bb, be))) if ab == bb && be < ae)
+    };
+    // (Such a pair swaps places, the other arrows keeping theirs. Each swap
+    // undoes an inversion of execution order, so this ends.)
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for j in 1..out.len() {
+            if let Some(i) = (0..j).find(|&i| earlier(out[i], out[j])) {
+                out.swap(i, j);
+                changed = true;
+            }
+        }
+    }
+    out
 }
 
 /// How far below its line's row an arrow runs: a whole row per arrow

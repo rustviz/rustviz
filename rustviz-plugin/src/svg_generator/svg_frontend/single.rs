@@ -7541,7 +7541,8 @@ impl<'a> Ctx<'a> {
             };
             by_kind.entry(e.kind.exclusive()).or_default().insert(lender);
         }
-        if by_kind.values().map(BTreeSet::len).sum::<usize>() < 2 { return None; }
+        let count = by_kind.values().map(BTreeSet::len).sum::<usize>();
+        if count < 2 { return None; }
         let list = |set: &BTreeSet<String>| and_list(&set.iter().cloned().collect::<Vec<_>>());
         let kept = match (by_kind.get(&true), by_kind.get(&false)) {
             (Some(m), Some(s)) => format!("{} mutably borrowed, and {} immutably borrowed,", list(m), list(s)),
@@ -7549,7 +7550,9 @@ impl<'a> Ctx<'a> {
             (None, None) => return None,
         };
         let n = styled_name_html(holder);
-        Some(format!("The borrow checker kept {kept} while {n} was in use; none of them stays borrowed through {n} after this"))
+        // (nrfix5, Book c10_07: two lenders are "neither", more "none of them".)
+        let none = if count == 2 { "neither" } else { "none of them" };
+        Some(format!("The borrow checker kept {kept} while {n} was in use; {none} stays borrowed through {n} after this"))
     }
 
     fn held_reference(&self, holder: &crate::facts::draw_model::EndHolder, loan: LoanKind)
@@ -10459,7 +10462,10 @@ impl<'a> Ctx<'a> {
                                         .then(|| self.union_end_line(name, b.row)).flatten() {
                                         if !end_lines.contains(&text) && !lines.contains(&text) { end_lines.push(text); }
                                     } else if !possible.is_empty() && matches!(kind, LoanKind::Mutable | LoanKind::Shared) && !holder.through_referent && overwritten.is_none() {
-                                        let text = format!("{} can refer to {}; none of them stays borrowed through {n} after this",
+                                        // (nrfix5, Book c10_07: two possible lenders are
+                                        // "neither", more "none of them".)
+                                        let none = if possible.len() == 2 { "neither" } else { "none of them" };
+                                        let text = format!("{} can refer to {}; {none} stays borrowed through {n} after this",
                                             if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, possible.join(" or "));
                                         if !end_lines.contains(&text) && !lines.contains(&text) { end_lines.push(text); }
                                     } else { end_lines.push(match kind {
