@@ -17883,7 +17883,9 @@ fn render_with(
         let ix = body.function.body.index;
         let line_of_row = |display_row: usize| rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(display_row);
         for (line, label, text) in &body.never_drops {
-            if pending_dots.iter().any(|d| d.body == ix && d.lines.iter().any(|l| l == text)) { continue; }
+            // (intR16: also where a never-returning path's own end says it
+            // under rgap2's "On the path that calls …:" prefix.)
+            if pending_dots.iter().any(|d| d.body == ix && d.lines.iter().any(|l| l.contains(text.as_str()))) { continue; }
             let line = source_to_panel.get(line).copied().unwrap_or(*line);
             let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
                 .map(|(i, d)| {

@@ -29037,9 +29037,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // (`scope_call_can_unwind`): what is in scope comes from MIR's scope at the call. s3's line goes
             // on past L46 (the `if` leaves s3 alone), so the statement is on s3's nearest own mark, "At L46:"
             // (D46, D58.4); was "`spin` never returns: it loops forever, so the code after it never runs and s3's …".
-            "At L46: `spin` never returns: it loops forever, so the code after it never runs and s3's resource is never dropped",
+            // intR16 (agg4 x rgap2): rgap2 ends the arm's lane at the call with s3's own path-end mark on L46
+            // (`ref_old_loan_and_never_fn_ids_…`), so the statement is on that mark, on the call's row, with no
+            // "At L46:" (D46); agg4 pinned "At L46: `spin` never returns: …" on agg3, where s3's line went on.
+            "`spin` never returns: it loops forever, so the code after it never runs and s3's resource is never dropped",
             // agg4 (NEVER-FN): `quit` ends the process on every path of its body (`std::process::exit`).
-            "At L34: `quit` never returns: it ends the program, so the code after it never runs and s2's resource is never dropped",
+            // intR16: on s2's own path-end mark on L34, as for s3 (agg4 pinned "At L34: …").
+            "`quit` never returns: it ends the program, so the code after it never runs and s2's resource is never dropped",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "`maybe` never returns. If it panics, the unwinding drops s4's resource here; if it loops forever or ends the program instead, s4's resource is never dropped"
             // agg4 (NEVER-FN): on s7's own mark on the call's row.
             "`spin` never returns: it loops forever, so the code after it never runs and s7's resource is never dropped",
@@ -50579,16 +50583,27 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
         // the place goes out of scope there, which the first cut of the
         // divided arm's end said, nor that `quit` drops it.)
         if snippet == "never_fn_call_1553" {
-            for (id, call, n) in [("s1@L21:dot:", "fail", "s1"), ("s2@L34:dot:", "quit", "s2"), ("s3@L46:dot:", "spin", "s3"),
-                ("s5@L72:dot:", "die", "s5"), ("s8@L94:dot:", "fail", "s8")] {
+            // (intR16, agg4 NEVER-FN: `fail` panics and `die` is excluded
+            // (D41), so their hedge stays; `quit`'s body ends the process and
+            // `spin`'s loops forever, said definitely from the callee's MIR.)
+            for (id, call, n) in [("s1@L21:dot:", "fail", "s1"), ("s5@L72:dot:", "die", "s5"), ("s8@L94:dot:", "fail", "s8")] {
                 check_review_tip(&tl, id, &[&format!("{call} doesn't return here, so the code after it never runs"),
                     &format!("If it never ends or ends the program, {n}'s resource is never dropped")],
                     &[&format!("{n} goes out of scope"), "is dropped here"]);
             }
+            for (id, call, how, n) in [("s2@L34:dot:", "quit", "it ends the program", "s2"), ("s3@L46:dot:", "spin", "it loops forever", "s3")] {
+                check_review_tip(&tl, id, &[&format!("`{call}` never returns: {how}, so the code after it never runs and {n}'s resource is never dropped")],
+                    &[&format!("{n} goes out of scope"), "is dropped here", "If it never ends or ends the program", "At L"]);
+            }
             check_review_tip(&tl, "s6@L81:dot:", &["On the path that calls fail() at L81: fail doesn't return here",
                 "s6's resource is never dropped"], &["s6 goes out of scope", "is dropped here"]);
-            check_review_tip(&tl, "s7@L87:dot:", &["On the path that calls spin() at L87: spin doesn't return here",
-                "s7's resource is never dropped"], &["s7 goes out of scope", "is dropped here"]);
+            // (intR16: agg4's statement under rgap2's path lead-in, said once:
+            // the home pass doesn't add a second copy beside it.)
+            check_review_tip(&tl, "s7@L87:dot:", &["On the path that calls spin() at L87: `spin` never returns: it loops forever",
+                "s7's resource is never dropped"], &["s7 goes out of scope", "is dropped here", "If it never ends or ends the program"]);
+            for (_, tip, ..) in rv_elements(&tl, "s7@L87:dot:") {
+                assert!(tip.matches("never returns: it loops forever").count() <= 1, "s7@L87: said twice: {tip}");
+            }
         }
     }
 }
