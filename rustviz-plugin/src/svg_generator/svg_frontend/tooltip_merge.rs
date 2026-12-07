@@ -109,6 +109,10 @@ enum Label {
 impl Label {
     fn key(&self) -> String {
         match self {
+            // (bkfix2 item 4: an arm label of one `?`'s early return is
+            // that early return, however it is written.)
+            Label::Path(l) if plain(l).starts_with("early-return ?") || plain(l).starts_with("early-return `?`") =>
+                Label::Phrase(format!("On the {l} path"), true).key(),
             Label::Path(l) => format!("path:{}", plain(l)),
             // (One `?`'s early return, written two ways: "On the early-return
             // path through the `?` expression at L2:C13", "On the
@@ -248,6 +252,15 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
+/// bkfix2 item 4: the line (`L2`, `L2:C13`) of the one `?` whose early
+/// return is a note's only label.
+fn early_return_label(note: &Note) -> Option<String> {
+    match note.labels.as_slice() {
+        [label] => label.key().strip_prefix("early-return:").filter(|at| !at.is_empty()).map(str::to_owned),
+        _ => None,
+    }
+}
+
 fn render(note: &Note) -> String {
     let paths: Vec<String> = note.labels.iter().filter_map(|l| match l { Label::Path(p) => Some(p.clone()), _ => None }).collect();
     let phrases: Vec<String> = note.labels.iter().filter_map(|l| match l { Label::Phrase(p, _) => Some(p.clone()), _ => None }).collect();
@@ -257,6 +270,15 @@ fn render(note: &Note) -> String {
     // pattern doesn't match: …"; alone, "If the pattern doesn't match: …".)
     let no_else = paths.iter().find_map(|p| crate::svg_generator::data::no_else_case(p));
     let paths: Vec<String> = paths.iter().filter(|p| crate::svg_generator::data::no_else_case(p).is_none()).cloned().collect();
+    // (bkfix2 item 4, Book c9_04 v@L2: one `?`'s early return, whichever
+    // producer wrote it, "On the early-return path through the `?`
+    // expression at L2, …" or "On the early-return `?` at L2 path, …", in
+    // one form: "If the `?` at L2 returns early, …".)
+    let early = early_return_label(note);
+    if let Some(at) = early {
+        let text = format!("If the {O}?{C} at {at} returns early, {}", lower_first(&note.body));
+        return if note.bullet { format!("{BULLET}{text}") } else { text };
+    }
     let text = match (paths.as_slice(), phrases.as_slice(), no_else) {
         ([], [], Some(case)) if note.suffix => format!("{} (on the path where {case}).", no_period(&note.body)),
         (_, _, Some(case)) => {
@@ -317,6 +339,18 @@ fn restates_caller_hold_end(body: &str, name: &str, last_use: bool) -> bool {
         || body == format!("{n} stops using this reference; the caller's value stays borrowed")
         || last_use && body == format!("This is the last use of this reference in {n} on this path")
         || body == "The loan continues through another holder"
+        // (bkfix2 item 3, Book x15 b@L4: the same stop said of the path.)
+        || body == format!("{n} doesn't use this borrow again on this path; the caller's value stays borrowed")
+}
+
+/// bkfix2 item 3 (Book c9_04 v@L3): the caller's-loan hold end said as
+/// the holder's earlier last use on this path, "`v` was last used at L2
+/// on this path; the caller's value stays borrowed": the line it was
+/// last used at.
+fn earlier_caller_hold_end<'b>(body: &'b str, name: &str) -> Option<&'b str> {
+    let rest = no_period(body).strip_prefix(&format!("{} was last used at ", code(name)))?;
+    let line = rest.strip_suffix(" on this path; the caller's value stays borrowed")?;
+    (line.starts_with('L') && line[1..].chars().all(|c| c.is_ascii_digit() || c == ':' || c == 'C')).then_some(line)
 }
 
 /// A formatting macro's borrow (`println!` borrows `x` for formatting
@@ -461,6 +495,7 @@ pub(crate) fn consolidate(lines: Vec<String>) -> Vec<String> {
     drop_repeated_sentences(&mut notes);
     merge_paths(&mut notes);
     collapse_roles(&mut notes);
+    one_lead_in(&mut notes);
     // (One note left of several is no list.)
     if before > 1 && notes.len() == 1 && notes[0].bullet { notes[0].bullet = false; }
     let out: Vec<String> = notes.iter().map(render).collect();
@@ -490,6 +525,18 @@ fn subsume(notes: &mut Vec<Note>) {
         let Some((name, last_use)) = caller_hold_end(&notes[i].body) else { continue };
         for j in 0..notes.len() {
             if j != i && !gone[j] && covers(&notes[i], &notes[j]) && restates_caller_hold_end(&notes[j].plain_body(), &name, last_use) { gone[j] = true; }
+        }
+        // (bkfix2 item 3: "`v` stops using its reference derived from the
+        // caller's borrow; …" beside "`v` was last used at L2 on this path;
+        // the caller's value stays borrowed", on one path: one note, when
+        // it was last used and that the caller's borrow goes on.)
+        if !last_use && !gone[i] {
+            if let Some(j) = (0..notes.len()).find(|&j| j != i && !gone[j] && notes[j].key() == notes[i].key()
+                && earlier_caller_hold_end(&notes[j].plain_body(), &name).is_some()) {
+                let line = earlier_caller_hold_end(&notes[j].plain_body(), &name).unwrap_or_default().to_owned();
+                notes[i].body = format!("{} was last used at {line} on this path; the caller's borrow continues at least until the call returns.", code(&name));
+                gone[j] = true;
+            }
         }
     }
     // A reference returned to the caller: "x passes its reference to the
@@ -692,10 +739,16 @@ fn drop_repeated_sentences(notes: &mut Vec<Note>) {
         let key = note.key();
         let arms = arms_only(note);
         let parts = sentences(&note.body);
+        // (bkfix2 item 3, Book c6_10 n@L4: a note on one path whose every
+        // sentence a note with no label states, on every path, says nothing
+        // more: "If the guard `x < 0` is false: `n`'s value is no longer
+        // immutably borrowed" beside "`n`'s value is no longer immutably
+        // borrowed". It goes as a whole.)
+        let restated = !note.labels.is_empty() && parts.iter().all(|s| everywhere.contains(&norm(s)));
         let mut kept = Vec::new();
         for (k, s) in parts.into_iter().enumerate() {
             let n = norm(&s);
-            if k > 0 && !note.labels.is_empty() && everywhere.contains(&n) { continue; }
+            if (k > 0 || restated) && !note.labels.is_empty() && everywhere.contains(&n) { continue; }
             // (c6_08: with "no payload remains to drop", the same nothing
             // said of the value and of the resource.)
             if payload_gone && (n == "No resource is dropped" || lead_name(n.strip_prefix("No value inside ").unwrap_or(""))
@@ -832,6 +885,31 @@ fn collapse_roles(notes: &mut Vec<Note>) {
 
 /// A note stated on several paths: once, naming them (D40.2); also
 /// stated with no path, it holds on every path and keeps no label.
+/// bkfix2 item 5 (Book c10_01 item@L6): a mark whose every note is on one
+/// and the same path, "If the condition is false: …" before each, names
+/// that path once, as a heading ("If the condition is false:"), its notes
+/// listed under it.
+fn one_lead_in(notes: &mut Vec<Note>) {
+    let Some(first) = notes.first() else { return };
+    if notes.len() < 2 || first.labels.is_empty() { return; }
+    // (Only an arm's path, "On the `If` path", "If the condition is false":
+    // an exit's or a test's words lead each note they qualify, "If the `?`
+    // at L2 returns early, …".)
+    if !first.labels.iter().all(|l| matches!(l, Label::Path(_))) || early_return_label(first).is_some() { return; }
+    let key = first.key();
+    if !notes.iter().all(|n| n.key() == key && !n.suffix) { return; }
+    const BODY: char = '\u{3}';
+    let labels = std::mem::take(&mut notes[0].labels);
+    let lead = render(&Note { bullet: false, labels, body: BODY.to_string(), suffix: false });
+    let Some(lead) = lead.split(BODY).next().map(|l| l.trim_end().trim_end_matches([',', ':']).to_owned()).filter(|l| !l.is_empty()) else { return };
+    for note in notes.iter_mut() {
+        note.labels.clear();
+        note.bullet = true;
+        note.body = upper_first(&note.body);
+    }
+    notes.insert(0, Note { bullet: false, labels: Vec::new(), body: format!("{lead}:"), suffix: false });
+}
+
 fn merge_paths(notes: &mut Vec<Note>) {
     let mut out: Vec<Note> = Vec::new();
     for note in notes.drain(..) {

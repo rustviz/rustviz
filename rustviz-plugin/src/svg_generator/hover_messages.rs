@@ -1585,12 +1585,23 @@ pub fn event_dot_copyable_assign(my_name: &String) -> String {
 }
 
 /// A MIR store through a reference changes the referent, not its holder.
-pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::ReferenceWrite, conditional: bool) -> String {
+/// `element_of`: where the write names no referent, the one place the
+/// model's reference contents say the reference points into an element
+/// of (`x` from `v.iter_mut()`: `v`), already styled.
+pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::ReferenceWrite, conditional: bool, element_of: Option<&str>) -> String {
     let place = styled_name_html(&write.place);
     let reference = styled_name_html(&write.reference);
     let target = write.referent.as_ref().map(|name| styled_name_html(name));
     let mut text = if write.update && target.is_none() && write.passed_as.is_some() {
         format!("{place} is modified through {reference}")
+    } else if let (true, Some(base)) = (write.update, write.referent.as_deref().and_then(|r| r.strip_suffix("[_]"))
+        .map(|b| b.strip_prefix('(').and_then(|b| b.strip_suffix(')')).unwrap_or(b)).filter(|b| !b.contains(['[', '(', ')', ' ']))) {
+        // (bkfix2 item 7, Book c8_05 i@L4: an element the reference points
+        // to, by any index, is "an element of `v`", as the reference's own
+        // referent says, never MIR's `v[_]`.)
+        format!("An element of {} is modified through {reference}", styled_name_html(base))
+    } else if let (true, None, None, Some(base)) = (write.update, &target, &write.passed_as, element_of) {
+        format!("An element of {base} is modified through {reference}")
     } else if write.update {
         format!("{} is modified through {reference} (at {place})",
             target.unwrap_or_else(|| format!("The value at {place}")))
@@ -4880,6 +4891,16 @@ pub fn arrow_repoint_release(from: &ResourceTy, to: &ResourceTy, kind: &str) -> 
 /// renderer): the holder holds this loan where it ends, so no "If … holds"
 /// hedge (G5's hedge is for loans it only may hold). `place` is the
 /// borrowed place as the lender's column shows it.
+/// D78: the end of one of several possible lenders' loans, at the holder's
+/// last use (`result = longest(&string1, &string2)`): borrowck kept each
+/// lender borrowed while the holder could refer to it, so the end is
+/// definite. `free`: no other loan of the lender is live after it.
+pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, place: &str, value: &str, free: bool) -> String {
+    let holder = styled_name_html(holder);
+    let free = if free { format!(" This borrow no longer restricts access to {place}.") } else { String::new() };
+    format!("{holder}'s {kind} borrow of {place} ends. The borrow checker kept {place} borrowed because {holder} could refer to it.{free} Ending the borrow doesn't move the {value}")
+}
+
 pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value: &str, on_path: bool) -> String {
     let path = if on_path { "On this path, " } else { "" };
     format!("{path}{}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {place}. Ending the borrow doesn't move the {value}",

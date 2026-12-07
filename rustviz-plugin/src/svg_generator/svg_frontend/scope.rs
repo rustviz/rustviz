@@ -281,9 +281,12 @@ impl DropFacts {
             // (Into another binding of the same name: told apart.)
             let told = (crate::expr_visitor_utils::display_text(to) == crate::expr_visitor_utils::display_text(name))
                 .then(|| crate::facts::draw_model::told_apart_at(&self.same_names, to, None, &local.into_iter().collect())).flatten();
+            // (bkfix2 item 10: a call by its name, `push`, as its arrow and
+            // ƒ name it, never the fact layer's `push()`.)
+            let shown = to.strip_suffix("()").filter(|call| !call.is_empty()).unwrap_or(to);
             match told {
-                Some(declared) => format!("its value was moved to {} (declared {declared}){line}", styled_name_html(to)),
-                None => format!("its value was moved to {}{line}", styled_name_html(to)),
+                Some(declared) => format!("its value was moved to {} (declared {declared}){line}", styled_name_html(shown)),
+                None => format!("its value was moved to {}{line}", styled_name_html(shown)),
             }
         } else {
             format!("its value was moved out{line}")

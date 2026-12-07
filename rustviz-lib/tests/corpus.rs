@@ -32163,7 +32163,7 @@ fn rv_elements_by_id(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64),
             }
         }
         let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-        let tip = n.attribute("data-tooltip-text").map(plain).unwrap_or_default();
+        let tip = n.attribute("data-tooltip-text").map(|t| plain(&common::distributed(t))).unwrap_or_default();
         out.push((n.attribute("data-rv-id").unwrap().to_owned(), tip, range(&xs), range(&ys)));
     }
     out
@@ -36957,8 +36957,8 @@ fn tooltip_lines(timeline_svg: &str) -> Vec<Vec<String>> {
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .replace("&amp;", "&");
-        let lines = unescaped
-            .split("<br>")
+        let lines = common::distribute_heading(unescaped.split("<br>").collect())
+            .into_iter()
             .map(|line| {
                 let mut clean = String::with_capacity(line.len());
                 let mut in_tag = false;
@@ -45847,12 +45847,30 @@ fn adapter_loops_over_a_mut_ref_keep_it_borrowed_and_draw_writes() {
 /// * the else branch / each later arm: r points to s or to t, so both
 ///   are borrowed from where it starts to r's last use there;
 /// * r read after the conditional: both stay borrowed to that read.
+/// bkfix2 item 2 (D78): the holder's region holds every lender's loan on
+/// every path to its last use, so each release is definite and says why
+/// the lender stayed borrowed.
 fn check_chain_release(svg: &str, holder: &str, lender: &str, line: usize) {
+    let arrow = format!("{holder}>{lender}@L{line}:arrow:static_die");
+    check_review_tip(svg, &arrow, &[
+        &format!("{holder}'s shared borrow of {lender} ends. The borrow checker kept {lender} borrowed because {holder} could refer to it"),
+        &format!("no longer restricts access to {lender}"),
+    ], &[&format!("If {holder} holds a shared borrow affecting {lender}")]);
+    chain_release_dot(svg, lender, line);
+}
+
+/// The hedged release a guard's imaginary edge leaves for the lender the
+/// guard replaced (`match_guard_assigns_ref_603`).
+fn check_chain_release_hedged(svg: &str, holder: &str, lender: &str, line: usize) {
     let arrow = format!("{holder}>{lender}@L{line}:arrow:static_die");
     check_review_tip(svg, &arrow, &[
         &format!("If {holder} holds a shared borrow affecting {lender}"),
         &format!("no longer restricts access to {lender}"),
     ], &[&format!("{holder}'s shared borrow of {lender} ends")]);
+    chain_release_dot(svg, lender, line);
+}
+
+fn chain_release_dot(svg: &str, lender: &str, line: usize) {
     let dot = format!("{lender}@L{line}:dot:");
     assert_eq!(rv_elements(svg, &dot).iter().filter(|(id, ..)| id.contains("static_reacquire")).count(), 1, "{dot}");
 }
@@ -45891,6 +45909,8 @@ fn chain_reference_borrows_end_on_each_path() {
                 if definite == Some(lender) {
                     check_review_tip(&svg, &format!("r>{lender}@L{read}:arrow:static_die"),
                         &[&format!("r's shared borrow of {lender} ends"), &format!("no longer restricts access to {lender}")], &["If r holds"]);
+                } else if definite.is_some() {
+                    check_chain_release_hedged(&svg, "r", lender, read);
                 } else {
                     check_chain_release(&svg, "r", lender, read);
                 }

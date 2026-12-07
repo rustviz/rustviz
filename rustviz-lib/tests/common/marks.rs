@@ -233,7 +233,7 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             }
         }
         let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-        let raw = a("data-tooltip-text");
+        let raw = super::distributed(a("data-tooltip-text"));
         out.push(Mark {
             id: a("data-rv-id").to_owned(),
             kind: a("data-rv-kind").to_owned(),
@@ -247,7 +247,7 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             state: n.attribute("data-rv-state").map(str::to_owned),
             drop: a("data-rv-drop") == "true",
             compiler_ids,
-            tip: plain(raw),
+            tip: plain(&raw),
             lines: raw.split("<br>").map(plain).collect(),
             xs: range(&xs),
             ys: range(&ys),

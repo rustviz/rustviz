@@ -3158,15 +3158,23 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     else if !leg.is_empty() {
         // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
         // student wrote: its arm is no label.)
-        let labels: Vec<_> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
+        let arms: Vec<_> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
             // (fx8: not the label of an arm whose entry the transfer's effect
             // comes before, on a path that goes on into the arm: it runs
             // whichever way the later tests go.)
             .filter(|(branch, arm)| !body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&transfer.at.block)))
-            .filter_map(|(branch, arm)|
-            body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
-        if !labels.is_empty() { return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html)); }
-        if hedge { text = format!("Depending on the path, {text}"); }
+            .filter_map(|(branch, arm)| Some((body.arm_labels.get(&branch)?.get(arm).cloned()?, row_shows_arm(body, &branch, arm, transfer.row))))
+            .collect();
+        // (bkfix2 item 5, Book c10_01 largest@L5: G3, no label where the row
+        // shows the path, a row inside each labelled arm's body, after the
+        // fork's row and before the join's, that no sibling arm's effect
+        // shares; nor "Depending on the path". Where one label stays, they
+        // all do: "If the condition is false" alone, of an outer `if`, would
+        // read as the condition of the `if` the row is in.)
+        let shown = !arms.is_empty() && arms.iter().all(|(_, shown)| *shown);
+        let labels: Vec<_> = arms.into_iter().map(|(label, _)| label).collect();
+        if !labels.is_empty() && !shown { return format!("{}: {text}", crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html)); }
+        if hedge && !shown { text = format!("Depending on the path, {text}"); }
     } else if hedge { text = format!("Depending on the path, {text}"); }
     text
 }
@@ -4506,7 +4514,38 @@ fn model_arrow_events(
                                     && matches!(&r.arrow, Arrow::Borrow { holder, .. } if *holder == from_name)).peekable();
                                 lends.peek().is_some() && lends.all(|r| r.payload_label.is_some())
                             };
-                            if let Some(title) = region_title.clone() {
+                            // (D78, bkfix2 item 2: a release from one of several
+                            // possible lenders, `result = longest(&string1,
+                            // &string2)`, `c = &x; if .. { c = &y }`: the holder's
+                            // region contains every one of their loans, so borrowck
+                            // keeps each lender borrowed until the holder's last use
+                            // and each end is definite, never the "If result holds
+                            // …" hedge. The holder's own last use ends it; the lender
+                            // is one of the alternatives possible_lenders or the
+                            // signature's tie names.)
+                            let several_title = (!definite && !ends.is_empty() && info.projected.is_none()
+                                && !info.part_of.contains(&to.name()) && !of_ref_var
+                                && (ends.len() == 1 || same_borrowed)
+                                && ends.iter().all(|end| end.reason == crate::facts::draw_model::EndReason::LoanEnds
+                                    && end.holders.iter().any(|h| h.place.name == from_name && h.live && h.last_use == Some(end.row)
+                                        && !h.through_referent && !h.repointed_away && !h.reassigned_here)
+                                    && end.holders.iter().all(|o| o.place.name == from_name || !o.live)
+                                    && !end.why.iter().any(|w| !matches!(w, crate::facts::draw_model::EndWhy::LastUse(..) | crate::facts::draw_model::EndWhy::Named(..)
+                                        | crate::facts::draw_model::EndWhy::CallReturns(..))))
+                                && ends.first().is_some_and(|e| {
+                                    let place = styled_name_html(&to.name());
+                                    possible_lenders(body, &vd.state_table, &from_name, from.is_ref(), e.row, false).contains(&place)
+                                        || body.model.arrow_records.iter().any(|r| r.loan == Some(e.loan) && r.tied_lenders.len() > 1
+                                            && r.tied_lenders.iter().any(|l| *l == to.name())
+                                            && matches!(&r.arrow, Arrow::Borrow { holder, lender, .. } if *holder == from_name && *lender == to.name()))
+                                }))
+                                .then(|| crate::svg_generator::hover_messages::loan_kind_word(info)).flatten()
+                                .map(|kind| {
+                                    let plain = crate::svg_generator::data::holds_copy_value(&to);
+                                    crate::svg_generator::hover_messages::possible_lender_end_title(&from_name, kind, &styled_name_html(&to.name()),
+                                        if plain { "value" } else { "resource" }, ends.iter().all(|e| e.remaining.as_ref().is_some_and(Vec::is_empty)))
+                                });
+                            if let Some(title) = region_title.clone().or(several_title) {
                                 titles.insert(id, title);
                             } else if info.runs && info.whole.contains(&to.name()) && (ends.len() == 1 || !definite) && !(definite && part_lend) {
                                 named_ends.insert(id, definite);
@@ -4539,7 +4578,8 @@ fn model_arrow_events(
                                 } else { column };
                                 let plain = of_ref_var || crate::svg_generator::data::holds_copy_value(&to);
                                 titles.insert(id, crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place,
-                                    if plain { "value" } else { "resource" }, info.issued_on.is_some() || !info.issuance_path.is_empty()));
+                                    if plain { "value" } else { "resource" }, (info.issued_on.is_some() || !info.issuance_path.is_empty())
+                                        && !given_only_by_issue(body, &from_name, info.issue)));
                             } else if let Some(proj) = info.projected.as_ref().filter(|_| !alternatives) {
                                 let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
                                     .map_or(String::new(), |k| format!(" {k}"));
@@ -5389,6 +5429,20 @@ fn protocol_in<'a>(body: &SingleBody, records: impl IntoIterator<Item = &'a crat
     }
 }
 
+
+/// bkfix2 item 5 (G3): whether `row` itself shows that it is on arm `arm`
+/// of `branch`: it lies strictly between the branch's fork and join rows,
+/// and no effect of a sibling arm of that branch (any place's boundary or
+/// transfer) is on it. The fork's row (`if let Some(x) = o {`) and a row
+/// two arms share (`if c { a } else { b }`) don't.
+fn row_shows_arm(body: &SingleBody, branch: &str, arm: usize, row: usize) -> bool {
+    let Some(&(Some(fork), Some(join))) = body.model.branch_rows.get(branch) else { return false };
+    if row <= fork || row >= join { return false; }
+    let sibling = |leg: &str| leg_arms(leg).iter().any(|(b, a)| b == branch && *a != arm);
+    !body.model.places.values().chain(body.model.places_by_local.values())
+        .any(|p| p.boundaries.iter().any(|b| b.row == row && sibling(&b.leg)))
+        && !body.model.transfers.iter().any(|t| t.row == row && sibling(&t.leg))
+}
 
 /// `(branch key, arm index)` of each component of a leg label.
 fn leg_arms(leg: &str) -> Vec<(String, usize)> {
@@ -7184,7 +7238,7 @@ fn stroke_title_inner(
                 // (A stroke whose checked state isn't own, the borrow
                 // checker's merge with a path that never runs: that path
                 // doesn't leave the place initialized.)
-                title.push_str(&join_reason(rap.name(), jc, state.init == "own"));
+                title.push_str(&join_reason(rap.name(), jc, state.init == "own", branch_arm_changes(place, *branch)));
             }
         }
     }
@@ -7240,7 +7294,43 @@ fn stroke_title_inner(
 /// A move on an exiting path contributes no state to the continuation.
 /// `others_init`: the paths into the join without the assignment leave
 /// the place initialized in the drawn (checked) state.
-fn join_reason(name: &str, jc: &crate::facts::table::JoinCell, others_init: bool) -> String {
+/// bkfix2 item 1: whether MIR local `local` (any place of it, any part)
+/// is used (a boundary with an effect other than its scope end, or a last
+/// use) on a row after `after` up to `upto`, on a leg `leg` can follow.
+fn local_used_between(body: &SingleBody, local: usize, after: usize, upto: usize, leg: &str) -> bool {
+    let local = rustc_middle::mir::Local::from_usize(local);
+    let on_leg = |l: &str| l.is_empty() || l == leg || leg.starts_with(&format!("{l}/")) || l.starts_with(&format!("{leg}/"));
+    body.model.places.values().chain(body.model.places_by_local.values()).filter(|p| p.locals.contains(&local))
+        .flat_map(|p| &p.boundaries)
+        .any(|b| b.row > after && b.row <= upto && on_leg(&b.leg) && (!b.last_uses.is_empty()
+            || b.effects.iter().any(|e| !matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop | Fx::BorrowEnd | Fx::HoldEnd))))
+}
+
+/// bkfix2 item 9 (Book c6_11 `s`): whether `holder` is given a value only
+/// by the store that issues the loan (`Message::Write(s)` binds `s =
+/// &(*self).0`): it holds anything only on the path that loan is issued
+/// on, so an end of it needs no "On this path".
+fn given_only_by_issue(body: &SingleBody, holder: &str, issue: Option<rustc_middle::mir::Location>) -> bool {
+    let Some(issue) = issue else { return false };
+    let places: Vec<&crate::facts::draw_model::PlaceModel> = body.model.places.get(holder).into_iter()
+        .chain(body.model.places_by_local.values().filter(|p| p.name == holder)).collect();
+    let mut stores = places.iter().flat_map(|p| &p.boundaries)
+        .filter(|b| b.effects.contains(&Fx::Init) || b.effects.contains(&Fx::Repoint)).peekable();
+    !places.is_empty() && stores.peek().is_some() && stores.all(|b| b.at == Some(issue))
+}
+
+/// bkfix2 item 8: whether an arm of `branch` gives `place` a value or
+/// moves it (an Init, Repoint or Move boundary on a leg through one of its
+/// arms), by the model's boundaries.
+fn branch_arm_changes(place: &crate::facts::draw_model::PlaceModel, branch: rustc_hir::HirId) -> bool {
+    let key = crate::facts::draw_model::branch_key(branch);
+    place.boundaries.iter().any(|b| leg_arms(&b.leg).iter().any(|(k, _)| *k == key)
+        && (b.effects.contains(&Fx::Init) || b.effects.contains(&Fx::Repoint) || b.effects.contains(&Fx::Move)))
+}
+
+/// `arm_changes` (`branch_arm_changes`): an arm of the branch assigns or moves the place (bkfix2
+/// item 8: only then does a branch that leaves contribute "no value").
+fn join_reason(name: &str, jc: &crate::facts::table::JoinCell, others_init: bool, arm_changes: bool) -> String {
     let n = styled_name_html(name);
     let mut reason = if jc.change.replaces_moved {
         format!(". On paths that moved out of {n} and reach here, an assignment provides a replacement")
@@ -7256,7 +7346,7 @@ fn join_reason(name: &str, jc: &crate::facts::table::JoinCell, others_init: bool
         // not prove how many source branches moved the value.
         reason.push_str(&format!(". A branch that moved {n} {} before this join",
             if jc.leaving_moves.iter().all(|returns| *returns) { "returned" } else { "left" }));
-    } else if jc.has_leaving_paths {
+    } else if jc.has_leaving_paths && (arm_changes || jc.change.wrote || jc.change.moved) {
         reason.push_str(". A branch exits without reaching this join; it contributes no value here");
     }
     reason
@@ -8577,7 +8667,7 @@ impl<'a> Ctx<'a> {
                     format!("On the paths checked by the borrow checker, {n} holds {what} at this join")
                 };
                 if jc.runtime_init == Some(Init::Own) {
-                    text.push_str(&join_reason(name, jc, true));
+                    text.push_str(&join_reason(name, jc, true, branch.is_some_and(|branch| branch_arm_changes(self.place, branch))));
                 }
                 if jc.shared_ref_unchanged.is_some() {
                     text.push_str(". It still holds the same shared reference; no branch assigned it a replacement");
@@ -11198,7 +11288,30 @@ impl<'a> Ctx<'a> {
                             if end.reason == EndReason::LoanEnds {
                                 let word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
                                 events.push("loan_end");
-                                end_lines.push(format!("This{word} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."));
+                                // (bkfix2 item 1, Book c8_03 third@L6: a mark on a path
+                                // after this column's own last use, where the facts say
+                                // the loan ended, the None arm after `match third`: it
+                                // ended after that use, never "here".)
+                                // (Only where every reason the facts give for the end is
+                                // a last use on an earlier row: a holder used here, `copy`
+                                // of `read(copy.1.0)` beside `copy.0`'s, keeps the loan
+                                // to this row, and it does end here.)
+                                let earlier = end.why.iter().all(|why| matches!(why,
+                                        EndWhy::LastUse(_, line) | EndWhy::LastUsedAt(_, line) | EndWhy::Named(_, line) if *line < b.row))
+                                    .then(|| end.why.iter().find_map(|why| match why {
+                                        EndWhy::LastUse(h, line) | EndWhy::LastUsedAt(h, line) | EndWhy::Named(h, line) if h.name == *name => Some((h.local, *line)),
+                                        _ => None,
+                                    })).flatten()
+                                    // (Nor where another part of the holder's variable
+                                    // is used after that, on this path: borrowck keeps
+                                    // every loan in a variable's type while the variable
+                                    // is live, `read(copy.1.0)` after `copy.0`'s last read.)
+                                    .filter(|&(local, line)| !local_used_between(self.body, local, line, b.row, &b.leg))
+                                    .map(|(_, line)| line);
+                                end_lines.push(match earlier {
+                                    Some(line) => format!("The{word} borrow {n} held ended after its last use at L{line} on this path; that loan no longer restricts access. Ending the borrow does not move the borrowed data."),
+                                    None => format!("This{word} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."),
+                                });
                             } else if b.ends.iter().any(|&other| other != index && {
                                 // (lfS: a sibling end of the same mark, where this column
                                 // is a live holder, already says this
@@ -11655,8 +11768,21 @@ impl<'a> Ctx<'a> {
                         }
                         // Which path the end is on, where the row doesn't show
                         // it (G3): the model's path (`EndOccurrence::path`).
+                        // (bkfix2 item 3, Book c5_09 self@L8: a caller's loan whose
+                        // every end on this column is on this row, one per path
+                        // out of a `&&`: its last use in this function is here
+                        // on every path that reaches the row, so it is said once,
+                        // with no path.)
+                        // (Each of those ends goes on in the caller, the same way:
+                        // what this end's lines say holds on every path through
+                        // the row.)
+                        let every_end_here = info.is_some_and(|info| info.source == "caller") && !in_macro(end)
+                            && self.body.model.ends.iter().filter(|e| e.loan == end.loan && e.holders.iter().any(|h| h.place.name == *name))
+                                .all(|e| e.row == b.row && e.reason == end.reason && e.lender == end.lender)
+                            && end_lines.iter().any(|t| t.starts_with(&format!("{n}'s last use of the caller's "))
+                                && t.ends_with(" in this function; the caller's borrow continues at least until the call returns"));
                         for text in end_lines {
-                            let placed = on_end_path(self.body, self.table, end, b.row, &text);
+                            let placed = if every_end_here { text.clone() } else { on_end_path(self.body, self.table, end, b.row, &text) };
                             if placed != text && end_path_words(self.body, end, b.row).is_some() { path_placed.insert(lines.len()); }
                             if reason_log.iter().any(|(loan, i, t)| *loan == end.loan && *i == index && *t == text) {
                                 placed_reasons.push((lines.len(), end.loan, index, text.clone()));
@@ -13391,7 +13517,16 @@ fn render_with(
             // gets its new referent from the model's value flow at this
             // boundary. Keep that fact alongside a reassignment clause.
             let mut slot_store = Vec::new();
-            if rap.is_ref() && events.contains(&"acquire") {
+            // (bkfix2 item 7, Book c8_05 i@L4: not where every store on the
+            // mark is through the reference, `*i += 50`, a write to what it
+            // points to: the reference is given no value, and its referent is
+            // what the write-through note names.)
+            let through_only = {
+                let mut inits = b.occurrences.iter().filter(|o| o.id.role == Fx::Init).peekable();
+                inits.peek().is_some() && inits.all(|o| matches!(&o.id.slot, crate::facts::draw_model::EffectSlot::Place(p)
+                    if p.projection.first() == Some(&crate::facts::schema::EndProjection::Deref)))
+            };
+            if rap.is_ref() && events.contains(&"acquire") && !through_only {
                 if let Some(targets) = reference_contents_at(place, &b.leg, b.row).flatten() {
                     let lenders = titles::reference_target_labels(targets);
                     let another = before.is_some_and(has_value);
@@ -13732,7 +13867,17 @@ fn render_with(
             let hide = |t: String| if everywhere { t.strip_prefix(&format!("{condition}, ")).map_or(t.clone(), upper_first) }
                 else if panic { panic_leg_note(t) } else { t };
             let whose = named.map_or_else(|| "the".to_owned(), |holder| format!("{}'s", styled_name_html(holder)));
-            let line = format!("{}, {whose}{kind} borrow of {target} ends, so that loan no longer restricts access. Ending the borrow does not move the borrowed data.", condition);
+            // (bkfix2 item 6, Book c4_07 bytes@L3: an alternative path from a
+            // `for` loop's head row on which the loan ends because the
+            // iterator ran out (`EndWhy::Exhausted`), named as D61 names it,
+            // never "an alternative control-flow path from this row".)
+            let ran_out = matches!(note.condition, ReleaseCondition::Alternative) && !matches!(paths.first(), Some(Some(_)) if paths.len() == 1)
+                && !note.ends.is_empty() && note.ends.iter().all(|&i| body.model.ends[i].why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Exhausted(_))));
+            let line = if ran_out {
+                format!("When the iterator runs out of items, the `for` loop's{kind} borrow of {target} ends, so that loan no longer restricts access. Ending the borrow does not move the borrowed data.")
+            } else {
+                format!("{}, {whose}{kind} borrow of {target} ends, so that loan no longer restricts access. Ending the borrow does not move the borrowed data.", condition)
+            };
             // R1 (lfD): an end another mark of this place states, by its
             // effect (the same MIR edge, so the same path; a `for` loop's
             // exit row for its `None` edge), gets no second mark; nor, for
@@ -13876,7 +14021,15 @@ fn render_with(
                 let own: Vec<&&ModelBoundary> = exact.iter().filter(|b| b.leg == leg && b.row == row).collect();
                 if own.is_empty() { entry.identity.origin("reference_store"); }
                 for b in own { for s in &b.sites { entry.identity.site(*s); } }
-                let text = crate::svg_generator::hover_messages::event_dot_reference_store(write, conditional);
+                // (bkfix2 item 7, Book c13_08 x@L4: a write naming no referent,
+                // through a reference the model says points into an element of
+                // one place, `x` of `v.iter_mut()`, names that element.)
+                let element_of = reference_contents_at(place, leg, row).flatten()
+                    .map(|targets| titles::reference_target_labels(targets)).filter(|labels| labels.len() == 1)
+                    .and_then(|labels| labels.into_iter().next())
+                    .and_then(|label| label.strip_prefix("an element of ").map(str::to_owned))
+                    .filter(|base| !base.contains(" (reborrowed through ") && !base.starts_with("the caller"));
+                let text = crate::svg_generator::hover_messages::event_dot_reference_store(write, conditional, element_of.as_deref());
                 if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
                 entry.add_line(text, Some({ let (x, y) = body.model.exec_key(write.site.at); (x, y, 0) }));
             }
