@@ -13,7 +13,7 @@ struct Check {
 
 impl rustc_driver::Callbacks for Check {
   fn config(&mut self, config: &mut rustc_interface::Config) {
-    config.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+    config.override_queries = Some(crate::portable::override_queries);
   }
 
   fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>)

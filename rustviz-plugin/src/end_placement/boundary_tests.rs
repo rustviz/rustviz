@@ -38,7 +38,7 @@ pub(super) fn visit_fixture<'tcx>(
 
 impl rustc_driver::Callbacks for CheckBoundaries {
   fn config(&mut self, config: &mut rustc_interface::Config) {
-    config.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+    config.override_queries = Some(crate::portable::override_queries);
   }
 
   fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>)
@@ -151,7 +151,7 @@ fn holder_only_end_keeps_the_unique_immutable_loan_kind_6607() {
   struct Check;
   impl rustc_driver::Callbacks for Check {
     fn config(&mut self, config: &mut rustc_interface::Config) {
-      config.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+      config.override_queries = Some(crate::portable::override_queries);
     }
 
     fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>)

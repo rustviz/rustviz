@@ -26,13 +26,13 @@ extern crate polonius_engine;
 extern crate rustc_mir_dataflow;
 extern crate rustc_mir_transform;
 extern crate rustc_abi;
+extern crate rustc_session;
 
 
 use std::{borrow::Cow, env};
 use clap::Parser;
 use rustc_plugin::{CrateFilter, RustcPlugin, RustcPluginArgs, Utf8Path};
 use serde::{Deserialize, Serialize};
-use rustc_utils::mir::borrowck_facts;
 pub mod visitor;
 pub mod plugin;
 pub mod facts;
@@ -49,6 +49,7 @@ pub mod mir_data;
 pub mod ref_flow;
 pub mod rustviz_library;
 pub mod svg_generator;
+pub mod portable;
 
 
 pub struct RVPlugin;
@@ -130,7 +131,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
 
     fn config(&mut self, config: &mut rustc_interface::Config) {
       // You MUST configure rustc to ensure `get_body_with_borrowck_facts` will work.
-      config.override_queries = Some(borrowck_facts::override_queries);
+      config.override_queries = Some(portable::override_queries);
     }
 
     fn after_analysis<'tcx>(

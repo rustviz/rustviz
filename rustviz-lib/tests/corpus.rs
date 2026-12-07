@@ -40136,6 +40136,67 @@ fn plugin_output_is_deterministic() {
     );
 }
 
+/// A Windows checkout (git's `core.autocrlf`) gives the plugin `\r\n` line
+/// endings. The drawing must be byte-identical to the `\n` one: rustc
+/// normalizes its spans, and the code panel is built from lines.
+#[test]
+fn plugin_output_ignores_line_endings() {
+    let mut failures = Vec::new();
+    for name in DETERMINISM_CASES.iter().chain(&["approx_runtime_borrow_685", "sync_lock_resource"]) {
+        let lf = read_corpus(name).replace("\r\n", "\n");
+        let a = render_source(&lf).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let b = render_source(&lf.replace('\n', "\r\n")).unwrap_or_else(|e| panic!("{name} (CRLF): {e}"));
+        if a.code_panel_string() != b.code_panel_string() || a.timeline_panel_string() != b.timeline_panel_string() {
+            failures.push(name.to_string());
+        }
+    }
+    assert!(failures.is_empty(), "\\r\\n line endings change the drawing of: {failures:?}");
+}
+
+/// The drawing must not depend on the host either: CI runs Linux, macOS
+/// and Windows, and the playground runs Linux. std's lock types were the
+/// one host-dependent input (lfQ, found by rendering all 2,213 fixtures on
+/// macOS and Linux): macOS boxes its pthread locks, so `Mutex<i32>` and
+/// `Condvar` have drop glue there and none on Linux or Windows (witness:
+/// lfQ probes/needs_drop.rs on nightly-2026-05-01, `Mutex<i32> true` on
+/// aarch64-apple-darwin, `false` on x86_64-unknown-linux-gnu; `RwLock<i32>`
+/// false on both). The plugin analyzes as on Linux
+/// (`portable::override_queries`), so on every host a lock holding an
+/// `i32` is a value with nothing to drop, and one holding a `String` owns
+/// a resource through it.
+#[test]
+fn std_lock_types_draw_the_same_on_every_host() {
+    let src = "use std::sync::{Barrier, Condvar, Mutex, RwLock};
+
+struct Counter {
+    hits: Mutex<i32>,
+}
+
+fn main() {
+    let m = Mutex::new(0);
+    let names = Mutex::new(String::from(\"a\"));
+    let rw = RwLock::new(1);
+    let cv = Condvar::new();
+    let b = Barrier::new(1);
+    let c = Counter { hits: Mutex::new(2) };
+    names.lock().unwrap().push('b');
+}
+";
+    let rv = render_source(src).unwrap();
+    let svg = rv.timeline_panel_string();
+    let text = |id: &str| tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("{id}: no mark"));
+    for name in ["m", "rw", "cv", "b", "c", "c.hits"] {
+        let end = text(&format!("{name}@L15:dot:owner_go_out_of_scope"));
+        assert_eq!(end, format!("{name} goes out of scope"), "{name}: nothing to drop on any host");
+    }
+    for (id, value) in [("m@L8:dot:acquire", "m is bound to a value"), ("cv@L11:dot:acquire", "cv is bound to a value")] {
+        let t = text(id);
+        assert!(t.contains(value) && !t.contains("resource"), "{id}: {t}");
+    }
+    assert!(text("names@L9:dot:acquire").contains("names acquires ownership of a resource"));
+    assert_eq!(text("names@L15:dot:owner_go_out_of_scope"), "names goes out of scope. Its resource is dropped.");
+}
+
 /// The `data-rv-id`s of a figure (the ids telemetry names hovered
 /// elements by, rustviz-plugin/docs/element-ids.md) are the same on
 /// every render of the same program: an analysis joins hovers from

@@ -6,7 +6,7 @@ fn a_caller_reference_is_a_reaching_definition_at_the_join() {
 
     impl rustc_driver::Callbacks for Check {
         fn config(&mut self, config: &mut rustc_interface::Config) {
-            config.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+            config.override_queries = Some(crate::portable::override_queries);
         }
 
         fn after_analysis<'tcx>(
