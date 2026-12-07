@@ -117,6 +117,9 @@ impl<'tcx> Names<'tcx> {
             bindings.declarations.insert(id, place.local);
             bindings.locals.insert(place.local, label.clone());
         }
+        for (local, label) in unnamed_parameters(tcx, body) {
+            bindings.locals.entry(local).or_insert(label);
+        }
         // Longest alias first, so the most specific one names a place.
         aliases.sort_by_key(|(p, _, _)| std::cmp::Reverse(p.projection.len()));
         for (local, name) in bindings.locals.iter() {
@@ -318,6 +321,35 @@ pub(super) fn borrows_part_of<'tcx>(borrowed: Place<'tcx>, column: Place<'tcx>) 
 
 fn is_closure_env<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
     tcx.is_closure_like(body.source.def_id())
+}
+
+/// lfT (D75.5): a parameter whose pattern binds no name for its value
+/// (`_: String`, `_: &T`, `(_, _): (String, String)`, or `ref s: String`,
+/// where `s` is a reference to it): its value gets a `(parameter N)`
+/// column, N its place in the signature, scoped like a named parameter,
+/// to the body.
+pub(crate) fn unnamed_parameter(pat: &rustc_hir::Pat<'_>, ty: Ty<'_>) -> bool {
+    use rustc_hir::PatKind;
+    if ty.is_raw_ptr() { return false; }
+    match pat.kind {
+        PatKind::Binding(mode, _, _, None) => !ty.is_ref() && !matches!(mode.0, rustc_hir::ByRef::No),
+        _ => {
+            let mut bound = false;
+            pat.walk_always(|p| bound |= matches!(p.kind, PatKind::Binding(..)));
+            !bound
+        }
+    }
+}
+
+/// lfT (D75.5): the `(parameter N)` columns of a function body, by MIR
+/// argument local (`unnamed_parameter`).
+pub(crate) fn unnamed_parameters<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<(Local, String)> {
+    let Some(owner) = body.source.def_id().as_local() else { return Vec::new() };
+    if is_closure_env(tcx, body) || body.coroutine.is_some() || tcx.hir_maybe_body_owned_by(owner).is_none() { return Vec::new(); }
+    let hir = tcx.hir_body_owned_by(owner);
+    hir.params.iter().zip(body.args_iter()).enumerate()
+        .filter(|(_, (param, local))| unnamed_parameter(param.pat, body.local_decls[*local].ty))
+        .map(|(i, (_, local))| (local, crate::svg_generator::data::parameter_label(i + 1))).collect()
 }
 
 /// How the closure captured the variable at `place` (an environment

@@ -11841,11 +11841,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c goes out of scope. Its resource is dropped.",
             "r's mutable borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
             "d goes out of scope. Its resource is dropped.",
-            "If r holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
-            "If r holds a shared borrow affecting f, that borrow ends here. It no longer restricts access to f",
+            // (lfT, R5/G3: each `break` makes its own loan, so where r is
+            // last used the end is the one of the `break` that ran: no "If
+            // r holds" hedge, the path named instead.)
+            "r's shared borrow of e ends when println! returns, if the loop ended with break &e. This borrow no longer restricts access to e",
+            "r's shared borrow of f ends when println! returns, if the loop ended with break &f. This borrow no longer restricts access to f",
         ],
         must_not_contain: &[
             "what it borrows from isn't shown",
+            "If r holds a shared borrow affecting e",
+            "If r holds a shared borrow affecting f",
             "=a goes out of scope. No resource is dropped.",
             "=c goes out of scope. No resource is dropped.",
             "=d goes out of scope. No resource is dropped.",
@@ -17376,10 +17381,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "dw's mutable borrow of the reference slot gw2 ends. This borrow no longer restricts access to the reference slot gw2. Ending the borrow doesn't move the value",
             // An owner unsized to a trait object still lends a resource.
             "k2's resource is immutably borrowed by d2; k2 is read-only while the borrow is live",
-            "d2 immutably borrows a resource",
+            "d2 immutably borrows a value" /* lfT (G2): d2's referent is a `dyn Debug`, not a proven resource; was "a resource" beside "a value" on one dot */,
             "d2's shared borrow of k2 ends. This borrow no longer restricts access to k2. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
+            "d2 immutably borrows a resource",
             "the resource gd points to",
             "dd no longer borrows the resource gd points to",
             "=dd immutably borrows a resource",
@@ -26921,8 +26927,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from s to k, if the loop ended with break Some(&s): Some's signature gives the value it returns the same lifetime as its argument; k isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable borrow from u to k, if the loop ended with break Some(&u): Some's signature gives the value it returns the same lifetime as its argument; k isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "k holds a value that immutably borrows s's resource (k isn't a reference itself), if the loop ended with break Some(&s)"
-            "If k holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If k holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            // (lfT, R5/G3: each `break` makes its own loan; at k's last use the
+            // end is the one of the `break` that ran, named, not hedged.)
+            "k's shared borrow of s ends when println! returns, if the loop ended with break Some(&s). This borrow no longer restricts access to s",
+            "k's shared borrow of u ends when println! returns, if the loop ended with break Some(&u). This borrow no longer restricts access to u",
         ],
         must_not_contain: &[
             "t is initialized with a Some value",
@@ -27935,7 +27943,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to f: first's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (INIT.R1,R2; REF.R1,R2): "Immutable borrow from b to h2.r: holder's signature gives the struct it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to h.r: holder's signature gives the struct it returns the same lifetime as its argument"
-            "If h holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            // (lfT, D75.1: `&b` coerced to `&String` is `&**_t` with `_t = &b`,
+            // which holds `_t`'s loan of b; h, given id's result, holds it
+            // definitely: no "If h holds" hedge.)
+            "h's shared borrow of b ends. This borrow no longer restricts access to b",
             "If h.r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "b's resource is immutably borrowed by h; b is read-only while the borrow is live"
         ],
@@ -31214,6 +31225,46 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // (After index returns, the indexing still borrows v.)
             "v's resource is no longer immutably borrowed. This borrow ends when index returns",
         ],
+    },
+    TooltipExpect {
+        name: "box_deref_reborrow_holders",
+        // lfT (D75.1 for a Box): `&b` coerced to `&T`, or `&*b`, is the
+        // builtin reborrow `&**_t` with `_t = &b`. A Box's contents belong
+        // to b, so the reborrow holds `_t`'s loan of b and the place it is
+        // stored in is the holder: its end is stated as that holder's (base
+        // hedged "If p.1 / r holds …", and drew a second, hedged release
+        // from the whole struct, "If t / u holds …", beside the field's).
+        // The reference borrows the Box's contents: an `i32` value, not "a
+        // resource" (base said both on q.1's dot).
+        must_contain: &[
+            "p.1's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the resource",
+            "t.b's shared borrow of the contents of b ends. This borrow no longer restricts access to b",
+            "u.b's shared borrow of c ends. This borrow no longer restricts access to c",
+            "r's shared borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
+            "q.1's mutable borrow of e ends. This borrow no longer restricts access to e",
+            "p.1 immutably borrows a value",
+            "q.1 mutably borrows a value",
+            "r immutably borrows a resource",
+        ],
+        must_not_contain: &[
+            "If p.1 holds",
+            "If r holds",
+            "If t holds",
+            "If u holds",
+            "q.1 mutably borrows a resource",
+        ],
+    },
+    TooltipExpect {
+        name: "field_value_borrow_find_closure_1100",
+        // lfT (R5): `find`'s closure captures `self.n` uniquely through
+        // `self` until find returns (`});`). self gets a mark there that
+        // ends the capture, by the field it borrowed, so its stroke stops
+        // saying self.n is exclusively borrowed.
+        must_contain: &[
+            "The unique borrow of self.n ends; that loan no longer restricts access.",
+            "The closure passed to find no longer borrows self.n.",
+        ],
+        must_not_contain: &["The unique borrow of self ends"],
     },
 ];
 
@@ -42613,8 +42664,10 @@ fn reference_bracket_leaves_a_gap_during_a_mutable_reference_swap() {
 fn reference_bracket_waits_for_a_multiline_call_to_return() {
     let svg = run_with_local_backend("rv3_issues/1765_two_phase_multiline_insert").timeline_panel_string();
     // The receiver is reserved on L4. The call, at its closing parenthesis
-    // on L6, initializes r on its normal successor.
-    assert_eq!(bracket_ranges(&svg, "r"), [(215.0, 245.0)]);
+    // on L6, initializes r on its normal successor. (lfT: one row lower
+    // than before, D75.5: `see(_: &P)` above now draws its `(parameter 1)`
+    // column, whose header takes a row.)
+    assert_eq!(bracket_ranges(&svg, "r"), [(245.0, 275.0)]);
 }
 
 #[test]
@@ -44561,11 +44614,13 @@ fn two_ref_params_borrow_arrows_are_apart_and_share_rows() {
     let sig = code_row_y(&code, "fn two(ref a: String, ref b: Vec<i32>) -> usize {");
     let body = code_row_y(&code, "a.len() + b.len()");
     assert_eq!(body - sig, 30.0, "the body is one row below the signature");
-    // D39/D57: R-required (left failing): single draws no column for the
-    // by-value parameters that `ref a` / `ref b` borrow, so these borrows
-    // have no arrow (D42) and their lender is named nowhere (D53: a `ref`
-    // binding in a parameter pattern borrows part of the argument).
-    for text in ["Immutable borrow from (parameter) to a", "Immutable borrow from (parameter 2) to b"] {
+    // D39/D57: R-required. Single drew no column for the by-value
+    // parameters that `ref a` / `ref b` borrow, so these borrows had no
+    // arrow (D42) and their lender was named nowhere (D53: a `ref` binding
+    // in a parameter pattern borrows part of the argument). lfT (D75.5):
+    // each gets a `(parameter N)` column, N its place in the signature
+    // (was "(parameter)" for the first, v2's #691 label).
+    for text in ["Immutable borrow from (parameter 1) to a", "Immutable borrow from (parameter 2) to b"] {
         let arrows = arrow_points(&timeline, text);
         assert_eq!(arrows.len(), 1, "{}", text);
         let level = arrows[0].iter().map(|p| p.1).fold(f64::MIN, f64::max);
@@ -44682,7 +44737,11 @@ fn loop_call_arg_borrows_end_at_the_call() {
         // The last such dot: `e.len()` before the loop also lends `e`.
         let standalone = format!("{lender}'s resource is no longer {kind} borrowed");
         let joined = format!("borrow of {lender} ends when ");
-        let back = dots_where(&tl, |lines| lines.iter().any(|tip| *tip == standalone || same_note(tip, &standalone) || tip.contains(&joined)))
+        // (lfT, G3: at the join of the loop's `break`s the end is stated with
+        // the `break` it is on, "If the loop ended with break ra: a's
+        // resource is no longer mutably borrowed".)
+        let back = dots_where(&tl, |lines| lines.iter().any(|tip| *tip == standalone || same_note(tip, &standalone) || tip.contains(&joined)
+            || tip.strip_prefix("If the loop ended with ").and_then(|t| t.split_once(": ")).is_some_and(|(_, t)| t == standalone || same_note(t, &standalone))))
             .into_iter().map(|d| d.1).fold(f64::MIN, f64::max);
         // D39: migrated; single also marks the `break` row, where the
         // reborrow passed to the call is made ("A mutable reference through
@@ -52728,11 +52787,14 @@ fn p4_reference_segments_use_mir_places_and_arm_boundaries() {
 
     // Each branch has a different MIR successor and restriction. The
     // field borrow leaves the original column width and endpoints intact.
-    // D39: migrated; single's second arm stretch runs L29-31.
-    let field_ids = ["r@L28-29:branch_line:full_privilege", "r@L29-31:branch_line:full_privilege"];
+    // D39: migrated; single's second arm stretch ran L29-31. lfT (R5):
+    // field's loan of r.left ends at its last use, `*field += 2` (L30),
+    // where r now has a mark; its stroke after says nothing of r.left.
+    let field_ids = ["r@L28-29:branch_line:full_privilege", "r@L29-30:branch_line:full_privilege"];
     for id in field_ids {
         check_review_tip(&svg, id, &["r.left is mutably borrowed by field"], &["currently shared", "r can't be used"]);
     }
+    forbid_on(&svg, "r@L30-31:branch_line:", &["r.left is mutably borrowed"]);
     check_review_tip(&svg, "r@L33-35:branch_line:partial_privilege",
         &["the value it points to is currently shared through it"], &["mutably borrowed", "r.left"]);
     // At the join, either referent can be restricted. dst can point to
@@ -54461,12 +54523,14 @@ fn field_replacement_keeps_the_owner_teaching_on_the_continuation_1884() {
 #[test]
 fn joined_call_ends_describe_both_breaks_1884() {
     let svg = run_with_local_backend("loop_break_call_arg").timeline_panel_string();
-    // D39: R-required (left failing): single draws no release arrows here
-    // and states the call's end on a@L16 / b@L16 (after the loop's exits
-    // join) as "This borrow ends when take returns. The borrow ended here"
-    // with no path label (contract G3 at a join; the old "if the loop ended
-    // with break ra" qualifier). The bypass path's end is stated, labelled,
-    // at L15 (single renderer).
+    // D39: R-required. Single drew no release arrows here and stated the
+    // call's end on a@L16 / b@L16 (after the loop's exits join) as "This
+    // borrow ends when take returns. The borrow ended here" with no path
+    // label (contract G3 at a join). lfT: the holder is lent to take until
+    // it returns, so its release is drawn there; the end names the `break`
+    // it is on, and the other `break`, where the borrow had already ended
+    // (at L15, stated there "On the Else path"). The unlabelled "The borrow
+    // ended here; its holder …" is forbidden on the lender's dot.
     // The two reborrows assign the same MIR argument temporary. One is
     // passed at the call. The other lender was released on the bypass edge.
     for (holder, lender, other, call, kind, adverb, row) in [
@@ -54487,10 +54551,18 @@ fn joined_call_ends_describe_both_breaks_1884() {
             assert!(tip.contains(&clause), "{tip}");
         }
         assert!(!tip.contains(&format!("borrow of {lender} ends. This borrow")), "{tip}");
+        // (lfT, D39 re-judged: the single renderer's dots state an end in
+        // their own bullets, never the arrow's whole title. The demand is
+        // that both dots qualify the same end: the path it is on, and, on
+        // the lender's, the other `break` where it had already ended.)
         for column in [holder, lender] {
             assert!(rv_elements(&svg, &format!("{column}@L{row}:dot:")).iter()
-                .any(|(_, dot, ..)| dot.contains(tip)), "the dot for {column} must qualify the same end");
+                .any(|(_, dot, ..)| dot.contains(&format!("If the loop ended with break {holder}: "))), "the dot for {column} must qualify the same end");
         }
+        assert!(rv_elements(&svg, &format!("{lender}@L{row}:dot:")).iter().any(|(_, dot, ..)|
+            dot.contains(&format!("If the loop ended with break {other}, {holder}'s {kind} borrow of {lender} already ended"))),
+            "the lender's dot must say the borrow already ended on the other break");
+        forbid_on(&svg, &format!("{lender}@L{row}:dot:"), &["The borrow ended here; its holder"]);
         check_review_tip(&svg, &format!("{lender}@L{row}:dot:"),
             // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
             &[&retired_fmt(format!("{lender}'s resource is no longer {adverb} borrowed"))],
@@ -54503,12 +54575,12 @@ fn joined_call_accounts_for_the_direct_third_operand_1884() {
     let svg = run_with_local_backend("joined_call_histories_1884").timeline_panel_string();
     // All three MIR assignments reach take's argument. The third issues a
     // borrow directly and both of the named holders are dead on that path.
-    // D39: R-required (left failing): single draws no ra>a / rb>b release
-    // arrows and states on a@L15 (b@L15) "This borrow ends when take
-    // returns. The borrow ended here; its holder ra doesn't use it again on
-    // this path" with no path label, at the join of three exits (contract
-    // G3: a join reached from exits that do different things names its
-    // path). Only on the `break ra` path does the loan reach take; on the
+    // D39: R-required. Single drew no ra>a / rb>b release arrows and
+    // stated on a@L15 (b@L15) "This borrow ends when take returns. The
+    // borrow ended here; its holder ra doesn't use it again on this path"
+    // with no path label, at the join of three exits (contract G3: a join
+    // reached from exits that do different things names its path); lfT
+    // draws the releases and names the paths. Only on the `break ra` path does the loan reach take; on the
     // others it ended at L12, which a@L12 states for its Else path
     // (probes/joined_call_early_end.rs compiles with `a.push('x')` after
     // `if choice == 0 { break ra; }`) (single renderer).
@@ -54522,6 +54594,17 @@ fn joined_call_accounts_for_the_direct_third_operand_1884() {
     }
     // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
     check_review_tip(&svg, "third@L15:dot:", &[retired("third is passed to take by mutable reference"), "break &mut third"], &[]);
+    // lfT (G3 at a join of three exits): each end at L15 names the `break`
+    // it is on. ra's / rb's loan had already ended on the two other exits
+    // (at L12 / L13); third's was made only on its own `break`.
+    for (holder, lender, others) in [("ra", "a", ["break rb", "break &mut third"]), ("rb", "b", ["break ra", "break &mut third"])] {
+        check_review_tip(&svg, &format!("{lender}@L15:dot:"),
+            &[&format!("If the loop ended with break {holder}: "),
+                &format!("If the loop ended with {}, {holder}'s mutable borrow of {lender} already ended", others[0]),
+                &format!("If the loop ended with {}, {holder}'s mutable borrow of {lender} already ended", others[1])],
+            &["The borrow ended here; its holder"]);
+    }
+    check_review_tip(&svg, "third@L15:dot:", &["If the loop ended with break &mut third: "], &[]);
 }
 
 #[test]
@@ -68125,9 +68208,11 @@ fn cn2_checker_noise_rows_are_judged_by_their_facts() {
     let rv = run_with_local_backend(fixture);
     let contract = rv.facts().unwrap()["contract"].clone();
     let svg = rv.timeline_panel_string();
+    // (lfT, D75.5: the argument is the `(parameter 1)` column now, which s
+    // names, not "the argument passed in for this parameter".)
     let (required, missing) = judge(fixture, &svg, &contract, "s", "HOLD.R2");
-    assert!(required.iter().any(|r| r.3 == ["<temporary>"]) && missing.is_empty(), "{fixture}: s names the argument it borrows ({missing:?})");
-    let (_, missing) = judge(fixture, &svg.replace("the argument passed in for this parameter", "a value"), &contract, "s", "HOLD.R2");
+    assert!(required.iter().any(|r| r.3 == ["parameter 1"]) && missing.is_empty(), "{fixture}: s names the argument it borrows ({required:?}, {missing:?})");
+    let (_, missing) = judge(fixture, &svg.replace("(parameter 1)", "a value"), &contract, "s", "HOLD.R2");
     assert!(!missing.is_empty(), "{fixture}: with the argument unnamed, HOLD.R2 is owed");
     // N4: o holds None at the return: nothing to drop.
     let fixture = "let_tuple_branch_value_1007";
@@ -68317,7 +68402,12 @@ fn cn2w2_producer_batch_b_states_its_facts() {
 #[test]
 fn cn2w2_a_ref_parameter_names_the_callers_argument() {
     let svg = run_with_local_backend("param_ref_binding_own").timeline_panel_string();
-    check_review_tip(&svg, "v@L11:dot:", &["The caller passes the argument for this parameter to grow by value, so grow owns it while v borrows it"], &[]);
+    // (lfT, D75.5, re-judged under D39: the argument grow owns has its own
+    // `(parameter 1)` column now, which states its arrival from the caller;
+    // v's mark says what v borrows, that column. Before, with no column,
+    // v's mark stated both.)
+    check_review_tip(&svg, "(parameter_1)@L11:dot:", &["(parameter 1) acquires ownership from the caller", "(parameter 1)'s resource is mutably borrowed by v"], &[]);
+    check_review_tip(&svg, "v@L11:dot:", &["v is a mutable reference to (parameter 1)"], &[]);
 }
 
 /// cx-rv3-cn2w2 (T122): `r.take(\n r.len()\n)`: the value r.len returns is
@@ -68465,7 +68555,9 @@ fn tr1_a_ref_binding_in_a_parameter_pattern_borrows_the_argument() {
     check_review_tip(&svg, "name@L17:dot:", &["name's immutable borrow of field name of the argument passed in for this parameter ends"],
         &["the temporary created by P { ref name, age }", "borrow of a temporary"]);
     check_review_tip(&svg, "a@L7:dot:", &["a immutably borrows field 0 of the argument passed in for this parameter"], &["the temporary created by (ref a, b)"]);
-    check_review_tip(&svg, "s@L4:dot:", &["s's immutable borrow of the argument passed in for this parameter ends"], &["borrow of a temporary"]);
+    // (lfT, D75.5: `ref s` binds the whole argument, which now has its
+    // `(parameter 1)` column; s's end names it.)
+    check_review_tip(&svg, "s@L4:dot:", &["s's immutable borrow ends; this is the borrow of (parameter 1)"], &["borrow of a temporary"]);
 }
 
 /// cx-rv3-tr1 (D53, intR1 T116/T155): a store into a `static mut` names the
@@ -68500,7 +68592,9 @@ fn tr1_an_unmarked_loan_end_is_stated_on_its_row() {
     let svg = run_with_local_backend("match_three_arms_nested_middle").timeline_panel_string();
     check_review_tip(&svg, "_s@L4:dot:", &["_s isn't used in this function; the caller's borrow continues at least until the call returns"], &["_s's immutable borrow ends"]);
     let svg = run_with_local_backend("field_write_through_ref").timeline_panel_string();
-    check_review_tip(&svg, "p@L37:dot:", &["The mutable borrow of p.name that the compound assignment p.name += ", " took ends once it has been evaluated"], &[]);
+    // (lfT, R5: p has a mark there now, the end of the loan of p.name the
+    // compound assignment took through p; it states the end itself.)
+    check_review_tip(&svg, "p@L37:dot:", &["This is the end of the borrow the compound assignment p.name += ", "This borrow ends when the compound assignment p.name += "], &["add_assign"]);
 }
 
 /// cx-rv3-tr1 (D53): the transfer census types every runtime transfer by
@@ -68830,8 +68924,13 @@ fn tr2_garbled_temporary_labels_name_what_is_borrowed() {
 /// left it stated nowhere, `no_home`.)
 #[test]
 fn tr2_a_wildcard_parameter_states_the_callers_argument() {
-    let on = stated_off_row("folded_join_1966", "Inside consume:", &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"]);
-    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "folded_join_1966: consume's `_` parameter not on its calls' ƒs: {on:?}");
+    // (lfT, D75.5, re-judged under D39: consume's `_` parameter has a
+    // `(parameter 1)` column of its own now, so consume draws a mark and
+    // the statement is that column's, not "Inside consume:" on its calls'
+    // ƒs, D58.1's home for a function that draws nothing.)
+    let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L1:dot:", &["The value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"], &[]);
+    forbid_on(&svg, "", &["Inside consume:"]);
 }
 
 /// cx-rv3-tr2 (D53, tr1 §6 class 2): an end on an arm's path names whose
@@ -68855,7 +68954,10 @@ fn tr2_an_end_on_an_arm_path_names_its_holder() {
 fn tr2_the_census_types_statements_by_effect_and_role() {
     use common::contract::check;
     for (fixture, class, var, role) in [("iter_mut_holder_1399", "borrow", "t1", "holder named by dot t1@L14 (refs)"),
-        ("folded_join_1966", "param", "_", "source named by fn @L")] {
+        // (lfT, D75.5: consume's `_` parameter has its `(parameter 1)`
+        // column, whose own dot states the arrival; was "fn @L", the
+        // callers' ƒs, when consume drew nothing.)
+        ("folded_join_1966", "param", "_", "source named by dot (parameter 1)@L1")] {
         let rv = run_with_local_backend(fixture);
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
         let judged = check(fixture, &rv.timeline_panel_string(), contract);
@@ -69994,14 +70096,14 @@ fn nh2_vec_elements_are_the_vecs_and_the_return_is_implied() {
 /// why. A function that draws nothing and nothing calls is listed too.
 #[test]
 fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
-    // (`fn read(_: &Vec<String>)`, called at each `read(&v)`.)
+    // (`fn read(_: &Vec<String>)`, called at each `read(&v)`.) (lfT,
+    // D75.5, re-judged under D39: the `_` parameter has a `(parameter 1)`
+    // column now, so read draws a mark and its own dot states the
+    // reference, not an implied statement on the callers' ƒs.)
     let rv = run_with_local_backend("aggregate_hold_end_1941");
-    let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
-    let w: Vec<_> = contract["implied"].as_array().into_iter().flatten().filter(|n| n["class"] == "W-ref" && n["line"].as_u64() == Some(3)).collect();
-    assert!(w.len() == 1 && w[0]["by"]["elem"] == "fn", "{w:?}");
-    forbid_on(&rv.timeline_panel_string(), "", &["Inside read:", "read never uses it"]);
-    assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["token"] == "wild:1" && c["fn_line"].as_u64() == Some(3)
-        && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by fn@L"))), "the `_` parameter's census item isn't omitted");
+    let svg = rv.timeline_panel_string();
+    forbid_on(&svg, "", &["Inside read:"]);
+    check_review_tip(&svg, "(parameter_1)@L3:dot:", &["(parameter 1) is an immutable borrow from the caller", "read never uses it, and the caller's borrow continues at least until the call returns"], &[]);
     // (`fn make() -> P { P { a: 1 } }`: main's `make()` calls have no ƒ and
     // no dot, so nothing implies it and no ƒ is drawn for it.)
     let rv = run_with_local_backend("borrow_call_result_no_drop_1155");
@@ -70009,14 +70111,18 @@ fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
     assert!(contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"] == "1 is returned to field a of the return value for the caller"
         && n["why"].as_str().is_some_and(|w| w.contains("no call of its function has a mark"))), "{:?}", contract["no_homes"]);
     assert!(rv_elements_by_id(&rv.timeline_panel_string(), ">make@").is_empty(), "a ƒ drawn for make()");
-    // (`fn g(_: i32, _: &String, P { .. }: P) {}` draws nothing and no
-    // function calls it.)
+    // (`fn g(_: i32, _: &String, P { .. }: P) {}`, which no function
+    // calls: lfT, D75.5, its parameters have `(parameter N)` columns now,
+    // so g draws marks and each `_` is stated on its own column's dot; none
+    // is listed as having no home.)
     let rv = run_with_local_backend("unbound_param_drop_1243");
     let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
     let listed: Vec<_> = contract["no_homes"].as_array().into_iter().flatten()
         .filter(|n| n["line"].as_u64() == Some(9) && n["text"].as_str().is_some_and(|t| t.contains("g never uses it"))).collect();
-    assert_eq!(listed.len(), 2, "{listed:?}");
-    assert!(listed.iter().all(|n| n["why"].as_str().is_some_and(|w| w.contains("no function in this crate calls it"))), "{listed:?}");
+    assert!(listed.is_empty(), "{listed:?}");
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L9:dot:", &["is copied into a parameter that binds no name: g never uses it"], &["The reference the caller passes"]);
+    check_review_tip(&svg, "(parameter_2)@L9:dot:", &["The reference the caller passes for the _ parameter binds no name: g never uses it"], &[]);
 }
 
 /// cx-rv3-nh2 (D58.4): the three high-value classes are homed. An owned
@@ -70027,11 +70133,17 @@ fn nh2_implied_statements_name_their_mark_and_draw_no_glyph() {
 /// callers' marks.
 #[test]
 fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
-    let on = stated_off_row("folded_join_1966", "Inside consume:", &["it is dropped when consume returns"]);
-    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+    // (lfT, D75.5: consume's `_` parameter is drawn as `(parameter 1)`,
+    // whose own dot states it, tr2_a_wildcard_parameter_states_the_callers_argument.)
+    let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L1:dot:", &["it is dropped when consume returns"], &[]);
     assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs"]), vec!["x@L6:dot:move".to_owned()]);
-    let on = stated_off_row("rv3_v2_reference_contents", "Inside opaque:", &["a shared reference to GLOBAL is returned to the caller"]);
-    assert!(!on.is_empty() && on.iter().all(|id| id.contains(":fn:")), "{on:?}");
+    // (lfT, D75.5: `fn opaque(_: &i32)` draws its `(parameter 1)` column,
+    // so its return is stated on that mark of its own function, not on its
+    // callers' ƒs, "Inside opaque:".)
+    let svg = run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string();
+    check_review_tip(&svg, "(parameter_1)@L7:dot:", &["A shared reference to GLOBAL is returned to the caller"], &[]);
+    forbid_on(&svg, "", &["Inside opaque:"]);
 }
 
 /// cx-rv3-nh2 (D58.4): a loop that draws nothing (`fn spin() -> ! { loop

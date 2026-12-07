@@ -1293,6 +1293,11 @@ thread_local! {
 /// A margin entry's place as a column name (`field_username_of_user1`
 /// isn't one; the transfer's own column says which).
 fn shown_column(name: &str) -> Option<String> {
+    // (lfT, D75.5: a `(parameter N)` column is a column; a part of one, which
+    // has no column of its own, is about that column.)
+    if name.starts_with("(parameter ") {
+        return name.find(')').map(|end| name[..=end].to_owned());
+    }
     (!name.is_empty() && !name.contains(' ')).then(|| name.to_owned())
 }
 
@@ -2520,7 +2525,7 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
         PathKind::InMacro => return leg.last().map(|(_, label)| on(std::slice::from_ref(label))),
         // (Said once, where the part's own test is the whole path; a
         // guard's false edge by the guard, F2.)
-        PathKind::Chain | PathKind::TestFails => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
+        PathKind::Chain | PathKind::TestFails | PathKind::LoopBreak => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
         // (Named by its labels, above.)
         PathKind::Arm => return None,
     };
@@ -2565,7 +2570,8 @@ fn on_end_path(body: &SingleBody, table: &StateTable, end: &crate::facts::draw_m
     };
     let text = text.as_str();
     match end_path_words(body, end, row) {
-        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Chain | crate::facts::draw_model::PathKind::TestFails)) => format!("{words}: {text}"),
+        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Chain
+            | crate::facts::draw_model::PathKind::TestFails | crate::facts::draw_model::PathKind::LoopBreak)) => format!("{words}: {text}"),
         None if end.conditional && !in_macro(end) => format!("On an outgoing branch, {}", lower_first(text)),
         _ => text.to_owned(),
     }
@@ -4545,6 +4551,26 @@ fn model_arrow_events(
                                         crate::svg_generator::hover_messages::projected_place_html(proj),
                                     ),
                                 );
+                            }
+                        }
+                        // lfT (R5, G3): an end after a loop, live on some of
+                        // its exits only (`EndOccurrence::bypassed` names the
+                        // others, where the borrow had already ended): the
+                        // holder's end says which exits, and the others.
+                        if let ([end], Some(holder)) = (ends.as_slice(), Some(from.name()).filter(|h| *h != to.name())) {
+                            if let (Some(words), Some(Lender::Column(lender))) = (end.path.as_ref()
+                                .filter(|p| p.kind == crate::facts::draw_model::PathKind::LoopBreak).and_then(|p| p.words.clone()), &end.lender) {
+                                let kind = if end.kind.exclusive() { "mutable" } else { "shared" };
+                                let l = styled_name_html(lender);
+                                let when = end.call_return.as_deref().map_or_else(String::new, |c| format!(" when {} returns", styled_name_html(c)));
+                                let earlier = match end.bypassed.as_slice() {
+                                    [] => String::new(),
+                                    [(other, ..)] => format!(" The borrow has already ended, if {other}."),
+                                    more => format!(" On each other way out of the loop ({}), the borrow has already ended.",
+                                        more.iter().map(|(w, ..)| w.strip_prefix("the loop ended with ").unwrap_or(w).to_owned()).collect::<Vec<_>>().join("; ")),
+                                };
+                                titles.insert(id, with_code_spans(&format!("{}'s {kind} borrow of {l} ends{when}, if {words}.{earlier} This borrow no longer restricts access to {l}",
+                                    styled_name_html(&holder))));
                             }
                         }
                         if body.loan_kinds.get(loan).is_some_and(|kind| kind.exclusive()) {
@@ -10742,7 +10768,13 @@ impl<'a> Ctx<'a> {
                                 else { format!("Closure {n} captures a {how} reference to {from}") }
                             } else {
                                 // (HOLD.R2, D28: a borrowed temporary, by its creator.)
-                                match (borrowed_type.map(|t| !t.resource).or(pointee_value), temporary) {
+                                // (lfT: a reference column borrows what it points
+                                // to, its referent's type: `let p: &i32 = &b` with
+                                // `b: Box<i32>` borrows b's contents, an i32 value,
+                                // though the loan is of b, as the Init line says.)
+                                let what = if self.rap.is_ref() { pointee_value.or(borrowed_type.map(|t| !t.resource)) }
+                                    else { borrowed_type.map(|t| !t.resource).or(pointee_value) };
+                                match (what, temporary) {
                                     (Some(_), Some(t)) => format!("{n} {} borrows {t}", if mutable { "mutably" } else { "immutably" }),
                                     (Some(value), None) if mutable => hm::event_dot_mut_borrow(name, value),
                                     (Some(value), None) => hm::event_dot_static_borrow(name, value),
@@ -11214,6 +11246,10 @@ impl<'a> Ctx<'a> {
                             end_lines.push(hm::event_dot_reserved_repoint_end(name, &pointer, by.as_deref(), value));
                         } else if lender_side && end.reason == EndReason::LoanEnds {
                             events.push(if mutable { "mutable_reacquire" } else if kind == LoanKind::Shared { "static_reacquire" } else { "borrow_reacquire" });
+                            // (lfT: a loan of a field reached through this
+                            // reference, `self.n` of `self`, is that field's:
+                            // never "the borrow of self".)
+                            let lent = if field_through { match &end.lender { Some(Lender::Column(l)) => styled_name_html(l), _ => n.clone() } } else { n.clone() };
                             let still_lent = end.remaining.as_ref().is_some_and(|loans| !loans.is_empty());
                             let unrestricted = end.remaining.as_ref().is_some_and(Vec::is_empty);
                             if still_lent {
@@ -11254,7 +11290,7 @@ impl<'a> Ctx<'a> {
                                 // itself: that says what it borrowed, below.)
                                 end_lines.push(format!("This loan no longer restricts access to {n}."));
                             } else if kind == LoanKind::Unique {
-                                end_lines.push(format!("The unique borrow of {n} ends; that loan no longer restricts access."));
+                                end_lines.push(format!("The unique borrow of {lent} ends; that loan no longer restricts access."));
                             } else if !matches!(kind, LoanKind::Shared | LoanKind::Mutable) {
                                 end_lines.push(format!("A borrow of {n} ends here"));
                             } else if self.rap.is_ref() {
@@ -11292,6 +11328,19 @@ impl<'a> Ctx<'a> {
                                 match (target, self.deeper_through([end.loan]), borrower.as_ref()) {
                                     (BorrowTarget::Referent, ..) if iterated => end_lines.push(hm::event_dot_loop_iterator_reacquire_through_ref(name, value)),
                                     _ if iterated && part.is_some() => end_lines.push(hm::event_dot_loop_iterator_reacquire_field_through_ref(part.as_ref().expect("checked"))),
+                                    // (lfT, REL.F3: a call's own loan of a field reached
+                                    // through this reference ends while the reference is
+                                    // still lent, to a closure that captured it: whose
+                                    // borrow ends, not that the field is free.)
+                                    // (D52: a desugared protocol's own sentence, "the end of the
+                                    // borrow the compound assignment … took", says it.)
+                                    _ if part.is_some() && matches!(end.endpoint, EndEndpoint::LenderOnly) && borrower.is_some()
+                                        && after_cell.is_some_and(|c| !c.lent.is_empty()) => {
+                                        if protocol_construct(self.body, end.loan).is_none() {
+                                            end_lines.push(format!("The {} borrow of {} that {} took ends", if mutable { "mutable" } else { "shared" },
+                                                styled_name_html(part.as_ref().expect("checked")), hm::borrower_html(borrower.as_ref().expect("checked"))));
+                                        }
+                                    }
                                     _ if part.is_some() => end_lines.push(format!("{} is no longer {} borrowed", styled_name_html(part.as_ref().expect("checked")),
                                         if mutable { "mutably" } else { "immutably" })),
                                     (BorrowTarget::Referent, Some(deep), Some(borrower)) => end_lines.push(hm::event_dot_reacquire_deep(&deep, borrower, value)),
@@ -11342,7 +11391,7 @@ impl<'a> Ctx<'a> {
                             // `closure apply`, is that closure's, as its lend says.)
                             if let Some(call) = info.and_then(|i| i.to_call.as_deref()).and_then(|c| c.strip_prefix("closure "))
                                 .filter(|_| matches!(end.endpoint, EndEndpoint::LenderOnly)) {
-                                end_lines.push(format!("The closure passed to {} no longer borrows {n}.", styled_name_html(call)));
+                                end_lines.push(format!("The closure passed to {} no longer borrows {lent}.", styled_name_html(call)));
                             }
                             // REL.C3: why it ends here, one clause per reason
                             // (D2's region on the end line itself; D12 when no
@@ -15839,7 +15888,8 @@ fn render_with(
         // on its signature's row (tagged `wild:<position>` for the census).
         let mut wild_texts: BTreeMap<(usize, String), (usize, &'static str)> = BTreeMap::new();
         for (position, text, event) in &body.wild_params {
-            margin.entry(body.fn_line).or_default().push(("_".to_owned(), vec![text.clone()], None, MarkIdentity::default()));
+            // (lfT, D75.5: about its `(parameter N)` column, homed on its mark.)
+            margin.entry(body.fn_line).or_default().push((crate::svg_generator::data::parameter_label(*position), vec![text.clone()], None, MarkIdentity::default()));
             margin_kinds.insert(text.clone(), "note:wild");
             wild_texts.insert((body.fn_line, text.clone()), (*position, event));
         }

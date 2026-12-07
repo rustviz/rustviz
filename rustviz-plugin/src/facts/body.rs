@@ -2862,8 +2862,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     // `let s: &String = &gx;` is `&**_t` with `_t = &gx`.)
                     let resolved = resolve_temp_deref(tcx, body, *place);
                     // (Resolved to a place not behind a reference, it borrows
-                    // what the temporary's own loan does: no new loan.)
-                    if resolved != *place && !resolved.projection.contains(&ProjectionElem::Deref) {
+                    // what the temporary's own loan does: no new loan. What a
+                    // Box points to is part of the Box's owner (lfT, D75.1):
+                    // `let r: &i32 = &b` is `&**_t` with `_t = &b`, a reborrow
+                    // of b's contents that holds `_t`'s loan of b, as the
+                    // `Deref::deref` result of a `String` coercion does.)
+                    if resolved != *place && super::flow::reference_deref(tcx, body, resolved).is_none() {
                         continue;
                     }
                     let place = &resolved;

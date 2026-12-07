@@ -805,14 +805,12 @@ pub fn temporary_label(n: usize) -> String {
     }
 }
 
-/// Column label of the n-th (1-based) by-value parameter value that a
-/// `ref` binding borrows (`fn f(ref s: String)`, #691): `(parameter)`,
-/// then `(parameter 2)`, … Not a Rust identifier, like `temporary_label`.
+/// Column label of the by-value parameter at place `n` (1-based) of the
+/// signature whose pattern binds no name for its value (`_: String`,
+/// `ref s: String`, #691, D75.5): `(parameter 1)`, `(parameter 2)`, …
+/// Not a Rust identifier, like `temporary_label`.
 pub fn parameter_label(n: usize) -> String {
-    match n {
-        1 => "(parameter)".to_owned(),
-        n => format!("(parameter {})", n),
-    }
+    format!("(parameter {n})")
 }
 
 /// Is `evs` a line of arrows that all run between a `(parameter)` column
@@ -823,6 +821,12 @@ pub fn parameter_label(n: usize) -> String {
 /// the borrows (not the returns) run half a row below the line's row,
 /// clear of the arrow bringing the caller's value into the column (#747).
 pub fn is_param_value_line(evs: &[ExternalEvent]) -> bool {
+    // (lfT: the caller's values arriving in the columns, on the same line,
+    // are what the borrows keep clear of, and a column's lend into a call
+    // on the line goes to that call's logo beside it: not arrows between
+    // columns, so not arrows of the line.)
+    let evs: Vec<&ExternalEvent> = evs.iter().filter(|e| !matches!(e, ExternalEvent::InitRefParam { .. })
+        && !matches!(ResourceAccessPoint_extract(e).1, ResourceTy::Value(r) if r.is_fn())).collect();
     !evs.is_empty() && evs.iter().all(|e| {
         matches!(e, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. }
             | ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. })
