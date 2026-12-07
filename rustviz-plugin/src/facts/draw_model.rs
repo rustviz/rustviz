@@ -2544,8 +2544,21 @@ pub(crate) struct AttachCtx {
 /// loan it was made through is still held, after `row`, by every holder
 /// of the reborrow. Its end is where the reference's storage ends, not a
 /// release a student could use.
-fn reborrow_kill(body: &Body<'_>, facts: &BodyFacts, ev: &Ev, loan: usize, row: usize) -> bool {
+///
+/// NC3 (vfix2): so is the kill of any loan of a place reached through a
+/// reference local (`slot = &mut node.left`, a loan of `(*node).left`) at
+/// that local's `StorageDead` (node goes out of scope at the end of the
+/// pass), where a holder borrowck names for the loan there reads its
+/// reference after the edge (`*slot = …` after the loop). Borrowck kills
+/// the loan because nothing can reach `(*node).left` through node any
+/// more; the holder's reference is untouched and stays valid through the
+/// borrow it was made from, so neither its borrow nor anything the student
+/// can use ends there ("slot's mutable borrow ends" would be false).
+#[expect(clippy::too_many_arguments, reason = "the kill's MIR context")]
+fn reborrow_kill<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, ev: &Ev,
+    loan: usize, row: usize, live: &mut super::liveness::Liveness<'_, 'tcx>) -> bool {
     let Some(info) = facts.loans.iter().find(|l| l.loan == loan) else { return false };
+    if base_dies_holder_keeps(tcx, body, bwf, facts, ev, info, live) { return true; }
     let Some(reference) = info.lender.strip_prefix('*') else { return false };
     if info.made_through.is_empty() || info.holders.is_empty() { return false; }
     // (Only the kill at the reference's own `StorageDead`: an end where the
@@ -2571,6 +2584,23 @@ fn reborrow_kill(body: &Body<'_>, facts: &BodyFacts, ev: &Ev, loan: usize, row: 
         && base_ends(*base).next().is_some()
         && base_ends(*base).all(|(line, holder, places)| line > row
             && (info.holders.contains(holder) || places.iter().any(|p| info.holders.contains(&p.name)))))
+}
+
+/// NC3's case of `reborrow_kill`: the end is at the `StorageDead` of the
+/// local the loan's borrowed place is reached through (by a dereference),
+/// on a normal edge, and a holder the end names (other than that local)
+/// is live after the edge, by MIR liveness: it reads its reference later.
+fn base_dies_holder_keeps<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts,
+    ev: &Ev, info: &LoanInfo, live: &mut super::liveness::Liveness<'_, 'tcx>) -> bool {
+    let Fact::BorrowEnd { holder, .. } = &ev.fact else { return false };
+    let at = ev.occurrence.at;
+    let (Some(successor), None) = (ev.occurrence.successor, ev.occurrence.exit) else { return false };
+    let Some(StatementKind::StorageDead(base)) = body.basic_blocks.get(at.block)
+        .and_then(|d| d.statements.get(at.statement_index)).map(|s| &s.kind) else { return false };
+    if !borrowed_place(tcx, body, bwf, info).is_some_and(|p| p.local == *base && p.is_indirect()) { return false; }
+    let named = |name: &str| holder.split('|').any(|h| h == name) || ev.end_places.iter().any(|p| p.projection.is_empty() && p.name == name);
+    facts.bindings.locals.iter().any(|(&local, name)| local != *base && named(name)
+        && live.read_later(local, &[], true, Some(successor)))
 }
 
 /// One effect per place, kind and row: the coverage census keys an
@@ -7106,7 +7136,7 @@ impl BodyModel {
                 // holder doesn't stop using anything. The base loan's own
                 // end, at the holder's last use, states the release.)
                 if let Fact::BorrowEnd { loan, .. } = &ev.fact {
-                    if reborrow_kill(body, facts, ev, *loan, row.line) {
+                    if reborrow_kill(tcx, body, bwf, facts, ev, *loan, row.line, &mut end_liveness) {
                         coverage.not_drawn += 1;
                         reborrow_kills.insert(fact_effect.clone());
                         ctx.ids.push((fact_effect, EdgeKind::CheckedOnly, ev.order));

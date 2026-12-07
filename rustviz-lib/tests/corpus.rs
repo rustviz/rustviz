@@ -31030,7 +31030,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // If-path forms are forbidden instead.)
     TooltipExpect {
         name: "crfix3_cond_and_legs",
-        must_contain: &[],
+        // (vfix2, ver13 C2: the one-line label names the whole left operand,
+        // `y.len() < 10`; ver13's checker stripped "< 10" as markup.)
+        must_contain: &["If y.len() < 10 is true: s.value's resource is immutably borrowed by ==; s.value is read-only while the borrow is live."],
         must_not_contain: &[
             "=s.value's resource is immutably borrowed by ==; s.value is read-only while the borrow is live.",
             "^On the If path: s.value's resource is no longer immutably borrowed",
@@ -31265,6 +31267,42 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The closure passed to find no longer borrows self.n.",
         ],
         must_not_contain: &["The unique borrow of self ends"],
+    },
+    // vfix2 (cx-rv3-ver13 NC3): a `while let` cursor, `slot = &mut
+    // node.left`. Borrowck kills the loan of `(*node).left` when node goes
+    // out of scope at the end of the pass, but slot keeps the reference: the
+    // next pass matches through it and `*slot = …` (L18) writes through it.
+    // Base put "slot's mutable borrow ends" on the loop body's end (L17).
+    TooltipExpect {
+        name: "vfix2_tree_insert_cursor",
+        must_contain: &[
+            "On every path that reaches this point, slot holds its reference. This is where the paths that leave the loop meet",
+            "node goes out of scope at the end of each pass; nothing is dropped",
+        ],
+        must_not_contain: &["slot's mutable borrow ends"],
+    },
+    // vfix2 (NC3 siblings): the same kill with `loop` + `match`, and in a
+    // linked-list append; the cursor keeps its reference.
+    TooltipExpect {
+        name: "vfix2_loop_cursor_insert",
+        must_contain: &[],
+        must_not_contain: &["slot's mutable borrow ends"],
+    },
+    TooltipExpect {
+        name: "vfix2_list_append_cursor",
+        must_contain: &["On every path that reaches this point, cur holds its reference. This is where the paths that leave the loop meet"],
+        must_not_contain: &["cur's mutable borrow ends"],
+    },
+    // vfix2 (NC3 outside a loop): `r = &mut q.x` in a block; q goes out of
+    // scope at L13, r still writes through its reference at L14. Base said
+    // r's borrow ended at L13 and that r doesn't use it again.
+    TooltipExpect {
+        name: "vfix2_block_reborrow_base_dies",
+        must_contain: &["q goes out of scope", "r's mutable borrow ends; this is the borrow of the data behind p."],
+        must_not_contain: &[
+            "r's mutable borrow ends; this is the borrow of q.x",
+            "its holder r doesn't use it again",
+        ],
     },
 ];
 
@@ -70447,4 +70485,28 @@ fn nrfix5_a_lend_end_is_one_note_on_small_marks() {
         }
     }
     assert!(split.is_empty(), "{} split: {:#?}", split.len(), &split[..split.len().min(10)]);
+}
+
+/// vfix2 (cx-rv3-ver13 NC3): where borrowck kills a loan of a place reached
+/// through a reference (`slot = &mut node.left`) because that reference
+/// goes out of scope, while the holder keeps its reference and uses it
+/// later, the holder's mark there says no borrow of its ends. (fixture,
+/// the holder's mark on the kill's row, what it says instead, if a mark is
+/// drawn there.)
+#[test]
+fn vfix2_kill_through_dead_base_keeps_holder() {
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        ("vfix2_tree_insert_cursor", "slot@L17:dot:", Some("slot holds its reference")),
+        ("vfix2_loop_cursor_insert", "slot@L15:dot:", None),
+        ("vfix2_list_append_cursor", "cur@L12:dot:", Some("cur holds its reference")),
+        ("vfix2_block_reborrow_base_dies", "r@L13:dot:", None),
+    ];
+    for (name, mark, says) in cases {
+        let tl = run_with_local_backend(name).timeline_panel_string();
+        let forbidden = ["borrow ends", "A borrow ends here", "doesn't use it again"];
+        match says {
+            Some(text) => check_review_tip(&tl, mark, &[text], &forbidden),
+            None => forbid_on(&tl, mark, &forbidden),
+        }
+    }
 }
