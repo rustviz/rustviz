@@ -333,6 +333,12 @@ pub struct BodyFacts {
     /// identifies where this individual copy stopped carrying its loan.
     #[serde(skip)]
     pub inline_holder_ends: Vec<(usize, Ev)>,
+    /// rgap2 (D29): at a call that never returns and can't unwind
+    /// (`process::exit`, `spin()` of `fn spin() -> ! { loop {} }`), the
+    /// program's places that still hold something to drop there: what its
+    /// never-taken cleanup edge would drop. None of it is ever dropped.
+    #[serde(skip)]
+    pub never_return_drops: BTreeSet<(Location, rustc_middle::mir::Local)>,
     /// Slots that carry this loan on every path to the holder end.
     #[serde(skip)]
     pub(crate) definite_hold_origins: BTreeMap<(Occurrence, usize), BTreeSet<TransientPlace>>,

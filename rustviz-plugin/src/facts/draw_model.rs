@@ -1666,6 +1666,14 @@ pub(crate) struct Routes {
     /// edge, `DropRoute::Unwind`): the arm it is written in departs with
     /// those places dropped (`forks`).
     pub panic_departures: BTreeSet<(rustc_middle::mir::Location, Local)>,
+    /// rgap2 (D29, #1553): a `-> !` call that is not a panic entry point
+    /// (`diverging`'s) and the program's bindings that own a resource: the
+    /// path of those that hold a value there ends at the call. On a path of
+    /// its own, the arm it is written in departs with them (`forks`); on a
+    /// row it shares with a path that goes on (`never_on_shared_row`), the
+    /// one-row arm's mark says so.
+    pub never_departures: BTreeSet<(rustc_middle::mir::Location, Local)>,
+    pub never_on_shared_row: BTreeSet<rustc_middle::mir::Location>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
     /// The locals that are the program's own bindings (not temporaries).
@@ -9376,6 +9384,23 @@ impl BodyModel {
                         body.terminator_loc(bb), false)),
                 _ => None,
             }).collect();
+        // rgap2 (D29, #1553): a call to a `-> !` function that isn't a
+        // panic entry point (`fail()`, `quit(1)`, `spin()`, `app.die()`,
+        // `process::exit`) ends its path there too, whether it unwinds, ends
+        // the program or never ends. The places that still hold something to
+        // drop there depart: what its cleanup drops if it can unwind (its
+        // unwind drop records), or what that cleanup would drop if it can't
+        // (`BodyFacts::never_return_drops`). (Not a place MIR knows holds
+        // nothing to drop on that path: `o` of `let Some(x) = o else { … }`
+        // is `None` there.) Its mark (`never_returns`) says what happens.
+        routes.never_departures = routes.diverging.iter()
+            .filter(|(_, _, _, panics)| !*panics)
+            .flat_map(|&(_, _, at, _)| drop_records.iter().filter(move |d| d.route == DropRoute::Unwind && d.id.occurrence.exit == Some(at)
+                && d.how != "nothing_to_drop" && !d.temporary).map(move |d| (at, d.place.local))
+                .chain(facts.never_return_drops.iter().filter(move |(l, _)| *l == at).copied()))
+            .collect();
+        routes.never_on_shared_row = routes.diverging.iter()
+            .filter(|(_, _, at, panics)| !*panics && panic_decided_on_its_row(tcx, body, at.block).is_some()).map(|d| d.2).collect();
         routes.panic_departures = routes.diverging.iter()
             .filter(|(_, _, at, panics)| *panics && panic_decided_on_its_row(tcx, body, at.block).is_none())
             .flat_map(|&(_, _, at, _)| drop_records.iter().filter(move |d| d.route == DropRoute::Unwind && d.id.occurrence.exit == Some(at)
@@ -11572,7 +11597,11 @@ impl BodyModel {
                 // path as any call that never returns does, but MIR goes on
                 // past it: the place's scope doesn't end here; its mark says
                 // why its line does, `never_returns`.)
-                let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && routes.never_returning_calls.contains(&at)))
+                // (rgap2, D29: so does a `-> !` call's path the place departs
+                // by, `Routes::never_departures`: its mark says what happens
+                // to the place there, not that its scope ends.)
+                let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (routes.never_returning_calls.contains(&at)
+                        || !leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
                     .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
                 boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, call, never_returns,
                     sites: vec![site], ..Default::default() });
@@ -11702,9 +11731,15 @@ impl BodyModel {
             // departs with the place dropped: it ends in another state than
             // the arm that goes on, and the place forks (the drop then ends
             // the arm's lane, and the other arm's goes on to the join).
+            // rgap2 (D29): likewise an arm a `-> !` call ends while the place
+            // holds a value (`Routes::never_departures`): its lane ends at
+            // the call, whose mark says what happens to the place; the
+            // exit state only tells that arm from the one that goes on.
             let fork_exits: Vec<Option<(Permission, Vec<usize>)>> = arms.iter().zip(fork_exits).map(|(arm, exit)| exit.or_else(|| {
                 let departs = terminals.iter().any(|(_, leg, point)| leg.contains(arm)
-                    && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.panic_departures.contains(&(at, l)))));
+                    && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.panic_departures.contains(&(at, l))
+                        || routes.never_departures.contains(&(at, l)) && !routes.never_on_shared_row.contains(&at)
+                            && table.row_plan_cell(function, column, *point).is_some_and(|c| Drawn::of(c.cell).has_value()))));
                 if departs { departures.insert((branch_key(arm.branch), arm.index)); }
                 departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
             })).collect();

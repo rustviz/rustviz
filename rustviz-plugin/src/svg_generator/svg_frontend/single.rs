@@ -6818,6 +6818,29 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
     Some(Keeper::Place(name))
 }
 
+/// rgap2: who keeps `lent`'s loan on `row`, where a conditional written
+/// on that one row joins and the holder's value moves out there, taking the
+/// loan to another holder on that path (`let Some(f) = p else { return };`):
+/// the joined cell's one holder of it, f, as the stroke's own cell says
+/// (`stroke_cell`'s K3 rule); the fall-through edge's, p, is the one it
+/// moved out of. Elsewhere `lent` itself. (The stroke's text and its
+/// contract, OWN.C1, read the same holder.)
+pub(super) fn one_row_join_keeper<'a>(body: &SingleBody, table: &'a StateTable, column: RowPlanColumn<'_>,
+    lent: &'a crate::facts::schema::Lent, row: usize) -> &'a crate::facts::schema::Lent {
+    let moves_on = body.model.places.get(&lent.holder).is_some_and(|p| p.boundaries.iter()
+        .any(|b| b.row == row && b.effects.contains(&Fx::Move)));
+    if !moves_on { return lent; }
+    let joined = body.branches.iter().find(|(_, (fork, join))| *join == Some(row) && *fork == Some(row))
+        .and_then(|(key, _)| body.branch_hirs.get(key))
+        .and_then(|&branch| table.row_plan_join(body.function, column, branch)).and_then(|o| o.cell.ok());
+    let Some(joined) = joined else { return lent };
+    let held: Vec<_> = joined.lent.iter().filter(|j| j.loan == lent.loan).collect();
+    match held[..] {
+        [one] if one.holder != lent.holder && !joined.lent.iter().any(|j| j.holder == lent.holder) => one,
+        _ => lent,
+    }
+}
+
 /// sk1: the clauses an owner's stroke over `rows` (the rows it stands for,
 /// the cells after each on `lane`) owes the loans live anywhere on it that
 /// `title` doesn't state: every holder of a loan of it (OWN.C1) and every
@@ -6862,6 +6885,7 @@ fn stroke_loan_lines(
     for (row, cell) in &cells {
         some_paths |= cell.may_lend && !cell.lent.is_empty();
         for lent in &cell.lent {
+            let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
                 Some(Keeper::Place(h)) => { let s = styled_name_html(&h); (&mut holders, h, s) }
                 Some(Keeper::Staged(h)) => { let s = format!("the value being prepared for {}", styled_name_html(&h)); (&mut holders, h, s) }
@@ -9245,8 +9269,16 @@ impl<'a> Ctx<'a> {
         // no scope ends there; its mark says why the line does. Where the
         // line goes on for another path, it ends nothing, as at any call
         // that never returns.)
-        let closure_end = b.structure == "fn_exit" && b.never_returns.is_some_and(|(at, _)| self.body.model.never_returning.calls.contains(&at));
-        let closure_mark = closure_end && !continues_on_drawing;
+        // (rgap2, D29: or the end of an arm's path at a `-> !` call the
+        // place departs by, `Routes::never_departures`: the model gives it
+        // the call.)
+        let closure_end = b.structure == "fn_exit" && b.never_returns.is_some();
+        // (rgap2, D29: such a path on a row the place's line goes on past,
+        // a one-row arm, `let Some(n) = o else { fail() };`: the line can't
+        // divide there, so its mark says which path ends at the call.)
+        let never_path = closure_end && continues_on_drawing
+            && b.never_returns.is_some_and(|(at, _)| !self.body.model.never_returning.calls.contains(&at));
+        let closure_mark = closure_end && (!continues_on_drawing || never_path);
 
         match if closure_mark { "never_returns" } else { b.structure } {
             "fork" => {
@@ -9300,7 +9332,8 @@ impl<'a> Ctx<'a> {
             // code after it never runs, and whether anything is dropped
             // depends on how the call leaves (a panic unwinds and drops it).
             "never_returns" => if let Some(call) = &b.call {
-                events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
+                events.push(if never_path { "exit_path_scope_end" } else if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
+
                 let call = styled_name_html(call);
                 // TEMP: a temporary's line ends with the call; its cleanup
                 // drop is the call's own unwind record, if it has one.
@@ -9397,6 +9430,12 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 });
+                // (rgap2: a one-row arm's path, beside the one that goes on.)
+                if never_path {
+                    if let Some(last) = lines.last_mut() {
+                        *last = format!("On the path that calls {} at L{}: {last}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default())), b.row);
+                    }
+                }
                 }
             }
             // Where a loop's exits meet and the place holds its value on
@@ -13105,7 +13144,11 @@ impl<'a> Ctx<'a> {
             // that the code after the call never runs. D41.1: so does a
             // panic decided inside its macro invocation, `assert!`'s.)
             let drops = self.cleanup_drops_at(at);
-            if !*panics && !unwind_notes() && !drops.is_empty() {
+            // (rgap2: not where the place's path ends at this call, on this
+            // lane: that end's mark says what happens to it, `never_returns`.)
+            let path_end_said = self.place.boundaries.iter().any(|o| o.structure == "fn_exit" && o.row == b.row && o.leg == b.leg
+                && o.never_returns.is_some_and(|(x, _)| x == at));
+            if !*panics && !unwind_notes() && !drops.is_empty() && !path_end_said {
                 let text = format!("{} doesn't return here, so the code after it never runs. If it never ends or ends the program, nothing is dropped", styled_name_html(call));
                 if !lines.contains(&text) { lines.push(text); }
             }
