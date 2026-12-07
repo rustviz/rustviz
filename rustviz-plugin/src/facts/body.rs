@@ -10831,11 +10831,16 @@ fn reserved_uses(body: &Body<'_>, activation: &BTreeMap<usize, Location>, loans:
     for (id, issue, act, local) in reserved {
         let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != "caller")
             .filter(|o| o.issue.is_some_and(|at| within(issue, act, at))).map(|o| o.loan).collect();
-        let read = body.basic_blocks.iter_enumerated().any(|(bb, data)| data.statements.iter().enumerate().any(|(i, st)| {
-            let at = Location { block: bb, statement_index: i };
-            let StatementKind::Assign(a) = &st.kind else { return false };
-            within(issue, act, at) && reads_local(&a.1, local)
-        }));
+        let in_window = |f: &dyn Fn(&rustc_middle::mir::Place<'_>, &Rvalue<'_>) -> bool| body.basic_blocks.iter_enumerated()
+            .any(|(bb, data)| data.statements.iter().enumerate().any(|(i, st)| {
+                let StatementKind::Assign(a) = &st.kind else { return false };
+                within(issue, act, Location { block: bb, statement_index: i }) && f(&a.0, &a.1)
+            }));
+        // (A reference re-pointed there, `q.push({ q = &mut b; q.len() })`
+        // (#1717): later uses through it reach another place, not the
+        // reserved one.)
+        if in_window(&|lhs, _| lhs.local == local && lhs.projection.is_empty()) { continue; }
+        let read = in_window(&|_, rv| reads_local(rv, local));
         if !during.is_empty() || read {
             if let Some(l) = loans.iter_mut().find(|l| l.loan == id) { l.reserved_uses = Some(during); }
         }

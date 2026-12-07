@@ -1320,7 +1320,9 @@ pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&Stri
         return event_dot_mut_reacquire_ref_var(ref_name);
     }
     match borrower {
-        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r, borrower_html(b), noun),
+        // (A phrase starts the sentence: "The pattern comparison …".)
+        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r,
+            borrower_html(b).strip_prefix("the ").map_or_else(|| borrower_html(b), |rest| format!("The {rest}")), noun),
         None => format!("the {1} {0} points to is no longer borrowed through {0}", r, noun),
     }
 }

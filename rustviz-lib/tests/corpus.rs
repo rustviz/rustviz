@@ -30623,13 +30623,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // crfix2 (CR16, D13/D19): a literal pattern's desugared `eq` isn't named.
     TooltipExpect {
         name: "crfix2_strlit_arm",
-        must_contain: &[],
-        must_not_contain: &["eq receives", "by eq", "passed to eq"],
+        must_contain: &["A shared reference through w is passed to the pattern comparison. The pattern comparison may read through it"],
+        must_not_contain: &["eq receives", "by eq", "passed to eq", "eq no longer borrows"],
     },
     TooltipExpect {
         name: "crfix2_strlit_arm_ref",
         must_contain: &["This borrow ends when the pattern comparison has been evaluated"],
-        must_not_contain: &["eq receives", "by eq", "passed to eq"],
+        must_not_contain: &["eq receives", "by eq", "passed to eq", "eq no longer borrows"],
     },
     // crfix2 (CR20): `_0` and `_1` are the student's variables.
     TooltipExpect {

@@ -3396,7 +3396,13 @@ fn model_arrow_events(
                     _ => to,
                 }
             } else { to };
-            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, row, n).is_some()) {
+            // (CR16: a column passed to a literal pattern's comparison keeps
+            // its mark, "passed to the pattern comparison"; only a call's
+            // result handed to it, `s.as_str()` into `eq`, folds.)
+            if [&from, &to].iter().any(|n| column(n).is_none() && match protocol(body, row, n) {
+                Some(Protocol::Pattern) => column(&from).is_none(),
+                p => p.is_some(),
+            }) {
                 skip(arrow, if recs.iter().any(|r| r.callable.is_some()) { "closure_call_result" } else { "protocol" });
                 continue;
             }
@@ -6793,7 +6799,7 @@ fn shown_with(name: &str, user_binding: impl Fn(&str) -> bool) -> Option<String>
 /// The model's name for a compiler place, `_5` (`synthetic_name`), which a
 /// binding may also be called: `user_binding` tells them apart.
 fn compiler_spelling(name: &str) -> bool {
-    name.len() > 1 && name.starts_with('_') && name[1..].chars().all(|c| c.is_ascii_digit())
+    name.starts_with('_') && name[1..].chars().all(|c| c.is_ascii_digit())
 }
 
 /// CR20: `name` is a binding the program declares: a column of the facts,
@@ -9641,7 +9647,7 @@ impl<'a> Ctx<'a> {
                             continue;
                         }
                         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
-                        if let Some(p) = protocol(self.body, b.row, &holder).filter(|p| macro_by.is_none() && *p != Protocol::Deref) {
+                        if let Some(p) = protocol(self.body, b.row, &holder).filter(|p| macro_by.is_none() && !matches!(p, Protocol::Deref | Protocol::Pattern)) {
                             let how = if mutable { "mutably" } else { "immutably" };
                             // (D52: the indexing as written, `v[0]`, by the
                             // operator call the borrow is passed to.)
@@ -9659,8 +9665,7 @@ impl<'a> Ctx<'a> {
                                     (1, Some(words)) => styled_name_html(words),
                                     _ => "the indexing".to_owned(),
                                 },
-                                Protocol::Pattern => "the pattern comparison".to_owned(),
-                                Protocol::Deref => unreachable!("filtered above"),
+                                Protocol::Deref | Protocol::Pattern => unreachable!("filtered above"),
                             };
                             let borrowed = if self.rap.is_ref() && through { format!("the value reached through {n}") }
                                 else { format!("{n}'s {res}") };
@@ -10643,7 +10648,7 @@ impl<'a> Ctx<'a> {
                                         Some(hm::LOOP_ITERATOR_HOLDER.to_owned()),
                                     EndEndpoint::Holder(p) => shown(self.body, &p.name),
                                     EndEndpoint::LenderOnly => info.and_then(|info| info.to_call.clone()).map(|c|
-                                        protocol_construct(self.body, end.loan).filter(|c| c.starts_with("the indexing") || c.starts_with("the dereference "))
+                                        protocol_construct(self.body, end.loan).filter(|c| c.starts_with("the indexing") || c.starts_with("the dereference ") || c == "the pattern comparison")
                                             .map_or_else(|| c.trim_end_matches("()").to_owned(), |construct| construct.replace('`', ""))),
                                 };
                                 let value = value_type.map_or(self.rap.points_to_copy(), |t| !t.resource);
