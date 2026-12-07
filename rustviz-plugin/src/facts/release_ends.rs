@@ -863,7 +863,13 @@ pub(super) fn resolve<'tcx>(
     // holder acts here: the call's result may be held by another place that
     // outlives it, a `for` loop's iterator over `bytes.iter()`.)
     let mut through_result = None;
-    if let Fact::BorrowEnd { holder, .. } | Fact::HoldEnd { holder, .. } = &ev.fact {
+    // (rgap, #1249: each of several holders whose last use on this row
+    // ends the loan, `r3|r4`.)
+    let fact_holders: Vec<&str> = match &ev.fact {
+        Fact::BorrowEnd { holder, .. } | Fact::HoldEnd { holder, .. } => holder.split('|').collect(),
+        _ => Vec::new(),
+    };
+    for holder in fact_holders {
         if let Some(column) = column_of(facts, holder) {
             let locals: Vec<Local> = facts.bindings.locals.iter().filter(|(_, name)| **name == column).map(|(l, _)| *l).collect();
             if let [local] = locals[..] {
