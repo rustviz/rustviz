@@ -11811,11 +11811,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c goes out of scope. Its resource is dropped.",
             "r's mutable borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
             "d goes out of scope. Its resource is dropped.",
-            "If r holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
-            "If r holds a shared borrow affecting f, that borrow ends here. It no longer restricts access to f",
+            // (lfT, R5/G3: each `break` makes its own loan, so where r is
+            // last used the end is the one of the `break` that ran: no "If
+            // r holds" hedge, the path named instead.)
+            "r's shared borrow of e ends when println! returns, if the loop ended with break &e. This borrow no longer restricts access to e",
+            "r's shared borrow of f ends when println! returns, if the loop ended with break &f. This borrow no longer restricts access to f",
         ],
         must_not_contain: &[
             "what it borrows from isn't shown",
+            "If r holds a shared borrow affecting e",
+            "If r holds a shared borrow affecting f",
             "=a goes out of scope. No resource is dropped.",
             "=c goes out of scope. No resource is dropped.",
             "=d goes out of scope. No resource is dropped.",
@@ -17344,10 +17349,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "dw's mutable borrow of the reference slot gw2 ends. This borrow no longer restricts access to the reference slot gw2. Ending the borrow doesn't move the value",
             // An owner unsized to a trait object still lends a resource.
             "k2's resource is immutably borrowed by d2; k2 is read-only while the borrow is live",
-            "d2 immutably borrows a resource",
+            "d2 immutably borrows a value" /* lfT (G2): d2's referent is a `dyn Debug`, not a proven resource; was "a resource" beside "a value" on one dot */,
             "d2's shared borrow of k2 ends. This borrow no longer restricts access to k2. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
+            "d2 immutably borrows a resource",
             "the resource gd points to",
             "dd no longer borrows the resource gd points to",
             "=dd immutably borrows a resource",
@@ -27898,7 +27904,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to f: first's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (INIT.R1,R2; REF.R1,R2): "Immutable borrow from b to h2.r: holder's signature gives the struct it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to h.r: holder's signature gives the struct it returns the same lifetime as its argument"
-            "If h holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            // (lfT, D75.1: `&b` coerced to `&String` is `&**_t` with `_t = &b`,
+            // which holds `_t`'s loan of b; h, given id's result, holds it
+            // definitely: no "If h holds" hedge.)
+            "h's shared borrow of b ends. This borrow no longer restricts access to b",
             "If h.r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "b's resource is immutably borrowed by h; b is read-only while the borrow is live"
         ],
