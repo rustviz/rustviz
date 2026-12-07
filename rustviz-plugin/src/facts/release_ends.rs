@@ -146,6 +146,88 @@ pub(crate) enum PathKind {
     /// arm (the match goes on to the next arm's test). Its words name the
     /// guard ("the guard `x < 0` is false").
     TestFails,
+    /// lfT (R5, G3): an end after a loop, reached from its exits on
+    /// paths that differ: the exits on which the loan is still live
+    /// here ("the loop ended with `break ra`"); the others, where it had
+    /// already ended, are the end's `bypassed` lines.
+    LoopBreak,
+}
+
+/// lfT (R5): a loop exit, a `break` (written, or a `while` / `for`
+/// head's desugared one, `exhaustion`) and a running block of its own
+/// code: a MIR location whose HIR node is the `break` or inside it.
+pub(crate) struct BreakExit { pub jump: rustc_hir::HirId, pub block: rustc_middle::mir::BasicBlock, pub exhaustion: bool }
+
+/// lfT (R5): each loop of the body (not in a closure) with its exits.
+pub(crate) fn loop_break_exits(tcx: TyCtxt<'_>, body: &Body<'_>, runs: &BTreeSet<rustc_middle::mir::BasicBlock>)
+    -> Vec<(rustc_hir::HirId, rustc_span::Span, Vec<BreakExit>)> {
+    use rustc_hir::ExprKind;
+    struct V { loops: Vec<(rustc_hir::HirId, rustc_span::Span)>, breaks: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, (rustc_hir::HirId, bool)> }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            match e.kind {
+                ExprKind::Closure(..) => return,
+                ExprKind::Loop(..) => self.loops.push((e.hir_id, e.span)),
+                ExprKind::Break(dest, _) => if let Ok(target) = dest.target_id {
+                    let exhaustion = matches!(e.span.desugaring_kind(),
+                        Some(rustc_span::DesugaringKind::ForLoop | rustc_span::DesugaringKind::WhileLoop));
+                    self.breaks.insert(e.hir_id, (target, exhaustion));
+                },
+                _ => {}
+            }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    let Some(def_id) = body.source.def_id().as_local() else { return Vec::new() };
+    let mut v = V { loops: Vec::new(), breaks: Default::default() };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
+    // (The `break`'s own jump where there is one, a `goto` of its code,
+    // after its value: else any block of its code.)
+    let mut blocks: rustc_data_structures::fx::FxHashMap<rustc_hir::HirId, (bool, rustc_middle::mir::BasicBlock)> = Default::default();
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, data)| runs.contains(bb) && !data.is_cleanup) {
+        for index in 0..=data.statements.len() {
+            let id = body.location_to_hir_id(Location { block: bb, statement_index: index });
+            if let Some(jump) = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find(|id| v.breaks.contains_key(id)) {
+                let goto = index == data.statements.len() && matches!(data.terminator().kind, TerminatorKind::Goto { .. });
+                let entry = blocks.entry(jump).or_insert((goto, bb));
+                if goto && !entry.0 { *entry = (true, bb); }
+            }
+        }
+    }
+    let blocks: rustc_data_structures::fx::FxHashMap<_, _> = blocks.into_iter().map(|(k, (_, b))| (k, b)).collect();
+    v.loops.into_iter().map(|(id, span)| {
+        let exits = v.breaks.iter().filter(|(_, (target, _))| *target == id)
+            .filter_map(|(&jump, &(_, exhaustion))| Some(BreakExit { jump, block: *blocks.get(&jump)?, exhaustion })).collect();
+        (id, span, exits)
+    }).collect()
+}
+
+/// lfT (R5): how a loop's exit leaves it, as the condition a path takes
+/// ("the loop ended with `break ra`"): a written `break` by its source
+/// (or its line, where that is long), a `while`'s false condition, a
+/// `for` loop's exhausted iterator.
+pub(crate) fn loop_exit_words(tcx: TyCtxt<'_>, jump: rustc_hir::HirId, exhaustion: bool) -> Option<String> {
+    use rustc_hir::{ExprKind, LoopSource, Node};
+    let Node::Expr(brk) = tcx.hir_node(jump) else { return None };
+    let ExprKind::Break(dest, _) = brk.kind else { return None };
+    let Node::Expr(lp) = tcx.hir_node(dest.target_id.ok()?) else { return None };
+    let ExprKind::Loop(_, _, source, _) = lp.kind else { return None };
+    if super::is_macro_expansion(lp.span) { return None; }
+    if exhaustion {
+        return match source {
+            LoopSource::While => Some("the loop's condition was false".to_owned()),
+            LoopSource::ForLoop => Some("the loop's iterator ran out of items".to_owned()),
+            LoopSource::Loop => None,
+        };
+    }
+    if brk.span.from_expansion() { return None; }
+    let snippet = tcx.sess.source_map().span_to_snippet(brk.span).ok()
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| t.len() <= 30 && !t.contains('`'));
+    Some(match snippet {
+        Some(text) => format!("the loop ended with `{text}`"),
+        None => format!("the loop ended with the `break` at L{}", tcx.sess.source_map().lookup_char_pos(brk.span.lo()).line),
+    })
 }
 
 /// The path of a switch successor edge (`at` -> `to`), when the switch
@@ -788,7 +870,14 @@ pub(super) fn resolve<'tcx>(
             .find_map(|from| first_store(tcx, body, &place, from))
             .is_some_and(|store| on_mark(store));
         let overwritten = !installed && reassigned_here;
-        let used_on_edge = last == Some(at) || read_after || dropped_here || read_on_mark || overwritten;
+        // (lfT, R5: a reborrow made through the holder ends on this same
+        // edge, `take(loop { … break ra … })`: the holder was lent to the
+        // call until it returned, and its own loan ends with that reborrow.
+        // The holder acts on this mark, the end of its lend, as a call that
+        // reads it on its own row does: not D12's dead holder.)
+        let lent_ends_here = ending.iter().any(|&other| other != loan && facts.loans.iter().any(|o| o.loan == other
+            && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())));
+        let used_on_edge = last == Some(at) || read_after || dropped_here || read_on_mark || overwritten || lent_ends_here;
         let available = release_holder(facts, &place).is_some() && (installed || has_value
             && used_on_edge);
         let proofs: Vec<_> = ev.holder_proofs.iter().filter(|p| p.slot == place).cloned().collect();

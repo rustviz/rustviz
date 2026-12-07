@@ -9512,6 +9512,76 @@ impl BodyModel {
             }
             for (i, lines) in bypassed { end_occurrences[i].bypassed = lines; }
         }
+        // lfT (R5, G3): an end after a loop that its exits reach on paths
+        // that differ (`take(loop { if c { break ra; } else { break rb; } })`):
+        // on some exits the loan had already ended, by an end of it that
+        // every path to that exit runs (MIR dominance; an end on a switch
+        // edge counts where the edge is its successor's only way in). The
+        // end's path is the exits it is live on; `bypassed` names the
+        // others, with that earlier end's holder and call.
+        {
+            let doms = body.basic_blocks.dominators();
+            let preds = body.basic_blocks.predecessors();
+            let loops = release_ends::loop_break_exits(tcx, body, &runs);
+            let reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| {
+                let mut seen = BTreeSet::new();
+                let mut work = vec![from];
+                while let Some(b) = work.pop() {
+                    if b == to { return true; }
+                    if !seen.insert(b) { continue; }
+                    work.extend(body[b].terminator().successors().filter(|s| runs.contains(s)));
+                }
+                false
+            };
+            let mut found: Vec<(usize, PathId, Vec<(String, Option<String>, Option<String>)>)> = Vec::new();
+            for (i, end) in end_occurrences.iter().enumerate() {
+                if end.reason != EndReason::LoanEnds || end.conditional || end.path.is_some() || !end.bypassed.is_empty() { continue; }
+                let at = end.occurrence.at;
+                let span = body.source_info(at).span.source_callsite();
+                for (id, loop_span, exits) in &loops {
+                    // (Exits the end comes after: the end is outside the loop,
+                    // reached from every exit.)
+                    if exits.len() < 2 || loop_span.source_callsite().contains(span)
+                        || !exits.iter().all(|e| reaches(e.block, at.block)) { continue; }
+                    let Some(words) = exits.iter().map(|e| release_ends::loop_exit_words(tcx, e.jump, e.exhaustion)).collect::<Option<Vec<_>>>() else { continue };
+                    let Some(issue) = facts.loans.iter().find(|l| l.loan == end.loan).and_then(|l| l.issue) else { continue };
+                    let mut live = Vec::new();
+                    let mut ended = Vec::new();
+                    let mut unissued = 0;
+                    let mut uncertain = false;
+                    for (exit, words) in exits.iter().zip(words) {
+                        // (An exit the loan's borrow can't reach was never lent
+                        // on (`break &mut third`'s loan, on the other exits);
+                        // one it reaches without every path issuing it may or
+                        // may not carry it, `ra = if local { &a } else { .. }`:
+                        // nothing is said.)
+                        if !reaches(issue.block, exit.block) { unissued += 1; continue; }
+                        let earlier = end_occurrences.iter().find(|other| other.loan == end.loan && other.occurrence != end.occurrence
+                            && other.reason == EndReason::LoanEnds && {
+                                let block = match other.occurrence.successor {
+                                    Some(to) if preds[to.block].len() == 1 => to.block,
+                                    _ => other.occurrence.at.block,
+                                };
+                                doms.dominates(block, exit.block) && !doms.dominates(block, at.block)
+                            });
+                        match earlier {
+                            Some(other) => {
+                                let holder = other.holders.iter().find(|h| h.live || h.proven).or(other.holders.first()).map(|h| h.place.name.clone());
+                                ended.push((words, holder, other.call_return.clone()));
+                            }
+                            None if doms.dominates(issue.block, exit.block) => live.push(words),
+                            None => uncertain = true,
+                        }
+                    }
+                    if uncertain || live.is_empty() || ended.is_empty() && unissued == 0 { continue; }
+                    let path = PathId { branch: format!("{:?}", id.local_id), arm: 0, kind: PathKind::LoopBreak,
+                        words: Some(live.join(" or ")) };
+                    found.push((i, path, ended));
+                    break;
+                }
+            }
+            for (i, path, ended) in found { end_occurrences[i].path = Some(path); end_occurrences[i].bypassed = ended; }
+        }
         // (Where a sample's code is written: an arm entry on its arm's entry
         // row, `place`'s `entry_row`.)
         let preferred_row = |sample: &Sample| match sample.boundary {

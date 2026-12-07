@@ -30646,6 +30646,34 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["If d holds", "If e holds"],
     },
+    TooltipExpect {
+        name: "box_deref_reborrow_holders",
+        // lfT (D75.1 for a Box): `&b` coerced to `&T`, or `&*b`, is the
+        // builtin reborrow `&**_t` with `_t = &b`. A Box's contents belong
+        // to b, so the reborrow holds `_t`'s loan of b and the place it is
+        // stored in is the holder: its end is stated as that holder's (base
+        // hedged "If p.1 / r holds …", and drew a second, hedged release
+        // from the whole struct, "If t / u holds …", beside the field's).
+        // The reference borrows the Box's contents: an `i32` value, not "a
+        // resource" (base said both on q.1's dot).
+        must_contain: &[
+            "p.1's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the resource",
+            "t.b's shared borrow of the contents of b ends. This borrow no longer restricts access to b",
+            "u.b's shared borrow of c ends. This borrow no longer restricts access to c",
+            "r's shared borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
+            "q.1's mutable borrow of e ends. This borrow no longer restricts access to e",
+            "p.1 immutably borrows a value",
+            "q.1 mutably borrows a value",
+            "r immutably borrows a resource",
+        ],
+        must_not_contain: &[
+            "If p.1 holds",
+            "If r holds",
+            "If t holds",
+            "If u holds",
+            "q.1 mutably borrows a resource",
+        ],
+    },
 ];
 
 #[test]
@@ -53845,12 +53873,14 @@ fn field_replacement_keeps_the_owner_teaching_on_the_continuation_1884() {
 #[test]
 fn joined_call_ends_describe_both_breaks_1884() {
     let svg = run_with_local_backend("loop_break_call_arg").timeline_panel_string();
-    // D39: R-required (left failing): single draws no release arrows here
-    // and states the call's end on a@L16 / b@L16 (after the loop's exits
-    // join) as "This borrow ends when take returns. The borrow ended here"
-    // with no path label (contract G3 at a join; the old "if the loop ended
-    // with break ra" qualifier). The bypass path's end is stated, labelled,
-    // at L15 (single renderer).
+    // D39: R-required. Single drew no release arrows here and stated the
+    // call's end on a@L16 / b@L16 (after the loop's exits join) as "This
+    // borrow ends when take returns. The borrow ended here" with no path
+    // label (contract G3 at a join). lfT: the holder is lent to take until
+    // it returns, so its release is drawn there; the end names the `break`
+    // it is on, and the other `break`, where the borrow had already ended
+    // (at L15, stated there "On the Else path"). The unlabelled "The borrow
+    // ended here; its holder …" is forbidden on the lender's dot.
     // The two reborrows assign the same MIR argument temporary. One is
     // passed at the call. The other lender was released on the bypass edge.
     for (holder, lender, other, call, kind, adverb, row) in [
@@ -53871,10 +53901,18 @@ fn joined_call_ends_describe_both_breaks_1884() {
             assert!(tip.contains(&clause), "{tip}");
         }
         assert!(!tip.contains(&format!("borrow of {lender} ends. This borrow")), "{tip}");
+        // (lfT, D39 re-judged: the single renderer's dots state an end in
+        // their own bullets, never the arrow's whole title. The demand is
+        // that both dots qualify the same end: the path it is on, and, on
+        // the lender's, the other `break` where it had already ended.)
         for column in [holder, lender] {
             assert!(rv_elements(&svg, &format!("{column}@L{row}:dot:")).iter()
-                .any(|(_, dot, ..)| dot.contains(tip)), "the dot for {column} must qualify the same end");
+                .any(|(_, dot, ..)| dot.contains(&format!("If the loop ended with break {holder}: "))), "the dot for {column} must qualify the same end");
         }
+        assert!(rv_elements(&svg, &format!("{lender}@L{row}:dot:")).iter().any(|(_, dot, ..)|
+            dot.contains(&format!("If the loop ended with break {other}, {holder}'s {kind} borrow of {lender} already ended"))),
+            "the lender's dot must say the borrow already ended on the other break");
+        forbid_on(&svg, &format!("{lender}@L{row}:dot:"), &["The borrow ended here; its holder"]);
         check_review_tip(&svg, &format!("{lender}@L{row}:dot:"),
             // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
             &[&retired_fmt(format!("{lender}'s resource is no longer {adverb} borrowed"))],
@@ -53887,12 +53925,12 @@ fn joined_call_accounts_for_the_direct_third_operand_1884() {
     let svg = run_with_local_backend("joined_call_histories_1884").timeline_panel_string();
     // All three MIR assignments reach take's argument. The third issues a
     // borrow directly and both of the named holders are dead on that path.
-    // D39: R-required (left failing): single draws no ra>a / rb>b release
-    // arrows and states on a@L15 (b@L15) "This borrow ends when take
-    // returns. The borrow ended here; its holder ra doesn't use it again on
-    // this path" with no path label, at the join of three exits (contract
-    // G3: a join reached from exits that do different things names its
-    // path). Only on the `break ra` path does the loan reach take; on the
+    // D39: R-required. Single drew no ra>a / rb>b release arrows and
+    // stated on a@L15 (b@L15) "This borrow ends when take returns. The
+    // borrow ended here; its holder ra doesn't use it again on this path"
+    // with no path label, at the join of three exits (contract G3: a join
+    // reached from exits that do different things names its path); lfT
+    // draws the releases and names the paths. Only on the `break ra` path does the loan reach take; on the
     // others it ended at L12, which a@L12 states for its Else path
     // (probes/joined_call_early_end.rs compiles with `a.push('x')` after
     // `if choice == 0 { break ra; }`) (single renderer).
@@ -53906,6 +53944,17 @@ fn joined_call_accounts_for_the_direct_third_operand_1884() {
     }
     // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
     check_review_tip(&svg, "third@L15:dot:", &[retired("third is passed to take by mutable reference"), "break &mut third"], &[]);
+    // lfT (G3 at a join of three exits): each end at L15 names the `break`
+    // it is on. ra's / rb's loan had already ended on the two other exits
+    // (at L12 / L13); third's was made only on its own `break`.
+    for (holder, lender, others) in [("ra", "a", ["break rb", "break &mut third"]), ("rb", "b", ["break ra", "break &mut third"])] {
+        check_review_tip(&svg, &format!("{lender}@L15:dot:"),
+            &[&format!("If the loop ended with break {holder}: "),
+                &format!("If the loop ended with {}, {holder}'s mutable borrow of {lender} already ended", others[0]),
+                &format!("If the loop ended with {}, {holder}'s mutable borrow of {lender} already ended", others[1])],
+            &["The borrow ended here; its holder"]);
+    }
+    check_review_tip(&svg, "third@L15:dot:", &["If the loop ended with break &mut third: "], &[]);
 }
 
 #[test]

@@ -364,9 +364,12 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                     borrowed.projection.iter().position(|p| p == ProjectionElem::Deref).and_then(|n| {
                         let source =
                             Place { local: borrowed.local, projection: tcx.mk_place_elems(&borrowed.projection[..n]) };
-                        decl_place_ty(tcx, body, source)
-                            .is_ref()
-                            .then_some((source, n + 1 == borrowed.projection.len()))
+                        // (lfT, D75.1: `&**r` with `r: &Box<T>`, the coercion
+                        // of `&b` to `&T`, reborrows the whole referent: the
+                        // Box's contents belong to it.)
+                        let whole = borrowed.iter_projections().skip(n + 1)
+                            .all(|(base, elem)| elem == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box());
+                        decl_place_ty(tcx, body, source).is_ref().then_some((source, whole))
                     })
                 }
                 _ => None,

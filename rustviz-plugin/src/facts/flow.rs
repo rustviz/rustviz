@@ -356,7 +356,7 @@ fn disjoint<'tcx>(a: &Place<'tcx>, b: &Place<'tcx>) -> bool {
 
 /// The first dereference of a reference or raw pointer in `place`. What a
 /// Box points to is part of the place that owns the Box: no indirection.
-fn reference_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<usize> {
+pub(super) fn reference_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<usize> {
     place.iter_projections().position(|(base, elem)| elem == ProjectionElem::Deref && !base.ty(body, tcx).ty.is_box())
 }
 

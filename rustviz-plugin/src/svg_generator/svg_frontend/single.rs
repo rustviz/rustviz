@@ -2341,7 +2341,7 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
         PathKind::InMacro => return leg.last().map(|(_, label)| on(std::slice::from_ref(label))),
         // (Said once, where the part's own test is the whole path; a
         // guard's false edge by the guard, F2.)
-        PathKind::Chain | PathKind::TestFails => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
+        PathKind::Chain | PathKind::TestFails | PathKind::LoopBreak => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
         // (Named by its labels, above.)
         PathKind::Arm => return None,
     };
@@ -2386,7 +2386,8 @@ fn on_end_path(body: &SingleBody, table: &StateTable, end: &crate::facts::draw_m
     };
     let text = text.as_str();
     match end_path_words(body, end, row) {
-        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Chain | crate::facts::draw_model::PathKind::TestFails)) => format!("{words}: {text}"),
+        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Chain
+            | crate::facts::draw_model::PathKind::TestFails | crate::facts::draw_model::PathKind::LoopBreak)) => format!("{words}: {text}"),
         None if end.conditional && !in_macro(end) => format!("On an outgoing branch, {}", lower_first(text)),
         _ => text.to_owned(),
     }
@@ -4241,6 +4242,26 @@ fn model_arrow_events(
                                         crate::svg_generator::hover_messages::projected_place_html(proj),
                                     ),
                                 );
+                            }
+                        }
+                        // lfT (R5, G3): an end after a loop, live on some of
+                        // its exits only (`EndOccurrence::bypassed` names the
+                        // others, where the borrow had already ended): the
+                        // holder's end says which exits, and the others.
+                        if let ([end], Some(holder)) = (ends.as_slice(), Some(from.name()).filter(|h| *h != to.name())) {
+                            if let (Some(words), Some(Lender::Column(lender))) = (end.path.as_ref()
+                                .filter(|p| p.kind == crate::facts::draw_model::PathKind::LoopBreak).and_then(|p| p.words.clone()), &end.lender) {
+                                let kind = if end.kind.exclusive() { "mutable" } else { "shared" };
+                                let l = styled_name_html(lender);
+                                let when = end.call_return.as_deref().map_or_else(String::new, |c| format!(" when {} returns", styled_name_html(c)));
+                                let earlier = match end.bypassed.as_slice() {
+                                    [] => String::new(),
+                                    [(other, ..)] => format!(" The borrow has already ended, if {other}."),
+                                    more => format!(" On each other way out of the loop ({}), the borrow has already ended.",
+                                        more.iter().map(|(w, ..)| w.strip_prefix("the loop ended with ").unwrap_or(w).to_owned()).collect::<Vec<_>>().join("; ")),
+                                };
+                                titles.insert(id, with_code_spans(&format!("{}'s {kind} borrow of {l} ends{when}, if {words}.{earlier} This borrow no longer restricts access to {l}",
+                                    styled_name_html(&holder))));
                             }
                         }
                         if body.loan_kinds.get(loan).is_some_and(|kind| kind.exclusive()) {
@@ -10097,7 +10118,13 @@ impl<'a> Ctx<'a> {
                                 else { format!("Closure {n} captures a {how} reference to {from}") }
                             } else {
                                 // (HOLD.R2, D28: a borrowed temporary, by its creator.)
-                                match (borrowed_type.map(|t| !t.resource).or(pointee_value), temporary) {
+                                // (lfT: a reference column borrows what it points
+                                // to, its referent's type: `let p: &i32 = &b` with
+                                // `b: Box<i32>` borrows b's contents, an i32 value,
+                                // though the loan is of b, as the Init line says.)
+                                let what = if self.rap.is_ref() { pointee_value.or(borrowed_type.map(|t| !t.resource)) }
+                                    else { borrowed_type.map(|t| !t.resource).or(pointee_value) };
+                                match (what, temporary) {
                                     (Some(_), Some(t)) => format!("{n} {} borrows {t}", if mutable { "mutably" } else { "immutably" }),
                                     (Some(value), None) if mutable => hm::event_dot_mut_borrow(name, value),
                                     (Some(value), None) => hm::event_dot_static_borrow(name, value),
