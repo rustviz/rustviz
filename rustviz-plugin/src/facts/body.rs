@@ -3379,7 +3379,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             temp_fields: None, temp_borrow: None,
             projected: u.place.and_then(|p| cx.names.projected(tcx, body, p)),
             payload: u.place.and_then(|p| cx.names.payload(tcx, body, p)),
-            columns: Vec::new(),
+            // (lfR, R4/R5: the reborrow lane. A shared reborrow of all a
+            // reference binding points to, `&*r` (`r.iter()`, `break r`
+            // into a `&T` parameter), is a loan of r's referent that can
+            // outlive r's own last use: r's column is lent while it lives,
+            // as `&mut *r` lends it, so its line reaches the loan's end and
+            // the end has a mark there. Only a binding nothing reassigns:
+            // a repointed r would picture the old referent as its own. One
+            // that ends on its own row is cleared below, with the ends.)
+            columns: u.place.filter(|p| u.source == "untracked" && u.kind == "shared"
+                    && p.projection.as_slice() == [ProjectionElem::Deref]
+                    && body.local_decls[p.local].mutability == rustc_middle::mir::Mutability::Not
+                    && body.local_decls[p.local].ty.is_ref())
+                .and_then(|p| columns.iter().find(|(_, cp, _)| cp.local == p.local && cp.projection.is_empty()))
+                .map(|(_, _, name)| vec![name.clone()]).unwrap_or_default(),
             whole: BTreeSet::new(),
             direct_holder: None,
             holds_ref_slot: false,
@@ -3699,8 +3712,33 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             push(&mut evs, (row, ev));
         }
     }
+    // (The rows each callee, by its item name, is called on.)
+    let call_rows = |name: &str| -> BTreeSet<usize> {
+        body.basic_blocks.iter_enumerated().filter(|(bb, _)| runs.contains(bb)).filter_map(|(bb, data)| match &data.terminator().kind {
+            TerminatorKind::Call { func, .. } => func.const_fn_def()
+                .filter(|(def, _)| tcx.item_name(*def).as_str() == name)
+                .map(|_| cx.row_of(body.terminator_loc(bb))),
+            _ => None,
+        }).collect()
+    };
     for l in loans.iter_mut() {
         l.end_lines.sort();
+        // (lfR, R5: the reborrow lane is for a reborrow made on an earlier
+        // row than the call it is passed to, held by no named place on the
+        // way: `look(loop { break r; })` reborrows `*r` on the `break` row
+        // and look runs, and the loan ends, on the loop's `});` row. One
+        // that ends on its own row, `r.len()`, is that call's; one a
+        // call's result carries on, `r.iter()` into a `for` loop, ends
+        // where its holder does, and is stated on that holder.)
+        if l.source == "untracked" && !l.columns.is_empty() {
+            let into_later_call = l.holders.is_empty() && !l.end_lines.is_empty()
+                && l.end_lines.iter().all(|&e| e > l.line)
+                && l.to_call.as_deref().is_some_and(|c| {
+                    let rows = call_rows(c.rsplit("::").next().unwrap_or(c).trim_end_matches("()"));
+                    l.end_lines.iter().all(|e| rows.contains(e))
+                });
+            if !into_later_call { l.columns.clear(); }
+        }
     }
 
     // ---- reborrow chains and direct holders -------------------------------------
@@ -7664,6 +7702,39 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 inscope.seek_before_primary_effect(s);
                 for loan in inscope.get().iter().map(|b| b.index()).filter(|b| after.contains(b)) {
                     live.entry(loan).or_default().extend([(*e, true), (s, false)]);
+                }
+            }
+        }
+        // (lfR, R4/R5: the reborrow lane. An untracked loan that lends a
+        // column, a shared reborrow `&*r` of a reference binding, is live
+        // where the untracked loans' Polonius run keeps it in some origin,
+        // as a tracked loan is where borrowck keeps it in scope.)
+        if let Some(t) = table.filter(|_| loans.iter().any(|l| l.source == "untracked" && !l.columns.is_empty())) {
+            let laned = |b: &BorrowIndex| loans.iter().any(|l| l.loan == b.index() && l.source == "untracked" && !l.columns.is_empty());
+            for e in exits {
+                if !after {
+                    for b in untracked_at(t.start_index(*e)).iter().filter(|b| laned(b)) {
+                        live.entry(b.index()).or_default().insert((*e, false));
+                    }
+                    continue;
+                }
+                let line = cx.row_of(*e);
+                let succs = adjacent.map_or_else(|| cx.r.real_succs(*e), |next| vec![next[e]]);
+                let later: Vec<Location> = succs.iter().copied().filter(|s| cx.row_of(*s) > line).collect();
+                let at = match point {
+                    Some(SegmentPoint::Edge { to, .. }) => vec![to],
+                    Some(_) => Vec::new(),
+                    None if later.is_empty() => succs,
+                    None => later,
+                };
+                let here: BTreeSet<BorrowIndex> = untracked_at(t.mid_index(*e)).into_iter().filter(|b| laned(b)).collect();
+                if at.is_empty() {
+                    for b in &here { live.entry(b.index()).or_default().insert((*e, true)); }
+                }
+                for s in at {
+                    for b in untracked_at(t.start_index(s)).iter().filter(|b| here.contains(b)) {
+                        live.entry(b.index()).or_default().extend([(*e, true), (s, false)]);
+                    }
                 }
             }
         }

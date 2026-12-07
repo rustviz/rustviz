@@ -43985,14 +43985,14 @@ fn call_sites(tl: &str, call: &str) -> Vec<(f64, f64)> {
 /// on the `break` row, a row above the call that uses what it lent.
 #[test]
 fn loop_call_arg_borrows_end_at_the_call() {
-    // D39: R-required (left failing) for the shared cases (e, f): single
-    // marks the call to look only on the `break` row ("A shared reference
-    // through re is passed to look"), a row before the call runs, and not on
-    // the loop's `});` row where look runs and where e's borrow correctly
-    // ends (contract G6: a mark never anticipates a later effect; D42 call
-    // markers). The mutable cases pass: their break-row marker is the
-    // reborrow made for the argument, and the call is marked on `});`
-    // (single renderer).
+    // lfR (R5): the shared cases (e, f) were R-required: single marked the
+    // call to look only on the `break` row, a row before the call runs.
+    // The shared reborrow `&*re` made on the `break` row lives on to the
+    // call on the loop's `});` row (probes/r5_loop_arg.mir: `_4 =
+    // &(*_2)` at the break, `look(move _4)` spanning to the close), so re's
+    // column keeps a lane to that row (the reborrow lane) and the call's
+    // mark sits on re's dot there, with e's end (G6, D42). The mutable
+    // cases were already drawn so (single renderer).
     let rv = run_with_local_backend("loop_break_call_arg");
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     for (lender, kind, brk, call) in [
@@ -44067,14 +44067,14 @@ fn loop_break_row_returns_only_the_lenders_the_break_doesnt_carry() {
 /// `break` row, a row above where the lender's borrow ends.
 #[test]
 fn loop_call_arg_unbranched_call_and_borrow_end_share_a_row() {
-    // D39: R-required (left failing) for the shared cases (e, f): single
-    // marks the call to look only on the `break` row ("A shared reference
-    // through re is passed to look"), a row before the call runs, and not on
-    // the loop's `});` row where look runs and where e's borrow correctly
-    // ends (contract G6: a mark never anticipates a later effect; D42 call
-    // markers). The mutable cases pass: their break-row marker is the
-    // reborrow made for the argument, and the call is marked on `});`
-    // (single renderer).
+    // lfR (R5): the shared cases (e, f) were R-required: single marked the
+    // call to look only on the `break` row, a row before the call runs.
+    // The shared reborrow `&*re` made on the `break` row lives on to the
+    // call on the loop's `});` row (probes/r5_loop_arg.mir: `_4 =
+    // &(*_2)` at the break, `look(move _4)` spanning to the close), so re's
+    // column keeps a lane to that row (the reborrow lane) and the call's
+    // mark sits on re's dot there, with e's end (G6, D42). The mutable
+    // cases were already drawn so (single renderer).
     let rv = run_with_local_backend("loop_break_call_arg_unbranched");
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     for (lender, kind, brk, call) in [

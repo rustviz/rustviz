@@ -3820,7 +3820,17 @@ fn model_arrow_events(
                         if dy != y { end_ys.insert((id, *rap.hash()), dy); }
                         continue;
                     }
-                    match painted_end(&body.model, site_dots.get(&(body.function.body.index, n.clone())), sites, y) {
+                    // (lfR, R5, G6: a reference passed into a call whose
+                    // argument was made on an earlier row, `look(loop { break
+                    // re; })`, is passed on the call's row, where the call
+                    // runs. Its exact site is the reborrow's dot above; the
+                    // call's mark goes on the column's dot on the call's row,
+                    // the reborrow lane's end, never on the earlier one.)
+                    let call_row_dot = (side == "from" && matches!(arrow, Arrow::Borrow { .. }) && to_name.ends_with("()"))
+                        .then(|| col_dots.get(&(body.function.body.index, n.clone(), y)))
+                        .flatten().and_then(|d| match d.as_slice() { [one] => Some(*one), _ => None });
+                    match painted_end(&body.model, site_dots.get(&(body.function.body.index, n.clone())), sites, y)
+                        .map(|(x, dy)| match call_row_dot { Some((cx, cy)) if dy < y => (cx, cy), _ => (x, dy) }) {
                         Ok((x, dy)) => {
                             ends.insert((id, *rap.hash()), x);
                             if dy != y { end_ys.insert((id, *rap.hash()), dy); }
