@@ -1768,7 +1768,10 @@ pub(super) fn dot(
     // (MIR has no `StorageDead` for arguments), a shared cleanup.
     // (Not a path's end at a local closure's call that never returns:
     // no scope ends there, `never_returns`.)
-    let exits_fn = members.iter().any(|b| b.structure == "fn_exit" && b.never_returns.is_none());
+    // (agg5, 1682: nor a nothing-to-drop place's path end at a call that
+    // never returns, which the mark states as that call's, `quiet_never_return`.)
+    let exits_fn = members.iter().any(|b| b.structure == "fn_exit" && b.never_returns.is_none()
+        && super::single::quiet_never_return(ctx.body, ctx.rap, b).is_none());
     if (exits_fn || structures.contains("cleanup")) && !m.kinds.contains(&"dot:drop")
         && events.iter().any(|e| e.ends_with("go_out_of_scope"))
     {
@@ -2333,6 +2336,17 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 && c.disposition.as_deref().is_some_and(|d| d.starts_with("omitted:implied_by")))
             .and_then(|c| Some((c.disposition.clone()?, c.home.clone()?)))));
         let home = result_homes.get(&r.arrow).map(|h| (*h).clone());
+        // Aggregate storage can be column-less. Verify its result statement
+        // at the home selected by D46, including the producer and the exact
+        // temporary expression, just as a named receiver's receipt is checked.
+        if let Some((temp, home)) = r.destination_temp.as_ref().zip(home.as_ref()) {
+            if let Some(source) = body.temp_sources.get(&temp.local) {
+                targets.push(FoldTarget { var: home.var.clone(), line: Some(home.line), mark: None, home: Some(home.clone()), facts: vec![
+                    req("CENSUS.RESULT", "census:result", "result", &[]),
+                    Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_all", args: vec![callee.clone(), "temporary".to_owned(), source.clone()] },
+                ] });
+            }
+        }
         let (disposition, home) = match implied {
             Some((d, by)) if home.is_none() && !exempt => (d, Some(by)),
             _ => (status.clone(), home),

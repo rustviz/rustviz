@@ -10443,8 +10443,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "the value that vec! returns",
             "the value that P { .. } returns",
-            "Move from make to (temporary",
-            "Move from String::new to (temporary",
+            // D42: MIR moves make/String::new results into the aggregate's
+            // existing temporary. These transfers do not create extra columns.
+            // The former blanket arrow forbids rejected that true transfer.
             "(temporary 7)",
         ],
     },
@@ -12820,10 +12821,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_p to (temporary 4)"
             "The value make_p returns is moved into (temporary 4), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "A temporary holds the value that make_p returns. The struct update `..` moves its field tag out of it, into the struct being built; nothing takes the rest, so Rust drops the temporary, and what is left in it, as soon as its statement (or enclosing expression) is done"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STRUCT-UPDATE-SOURCE)
-            "Partial move from (temporary 4) to q.tag",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STRUCT-UPDATE-SOURCE)
-            "The struct update `..` moves (temporary 4)'s field tag to q.tag",
+            // D57/D52: the arrow names the exact MIR operand and destination.
+            // make_p's tag is moved into q.tag; make_p's name remains to drop.
+            "Move of field tag of the value returned by make_p to q.tag",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary P is dropped at the end of this statement, and with it everything in it but its field tag, which the struct update moved out of it"
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_k to (temporary 5)"
             "The value make_k returns is moved into (temporary 5), which holds it",
@@ -19120,8 +19120,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r is the owner of the resource"
             "Move from s to t",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "s goes out of scope. No resource is dropped."
+            // agg5: y's line after the `if let` (L26-27). rustc rejects a
+            // use of y there (E0381, "possibly-uninitialized ... initialized
+            // here in some conditions"), but the only path that skips
+            // `y = s1` is borrowck's imaginary else edge: every path that
+            // runs assigns it (witness: agg5 artifacts probes/p995.rs).
+            "y is assigned on every path that runs. The borrow checker also checks an unreachable path that skips the assignment, so y can't be used here",
         ],
         must_not_contain: &[
+            // agg5 (rowplan2's queued false text): no path that runs skips
+            // the assignment.
+            "y may have no value here because it hasn't been assigned on every path",
             "which may run many times; the variables declared inside it are new on each pass",
             "f still owns its resource here",
             "p still owns its resource here",
@@ -24770,9 +24779,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=t's resource is moved",
             "=u's resource is moved",
             "=x acquires ownership of a new resource; its previous resource is dropped",
-            // D39/D57: F (left failing): n is assigned after the block's paths join, not on the tail row (jg1 F7/F8 root cause) (witness: probes/mir/block_assign_after_join.mir: `_5 = copy _7` in bb7, after the join)
-            // agg1: D, left failing (cluster BLOCK-ASSIGN-ROW (D, forbidden hit, known F))
-            "=n is assigned a new value",
+            // agg5: "=n is assigned a new value" was F only for its row: the
+            // tail row L16, which the `break` path skips (jg1 F7/F8). MIR
+            // stores n after the block's paths join (`_5 = move _16` in
+            // bb12, after the join at bb8), and n's mark now sits on the
+            // block's `};` row L17, where the text is true. The row is pinned
+            // by `destructuring_assign_block_rows_1253`, which fails on intR16.
+            // The staged receipts on x say x keeps its old value until then.
         ],
     },
     TooltipExpect {
@@ -25641,8 +25654,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The borrow checker keeps (temporary) borrowed while r is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2): "Mutable borrow from (temporary).age to m: Some's signature gives the value it returns the same lifetime as its argument; m isn't a reference, but its value holds one"
             // The Some edge moves the reference out of m into x.
-            // D39/D57: R-required (left failing; agg1 class B, cluster HOLDER-PASSED-ON)
-            "m stops using the value carrying this borrow. x still keeps the borrow live.",
+            // D57 (agg5): migrated; the fact is stated in current words (the
+            // hand-off now names the `let`-extended temporary it keeps
+            // borrowed, and x, which keeps it); was "m stops using the value
+            // carrying this borrow. x still keeps the borrow live."
+            "A reference here is no longer used, but the borrow goes on through another reference: (temporary) stays borrowed while x is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If x holds a borrow affecting (temporary).age, that borrow ends here. It no longer restricts access to (temporary).age"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Immutable borrow from (temporary) to x: x is a reference copied out of m"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Mutable borrow from (temporary) to x: x is a reference moved out of m"
@@ -25882,9 +25898,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-WILD-DROP)
             "Move from mk to (temporary)",
             // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-WILD-DROP)
-            "Move from mk to (temporary 2)",
+            // D57: numbering restarts in each function. The row pin below
+            // checks the separate struct-literal and ref-binding transfers.
             // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-WILD-DROP)
-            "Move from mk to (temporary 3)",
+            // D57: numbering restarts in each function. The row pin below
+            // checks the separate struct-literal and ref-binding transfers.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary that the literal on the right of this let builds takes the value that mk returns. No `ref` binding borrows from it, so Rust drops it at the end of this statement, with whatever the pattern didn't bind by value"
             // D39/D57: retired; optional (contract §2: desugaring narration (D13)): "The temporary that the literal on the right of this let builds takes the value that mk returns. A `ref` binding borrows from it, so it lives until the end of the enclosing block, not just to the end of the statement"
         ],
@@ -26797,10 +26815,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: R-required (left failing; agg1 class B, cluster FOR-LITERAL-REF)
             "On each pass, r holds a shared reference to either e or g.",
             "Immutable borrow from g to r",
-            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-LITERAL-REF)
-            "If r holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
-            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-LITERAL-REF)
-            "If r holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g",
+            // The iterator still holds the references after r's last use.
+            // rustc rejects overwriting e here (E0506), but accepts the
+            // overwrite after the loop. Ending r's use does not end the loan.
+            "r stops using its shared reference; the borrow continues: e stays borrowed",
+            "r stops using its shared reference; the borrow continues: g stays borrowed",
             "Mutable borrow from f to m",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If m holds a mutable borrow affecting f, that borrow ends here. It no longer restricts access to f"
             "Immutable borrow from e to x",
@@ -29602,8 +29621,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "exit_loop_body_all_exit",
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster LOOP-EXIT-NOTE)
-            "The iterator's next() returned None, so the loop exits instead of starting another iteration.",
+            // D58.4: on an existing loop mark, the possible None edge is
+            // conditional, not an assertion that the current pass exhausted it.
+            // MIR tests the discriminant of Iterator::next before entering.
+            "When the iterator's next() returns None, the loop exits instead of starting another iteration",
         ],
         must_not_contain: &["When the iterator has no next item, the loop ends without entering its body."],
     },
@@ -29688,7 +29709,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "saved holds a shared borrow of c. The borrow checker keeps the borrowed place restricted while saved is in use",
             "r holds a mutable reference. Access through r is reserved for a mutable borrow. Until activation, shared reads through r are allowed. The reservation blocks moving the reference or taking another mutable borrow of the reserved place",
             // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "A mutable reborrow through r is reserved for pair. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
+            // D57: MIR identifies the actual destination payload field.
+            "A mutable reborrow through r is reserved for field 0 of the Values payload of pair. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
             // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
             "If this operand reaches the returned value, the caller receives a reference, not the resource it points to. The data it points to is not copied",
             // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
@@ -29717,8 +29739,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "known_bugs/1632_extend_field_loan",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "z holds a resource that borrows from the `.0` of an element of p2.0 (z isn't a reference itself)"
-            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "Mutable borrow of the `.0` of an element of p2.0 stored in z by extend. z isn't a reference itself. Its value holds the reference",
+            // D57: state the loan retained by the receiver's type; the typed
+            // projected place is unchanged. rustc rejects overwriting p2.0[0].0
+            // before z's final use (E0506).
+            "After extend, z holds a resource that can contain references (z isn't a reference itself). The borrow checker keeps the mutable borrow of the `.0` of an element of p2.0 live while z is in use",
             "z's mutable borrow of the `.0` of an element of p2.0 ends",
         ],
         must_not_contain: &[
@@ -29752,10 +29776,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // returns keeps this borrow; push stores it in out", which is false. Was "store stores a shared reference in v
             // (v isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of k live".
             "store stores the new reference in v",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p live",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of the binding q live",
+            // D57 (agg5): migrated; both facts are stated in one sentence on nested's mark (one per storing call):
+            // `pick`'s `&&String` result, stored by push, can point to the binding p (`&mut p`) or to q (`&q`), and
+            // nested keeps both loans live. Were "push stores a shared reference in nested (nested isn't a reference
+            // itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p
+            // live" and "… keeps the shared borrow of the binding q live" (q's was R-required).
+            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p live and the shared borrow of the binding q live",
         ],
         must_not_contain: &[
             "pick's signature lets it store this reference in p",
@@ -29776,16 +29802,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "push stores a shared reference in refs (refs isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the `.0` of an element of b.0 live",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "The shared reference in v stops keeping the mutable borrow of the `.0` of an element of a.0 live",
+            // D57: the ending loan is the mutable one retained by v's shared reference.
+            "v's mutable borrow of the `.0` of an element of a.0 ends",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "After extend, empty holds a resource that can contain references (empty isn't a reference itself). The borrow checker keeps the shared borrow of the `.0` of an element of a.0 live while empty is in use",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "The borrow checker keeps the shared borrow of the `.0` of an element of a.0 live while empty is in use. While the borrow is live, you can't overwrite or move the `.0` of an element of a.0",
+            // D57: the state title names the same projected restriction.
+            "a.0 holds a copyable value; the borrow checker counts the `.0` of an element of a.0 as immutably borrowed while empty is in use, so you can't change or move a.0 as a whole",
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "empty owns a resource that can hold references (empty isn't a reference itself). The borrow checker tracks borrowed data from the `.0` of an element of a.0 through empty"
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "out immutably borrows the value inside an element of a. While the borrow is live, you can't overwrite or move the value inside an element of a",
+            "push stores a shared reference in out (out isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of the value inside an element of a live",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "Immutable borrow of the value inside an element of a stored in out by push. out isn't a reference itself. Its value holds the reference",
+            // The preceding receiver-store sentence covers the copied reference;
+            // its transport arrow remains a copy from r to push.
             // D57 (agg1): migrated; the fact is stated in current words; was "out's shared borrow of the value inside an element of a ends"
             "On the If let path: out's shared borrow of the value inside an element of a ends",
         ],
@@ -29797,12 +29826,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "empty holds a value that borrows from",
             "empty holds the reference inside its value",
             "empty holds a value that immutably borrows",
-            // D39/D57: F, fixed by lfG1 (K3): out holds &a[0] only when flag (G5) (witness: probes/fh/one_lender_per_path.rs)
-            // agg1: D, left failing (cluster STORE-PROJECTED (D, forbidden hit))
-            "out's shared borrow of an element of a ends",
-            // D39/D57: F, fixed by lfG1 (K3): as 154 (&b[0] only when !flag) (witness: probes/fh/one_lender_per_path.rs)
-            // agg1: D, left failing (cluster STORE-PROJECTED (D, forbidden hit))
-            "out's shared borrow of an element of b ends",
+            // D78 supersedes the old hedge demand: either reference keeps
+            // both array loans live. rustc rejects overwriting either array
+            // before out's last use (E0506). The definite release is true.
             " as Some)",
             "[_]",
         ],
@@ -30387,15 +30413,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // The unconditional break returns without activating either
         // binding's storage. Their source scope is the loop body.
         name: "unreachable_loop_1935",
+        // D62: eliminated MIR has no execution or scope-end marks. Its
+        // existing column headers carry the dead-code statement instead.
+        // rustc's MIR for main returns directly; neither initializer nor
+        // println runs (the built MIR records their unreachable spans).
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
-            "o's lexical scope ends here. This code never runs.",
-            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
-            "o2's lexical scope ends here. This code never runs.",
-            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
-            "This code never runs. If execution reached it, the following would apply. o acquires ownership of a resource",
-            // D39/D57: R-required (left failing; agg1 class B, cluster DEAD-COLUMN-HEADER)
-            "This code never runs. If execution reached it, the following would apply. println! borrows its argument for formatting through an implicit shared reference, so the borrow doesn't move the argument",
+            "o, immutable. At L8: the code on L8 never runs",
+            "o2, immutable. At L8: the code on L8 never runs",
+            "No path can reach this code, so the compiler doesn't borrow-check it",
         ],
         must_not_contain: &[
             "o goes out of scope. Its resource is dropped.",
@@ -52504,7 +52529,10 @@ fn shared_call_borrows_each_reference_slot_1888() {
     let holder = tooltip_of_id(&svg, "refs@L28:dot:").unwrap();
     for slot in ["p", "q"] {
         // Single states each slot's loan on its own arrow into refs.
-        assert_eq!(tooltip_of_id(&svg, &format!("{slot}>refs@L28:arrow:static_borrow")).unwrap(), format!("Immutable borrow from {slot} to refs (via push)"));
+        // (agg5: and, as for a mutable slot's (lfQ), that push stores the
+        // shared reference to the binding in refs, which keeps that shared
+        // borrow live; was "Immutable borrow from {slot} to refs (via push)".)
+        assert_eq!(tooltip_of_id(&svg, &format!("{slot}>refs@L28:arrow:static_borrow")).unwrap(), format!("Immutable borrow from {slot} to refs: push stores a shared reference in refs (refs isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of the binding {slot} live"));
         assert!(!holder.contains(&format!("immutably borrows the data {slot} points to")), "{holder}");
         let end = tooltip_of_id(&svg, &format!("refs>{slot}@L29:arrow:static_die")).unwrap();
         let want = format!("If refs holds a shared borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}");
@@ -62556,7 +62584,10 @@ fn single_return_provenance_requires_value_flow() {
     for (fixture, prefix, expected) in [
         ("stored_borrow_derived_holder_1015", "k>vk@L112:arrow:", "Immutable borrow from k to vk (via keepv)"),
         ("stored_borrow_sharers_974", "x>w@L42:arrow:", "Immutable borrow from x to w (via keep_ref)"),
-        ("known_bugs/1732_stored_loan_kinds", "r>dest@L24:arrow:", "Immutable borrow from *r to dest (via id)"),
+        // agg5: r's reborrow, which push stores in dest, carries the mutable loan of c that `choose` returned
+        // (borrowck's `made_through`): its arrow now says so and names push, the call that stores it (E0502 on
+        // a use of c while dest is in use). It still claims no call result. Was "Immutable borrow from *r to dest (via id)".
+        ("known_bugs/1732_stored_loan_kinds", "r>dest@L24:arrow:", "Immutable borrow from *r to dest: push stores a shared reference in dest (dest isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of c live"),
     ] {
         let control = run_with_local_backend(fixture).timeline_panel_string();
         assert!(rv_elements(&control, prefix).iter().any(|(_, text, ..)| text == expected));
@@ -72406,4 +72437,140 @@ fn compiler_struct_update_operand_keeps_its_source_identity() {
         "keep the actual String::from result transferred to q.name");
     assert!(!calls.iter().any(|n| n.attribute("data-rv-to") == Some("q")),
         "a move of make_p's field must not be attributed to String::from");
+}
+
+/// agg5 (BLOCK-ASSIGN-ROW, #1253): a destructuring assignment of a labelled
+/// block's or a `loop`'s value with several ways out stores into its places
+/// where the block ends, after those paths join (MIR: `x = move lhs`,
+/// `n = copy lhs` after the join), never on the tail's row, which the
+/// `break` path skips. The staged receipts on x before then say the value
+/// being prepared takes it, not that x acquires it. (One way out,
+/// `assign_loop_one`'s lone `break`: the store follows it on its row.)
+#[test]
+fn destructuring_assign_block_rows_1253() {
+    for (fixture, assigned, tail, staged) in [
+        ("destructuring_assign_block_1253", ["n@L17:dot:", "x@L17:dot:"], ["n@L16:dot:", "x@L16:dot:"], "x@L16:dot:"),
+        ("destructuring_assign_block_1253", ["n@L31:dot:", "m@L31:dot:"], ["n@L30:dot:", "m@L30:dot:"], "x@L14:dot:"),
+        ("destructuring_assign_block_1253", ["n@L60:dot:", "x@L60:dot:"], ["n@L59:dot:", "x@L59:dot:"], "x@L57:dot:"),
+        ("destructuring_assign_loop_1253", ["n@L14:dot:", "x@L14:dot:"], ["n@L13:dot:", "x@L13:dot:"], "x@L13:dot:"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for prefix in assigned {
+            let tips = rv_elements(&svg, prefix);
+            assert!(tips.iter().any(|(_, tip, ..)| tip.contains("is assigned a new value") || tip.contains("acquires ownership of a new resource; its previous resource is dropped")),
+                "{fixture} {prefix}: the assignment isn't stated where the block ends: {tips:?}");
+        }
+        for prefix in tail {
+            let tips = rv_elements(&svg, prefix);
+            assert!(!tips.iter().any(|(_, tip, ..)| tip.contains("is assigned a new value") || tip.contains("acquires ownership of a new resource")),
+                "{fixture} {prefix}: the assignment is stated on the tail's row: {tips:?}");
+        }
+        let tips = rv_elements(&svg, staged);
+        assert!(tips.iter().all(|(_, tip, ..)| !tip.contains("acquires ownership")),
+            "{fixture} {staged}: a staged receipt says the place acquires its value: {tips:?}");
+    }
+}
+
+/// agg5 (1682, agg4's follow-up): a place with nothing to drop whose path
+/// ends at `quit()`, which never returns (`std::process::exit`): no scope
+/// ends there, so its mark doesn't say "c goes out of scope"; it says
+/// what the call means for it.
+#[test]
+fn never_returning_call_ends_a_copy_place_without_a_scope_end_1682() {
+    let svg = run_with_local_backend("known_bugs/1682_vec_macro_element_move").timeline_panel_string();
+    let tips = rv_elements(&svg, "c@L60:dot:");
+    assert!(!tips.is_empty(), "c@L60: no mark");
+    for (_, tip, ..) in &tips {
+        assert!(!tip.contains("goes out of scope"), "c@L60: {tip}");
+        assert!(tip.contains("`quit` never returns: it ends the program, so the code after it never runs. c holds no resource to drop"), "c@L60: {tip}");
+    }
+}
+
+
+/// agg6: MIR consumes each mk result as an aggregate operand. These
+/// arrows end at the aggregate temporary; they do not give mk an extra
+/// temporary. Numbering restarts in each function.
+#[test]
+fn aggregate_temporary_operand_transfers_agg6() {
+    let svg = run_with_local_backend("let_literal_call_temp_1376").timeline_panel_string();
+    let elements = common::svg::rv_elements(&svg);
+    for row in ["15", "22", "27"] {
+        assert!(elements.iter().any(|e| e.kind == "arrow" && e.line.as_deref() == Some(row)
+            && e.var.as_deref() == Some("mk") && e.to.as_deref() == Some("(temporary)")), "mk at L{row}");
+    }
+    // Both arm-local operands feed the unnamed aggregate storage. The
+    // consuming row's mark states that transfer without claiming b gets it.
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains(
+        "When this operand is evaluated, the value returned by mk is moved into the temporary created by if c { (1, mk()) } else { (2, mk()) }")));
+    // MIR copies the i32 field of the tuple into n; it does not move or
+    // copy the whole tuple. The non-Copy String fields have separate moves.
+    let svg = run_with_local_backend("scrutinee_temp_split_1386").timeline_panel_string();
+    assert!(rv_elements(&svg, "(temporary)>n@L84:arrow:").iter()
+        .any(|(_, title, ..)| title.contains("Partial copy from (temporary) to n")));
+    // The MIR extraction of each field runs once. The fact transfer
+    // already records these operands; the new source must not duplicate it.
+    let svg = run_with_local_backend("ctor_let_950").timeline_panel_string();
+    for (name, row) in [("p", 21), ("q", 26)] {
+        assert_eq!(rv_elements(&svg, &format!("(temporary)>{name}@L{row}:arrow:")).len(), 1);
+    }
+}
+
+/// The loan is of the projected field, rather than all of its drawn
+/// column. rustc rejects each overwrite before the receiver's final use
+/// with E0506, including the extend iterator that supplies no elements.
+#[test]
+fn projected_receiver_store_titles_agg6() {
+    for (fixture, required) in [
+        ("known_bugs/1632_extend_field_loan", "keeps the mutable borrow of the `.0` of an element of p2.0 live while z is in use"),
+        ("known_bugs/1689_kept_field_loans", "keeps the shared borrow of the reference-valued field s.0 live while v is in use"),
+        ("known_bugs/projected_receiver_loans_1898", "keeps the mutable borrow of the `.0` of an element of a.0 live"),
+        ("known_bugs/projected_receiver_loans_1898", "keeps the mutable borrow of the `.0` of an element of b.0 live"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        assert!(timeline_tooltips(&svg).iter().any(|t| t.contains(required)), "{fixture}: {required}");
+    }
+}
+
+
+#[test]
+fn struct_update_temporary_transfer_agg6() {
+    let svg = run_with_local_backend("temporary_let_else_update_matched_field").timeline_panel_string();
+    let arrows = common::svg::rv_elements(&svg);
+    assert!(arrows.iter().any(|e| e.kind == "arrow" && e.line.as_deref() == Some("74")
+        && e.var.as_deref() == Some("(temporary 4)") && e.to.as_deref() == Some("q.tag")));
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("Move of field tag of the value returned by make_p to q.tag")));
+}
+
+#[test]
+fn aggregate_activation_is_not_a_call_agg6() {
+    // Pair::Values(r, *r) compiles: the shared read precedes activation
+    // at the MIR aggregate assignment. There is no call terminator there.
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    let dots = rv_elements(&svg, "r@L84:dot:");
+    assert!(dots.iter().any(|(_, title, ..)| title.contains("Exclusive access begins at activation")));
+    assert!(dots.iter().all(|(_, title, ..)| !title.contains("that call starts")));
+}
+
+/// Built MIR has no reachable predecessor of either initializer after
+/// the unconditional break. rustc also accepts a use-after-move in that
+/// removed region, but rejects the same use with the break removed.
+#[test]
+fn eliminated_loop_bindings_are_not_borrow_checked_agg6() {
+    let svg = run_with_local_backend("unreachable_loop_1935").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    for name in ["o", "o2"] {
+        let tip = tips.iter().find(|t| t.starts_with(&format!("{name}, immutable."))).unwrap();
+        assert!(tip.contains("No path can reach this code, so the compiler doesn't borrow-check it"), "{tip}");
+        assert!(!tip.contains("still checks"), "{tip}");
+    }
+}
+
+/// A for-loop's exhaustion edge is a possible exit even when every body
+/// path ends with a break or continue. The note must be conditional.
+#[test]
+fn all_exit_for_loop_keeps_its_exhaustion_condition_agg6() {
+    let svg = run_with_local_backend("exit_loop_body_all_exit").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("When the iterator's next() returns None, the loop exits instead of starting another iteration")));
+    assert!(!tips.iter().any(|t| t.contains("the iterator's next() returned None")));
 }

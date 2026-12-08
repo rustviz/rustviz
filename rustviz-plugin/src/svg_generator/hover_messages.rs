@@ -5732,7 +5732,7 @@ pub fn approx_note_loop_once() -> String {
 }
 
 /// Why a region never runs (`facts::notes::DeadCause`), with its panel row.
-pub enum DeadWhy { Pattern(Option<usize>), Constant(Option<usize>, bool), Unknown }
+pub enum DeadWhy { Pattern(Option<usize>), Constant(Option<usize>, bool), Unreachable, Unknown }
 
 // On the strokes beside code that never runs (answer 4, N2): rows `lo`
 // to `hi` (panel lines) are checked by the borrow checker but no path
@@ -5743,6 +5743,7 @@ pub enum DeadWhy { Pattern(Option<usize>), Constant(Option<usize>, bool), Unknow
 // `unreachable`: the rows in the region (panel lines) holding code no
 // path reaches at all, which the borrow checker doesn't check.
 pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> String {
+    let all_unreachable = matches!(&why, DeadWhy::Unreachable);
     let code = match rows {
         Some((lo, hi)) if lo == hi => format!("the code on L{lo}"),
         Some((lo, hi)) => format!("the code from L{lo} to L{hi}"),
@@ -5757,15 +5758,18 @@ pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Opti
         DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
         DeadWhy::Constant(Some(row), value) => format!(": the condition at L{row} is always `{value}`"),
         DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
-        DeadWhy::Unknown => String::new(),
+        DeadWhy::Unreachable | DeadWhy::Unknown => String::new(),
     };
-    format!("{code} never runs{why}. {}", checked_sentence(unreachable))
+    let checked = if all_unreachable { "No path can reach this code, so the compiler doesn't borrow-check it.".to_owned() }
+        else { checked_sentence(unreachable) };
+    format!("{code} never runs{why}. {checked}")
 }
 
 /// lfI (K13): code that never runs on a row whose other code runs (a
 /// one-line `else { … }` after a pattern that always matches), on the
 /// marks of that row.
 pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> String {
+    let all_unreachable = matches!(&why, DeadWhy::Unreachable);
     let code = match row {
         Some(row) => format!("some of the code on L{row}"),
         None => "some of the code on this line".to_owned(),
@@ -5779,9 +5783,11 @@ pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>, 
         DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
         DeadWhy::Constant(Some(row), value) => format!(": the condition at L{row} is always `{value}`"),
         DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
-        DeadWhy::Unknown => String::new(),
+        DeadWhy::Unreachable | DeadWhy::Unknown => String::new(),
     };
-    format!("{code} never runs{why}. {}", checked_sentence(unreachable))
+    let checked = if all_unreachable { "No path can reach this code, so the compiler doesn't borrow-check it.".to_owned() }
+        else { checked_sentence(unreachable) };
+    format!("{code} never runs{why}. {checked}")
 }
 
 // On the marks at a join only the borrow checker reaches, where no code

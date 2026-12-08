@@ -20,6 +20,8 @@ pub(crate) enum DeadCause {
     /// Only the other target of a switch on a constant reaches it: the
     /// condition on this row is always `value`.
     Constant { row: usize, value: bool },
+    /// Built MIR has no incoming path, and borrowck MIR has no region here.
+    Unreachable,
     /// The edges into it differ, or aren't one of the above.
     Unknown,
 }
@@ -225,6 +227,8 @@ pub(crate) struct LoopNote {
     /// certain (`while true`, `for _ in 0..2`; `LoopState::always_enters`).
     pub always_enters: bool,
     pub constant_pruned_backedge: bool,
+    /// The iterator has a runtime exhaustion edge.
+    pub iterator_exhaustion: bool,
 }
 
 /// The body's loops (`BodyFacts::loops`, by HIR loop), not those a macro
@@ -295,6 +299,8 @@ pub(crate) fn loop_notes<'tcx>(
             at_most_once,
             always_enters: source == LoopSource::Loop || always_matches || state.always_enters,
             constant_pruned_backedge: state.constant_pruned_backedge,
+            iterator_exhaustion: source == LoopSource::ForLoop
+                && state.edges.iter().any(|e| e.runs && e.kind == super::LoopEdgeKind::Exhaustion),
         })
     }).collect()
 }
