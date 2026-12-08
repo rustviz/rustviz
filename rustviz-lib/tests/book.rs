@@ -1121,7 +1121,7 @@ const BOOK: &[Snippet] = &[
         id: "c10_01_largest_generic",
         must_contain: &[
             // (bkfix2 5: one lead-in for the mark; no path inside the if body)
-            "L6 If the condition is false:",
+            "L6 If item &gt; largest is false:",
             "L6 A reference here is no longer used, but the borrow goes on through another reference.",
             "L5 Copy from item to largest; largest refers to the same data as item. The reference itself is transferred; the data it points to is not copied.",
             // (bkfix 6, 4, 11)
@@ -1146,8 +1146,8 @@ const BOOK: &[Snippet] = &[
         ],
         must_not_contain: &[
             // (bkfix2 5)
-            "L6 If the condition is false: A reference here",
-            "L6 If the condition is false: item was last used",
+            "L6 If item &gt; largest is false: A reference here",
+            "L6 If item &gt; largest is false: item was last used",
             "L5 On the If path: Copy from item to largest",
             // (bkfix 6, 4, 11)
             "A projected place of list",

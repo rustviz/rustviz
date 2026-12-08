@@ -60,6 +60,8 @@ pub(crate) struct SingleBody {
     /// Each branch's arm names as the default's arm texts use them
     /// ("If", "Else", a match arm's pattern), by branch key.
     pub arm_labels: BTreeMap<String, Vec<String>>,
+    /// MIR item bindings and the loans their yielded references carry.
+    pub iterator_items: BTreeMap<rustc_middle::mir::Local, BTreeSet<usize>>,
     /// vfix1 (NC1): the arms (by `arm_labels`' branch key and index)
     /// whose pattern has an or-pattern, each with the MIR locations whose
     /// statement is one alternative's own (rustc's binding of `x` in
@@ -1088,7 +1090,14 @@ pub(crate) fn arm_labels(
                 let second = if els.is_some() { "Else" }
                     else if matches!(cond.kind, ExprKind::Let(..)) { crate::svg_generator::data::NO_ELSE_LET_ARM }
                     else { crate::svg_generator::data::NO_ELSE_ARM };
-                vec![first.to_owned(), second.to_owned()]
+                // The switch identifies the branch; its condition span only
+                // supplies the words, never the path's identity.
+                let second = if second == crate::svg_generator::data::NO_ELSE_ARM && !cond.span.from_expansion() {
+                    tcx.sess.source_map().span_to_snippet(cond.span).ok()
+                        .map(|s| format!("condition false: `{}` is false", crate::utils::one_line(&s).replace('`', "&#96;")))
+                        .unwrap_or_else(|| second.to_owned())
+                } else { second.to_owned() };
+                vec![first.to_owned(), second]
             }
             // CR18: an arm by its pattern and guard as written, on one line
             // (`Some(s) if s.len() > 3`); arms that still read alike (two
@@ -1863,6 +1872,9 @@ pub(crate) fn single_body<'tcx>(
         branches: model.branch_rows.clone(),
         branch_hirs,
         arm_labels: arm_labels(tcx, facts),
+        iterator_items: facts.iterators.iter().flat_map(|i| &i.bindings)
+            .filter(|b| body.local_decls[b.local].ty.is_ref())
+            .map(|b| (b.local, b.loans.clone())).collect(),
         alternative_labels: alternative_labels(tcx, body, facts),
         macro_branches: facts.switches.iter().filter_map(|s| s.branch)
             .filter(|branch| matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e) if e.span.from_expansion()))
@@ -3530,7 +3542,11 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     }
     // (lfH, Book c9_05: "Depending on the path" only where no path label
     // says which, below: "On the If path: Depending on the path, …" hedges twice.)
-    let hedge = transfer.alternative && transfer.how != "constant";
+    // Separate assignments to the same place can be on different paths
+    // without this occurrence having a choice of source. Only a receipt
+    // selected from multiple reaching definitions needs the hedge; the
+    // occurrence's execution path is qualified below.
+    let hedge = transfer.alternative && transfer.proof.selected_by.is_some() && transfer.how != "constant";
     if transfer.reference { text.push_str(". The reference itself is transferred; the data it points to is not copied"); }
     // (A static's value: the static itself stays, for the whole program.)
     if let Some(item) = body.static_sources.get(&transfer.at) {
@@ -4805,13 +4821,13 @@ fn model_arrow_events(
                                 let mut labels: Vec<String> = Vec::new();
                                 for (_, label) in &arms { if !labels.contains(label) { labels.push(label.clone()); } }
                                 // (D71.3: an `if` with no `else`, by its condition.)
-                                let no_else = labels.iter().find_map(|l| crate::svg_generator::data::no_else_case(l));
+                                let no_else = labels.iter().find_map(|l| crate::svg_generator::data::no_else_case(l)).map(with_code_spans);
                                 let labels: Vec<_> = labels.iter().filter(|l| crate::svg_generator::data::no_else_case(l).is_none())
                                     .map(|l| crate::svg_generator::hover_messages::escape_tooltip_name(l)).collect();
-                                match (labels.split_last(), no_else) {
+                                match (labels.split_last(), no_else.as_deref()) {
                                     (Some((only, [])), Some(case)) => { paths.insert(id, format!("On the {only} path and the path where {case}")); }
                                     (Some((last, rest)), _) if !rest.is_empty() => {
-                                        let tail = no_else.map(|case| format!(" and the path where {case}")).unwrap_or_default();
+                                        let tail = no_else.as_deref().map(|case| format!(" and the path where {case}")).unwrap_or_default();
                                         paths.insert(id, format!("On the {} and {last} paths{tail}", rest.join(", ")));
                                     }
                                     _ => {}
@@ -7129,7 +7145,24 @@ fn stroke_loan_lines(
         for lent in &cell.lent {
             let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
-                Some(Keeper::Place(h)) => { let s = styled_name_html(&h); (&mut holders, h, s) }
+                Some(Keeper::Place(h)) => {
+                    let s = styled_name_html(&h);
+                    // The item can keep the reborrow live after the hidden
+                    // iterator's last use (a loop that always breaks). Name
+                    // its proven origin without claiming the iterator is
+                    // still in use on that stroke.
+                    // (The keeper by its compiler place, as `loan_keeper`
+                    // finds it: the loan's region holder, else the holder.)
+                    let keeper = table.loan(body.function, lent.loan).and_then(|i| i.region_holder.as_ref())
+                        .or(lent.holder_place.as_ref()).and_then(|p| body.model.place_at(p));
+                    if !title.contains("iterator") && keeper.is_some_and(|p|
+                        p.locals.iter().any(|local| body.iterator_items.get(local)
+                            .is_some_and(|loans| loans.contains(&lent.loan)))) {
+                        let origin = format!("{s} received this borrow through the `for` loop's iterator");
+                        if !lines.contains(&origin) { lines.push(origin); }
+                    }
+                    (&mut holders, h, s)
+                }
                 Some(Keeper::Staged(h)) => { let s = format!("the value being prepared for {}", styled_name_html(&h)); (&mut holders, h, s) }
                 // (CR26: a call whose result keeps the loan once it has
                 // returned: that result holds it while it is in use.)
@@ -8103,7 +8136,7 @@ struct SingleDot {
     /// Its row is in a region that never runs (N2): it describes the
     /// checked path only.
     dead: bool,
-    /// Scope ends this dot already states (`exit_scope_title`), so the
+    /// Scope ends this dot already states (`scope::exit_text`), so the
     /// drop census doesn't state them again.
     stated_ends: Vec<crate::facts::ScopeEnd>,
     /// The D10 exit condition its boundaries state, by MIR location.
@@ -13912,7 +13945,7 @@ impl<'a> Ctx<'a> {
                     });
                 }
                 let needs_drop = self.value_type(self.column_key().local()).is_some_and(|t| t.needs_drop);
-                let (text, drops) = exit_scope_title(self.rap, &self.drop_note_for(local), end, needs_drop, generic_drop, moved);
+                let (text, drops) = scope::exit_text(name, noun(self.rap), &self.drop_note_for(local), end, needs_drop && !self.rap.is_ref(), generic_drop, moved);
                 self.stated_ends.borrow_mut().extend(stated.iter().cloned());
                 let cond = match self.body.exits.get(&end.row).map(Vec::as_slice) {
                     Some([Exit::Try]) => match end.site.and_then(|site| self.body.exit_positions.get(&site)) {
@@ -13960,7 +13993,7 @@ impl<'a> Ctx<'a> {
                                 format!("{n} goes out of scope and {n}'s {res}{holds} is dropped{rest}"),
                             crate::facts::ScopeDrop::Conditional if !generic_drop && end.partial.is_none() =>
                                 format!("{n} goes out of scope and {n}'s {res}{holds} is dropped{rest} if {n} still holds it (a runtime drop flag decides)"),
-                            _ => { let (t, _) = exit_scope_title(self.rap, &self.drop_note_for(local), end, needs_drop, generic_drop, None); t }
+                            _ => { let (t, _) = scope::exit_text(name, noun(self.rap), &self.drop_note_for(local), end, needs_drop && !self.rap.is_ref(), generic_drop, None); t }
                         };
                         let words: Vec<String> = staged.iter().map(|s| staged_drop_words(name, &s.kind).0).collect::<BTreeSet<_>>().into_iter().collect();
                         let temp = staged.iter().filter_map(|s| self.body.staged_temp_text(s)).next()
@@ -14382,75 +14415,6 @@ fn part_assigned_title(name: &str, part: &str) -> String {
     } else {
         format!("{} is assigned a new value; the rest of {n} is unchanged", styled_name_html(part))
     }
-}
-
-/// Describe the value on this cleanup edge, after drop elaboration.
-/// `needs_drop`: the place's MIR type has drop glue (the noun is the
-/// typed rap's resource proof). `generic`: the place's type has a type
-/// parameter, so whether a destructor runs depends on the concrete type.
-/// `moved`: where the value was moved to, when that is known
-/// (`DropFacts::moved_site`).
-fn exit_scope_title(rap: &ResourceAccessPoint, note: &str, end: &crate::facts::ScopeEnd, needs_drop: bool, generic: bool, moved: Option<String>) -> (String, bool) {
-    use crate::facts::ScopeDrop;
-    let n = styled_name_html(rap.name());
-    let scope = format!("{n} goes out of scope here");
-    if rap.is_ref() || !needs_drop {
-        return (scope, false);
-    }
-    if end.fieldless_on_exit {
-        return (format!("{scope}; no payload remains to drop (the selected variant has no fields)"), false);
-    }
-    if end.empty_after_refinement {
-        return (format!("{scope}; no initialized resource remains to drop on this path"), false);
-    }
-    if matches!(end.effect, ScopeDrop::Remaining | ScopeDrop::Empty) {
-        if let Some(partial) = &end.partial {
-            let mut text = crate::svg_generator::hover_messages::event_dot_partial_scope_drop(
-                rap.name(), partial, false, end.box_contents_need_drop.is_some().then_some(end.box_has_allocation));
-            if end.effect == ScopeDrop::Empty && end.has_value {
-                // (One scope end: the exit's clause, then what the drop finds,
-                // without saying again that the place goes out of scope, which
-                // would read as a second, unconditioned scope end.)
-                let rest = text.strip_prefix(&format!("{n} goes out of scope. ")).map(str::to_owned).unwrap_or(text);
-                text = format!("{scope}; no payload remains to drop. {rest}");
-            }
-            return (text, end.effect.runs());
-        }
-    }
-    if generic && end.effect.runs() {
-        let held = match end.effect {
-            ScopeDrop::Remaining => format!("any initialized part remaining in {n}"),
-            _ => format!("any value still held by {n}"),
-        };
-        let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
-        return (format!("{scope}; {held} is dropped here if its concrete type needs drop{flag}"), true);
-    }
-    // (A Box whose contents left earlier, `return *b;`: the Box itself
-    // wasn't moved; only its allocation is freed, F024. Never the drop
-    // note's "(including the String it holds)": that String was moved.)
-    if end.payload_moved && end.effect.runs() && end.box_contents_need_drop.is_some() {
-        let hedge = crate::svg_generator::hover_messages::box_allocation_hedge(end.box_has_allocation);
-        return (format!("{scope}. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed"), true);
-    }
-    let (holds, rest) = crate::svg_generator::hover_messages::split_drop_note(note);
-    let res = noun(rap);
-    let detail = match end.effect {
-        ScopeDrop::Whole if end.may_have_empty_variant => format!("{scope}; any {res}{holds} in its active variant is dropped here{rest}"),
-        ScopeDrop::Whole => format!("{scope}; {n}'s {res}{holds} is dropped here{rest}"),
-        ScopeDrop::Conditional => format!("{scope}; {n}'s {res}{holds} is dropped here if it is initialized (a runtime drop flag decides){rest}"),
-        // (Only what is left: the drop note's "(including …)" names the
-        // whole value, and part of it is gone.)
-        ScopeDrop::Remaining => format!("{scope}; the initialized parts remaining in {n} are dropped here{rest}"),
-        ScopeDrop::ByPath => format!("{scope}; any {res}{holds} still held by {n} is dropped here{rest}"),
-        ScopeDrop::Empty if end.unassigned => format!("{scope}; no {res} is dropped because it has no initialized value"),
-        ScopeDrop::Empty if end.moved => match moved {
-            Some(reason) => format!("{scope}; no {res} is dropped{reason}"),
-            None => format!("{scope}; no {res} is dropped because its value was moved out"),
-        },
-        ScopeDrop::Empty => format!("{scope}; no payload remains to drop"),
-        ScopeDrop::Storage | ScopeDrop::ExitStorage => scope,
-    };
-    (detail, end.effect.runs())
 }
 
 fn arrow_row(arrow: &Arrow) -> usize {
@@ -16987,7 +16951,7 @@ fn render_with(
         // (Task A: each margin note's effects.)
         let mut note_identity: BTreeMap<(usize, String), MarkIdentity> = BTreeMap::new();
         let mut scope_targets = Vec::new();
-        for (local, name, end) in &body.drops.scope_notes {
+        for (local, name, place, end) in &body.drops.scope_notes {
             let Some((display_row, _)) = y_of(end.row) else { continue };
             // (R3: an end a left-out mark stated is its exit fold's.)
             if exit_folds.iter().any(|f| f.body == body.function.body.index && f.name == *name && f.ends.contains(end)) { continue; }
@@ -17021,18 +16985,30 @@ fn render_with(
             let split = matches!(exit, Some([_])) && body.tests_split(group.iter().copied());
             let merged = body.exit_merged(&group, split);
             let end = merged.as_ref().unwrap_or(end);
-            let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
-            // (The merged end says the place leaves its scope there, as the
-            // exit's dot does, `exit_scope_title`.)
-            let text = if merged.is_some() { format!("{} goes out of scope here; {}", styled_name_html(name), lower_first(&text)) } else { text };
+            // Exit dots and notes state the same ScopeEnd through one
+            // builder, including partial moves and the concrete type's drop note.
+            let exit_text = |end: &crate::facts::ScopeEnd| {
+                // (The column by its compiler place: a whole binding's note
+                // is its local's; a field column's, its column's.)
+                let ty = vd.state_table.column_value_type(body.function, place);
+                let whole = place.local == *local && place.projection.is_empty();
+                let note = if whole { body.model.drop_notes.get(local).cloned().unwrap_or_default() }
+                    else { body_cols.column_for_place(body.function.body, place).map(|r| r.drop_note()).unwrap_or_default() };
+                let moved = end.moved.then(|| body.drops.moved_site(Some(*local), name,
+                    end.effect_locations.iter().next().copied(), &source_to_panel)).flatten();
+                scope::exit_text(name, if ty.is_some_and(|t| t.resource) { "resource" } else { "value" },
+                    &note, end, ty.is_some_and(|t| t.needs_drop && t.reference.is_none()),
+                    body.drops.generic(Some(*local)), moved).0
+            };
+            let text = if end.site.is_some() { exit_text(end) }
+                else { scope::scope_text(name, end, body.drops.generic(Some(*local))) };
             let exit_words = |exit: Exit, end: &crate::facts::ScopeEnd| body.with_exit_test(body.exit_condition(exit, end.row, end.site.and_then(|s| body.exit_positions.get(&s).copied()),
                 *source_to_panel.get(&end.row).unwrap_or(&end.row), &BTreeSet::from([*local])), end, split);
             // (With the split, the ends that drop nothing say so under
             // their own test.)
             let empties: Vec<String> = match exit {
                 Some([exit]) if split => group.iter().filter(|e| !e.effect.runs()).map(|e| {
-                    let moved = e.moved.then(|| body.drops.moved_site(Some(*local), name, e.effect_locations.iter().next().copied(), &source_to_panel)).flatten();
-                    format!("{}, {}", exit_words(*exit, e), lower_first(&scope::nothing_dropped_text(name, e, moved)))
+                    format!("{}, {}", exit_words(*exit, e), lower_first(&exit_text(e)))
                 }).collect(),
                 _ => Vec::new(),
             };

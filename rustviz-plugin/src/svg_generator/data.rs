@@ -1308,11 +1308,11 @@ pub const NO_ELSE_LET_ARM: &str = "pattern unmatched";
 /// The clause an implicit-else arm label (`NO_ELSE_ARM`,
 /// `NO_ELSE_LET_ARM`) is said by ("If {it}", "the path where {it}"), or
 /// None for a written arm.
-pub fn no_else_case(label: &str) -> Option<&'static str> {
+pub fn no_else_case(label: &str) -> Option<&str> {
     match label {
         NO_ELSE_ARM => Some("the condition is false"),
         NO_ELSE_LET_ARM => Some("the pattern doesn't match"),
-        _ => None,
+        _ => label.strip_prefix("condition false: "),
     }
 }
 

@@ -221,6 +221,16 @@ fn parse(text: &str) -> (Vec<Label>, String, bool) {
         }
     }
     if labels.is_empty() {
+        let trimmed = no_period(&body);
+        if let Some(head) = trimmed.strip_suffix(" is false)") {
+            if let Some((text, condition)) = head.rsplit_once(" (on the path where ") {
+                labels.push(Label::Path(format!("condition false: {condition} is false")));
+                body = format!("{text}.");
+                suffix = true;
+            }
+        }
+    }
+    if labels.is_empty() {
         let trimmed = no_period(&body).to_owned();
         if let Some(head) = trimmed.strip_suffix(" path)") {
             if let Some(i) = head.rfind(" (on the ") {
@@ -255,7 +265,8 @@ fn render(note: &Note) -> String {
     // (D71.3: the path of an `if` without `else` is named by its clause,
     // after the written arms': "On the If let path and the path where the
     // pattern doesn't match: …"; alone, "If the pattern doesn't match: …".)
-    let no_else = paths.iter().find_map(|p| crate::svg_generator::data::no_else_case(p));
+    let cases: Vec<String> = paths.iter().filter_map(|p| crate::svg_generator::data::no_else_case(p).map(str::to_owned)).collect();
+    let no_else = (!cases.is_empty()).then(|| cases.join(" or "));
     let paths: Vec<String> = paths.iter().filter(|p| crate::svg_generator::data::no_else_case(p).is_none()).cloned().collect();
     let text = match (paths.as_slice(), phrases.as_slice(), no_else) {
         ([], [], Some(case)) if note.suffix => format!("{} (on the path where {case}).", no_period(&note.body)),

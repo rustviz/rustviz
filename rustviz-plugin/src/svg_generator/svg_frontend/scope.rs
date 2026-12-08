@@ -25,7 +25,7 @@ pub(crate) struct DropFacts {
     /// The bindings that share a display name (`same_name_bindings`).
     same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
     exit_positions: BTreeMap<crate::facts::Occurrence, (usize, usize)>,
-    pub(super) scope_notes: Vec<(Local, String, ScopeEnd)>,
+    pub(super) scope_notes: Vec<(Local, String, crate::facts::PlaceId, ScopeEnd)>,
     residuals: Vec<Residual>,
     /// The temporaries each temporary is moved into (`TempMove::into`) or
     /// is an operand of (an aggregate, `[x; 1]`), for `temp_chain`.
@@ -206,7 +206,7 @@ impl DropFacts {
             scope_notes: facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name).iter()
                 // (Not one only a call that never returns leads to.)
                 .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some() && !never_returning.cuts_all(&end.effect_locations))
-                .map(move |end| (c.local, c.name.clone(), end.clone()))).collect(),
+                .map(move |end| (c.local, c.name.clone(), c.place.clone(), end.clone()))).collect(),
         }
     }
 
@@ -338,17 +338,76 @@ pub(super) fn scope_text(name: &str, end: &ScopeEnd, generic: bool) -> String {
     text
 }
 
-/// vfix6: an exit's scope end that drops nothing, beside a sibling end of
-/// that exit that drops the value (`exit_group`): the value was moved out
-/// on this path (`moved`: where to), or it holds none.
-pub(super) fn nothing_dropped_text(name: &str, end: &ScopeEnd, moved: Option<String>) -> String {
+/// Describe the value on this cleanup edge, after drop elaboration.
+/// `needs_drop`: the place's MIR type has drop glue (the noun is the
+/// typed rap's resource proof). `generic`: the place's type has a type
+/// parameter, so whether a destructor runs depends on the concrete type.
+/// `moved`: where the value was moved to, when that is known
+/// (`DropFacts::moved_site`).
+/// Shared by the exit's dot and its note.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn exit_text(name: &str, res: &str, note: &str, end: &crate::facts::ScopeEnd, needs_drop: bool, generic: bool, moved: Option<String>) -> (String, bool) {
+    use crate::facts::ScopeDrop;
     use crate::svg_generator::hover_messages::styled_name_html;
     let n = styled_name_html(name);
-    match moved {
-        Some(reason) => format!("{n} goes out of scope here; nothing is dropped{reason}."),
-        None if end.moved => format!("{n} goes out of scope here; nothing is dropped because its value was moved out."),
-        None => format!("{n} goes out of scope here; nothing is dropped because it holds no value."),
+    let scope = format!("{n} goes out of scope here");
+    if !needs_drop {
+        return (scope, false);
     }
+    if end.fieldless_on_exit {
+        return (format!("{scope}; no payload remains to drop (the selected variant has no fields)"), false);
+    }
+    if end.empty_after_refinement {
+        return (format!("{scope}; no initialized resource remains to drop on this path"), false);
+    }
+    if matches!(end.effect, ScopeDrop::Remaining | ScopeDrop::Empty) {
+        if let Some(partial) = &end.partial {
+            let mut text = crate::svg_generator::hover_messages::event_dot_partial_scope_drop(
+                &name.to_owned(), partial, false, end.box_contents_need_drop.is_some().then_some(end.box_has_allocation));
+            if end.effect == ScopeDrop::Empty && end.has_value {
+                // (One scope end: the exit's clause, then what the drop finds,
+                // without saying again that the place goes out of scope, which
+                // would read as a second, unconditioned scope end.)
+                let rest = text.strip_prefix(&format!("{n} goes out of scope. ")).map(str::to_owned).unwrap_or(text);
+                text = format!("{scope}; no payload remains to drop. {rest}");
+            }
+            return (text, end.effect.runs());
+        }
+    }
+    if generic && end.effect.runs() {
+        let held = match end.effect {
+            ScopeDrop::Remaining => format!("any initialized part remaining in {n}"),
+            _ => format!("any value still held by {n}"),
+        };
+        let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
+        return (format!("{scope}; {held} is dropped here if its concrete type needs drop{flag}"), true);
+    }
+    // (A Box whose contents left earlier, `return *b;`: the Box itself
+    // wasn't moved; only its allocation is freed, F024. Never the drop
+    // note's "(including the String it holds)": that String was moved.)
+    if end.payload_moved && end.effect.runs() && end.box_contents_need_drop.is_some() {
+        let hedge = crate::svg_generator::hover_messages::box_allocation_hedge(end.box_has_allocation);
+        return (format!("{scope}. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed"), true);
+    }
+    let (holds, rest) = crate::svg_generator::hover_messages::split_drop_note(note);
+    let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
+    let detail = match end.effect {
+        ScopeDrop::Whole if end.may_have_empty_variant => format!("{scope}; any {res}{holds} in its active variant is dropped here{rest}"),
+        ScopeDrop::Whole => format!("{scope}; {n}'s {res}{holds} is dropped here{rest}"),
+        ScopeDrop::Conditional => format!("{scope}; {n}'s {res}{holds} is dropped here if it is initialized{flag}{rest}"),
+        // (Only what is left: the drop note's "(including …)" names the
+        // whole value, and part of it is gone.)
+        ScopeDrop::Remaining => format!("{scope}; the initialized parts remaining in {n} are dropped here{rest}"),
+        ScopeDrop::ByPath => format!("{scope}; any initialized {res}{holds} still held by {n} is dropped here{rest}"),
+        ScopeDrop::Empty if end.unassigned => format!("{scope}; no {res} is dropped because it has no initialized value"),
+        ScopeDrop::Empty if end.moved => match moved {
+            Some(reason) => format!("{scope}; no {res} is dropped{reason}"),
+            None => format!("{scope}; no {res} is dropped because its value was moved out"),
+        },
+        ScopeDrop::Empty => format!("{scope}; no payload remains to drop"),
+        ScopeDrop::Storage | ScopeDrop::ExitStorage => scope,
+    };
+    (detail, end.effect.runs())
 }
 
 /// A scope input and an effect occurrence (an `EffectId`'s, task A)
