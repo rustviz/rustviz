@@ -10,7 +10,7 @@ use rustc_middle::ty::{TyCtxt, TyKind};
 pub(super) struct Evidence {
     pub events: Vec<(usize, Ev)>,
     pub columns: BTreeMap<PlaceId, String>,
-    pub transfers: BTreeMap<String, Transfer>,
+    pub transfers: BTreeMap<Location, Transfer>,
     pub aggregates: BTreeSet<(Location, Local)>,
     pub closures: BTreeMap<Local, (Vec<String>, usize)>,
     pub initializer_rows: BTreeMap<Local, (usize, usize)>,
@@ -48,7 +48,7 @@ pub(super) struct Evidence {
     /// point of that row (`Borrows`, before and after each statement).
     pub borrowed_rows: BTreeMap<usize, BTreeSet<PlaceId>>,
     /// Calls (`{at:?}`) whose return value is itself a reference.
-    pub reference_results: BTreeSet<String>,
+    pub reference_results: BTreeSet<Location>,
     /// G1: the places, as the drawing names them (`o`, `p.kind`), whose
     /// type (through references and boxes) is an enum: nothing after them
     /// is a field (`o.0` for `Option<&mut String>`'s payload is E0609).
@@ -210,7 +210,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
             }
         }
         for b in members {
-            if b.at.and_then(|at| e.transfers.get(&format!("{at:?}"))).is_some_and(|t| e.is_whole_column(ctx, t)) {
+            if b.at.and_then(|at| e.transfers.get(&at)).is_some_and(|t| e.is_whole_column(ctx, t)) {
                 mark.forbidden.push(req("PART.F2", kind, "inside_whole", &[&var]));
             }
             // (Only a drop of this place, a part of it or a whole it is part
@@ -402,14 +402,14 @@ pub(super) fn arrow(body: &SingleBody, _arrow: &Arrow, rec: Option<&ArrowRecord>
                 }
             }
             continuing = ix.evidence.live_at_ends.iter().any(|(occ, live)|
-                r.at.as_deref() == Some(format!("{:?}", occ.at).as_str())
-                    && r.edge == occ.successor.map(|to| format!("{:?} -> {to:?}", occ.at))
+                r.at == Some(occ.at)
+                    && r.edge == occ.successor.map(|to| crate::facts::draw_model::MirEdge { from: occ.at, to })
                     && r.release_remaining.iter().any(|loan| live.contains(loan)));
         }
         if let Some(r) = rec.filter(|r| matches!(r.arrow, Arrow::Release { .. })) {
             if ix.evidence.still_live_ends.iter().any(|(occ, loan)| r.loan == Some(*loan)
-                && r.at.as_deref() == Some(format!("{:?}", occ.at).as_str())
-                && r.edge == occ.successor.map(|to| format!("{:?} -> {to:?}", occ.at))) {
+                && r.at == Some(occ.at)
+                && r.edge == occ.successor.map(|to| crate::facts::draw_model::MirEdge { from: occ.at, to })) {
                 mark.forbidden.push(req("REL.F3", kind, "released_as_fact", &[]));
             }
         }
@@ -772,7 +772,7 @@ impl Evidence {
                 places.extend(loans.get().iter().map(|l| PlaceId::new(tcx, bwf.borrow_set[l].borrowed_place())));
             }
             if let rustc_middle::mir::TerminatorKind::Call { destination, .. } = &data.terminator().kind {
-                if destination.ty(body, tcx).ty.is_ref() { out.reference_results.insert(format!("{:?}", body.terminator_loc(bb))); }
+                if destination.ty(body, tcx).ty.is_ref() { out.reference_results.insert(body.terminator_loc(bb)); }
             }
         }
         for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -800,7 +800,7 @@ impl Evidence {
                             .filter(|v| v.fields.len() == 1).map(|v| v.name.to_string());
                     } else if !matches!(step, ProjectionElem::Downcast(..)) { payload = None; }
                 }
-                out.transfers.insert(format!("{at:?}"), Transfer { place: PlaceId::new(tcx, p), compiler_place: format!("{p:?}"), payload });
+                out.transfers.insert(at, Transfer { place: PlaceId::new(tcx, p), compiler_place: format!("{p:?}"), payload });
             }
         }
         // The exact projection at a Copy/Move operand is retained above.
