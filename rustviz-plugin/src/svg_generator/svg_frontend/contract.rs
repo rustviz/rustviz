@@ -18,6 +18,7 @@
 //! model doesn't have (an aggregate's destination, per-leg definite
 //! occupancy) is no requirement: the record says so in `info`.
 
+use crate::facts::draw_model::{BranchId, Leg};
 use rustc_middle::mir::Location;
 use crate::row_space::RowOf;
 use std::cell::RefCell;
@@ -178,7 +179,7 @@ pub(crate) struct Mark {
     #[serde(skip)]
     pub ident: String,
     pub hash: Option<u64>,
-    pub leg: Option<String>,
+    pub leg: Option<Leg>,
     pub fn_line: usize,
     pub kinds: Vec<&'static str>,
     pub required: Vec<Req>,
@@ -883,7 +884,7 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
-fn reference_lender_words(ctx: &Ctx<'_>, leg: &str, row: usize) -> BTreeSet<String> {
+fn reference_lender_words(ctx: &Ctx<'_>, leg: &Leg, row: usize) -> BTreeSet<String> {
     super::reference_contents_at(ctx.place, leg, row).flatten().into_iter().flatten().map(|target|
         if target.caller { "<caller>".to_owned() } else { target.place.name.clone() }).collect()
 }
@@ -906,7 +907,7 @@ fn usable(p: &Permission) -> &'static str {
 /// in the drawn state `state`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stroke(
-    ctx: &Ctx<'_>, elem: &'static str, leg: &str, row: usize, source_end: usize, state: Option<&Permission>, shown: &State,
+    ctx: &Ctx<'_>, elem: &'static str, leg: &Leg, row: usize, source_end: usize, state: Option<&Permission>, shown: &State,
     lines: (usize, usize), hash: u64, inactive_label: Option<&str>,
 ) {
     let name = ctx.rap.name().clone();
@@ -1260,7 +1261,7 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
 /// contract's dot kinds (a dot can be several: a move and a scope end).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dot(
-    ctx: &Ctx<'_>, leg: &str, row: usize, line: usize, hash: u64, events: &[&'static str],
+    ctx: &Ctx<'_>, leg: &Leg, row: usize, line: usize, hash: u64, events: &[&'static str],
     locations: &BTreeSet<rustc_middle::mir::Location>, members: &[&ModelBoundary],
 ) {
     let name = ctx.rap.name().clone();
@@ -1734,11 +1735,11 @@ pub(super) fn dot(
         // (The joined branches: the ones the dot's join boundaries name,
         // else those joining on the row, the deferred value's join. Each
         // read as the place's own join cell, `PlaceBranch::join_cell`.)
-        let mut joined: Vec<&String> = members.iter().filter(|b| b.structure == "join").filter_map(|b| b.branch.as_ref()).collect();
+        let mut joined: Vec<&BranchId> = members.iter().filter(|b| b.structure == "join").filter_map(|b| b.branch.as_ref()).collect();
         if joined.is_empty() {
             joined = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row)).map(|(key, _)| key).collect();
         }
-        let joined_rows = |key: &String| ctx.body.branches.get(key).copied();
+        let joined_rows = |key: &BranchId| ctx.body.branches.get(key).copied();
         let state = joined.iter().find_map(|key| ctx.place.plan.branches.get(*key).and_then(|b| b.join_cell.as_ref()));
         if let Some(p) = state.filter(|p| p.has_value()) {
             let u = usable(p);

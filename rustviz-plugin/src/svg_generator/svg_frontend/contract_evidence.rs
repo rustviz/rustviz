@@ -1,5 +1,6 @@
 //! Extra compiler evidence for measurement. Nothing here selects or titles a
 //! drawing mark. Keep places and occurrences until a rule needs display words.
+use crate::facts::draw_model::Leg;
 use crate::row_space::RowOf;
 use super::*;
 use crate::facts::schema::{BodyFacts, Ev, Occurrence, PlaceId};
@@ -55,7 +56,7 @@ pub(super) struct Evidence {
     pub enum_paths: BTreeSet<String>,
 }
 
-pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &str, row: usize, length: usize) {
+pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &Leg, row: usize, length: usize) {
     use crate::facts::semantics::Occupancy;
     let kind = mark.kinds[0];
     let var = mark.var.clone();
@@ -78,7 +79,7 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
     // the union of every edge that enters it: borrowed if any of them is. Its
     // first row's cell is one incoming edge's alone, E0502 at a let-chain
     // `else`'s first line when only another test's edge holds the loan.)
-    let entering = ctx.place.boundaries.iter().find(|b| b.entry && b.row == row && b.leg == leg)
+    let entering = ctx.place.boundaries.iter().find(|b| b.entry && b.row == row && b.leg == *leg)
         .map(|b| b.entering.as_slice()).filter(|points| !points.is_empty());
     let unborrowed = |c: &Cell| c.lent.is_empty() && !c.may_lend;
     let first_unborrowed = match entering {
@@ -186,7 +187,7 @@ fn end_qualifiers(mark: &Mark, var: &str) -> Vec<String> {
     if mark.end_args.is_empty() { vec![var.to_owned()] } else { mark.end_args.clone() }
 }
 
-pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, members: &[&ModelBoundary], before: Option<&Cell>, after: Option<&Cell>) {
+pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, members: &[&ModelBoundary], before: Option<&Cell>, after: Option<&Cell>) {
     let kind = mark.kinds[0];
     let var = mark.var.clone();
     // (Every leg's cell on the row: a branch's arms each store a constant

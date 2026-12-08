@@ -1,6 +1,7 @@
 //! Copy receipts and returned operands, retaining their MIR occurrence and
 //! aggregate component. These are explanations on existing model boundaries;
 //! they do not introduce a second set of drawing events.
+use crate::facts::draw_model::Leg;
 use crate::row_space::RowOf;
 use super::*;
 use crate::facts::value_flow::{OperandEffect, ResultDestination, ReturnPart};
@@ -22,7 +23,7 @@ pub(crate) struct Transfer {
     #[serde(serialize_with = "location")]
     pub at: Location,
     pub row: usize,
-    pub leg: String,
+    pub leg: Leg,
     #[serde(serialize_with = "crate::facts::draw_model::serialize_optional_location")]
     pub producer: Option<Location>,
     pub proof: TransportProof,
@@ -940,7 +941,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             proof.final_at = Some(target_at);
             proof.store = body[target_at.block].statements.get(target_at.statement_index).and_then(|st|
                 if let StatementKind::Assign(a) = &st.kind { Some(PlaceId::new(tcx, a.0)) } else { None });
-            out.push(Transfer { proof, row: 0, leg: String::new(), producer: None, at, local: source.local, column, source: label.clone(),
+            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: source.local, column, source: label.clone(),
                 destination, how, reference: ty.is_ref() && !borrow, returned, source_side: true, alternative: false,
                 staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, copied_reference: None });
         }
@@ -971,7 +972,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                         let proof = TransportProof { read: Some(at), source: Some(PlaceId::new(tcx, p)),
                             store: Some(PlaceId::new(tcx, a.0)), ..Default::default() };
                         borrow_stores.push((a.0, at));
-                        out.push(Transfer { proof, row: 0, leg: String::new(), producer: None, at, local: a.0.local, column,
+                        out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: a.0.local, column,
                             source: contents, destination: referent, how: "holds", reference: false, returned: false,
                             source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
                     }
@@ -1030,7 +1031,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             for (source, destination, ty, proof) in parts {
             let alternative = proof.selected_by.is_some();
             let (source, copied_reference) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source, None) };
-            out.push(Transfer { proof, row: 0, leg: String::new(), producer: None, at, local: dest.local, column: column.clone(), source, destination,
+            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local, column: column.clone(), source, destination,
                 how: if returned { "return" } else if matches!(op, Some(Operand::Constant(_))) { "constant" }
                     else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { "move" },
                 reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference });
@@ -1063,7 +1064,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                             proof.final_at = Some(at);
                             let Some(source) = labels.place(from, at, BTreeSet::new()) else { continue };
                             let Some(destination) = labels.place(target, at, BTreeSet::new()) else { continue };
-                            out.push(Transfer { proof, row: 0, leg: String::new(), producer: None, at, local: dest.local,
+                            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local,
                                 column: column.clone(), source, destination, how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
                                 returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
                         }
@@ -1115,7 +1116,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 let mut proof = labels.proof(&arg.node, call);
                 proof.argument = Some(arg_slot);
                 proof.final_at = Some(call);
-                out.push(Transfer { proof, row: 0, leg: String::new(), producer, at: call, local: dest.local,
+                out.push(Transfer { proof, row: 0, leg: Leg::default(), producer, at: call, local: dest.local,
                     column: String::new(), source, destination, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
                     returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
             }
@@ -1150,7 +1151,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             for (source, target, part_ty, mut proof) in labels.vector_parts(call, &elements_of) {
                 // (Stored after a join: the producing call's path selects it.)
                 if at != call { proof.selected_by = Some(vec![call]); }
-                out.push(Transfer { proof, row: 0, leg: String::new(), producer: Some(call), at, local, column: column.clone(), source, destination: target,
+                out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at, local, column: column.clone(), source, destination: target,
                     how: if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(part_ty)) { "copy" } else { "move" },
                     reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
             }
@@ -1162,7 +1163,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             // The producer occurrence explains a staged result on its own
             // path. A join's binding span can start before that call runs.
             let staged = at != call;
-            out.push(Transfer { proof, row: 0, leg: String::new(), producer: Some(call), at: call, local,
+            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at: call, local,
                 column: if staged { String::new() } else { column }, source: crate::facts::draw_model::result_label(&callee), destination,
                 how: if local == RETURN_PLACE { "return" } else { "receipt" }, reference: ty.is_ref(), returned: local == RETURN_PLACE,
                 source_side: false, alternative: alternative && !staged, staged, occurrence: None, copied_reference: None });
@@ -1193,7 +1194,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 },
                 _ => TransportProof::default(),
             };
-            out.push(Transfer { proof, row: 0, leg: String::new(), producer: Some(iter.next), at: binding.at, local: binding.local, destination: column.clone(), column, source,
+            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(iter.next), at: binding.at, local: binding.local, destination: column.clone(), column, source,
                 how: match binding.access {
                     _ if iter.borrows_collection && ty.is_ref() && binding.derefs == 0 =>
                         if ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" },
@@ -1327,10 +1328,10 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         let own = &out[indices[0]].leg;
         let paths: Vec<_> = indices.iter().map(|&i| out[i].proof.selected_by.iter().flatten()
             .find_map(|&at| block_leg(at).filter(|leg| leg != own))).collect();
-        let arms = |leg: &str| leg.split('/').filter(|c| !c.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+        let arms = |leg: &Leg| leg.0.clone();
         let distinct = paths.iter().all(|p| p.as_ref().is_some_and(|p| p != own && arms(p).starts_with(&arms(own))))
             && paths.iter().enumerate().all(|(i, a)| paths.iter().skip(i + 1).all(|b| {
-                let (a, b) = (arms(a.as_deref().unwrap_or_default()), arms(b.as_deref().unwrap_or_default()));
+                let (a, b) = (arms(a.as_ref().unwrap_or(&Leg::default())), arms(b.as_ref().unwrap_or(&Leg::default())));
                 !a.starts_with(&b) && !b.starts_with(&a)
             }));
         if !distinct { continue; }

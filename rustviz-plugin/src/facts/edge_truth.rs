@@ -1,4 +1,5 @@
 //! Occurrence facts needed before combining marks on a source row.
+use crate::facts::draw_model::Leg;
 use super::*;
 use rustc_middle::mir::{Location, RETURN_PLACE};
 
@@ -7,7 +8,7 @@ pub(crate) struct ReturnPath {
     #[serde(skip)]
     pub at: Location,
     pub row: usize,
-    pub leg: String,
+    pub leg: Leg,
     #[serde(skip)]
     pub arguments: BTreeSet<Option<Local>>,
     /// agg4: the path is the store's own sample's, not the block's next

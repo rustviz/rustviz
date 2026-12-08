@@ -1243,3 +1243,31 @@ fn a_store_through_a_reference_changes_its_compiler_lenders() {
         assert!(draw_model::lender_columns(facts, std::iter::once(&PlaceId::local(rustc_middle::mir::RETURN_PLACE))).is_empty());
     });
 }
+
+#[test]
+fn typed_routes_keep_the_compilers_nested_branch_and_arm_ids() {
+    use super::draw_model::{arm_id, branch_key, leg_label, BranchId, Leg};
+    // Existing fixture: the inner if executes on one arm of the outer if.
+    // The compiler gives these distinct branch ids and nested sampled routes.
+    // No line, label, or formatted HIR id is a key.
+    with_fixture_body("nested_if_move_join", "main", |_, facts| {
+        let branches: BTreeMap<_, _> = facts.switches.iter().filter_map(|s| s.branch).map(|b| (b.local_id.as_u32(), b)).collect();
+        assert!(branches.len() >= 2);
+        for branch in branches.into_values() {
+            let typed: BranchId = branch_key(branch);
+            assert_eq!(typed.0, branch.local_id.as_u32());
+        }
+        let mut nested = false;
+        for sample in &facts.legs.samples {
+            let path: Leg = leg_label(&sample.leg);
+            let expected: Vec<_> = sample.leg.iter().map(|a| (a.branch.local_id.as_u32(), a.index)).collect();
+            assert_eq!(path.0.iter().map(|(b, i)| (b.0, *i)).collect::<Vec<_>>(), expected);
+            for (source, &(branch, index)) in sample.leg.iter().zip(&path.0) {
+                let arm = arm_id(source);
+                assert_eq!((arm.branch, arm.index), (branch, index));
+            }
+            nested |= path.len() >= 2;
+        }
+        assert!(nested, "the fixture must exercise a nested compiler route");
+    });
+}

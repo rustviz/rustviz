@@ -1,5 +1,6 @@
 //! Release semantics, resolved once at the fact's actual CFG occurrence.
 //! Display rows and intervals never prove that a holder is alive.
+use crate::facts::draw_model::{BranchId, Leg};
 use crate::row_space::RowOf;
 use super::*;
 use crate::facts::liveness::Liveness;
@@ -121,8 +122,8 @@ pub(crate) enum EndWhy {
 /// internal test) has no path: nothing is said about it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct PathId {
-    /// The branch, keyed as leg labels key it (`{:?}` of its local id).
-    pub branch: String,
+    /// The body-local compiler branch identity.
+    pub branch: BranchId,
     pub arm: usize,
     pub kind: PathKind,
     /// A `Chain` path's words ("`c` is true"): the test the part runs after.
@@ -405,7 +406,7 @@ pub(crate) fn in_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path:
     let mut chain = None;
     for (id, node) in tcx.hir_parent_iter(body.location_to_hir_id(at)) {
         if chain.is_none() {
-            if format!("{:?}", id.local_id) == path.branch { chain = Some(id); }
+            if crate::facts::draw_model::branch_key(id) == path.branch { chain = Some(id); }
             continue;
         }
         let Node::Expr(e) = node else { return false };
@@ -525,7 +526,7 @@ pub(crate) enum EndEndpoint {
 pub(crate) struct Rejoin {
     pub row: usize,
     /// `draw_model::branch_key` of the branch it joins, when it is one.
-    pub branch: Option<String>,
+    pub branch: Option<BranchId>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -565,7 +566,7 @@ pub(crate) struct EndOccurrence {
     pub conditional: bool,
     pub sample: usize,
     pub row: usize,
-    pub leg: String,
+    pub leg: Leg,
     pub folded: bool,
     pub qualify_path: bool,
     pub order: (usize, usize, u8),
@@ -1176,7 +1177,7 @@ pub(super) fn resolve<'tcx>(
         fieldless: ev.fieldless_operand.clone(), call_return,
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
-        sample, row, leg: String::new(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None })
+        sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None })
 }
 
 /// nfix1 (F3): whether the signature makes the caller keep the loan a
