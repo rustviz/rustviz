@@ -858,7 +858,7 @@ fn holders(ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
             let written = with_index(ctx.body.function.body, |ix| ix.vars.iter().any(|v| v.name == lent.holder)
                 && !ix.evidence.iterator_items.contains(&lent.holder)).unwrap_or(false);
             out.insert(if names.contains(&holder) || written { holder } else { "<iterator>".to_owned() });
-        } else if let Some(region) = info.and_then(|i| i.region_holder.as_deref()) {
+        } else if let Some(region) = info.and_then(|i| i.region_holder.as_ref().and_then(|p| i.place_wording(p))) {
             out.insert(crate::expr_visitor_utils::display_text(region));
         } else if let Some(h) = endpoint(&lent.holder) {
             out.insert(h);
@@ -1104,7 +1104,7 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
     own_mark: &dyn Fn(&crate::facts::draw_model::EndHolder) -> bool) {
     if with_index(body.function.body, |ix| ix.evidence.unrun_blocks.contains(&end.occurrence.at.block)).unwrap_or(false) { return; }
     end_path_requirements(body, end, m, kind);
-    if let Some(region) = &end.region_holder {
+    if let Some(region) = end.region_holder.as_ref().and_then(|p| body.model.place_wording(p)) {
         m.required.push(req("REL.C3", kind, "region_end", &[region]));
     }
     let protocol = with_index(body.function.body, |ix| ix.evidence.protocol_calls.contains(&end.occurrence.at)).unwrap_or(false);
@@ -1457,7 +1457,7 @@ pub(super) fn dot(
                         Ok(h) if h.contains('|') => {
                             // (This place is one of them: the mark is its own, and what it
                             // owes is the others. C28: not the literal union `x|y`.)
-                            let current = super::current_holders(ctx.table, ctx.body.function, &h, &BTreeSet::from([*loan]))
+                            let current = super::current_holders(ctx.body, ctx.table, ctx.body.function, &h, &BTreeSet::from([*loan]))
                                 .into_iter().filter(|holder| *holder != var).collect::<Vec<_>>().join("|");
                             if !current.is_empty() { m.required.push(req("LEND.R2", kind, "name", &[&current])) }
                         }
@@ -1476,7 +1476,7 @@ pub(super) fn dot(
                             // signature ties the result to the lender, so the lender stays
                             // borrowed while that place is in use, P12 and D23.)
                             let keeper = ctx.table.loan(ctx.body.function, *loan).filter(|_| why == "deref").and_then(|info|
-                                info.direct_holders.iter().chain(&info.via_call).find(|h| !h.ends_with("()") && !h.starts_with('<')))
+                                info.direct_holders.iter().chain(&info.via_call).find_map(|h| info.place_wording(h)))
                                 .and_then(|h| endpoint(h)).filter(|k| *k != var);
                             if let Some(keeper) = keeper { m.required.push(req("LEND.R2", kind, "name", &[&keeper])) }
                         }
@@ -1617,12 +1617,12 @@ pub(super) fn dot(
                         // loan's one binding; several former holders don't
                         // say which kept it here.)
                         let ever = ctx.table.loan(ctx.body.function, end.loan).map(|info| info.holders.clone()).unwrap_or_default();
-                        let live: Vec<String> = ever.iter().filter(|n| end.holders.iter().any(|h| h.live && h.place.name == **n)).cloned().collect();
+                        let live: Vec<String> = ever.iter().filter(|p| end.holders.iter().any(|h| h.live && h.place.id() == **p)).filter_map(|p| ctx.body.model.place_wording(p).map(str::to_owned)).collect();
                         // (Not a binding never bound on the end's path: the `else`
                         // of `if let Some(x) = v.first()`, where the call's
                         // borrow ends, below.)
                         let scrutinee = end.holders.is_empty() && ctx.body.scrutinee_loans.contains_key(&end.loan);
-                        let bound: Vec<String> = ever.iter().filter(|h| !scrutinee && super::bound_on_path(ctx.body, h, &end.leg)).cloned().collect();
+                        let bound: Vec<String> = ever.iter().filter(|h| !scrutinee && super::bound_place_on_path(ctx.body, h, &end.leg)).filter_map(|p| ctx.body.model.place_wording(p).map(str::to_owned)).collect();
                         let unbound = !ever.is_empty() && bound.is_empty();
                         let ever = bound;
                         let kept = if !live.is_empty() { live } else if end.holders.is_empty() && ever.len() == 1 { ever } else { Vec::new() };
@@ -1966,7 +1966,8 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
                 // lender's end keeps the hedge, as the renderer's
                 // `possible_lenders`.)
                 let end_row = body.model.records_of(arrow).flat_map(|r| &r.ends).map(|&i| body.model.ends[i].row).next();
-                let alternatives = end_row.is_some_and(|r| !super::single::possible_lenders(body, table, holder, false, r, true).is_empty());
+                let holder_places: Vec<_> = live.iter().map(|h| h.place.id()).collect();
+                let alternatives = end_row.is_some_and(|r| !super::single::possible_lenders(body, table, holder, &holder_places, false, r, true).is_empty());
                 if held && !alternatives { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
             }
         }
@@ -2173,7 +2174,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
             for d in &mut destinations {
                 if d.contains('|') && !loans.is_empty() {
-                    *d = super::current_holders(table, body.function, d, &loans).join("|");
+                    *d = super::current_holders(body, table, body.function, d, &loans).join("|");
                 }
             }
             destinations.sort();
@@ -2456,7 +2457,7 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     let mut lender_names: Vec<String> = lenders.iter().map(|(_, n)| n.clone()).collect();
     if !lender_names.is_empty() {
         lender_names.extend(ends.iter().flat_map(|&i| &body.model.ends[i].lent_columns).filter_map(|c| endpoint(c)));
-        lender_names.extend(loan.and_then(|l| table.loan(body.function, l)).into_iter().flat_map(|i| &i.columns).filter_map(|c| endpoint(c)));
+        lender_names.extend(loan.and_then(|l| table.loan(body.function, l)).into_iter().flat_map(|i| &i.columns).filter_map(|p| body.model.place_model(p)).filter_map(|p| endpoint(&p.name)));
         // (A loan through a reference, `Lender::Deref`: the columns its end
         // frees, the places that reference reaches, as the end's sample
         // attaches them.)

@@ -284,6 +284,8 @@ pub struct StoredBorrow {
 
 #[derive(Debug, Clone)]
 pub struct RefData {
+  /// Exact compiler holder, retained with a retired or projected slot.
+  pub holder_place: Option<crate::facts::PlaceId>,
   /// The holder declaration, retained when this slot leaves the active column.
   pub local: Option<Local>,
   pub lender: ResourceTy, // who this reference borrowed from
@@ -408,6 +410,15 @@ impl BodyRaps {
     }
     self.earlier.get(&local).map(|(rd, _)| rd).filter(|rd| rd.rap.name() == column)
       .or_else(|| self.earlier_fields.get(&(local, column.to_owned())))
+  }
+
+  /// Read the compiler identity already attached to column registration.
+  /// A member's registered owner supplies its local; no path text is parsed.
+  pub(crate) fn compiler_place(&self, facts: Option<&crate::facts::BodyFacts>, name: &str) -> Option<crate::facts::PlaceId> {
+    let registered = self.columns.get(name);
+    let local = self.local(name).or_else(|| registered.and_then(|r| r.rap.scope_local().or(r.local)))
+      .or_else(|| registered.filter(|r| r.rap.is_member()).and_then(|r| self.struct_locals.get(&r.rap.get_owner()).copied()))?;
+    facts?.registered_place(local, name).cloned()
   }
 
   pub(crate) fn path_loan<'a>(&'a self, rd: &RapData, loans: &'a HashMap<String, RefData>) -> Option<&'a RefData> {
@@ -1846,7 +1857,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       return;
     }
     self.retire_loan(&name, line_num);
-    self.borrow_map.insert(name.clone(), RefData { local: self.raps.local(&name), lender: lender.clone(), assigned_at: line_num, lifetime: line_num, ref_mutability: ref_mutability, aliasing: alia, static_lender: None, borrow_span: None, indexed_span: None, loan_line: None, co_lenders: Vec::new(), lender_muts: Vec::new(), through: Vec::new() });
+    self.borrow_map.insert(name.clone(), RefData { holder_place: self.raps.compiler_place(self.body_facts, &name), local: self.raps.local(&name), lender: lender.clone(), assigned_at: line_num, lifetime: line_num, ref_mutability: ref_mutability, aliasing: alia, static_lender: None, borrow_span: None, indexed_span: None, loan_line: None, co_lenders: Vec::new(), lender_muts: Vec::new(), through: Vec::new() });
   }
   /// A variable named `name` declared on `line` takes over the column
   /// of an earlier one of that name, which is out of scope by now
@@ -2543,6 +2554,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
           loan.lifetime = loan.lifetime.max(line_num);
         }
         loan.local = self.raps.local(dest.name());
+        loan.holder_place = self.raps.compiler_place(self.body_facts, dest.name());
         self.borrow_map.insert(dest.name().clone(), loan);
       }
       let ev_id = *self.unique_id;
@@ -3430,6 +3442,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
             _ => None,
           };
           self.borrow_map.insert(name.to_owned(), RefData {
+            holder_place: self.raps.compiler_place(self.body_facts, &name),
             local: self.raps.local(&name),
             lender: l,
             assigned_at: line,
@@ -4170,7 +4183,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
           title.push_str(". Interior mutability lets the call change data reached through the receiver");
         }
         // Origins and liveness must agree at every lowering of the call.
-        let mut loans = facts.loans.iter().filter(|loan| loan.direct_holders.contains(&source.column)
+        let mut loans = facts.loans.iter().filter(|loan| facts.registered_place(source.local, &source.column).is_some_and(|p| loan.direct_holders.contains(p))
           && records.iter().all(|call| call.receiver_loans.contains(&loan.loan)));
         if let Some(loan) = loans.next().filter(|_| loans.next().is_none()) {
           if let Some(lender) = loan.lender_local.and_then(|local| self.raps.place(local, &loan.lender)) {
@@ -8085,9 +8098,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       if holder {
         self.mark_holder(&fname);
         let line = expr_to_line(&init, &self.tcx);
+        let holder_place = self.raps.compiler_place(self.body_facts, &fname);
         let local = self.raps.local(&fname);
         self.borrow_map.insert(fname, RefData {
-          local,
+          holder_place,
+      local,
           lender,
           assigned_at: line,
           lifetime: line,
@@ -8148,8 +8163,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     self.mark_holder(&name);
     let lender = lenders.remove(0);
     let aliasing = get_aliasing_data(&lender, &self.borrow_map);
+    let holder_place = self.raps.compiler_place(self.body_facts, &name);
     let local = self.raps.local(&name);
     self.borrow_map.insert(name, RefData {
+      holder_place,
       local,
       lender,
       assigned_at: line,
@@ -8447,6 +8464,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       _ => None,
     };
     self.borrow_map.insert(name.clone(), RefData {
+      holder_place: self.raps.compiler_place(self.body_facts, &name),
       local: self.raps.local(&name),
       lender,
       assigned_at: line,
@@ -8619,7 +8637,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         let local = self.raps.root_local(r.name());
         local.is_none() || facts.loans.iter().any(|loan| {
           loan.lender_local == local && slot.loans.contains(&loan.loan)
-            && (loan.lender == *r.name() || loan.columns.contains(r.name()))
+            && (loan.lender == *r.name() || r.fact_place(facts).is_some_and(|p| loan.columns.contains(p)))
         })
       }
       _ => true,
@@ -8895,7 +8913,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       let Some(local) = loan.lender_local else { continue };
       let name = loan.through.as_deref().unwrap_or(&loan.lender);
       let Some(lender) = self.raps.place(local, name)
-        .or_else(|| loan.part_of.iter().find_map(|column| self.raps.place(local, column))) else { continue };
+        .or_else(|| loan.part_of.iter().find_map(|p| self.raps.place(p.local, &facts.column(p)?.name))) else { continue };
       let from = ResourceTy::Value(lender.rap.clone());
       let via = BorrowVia {
         func: seg.ident.as_str().to_owned(), lenders: Vec::new(), also_unnamed: false,
@@ -8931,9 +8949,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         _ if self.raps.contains_key(&loan.lender) => &loan.lender,
         // A field inside an element (`p2.0[0].0`) has no column of its own.
         // The loan restricts the columns that contain it; the first is drawn.
-        (None, _) if loan.part_of.iter().any(|c| self.raps.contains_key(c)) => loan.part_of.iter().find(|c| self.raps.contains_key(*c)).unwrap(),
+        (None, _) if loan.part_of.iter().any(|p| facts.column(p).is_some_and(|c| self.raps.place(p.local, &c.name).is_some())) =>
+          &loan.part_of.iter().find_map(|p| facts.column(p).filter(|c| self.raps.place(p.local, &c.name).is_some())).unwrap().name,
         (Some(through), _) => through,
-        (None, "caller") => match loan.direct_holders.first() { Some(param) => param, None => continue },
+        (None, "caller") => match loan.first_direct_holder().and_then(|p| facts.column(p)) { Some(column) => &column.name, None => continue },
         _ => &loan.lender,
       };
       // A caller loan describes the incoming reference. Its use through a
@@ -8993,9 +9012,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       }
       None => {
         let aliasing = get_aliasing_data(&lenders[0], &self.borrow_map);
+        let holder_place = Some(receiver.place.id());
         let local = Some(Local::from_usize(receiver.place.local));
         self.borrow_map.insert(name.clone(), RefData {
-          local,
+          holder_place,
+      local,
           lender: lenders[0].clone(),
           assigned_at: line,
           lifetime: line,
@@ -9109,9 +9130,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         // the refactor: borrow stored in this field outlives the
         // statement, so stretch the loan to the enclosing scope so
         // the ref-line trapezoid actually has a non-degenerate range.
+        let holder_place = self.raps.compiler_place(self.body_facts, &field_name);
         let local = self.raps.local(&field_name);
         self.borrow_map.insert(field_name, RefData {
-          local,
+          holder_place,
+      local,
           lender: ref_lender.clone(),
           assigned_at: site.assigned_at,
           lifetime: site.scope,
@@ -10909,7 +10932,7 @@ pub fn addr_of_scrutinee_borrow(&mut self, scrutinee: &'tcx Expr<'tcx>, pat: &'t
     let body = self.body_facts?;
     let mut matching = self.effects.get(&span.with_parent(None))?.iter().filter_map(|(_, ev)| match &ev.fact {
       crate::facts::Fact::Borrow { loan, .. } => body.loans.iter().find(|l| l.loan == *loan
-        && l.through.is_none() && l.holders.contains(binding.name())
+        && l.through.is_none() && binding.fact_place(body).is_some_and(|p| l.holders.contains(p))
         && matches!(from, ResourceTy::Value(r) if *r.name() == l.lender)),
       _ => None,
     });
@@ -13110,7 +13133,7 @@ pub fn print_out_of_scope(&mut self){
       *e = (*e).max(r.until);
     }
     for (k, rd) in arm_loans {
-      let loans: Vec<usize> = ix.as_ref().map(|ix| ix.loans_held_by(&k, self.raps.get(k.as_str()).is_some_and(|r| r.rap.is_ref())).into_iter()
+      let loans: Vec<usize> = ix.as_ref().map(|ix| ix.loans_held_by(rd.holder_place.as_ref(), self.raps.get(k.as_str()).is_some_and(|r| r.rap.is_ref())).into_iter()
         .filter(|l| l.line == rd.assigned_at && !claimed.get(&k).is_some_and(|c| c.contains(&l.loan)) && ix.lends(l, &rd.lender.real_name()))
         .map(|l| l.loan).collect()).unwrap_or_default();
       claimed.entry(k.clone()).or_default().extend(loans.iter().copied());
@@ -13119,7 +13142,7 @@ pub fn print_out_of_scope(&mut self){
     }
     for r in retired {
       // (Its loans are those taken before the later variable is declared.)
-      let loans: Vec<usize> = ix.as_ref().map(|ix| ix.loans_held_by(&r.name, self.raps.get(r.name.as_str()).is_some_and(|r| r.rap.is_ref())).into_iter()
+      let loans: Vec<usize> = ix.as_ref().map(|ix| ix.loans_held_by(r.data.holder_place.as_ref(), self.raps.get(r.name.as_str()).is_some_and(|r| r.rap.is_ref())).into_iter()
         .filter(|l| !claimed.get(&r.name).is_some_and(|c| c.contains(&l.loan)) && l.line < r.until)
         // (Not one the later variable holds as its own.)
         .filter(|l| { let e = ix.holder_end(&r.name, &[l.loan], (r.until, usize::MAX)); e.gives_back.is_none() && e.stops.is_none() })
@@ -13133,12 +13156,12 @@ pub fn print_out_of_scope(&mut self){
     current.sort_by(|a, b| a.0.cmp(&b.0));
     for (k, rd) in current {
       let from = later_from.get(&k).copied().unwrap_or(0);
-      let mut held: Vec<&crate::facts::schema::LoanInfo> = ix.as_ref().map(|ix| ix.loans_held_by(&k, self.raps.get(k.as_str()).is_some_and(|r| r.rap.is_ref())).into_iter()
+      let mut held: Vec<&crate::facts::schema::LoanInfo> = ix.as_ref().map(|ix| ix.loans_held_by(rd.holder_place.as_ref(), self.raps.get(k.as_str()).is_some_and(|r| r.rap.is_ref())).into_iter()
         .filter(|l| !claimed.get(&k).is_some_and(|c| c.contains(&l.loan))).collect()).unwrap_or_default();
       // A pattern's binding moved out of a value holding the borrow (`if
       // let Some(x) = y`) holds what y held.
       if held.is_empty() {
-        held = ix.as_ref().map(|ix| ix.loans_reaching(&k).into_iter()
+        held = ix.as_ref().map(|ix| rd.holder_place.as_ref().into_iter().flat_map(|p| ix.loans_reaching(p))
           .filter(|l| !claimed.get(&k).is_some_and(|c| c.contains(&l.loan))).collect()).unwrap_or_default();
       }
       // A loan taken into k before k got its current value (`r = &s;` in
@@ -13146,7 +13169,7 @@ pub fn print_out_of_scope(&mut self){
       // new value still holds it (`m = if c { &mut t } else { m };`).
       if held.iter().any(|l| l.line >= rd.assigned_at) {
         let renewed = ix.as_ref().map(|ix| ix.renewed_at(&k, rd.assigned_at)).unwrap_or_default();
-        held.retain(|l| l.line >= rd.assigned_at || l.direct_holders.first() != Some(&k) || renewed.contains(&l.loan));
+        held.retain(|l| l.line >= rd.assigned_at || l.first_direct_holder().is_none_or(|p| rd.holder_place.as_ref() != Some(p)) || renewed.contains(&l.loan));
       }
       let ended = self.drawn_references.ended_before_install(rd.borrow_span, self.mir_body, &self.reference_effects);
       let loans: Vec<usize> = held.into_iter().map(|l| l.loan).filter(|id| !ended.contains(id)).collect();
@@ -13154,7 +13177,7 @@ pub fn print_out_of_scope(&mut self){
       slots.push(Slot { key: k, rd, rows: (from, usize::MAX), arm: false });
     }
 
-    let slot_keys: Vec<String> = slots.iter().map(|s| s.key.clone()).collect();
+    let slot_keys: Vec<crate::facts::PlaceId> = slots.iter().filter_map(|s| s.rd.holder_place.clone()).collect();
     // Array elements can share a region while carrying distinct references.
     // Use the compiler's holder places for these releases. A release with
     // no named holder is drawn on the lender's column only.
@@ -13230,7 +13253,7 @@ pub fn print_out_of_scope(&mut self){
         // (A temporary k borrows, `im = &mut w.iter_mut()`, borrows l in
         // turn: k holds that loan too.)
         if mine.iter().any(|id| info(id).is_some_and(|f| f.source == "temporary")) {
-          let more: Vec<usize> = ix.loans_reaching(&slot.key).into_iter()
+          let more: Vec<usize> = slot.rd.holder_place.as_ref().into_iter().flat_map(|p| ix.loans_reaching(p))
             .filter(|f| f.source != "temporary" && !mine.contains(&f.loan) && !claimed.get(&slot.key).is_some_and(|c| c.contains(&f.loan)) && ix.lends(f, &l.real_name()))
             .map(|f| f.loan).collect();
           mine.extend(more);
@@ -13238,7 +13261,7 @@ pub fn print_out_of_scope(&mut self){
         // (Or that k holds through what it holds: `v = if c { let r = &mut
         // a; vec![r] } else { .. }` keeps r's loan of a in v.)
         if mine.is_empty() && !loans.is_empty() {
-          mine = ix.loans_reaching(&slot.key).into_iter()
+          mine = slot.rd.holder_place.as_ref().into_iter().flat_map(|p| ix.loans_reaching(p))
             .filter(|f| !claimed.get(&slot.key).is_some_and(|c| c.contains(&f.loan)) && ix.lends(f, &l.real_name()))
             .map(|f| f.loan).collect();
         }
@@ -13267,7 +13290,7 @@ pub fn print_out_of_scope(&mut self){
           // that ends on its own if another slot gives them back later.
           // Not `r8`'s old loan of h after `mem::swap(&mut r7, &mut r8)`.)
           let through_l: Vec<usize> = loans.iter().copied()
-            .filter(|id| info(id).is_some_and(|f| f.holders.iter().any(|h| crate::borrow_ends::names_match(&l.real_name(), h))))
+            .filter(|id| info(id).is_some_and(|f| l.fact_place(ix.facts).is_some_and(|p| f.holders.iter().any(|h| p.contains(h) || h.contains(p)))))
             .collect();
           for id in &through_l {
             given_back.entry(*id).or_default().push((l.real_name(), slot.rd.lifetime, slot.key.clone()));
@@ -13302,7 +13325,7 @@ pub fn print_out_of_scope(&mut self){
           // reference parameter k took a copy of, `vr.push(r)`: the facts
           // track no loan of a caller's borrow into k.)
           let caller_ref = own_column && {
-            let mut own = ix.facts.loans.iter().filter(|f| f.direct_holders.iter().any(|h| *h == l.real_name())).peekable();
+            let mut own = ix.facts.loans.iter().filter(|f| l.fact_place(ix.facts).is_some_and(|p| f.direct_holders.contains(p))).peekable();
             own.peek().is_some() && own.all(|f| f.source == "caller")
           };
           let end = if (loans.is_empty() && i == 0) || (i > 0 && caller_ref) { End::Arrow(slot.rd.lifetime) } else { End::None };
@@ -13340,7 +13363,7 @@ pub fn print_out_of_scope(&mut self){
           // The collection can hold it for longer than this binding is live.
           _ if all_static && matches!(l, ResourceTy::Anonymous)
             && self.raps.get(&slot.key).is_some_and(|r| r.rap.is_ref())
-            && mine.iter().all(|id| info(id).is_some_and(|f| !f.direct_holders.contains(&slot.key))) => {
+            && mine.iter().all(|id| info(id).is_some_and(|f| !slot.rd.holder_place.as_ref().is_some_and(|p| f.direct_holders.contains(p)))) => {
             let last = slot.rd.local.and_then(|l| self.local_last_live_line(l, (slot.rd.assigned_at, slot.rows.1)));
             (End::Arrow(last.unwrap_or(slot.rd.assigned_at)), None)
           }
@@ -13358,7 +13381,7 @@ pub fn print_out_of_scope(&mut self){
           // until Q6's per-iteration ends are drawn, #1864.)
           // (Not the parameter itself, `list` returned through `largest`:
           // its borrow doesn't end in this body.)
-          (None, _, Some(_)) if !mine.iter().any(|id| info(id).is_some_and(|f| f.source == "caller" && f.direct_holders.first() == Some(&slot.key))) => {
+          (None, _, Some(_)) if !mine.iter().any(|id| info(id).is_some_and(|f| f.source == "caller" && f.first_direct_holder().is_some_and(|p| slot.rd.holder_place.as_ref() == Some(p)))) => {
             let at = e.last_held.unwrap_or(slot.rd.lifetime);
             let at = ix.loops.iter().filter(|(h, c)| *h <= slot.rd.assigned_at && slot.rd.assigned_at <= *c && at <= *c)
               .map(|(_, c)| *c).min().unwrap_or(at);
@@ -13436,8 +13459,8 @@ pub fn print_out_of_scope(&mut self){
         let holder_stops = e.stops.filter(|_| matches!(l, ResourceTy::Value(_)) && !ix.part_taken_from(&slot.key)
           && self.raps.get(&slot.key).is_some_and(|r| !r.rap.is_ref() && r.rap.holds_borrow())
           && mine.iter().all(|id| ix.facts.loans.iter().any(|f| f.loan == *id
-            && f.via_call.iter().any(|h| crate::borrow_ends::names_match(&slot.key, h))
-            && !f.direct_holders.iter().any(|h| crate::borrow_ends::names_match(&slot.key, h)))));
+            && slot.rd.holder_place.as_ref().is_some_and(|p| f.via_call.iter().any(|h| p.contains(h) || h.contains(p)))
+            && !slot.rd.holder_place.as_ref().is_some_and(|p| f.direct_holders.iter().any(|h| p.contains(h) || h.contains(p))))));
         ends.push(Pending { lender: l.clone(), end, loans: mine, own, holder_stops, walk: false });
       }
       // Several lenders in the source order of their borrows (`t = if c {
@@ -13776,7 +13799,7 @@ pub fn print_out_of_scope(&mut self){
           End::Own(row) if from_ro.is_mutref() && !lender.is_ref() && facts.is_some_and(|facts| {
             let [id] = loans.as_slice() else { return false };
             let Some(parent) = facts.loans.iter().find(|l| l.loan == *id && l.kind == "mut"
-              && l.lender == lender.real_name() && l.via_call.contains(k)) else { return false };
+              && l.lender == lender.real_name() && from_ro.fact_place(facts).is_some_and(|p| l.via_call.contains(p))) else { return false };
             let mut ends = facts.rows.iter().flat_map(|r| r.facts.iter().map(move |e| (r.line, e)))
               .filter(|(_, e)| matches!(e.fact, crate::facts::Fact::BorrowEnd { loan, .. } if loan == parent.loan));
             ends.next().is_some_and(|(line, edge)| line == row && ends.next().is_none()

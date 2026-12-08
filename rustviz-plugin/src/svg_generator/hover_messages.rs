@@ -4984,7 +4984,8 @@ pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, 
 /// loans on different incoming paths.
 pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option<&StaticLender>,
     of_ref_var: bool, loan: Option<&crate::facts::LoanInfo>, kind: Option<&str>,
-    payload: Option<&(String, &'static str)>, named_end: Option<bool>) -> String {
+    payload: Option<&(String, &'static str)>, named_end: Option<bool>,
+    from_places: &[crate::facts::PlaceId], to_places: &[crate::facts::PlaceId]) -> String {
     let holder = styled_name_html(&from.name());
     if from.is_same_underlying(to) {
         if let Some(lender) = static_lender {
@@ -4997,7 +4998,7 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
         return format!("{holder}'s {kind} borrow of the value inside {parent} ends. This borrow no longer restricts access to {parent}");
     }
     let column = styled_name_html(&to.name());
-    let box_payload = loan.is_some_and(|l| l.box_payload && l.whole.contains(&to.name()) && l.lender != to.name());
+    let box_payload = loan.is_some_and(|l| l.box_payload && to_places.iter().any(|p| l.whole.contains(p)) && l.lender != to.name());
     let place = match loan {
         Some(l) if of_ref_var && l.lender == to.name() => crate::facts::place_wording::reference_slot(&column),
         Some(l) if to.is_ref() && l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()) =>
@@ -5013,8 +5014,8 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
         let temporary = l.temp_borrow.filter(|(binding, _)| l.issuance_path.is_empty()
             && from.extract_rap().and_then(|r| r.ref_local()) == Some(*binding)
             && l.lender_local.is_some() && to.extract_rap().and_then(|r| r.owner_local()) == l.lender_local);
-        let named = (l.direct_holder.as_deref() == Some(&from.name())
-            || l.kind == "unique" && l.direct_holders.contains(&from.name()))
+        let named = from_places.iter().any(|p| l.direct_holder.as_ref() == Some(p)
+                || l.kind == "unique" && l.direct_holders.contains(p))
             && (l.lender == to.name() || l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()));
         if l.runs && l.issued_on.is_none() && (temporary.is_some() || named) {
             let plain = temporary.map_or_else(|| of_ref_var || crate::svg_generator::data::holds_copy_value(to), |(_, glue)| !glue);
@@ -5024,7 +5025,7 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
         }
         let same_owner = to.extract_rap().and_then(|r| r.scope_local())
             .is_some_and(|local| l.lender_local == Some(local));
-        if l.runs && same_owner && l.whole.contains(&to.name()) && named_end == Some(true)
+        if l.runs && same_owner && to_places.iter().any(|p| l.whole.contains(p)) && named_end == Some(true)
         {
             let path = if l.issued_on.is_some() || !l.issuance_path.is_empty() {
                 "On this path, "
@@ -5039,7 +5040,7 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
     // (lfQ, 1888: a reference slot's possible end states only the slot's
     // restriction. The slot's reference was never moved into the holder,
     // and the movement clause is per-kind boilerplate (teaching contract §2).)
-    if named_end == Some(false) && !of_ref_var && loan.is_some_and(|l| l.runs && l.whole.contains(&to.name()))
+    if named_end == Some(false) && !of_ref_var && loan.is_some_and(|l| l.runs && to_places.iter().any(|p| l.whole.contains(p)))
     {
         let value = held(of_ref_var || crate::svg_generator::data::holds_copy_value(to));
         title.push_str(&format!(". Ending the borrow doesn't move the {value}"));

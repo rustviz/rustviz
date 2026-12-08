@@ -9223,7 +9223,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // scrutinee directly. MIR borrows the slot before the arm begins.
           let loan = inline.then(|| self.loan_at_span(guard_expr.span)).flatten()
             .filter(|l| from.is_ref() && l.through.is_none() && l.lender == from.real_name()
-              && l.direct_holders.iter().any(|h| h == r.name()));
+              && self.body_facts.and_then(|f| r.fact_place(f)).is_some_and(|p| l.direct_holders.contains(p)));
           if let Some(l) = loan {
             if let Some(rd) = self.borrow_map.get_mut(r.name()) {
               rd.borrow_span = Some(guard_expr.span);

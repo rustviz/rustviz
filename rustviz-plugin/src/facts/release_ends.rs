@@ -544,7 +544,7 @@ pub(crate) struct EndOccurrence {
     pub later_continuing: Vec<EndPlace>,
     /// Those joins: the row, and the written branch whose join it is.
     pub rejoins: Vec<Rejoin>,
-    pub region_holder: Option<String>,
+    pub region_holder: Option<PlaceId>,
     pub fieldless: Option<EndPlace>,
     pub call_return: Option<String>,
     /// The fact's loop iterator keeps the loan live past this holder.
@@ -832,20 +832,32 @@ pub(super) fn resolve<'tcx>(
     // holder acts here: the call's result may be held by another place that
     // outlives it, a `for` loop's iterator over `bytes.iter()`.)
     let mut through_result = None;
-    if let Fact::BorrowEnd { holder, .. } | Fact::HoldEnd { holder, .. } = &ev.fact {
-        if let Some(column) = column_of(facts, holder) {
-            let locals: Vec<Local> = facts.bindings.locals.iter().filter(|(_, name)| **name == column).map(|(l, _)| *l).collect();
-            if let [local] = locals[..] {
-                let stored = info.holder_stores.iter().any(|store| store.place.local == local.index()
-                    && !store.place.projection.contains(&crate::facts::EndProjection::Deref));
-                let ty = body.local_decls[local].ty;
-                let carried = !ty.is_ref() && !ty.is_raw_ptr() && info.holders.contains(&column);
-                let through_call = ty.is_ref() && info.holders.contains(&column) && info.issue.is_some_and(|issue|
-                    flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
-                if !candidates.iter().any(|c| c.local == local.index()) {
-                    let place = EndPlace { local: local.index(), projection: Vec::new(), name: column };
-                    if stored || carried { candidates.push(place); } else if through_call { through_result = Some(place); }
-                }
+    // A set of possible prior holders does not select an additional endpoint.
+    // Only one identified holder can supply this whole-binding fallback;
+    // the exact end places above cover endpoints proved by the MIR edge.
+    for slot in ev.loan_holders.iter().filter(|_| ev.loan_holders.len() == 1) {
+        let Some(column) = facts.column(slot) else { continue };
+        let local = column.local;
+        if !column.place.projection.is_empty() { continue; }
+        let stored = info.holder_stores.iter().any(|store| store.place.local == local.index()
+            && !store.place.projection.contains(&crate::facts::EndProjection::Deref));
+        let ty = body.local_decls[local].ty;
+        let carried = !ty.is_ref() && !ty.is_raw_ptr() && info.holders.contains(&column.place);
+        let through_call = ty.is_ref() && info.holders.contains(&column.place) && info.issue.is_some_and(|issue|
+            flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
+        if !candidates.iter().any(|c| c.local == local.index()) {
+            let place = EndPlace { local: local.index(), projection: Vec::new(), name: column.name.clone() };
+            // A constant's global lifetime can remain after a call writes
+            // through a mutable reference to this binding. That unknown
+            // value cannot justify a new fallback naming its old constant.
+            // Use the last read: the region can end after StorageDead.
+            let clobbered_constant = info.is_constant() && {
+                let read = last_read(tcx, body, &place, at, runs).unwrap_or(at);
+                flow.flow.value(Place::from(local), read, crate::facts::flow::Stop::Contents).unknown.iter()
+                    .any(|why| matches!(why, crate::facts::flow::Unknown::Clobbered(_)))
+            };
+            if !clobbered_constant {
+                if stored || carried { candidates.push(place); } else if through_call { through_result = Some(place); }
             }
         }
     }
@@ -855,8 +867,9 @@ pub(super) fn resolve<'tcx>(
     // a holder too, whose borrow ends here unused.
     let unused_coholders: Vec<EndPlace> = if matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != "caller"
         && ev.occurrence.successor == Some(at.successor_within_block()) {
-        info.holders.iter().filter_map(|name| {
-            let [local] = facts.bindings.locals.iter().filter(|(_, n)| *n == name).map(|(l, _)| *l).collect::<Vec<_>>()[..] else { return None };
+        info.holders.iter().filter(|p| p.projection.is_empty()).filter_map(|slot| {
+            let local = slot.local;
+            let name = info.place_wording(slot)?.to_owned();
             if candidates.iter().any(|c| c.local == local.index()) { return None; }
             let stored = body[at.block].statements[..at.statement_index.min(body[at.block].statements.len())].iter()
                 .any(|st| matches!(&st.kind, StatementKind::Assign(a) if a.0 == Place::from(local)));
@@ -1083,7 +1096,7 @@ pub(super) fn resolve<'tcx>(
     let mut lent_columns: Vec<String> = Vec::new();
     if matches!(ev.fact, Fact::BorrowEnd { .. }) {
         let borrowed = borrowed_place(tcx, body, bwf, info).and_then(|place| column_of_place(tcx, facts, place));
-        for column in borrowed.into_iter().chain(info.columns.iter().cloned()) {
+        for column in borrowed.into_iter().chain(info.columns.iter().filter_map(|p| facts.column(p).map(|c| c.name.clone()))) {
             if !lent_columns.contains(&column) { lent_columns.push(column); }
         }
     }
@@ -1099,7 +1112,7 @@ pub(super) fn resolve<'tcx>(
                     .map(|s| crate::utils::one_line(&s)).filter(|s| !s.contains('\n') && s.len() <= 40),
                 _ => None,
             }));
-    let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), written_call.as_deref().or(call_return.as_deref()), operator,
+    let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_ref().and_then(|place| info.place_wording(place)), written_call.as_deref().or(call_return.as_deref()), operator,
         borrowed_place(tcx, body, bwf, info));
     // (mf7: an end at a MIR `Drop` of a holder, or of the value a holder is
     // part of: the drop is why, not the holder's last read. Its drop fact

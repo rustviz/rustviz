@@ -781,8 +781,8 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
         Value::Array(a) => (a.clone(), true),
         Value::Object(o) => match (version, o.get("bodies")) {
             // v5 replaces Ev.drop_place with the more general Ev.place.
-            // This harness reads the unchanged state, loan and fact payloads.
-            (Some(1..=5), Some(Value::Array(b))) => {
+            // v6 uses typed loan holders with a display-only place_words map.
+            (Some(1..=6), Some(Value::Array(b))) => {
                 // A body the producer failed on has no facts: that's a
                 // failure to read, never an expected (xfail) result.
                 let errs = o.get("errors").map(strs).unwrap_or_default();
@@ -860,7 +860,10 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
             lender: l["lender"].as_str().unwrap_or("").into(),
             kind: norm_kind(l["kind"].as_str().unwrap_or("")),
             two_phase: l["two_phase"] == true || l["kind"] == "mut(two-phase)",
-            holders: strs(&l["holders"]).iter().flat_map(|h| holder_set(h)).collect(),
+            holders: l["holders"].as_array().into_iter().flatten().filter_map(|h| {
+                if let Some(name) = h.as_str() { return Some(name); }
+                l["place_words"].as_array()?.iter().find(|entry| entry[0] == *h)?.get(1)?.as_str()
+            }).flat_map(holder_set).collect(),
             end_lines: l.get("end_lines").map(nums),
             tracked: l.get("source").and_then(Value::as_str).is_none_or(|s| s == "borrow" || s == "temporary"),
         }).collect();
@@ -868,7 +871,7 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
         // entries take the kind from the loan's record. RustViz 3 rows
         // (v2 to v5: shared | mut | unique | reserved) are kept as they are, so a
         // row that contradicts its record is caught.
-        if !matches!(version, Some(2..=5)) {
+        if !matches!(version, Some(2..=6)) {
             for r in rows.values_mut() {
                 for ls in r.lent.values_mut() {
                     for lt in ls.iter_mut() {
@@ -1116,7 +1119,7 @@ impl<'a> RowFacts<'a> {
 }
 
 fn row_facts(b: &BodyF, row: u32) -> RowFacts<'_> {
-    let mut out = RowFacts { resolved: matches!(b.version, Some(3..=5)), ..Default::default() };
+    let mut out = RowFacts { resolved: matches!(b.version, Some(3..=6)), ..Default::default() };
     for (l, r) in &b.rows {
         for f in &r.facts {
             let exit = f["early_exit"].as_u64().map(|e| e as u32);
@@ -1694,7 +1697,7 @@ fn rv3_harness_holds_checks() {
     let case: Case = toml::from_str(&text).unwrap();
     let holds: Vec<Assertion> = assertions(&case).into_iter().filter(|a| matches!(a.check, Check::Holds { .. })).collect();
     assert_eq!(holds.len(), 4);
-    for version in [4, 5] {
+    for version in [4, 5, 6] {
         // `h4`, `h6`, `h9`: c's `holds` after rows 4, 6 and 9 (None: no `holds` map).
         let dump = |h4: Option<&str>, h6: &str, h9: &str| -> Vec<BodyF> {
             let st = r#"{"x": "own", "y": "own", "c": "own"}"#;

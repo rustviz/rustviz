@@ -33,9 +33,10 @@ pub(crate) fn unreachable_title(checked: bool, title: &str) -> String {
 pub(crate) trait ColumnIndex {
     /// The single renderer has already supplied MIR type wording flags.
     fn mir_type_words(&self) -> bool { false }
+    fn places(&self, body: DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId>;
+    fn column_for_place(&self, body: DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint>;
     fn column_in_body(&self, body: DefId, name: &str) -> Option<&ResourceAccessPoint>;
     fn other_column_in_body(&self, body: DefId, name: &str, exclude_hash: u64) -> Option<&ResourceAccessPoint>;
-    fn has_mutref_in_body(&self, body: DefId, name: &str) -> bool;
     fn unique_temp_root(&self, body: DefId, local: Local) -> Option<&ResourceAccessPoint>;
 }
 
@@ -690,7 +691,7 @@ pub(crate) fn owner_loan_title(
         .is_some_and(|local| loans.iter().all(|l| l.iterator == Some(local)));
     let direct: BTreeSet<_> = loans
         .iter()
-        .filter_map(|l| table.loan(fn_line, l.loan)?.direct_holder.as_deref())
+        .filter_map(|l| columns.column_for_place(fn_line.body, table.loan(fn_line, l.loan)?.direct_holder.as_ref()?).map(|r| r.name().as_str()))
         .filter(|h| by.contains(h))
         .collect();
     let candidate = if direct.len() == 1 {
@@ -721,7 +722,8 @@ pub(crate) fn owner_loan_title(
             && ls.iter().all(|l| {
                 !table.kept_through_drop(fn_line, l.loan, h)
                     && table.loan(fn_line, l.loan).is_some_and(|i| {
-                        (i.direct_holders.iter().any(|d| d == h) || l.forwarded_to.contains(h))
+                        (l.current_places.iter().filter(|p| i.direct_holders.contains(p))
+                            .filter_map(|p| i.place_wording(p)).any(|words| words == h) || l.forwarded_to.contains(h))
                             && (!inherited
                                 || i.holder_stores
                                     .iter()
@@ -783,8 +785,8 @@ pub(crate) fn owner_loan_title(
     };
     let whole = loans.iter().all(|l| {
         table.loan(fn_line, l.loan).is_some_and(|i| {
-            i.whole.contains(name)
-                || i.lender_local == rap.owner_local() && i.private_fields.contains(name)
+            columns.places(fn_line.body, rap).iter().any(|p| i.whole.contains(p))
+                || i.lender_local == rap.owner_local() && columns.places(fn_line.body, rap).iter().any(|p| i.private_fields.contains(p))
         })
     });
     if !whole && !frozen && !matches!(layout, State::ResourceMoved { .. }) {
@@ -912,7 +914,7 @@ pub(crate) fn owner_loan_title(
             && holder_rap(h).is_some_and(|r| r.is_mutref())
             && loans
                 .iter()
-                .all(|l| table.loan(fn_line, l.loan).is_some_and(|i| i.direct_holder.as_deref() == Some(*h)))
+                .all(|l| table.loan(fn_line, l.loan).is_some_and(|i| holder_rap(h).is_some_and(|r| i.direct_holder.as_ref().is_some_and(|p| columns.places(fn_line.body, r).contains(p)))))
     }) {
         return (
             state,
@@ -944,7 +946,7 @@ pub(crate) fn owner_loan_title(
             holder_rap(h).is_some_and(|r| r.is_ref())
                 && loans
                     .iter()
-                    .all(|loan| table.loan(fn_line, loan.loan).is_some_and(|info| info.via_call.iter().any(|p| p == h)))
+                    .all(|loan| table.loan(fn_line, loan.loan).is_some_and(|info| holder_rap(h).is_some_and(|r| columns.places(fn_line.body, r).iter().any(|p| info.via_call.contains(p)))))
         });
     let duration_holder = kept_by.or_else(|| {
         exact_holder.filter(|_| {
@@ -1058,7 +1060,7 @@ pub(crate) fn part_loan_state<'a>(
     };
     let strongest = cell.lent.iter().map(|l| rank(l.kind)).max()?;
     let strongest_loans = || cell.lent.iter().filter(|l| rank(l.kind) == strongest);
-    if !strongest_loans().any(|l| table.loan(fn_line, l.loan).is_some_and(|loan| loan.part_of.contains(col))) {
+    if !strongest_loans().any(|l| table.loan(fn_line, l.loan).is_some_and(|loan| columns.places(fn_line.body, rap).iter().any(|p| loan.part_of.contains(p)))) {
         return None;
     }
     let mut parts: Vec<(String, &str, Option<String>, bool)> = Vec::new();
@@ -1075,7 +1077,7 @@ pub(crate) fn part_loan_state<'a>(
         .then_some(lent.holder.as_str());
         let exact = holder.is_some_and(|h| {
             loan.runs
-                && loan.direct_holders.iter().any(|d| d == h)
+                && columns.column_in_body(fn_line.body, h).is_some_and(|r| columns.places(fn_line.body, r).iter().any(|p| loan.direct_holders.contains(p)))
                 && cell.holder_sources.get(h).is_some_and(|src| {
                     !src.is_empty()
                         && src.iter().all(|&id| {
@@ -1304,8 +1306,8 @@ pub(crate) fn reference_segment(
     };
     let direct = |loan: &Lent, h: &ResourceAccessPoint| {
         table.loan(function, loan.loan).is_some_and(|info| {
-            info.direct_holders.contains(h.name())
-                || h.is_closure() && info.direct_holder.as_ref() == Some(h.name())
+            columns.places(function.body, h).iter().any(|p| info.direct_holders.contains(p)
+                || h.is_closure() && info.direct_holder.as_ref() == Some(p))
         })
     };
     if let Some(&(loan, _)) = loans.iter().find(|(_, target)| *target == Ancestor) {
@@ -1396,17 +1398,18 @@ pub(crate) fn reference_segment(
         };
         let original = table
             .loan(function, first.loan)
-            .and_then(|l| l.direct_holders.first())
+            .and_then(|l| l.first_direct_holder())
             .filter(|h| {
                 exclusive.iter().all(|(l, _)| {
                     table
                         .loan(function, l.loan)
-                        .is_some_and(|i| i.runs && i.direct_holders.first() == Some(*h))
+                        .is_some_and(|i| i.runs && i.first_direct_holder() == Some(*h))
                 })
             });
-        if let Some(h) = original.filter(|h| !may_lend && direct_holder.is_none_or(|cur| cur.name() != *h)) {
-            let label = styled_name_html(h);
-            let is_ref = columns.has_mutref_in_body(function.body, h);
+        if let Some((h, words)) = original.filter(|h| !may_lend && direct_holder.is_none_or(|cur| !columns.places(function.body, cur).contains(h)))
+            .and_then(|h| Some((h, table.loan(function, first.loan)?.place_wording(h)?))) {
+            let label = styled_name_html(words);
+            let is_ref = columns.column_for_place(function.body, h).is_some_and(|r| r.is_mutref());
             if is_ref
                 && exclusive.iter().all(|(l, _)| {
                     table
@@ -1477,7 +1480,8 @@ pub(crate) fn reference_segment(
         }
         let mut title = format!("{held}. {styled} is immutably borrowed and is read-only while the borrow is live");
         if let [(loan, Binding)] = loans.as_slice() {
-            if let Some([destination]) = table.loan(function, loan.loan).map(|info| info.direct_holders.as_slice()) {
+            if let Some(destination) = table.loan(function, loan.loan).and_then(|info|
+                info.first_direct_holder().filter(|_| info.direct_holders.len() == 1).and_then(|p| info.place_wording(p))) {
                 let destination = styled_name_html(destination);
                 title.push_str(&format!(". This borrow supplies the reference for {destination}"));
             }
@@ -1541,7 +1545,7 @@ pub(crate) fn reference_segment(
                     if loans.iter().any(|(l, _)| {
                         table
                             .loan(function, l.loan)
-                            .is_some_and(|loan| loan.reference_drop_holders.contains(h.name()))
+                            .is_some_and(|loan| h.scope_local().is_some_and(|local| loan.reference_drop_holders.contains(&crate::facts::PlaceId::local(local))))
                     }) {
                         title.push_str(&format!(
                             ". Dropping {label} can also use the borrow, keeping it live until then"

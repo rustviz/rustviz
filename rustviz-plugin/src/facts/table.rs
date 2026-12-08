@@ -533,6 +533,7 @@ struct BodyTable {
     loops: FxIndexMap<rustc_hir::HirId, LoopCells>,
     /// Column names, in the facts' order.
     columns: Vec<String>,
+    column_places: BTreeMap<(Local, String), PlaceId>,
     parents: BTreeMap<String, String>,
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<String>>,
     array_lengths: BTreeMap<(rustc_middle::mir::Local, String), usize>,
@@ -1317,7 +1318,7 @@ impl StateTable {
 
     pub fn shared_drop_holder<'a>(&self, function: FunctionStart, column: &str, cell: &'a Cell) -> Option<&'a super::schema::DropLoanHolder> {
         let [loan] = cell.lent.as_slice() else { return None };
-        if loan.kind != "shared" || !self.loan(function, loan.loan)?.whole.contains(column) {
+        if loan.kind != "shared" || !cell.local.and_then(|local| self.bodies.get(&function.body)?.column_places.get(&(local, column.to_owned()))).is_some_and(|p| self.loan(function, loan.loan).is_some_and(|loan| loan.whole.contains(p))) {
             return None;
         }
         loan.drop_holder.as_ref()
@@ -1536,6 +1537,13 @@ impl StateTable {
         self.bodies.get(&function.body).is_some_and(|b| b.box_allocations.contains(column))
     }
 
+    /// Bind the renderer's registered compiler locals to their exact columns.
+    /// The label is registration metadata; it never chooses a MIR local.
+    pub(crate) fn registered_places(&self, body: DefId, column: &str, locals: &BTreeSet<Local>) -> Vec<PlaceId> {
+        let Some(body) = self.bodies.get(&body) else { return Vec::new() };
+        locals.iter().filter_map(|local| body.column_places.get(&(*local, column.to_owned())).cloned()).collect()
+    }
+
     pub(crate) fn column_value_type(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<super::semantics::ValueType> {
         let types = self.bodies.get(&function.body)?.column_types.get(column)?;
         if let Some(local) = local { return types.get(&local).copied(); }
@@ -1700,7 +1708,7 @@ fn cells_of(st: &State) -> Cells {
 
 fn body_table(b: &BodyFacts) -> BodyTable {
     // Which columns a loan restricts, for its events.
-    let loan_cols: BTreeMap<usize, &Vec<String>> = b.loans.iter().map(|l| (l.loan, &l.columns)).collect();
+    let loan_cols: BTreeMap<usize, &BTreeSet<PlaceId>> = b.loans.iter().map(|l| (l.loan, &l.columns)).collect();
     let columns: Vec<String> = b.columns.iter().map(|c| c.name.clone()).collect();
     // The columns a field path is inside (`p` for `p.a.b`, `b` for `b.a`).
     let containing = |path: &str| -> Vec<String> {
@@ -1750,12 +1758,12 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                     whole_flag: b.drop_flags.contains(&ev.location),
                 }),
                 Fact::Borrow { loan, .. } => {
-                    for c in loan_cols.get(loan).into_iter().flat_map(|v| v.iter()) {
+                    for c in loan_cols.get(loan).into_iter().flat_map(|v| v.iter()).filter_map(|p| b.column(p).map(|c| c.name.as_str())) {
                         add(c, Why::Lent { loan: *loan });
                     }
                 }
                 Fact::BorrowEnd { loan, why, to_line, to_col, .. } => {
-                    for c in loan_cols.get(loan).into_iter().flat_map(|v| v.iter()) {
+                    for c in loan_cols.get(loan).into_iter().flat_map(|v| v.iter()).filter_map(|p| b.column(p).map(|c| c.name.as_str())) {
                         add(c, Why::LoanEnded { loan: *loan, cause: why.clone(), to_line: *to_line, to_col: *to_col });
                     }
                 }
@@ -1870,6 +1878,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
+        column_places: b.columns.iter().map(|c| ((c.local, c.name.clone()), c.place.clone())).collect(),
         array_lengths, column_types, boxes, box_allocations, constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
         dead_arms: b.dead_arms.clone() }
@@ -1917,7 +1926,7 @@ mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: None, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { loan_holders: BTreeSet::new(), location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: None, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 
@@ -1984,7 +1993,12 @@ mod tests {
             last_line: first + 9,
             function_body_start: Some((first, 0)),
             vars: Vec::new(),
-            columns: cols.iter().map(|c| col(c)).collect(),
+            columns: cols.iter().enumerate().map(|(index, c)| {
+                let mut column = col(c);
+                column.local = Local::from_usize(index + 1);
+                column.place = PlaceId::local(column.local);
+                column
+            }).collect(),
             uniform_option_refs: Default::default(),
             closure_captures: Default::default(), closure_capture_list: Default::default(),
             payload_holders: Default::default(),
@@ -1992,12 +2006,14 @@ mod tests {
             binding_loans: BTreeMap::new(),
             swapped_holder_bindings: BTreeMap::new(),
             loans: vec![LoanInfo {
+                place_words: Default::default(),
                 borrowed_type: None, borrow_target: None,
                 temp_fields: None, temp_borrow: None,
                 projected: None,
                 payload: None,
                 issue: None,
                 lender_local: None,
+                lender_place: Some(PlaceId::local(Local::from_usize(1))),
                 reference_label: None,
                 deref_coercion: false,
                 reference_drop_holders: Default::default(),
@@ -2013,11 +2029,11 @@ mod tests {
                 col: 5,
                 lender: "s".into(),
                 box_payload: false,
-                columns: vec!["s".into()],
-                whole: BTreeSet::from(["s".into()]),
-                direct_holder: Some("r".into()),
+                columns: BTreeSet::from([PlaceId::local(Local::from_usize(1))]),
+                whole: BTreeSet::from([PlaceId::local(Local::from_usize(1))]),
+                direct_holder: Some(PlaceId::local(Local::from_usize(2))),
                 holds_ref_slot: false,
-                part_of: Vec::new(),
+                part_of: BTreeSet::new(),
                 runs: true,
                 kind: "shared",
                 two_phase: false,
@@ -2025,16 +2041,18 @@ mod tests {
                 reserved_repoint: None,
                 through_raw: false,
                 through: None,
-                holders: vec!["r".into()],
+                holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
+                initial_holder: Some(PlaceId::local(Local::from_usize(2))),
                 to_call: None,
                 in_macro: None,
                 end_lines: vec![5],
                 source: "borrow",
                 made_through: Vec::new(),
                 direct_locals: BTreeSet::new(),
-                direct_holders: vec!["r".into()],
+                direct_holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
+                direct_holder_focus: Some(PlaceId::local(Local::from_usize(2))),
                 holder_stores: Vec::new(),
-                via_call: Vec::new(),
+                via_call: BTreeSet::new(),
                 implicit: false,
                 guard: None,
             }],

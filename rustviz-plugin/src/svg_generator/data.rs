@@ -578,6 +578,11 @@ pub enum ResourceTy {
 }
 
 impl ResourceTy {
+    pub(crate) fn fact_place<'a>(&self, facts: &'a crate::facts::BodyFacts) -> Option<&'a crate::facts::PlaceId> {
+        let rap = self.extract_rap()?;
+        facts.registered_place(rap.scope_local().or_else(|| rap.ref_local()).or_else(|| rap.owner_local())?, &self.real_name())
+    }
+
     pub fn name(&self) -> String {
         match self {
             ResourceTy::Anonymous | ResourceTy::Temporary { .. } => "Anonymous resource".to_owned(),
@@ -839,6 +844,10 @@ pub fn is_param_value_line(evs: &[ExternalEvent]) -> bool {
 }
 
 impl ResourceAccessPoint {
+    pub(crate) fn fact_place<'a>(&self, facts: &'a crate::facts::BodyFacts) -> Option<&'a crate::facts::PlaceId> {
+        facts.registered_place(self.scope_local().or_else(|| self.ref_local()).or_else(|| self.owner_local())?, self.name())
+    }
+
     pub(crate) fn ref_local(&self) -> Option<rustc_middle::mir::Local> {
         match self {
             Self::StaticRef(r) => r.binding.local,

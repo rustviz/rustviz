@@ -269,7 +269,7 @@ impl<'tcx> Order<'_, 'tcx> {
         let span = self.spans.get(&event.get_id())?.with_parent(None);
         let overlaps_expression = |other: Span| span.contains(other) || other.contains(span);
         let mut loans = self.facts.loans.iter().filter(|loan| loan.lender_local == Some(local)
-            && loan.kind == kind && loan.whole.contains(parent.name())).filter_map(|loan| {
+            && loan.kind == kind && parent.fact_place(self.facts).is_some_and(|p| loan.whole.contains(p))).filter_map(|loan| {
             let issue = loan.issue?;
             let issued = self.body.source_info(issue).span.with_parent(None);
             if let Some(holder) = holder {
@@ -302,21 +302,11 @@ impl<'tcx> Order<'_, 'tcx> {
         });
         let (loan, issue) = loans.next().filter(|_| loans.next().is_none())?;
         let state = self.facts.segment_points.get(&SegmentPoint::Before(issue))?;
-        let descendant = |field: &str| {
-            let mut name = field;
-            while let Some(ancestor) = self.facts.columns.iter()
-                .find(|column| column.local == local && column.name == name)
-                .and_then(|column| column.parent.as_deref())
-            {
-                if ancestor == parent.name() { return true; }
-                name = ancestor;
-            }
-            false
-        };
-        let fields = loan.whole.iter().filter(|&field| {
-            state.locals.get(field) == Some(&Some(local)) && state.state.get(field) == Some(&"own")
-                && descendant(field)
-        }).cloned().collect();
+        let parent_place = parent.fact_place(self.facts)?;
+        let fields = loan.whole.iter().filter(|p| *p != parent_place && parent_place.contains(p))
+            .filter_map(|p| self.facts.column(p)).filter(|c|
+                state.locals.get(&c.name) == Some(&Some(c.local)) && state.state.get(&c.name) == Some(&"own"))
+            .map(|c| c.name.clone()).collect();
         Some(MemberBorrow { local, fields, mutable: kind == "mut", loan: holder.map(|_| loan.loan) })
     }
 
@@ -339,7 +329,7 @@ impl<'tcx> Order<'_, 'tcx> {
                     self.loan(*loan).is_some_and(|l| {
                         names_lender(to, l)
                             && place(from).is_some_and(|p| {
-                                p == *holder || l.direct_holders.contains(&p) || l.via_call.contains(&p)
+                                p == *holder || from.fact_place(self.facts).is_some_and(|slot| l.direct_holders.contains(slot) || l.via_call.contains(slot))
                             })
                     })
                 }
@@ -352,7 +342,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 E::StaticBorrow { from, to, .. } | E::MutableBorrow { from, to, .. },
                 Fact::Borrow { loan, holder, .. },
             ) => self.loan(*loan).is_some_and(|l| {
-                names_lender(from, l) && place(to).is_some_and(|p| p == *holder || l.via_call.contains(&p))
+                names_lender(from, l) && place(to).is_some_and(|p| p == *holder || to.fact_place(self.facts).is_some_and(|slot| l.via_call.contains(slot)))
             }),
             (E::Move { from, to, .. }, Fact::Move { path, to: dest, .. })
             | (E::Copy { from, to, .. }, Fact::Copy { path, to: dest, .. }) => {
@@ -568,7 +558,7 @@ impl<'tcx> Order<'_, 'tcx> {
                     .iter()
                     .filter_map(|e| match &e.fact {
                         Fact::Borrow { loan, holder, .. }
-                            if holder == &p || self.loan(*loan)?.via_call.contains(&p) =>
+                            if holder == &p || to.fact_place(self.facts).is_some_and(|slot| self.loan(*loan).is_some_and(|l| l.via_call.contains(slot))) =>
                         {
                             Some(*loan)
                         }
@@ -715,7 +705,7 @@ impl<'tcx> Order<'_, 'tcx> {
         }
         let (from, _) = endpoints(a);
         let (parent, owner) = endpoints(b);
-        let (Some(child), Some(parent)) = (place(from), place(parent)) else {
+        let (Some(child), Some(parent)) = (from.fact_place(self.facts), parent.fact_place(self.facts)) else {
             return false;
         };
         let parent_ids = self.ends.get(&b.get_id()).filter(|ids| !ids.is_empty());
@@ -723,7 +713,7 @@ impl<'tcx> Order<'_, 'tcx> {
         let matches_parent = |l: &LoanInfo| {
             parent_ids.map_or_else(
                 || {
-                    l.direct_holders.contains(&parent)
+                    l.direct_holders.contains(parent)
                         && (place(owner).as_deref() == Some(&l.lender)
                             || matches!(owner, ResourceTy::Caller) && l.source == "caller")
                 },
@@ -731,13 +721,13 @@ impl<'tcx> Order<'_, 'tcx> {
             )
         };
         let depends = |l: &LoanInfo| {
-            (matches_parent(l) && l.holders.contains(&child))
+            (matches_parent(l) && l.holders.contains(child))
                 || l.made_through.iter().any(|id| self.loan(*id).is_some_and(&matches_parent))
         };
         let mut children = self.facts.loans.iter().filter(|l| {
             child_ids.map_or_else(
                 || {
-                    (l.direct_holders.contains(&child) || l.via_call.contains(&child))
+                    (l.direct_holders.contains(child) || l.via_call.contains(child))
                         && (names_lender(endpoints(a).1, l) || depends(l))
                 },
                 |ids| ids.contains(&l.loan),
@@ -1069,7 +1059,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 let Some(info) = self.loan(id) else { continue };
                 if info.end_lines != [*line]
                     || info.holders.len() != 1
-                    || Some(&info.holders[0]) != place(endpoints(e).0).as_ref()
+                    || info.holders.first() != endpoints(e).0.fact_place(self.facts)
                 {
                     continue;
                 }
@@ -1185,7 +1175,7 @@ impl<'tcx> Order<'_, 'tcx> {
         let ended: BTreeSet<_> = normal_facts(row)
             .filter_map(|f| match &f.fact {
                 Fact::BorrowEnd { loan, .. }
-                    if self.loan(*loan).is_some_and(|l| l.direct_holders.contains(field.name())) =>
+                    if self.loan(*loan).is_some_and(|l| field.fact_place(self.facts).is_some_and(|p| l.direct_holders.contains(p))) =>
                 {
                     Some(*loan)
                 }
@@ -1209,7 +1199,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 let candidates: Vec<_> = normal_facts(row)
                     .filter_map(|f| match &f.fact {
                         Fact::Borrow { lender, loan, .. } if Some(lender) == place(from).as_ref() => {
-                            self.loan(*loan).filter(|l| place(to).is_some_and(|p| l.via_call.contains(&p)))
+                            self.loan(*loan).filter(|l| to.fact_place(self.facts).is_some_and(|p| l.via_call.contains(p)))
                         }
                         _ => None,
                     })
@@ -1285,12 +1275,12 @@ impl<'tcx> Order<'_, 'tcx> {
             let blocks = &self.body.basic_blocks;
             let call_at = Location { block: blocks.reverse_postorder()[at.0], statement_index: at.1 };
             let mut handoffs = BTreeSet::new();
-            let mut candidates: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+            let mut candidates: BTreeMap<crate::facts::PlaceId, BTreeSet<usize>> = BTreeMap::new();
             for loan in &self.facts.loans {
                 if names_lender(from, loan) {
                     // A reference field can have only the aggregate's
                     // column, which is what the call tooltip names.
-                    for holder in loan.direct_holders.iter().chain(loan.holder_stores.iter().map(|store| &store.place.name)) {
+                    for holder in loan.direct_holders.iter().cloned().chain(loan.holder_stores.iter().map(|store| store.place.id())) {
                         candidates.entry(holder).or_default().insert(loan.loan);
                     }
                 }
@@ -1313,7 +1303,7 @@ impl<'tcx> Order<'_, 'tcx> {
                             }
                             end.fact.end_places.iter().any(|place| {
                                 let mut stores = loan.holder_stores.iter().filter(|store| {
-                                    store.place.name == holder && store.place.local == place.local
+                                    store.place.id() == holder && store.place.local == place.local
                                 });
                                 let Some(store) = stores.next().filter(|s| {
                                     s.complete && s.place.projection.starts_with(&place.projection) && stores.next().is_none()
@@ -1332,7 +1322,9 @@ impl<'tcx> Order<'_, 'tcx> {
                         })
                     })
                 }) {
-                    layout.ended_before_call.entry(*id).or_default().insert(holder.to_owned());
+                    if let Some(column) = self.facts.column(&holder) {
+                        layout.ended_before_call.entry(*id).or_default().insert(column.name.clone());
+                    }
                 }
             }
             // The call and the copied holder must borrow the same MIR
@@ -1415,7 +1407,7 @@ impl<'tcx> Order<'_, 'tcx> {
     fn restores_before_end(&self, child: &E, parent: &E, row: &Row, child_at: Option<Point>, parent_at: Option<Point>) -> bool {
         let (holder, through) = endpoints(child);
         let Some(r) = through.extract_rap().filter(|r| r.is_mutref()) else { return false };
-        let Some(h) = place(holder) else { return false };
+        let Some(h) = holder.fact_place(self.facts) else { return false };
         let mut restored = BTreeSet::new();
         let mut child_points = BTreeSet::new();
         let mut ends = BTreeSet::new();
@@ -1424,7 +1416,7 @@ impl<'tcx> Order<'_, 'tcx> {
             let (Some(l), Some(succ)) = (self.loan(loan), e.occurrence.successor) else { continue };
             let at = fact_point(e);
             if child_at.is_none_or(|p| p == at) && l.through.as_ref() == Some(r.name()) && names_lender(through, l)
-                && (l.direct_holders.contains(&h) || l.via_call.contains(&h) || l.holders.contains(&h))
+                && (l.direct_holders.contains(h) || l.via_call.contains(h) || l.holders.contains(h))
                 && self.ends.get(&child.get_id()).is_none_or(|ids| ids.contains(&loan)) {
                 child_points.insert(at);
                 if self.facts.restored_reborrows.contains(&(e.location, succ, loan)) {
@@ -1433,7 +1425,7 @@ impl<'tcx> Order<'_, 'tcx> {
             }
             let bound_parent = self.references.ends.get(&parent.get_id()).is_some_and(|effects|
                 effects.iter().any(|effect| effect.release && effect.key() == (loan, e.occurrence)));
-            if parent_at.is_none_or(|p| p == at) && l.direct_holders.contains(r.name())
+            if parent_at.is_none_or(|p| p == at) && r.fact_place(self.facts).is_some_and(|p| l.direct_holders.contains(p))
                 && (bound_parent || names_lender(endpoints(parent).1, l))
                 && self.ends.get(&parent.get_id()).is_none_or(|ids| ids.contains(&loan)) {
                 ends.insert((e.location, succ, loan));
@@ -1450,9 +1442,9 @@ impl<'tcx> Order<'_, 'tcx> {
             return None;
         };
         let span = self.spans.get(&ev.get_id())?;
-        let holder = place(to)?;
+        let holder = to.fact_place(self.facts)?;
         let mut loans = self.facts.loans.iter().filter(|loan| loan.runs
-            && loan.direct_holders.contains(&holder) && names_lender(from, loan)
+            && loan.direct_holders.contains(holder) && names_lender(from, loan)
             && loan.issue.is_some_and(|at| span.contains(self.body.source_info(at).span))
             && self.facts.columns.iter().any(|c| c.name == loan.lender));
         let loan = loans.next()?;
@@ -1578,7 +1570,7 @@ impl<'tcx> Order<'_, 'tcx> {
         }
         if let Some(loans) = self.facts.returned_reference_loans.get(&self.body.terminator_loc(at.block)) {
             let candidates: Vec<_> = loans.iter().filter_map(|&id| self.loan(id))
-                .filter(|loan| loan.source == "borrow" && loan.whole.contains(&loan.lender)).collect();
+                .filter(|loan| loan.source == "borrow" && loan.lender_place.as_ref().is_some_and(|p| loan.whole.contains(p))).collect();
             let names: BTreeSet<_> = candidates.iter().map(|loan| styled_name_html(&loan.lender)).collect();
             for (_, event) in group.iter().filter(|(_, e)| arrives(e) && loans.len() > 1) {
                 let (source, result) = endpoints(event);
@@ -1627,7 +1619,7 @@ impl<'tcx> Order<'_, 'tcx> {
             if holder.is_mutref() || !still_borrowed_by.is_empty() { continue; }
             let mut loans = self.facts.loans.iter().filter(|l| {
                 l.kind == "mut" && !l.issuance_path.is_empty() && l.lender_local == owner.owner_local()
-                    && l.whole.contains(owner.name()) && l.via_call.contains(holder.name())
+                    && owner.fact_place(self.facts).is_some_and(|p| l.whole.contains(p)) && holder.fact_place(self.facts).is_some_and(|p| l.via_call.contains(p))
             });
             let Some(loan) = loans.next() else { continue };
             if loans.next().is_some() || self.ends.get(&end.get_id()).is_some_and(|ids| ids != &[loan.loan]) { continue; }
@@ -3285,6 +3277,7 @@ mod tests {
     fn unwind_only_row_allows_the_normal_field_store_lookup() {
         let mut row = Row {
             facts: vec![Ev {
+                loan_holders: BTreeSet::new(),
                 location: Location::START,
                 display_location: Location::START,
                 caller_slot: None,

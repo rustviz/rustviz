@@ -16,7 +16,7 @@
 //! body's rows still have it lent on the paths that go round again (Q6).
 
 use crate::row_space::RowOf;
-use crate::facts::schema::{BodyFacts, Fact, LoanInfo, Occurrence};
+use crate::facts::schema::{BodyFacts, Fact, LoanInfo, Occurrence, PlaceId};
 use crate::svg_generator::data::IteratorExhaustion;
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_middle::ty::TyCtxt;
@@ -115,13 +115,14 @@ impl<'a> BodyEnds<'a> {
   /// The loans whose own reference `k` holds (stored in it, copied or moved
   /// into it, or out of a call's result), less those a new value of `k`
   /// replaced (the walk ends those where it gives `k` that value).
-  pub fn loans_held_by(&self, k: &str, k_is_ref: bool) -> Vec<&'a LoanInfo> {
+  pub fn loans_held_by(&self, slot: Option<&PlaceId>, k_is_ref: bool) -> Vec<&'a LoanInfo> {
+    let Some(slot) = slot else { return Vec::new() };
     let mut replaced: BTreeSet<usize> = BTreeSet::new();
     let mut renewed: BTreeSet<usize> = BTreeSet::new();
     for r in &self.facts.rows {
       for e in &r.facts {
-        if let Fact::Repoint { holder, old, new, .. } = &e.fact {
-          if names_match(k, holder) {
+        if let Fact::Repoint { old, new, .. } = &e.fact {
+          if e.place.as_ref().is_some_and(|p| p.contains(slot) || slot.contains(p)) {
             replaced.extend(old.iter().copied());
             renewed.extend(new.iter().copied());
           }
@@ -129,13 +130,13 @@ impl<'a> BodyEnds<'a> {
       }
     }
     self.facts.loans.iter()
-      .filter(|l| l.direct_holders.iter().chain(l.via_call.iter()).any(|h| names_match(k, h)))
+      .filter(|l| l.direct_holders.iter().chain(l.via_call.iter()).any(|h| slot.contains(h) || h.contains(slot)))
       // (Held only through a field path, `a.1` of a tuple temporary the
       // facts name after the pattern's first binding in `let (a, b) = (&x,
       // &x)`, while another variable holds it by name: that one's.)
       // (A reference has no fields of its own.)
-      .filter(|l| !k_is_ref || l.direct_holders.iter().chain(l.via_call.iter()).any(|h| h == k)
-        || !l.direct_holders.iter().any(|h| h != k && !h.contains('.') && !h.contains('<') && !h.contains('(')))
+      .filter(|l| !k_is_ref || l.direct_holders.iter().chain(l.via_call.iter()).any(|h| h == slot)
+        || !l.direct_holders.iter().any(|h| h != slot && h.projection.is_empty()))
       .filter(|l| !replaced.contains(&l.loan) || renewed.contains(&l.loan))
       .collect()
   }
@@ -298,8 +299,8 @@ impl<'a> BodyEnds<'a> {
 
   /// The loans `k` holds in any way (also through a reborrow stored in it,
   /// `refs[0] = tr`), for a lender none of its own loans lends.
-  pub fn loans_reaching(&self, k: &str) -> Vec<&'a LoanInfo> {
-    self.facts.loans.iter().filter(|l| l.holders.iter().any(|h| names_match(k, h))).collect()
+  pub fn loans_reaching(&self, slot: &PlaceId) -> Vec<&'a LoanInfo> {
+    self.facts.loans.iter().filter(|l| l.holders.iter().any(|h| slot.contains(h) || h.contains(slot))).collect()
   }
 
   /// Whether `l` borrows from the variable `name` (`Caller` for a
@@ -335,7 +336,7 @@ impl<'a> BodyEnds<'a> {
   /// Only loans some variable in `tracked` holds count (a borrow a call
   /// stored, `keep(&mut v, &s)`, is said on the end instead: "still
   /// borrowed by v", `note_sharers_across_calls`).
-  pub fn lent_after(&self, row: usize, column: &str, except: &[usize], tracked: &[String]) -> bool {
+  pub fn lent_after(&self, row: usize, column: &str, except: &[usize], tracked: &[PlaceId]) -> bool {
     // Where on the row `except` ends (its last end there, by source
     // column), if it ends there.
     let end_col = self.facts.rows.iter().filter(|r| r.line == row).flat_map(|r| r.facts.iter())
@@ -348,7 +349,7 @@ impl<'a> BodyEnds<'a> {
       r.after.lent.get(column).is_some_and(|ls| ls.iter().any(|l| !except.contains(&l.loan)
         && self.facts.loans.iter().any(|x| x.loan == l.loan
           && (x.line < row || (x.line == row && end_col.is_some_and(|c| x.col < c)))
-          && x.direct_holders.iter().chain(x.holders.iter()).any(|h| tracked.iter().any(|t| names_match(t, h))))))
+          && x.direct_holders.iter().chain(x.holders.iter()).any(|h| tracked.iter().any(|t| t.contains(h) || h.contains(t))))))
     })
   }
 

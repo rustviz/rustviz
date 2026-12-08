@@ -3584,6 +3584,11 @@ fn render_generic_arrow(
             // is known even when no single loan describes the holder's path.
             let kind_of = |id| lookup(id).and_then(hover_messages::loan_kind_word);
             let kind = ids.first().and_then(|id| kind_of(*id)).filter(|k| ids.iter().all(|id| kind_of(*id) == Some(*k)));
+            let endpoint_places = |endpoint: &ResourceTy| endpoint.extract_rap()
+                .and_then(|rap| visualization_data.fn_source_lines.get(rap.hash()).map(|start|
+                    visualization_data.places(start.body, rap))).unwrap_or_default();
+            let from_places = endpoint_places(from);
+            let to_places = endpoint_places(to);
             let named_end = if given_arrow(id) {
                 ARROW_NAMED_ENDS.with(|m| m.borrow().get(&id).copied())
             } else {
@@ -3593,16 +3598,16 @@ fn render_generic_arrow(
                 hover_messages::arrow_repoint_release(from, to, kind)
             } else if given_arrow(id) && named_end == Some(false) {
                 let mut t = hover_messages::arrow_end_title(from, to, static_lender.as_ref(), *of_ref_var, None, kind,
-                    None, Some(false));
+                    None, Some(false), &from_places, &to_places);
                 // (lfQ: not for a reference slot, as `arrow_end_title`.)
-                if !*of_ref_var && loan.is_some_and(|l| l.runs && l.whole.contains(&to.name())) {
+                if !*of_ref_var && loan.is_some_and(|l| l.runs && to_places.iter().any(|p| l.whole.contains(p))) {
                     let value = if crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
                     t.push_str(&format!(". Ending the borrow doesn't move the {value}"));
                 }
                 t
             } else {
                 hover_messages::arrow_end_title(from, to, static_lender.as_ref(), *of_ref_var, loan, kind,
-                    layout.pattern_payloads.get(&id), named_end)
+                    layout.pattern_payloads.get(&id), named_end, &from_places, &to_places)
             }
         }
         _ => hover_messages::arrow_full_title(external_event, from, to, option_ref,
@@ -6309,6 +6314,15 @@ fn append_line(
 //     bridged.
 
 impl ColumnIndex for VisualizationData {
+    fn places(&self, body: rustc_hir::def_id::DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId> {
+        single::registered_places(self, body, rap)
+    }
+    fn column_for_place(&self, body: rustc_hir::def_id::DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint> {
+        self.timelines.values().map(|t| &t.resource_access_point).find(|r|
+            self.fn_source_lines.get(r.hash()).is_some_and(|start| start.body == body)
+                && self.places(body, r).contains(place))
+    }
+
     fn column_in_body(&self, body: rustc_hir::def_id::DefId, name: &str) -> Option<&ResourceAccessPoint> {
         self.timelines.values().map(|t| &t.resource_access_point).find(|r| {
             r.name() == name && self.fn_source_lines.get(r.hash()).is_some_and(|start| start.body == body)
@@ -6319,14 +6333,6 @@ impl ColumnIndex for VisualizationData {
         self.timelines.values().map(|t| &t.resource_access_point).find(|h| {
             h.name() == name && *h.hash() != exclude_hash
                 && self.fn_source_lines.get(h.hash()).is_some_and(|f| f.body == body)
-        })
-    }
-
-    fn has_mutref_in_body(&self, body: rustc_hir::def_id::DefId, name: &str) -> bool {
-        self.timelines.values().any(|t| {
-            let r = &t.resource_access_point;
-            r.is_mutref() && r.name() == name
-                && self.fn_source_lines.get(r.hash()).is_some_and(|f| f.body == body)
         })
     }
 

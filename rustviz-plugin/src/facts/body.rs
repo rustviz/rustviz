@@ -1944,7 +1944,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -3087,13 +3087,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut call_relationships = super::call_relationships::collect(tcx, body, &cx.names.bindings, &runs, &checked, &cx.rows.event_row);
     // The Polonius output that tracks a loan.
     let out_for = |loan: BorrowIndex| if loan.index() >= base { spol.as_ref() } else { pol.as_deref() };
-    let holders_at = |p: Point, loan: BorrowIndex| -> Vec<String> {
+    let holders_at = |p: Point, loan: BorrowIndex| -> Vec<PlaceId> {
         let mut out = Vec::new();
         let Some(pol) = out_for(loan) else { return out };
         let Some(m) = pol.origin_contains_loan_at.get(&p) else { return out };
         for (local, os) in &origins_of {
             if os.iter().any(|o| m.get(o).is_some_and(|ls| ls.contains(&loan))) {
-                out.push(cx.names.locals[local].clone());
+                out.push(PlaceId::local(*local));
             }
         }
         out
@@ -3104,10 +3104,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // the ways (two arms can leave it in different variables). Empty when
     // the search can't finish (it decides nothing then).
     let preds_all = body.basic_blocks.predecessors();
-    let last_holders = |loc: Location, loan: BorrowIndex| -> Vec<String> {
+    let last_holders = |loc: Location, loan: BorrowIndex| -> Vec<PlaceId> {
         let Some(t) = table else { return Vec::new() };
         let mut seen: BTreeSet<Location> = BTreeSet::new();
-        let mut out: Vec<String> = Vec::new();
+        let mut out: Vec<PlaceId> = Vec::new();
         let mut work = vec![loc];
         while let Some(l) = work.pop() {
             if !seen.insert(l) {
@@ -3145,7 +3145,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         out
     };
     // Anyone whose type holds the loan at some point, with the first row.
-    let mut holders_any: BTreeMap<BorrowIndex, Vec<(usize, String)>> = BTreeMap::new();
+    let mut holders_any: BTreeMap<BorrowIndex, Vec<(usize, PlaceId)>> = BTreeMap::new();
     for (pol, untracked) in [(pol.as_deref(), false), (spol.as_ref(), true)] {
         let (Some(pol), Some(t)) = (pol, table) else { continue };
         #[expect(clippy::disallowed_methods, reason = "sorted below")]
@@ -3162,8 +3162,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             continue;
                         }
                         let v = holders_any.entry(*l).or_default();
-                        let n = &cx.names.locals[local];
-                        match v.iter_mut().find(|(_, x)| x == n) {
+                        let n = PlaceId::local(*local);
+                        match v.iter_mut().find(|(_, x)| x == &n) {
                             Some(e) => e.0 = e.0.min(row),
                             None => v.push((row, n.clone())),
                         }
@@ -3179,6 +3179,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // ---- loans ------------------------------------------------------------------
     let mut inline_holder_ends = Vec::new();
     let mut never_return_drops: BTreeSet<(Location, Local)> = BTreeSet::new();
+    let holder_label = |place: &PlaceId| super::draw_model::mir_place(tcx, body, place).and_then(|p| cx.name(p));
     let mut loans: Vec<LoanInfo> = Vec::new();
     // Classify each capture field as we would the captured value. Following
     // moves between bindings would count a restored closure more than once.
@@ -3236,7 +3237,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut temp_holders: BTreeMap<Local, Vec<String>> = BTreeMap::new();
     // A live reborrow can keep its parent loan alive after the parent's
     // last direct use. Match loan identities at the reborrow point.
-    let mut reborrows = BTreeMap::<usize, Vec<(usize, String)>>::new();
+    let mut reborrows = BTreeMap::<usize, Vec<(usize, PlaceId)>>::new();
     for (idx, (loc, bd)) in bwf.borrow_set.location_map().iter().enumerate() {
         let bi = BorrowIndex::from_usize(idx);
         let (kind, two_phase) = match bd.kind() {
@@ -3255,10 +3256,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 direct = format!("{}()", m);
             }
         }
-        let mut holders: Vec<String> = Vec::new();
-        if !direct.starts_with('<') && !direct.ends_with("()") {
-            holders.push(direct.trim_start_matches("closure ").to_string());
-        }
+        let initial_holder = cx.destination_part(bd.assigned_place(), *loc, 0, None, true).2.map(|p| PlaceId::new(tcx, p));
+        let mut holders: BTreeSet<PlaceId> = initial_holder.iter().cloned().collect();
         if let Some(t) = table {
             let next = loc.successor_within_block();
             let p = if next.statement_index <= body.basic_blocks[loc.block].statements.len() { t.start_index(next) } else { t.mid_index(*loc) };
@@ -3269,22 +3268,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // where its own store gives it the reference.)
             // (The single renderer's facts only: the default output is 2.x's.)
             storage.seek_after_primary_effect(*loc);
-            let unbound: BTreeSet<String> = origins_of.keys()
-                .filter(|l| !storage.get().contains(**l) && cx.names.locals.contains_key(*l))
-                .map(|l| cx.names.locals[l].clone()).collect();
-            let bound: BTreeSet<String> = origins_of.keys()
-                .filter(|l| storage.get().contains(**l) && cx.names.locals.contains_key(*l))
-                .map(|l| cx.names.locals[l].clone()).collect();
             for h in holders_at(p, bi) {
-                if unbound.contains(&h) && !bound.contains(&h) { continue; }
-                if !holders.contains(&h) {
-                    holders.push(h);
-                }
+                if storage.get().contains(h.local) { holders.insert(h); }
             }
         }
         // Who holds it as it is taken (the Borrow event's holder); later
         // holders (`let s = r;`) join `holders` below.
-        let at_issue = if holders.is_empty() { direct.clone() } else { holders.join("|") };
+        let at_issue = if holders.is_empty() { direct.clone() } else { initial_holder.iter().map(|_| direct.trim_start_matches("closure ").to_owned()).chain(holders.iter().filter(|p| Some(*p) != initial_holder.as_ref()).filter_map(&holder_label)).collect::<Vec<_>>().join("|") };
         if let TwoPhaseActivation::ActivatedAt(a) = bd.activation_location() {
             activation.insert(idx, a);
             reserved_places.insert(idx, bp);
@@ -3296,8 +3286,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let lender_name = cx.name(written).or_else(|| cx.name(bp));
         if let Some(hs) = holders_any.get(&bi) {
             for (_, h) in hs {
-                if !holders.contains(h) && Some(h) != lender_name.as_ref() {
-                    holders.push(h.clone());
+                if *h != PlaceId::new(tcx, written) {
+                    holders.insert(h.clone());
                 }
             }
         }
@@ -3308,10 +3298,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // A loan of a MIR temporary (`&mut *_14` for `next()`, or a
                 // lifetime-extended `&String::new()`): not a column.
                 // (`&make_pair().0` borrows a field of the temporary.)
-                temp_holders.entry(bp.local).or_default().extend(holders.iter().filter(|h| !h.contains('(')).cloned());
+                temp_holders.entry(bp.local).or_default().extend(holders.iter().filter_map(&holder_label));
                 // Listed when a variable keeps it (`let t = &String::from("x");`),
                 // named by the temporary's code.
-                let kept = user_place(&direct).is_some() || holders.iter().any(|h| user_place(h).is_some());
+                let kept = cx.destination_part(bd.assigned_place(), *loc, 0, None, true).2.is_some_and(|p| cx.is_user(p)) || !holders.is_empty();
                 let decl = &body.local_decls[bp.local];
                 if !kept || decl.is_user_variable() || bp.local == RETURN_PLACE || bp.projection.first() == Some(&ProjectionElem::Deref) {
                     continue;
@@ -3331,16 +3321,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         };
         let to_call = direct.strip_suffix("()").filter(|_| holders.is_empty()).map(str::to_owned);
         let holder = at_issue;
-        let mut part_of = Vec::new();
-        let cols: Vec<String> = columns
+        let mut part_of = BTreeSet::new();
+        let cols: BTreeSet<PlaceId> = columns
             .iter()
             .chain(synth.iter())
             .filter(|(_, cp, _)| places_conflict(tcx, body, bp, *cp, PlaceConflictBias::Overlap))
-            .map(|(_, cp, name)| {
+            .map(|(_, cp, _)| {
                 if borrows_part_of(bp, *cp) {
-                    part_of.push(name.clone());
+                    part_of.insert(PlaceId::new(tcx, *cp));
                 }
-                name.clone()
+                PlaceId::new(tcx, *cp)
             })
             .collect();
         if let (Some(through), Some(t), Some(pol)) = (cx.names.through(tcx, body, bp), table, &pol) {
@@ -3349,7 +3339,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let parents: BTreeSet<_> = origins_of.get(&bp.local).into_iter().flatten()
                         .filter_map(|origin| at.get(origin)).flatten().collect();
                     for parent in parents {
-                        reborrows.entry(parent.index()).or_default().push((idx, through.clone()));
+                        reborrows.entry(parent.index()).or_default().push((idx, PlaceId::local(bp.local)));
                     }
                 }
             }
@@ -3359,7 +3349,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 || (bp.projection.starts_with(cp.projection)
                     && bp.projection[cp.projection.len()..].iter().all(|p| *p == ProjectionElem::Deref)
                     && cx.names.through(tcx, body, bp).is_none()))
-        }).map(|(_, _, n)| n.clone()).collect();
+        }).map(|(_, p, _)| PlaceId::new(tcx, *p)).collect();
         if runs.contains(&loc.block) {
             push(&mut evs, cx.place_ev(*loc, bp, Fact::Borrow { loan: idx, lender: lender.clone(), kind, holder }));
         }
@@ -3371,19 +3361,21 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && p.projection.as_slice() == [ProjectionElem::Deref, ProjectionElem::Deref]))
         });
         loans.push(LoanInfo {
+            place_words: BTreeMap::new(),
             borrowed_type: Some(super::semantics::ValueType::of(tcx, body.typing_env(tcx), bp.ty(body, tcx).ty)),
             borrow_target: Some(super::semantics::BorrowTarget::of(tcx, body, bp)),
             issue: Some(*loc),
             issued_on: cx.rows.edge_at(*loc),
             issuance_path: issuance_path(*loc),
             lender_local: Some(bp.local),
+            lender_place: Some(PlaceId::new(tcx, written)),
             reference_label: cx.names.words(tcx, body, written),
             deref_coercion: written != bp,
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
             private_fields: private_scope_fields.iter().filter(|(_, field, _)| place_under(*field, bp))
-                .map(|(_, _, name)| name.clone()).collect(),
+                .map(|(_, p, _)| PlaceId::new(tcx, *p)).collect(),
             part_behind_reference: super::semantics::part_behind_reference(body, bp),
             reference_targets: reference_slots.iter().filter_map(|(slot, name, _)| {
                 let target = if place_under(*slot, bp) {
@@ -3421,9 +3413,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 .then(|| cx.names.name_in_temp(body, bp, String::new())),
             columns: cols,
             whole,
-            direct_holder: cx.name(bd.assigned_place()),
-            holds_ref_slot: bp.ty(body, tcx).ty.is_ref() && columns.iter().any(|(_, place, name)| {
-                name == &direct && matches!(place.ty(body, tcx).ty.kind(), TyKind::Ref(_, target, _) if target.is_ref())
+            direct_holder: cx.name(bd.assigned_place()).map(|_| PlaceId::new(tcx, bd.assigned_place())),
+            holds_ref_slot: bp.ty(body, tcx).ty.is_ref() && columns.iter().any(|(_, place, _)| {
+                initial_holder.as_ref() == Some(&PlaceId::new(tcx, *place)) && matches!(place.ty(body, tcx).ty.kind(), TyKind::Ref(_, target, _) if target.is_ref())
             }),
             runs: runs.contains(&loc.block),
             part_of,
@@ -3434,15 +3426,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             through_raw: through_raw_pointer(tcx, body, bp),
             through: cx.names.through(tcx, body, bp),
             holders,
+            initial_holder,
             to_call,
             in_macro,
             end_lines: Vec::new(),
             source,
             made_through: Vec::new(),
             direct_locals: BTreeSet::new(),
-            direct_holders: Vec::new(),
+            direct_holders: BTreeSet::new(),
+            direct_holder_focus: None,
             holder_stores: Vec::new(),
-            via_call: Vec::new(),
+            via_call: BTreeSet::new(),
             implicit: !cx.borrow_spelling.is_written(tcx, body, *loc),
             guard: super::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
         });
@@ -3455,19 +3449,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             (None, Some(loc)) => (cx.dest_name(u.assigned, loc, 0), cx.macro_at(loc)),
             (None, None) => continue,
         };
-        let mut holders: Vec<String> = user_place(&direct).into_iter().collect();
+        let direct_place = u.param.map(Place::from).or_else(|| u.at.and_then(|at| cx.destination(u.assigned, at, 0).2));
+        let initial_holder = direct_place.map(|p| PlaceId::new(tcx, p));
+        let mut holders: BTreeSet<PlaceId> = initial_holder.iter().cloned().collect();
         if let (Some(t), Some(loc)) = (table, u.at) {
             for h in holders_at(t.mid_index(loc), bi) {
-                if !holders.contains(&h) {
-                    holders.push(h);
-                }
+                holders.insert(h);
             }
         }
-        let at_issue = if holders.is_empty() { direct.clone() } else { holders.join("|") };
+        let at_issue = if holders.is_empty() { direct.clone() } else { initial_holder.iter().map(|_| direct.trim_start_matches("closure ").to_owned()).chain(holders.iter().filter(|p| Some(*p) != initial_holder.as_ref()).filter_map(&holder_label)).collect::<Vec<_>>().join("|") };
         if let Some(hs) = holders_any.get(&bi) {
             for (_, h) in hs {
-                if !holders.contains(h) && *h != u.lender {
-                    holders.push(h.clone());
+                if u.place.is_none_or(|p| *h != PlaceId::new(tcx, p)) {
+                    holders.insert(h.clone());
                 }
             }
         }
@@ -3485,12 +3479,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             _ => (0, 0),
         };
         loans.push(LoanInfo {
+            place_words: BTreeMap::new(),
             borrowed_type: u.place.map(|p| super::semantics::ValueType::of(tcx, body.typing_env(tcx), p.ty(body, tcx).ty)),
             borrow_target: u.place.map(|p| super::semantics::BorrowTarget::of(tcx, body, p)),
             issue: u.at,
             issued_on: u.at.and_then(|at| cx.rows.edge_at(at)),
             issuance_path: u.at.map(issuance_path).unwrap_or_default(),
             lender_local: u.place.map(|p| p.local).or(u.param),
+            lender_place: u.place.map(|p| PlaceId::new(tcx, p)),
             reference_label: u.place.and_then(|p| {
                 let written = super::place_wording::coerced_from(tcx, body, p)
                     .filter(|_| u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at)))?;
@@ -3526,12 +3522,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && body.local_decls[p.local].mutability == rustc_middle::mir::Mutability::Not
                     && body.local_decls[p.local].ty.is_ref())
                 .and_then(|p| columns.iter().find(|(_, cp, _)| cp.local == p.local && cp.projection.is_empty()))
-                .map(|(_, _, name)| vec![name.clone()]).unwrap_or_default(),
+                .map(|(_, p, _)| BTreeSet::from([PlaceId::new(tcx, *p)])).unwrap_or_default(),
             whole: BTreeSet::new(),
             direct_holder: None,
             holds_ref_slot: false,
             runs: u.at.is_none_or(|loc| runs.contains(&loc.block)),
-            part_of: Vec::new(),
+            part_of: BTreeSet::new(),
             kind: u.kind,
             two_phase: false,
             reserved_uses: None,
@@ -3539,15 +3535,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             through_raw: u.place.is_some_and(|bp| through_raw_pointer(tcx, body, bp)),
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
             holders,
+            initial_holder,
             to_call,
             in_macro,
             end_lines: Vec::new(),
             source: u.source,
             made_through: Vec::new(),
             direct_locals: BTreeSet::new(),
-            direct_holders: Vec::new(),
+            direct_holders: BTreeSet::new(),
+            direct_holder_focus: None,
             holder_stores: Vec::new(),
-            via_call: Vec::new(),
+            via_call: BTreeSet::new(),
             implicit: u.place.is_some() && u.at.is_some_and(|loc| !cx.borrow_spelling.is_written(tcx, body, loc)),
             guard: None,
         });
@@ -3557,9 +3555,27 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     reserved_uses(body, &activation, &reserved_places, &mut loans);
     // The variable holding the loan (`h` for `h.r`): the one a column's
     // segment names. `LoanInfo::holders` keeps the field.
+    let primary_holder = |l: &LoanInfo| {
+        let shown_whole = |p: &&PlaceId| p.projection.iter()
+            .take_while(|step| !matches!(step, EndProjection::Downcast(_)))
+            .all(|step| !matches!(step, EndProjection::Field(_)));
+        // The set's order is compiler identity, not presentation order. Among
+        // proven holders, retain the earliest displayed group and order that
+        // group's wording alphabetically, as the former list did. Names never
+        // decide whether two holders are the same place.
+        let later = holders_any.get(&BorrowIndex::from_usize(l.loan)).into_iter().flatten()
+            .filter(|(_, p)| l.holders.contains(p) && shown_whole(&p))
+            .min_by_key(|(row, p)| (*row, holder_label(p)));
+        l.initial_holder.as_ref().filter(shown_whole)
+            .or_else(|| later.map(|(_, p)| p)).or(l.initial_holder.as_ref()).or(l.holders.first()).cloned()
+    };
     let loan_holder = |l: &LoanInfo| -> String {
-        if let Some(h) = l.holders.iter().find(|h| !h.contains('.')).or(l.holders.first()) {
-            h.clone()
+        if let Some(h) = primary_holder(l).as_ref().and_then(|p| {
+            if p.projection.iter().any(|step| matches!(step, EndProjection::Downcast(_))) {
+                super::draw_model::mir_place(tcx, body, p).and_then(|p| cx.names.words(tcx, body, p))
+            } else { holder_label(p) }
+        }) {
+            h
         } else if let Some(c) = &l.to_call {
             format!("{}()", c)
         } else {
@@ -3684,7 +3700,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 there.extend(untracked_at(t.start_index(successor)));
             }
             let restricted: BTreeSet<_> = loans.iter().filter(|l| there.contains(&BorrowIndex::from_usize(l.loan)))
-                .flat_map(|l| l.through.iter().chain(&l.columns)).cloned().collect();
+                .flat_map(|l| l.columns.iter().cloned().chain(l.lender_local.filter(|_| l.through.is_some()).map(PlaceId::local))).collect();
             for b in &here {
                 if there.contains(b) || outlives_body.contains(b) && !diverges {
                     continue;
@@ -3696,7 +3712,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let to_col = if diverges { 0 } else { cx.rows.col.get(&successor).copied().unwrap_or(0) };
                 // Who holds it as it ends (Polonius, at this location), not
                 // whoever held it first.
-                let mut now: Vec<String> = Vec::new();
+                let mut now: Vec<PlaceId> = Vec::new();
                 if let Some(t) = table {
                     for p in [t.start_index(loc), t.mid_index(loc)] {
                         for h in holders_at(p, *b) {
@@ -3708,9 +3724,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 // Of several holders, the one this row uses last (`s` of
                 // `n + s.len()` after `let s = r;`).
-                let used: Vec<String> = used_on_row(body, &cx.rows, loc)
-                    .into_iter()
-                    .filter_map(|l| cx.names.locals.get(&l).cloned())
+                let used: Vec<PlaceId> = used_on_row(body, &cx.rows, loc)
+                    .into_iter().map(PlaceId::local)
                     .filter(|n| now.contains(n) || li.holders.contains(n))
                     .collect();
                 let first = loan_holder(li);
@@ -3719,36 +3734,36 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // held it first (`vr` after `vr.push(r)`, not the dead `r`).
                 let last = if now.is_empty() { last_holders(loc, *b) } else { Vec::new() };
                 let holder = if let Some(u) = used.first() {
-                    u.clone()
+                    holder_label(u).unwrap_or_default()
                 } else if !last.is_empty() {
-                    last.join("|")
-                } else if now.is_empty() || now.contains(&first) {
+                    last.iter().filter_map(&holder_label).collect::<Vec<_>>().join("|")
+                } else if now.is_empty() || primary_holder(li).as_ref().is_some_and(|h| now.contains(h)) {
                     first
                 } else {
-                    now[0].clone()
+                    holder_label(&now[0]).unwrap_or_default()
                 };
                 // Why, only when it is about a holder of the loan here: the
                 // holder is overwritten, goes out of scope or is dropped;
                 // else nothing uses the loan any more on this path.
-                let holds = |n: &str| {
-                    let root = n.split('.').next().unwrap_or(n);
-                    now.iter().any(|h| h == root)
-                        || (now.is_empty() && !last.is_empty() && last.iter().any(|h| h == root))
-                        || (now.is_empty() && last.is_empty() && li.holders.first().is_some_and(|h| h == n))
+                let holds = |place: Place<'tcx>| {
+                    let slot = PlaceId::new(tcx, place);
+                    now.iter().any(|h| h.contains(&slot))
+                        || (now.is_empty() && last.iter().any(|h| h.contains(&slot)))
+                        || (now.is_empty() && last.is_empty() && li.holders.first().is_some_and(|h| h == &slot))
                 };
                 let mut why = "no further use".to_string();
                 {
                     let sdata = &body.basic_blocks[successor.block];
                     match sdata.statements.get(successor.statement_index).map(|st| &st.kind) {
-                        Some(StatementKind::Assign(asg)) if cx.name(asg.0).is_some_and(|n| holds(&n)) => {
+                        Some(StatementKind::Assign(asg)) if holds(asg.0) => {
                             why = "holder overwritten".into()
                         }
-                        Some(StatementKind::StorageDead(l)) if cx.names.locals.get(l).is_some_and(|n| holds(n)) => {
+                        Some(StatementKind::StorageDead(l)) if holds(Place::from(*l)) => {
                             why = format!("{} out of scope", cx.names.locals[l])
                         }
                         None => {
                             if let TerminatorKind::Drop { place, .. } = &sdata.terminator().kind {
-                                if let Some(n) = cx.name(*place).filter(|n| holds(n)) {
+                                if let Some(n) = cx.name(*place).filter(|_| holds(*place)) {
                                     why = format!("{} dropped", n);
                                 }
                             }
@@ -3758,7 +3773,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 if loc.statement_index == data.statements.len() {
                     if let TerminatorKind::Drop { place, .. } = &data.terminator().kind {
-                        if let Some(n) = cx.name(*place).filter(|n| holds(n)) {
+                        if let Some(n) = cx.name(*place).filter(|_| holds(*place)) {
                             why = format!("{} dropped", n);
                         }
                     }
@@ -3766,7 +3781,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if !li.end_lines.contains(&row) {
                     li.end_lines.push(row);
                 }
-                if li.through.as_ref().is_some_and(|r| !restricted.contains(r)) {
+                if li.through.is_some() && li.lender_local.is_some_and(|local| !restricted.contains(&PlaceId::local(local))) {
                     restored_reborrows.insert((loc, successor, b.index()));
                 }
                 ended_edges.insert((loc, successor, b.index()));
@@ -3776,6 +3791,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 let f = Fact::BorrowEnd { loan: b.index(), lender: li.lender.clone(), holder, why, to_line, to_col };
                 let mut event = cx.ev(call, f);
+                event.1.loan_holders = if let Some(p) = used.first() { BTreeSet::from([p.clone()]) }
+                    else if !last.is_empty() { last.iter().cloned().collect() }
+                    else if now.is_empty() || primary_holder(li).as_ref().is_some_and(|h| now.contains(h)) { primary_holder(li).into_iter().collect() }
+                    else { now.iter().take(1).cloned().collect() };
                 if loc != call {
                     event.1.occurrence = Occurrence { at: loc, exit: Some(call), successor: None };
                     event.1.location = loc;
@@ -3822,12 +3841,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 continue;
             }
             let loc = Location { block: bb, statement_index: data.statements.len() };
-            let holder = li.holders.first().cloned().unwrap_or_default();
+            let holder = li.holders.first().and_then(&holder_label).unwrap_or_default();
             let f = Fact::BorrowEnd { loan: id, lender: li.lender.clone(), holder, why: "unused, the function returns".into(), to_line: 0, to_col: 0 };
             // One end per way out: early `return`s that share this
             // `Return` each get theirs on their own row.
             for (r, at) in cx.rows.shared_exits.get(&loc).cloned().unwrap_or_default() {
                 let mut ev = cx.ev(loc, f.clone());
+                ev.1.loan_holders = li.holders.iter().take(1).cloned().collect();
                 ev.0 = r;
                 ev.1.col = cx.rows.col.get(&at).copied().unwrap_or(0);
                 ev.1.arm = cx.rows.arm_of(at);
@@ -3842,7 +3862,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             if cx.rows.exit_only.contains(&loc) {
                 continue;
             }
-            let (mut row, ev) = cx.ev(loc, f);
+            let (mut row, mut ev) = cx.ev(loc, f);
+            ev.loan_holders = li.holders.iter().take(1).cloned().collect();
             if row == 0 {
                 row = cx.r.line_hi(body.span);
             }
@@ -4046,17 +4067,26 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         place.is_indirect() || ty.is_closure()
             || ty.ty_adt_def().is_some_and(|adt| adt.is_box() || adt.is_struct() && !adt.did().is_local())
     };
-    let mut holder_places: BTreeMap<usize, Vec<(Place<'tcx>, String)>> = BTreeMap::new();
+    // The enclosing column controls liveness; the stored reference slot keeps
+    // its exact projection for holder identity and end provenance.
+    let mut holder_columns: BTreeMap<usize, Vec<(Place<'tcx>, Place<'tcx>, String)>> = BTreeMap::new();
     let mut payload_holders: BTreeMap<String, String> = BTreeMap::new();
     for (&at, issues) in &direct.issues {
         for &(place, loan) in issues {
             let label = if at.is_none() || place.is_indirect() {
                 cx.name(place).map(|n| (place, n))
             } else {
-                let (name, _, dest) = cx.destination(place, at.unwrap(), 0);
-                dest.filter(|&p| opaque(p)).zip(user_place(&name))
+                let (_, _, dest) = cx.destination(place, at.unwrap(), 0);
+                dest.filter(|&p| opaque(p) && cx.is_user(p)).and_then(|p| cx.name(p).map(|name| (p, name)))
             };
-            if let Some(holder) = label { holder_places.entry(loan).or_default().push(holder); }
+            if let Some(holder) = label {
+                if let Some(info) = loans.iter_mut().find(|info| info.loan == loan) {
+                    let slot = PlaceId::new(tcx, holder.0);
+                    info.direct_holder_focus.get_or_insert_with(|| slot.clone());
+                    info.direct_holders.insert(slot);
+                }
+                holder_columns.entry(loan).or_default().push((holder.0, holder.0, holder.1));
+            }
         }
     }
     for install in &installations {
@@ -4075,6 +4105,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // payload: what the student reads is the typed payload.)
                 if let Some(words) = super::place_wording::spell(tcx, super::place_wording::Root::code(root.clone()),
                     body.local_decls[install.place.local].ty, install.place.projection, super::place_wording::Style::Words) {
+                    if let Some(label) = cx.name(install.place) { payload_holders.insert(label, words.clone()); }
                     payload_holders.insert(alias.clone(), words);
                 }
                 alias
@@ -4086,24 +4117,27 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         for &id in install.loans.iter().chain(install.retained.keys().filter(|id| !install.loans.contains(id) && held.contains(id))) {
             let Some(loan) = loans.iter_mut().find(|l| l.loan == id) else { continue };
             let direct = install.loans.contains(&id);
-            if name == loan.lender || !direct && loan.kind != "mut" && !install.retained[&id] { continue; }
+            if loan.lender_place.as_ref() == Some(&PlaceId::new(tcx, install.place)) || !direct && loan.kind != "mut" && !install.retained[&id] { continue; }
             if direct {
                 loan.holder_stores.push(HolderStore {
                     place: EndPlace::new(tcx, install.place, name.clone()), occurrence: install.occurrence, kind,
                     complete: install.complete,
                 });
             }
-            let name = alias.as_ref().unwrap_or(&name);
-            let holders = holder_places.entry(id).or_default();
-            if !holders.iter().any(|(p, n)| n == name && p.projection.len() == shown.projection.len() && place_under(*p, shown)) {
-                holders.push((shown, name.clone()));
+            // The reference slot is distinct from the column that displays
+            // its enclosing value (an enum payload has no separate column).
+            let slot = PlaceId::new(tcx, if alias.is_some() { install.place } else { shown });
+            loan.direct_holder_focus.get_or_insert_with(|| slot.clone());
+            loan.direct_holders.insert(slot);
+            let holders = holder_columns.entry(id).or_default();
+            if !holders.iter().any(|(_, p, _)| *p == install.place) {
+                holders.push((shown, install.place, alias.as_ref().unwrap_or(&name).clone()));
             }
         }
     }
     for loan in &mut loans {
-        for (p, name) in holder_places.get(&loan.loan).into_iter().flatten() {
+        for (p, _, _) in holder_columns.get(&loan.loan).into_iter().flatten() {
             loan.direct_locals.insert(p.local);
-            if !loan.direct_holders.contains(name) { loan.direct_holders.push(name.clone()); }
         }
     }
     let mut definite_reborrow_sources = BTreeMap::new();
@@ -4211,6 +4245,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             source: EndPlace::new(tcx, source, source_name.unwrap_or_default()),
                             target_argument: EndPlace::new(tcx, argument, if visible { cx.name(argument).unwrap_or_default() } else { String::new() }),
                             destination: EndPlace::new(tcx, target, holder),
+                            holder_place: PlaceId::new(tcx, Place { local: target.local, projection: tcx.mk_place_elems(&target.projection[..skip]) }),
                             holder: root,
                             sibling_use,
                             loans: ids,
@@ -4607,30 +4642,29 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             // A temporary that keeps a call's result past its row (a `for`
             // loop's hidden iterator over `s.chars()`): "<temp>".
-            let anon = how.iter().any(|(local, k)| {
-                *k == 1 && !cx.names.locals.contains_key(local) && *local != RETURN_PLACE && {
+            let anon = how.iter().filter(|(local, k)| {
+                **k == 1 && !cx.names.locals.contains_key(*local) && **local != RETURN_PLACE && {
                     let from = got_at.get(local).map(|p| cx.row_of(t.to_location(*p)));
-                    cx.rows.row.iter().any(|(loc, row)| Some(*row) != from && held_by(*local, t.start_index(*loc)).contains(&l.loan))
+                    cx.rows.row.iter().any(|(loc, row)| Some(*row) != from && held_by(**local, t.start_index(*loc)).contains(&l.loan))
                 }
-            });
+            }).map(|(local, _)| PlaceId::local(*local));
             // (Also when a variable holds the loan too: the `for` loop's
             // iterator over a parameter `xs` keeps it while `xs` does.)
-            if anon && !l.via_call.iter().any(|v| v == "<temp>") {
-                l.via_call.push("<temp>".into());
-            }
+            l.via_call.extend(anon);
             for (local, k) in &how {
                 let Some(n) = cx.names.locals.get(local) else { continue };
-                let root_direct = holder_places.get(&l.loan).is_some_and(|places|
-                    places.iter().any(|(p, _)| p.local == *local)) && !deref_carried.contains(local);
-                if root_direct || *n == l.lender {
+                let root_direct = holder_columns.get(&l.loan).is_some_and(|places|
+                    places.iter().any(|(p, _, _)| p.local == *local)) && !deref_carried.contains(local);
+                if root_direct || l.lender_place.as_ref() == Some(&PlaceId::local(*local)) {
                     continue;
                 }
                 if *k == 0 && !matches!(body.local_decls[*local].ty.kind(), TyKind::Ref(..) | TyKind::Tuple(..) | TyKind::Array(..))
                     && !body.local_decls[*local].ty.ty_adt_def().is_some_and(|def| def.is_struct() && def.did().is_local() || def.is_enum())
                 {
                     l.direct_locals.insert(*local);
-                    l.direct_holders.push(n.clone());
-                    holder_places.entry(l.loan).or_default().push((Place::from(*local), n.clone()));
+                    l.direct_holder_focus.get_or_insert_with(|| PlaceId::local(*local));
+                    l.direct_holders.insert(PlaceId::local(*local));
+                    holder_columns.entry(l.loan).or_default().push((Place::from(*local), Place::from(*local), n.clone()));
                 }
                 if *k != 1 {
                     continue;
@@ -4645,16 +4679,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         .filter_map(|o| o.origin_contains_loan_at.get(at))
                         .flat_map(|m| m.iter().filter(|(_, ls)| ls.contains(&BorrowIndex::from_usize(l.loan))).map(|(o, _)| *o))
                         .collect();
-                    field_paths_with(tcx, body.local_decls[*local].ty, n, &with, 0, &mut names);
+                    field_paths_with(tcx, body, Place::from(*local), &with, 0, &mut names);
                 }
                 if names.is_empty() {
-                    names.push(n.clone());
+                    names.push(PlaceId::local(*local));
                 }
-                for n in names {
-                    if !l.via_call.contains(&n) {
-                        l.via_call.push(n);
-                    }
-                }
+                l.via_call.extend(names);
             }
         }
     }
@@ -4693,20 +4723,21 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // Stores through references can leave a loan in a container
             // that was never a direct assignment target. Its own origin
             // must still carry this loan at the discriminant or its input.
-            let can_name = |n: &String| {
-                li.via_call.contains(n) || tested.is_some() && li.holders.contains(n)
+            let can_name = |p: Place<'tcx>| {
+                let id = PlaceId::new(tcx, p);
+                li.via_call.contains(&id) || tested.is_some() && li.holders.contains(&id)
             };
-            let direct_slots = holder_places.get(&li.loan).map(Vec::as_slice).unwrap_or(&[]);
+            let direct_slots = holder_columns.get(&li.loan).map(Vec::as_slice).unwrap_or(&[]);
             // A reborrow made through this loan that the compiler has already
             // killed (`n = &mut *w2` once w2's storage ends) no longer gives
             // the parent back: the reborrow's holder keeps the parent loan
             // through its own lifetime, so its slots name this loan too.
             let at_point = t.start_index(loc);
             let children = tracked_children.get(&li.loan).map(Vec::as_slice).unwrap_or(&[]);
-            let child_slots: Vec<(Place<'tcx>, String)> = children.iter().copied()
+            let child_slots: Vec<(Place<'tcx>, Place<'tcx>, String)> = children.iter().copied()
                 .filter(|&c| out_for(BorrowIndex::from_usize(c))
                     .is_some_and(|o| !o.loans_in_scope_at(at_point).contains(&BorrowIndex::from_usize(c))))
-                .flat_map(|c| holder_places.get(&c).into_iter().flatten().cloned()).collect();
+                .flat_map(|c| holder_columns.get(&c).into_iter().flatten().cloned()).collect();
             // A reference variable given another reference (`gx8 = &d8` after
             // `s8 = &*gx8`) no longer holds this loan's reference; its single
             // lifetime may still cover the loan, but another place carrying
@@ -4720,18 +4751,18 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && !value.loans.contains(&li.loan) && !value.retained.contains_key(&li.loan)
                     && !value.loans.iter().any(|id| children.contains(id))
             };
-            let slots_repointed = repoint && !direct_slots.is_empty() && direct_slots.iter().all(|(slot, _)| repointed(*slot));
-            let own_slot = |p: Place<'tcx>| direct_slots.iter().any(|(slot, _)|
+            let slots_repointed = repoint && !direct_slots.is_empty() && direct_slots.iter().all(|(slot, _, _)| repointed(*slot));
+            let own_slot = |p: Place<'tcx>| direct_slots.iter().any(|(slot, _, _)|
                 slot.projection.len() == p.projection.len() && place_under(p, *slot));
-            let child_slot = |p: Place<'tcx>| child_slots.iter().any(|(slot, _)|
+            let child_slot = |p: Place<'tcx>| child_slots.iter().any(|(slot, _, _)|
                 slot.projection.len() == p.projection.len() && place_under(p, *slot));
             let carried_on = |p: Place<'tcx>| slots_repointed
-                && !direct_slots.iter().any(|(slot, _)| place_under(p, *slot) || place_under(*slot, p));
+                && !direct_slots.iter().any(|(slot, _, _)| place_under(p, *slot) || place_under(*slot, p));
             let belongs = |p: Place<'tcx>| (own_slot(p) && !slots_repointed) || child_slot(p);
             let named = |p: Place<'tcx>| {
                 if iterators.contains(&p.local) && p.projection.is_empty() { return Some(EndPlace::new(tcx, p, "<iterator>".into())); }
                 let name = cx.name(p)?;
-                (belongs(p) || carried_on(p) || li.via_call.contains(&name) || tested.is_some() && li.holders.contains(&name))
+                (belongs(p) || carried_on(p) || li.via_call.contains(&PlaceId::new(tcx, p)) || tested.is_some() && li.holders.contains(&PlaceId::new(tcx, p)))
                     .then_some(EndPlace::new(tcx, p, name))
             };
             let any_column = |p: Place<'tcx>| Some(EndPlace::new(tcx, p, cx.name(p)?));
@@ -4764,7 +4795,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 .filter(|(p, _)| only.is_none_or(|only| only == *p))
                 .filter_map(|(p, name)| holding(p).map(|start| (p, start, name))).collect();
             let named_holders: Vec<_> = all.iter()
-                .filter(|(p, _, name)| name.is_none() || belongs(*p) || name.is_some_and(|n| can_name(n)))
+                .filter(|(p, _, name)| name.is_none() || belongs(*p) || name.is_some() && can_name(*p))
                 .map(|&(p, start, _)| (p, start)).collect();
             let fallback = named_holders.is_empty();
             // A projected place whose own type has no lifetime (`shared.left:
@@ -4812,8 +4843,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // It can stand for that iterator on an exit only if its value
             // still exists and its assignment came from this same iterator.
             if only.is_none() && places.iter().any(|p| p.name == "<iterator>") {
-                for (mpi, p, n) in &columns {
-                    if !li.via_call.contains(n) || flow.state(&[loc], false, *mpi).word() != "own" { continue; }
+                for (mpi, p, _n) in &columns {
+                    if !li.via_call.contains(&PlaceId::new(tcx, *p)) || flow.state(&[loc], false, *mpi).word() != "own" { continue; }
                     let mut chain = source_slots.trace(loc, *p, issued, &named, &carries).steps;
                     if chain.iter().skip(1).any(|s| s.place.name == "<iterator>" && places.contains(&s.place)) {
                         chain.reverse();
@@ -4824,9 +4855,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // The holders named only through a killed reborrow or past a
             // repointed variable: the walk's own slots never held them.
             inherited = places.iter().filter(|ep| ep.name != "<iterator>"
-                && !direct_slots.iter().any(|(slot, _)| ep.matches(tcx, *slot))
-                && (child_slots.iter().any(|(slot, _)| ep.matches(tcx, *slot)) || slots_repointed))
-                .map(|ep| ep.name.clone()).collect();
+                && !direct_slots.iter().any(|(slot, _, _)| ep.matches(tcx, *slot))
+                && (child_slots.iter().any(|(slot, _, _)| ep.matches(tcx, *slot)) || slots_repointed))
+                .map(EndPlace::id).collect();
             // D2: no place carries the loan here. One of its holders held its
             // reference, then got another value (`o = &b`, `o = id(&q)`), on
             // every path here: that variable's single lifetime still covers
@@ -4858,10 +4889,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             at != a && at.dominates(a, dominators) && carries(slot, at)
                         })))
                 };
-                let mut roots: BTreeSet<String> = cx.names.locals.iter()
-                    .filter(|(local, name)| li.holders.contains(*name) || direct_slots.iter().any(|(slot, _)| slot.local == **local))
+                let mut roots: BTreeSet<PlaceId> = cx.names.locals.iter()
+                    .filter(|(local, _)| li.holders.contains(&PlaceId::local(**local)) || direct_slots.iter().any(|(slot, _, _)| slot.local == **local))
                     .filter(|(local, _)| repointed_after_holding(**local))
-                    .map(|(_, name)| name.clone()).collect();
+                    .map(|(local, _)| PlaceId::local(*local)).collect();
                 if roots.len() == 1 { region_only = roots.pop_first(); }
             }
         }
@@ -4882,16 +4913,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // A pending destructor can keep an origin live beyond the holder's
     // last explicit use. Require the loan in a drop-use origin at the Drop.
     if !reference_slots.is_empty() {
-        let mut drop_uses = BTreeMap::<usize, BTreeSet<String>>::new();
+        let mut drop_uses = BTreeMap::<usize, BTreeSet<PlaceId>>::new();
         if let Some(t) = table {
             for &bb in &runs {
                 let TerminatorKind::Drop { place, .. } = body[bb].terminator().kind else { continue };
                 if !place.projection.is_empty() || !place.ty(body, tcx).ty.needs_drop(tcx, typing_env) { continue; }
-                let (Some(name), Some(origins)) = (cx.names.locals.get(&place.local), drop_origins.get(&place.local)) else { continue };
+                let (Some(_), Some(origins)) = (cx.names.locals.get(&place.local), drop_origins.get(&place.local)) else { continue };
                 let at = t.start_index(body.terminator_loc(bb));
                 for loan in held_in(origins, at) {
                     if out_for(BorrowIndex::from_usize(loan)).is_some_and(|o| o.loans_in_scope_at(at).contains(&BorrowIndex::from_usize(loan))) {
-                        drop_uses.entry(loan).or_default().insert(name.clone());
+                        drop_uses.entry(loan).or_default().insert(PlaceId::new(tcx, place));
                     }
                 }
             }
@@ -4906,8 +4937,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
     let mut moved_call_fields = BTreeMap::new();
     let has_projected_reference = reference_slots.iter().any(|(slot, ..)| !slot.projection.is_empty());
-    let mut inherited_holders = BTreeMap::<usize, BTreeSet<String>>::new();
-    let mut region_holders = BTreeMap::<usize, String>::new();
+    let mut inherited_holders = BTreeMap::<usize, BTreeSet<PlaceId>>::new();
+    let mut region_holders = BTreeMap::<usize, PlaceId>::new();
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
@@ -4929,6 +4960,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
         if why == "non-returning call" {
+            ev.loan_holders = places.iter().map(EndPlace::id).collect();
             *holder = if places.is_empty() { "<temp>".into() }
                 else { places.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|") };
         }
@@ -5014,10 +5046,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let borrowed = resolve_temp_deref(tcx, body, borrow.borrowed_place());
                         overlaps |= places_conflict(tcx, body, borrowed, place, PlaceConflictBias::Overlap);
                         if borrowed == place && borrow.kind() == BorrowKind::Shared {
-                            shared_holders.extend(holder_places.get(&other.index()).into_iter().flatten()
-                                .filter(|(holder, _)| holder.as_local().is_some_and(|local| body.local_decls[local].ty.is_ref())
+                            shared_holders.extend(holder_columns.get(&other.index()).into_iter().flatten()
+                                .filter(|(holder, _, _)| holder.as_local().is_some_and(|local| body.local_decls[local].ty.is_ref())
                                     && direct.before(to, *holder).definite_loan() == Some(other.index()))
-                                .map(|(_, name)| name.clone()));
+                                .map(|(_, _, name)| name.clone()));
                         }
                     }
                     ev.collection_shared_holder = shared_holders.pop_first().filter(|_| shared_holders.is_empty());
@@ -5055,7 +5087,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let borrowed = bwf.borrow_set.location_map().get_index(*loan).map(|(_, data)| data.borrowed_place());
             ev.wording_end_places = columns.iter().chain(&synth).filter_map(|(_, p, name)| {
                 let named = places.iter().any(|slot| slot.matches(tcx, *p));
-                if !named && !holder_places.get(loan).is_some_and(|slots| slots.iter().any(|(slot, _)|
+                if !named && !holder_columns.get(loan).is_some_and(|slots| slots.iter().any(|(slot, _, _)|
                     same_place(*slot, *p))) { return None; }
                 let proves = match decl_place_ty(tcx, body, *p).kind() {
                     TyKind::Ref(..) => {
@@ -5155,14 +5187,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             let bi = BorrowIndex::from_usize(l.loan);
             let collection_loan = !for_loops.is_empty() && collection_place(l.loan).is_some();
-            let mut holders = holder_places.get(&l.loan).cloned().unwrap_or_default();
+            let mut holders = holder_columns.get(&l.loan).cloned().unwrap_or_default();
             for (_, p, name) in columns.iter().chain(&synth) {
-                if l.via_call.contains(name) && !holders.contains(&(*p, name.clone())) {
-                    holders.push((*p, name.clone()));
+                if l.via_call.contains(&PlaceId::new(tcx, *p)) && !holders.iter().any(|(_, slot, _)| slot == p) {
+                    holders.push((*p, *p, name.clone()));
                 }
             }
-            let refs: Vec<_> = holders.iter().filter(|(p, _)| decl_place_ty(tcx, body, *p).is_ref()).collect();
-            for (hp, h) in &holders {
+            let refs: Vec<_> = holders.iter().filter(|(p, _, _)| decl_place_ty(tcx, body, *p).is_ref()).collect();
+            for (hp, held_slot, h) in &holders {
                 let hp = *hp;
                 let mut item_iterators = for_loops.iter().filter(|it| collection_loan && hp.projection.is_empty()
                     && decl_place_ty(tcx, body, hp).is_ref()
@@ -5200,7 +5232,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let to_col = cx.rows.col.get(&s).copied().unwrap_or(0);
                         let mut f = cx.ev(loc, Fact::HoldEnd { loan: l.loan, holder: h.clone(), to_line, to_col });
                         f.1.occurrence.successor = Some(s);
+                        f.1.loan_holders.insert(PlaceId::new(tcx, *held_slot));
                         let (_, paths, _, _, _, proofs, _, _) = end_provenance(&mut flow, loc, bi, l, Some(hp), false);
+                        // This boundary ends the containing column's use. Keep the
+                        // stored reference's exact identity in loan_holders separately.
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
                         f.1.holder_proofs = proofs;
                         if executable.contains(&s) && decl_place_ty(tcx, body, hp).is_ref()
@@ -5235,7 +5270,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         // Propagation across this edge requires the same live
                         // reference origin on both ends. The successor alone
                         // can contain a loan introduced by another predecessor.
-                        f.1.continuing_places = refs.iter().filter(|_| executable.contains(&s)).filter_map(|(p, n)| {
+                        f.1.continuing_places = refs.iter().filter(|_| executable.contains(&s)).filter_map(|(p, _, n)| {
                             let TyKind::Ref(region, ..) = *decl_place_ty(tcx, body, *p).kind() else { return None };
                             let origin = Origin::from(region_vid(region)?);
                             let out = out_for(bi)?;
@@ -5270,10 +5305,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         // an end on a path a call that never returns takes,
                         // `assert_eq!`'s failing one.)
                         let beside_named_end = hp.projection.is_empty() && decl_place_ty(tcx, body, hp).is_ref()
-                            && l.direct_holders.iter().any(|x| x == h)
+                            && l.direct_holders.contains(&PlaceId::new(tcx, hp))
                             && evs.get(&row).is_some_and(|row_evs| row_evs.iter().any(|e| matches!(&e.fact,
-                                Fact::BorrowEnd { loan, holder, why, .. } if *loan == l.loan && holder != h && why != "non-returning call"
-                                    && l.via_call.iter().any(|x| x == holder) && !l.direct_holders.iter().any(|x| x == holder))))
+                                Fact::BorrowEnd { loan, why, .. } if *loan == l.loan && !e.loan_holders.contains(&PlaceId::new(tcx, hp)) && why != "non-returning call"
+                                    && e.loan_holders.iter().any(|p| l.via_call.contains(p) && !l.direct_holders.contains(p)))))
                             && !body[loc.block].statements.get(loc.statement_index).is_some_and(|st| matches!(&st.kind,
                                 StatementKind::Assign(a) if matches!(&a.1, Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.local == hp.local)))
                             // (Its own last use: nothing reads it later, not a
@@ -5332,16 +5367,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let name = cx.name(p);
                     // A whole operand can carry its fields' loans. Compare MIR
                     // projections before resolving a holder to its published column.
-                    let in_operand = |h: &String| name.as_ref() == Some(h) || columns.iter().chain(&synth).any(|(_, field, label)|
-                        label == h && place_under(*field, p));
+                    let in_operand = |h: &PlaceId| PlaceId::new(tcx, p).contains(h);
                     let mut slots = Vec::new();
                     direct_holders::reference_slots(tcx, body, p, &array_offsets, &mut slots);
                     let direct_value = !slots.is_empty() && !opaque(p);
                     let exact: BTreeSet<_> = slots.into_iter().flat_map(|p| direct.before(at, p).loans).collect();
                     loans.iter().filter(|l| l.runs && held.contains(&l.loan)
                         && (exact.contains(&l.loan) || l.via_call.iter().any(in_operand)
-                            || name.is_none() || (!direct_value && holder_places.get(&l.loan).is_some_and(|hs|
-                                hs.iter().any(|(slot, _)| place_under(*slot, p)))))
+                            || name.is_none() || (!direct_value && holder_columns.get(&l.loan).is_some_and(|hs|
+                                hs.iter().any(|(slot, _, _)| place_under(*slot, p)))))
                         && !loans.iter().any(|child| held.contains(&child.loan) && child.made_through.contains(&l.loan)))
                         .map(|l| l.loan).collect()
                 };
@@ -8007,7 +8041,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let Some(live_on) = live.get(&l.loan) else { continue };
             // Who holds it here (Polonius: whose origins contain it after
             // the row's exits); the call / macro it went to otherwise.
-            let mut now: Vec<String> = Vec::new();
+            let mut now: Vec<PlaceId> = Vec::new();
             let current_holders = |e: Location, id: BorrowIndex| {
                 let Some(t) = table else { return Vec::new() };
                 let mut holders = holders_at(if after { t.mid_index(e) } else { t.start_index(e) }, id);
@@ -8027,8 +8061,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
             let first = loan_holder(l);
-            let holder = if now.is_empty() || now.contains(&first) { first } else { now[0].clone() };
+            let holder = if now.is_empty() || primary_holder(l).as_ref().is_some_and(|h| now.contains(h)) { first } else { holder_label(&now[0]).unwrap_or_default() };
             let mut current = BTreeSet::new();
+            let mut current_places = BTreeSet::new();
             let iterator = table.and_then(|t| {
                 let mut carrying = iterator_paths.iter().filter(|&&(local, path)| {
                     let holds_at = |&(at, after): &(Location, bool)| {
@@ -8067,23 +8102,32 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         if l.runs { st.holder_sources.entry(n.clone()).or_default().insert(l.loan); }
                         let mut fields = Vec::new();
                         for (_, fp, field) in columns.iter().chain(&synth) {
-                            if fp.projection.is_empty() || cx.names.locals.get(&fp.local) != Some(&n) || st.state.get(field) != Some(&"own") {
+                            if fp.projection.is_empty() || fp.local != *local || st.state.get(field) != Some(&"own") {
                                 continue;
                             }
                             if let TyKind::Ref(region, ..) = fp.ty(&body.local_decls, tcx).ty.kind() {
                                 if let rustc_middle::ty::ReVar(origin) = region.kind() {
-                                    if carries(&origin.into()) { fields.push(field.clone()); }
+                                    if carries(&origin.into()) {
+                                        fields.push(field.clone());
+                                        current_places.insert(PlaceId::new(tcx, *fp));
+                                    }
                                 }
                             }
                         }
-                        if fields.is_empty() { current.insert(n); } else { current.extend(fields); }
+                        if fields.is_empty() {
+                            current_places.insert(PlaceId::local(*local));
+                            current.insert(n);
+                        } else { current.extend(fields); }
                     }
                 }
             }
             if let Some(direct) = l.direct_holder.as_ref().filter(|_| point.is_none()) {
-                if st.state.get(direct) == Some(&"own") && reborrows.get(&l.loan).is_some_and(|children|
-                    children.iter().any(|(child, through)| through == direct && live.contains_key(child))) {
-                    current.insert(direct.clone());
+                if let Some(label) = holder_label(direct).filter(|label| st.locals.get(label) == Some(&Some(direct.local))) {
+                    if st.state.get(&label) == Some(&"own") && reborrows.get(&l.loan).is_some_and(|children|
+                        children.iter().any(|(child, through)| through == direct && live.contains_key(child))) {
+                        current.insert(label);
+                        current_places.insert(direct.clone());
+                    }
                 }
             }
             // A two-phase `&mut` before its activation only reserves the
@@ -8127,10 +8171,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     cell.lent.push(Lent { loan: l.loan, kind, holder: holder.clone(), ..Default::default() });
                 }
             }
-            for c in &l.columns {
+            for place in &l.columns {
+                let Some((_, _, c)) = columns.iter().chain(&synth).find(|(_, p, _)| PlaceId::new(tcx, *p) == *place) else { continue };
+                if st.locals.get(c).is_some_and(|local| *local != Some(place.local)) { continue; }
                 // Only columns that hold a value can be lent.
                 if matches!(st.state.get(c), Some(&"own" | &"partly" | &"maybe")) {
-                    st.lent.entry(c.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), ..Default::default() });
+                    st.lent.entry(c.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
                     for (slot, name, kind) in &reference_slots {
                         if *name != c || st.locals.get(c) != Some(&Some(slot.local)) { continue; }
                         if matches!(l.reference_targets.get(&(slot.local, c.clone())), Some(ReferenceTarget::Part)) {
@@ -8169,8 +8215,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             // A lender that is no column (`*r` reborrowed through `r`,
             // `v[_]`): listed under its own name too (not a temporary).
-            if !l.columns.contains(&l.lender) && l.source == "borrow" {
-                st.lent.entry(l.lender.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), ..Default::default() });
+            if !l.lender_place.as_ref().is_some_and(|p| l.columns.contains(p)) && l.source == "borrow" {
+                st.lent.entry(l.lender.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
             }
         }
         // What each variable's references hold where the next row of the
@@ -10650,6 +10696,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for loan in &mut loans {
         if let Some(holders) = inherited_holders.remove(&loan.loan) { loan.inherited_holders = holders; }
         loan.region_holder = region_holders.remove(&loan.loan);
+        loan.place_words = loan.holders.iter().chain(&loan.direct_holders).chain(&loan.via_call).chain(&loan.direct_holder).chain(&loan.inherited_holders).chain(&loan.reference_drop_holders).chain(&loan.region_holder).chain(&loan.columns).chain(&loan.whole).chain(&loan.part_of).chain(&loan.private_fields).chain(&loan.lender_place)
+            .filter_map(|place| {
+                let mir = super::draw_model::mir_place(tcx, body, place)?;
+                Some((place.clone(), cx.names.words(tcx, body, mir)?))
+            }).collect();
     }
     let checked_joins = joins.iter().filter(|(_, j)| j.checked_only).map(|(&hir, j)| {
         let incoming: Vec<Location> = j.incoming.iter().map(|e| e.from).collect();
@@ -10980,24 +11031,18 @@ fn regions_of(ty: rustc_middle::ty::Ty<'_>) -> Vec<Origin> {
     out
 }
 
-/// A destination name that is a user place (`r`, `h.r`, the closure `c`
-/// that captures it), not a call or a MIR temporary.
-fn user_place(d: &str) -> Option<String> {
-    let d = d.trim_start_matches("closure ");
-    (!d.is_empty() && !d.starts_with('<') && !d.ends_with("()")).then(|| d.to_owned())
-}
-
 /// The field paths of a struct or tuple value (`t.0`, `h.inner.r`) whose
 /// types have one of `with`'s regions; empty for any other type, or when
 /// the value as a whole is the only place that has one.
-fn field_paths_with<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, name: &str, with: &BTreeSet<Origin>, depth: usize, out: &mut Vec<String>) {
-    let fields: Vec<(String, rustc_middle::ty::Ty<'tcx>)> = match ty.kind() {
+fn field_paths_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, with: &BTreeSet<Origin>, depth: usize, out: &mut Vec<PlaceId>) {
+    let ty = place.ty(body, tcx).ty;
+    let fields: Vec<(rustc_abi::FieldIdx, rustc_middle::ty::Ty<'tcx>)> = match ty.kind() {
         // (A struct of this crate: another crate's, `Box` among them, has
         // fields the source can't name.)
         TyKind::Adt(def, args) if def.is_struct() && def.did().is_local() => {
-            def.non_enum_variant().fields.iter().map(|fd| (fd.name.to_string(), fd.ty(tcx, args))).collect()
+            def.non_enum_variant().fields.iter_enumerated().map(|(f, fd)| (f, fd.ty(tcx, args))).collect()
         }
-        TyKind::Tuple(tys) => tys.iter().enumerate().map(|(i, t)| (i.to_string(), t)).collect(),
+        TyKind::Tuple(tys) => tys.iter().enumerate().map(|(i, t)| (rustc_abi::FieldIdx::from_usize(i), t)).collect(),
         _ => return,
     };
     let has = |t: rustc_middle::ty::Ty<'tcx>| {
@@ -11010,13 +11055,13 @@ fn field_paths_with<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, nam
         if !has(fty) {
             continue;
         }
-        let path = format!("{}.{}", name, f);
+        let path = place.project_deeper(&[ProjectionElem::Field(f, fty)], tcx);
         let before = out.len();
         if depth < 3 {
-            field_paths_with(tcx, fty, &path, with, depth + 1, out);
+            field_paths_with(tcx, body, path, with, depth + 1, out);
         }
         if out.len() == before {
-            out.push(path);
+            out.push(PlaceId::new(tcx, path));
         }
     }
 }

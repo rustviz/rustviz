@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// keeps borrowed after the row, as the borrow checker counts them).
 /// 5: `Ev.place` identifies every move/copy operand, initialization and
 /// storage/drop endpoint; it replaces the drop-only `drop_place`.
-pub const VERSION: u32 = 5;
+/// 6: loan holders and columns are `PlaceId` sets; `place_words` supplies
+/// display text without using that text as identity.
+pub const VERSION: u32 = 6;
 
 /// Bound the space used to enumerate individual elements of an array
 /// pattern. Larger arrays still have their partial-move state.
@@ -115,6 +117,7 @@ pub(crate) struct CallStore {
     pub source: EndPlace,
     pub target_argument: EndPlace,
     pub destination: EndPlace,
+    pub holder_place: PlaceId,
     pub holder: String,
     #[serde(skip)]
     pub sibling_use: bool,
@@ -1055,6 +1058,14 @@ pub struct ColumnInfo {
 }
 
 impl BodyFacts {
+    /// Resolve a registered column within its compiler local. The label selects
+    /// column metadata only; a same-named local is never a candidate.
+    pub(crate) fn registered_place(&self, local: Local, label: &str) -> Option<&PlaceId> {
+        let mut places = self.columns.iter().filter(|c| c.local == local && c.name == label).map(|c| &c.place);
+        let place = places.next()?;
+        places.all(|other| other == place).then_some(place)
+    }
+
     /// The deepest displayed ancestor of a compiler place. Display names
     /// are returned as metadata, and never participate in the selection.
     pub(crate) fn column(&self, place: &PlaceId) -> Option<&ColumnInfo> {
@@ -1127,8 +1138,16 @@ pub(crate) struct VariantRest {
 
 pub(crate) type SyntheticCells = BTreeMap<PlaceId, SyntheticCell>;
 
+fn place_words<S: serde::Serializer>(words: &BTreeMap<PlaceId, String>, s: S) -> Result<S::Ok, S::Error> {
+    words.iter().collect::<Vec<_>>().serialize(s)
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
+    /// Display-only cache, made by `place_wording` while MIR types are available.
+    /// Never used to resolve or compare holders.
+    #[serde(serialize_with = "place_words")]
+    pub(crate) place_words: BTreeMap<PlaceId, String>,
     #[serde(skip)]
     pub(crate) borrowed_type: Option<super::semantics::ValueType>,
     #[serde(skip)]
@@ -1138,17 +1157,22 @@ pub struct LoanInfo {
     /// the loan's variable got another reference. The release planner owns
     /// such a loan (`ReleaseClass::NamedHolder`).
     #[serde(skip)]
-    pub inherited_holders: BTreeSet<String>,
+    pub inherited_holders: BTreeSet<PlaceId>,
     /// D2: the loan's own variable, given another reference before this
     /// loan's release, when no other place carries the loan there. NLL's
     /// single lifetime of that variable is all that keeps it borrowed.
     #[serde(skip)]
-    pub region_holder: Option<String>,
+    pub region_holder: Option<PlaceId>,
     #[serde(skip)]
     pub issue: Option<rustc_middle::mir::Location>,
     /// Base local of the actual borrowed place, including projected places.
     #[serde(serialize_with = "optional_local", skip_serializing_if = "Option::is_none")]
     pub lender_local: Option<rustc_middle::mir::Local>,
+    /// The lender named by the fact, after compiler-inserted coercions are
+    /// expressed through their written place. The borrow set retains the
+    /// exact underlying borrowed place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lender_place: Option<PlaceId>,
     /// The borrowed place as the student writes it (`place_wording`): "the
     /// Some payload of o", "an element of v", `next` for a deref coercion's
     /// `**next`. `lender` is the model's identity label.
@@ -1158,7 +1182,7 @@ pub struct LoanInfo {
     #[serde(skip)]
     pub(crate) deref_coercion: bool,
     #[serde(skip)]
-    pub(crate) reference_drop_holders: BTreeSet<String>,
+    pub(crate) reference_drop_holders: BTreeSet<PlaceId>,
     #[serde(skip)]
     pub(crate) reference_targets: BTreeMap<(rustc_middle::mir::Local, String), ReferenceTarget>,
     /// #2026: the reference local this loan borrows a part of the data
@@ -1169,7 +1193,7 @@ pub struct LoanInfo {
     pub(crate) part_behind_reference: Option<rustc_middle::mir::Local>,
     /// Private display fields wholly covered by the borrowed MIR place.
     #[serde(skip)]
-    pub(crate) private_fields: BTreeSet<String>,
+    pub(crate) private_fields: BTreeSet<PlaceId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issued_on: Option<SwitchEdge>,
     /// Switch edges required to reach the MIR issuance, including enclosing
@@ -1218,13 +1242,13 @@ pub struct LoanInfo {
     /// The columns this loan restricts (every column whose place
     /// overlaps the borrowed place: `v` for `v[_]`, `p` and `p.a` for
     /// `p.a`).
-    pub columns: Vec<String>,
+    pub columns: BTreeSet<PlaceId>,
     /// Overlapping columns covered by the entire borrow, including a
     /// Box that lends its whole payload.
     #[serde(skip)]
-    pub whole: BTreeSet<String>,
+    pub whole: BTreeSet<PlaceId>,
     #[serde(skip)]
-    pub direct_holder: Option<String>,
+    pub direct_holder: Option<PlaceId>,
     /// The direct destination keeps a reference to the borrowed reference slot.
     #[serde(skip)]
     pub holds_ref_slot: bool,
@@ -1233,8 +1257,8 @@ pub struct LoanInfo {
     /// Conflicting columns for which the borrowed MIR place selects a field
     /// or element inside them. Dereferencing a whole Box alone is not a
     /// field or element borrow.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub part_of: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub part_of: BTreeSet<PlaceId>,
     /// "shared" | "mut" | "unique" (a closure's unique immutable
     /// capture: the closure may not mutate it, but nobody else may use it)
     pub kind: &'static str,
@@ -1262,10 +1286,14 @@ pub struct LoanInfo {
     /// i.e. a reborrow): the presentation says "through r".
     pub through: Option<String>,
     /// Everyone who holds the loan at some point: the place it is stored
-    /// in (`r`, a struct field `h.r`), then other variables in the order
-    /// they first hold it (`s` after `let s = r;`). Who holds it on a
+    /// in (`r`, a struct field `h.r`), and other compiler places that hold
+    /// it (`s` after `let s = r;`). Who holds it on a
     /// given row: `Lent.holder`.
-    pub holders: Vec<String>,
+    pub holders: BTreeSet<PlaceId>,
+    /// Destination reached from the issuing MIR store, before later carriers.
+    /// This preserves the issue's display focus independently of set ordering.
+    #[serde(skip)]
+    pub initial_holder: Option<PlaceId>,
     /// The call it is passed to, when no variable keeps it
     /// (`push_str`, `len`, `println!`).
     pub to_call: Option<String>,
@@ -1285,10 +1313,13 @@ pub struct LoanInfo {
     /// The places whose own reference value is this loan: where it was
     /// stored (`r`, a field `h.r`, the parameter of a "caller" loan) and
     /// every copy or move of that reference (`let z = y;`, `S { ..s1 }`,
-    /// `Holder { r: y }`), in the order the body makes them. `holders`
+    /// `Holder { r: y }`). `holders`
     /// also has those that hold it only through a reborrow of it, a call's
     /// result or a reference to a holder.
-    pub direct_holders: Vec<String>,
+    pub direct_holders: BTreeSet<PlaceId>,
+    /// First direct installation in MIR collection order, for display focus.
+    #[serde(skip)]
+    pub(crate) direct_holder_focus: Option<PlaceId>,
     /// Exact projected stores that may install this loan's reference.
     /// The kind describes the stored reference, including a shared
     /// reference reached through an originally mutable loan.
@@ -1310,7 +1341,7 @@ pub struct LoanInfo {
     /// &'a mut A) -> (&'a mut A, &'a mut A)` gives both loans to `t.0` and
     /// `t.1`, as borrowck counts them (which referent each field points to
     /// is in the callee's body, not this one's).
-    pub via_call: Vec<String>,
+    pub via_call: BTreeSet<PlaceId>,
     /// The borrow isn't written in the source: a method call's auto-ref
     /// (`v.len()`), the reborrow of a reference that is passed on (`G(r)`,
     /// `Holder { r }`, `f(m)` with `m: &mut T`), a macro's. (Not for a
@@ -1319,6 +1350,16 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
+    /// Display focus follows the first MIR installation, independently of the
+    /// local-number ordering of the holder set.
+    pub(crate) fn first_direct_holder(&self) -> Option<&PlaceId> {
+        self.direct_holder_focus.as_ref().or(self.direct_holders.first())
+    }
+
+    pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
+        self.place_words.get(place).map(String::as_str)
+    }
+
     /// A reference to a constant (`"hi"`, a promoted `&5`): the fact
     /// layer's "static" record, not a borrowck loan (MIR stores the
     /// constant, `_4 = const "hi"`). It lends no place, so no text names a
@@ -1372,6 +1413,10 @@ pub struct Lent {
     /// holders need not denote the same borrow on every incoming path.
     #[serde(skip)]
     pub current: BTreeSet<String>,
+    /// Compiler identities behind the current-holder display labels. Keep
+    /// membership decisions independent of merged same-name table columns.
+    #[serde(skip)]
+    pub(crate) current_places: BTreeSet<PlaceId>,
     /// References proved to contain this loan's value after a call.
     #[serde(skip)]
     pub(crate) forwarded_to: BTreeSet<String>,
@@ -2158,6 +2203,10 @@ pub struct HolderEndProof {
 /// A fact with its position on the row.
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct Ev {
+    /// Exact places named by a loan event's holder clause. Labels are display
+    /// metadata; release planning consumes these identities.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub loan_holders: BTreeSet<PlaceId>,
     /// MIR site used when placing this event in the drawing. On an early
     /// exit this is the exit itself, even if its drop runs in a shared block;
     /// for an unwind drop it is the initiating call.
@@ -2276,6 +2325,7 @@ mod tests {
     #[test]
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
+            loan_holders: Default::default(),
             location: Location::START, display_location: Location::START, drop_route: DropRoute::Normal, place: None, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
             end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
             col: 8, arm: None, order: (0, 0, 1),

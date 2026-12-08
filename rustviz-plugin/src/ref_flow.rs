@@ -1319,7 +1319,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         ResourceTy::Value(temp.clone())
       } else if loan.source == "caller" {
         // No user variable lent the data that a moved &mut parameter points to.
-        let Some(r) = loan.direct_holders.first().and_then(|n| self.raps.get(n)) else { continue };
+        let Some(r) = loan.first_direct_holder().and_then(|p| self.raps.place(p.local, &facts.column(p)?.name)) else { continue };
         if r.rap.is_mutref() { ResourceTy::Caller } else { ResourceTy::Value(r.rap.clone()) }
       } else if let Some(through) = loan.through.as_ref().and_then(|n| self.raps.get(n)) {
         if through.rap.is_mutref() {
@@ -1339,9 +1339,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           ResourceTy::Value(through.rap.clone())
         }
       } else {
-        let column = self.raps.get(&loan.lender).or_else(|| match loan.columns.as_slice() {
-          [only] => self.raps.get(only),
-          _ if receiver && loan.projected.is_some() => loan.part_of.iter().find_map(|p| self.raps.get(p)),
+        let column = self.raps.get(&loan.lender).or_else(|| match loan.columns.len() {
+          1 => loan.columns.first().and_then(|p| self.raps.place(p.local, &facts.column(p)?.name)),
+          _ if receiver && loan.projected.is_some() => loan.part_of.iter().find_map(|p| self.raps.place(p.local, &facts.column(p)?.name)),
           _ => None,
         });
         let Some(column) = column else { continue };

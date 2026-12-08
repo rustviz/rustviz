@@ -39810,6 +39810,14 @@ fn fact_body<'a>(facts: &'a serde_json::Value, func: &str) -> &'a serde_json::Va
         .unwrap_or_else(|| panic!("no body {func} in the facts"))
 }
 
+/// Read display words for a typed loan place; the ids, not these words,
+/// are the facts' identities. Unknown compiler temporaries have no label.
+fn loan_words(loan: &serde_json::Value, field: &str) -> Vec<String> {
+    loan[field].as_array().unwrap().iter().filter_map(|place|
+        loan["place_words"].as_array().unwrap().iter().find(|entry| entry[0] == *place)
+            .and_then(|entry| entry[1].as_str()).map(str::to_owned)).collect()
+}
+
 /// The facts row for `line` of a body.
 fn fact_row(body: &serde_json::Value, line: u64) -> &serde_json::Value {
     body["rows"].as_array().unwrap().iter().find(|r| r["line"] == line)
@@ -39882,7 +39890,7 @@ fn facts_pin_holds() {
 fn facts_pin_constructs() {
     let rv = run_with_local_backend("rv3_facts_constructs");
     let facts = rv.facts().expect("the plugin gave no facts (RV3_FACTS)");
-    assert_eq!(facts["version"], 5);
+    assert_eq!(facts["version"], 6);
     assert_eq!(facts["errors"].as_array().map(Vec::len), Some(0), "{:#}", facts["errors"]);
     let main = fact_body(facts, "main");
     let s = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
@@ -39890,7 +39898,7 @@ fn facts_pin_constructs() {
     // last call; `list` can't be used meanwhile.
     let cap = fact_loan(main, 15, "list");
     assert_eq!(cap["kind"], "mut");
-    assert_eq!(cap["holders"], serde_json::json!(["f"]));
+    assert_eq!(loan_words(cap, "holders"), ["f"]);
     assert_eq!(cap["end_lines"], serde_json::json!([16]));
     assert_eq!(fact_row(main, 15)["lent"]["list"][0]["kind"], "mut");
     // `println!("{list:?}")` borrows `list` for the macro.
@@ -39899,7 +39907,7 @@ fn facts_pin_constructs() {
     assert_eq!(fmt["in_macro"], "println!");
     // `H { r: &mut n, .. }`: the field `h.r` holds the loan.
     let field = fact_loan(main, 19, "n");
-    assert_eq!(field["holders"][0], "h.r");
+    assert!(loan_words(field, "holders").contains(&"h.r".into()));
     // `v.push(v.len())`: a two-phase mutable borrow for `push`, and a
     // shared one for `len` while it is only reserved.
     let push = main["loans"].as_array().unwrap().iter()
@@ -39935,10 +39943,10 @@ fn facts_pin_constructs() {
     // `if let Some(ref s) = o`: the loan is of `(o as Some).0`, and it
     // restricts the column `o`.
     let var = fact_loan(main, 32, "(o as Some).0");
-    assert!(var["columns"].as_array().unwrap().contains(&serde_json::json!("o")));
+    assert!(loan_words(var, "columns").contains(&"o".into()));
     // `&mut arr[0]` restricts `arr` while `e` is live.
     let idx = fact_loan(main, 36, "arr[_]");
-    assert_eq!(idx["holders"], serde_json::json!(["e"]));
+    assert_eq!(loan_words(idx, "holders"), ["e"]);
     assert_eq!(fact_row(main, 36)["lent"]["arr"][0]["kind"], "mut");
     // An early `return`: `s` is dropped on that path at the `return`,
     // and still owned on the path that goes on.
@@ -40050,7 +40058,6 @@ fn facts_pin_untracked_loans() {
     assert_eq!(facts["errors"].as_array().map(Vec::len), Some(0), "{:#}", facts["errors"]);
     let body = |f: &str| fact_body(facts, f);
     let row = |b: &serde_json::Value, needle: &str| src_row_in(&src, b, needle);
-    let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_owned()).collect() };
     let ends = |b: &serde_json::Value, loan: &serde_json::Value| -> Vec<(u64, serde_json::Value)> {
         b["rows"].as_array().unwrap().iter().flat_map(|r| {
             r["facts"].as_array().unwrap().iter().filter(|f| f["ev"] == "BorrowEnd" && f["loan"] == loan["loan"])
@@ -40077,7 +40084,7 @@ fn facts_pin_untracked_loans() {
     let b = body("copy_param");
     let c = fact_loan(b, row(b, "fn copy_param"), "*p");
     assert_eq!((c["source"].as_str(), c["kind"].as_str()), (Some("caller"), Some("shared")));
-    assert_eq!(strs(&c["direct_holders"]), ["p", "q"]);
+    assert_eq!(loan_words(c, "direct_holders"), ["p", "q"]);
     assert_eq!(c["end_lines"], serde_json::json!([row(b, "q.len() + k")]));
     assert!(hold_end(b, row(b, "let q = p;"), "p", c), "{:#}", b["rows"]);
 
@@ -40091,10 +40098,10 @@ fn facts_pin_untracked_loans() {
     let r = fact_loan(b, row(b, "let r = &*s;"), "*s");
     assert_eq!((r["source"].as_str(), r["through"].as_str(), r["implicit"].as_bool()), (Some("untracked"), Some("s"), Some(false)));
     assert_eq!(r["made_through"], serde_json::json!([caller["loan"]]));
-    assert_eq!(strs(&r["direct_holders"]), ["r"]);
+    assert_eq!(loan_words(r, "direct_holders"), ["r"]);
     assert_eq!(r["end_lines"], serde_json::json!([row(b, "let n = r.len();")]));
     let bytes = fact_loan(b, row(b, "let b = s.as_bytes();"), "*s");
-    assert_eq!(strs(&bytes["via_call"]), ["b"]);
+    assert_eq!(loan_words(bytes, "via_call"), ["b"]);
     assert_eq!(bytes["implicit"], true);
     assert_eq!(bytes["end_lines"], serde_json::json!([row(b, "n + b.len()")]));
     assert_eq!(caller["end_lines"], serde_json::json!([row(b, "n + b.len()")]));
@@ -40126,11 +40133,11 @@ fn facts_pin_untracked_loans() {
     // `let z = y;` copies the reference: both are the loan's own holders; y
     // is done with it on that row while z keeps it.
     let x = fact_loan(b, row(b, "let y = &x;"), "x");
-    assert_eq!(strs(&x["direct_holders"]), ["y", "z"]);
+    assert_eq!(loan_words(x, "direct_holders"), ["y", "z"]);
     assert!(hold_end(b, row(b, "let z = y;"), "y", x));
     // A string literal is a reference to a constant, copied into u.
     let hi = b["loans"].as_array().unwrap().iter().find(|l| l["source"] == "static" && l["lender"] == "\"hi\"").expect("the literal's loan");
-    assert_eq!(strs(&hi["direct_holders"]), ["t", "u"]);
+    assert_eq!(loan_words(hi, "direct_holders"), ["t", "u"]);
     // `&mut *a` is made through a, which holds the loan of s: giving it
     // back gives it to a.
     let a = fact_loan(b, row(b, "let a = &mut s;"), "s");
@@ -40141,11 +40148,11 @@ fn facts_pin_untracked_loans() {
     let m = fact_loan(b, row(b, "let m = &s;"), "s");
     let pass = fact_loan(b, row(b, "let h = holder(m);"), "*m");
     assert_eq!((pass["implicit"].as_bool(), pass["made_through"].clone()), (Some(true), serde_json::json!([m["loan"]])));
-    assert_eq!(strs(&pass["via_call"]), ["h.r"]);
-    assert!(strs(&m["direct_holders"]).contains(&"o.0".to_owned()), "{m:#}");
+    assert_eq!(loan_words(pass, "via_call"), ["h.r"]);
+    assert!(loan_words(m, "direct_holders").contains(&"the Some payload of o".to_owned()), "{m:#}");
     // `w.as_bytes()`'s result keeps the loan of w.
     let w = fact_loan(b, row(b, "let bytes = w.as_bytes();"), "w");
-    assert_eq!(strs(&w["via_call"]), ["bytes"]);
+    assert_eq!(loan_words(w, "via_call"), ["bytes"]);
 }
 
 /// What the review of #1854 (P2-1a) found wrong in the loan facts, each
@@ -40158,7 +40165,6 @@ fn facts_pin_review_1854() {
     assert_eq!(facts["errors"].as_array().map(Vec::len), Some(0), "{:#}", facts["errors"]);
     let body = |f: &str| fact_body(facts, f);
     let row = |b: &serde_json::Value, needle: &str| src_row_in(&src, b, needle);
-    let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_owned()).collect() };
     let all = |b: &serde_json::Value| -> Vec<(u64, serde_json::Value)> {
         b["rows"].as_array().unwrap().iter().flat_map(|r| {
             r["facts"].as_array().unwrap().iter().map(|f| (r["line"].as_u64().unwrap(), f.clone())).collect::<Vec<_>>()
@@ -40182,7 +40188,7 @@ fn facts_pin_review_1854() {
     // `&mut y`, so z is not a holder of c's loan.
     let b = body("store_through");
     let c = fact_loan(b, row(b, "*z = &c;"), "c");
-    assert_eq!(strs(&c["direct_holders"]), ["*z"], "{c:#}");
+    assert_eq!(loan_words(c, "direct_holders"), ["*z"], "{c:#}");
 
     // Guard's `Drop` reads `self.r`: the caller's loan is in use until g is
     // dropped at the end of the body, not given back at `let g`.
@@ -40204,8 +40210,8 @@ fn facts_pin_review_1854() {
     // = p.0;` copies "left" only.
     let b = body("consts");
     let lit = |text: &str| b["loans"].as_array().unwrap().iter().find(|l| l["source"] == "static" && l["lender"] == text).unwrap_or_else(|| panic!("no loan of {text}")).clone();
-    assert_eq!(strs(&lit("\"left\"")["direct_holders"]), ["p.0", "q"]);
-    assert_eq!(strs(&lit("\"right\"")["direct_holders"]), ["p.1"]);
+    assert_eq!(loan_words(&lit("\"left\""), "direct_holders"), ["p.0", "q"]);
+    assert_eq!(loan_words(&lit("\"right\""), "direct_holders"), ["p.1"]);
 
     // `h.r = "y"` replaces "x" in the field: the Repoint says so.
     let b = body("overwrite");
@@ -40240,13 +40246,14 @@ fn facts_pin_review_1854() {
     // The loan of `*r0` (`Some(r0)`) reaches o6.0 on the sixth time round.
     let b = body("chain");
     let r0 = fact_loan(b, row(b, "o1 = Some(r0);"), "*r0");
-    assert!(strs(&r0["direct_holders"]).contains(&"o6.0".to_owned()), "{r0:#}");
+    assert!(loan_words(r0, "direct_holders").contains(&"the Some payload of o6".to_owned()), "{r0:#}");
 
     // The `for` loop's hidden iterator keeps the caller's slice, though xs
     // holds it too.
     let b = body("sum");
     let xs = fact_loan(b, row(b, "fn sum"), "*xs");
-    assert!(strs(&xs["via_call"]).contains(&"<temp>".to_owned()), "{xs:#}");
+    assert!(xs["via_call"].as_array().unwrap().iter().any(|p| p["local"].is_u64()
+        && !b["vars"].as_array().unwrap().iter().any(|v| v["local"] == p["local"])), "{xs:#}");
 
     // `addr_of_book.len()`: the receiver's auto-ref isn't written.
     let b = body("addr");
@@ -40284,7 +40291,7 @@ fn facts_pin_review_1854() {
     // `if let Some(x) = o` copies m's reference out of o.0 into x.
     let b = body("pattern_copy");
     let s = fact_loan(b, row(b, "fn pattern_copy"), "*s");
-    assert_eq!(strs(&s["direct_holders"]), ["s", "m", "o.0", "x"]);
+    assert_eq!(loan_words(s, "direct_holders"), ["s", "m", "the Some payload of o", "x"]);
 }
 
 /// What the review of #1851 found wrong in the facts, each fixed from MIR
@@ -40381,7 +40388,7 @@ fn facts_pin_review_1833() {
     assert_eq!(fact_row(b, src_row_in(&src, b, "v.push("))["lent"]["v"][0]["kind"], "reserved");
     // The struct field holds the loan however far the literal's `}` is.
     let b = body("field_holder_far");
-    assert_eq!(fact_loan(b, src_row_in(&src, b, "r: &mut n,"), "n")["holders"][0], "h.r");
+    assert!(loan_words(fact_loan(b, src_row_in(&src, b, "r: &mut n,"), "n"), "holders").contains(&"h.r".into()));
     // `&mut *h.r` reborrows through the reference in `h.r`.
     assert_eq!(fact_loan(b, src_row_in(&src, b, "let q = &mut *h.r;"), "*h.r")["through"], "h.r");
     // `h.r = &mut b;` re-points the field from a to b.
@@ -40515,7 +40522,7 @@ fn facts_pin_review_1833() {
     assert!(fact_row(b, line)["lent"]["x"].as_array().unwrap().iter().any(|l| l["kind"] == "mut"));
     // `let n = *&x;` copies the value: n holds no loan.
     let b = body("deref_copy");
-    assert!(b["loans"].as_array().unwrap().iter().all(|l| !l["holders"].as_array().unwrap().contains(&serde_json::json!("n"))));
+    assert!(b["loans"].as_array().unwrap().iter().all(|l| !loan_words(l, "holders").contains(&"n".into())));
     // `|| *p = 1` with `p: &mut i32` not `mut`: the closure captures the
     // place `*p` by mutable borrow (rustc's capture analysis, edition 2021
     // precise captures), and holds a unique borrow of it in the fn (p
@@ -52708,7 +52715,7 @@ fn conditional_reborrow_reaches_outer_slot_1884() {
     // a2.len() borrows the same lender on the same row. Identify only
     // the two definitions that actually supplied a reference to r2.
     let original = |lender: &str| &body["loans"].as_array().unwrap().iter().find(|l|
-        l["lender"] == lender && l["direct_holders"].as_array().unwrap().iter().any(|h| h == "r2")
+        l["lender"] == lender && loan_words(l, "direct_holders").iter().any(|h| h == "r2")
     ).unwrap()["loan"];
     let (a, b) = (original("a2"), original("b2"));
     let reassign = row_facts(body, 31).into_iter().find(|f| f["ev"] == "Repoint" && f["holder"] == "r2").unwrap();
@@ -56922,7 +56929,7 @@ fn p4_temporary_same_line_loans_use_their_own_columns() {
     ]) {
         // Separate MIR reference assignments, each into its own binding.
         let loan = b["loans"].as_array().unwrap().iter().find(|l| l["source"] == "temporary"
-            && l["direct_holders"] == serde_json::json!([holder])).unwrap();
+            && loan_words(l, "direct_holders") == [holder]).unwrap();
         assert_eq!(t["local"], loan["lender_local"]);
         assert_eq!(t["extended"], true);
         assert_eq!(t["conditional"], true);
@@ -72147,4 +72154,106 @@ fn identity_coerced_call_keeps_the_store_clause() {
     assert!(doc.descendants().filter_map(|n| n.attribute("data-tooltip-text"))
         .map(common::contract::clean)
         .any(|t| t.contains("store's signature lets it store this reference in r3, so b3 stays borrowed while r3 is in use")));
+}
+
+/// rustc's MIR has two distinct `holder` locals, two struct fields, and
+/// distinct enum downcasts. Sharing their display words cannot merge them.
+#[test]
+fn facts_typed_loan_holders_preserve_local_and_projection() {
+    let rv = run_with_local_backend("typed_loan_holders");
+    let facts = rv.facts().unwrap();
+    let caller = |body: &serde_json::Value| body["loans"].as_array().unwrap().iter()
+        .find(|loan| loan["source"] == "caller").unwrap().clone();
+    let same = fact_body(facts, "same_name");
+    let loan = caller(same);
+    let holders: Vec<_> = same["vars"].as_array().unwrap().iter()
+        .filter(|var| var["name"].as_str().unwrap().trim_end_matches('\u{e000}') == "holder")
+        .map(|var| serde_json::json!({"local": var["local"], "projection": []})).collect();
+    assert_eq!(holders.len(), 2, "the fixture has two compiler locals named holder");
+    assert_ne!(holders[0], holders[1]);
+    for place in &holders {
+        assert!(loan["direct_holders"].as_array().unwrap().contains(place), "{loan:#}");
+        assert!(loan["holders"].as_array().unwrap().contains(place), "{loan:#}");
+    }
+    let pair_body = fact_body(facts, "projected");
+    let pair = pair_body["vars"].as_array().unwrap().iter().find(|v| v["name"] == "pair").unwrap();
+    let field_holders: Vec<_> = pair_body["loans"].as_array().unwrap().iter()
+        .flat_map(|loan| loan["direct_holders"].as_array().unwrap()).collect();
+    for field in [0, 1] {
+        let place = serde_json::json!({"local": pair["local"], "projection": [{"field": field}]});
+        assert!(field_holders.contains(&&place), "{field_holders:#?}");
+    }
+    let variant_body = fact_body(facts, "variants");
+    let choice = variant_body["vars"].as_array().unwrap().iter().find(|v| v["name"] == "choice").unwrap();
+    let payload_holders: Vec<_> = variant_body["loans"].as_array().unwrap().iter()
+        .flat_map(|loan| loan["direct_holders"].as_array().unwrap()).collect();
+    for variant in [0, 1] {
+        let place = serde_json::json!({"local": choice["local"], "projection": [{"downcast": variant}, {"field": 0}]});
+        assert!(payload_holders.contains(&&place), "{payload_holders:#?}");
+    }
+}
+
+/// Both calls replace their own MIR local's reference with `value`. The
+/// standalone rustc assertions in the fixture prove that each later `slot`
+/// read is "new", even though the original "old" literal lives forever.
+#[test]
+fn typed_holder_end_does_not_name_a_replaced_constant() {
+    let svg = run_with_local_backend("identity_by_mir_local").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let reads: Vec<_> = doc.descendants().filter_map(|node| node.attribute("data-tooltip-text"))
+        .map(common::contract::clean)
+        .filter(|tip| tip.contains("Copy from slot to assert_eq!"))
+        .collect();
+    assert_eq!(reads.len(), 2, "both same-name locals reach their own assertion");
+    for tip in reads {
+        assert!(!tip.contains("reference to \"old\""), "{tip}");
+    }
+}
+
+/// The two `Some(x)` arms bind different MIR locals. The third arm never
+/// reads its shared reference; rustc ends that binding's loan immediately.
+#[test]
+fn typed_holder_end_keeps_the_unused_same_name_binding() {
+    let output = render_with_env("arm_local_ref_caller_end_1502", &[("RV3_CONTRACT", "0")]);
+    let svg = output["timeline_panel"].as_str().unwrap();
+    check_review_tip(svg, "o@L12:dot:static_reacquire",
+        &["x isn't used while it holds this borrow, so the borrow ends right away"],
+        &["x's mutable reference"]);
+}
+
+/// rustc duplicates the or-pattern guard, including its `copy` local.
+/// Each copy carries &a into `read`, after which a is writable. The two
+/// compiler locals share a drawn column, but neither loses its own end.
+#[test]
+fn typed_holder_end_keeps_both_repeated_guard_instances() {
+    let output = render_with_env("aggregate_hold_end_1941", &[("RV3_CONTRACT", "0")]);
+    let svg = output["timeline_panel"].as_str().unwrap();
+    check_review_tip(svg, "copy@L155:dot:static_lend+static_die+static_reacquire",
+        &["copy's immutable borrow ends; this is the borrow of a",
+          "This is the last use of this value in copy on this path"],
+        &["a's value is moved"]);
+    check_review_tip(svg, "copy>a@L155:arrow:static_die",
+        &["This borrow no longer restricts access to a", "Ending the borrow doesn't move the resource"],
+        &["a is moved"]);
+}
+
+/// Each program has three distinct reference bindings with the same name.
+/// MIR moves the second conditional payload into its own binding; both
+/// candidate lenders are usable after its last call. An earlier binding's
+/// identity must not hide this binding's borrow-checker release explanation.
+#[test]
+fn typed_holder_end_uses_the_current_same_name_binding() {
+    for (fixture, holder, lenders, row) in [
+        ("cond_holder_local_ref_1475", "x", ["s1", "s2"], 30),
+        ("cond_holder_moved_1464", "r", ["m1", "m2"], 25),
+    ] {
+        let output = render_with_env(fixture, &[("RV3_CONTRACT", "0")]);
+        let svg = output["timeline_panel"].as_str().unwrap();
+        for lender in lenders {
+            check_review_tip(svg, &format!("{holder}>{lender}@L{row}:arrow:mutable_die"),
+                &[&format!("The borrow checker kept {lender} borrowed because {holder} could refer to it"),
+                  "Ending the borrow doesn't move the resource"],
+                &[&format!("{lender} is moved")]);
+        }
+    }
 }

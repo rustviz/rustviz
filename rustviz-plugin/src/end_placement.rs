@@ -771,7 +771,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               !at.is_empty() && at.iter().all(|&fork| dominates(&self.bwf.body, edge.location, fork)));
           let lender = caller_copy || info.lender == drawn
             || info.through.as_ref() == Some(&drawn)
-            || (to.is_ref() && info.direct_holders.iter().any(|n| n == &drawn));
+            || (to.is_ref() && to.fact_place(facts).is_some_and(|p| info.direct_holders.contains(p)));
           if !mine || !lender {
             continue;
           }
@@ -883,7 +883,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       if sites.is_empty() { continue; }
       if synthesized {
         if !ends_before_new_borrow || sites.len() < 2 || sites.keys().any(|s| s.path.is_empty())
-          || !facts.loans.iter().any(|l| l.loan == ids[0] && l.holders == [holder.as_str()]) {
+          || !facts.loans.iter().any(|l| l.loan == ids[0] && l.holders.len() == 1 && from.fact_place(facts).is_some_and(|p| l.holders.contains(p))) {
           continue;
         }
       }
@@ -1423,8 +1423,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           .loans
           .iter()
           .filter(|l| {
-            l.holders.contains(holder)
-              && lender.is_some_and(|r| l.columns.contains(r.name()) || &l.lender == r.name())
+            facts.registered_place(local, holder).is_some_and(|p| l.holders.contains(p))
+              && lender.is_some_and(|r| r.fact_place(facts).is_some_and(|p| l.columns.contains(p)) || &l.lender == r.name())
               && facts.rows.iter().flat_map(|row| &row.facts).any(|issue| {
                 matches!(issue.fact,Fact::Borrow{loan,..} if loan==l.loan)
                   && inits.iter().any(|&at| dominates(&self.bwf.body, issue.location, at))
@@ -1866,7 +1866,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           }).flatten();
           let from = if let Some((_, holder)) = &empty_holder {
             ResourceTy::Value(holder.clone())
-          } else if fieldless || handed_on || !loan.holders.contains(h) {
+          } else if fieldless || handed_on || !e.end_places.iter().any(|p| loan.holders.contains(&p.id())) {
             ResourceTy::Anonymous
           } else if let Some(local) = named.next().filter(|&l| named.next().is_none() && initialized(l)) {
             let Some(r) = self.raps.place(local, h) else { continue };
@@ -1996,7 +1996,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       else {
         continue;
       };
-      let vars: BTreeSet<_> = bindings.iter().filter_map(|(_, l)| facts.bindings.locals.get(l)).collect();
+      let vars: BTreeSet<_> = bindings.iter().map(|(_, l)| crate::facts::PlaceId::local(*l)).collect();
       let Some(els) = branches[0].source else { continue };
       path.push((id, 0));
       for loan in facts.loans.iter().filter(|loan| !self.release_owners.releases(loan.loan)) {
@@ -2018,7 +2018,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // The successor containing the initialization of the pattern
         // binding is the successful path.
         let binds: Vec<_> = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| match &ev.fact {
-          Fact::Init { path, .. } if vars.contains(path) && loan.holders.contains(path) => Some(ev.location),
+          Fact::Init { .. } if ev.place.as_ref().is_some_and(|p| vars.contains(p) && loan.holders.contains(p)) => Some(ev.location),
           _ => None,
         }).collect();
         for row in &facts.rows {
@@ -2034,7 +2034,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             if !on_entry && !crate::facts::location_arms(self.tcx, &self.bwf.body, facts, ev.location).contains(&els) {
               continue;
             }
-            let from = if vars.contains(holder) {
+            let from = if ev.end_places.iter().any(|p| vars.contains(&p.id())) {
               ResourceTy::Anonymous
             } else if let Some(h) = self.raps.get(holder) {
               // The region summary can name a copy made only after the

@@ -2618,8 +2618,7 @@ pub(crate) fn place_columns<'tcx>(
 /// What a store through the reference `local` changes: the places its
 /// loans borrow, on their drawn columns (the deepest one and its variable).
 pub(crate) fn written_through(facts: &BodyFacts, local: Local) -> Vec<String> {
-    let Some(name) = facts.bindings.locals.get(&local) else { return Vec::new() };
-    let lenders = facts.loans.iter().filter(|l| l.kind == "mut" && (l.holders.contains(name) || l.direct_holder.as_ref() == Some(name)))
+    let lenders = facts.loans.iter().filter(|l| l.kind == "mut" && (l.holders.contains(&PlaceId::local(local)) || l.direct_holder.as_ref() == Some(&PlaceId::local(local))))
         .map(|l| l.lender.as_str());
     lender_columns(lenders, |path| column_of(facts, path))
 }
@@ -2760,8 +2759,8 @@ fn reborrow_kill<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorro
     info.made_through.iter().all(|base| facts.loans.iter().find(|l| l.loan == *base).is_some_and(|b|
         info.holders.iter().all(|h| b.holders.contains(h)) && !b.end_lines.is_empty() && b.end_lines.iter().all(|&l| l > row))
         && base_ends(*base).next().is_some()
-        && base_ends(*base).all(|(line, holder, places)| line > row
-            && (info.holders.contains(holder) || places.iter().any(|p| info.holders.contains(&p.name)))))
+        && base_ends(*base).all(|(line, _, places)| line > row
+            && places.iter().any(|p| info.holders.contains(&p.id()))))
 }
 
 /// NC3's case of `reborrow_kill`: the end is at the `StorageDead` of the
@@ -5338,6 +5337,8 @@ pub(crate) struct InventoryTransfer {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
+    #[serde(skip)]
+    pub(crate) place_words: BTreeMap<PlaceId, String>,
     /// Task A: the body's site arena.
     pub sites: SiteArena,
     /// geo6a A1 (computed only, D54): the body's ways out of its scopes.
@@ -6954,6 +6955,15 @@ pub(crate) enum Binding {
 }
 
 impl BodyModel {
+    pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
+        self.place_words.get(place).map(String::as_str)
+    }
+
+    pub(crate) fn place_model(&self, slot: &PlaceId) -> Option<&PlaceModel> {
+        self.places.values().chain(self.places_by_local.values()).chain(self.places_by_locals.values()).find(|p|
+            self.sites.places[p.place_ix.0 as usize].typed.contains(slot))
+    }
+
     fn column_ids(&self, name: &str, locals: &BTreeSet<Local>) -> Vec<PlaceId> {
         self.column_places.get(name).into_iter().flatten().filter(|p| locals.contains(&p.local)).cloned().collect()
     }
@@ -8927,8 +8937,10 @@ impl BodyModel {
                 let via_name = via_call.map(|(_, name, _)| name.clone());
                 let lender_place = via_call.and_then(|(call, _, _)|
                     loan_argument_referent(tcx, body, &flow, call.location, info)).or(lender_place);
-                for holder_name in &info.via_call {
-                    let Some(holder_col) = column_of(facts, holder_name) else { continue };
+                for holder_place in &info.via_call {
+                    let Some(holder_column) = facts.column(holder_place) else { continue };
+                    let holder_col = holder_column.name.clone();
+                    let holder_name = &holder_col;
                     if result_slots.contains(&(holder_col.clone(), info.line))
                         || conditional_stores.contains(&(info.loan, holder_col.clone())) { continue; }
                     if holder_col == lender_col || opaque_item(info.loan, &holder_col) { continue; }
@@ -8942,7 +8954,7 @@ impl BodyModel {
                     });
                     if !held_on_row { continue; }
                     let superseded = facts.loans.iter().any(|other| other.loan != info.loan && other.runs
-                        && other.line == info.line && other.via_call.contains(holder_name)
+                        && other.line == info.line && other.via_call.contains(holder_place)
                         && other.made_through.contains(&info.loan));
                     if superseded { continue; }
                     if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, kind }
@@ -8954,10 +8966,9 @@ impl BodyModel {
                     // says it stays borrowed while the holder is in use; no
                     // arrow says the holder got the loan.)
                     if via_call.is_some_and(|(call, _, _)| call.holders.as_ref().is_some_and(|h|
-                        !h.stores.iter().any(|st| column_of(facts, &st.holder).as_ref() == Some(&holder_col)
-                            || st.destination.name.split(['.', '[']).next() == Some(holder_col.as_str()))
-                        && h.result.as_ref().is_none_or(|r| r.destination.name.split(['.', '[']).next() != Some(holder_col.as_str()))
-                        && match h.receiver.as_ref().filter(|recv| recv.place.name == holder_col) {
+                        !h.stores.iter().any(|st| holder_place == &st.holder_place || holder_place == &st.destination.id())
+                        && h.result.as_ref().is_none_or(|r| holder_place != &r.destination.id())
+                        && match h.receiver.as_ref().filter(|recv| holder_column.place == recv.place.id()) {
                             Some(recv) => recv.unchanged,
                             // (Another argument of a function whose body the
                             // facts summarize, `return_sources`: its stores
@@ -8984,7 +8995,7 @@ impl BodyModel {
                         || is_stored_through(call.location, &holder_col)
                         || is_argument_storage(call.location, &holder_col)
                         || call.holders.as_ref().and_then(|h| h.receiver.as_ref()).is_some_and(|recv|
-                            recv.place.name == holder_col && recv.loans.iter().any(|rl| rl.loan == info.loan && rl.newly_held)));
+                            holder_column.place == recv.place.id() && recv.loans.iter().any(|rl| rl.loan == info.loan && rl.newly_held)));
                     rec.loan = Some(info.loan);
                     rec.place = lender_place.map(|p| format!("{p:?}"));
                     rec.source_place = lender_place.zip(info.issue).map(|(p, at)| source_place(p, at));
@@ -11197,6 +11208,7 @@ impl BodyModel {
         }
         tell_temporaries_apart(body, facts, &mut drop_records);
         Self {
+            place_words: facts.loans.iter().flat_map(|l| l.place_words.iter().map(|(p, w)| (p.clone(), w.clone()))).collect(),
             sites: arena, effect_ids, exit_points: exit_points.clone(),
             loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
             column_places: {

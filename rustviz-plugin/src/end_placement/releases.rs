@@ -1255,12 +1255,12 @@ impl<'a> ExprVisitor<'a, '_> {
       // D2: only the single lifetime of a variable that since got
       // another reference keeps the loan; it ends at that variable's last use.
       let region = loan.filter(|_| ends.len() == 1)
-        .and_then(|loan| Some((loan, loan.region_holder.as_deref().filter(|holder| *holder != rap.name())?)));
+        .and_then(|loan| Some((loan, loan.region_holder.as_ref().filter(|holder| Some(holder.local) != rap.ref_local())?)));
       let continuing = match holders.as_slice() {
         [] if region.is_some() => {
           let (loan, holder) = region.unwrap();
           let lender = self.fork_lender(loan).unwrap_or_else(|| styled_name_html(&loan.lender));
-          format!("{lender} stays borrowed until {}'s last use.", styled_name_html(holder))
+          format!("{lender} stays borrowed until {}'s last use.", styled_name_html(loan.place_wording(holder).unwrap_or("the reference binding")))
         }
         [] => remains,
         [holder] => format!("{remains} {holder} still keeps the borrow live.").trim_start().to_owned(),
@@ -1311,7 +1311,9 @@ impl<'a> ExprVisitor<'a, '_> {
         continue;
       }
       let Some(name) = other.direct_holder.as_ref().or(other.holders.first()) else { continue };
-      if !names.contains(name) { names.push(name.clone()); }
+      if let Some(label) = other.place_wording(name) {
+        if !names.iter().any(|n| n == label) { names.push(label.to_owned()); }
+      }
     }
     names
   }

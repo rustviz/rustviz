@@ -185,7 +185,7 @@ fn caller_lender_has_only_a_holder_mark_on_each_edge() {
 #[test]
 fn field_lender_releases_only_the_borrowed_field() {
   check("field_lender", |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "child")).unwrap();
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| loan.place_wording(slot) == Some("child"))).unwrap();
     assert!(visitor.release_owners.releases(info.loan), "the field lender uses Releases");
     let ends: Vec<_> = visitor.reference_effects.ends(info.loan).filter(|end| end.release).collect();
     assert_eq!(ends.len(), 2);
@@ -307,7 +307,7 @@ fn field_holder_releases_on_the_field_column() {
   // Rustc accepts `s.push` on the else leg: `h.r` is not used again, so
   // the loan ends on the switch edge. On the then leg it ends after `read`.
   check("field_holder", |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "h.r")).unwrap();
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| loan.place_wording(slot) == Some("h.r"))).unwrap();
     assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Local));
     let ends: Vec<_> = visitor.reference_effects.ends(info.loan).filter(|end| end.release).collect();
     assert_eq!(ends.len(), 2, "the else edge and read's return each end the loan");
@@ -344,7 +344,7 @@ fn extended_temporary_lends_from_its_column() {
   // The loan ends where `r` is last used on each leg, on the temporary's column.
   let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/let_temp_dropped_at_panic.rs");
   compile_fixture(fixture, &mut Check { fixture, body: "g", verify: |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "r")).unwrap();
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| loan.place_wording(slot) == Some("r"))).unwrap();
     assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Temporary));
     let lender = visitor.release_lender(facts, info).expect("the temporary has a column");
     assert!(lender.name().starts_with("(temporary"), "{}", lender.name());
@@ -360,8 +360,8 @@ fn box_payload_lender_releases_the_box_column() {
   // arm is the loan's last use; the then arm ends it on entry.
   let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/loan_returned_in_one_arm_1417.rs");
   compile_fixture(fixture, &mut Check { fixture, body: "closure_called_in_else", verify: |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "c")
-      || loan.holders.iter().any(|slot| slot == "c")).unwrap();
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| loan.place_wording(slot) == Some("c"))
+      || loan.holders.iter().any(|slot| loan.place_wording(slot) == Some("c"))).unwrap();
     assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Projected));
     assert!(matches!(visitor.release_lender(facts, info), Some(ResourceTy::Value(rap)) if rap.name() == "b"));
     for end in visitor.reference_effects.ends(info.loan).filter(|end| end.release) {
@@ -421,7 +421,7 @@ fn call_result_on_a_let_chain_failure_side_is_an_outer_holder() {
   // let-chain's failure side now has a drawn route (#1966 r49).
   fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/let_chain_use_before_end_1424.rs"), "chain_in_else_if",
     |visitor, facts| {
-      let info = facts.loans.iter().find(|loan| loan.lender.starts_with("v5") && loan.holders.iter().any(|h| h == "x5")).unwrap();
+      let info = facts.loans.iter().find(|loan| loan.lender.starts_with("v5") && loan.holders.iter().any(|h| loan.place_wording(h) == Some("x5"))).unwrap();
       assert!(outer_class(visitor, info.loan).is_some());
     });
 }
