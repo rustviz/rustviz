@@ -31170,8 +31170,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "crfix3_if_no_else_label",
         must_contain: &[
-            "If the condition is false: Move from s to t.",
-            "This segment is for the path where the condition is false.",
+            "If s.len() > 0 is false: Move from s to t.",
+            "This segment is for the path where s.len() > 0 is false.",
         ],
         must_not_contain: &["the Else path", "the else branch"],
     },
@@ -31208,14 +31208,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // internal "condition false" token.
     TooltipExpect {
         name: "block_break_and_tail_move_1504",
-        must_contain: &["If both conditions are false: the value being prepared for t4 receives the value returned by String::from."],
+        must_contain: &["If c == 0 is false and c == 1 is false: the value being prepared for t4 receives the value returned by String::from."],
         must_not_contain: &["On the Else / Else path", "condition false /", "/ condition false"],
     },
     // crfix3 (D71.3): "(on the path where the condition is false)" is a path,
     // and merges with "(on the If path)" for the same note.
     TooltipExpect {
         name: "edition2024/temporary_drop_if_let_no_else",
-        must_contain: &["On the If path and the path where the condition is false: (temporary 3), the temporary created by boxed(), is dropped here."],
+        must_contain: &["On the If path and the path where ok && let Some(_) = boxed() is false: (temporary 3), the temporary created by boxed(), is dropped here."],
         must_not_contain: &["On the If and Else paths: (temporary 3)", "is dropped here (on the path where the condition is false)."],
     },
     // ─── intR10 (merge) ───────────────────────────────────────────────
@@ -31897,20 +31897,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "vfix6_exit_drop_after_short_circuit",
         must_contain: &[
-            "If the function returns through the `return` at L19 when c is true, t's value is dropped here.",
-            "If the function returns through the `return` at L19 when c is false, t goes out of scope here; nothing is dropped because its value was moved out.",
-            "If the function returns through the `return` at L24 when c is false, u's value is dropped here.",
-            "If the function returns through the `return` at L24 when c is true, u goes out of scope here; nothing is dropped because its value was moved out.",
-            "If the function returns through the `return` at L29 when c is true, s's value is dropped here.",
-            "If the function returns through the `return` at L29 when c is false, s goes out of scope here; nothing is dropped because its value was moved out.",
-            "If the function returns through the `return` at L34 when a is false, n's value is dropped here.",
-            "If the function returns through the `return` at L34 when b is true, n's value is dropped here.",
-            "If the function returns through the `return` at L34 when b is false, n goes out of scope here; nothing is dropped because its value was moved out.",
-            "If the loop ends through the `break` at L40 when c is true, k's value is dropped here.",
-            "If the loop ends through the `break` at L40 when c is false, k goes out of scope here; nothing is dropped because its value was moved out.",
+            "If the function returns through the `return` at L19 when c is true, t goes out of scope here; t's resource is dropped here.",
+            "If the function returns through the `return` at L19 when c is false, t goes out of scope here; no resource is dropped because its value was moved out.",
+            "If the function returns through the `return` at L24 when c is false, u goes out of scope here; u's resource is dropped here.",
+            "If the function returns through the `return` at L24 when c is true, u goes out of scope here; no resource is dropped because its value was moved out.",
+            "If the function returns through the `return` at L29 when c is true, s goes out of scope here; s's resource is dropped here.",
+            "If the function returns through the `return` at L29 when c is false, s goes out of scope here; no resource is dropped because its value was moved out.",
+            "If the function returns through the `return` at L34 when a is false, n goes out of scope here; n's resource is dropped here.",
+            "If the function returns through the `return` at L34 when b is true, n goes out of scope here; n's resource is dropped here.",
+            "If the function returns through the `return` at L34 when b is false, n goes out of scope here; no resource is dropped because its value was moved out.",
+            "If the loop ends through the `break` at L40 when c is true, k goes out of scope here; k's resource is dropped here.",
+            "If the loop ends through the `break` at L40 when c is false, k goes out of scope here; no resource is dropped because its value was moved out.",
             "If the function returns through the `return` at L48 and c is false, m's resource is moved to consume.",
             "If the function returns through the `return` at L48 when c is true, m goes out of scope here; m's resource is dropped here.",
-            "If the function returns through the `return` at L55, q goes out of scope here; any initialized value still held by q is dropped here.",
+            "If the function returns through the `return` at L55, q goes out of scope here; q's resource is dropped here if it is initialized (a runtime drop flag decides).",
         ],
         must_not_contain: &[
             "If the function returns through the `return` at L19, t's value is dropped here",
@@ -36112,7 +36112,7 @@ fn is_end_qualifier(line: &str) -> bool {
     // (Each may carry the end's path qualifier, G3: "On the Else path: ",
     // "On the path that leaves the loop: ", "If the pattern doesn't
     // match: ", "On one path inside this macro invocation: ".)
-    let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern") || *q == "If the condition is false")
+    let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern") || q.starts_with("If ") && q.ends_with(" is false"))
         .map_or(line, |(_, rest)| rest);
     // (cx-rv3-ends1: REL.C3's reason clauses, one per template, `end_why_line`.)
     line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
@@ -36193,6 +36193,7 @@ fn dots_listing_lifecycle(svg: &str, text: &str) -> Vec<(f64, f64)> {
 /// which names its path as "On the Else path: …" did.
 fn no_else_clause(line: &str) -> Option<&str> {
     line.strip_prefix("If the condition is false: ").or_else(|| line.strip_prefix("If the pattern doesn't match: "))
+        .or_else(|| line.strip_prefix("If ")?.split_once(" is false: ").map(|(_, clause)| clause))
 }
 
 fn dots_with_lifecycle(svg: &str, text: &str) -> Vec<(f64, f64)> {
@@ -45523,7 +45524,7 @@ fn a_reference_out_of_a_loop_is_returned_at_the_receivers_last_use() {
     let end = rv_elements(&tl, "d@L42:dot:branch_join+conditional_release");
     assert_eq!(end.len(), 1);
     // (D71.3: the `if` has no `else`: "If the condition is false".)
-    assert_review_title(&end[0].1, &["If the condition is false", "k's mutable borrow of d ends"], &["On the If path", "On the Else path"]);
+    assert_review_title(&end[0].1, &["If i == 3 is false", "k's mutable borrow of d ends"], &["On the If path", "On the Else path"]);
     assert_eq!(rv_elements(&tl, "d@L45:dot:mutable_reacquire")[0].3.0,
         code_row_y(&code, "println!(\"in loop: {}\", r);"));
 }
@@ -46316,7 +46317,7 @@ fn write_through_mut_ref_to_ref_ends_its_line_at_the_last_use() {
     let write_end = rv_elements(&timeline, "p@L57:dot:acquire+mutable_die");
     assert_eq!(write_end[0].3.0, code_row_y(&code, "*p = &e;"));
     // (D71.3: the `if` has no `else`.)
-    check_review_tip(&timeline, "o@L58:dot:conditional_release", &["If the condition is false, p's mutable borrow of o ends"], &["On the Else path"]);
+    check_review_tip(&timeline, "o@L58:dot:conditional_release", &["If e.len() > 0 is false, p's mutable borrow of o ends"], &["On the Else path"]);
     assert!(rv_elements(&timeline, "p@L59").iter().all(|(id, ..)| !id.contains(":line:")));
 }
 
@@ -55226,7 +55227,7 @@ fn p4_write_review_untaken_destructuring_arm_keeps_field_ownership() {
         let fork = row - 2;
         check_review_tip(&svg, &format!("r.a@L{fork}-{row}:branch_line:full_privilege_gray"),
             // (D71.3: the arm's `if` has no `else`.)
-            &["the path where the condition is false"], &["moved out", "else branch"]);
+            &["the path where x.len() > 0 is false"], &["moved out", "else branch"]);
         check_review_tip(&svg, &format!("r.a@L{row}:dot:branch_join"),
             &["If the branch that ran didn't move it", "resource still held", "it is dropped there"], &[]);
     }
@@ -60638,7 +60639,7 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     // (Single mode draws no hover underlines: its skip stroke names the
     // branch only, and must not mention underlined code, gd1.)
     // (D71.3: the inner `else if` has no final `else`.)
-    let skip = "This segment is for the path where the condition is false.";
+    let skip = "This segment is for the path where c is false.";
     let forbidden: &[&str] = &["underlined code"];
     check_review_tip(&svg, "e@L38-43:branch_line:full_privilege_gray", &[skip], forbidden);
     check_review_tip(&svg, "e@L38-39:branch_line:partial_privilege#2",
@@ -66605,7 +66606,7 @@ fn single_terminal_clauses_bind_their_exit() {
     // control: "drop a" without "consume" when the test fails). Each is
     // stated on its own path, not as two contradicting unconditional ends.
     // (D71.3: a chain without `else` says "If the condition is false".)
-    for (fixture, row, call, other) in [("edition2024/if_let_chain_no_else_move", 12, 11, "If the condition is false"), ("edition2024/if_let_chain_else_move", 16, 15, "On the Else path")] {
+    for (fixture, row, call, other) in [("edition2024/if_let_chain_no_else_move", 12, 11, "If let Some(a) = x && a.len() > 0 is false"), ("edition2024/if_let_chain_else_move", 16, 15, "On the Else path")] {
         let marks = dot_clauses(&svg(fixture), "a", row);
         assert!(any(&marks, &format!("{other}, a goes out of scope. Its resource is dropped.")), "{fixture}: {marks:?}");
         assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume at L{call}.")), "{fixture}: {marks:?}");
@@ -71308,7 +71309,7 @@ fn geow2_a_panic_arm_departs_with_its_drop_on_its_own_lane() {
     check_review_tip(&svg, "v@L3:dot:", &["v has a separate timeline path for each branch of this conditional"], &[]);
     check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"], &[]);
     // (D71.3: `if v.len() > 100 { panic!(..) }` has no `else`.)
-    check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the path where the condition is false."], &["panic", "else branch"]);
+    check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the path where v.len() > 100 is false."], &["panic", "else branch"]);
     // (bkfix2 8: no arm assigns v: the leaving branch takes nothing from
     // what it holds, so the join doesn't say it contributes no value.)
     check_review_tip(&svg, "v@L5:dot:", &["On every path that reaches this point, v holds a resource"], &["A branch exits without reaching this join"]);
@@ -71972,7 +71973,7 @@ fn bkfix2_each_fix_holds_beyond_its_book_figure() {
     assert!(!tips.iter().any(|t| t.contains("early-return path through the `?` expression")), "{tips:#?}");
     // 5: inside an `if` body, no arm label (the inner `if`'s case stays).
     let tl = run_with_local_backend("arm_value_after_early_exit_1501").timeline_panel_string();
-    check_review_tip(&tl, "s@L10:dot:", &["If the condition is false: Move from s to the value being prepared for t"], &["On the If path, if the condition is false"]);
+    check_review_tip(&tl, "s@L10:dot:", &["If r.is_empty() is false: Move from s to the value being prepared for t"], &["On the If path, if r.is_empty() is false"]);
     // 6: an iterator's loan ending on the loop's exit edge names that path.
     let tips = tips_of("shared_iter_loop_1081");
     assert!(tips.iter().any(|t| t.contains("When the iterator runs out of items, the shared borrow of the data behind r ends")), "{tips:#?}");
@@ -72027,5 +72028,56 @@ fn never_fn_statement_is_said_once_per_call_and_place() {
         let tips = rv_elements(&svg, prefix);
         let said: usize = tips.iter().map(|(_, tip, ..)| tip.matches("`spin` never returns: it loops forever, so the code after it never runs").count()).sum();
         assert_eq!(said, 1, "{fixture} {prefix}: {tips:?}");
+    }
+}
+
+// pol1: the fixtures are executable rustc witnesses. The short-circuit
+// fixture prints each destructor; the cursor and nested-break fixtures'
+// MIR identifies the selected assignment and the two false switch edges.
+#[test]
+fn pol1_exit_drop_uses_one_wording() {
+    let rv = run_with_local_backend("vfix6_exit_drop_after_short_circuit");
+    let tips = timeline_tooltips(&rv.timeline_panel_string());
+    for (name, row, test) in [("t", 19, "c is true"), ("u", 24, "c is false"), ("k", 40, "c is true")] {
+        let expected = format!("when {test}, {name} goes out of scope here; {name}'s resource");
+        assert!(tips.iter().any(|t| t.contains(&expected)), "L{row}: missing {expected:?}");
+        assert!(!tips.iter().any(|t| t.contains(&format!("when {test}, {name}'s value is dropped here"))));
+    }
+    assert!(tips.iter().any(|t| t.contains("m goes out of scope here; m's resource")));
+}
+
+#[test]
+fn pol1_implicit_else_names_its_conditions() {
+    let rv = run_with_local_backend("block_break_and_tail_move_1504");
+    let tips = timeline_tooltips(&rv.timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("If c == 0 is false and c == 1 is false:")), "{tips:?}");
+    assert!(!tips.iter().any(|t| t.contains("If both conditions are false")));
+}
+
+#[test]
+fn pol1_head_strokes_name_iterator_and_item() {
+    for (fixture, id, item) in [
+        ("iter_loop_break_2020", "v@L5-6:line:", "x"),
+        ("p4_owner_segments_review", "items@L19-21:line:", "item"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        check_review_tip(&rv.timeline_panel_string(), id, &["the `for` loop's iterator", item], &[]);
+    }
+}
+
+#[test]
+fn pol1_definite_arm_transfers_have_no_path_hedge() {
+    // Both assignments execute on their own if arm. In borrowck MIR each
+    // moves the immediately preceding &mut node.left/right into slot.
+    let rv = run_with_local_backend("vfix2_tree_insert_cursor");
+    for (row, field) in [(13, "left"), (15, "right")] {
+        check_review_tip(&rv.timeline_panel_string(), &format!("slot@L{row}:dot:"),
+            &[&format!("Move from a mutable reference to node.{field} to slot"),
+                "The reference itself is transferred; the data it points to is not copied"],
+            &["Depending on the path"]);
+    }
+    let rv = run_with_local_backend("edition2024/progen_1906_2711_01_late_copy");
+    for row in [44, 46] {
+        check_review_tip(&rv.timeline_panel_string(), &format!("s2@L{row}:dot:"), &["Move from"], &["Depending on the path"]);
     }
 }
