@@ -9142,6 +9142,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
     let code_rows: BTreeSet<usize> = cx.rows.row.values().copied().collect();
+    // Code removed by SimplifyCfg may have no borrowck block at all (a
+    // `let` after an unconditional break). Keep its built-MIR evidence as
+    // a region too, rather than only annotating existing checked regions.
+    for &row in &unreachable_lines {
+        if !run_lines.contains(&row) && !dead_regions.iter().any(|r| (r.rows.0..=r.rows.1).contains(&row)) {
+            dead_regions.push(super::notes::DeadRegion {
+                rows: (row, row), cause: super::notes::DeadCause::Unreachable, unreachable: Vec::new(),
+            });
+        }
+    }
+    dead_regions.sort_by_key(|r| r.rows);
     super::notes::with_unreachable(&mut dead_regions, &unreachable_lines, &code_rows);
     // lfI (K13): the rows where such blocks share the row with code that
     // runs: each row its own region (a run line between two splits them).

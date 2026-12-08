@@ -2333,6 +2333,17 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 && c.disposition.as_deref().is_some_and(|d| d.starts_with("omitted:implied_by")))
             .and_then(|c| Some((c.disposition.clone()?, c.home.clone()?)))));
         let home = result_homes.get(&r.arrow).map(|h| (*h).clone());
+        // Aggregate storage can be column-less. Verify its result statement
+        // at the home selected by D46, including the producer and the exact
+        // temporary expression, just as a named receiver's receipt is checked.
+        if let Some((temp, home)) = r.destination_temp.as_ref().zip(home.as_ref()) {
+            if let Some(source) = body.temp_sources.get(&temp.local) {
+                targets.push(FoldTarget { var: home.var.clone(), line: Some(home.line), mark: None, home: Some(home.clone()), facts: vec![
+                    req("CENSUS.RESULT", "census:result", "result", &[]),
+                    Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_all", args: vec![callee.clone(), "temporary".to_owned(), source.clone()] },
+                ] });
+            }
+        }
         let (disposition, home) = match implied {
             Some((d, by)) if home.is_none() && !exempt => (d, Some(by)),
             _ => (status.clone(), home),

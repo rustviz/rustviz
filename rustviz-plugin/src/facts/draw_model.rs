@@ -588,9 +588,13 @@ pub(crate) struct ArrowRecord {
     /// `&mut s`): the storing call (the one whose receiver is the holder)
     /// and the mutable loans the reborrowed reference held where it was
     /// taken (borrowck's `made_through`), which the holder holds after the
-    /// row, by their lenders' columns. The borrow checker keeps each live
+    /// row, by their loan identities. The borrow checker keeps each live
     /// while the holder is in use.
-    pub stored_keeps: Option<(String, Vec<String>)>,
+    pub stored_keeps: Option<(String, Vec<usize>)>,
+    /// The call whose receiver retains this loan, rather than a call returning a reference.
+    pub stored_by: Option<String>,
+    /// MIR temporary receiving this operand before its result reaches a consumer.
+    pub destination_temp: Option<TransientPlace>,
     /// Borrowck loan id for `Borrow` and `Release` arrows.
     pub loan: Option<usize>,
     /// Whether the transferred MIR value's type is `Copy` (from MIR types,
@@ -7374,7 +7378,7 @@ impl BodyModel {
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
                 call_result: None, provenance_known: true, tied_lenders: Vec::new(),
-                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, stored_shared: None, stored_keeps: None, loan, copy_value,
+                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, stored_shared: None, stored_keeps: None, stored_by: None, destination_temp: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
                 effect: None, condition: None, wrapped_in: None, alternative: None,
@@ -8111,6 +8115,72 @@ impl BodyModel {
                 } else {
                     found.extend(place_columns(tcx, facts, &synthetic_locals, &statics, lhs).into_iter().map(|c| (c, "Init")));
                 }
+                // Aggregate staging transfers have MIR identities even when
+                // their temporary has no column. Record each operand separately;
+                // the renderer can use a drawn temporary or the consuming mark.
+                if runs.contains(&block) {
+                    let operands: Vec<_> = match &assign.1 {
+                        Rvalue::Use(op) => vec![(op, lhs)],
+                        Rvalue::Aggregate(kind, ops) if matches!(**kind, rustc_middle::mir::AggregateKind::Tuple)
+                            || matches!(**kind, rustc_middle::mir::AggregateKind::Adt(def, ..) if tcx.adt_def(def).is_struct()) =>
+                            ops.iter().enumerate().map(|(i, op)| (op, tcx.mk_place_field(lhs, i.into(), op.ty(body, tcx)))).collect(),
+                        _ => Vec::new(),
+                    };
+                    for (op, dest) in operands {
+                        let Some(source) = op.place() else { continue };
+                        let source_temp = facts.temporary(source.local).filter(|t| t.has_cells());
+                        let dest_temp = facts.temporary(dest.local).filter(|t| t.has_cells());
+                        let value_type = super::semantics::ValueType::of(tcx, typing_env, source.ty(body, tcx).ty);
+                        let copy = value_type.copy;
+                        let traced = traced_call(tcx, body, facts, &flow, source, at, None);
+                        // The result-transfer source below already follows
+                        // operands that reach a binding/call. This source fills
+                        // the remaining aggregate storage (including discarded
+                        // fields), not another route to the same consumer.
+                        let incoming = dest_temp.is_some() && !dest.projection.is_empty()
+                            && traced.as_ref().is_some_and(|c| facts.value_flow.call_result_destinations(c.at).is_empty());
+                        let outgoing = source_temp.is_some() && !source.projection.is_empty()
+                            && (traced.is_none() || matches!(assign.1, Rvalue::Aggregate(..)))
+                            && column_of_place(tcx, facts, dest).is_some();
+                        if !incoming && !outgoing { continue; }
+                        let from = if incoming || outgoing && traced.is_some() { traced.as_ref().unwrap().callee.clone() }
+                            else { synthetic_name(&TransientPlace::new(tcx, Place::from(source.local))) };
+                        let to = column_of_place(tcx, facts, dest)
+                            .unwrap_or_else(|| synthetic_name(&TransientPlace::new(tcx, Place::from(dest.local))));
+                        // An existing fact transfer can name this temporary
+                        // by its expression rather than its synthetic column.
+                        // Its MIR occurrence and source place still identify
+                        // the same operand; keep that record as the sole source.
+                        if outgoing && arrow_records.iter().any(|r|
+                            r.effect.as_ref().is_some_and(|e| e.occurrence.at == at)
+                            && r.source_place.as_ref() == Some(&source_place(source, at))
+                            && matches!(&r.arrow, Arrow::Move { to: old, .. } | Arrow::Copy { to: old, .. } if *old == to)) {
+                            continue;
+                        }
+                        let arrow = if copy { Arrow::Copy { from, to, row } } else { Arrow::Move { from, to, row } };
+                        let mut rec = record(&arrow, Some(at), None, Some(if copy { "copy" } else { "move" }));
+                        rec.source_place = Some(source_place(source, at));
+                        rec.place = Some(format!("{source:?}"));
+                        rec.value_type = Some(value_type);
+                        rec.copy_value = Some(copy);
+                        rec.projected = !source.projection.is_empty();
+                        rec.destination_label = resolved_place_label(tcx, body, facts, dest).map(|p| p.0);
+                        if let Some(traced) = traced.filter(|_| incoming || outgoing) {
+                            rec.from_call = Some(traced.callee.clone());
+                            rec.call = Some(traced.callee);
+                            rec.edge = Some(format!("{:?} -> {:?}", traced.at, traced.target.start_location()));
+                            rec.from_protocol = traced.protocol;
+                            rec.call_result = Some(traced.origin);
+                            rec.destination_temp = incoming.then(|| TransientPlace::new(tcx, dest));
+                        }
+                        if outgoing && copy {
+                            found.push((synthetic_name(&TransientPlace::new(tcx, Place::from(source.local))), "Copy"));
+                        }
+                        arrow_records.push(rec);
+                        record_locs.push(Some(at));
+                        arrows.push(arrow);
+                    }
+                }
                 // T1d: pattern/field payload extracted from a temporary that
                 // holds a call's result (`if let Some(s) = make().pop()`,
                 // `if let Some(x) = o2.as_ref()`, `(_, n) = (z, make_q().name)`,
@@ -8812,6 +8882,7 @@ impl BodyModel {
                             // binding itself, `&q` with `q: &String`, that the
                             // call's result keeps in the receiver,
                             // `nested.push(pick(&mut p, &q, f))`.)
+                            rec.stored_by = callee.clone();
                             let binding_lender = lender_place.is_some_and(|p| p.projection.is_empty() && p.ty(body, tcx).ty.is_ref());
                             if info.kind == "mut" || binding_lender {
                                 // (By value flow; where it can't follow the loan,
@@ -8962,8 +9033,9 @@ impl BodyModel {
                     // reborrow chain), which the holder holds after the row.)
                     let storer = row_calls.iter().find(|(c, _, _)| c.holders.as_ref().and_then(|h| h.receiver.as_ref())
                         .is_some_and(|recv| recv.place.name == holder_col && !recv.unchanged)).map(|(_, name, _)| name.clone());
+                    rec.stored_by = storer.clone();
                     if let (true, Some(storer)) = (info.kind != "mut", storer) {
-                        let mut kept: Vec<String> = Vec::new();
+                        let mut kept: Vec<usize> = Vec::new();
                         for &through in &info.made_through {
                             let Some(made) = facts.loans.iter().find(|i| i.loan == through && i.runs && i.kind == "mut"
                                 && matches!(i.source, "borrow" | "untracked")) else { continue };
@@ -8971,7 +9043,7 @@ impl BodyModel {
                                 || r.after.holds.get(&holder_col).is_some_and(|ls| ls.contains(&through)));
                             if !held { continue; }
                             if let (Some(col), _) = loan_lender(made) {
-                                if col != holder_col && !kept.contains(&col) { kept.push(col); }
+                                if col != holder_col && !kept.contains(&through) { kept.push(through); }
                             }
                         }
                         if !kept.is_empty() { rec.stored_keeps = Some((storer, kept)); }
