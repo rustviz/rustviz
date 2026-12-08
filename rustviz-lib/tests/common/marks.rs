@@ -143,8 +143,12 @@ pub struct Mark {
     pub id: String,
     pub kind: String,
     pub var: String,
+    /// Source spelling, for selectors written as Rust source names. `var`
+    /// remains the distinct column identity even when labels are equal.
+    pub label: String,
     /// An arrow's or `fn` logo's destination column.
     pub to: Option<String>,
+    pub to_label: Option<String>,
     pub line: usize,
     /// The last line a stroke or bracket covers (`line` for a dot).
     pub line_end: usize,
@@ -238,7 +242,9 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             id: a("data-rv-id").to_owned(),
             kind: a("data-rv-kind").to_owned(),
             var: a("data-rv-var").to_owned(),
+            label: n.attribute("data-rv-label").unwrap_or_else(|| a("data-rv-var")).to_owned(),
             to: n.attribute("data-rv-to").map(str::to_owned),
+            to_label: n.attribute("data-rv-to-label").or_else(|| n.attribute("data-rv-to")).map(str::to_owned),
             line,
             line_end: a("data-rv-line-end").parse().unwrap_or(line),
             events: list("data-rv-event"),
@@ -315,7 +321,7 @@ impl Sel {
     }
 
     fn admits(&self, m: &Mark) -> bool {
-        if m.var != self.place || !self.kind.admits(&m.kind) {
+        if m.label != self.place || !self.kind.admits(&m.kind) {
             return false;
         }
         if self.target.as_ref().is_some_and(|t| m.to.as_deref() != Some(t.as_str())) {
@@ -440,7 +446,7 @@ pub fn legacy(svg: &str, prefix: &str) -> Option<Vec<Mark>> {
         None
     };
     let want = |m: &Mark, starts: bool| -> bool {
-        if m.var != var || to.is_some_and(|t| m.to.as_deref() != Some(t)) {
+        if m.label != var || to.is_some_and(|t| m.to_label.as_deref() != Some(t)) {
             return false;
         }
         if let Some(k) = kind {

@@ -6905,7 +6905,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
                   match part {
                     ReturnPart::Array(i) => write!(name, "[{i}]").ok()?,
                     ReturnPart::Tuple(i) => write!(name, ".{i}").ok()?,
-                    ReturnPart::Field(_, field) => write!(name, ".{field}").ok()?,
+                    ReturnPart::Field(_, _, field) => write!(name, ".{field}").ok()?,
                     ReturnPart::Variant(..) => break,
                   }
                 }

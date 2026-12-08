@@ -291,7 +291,7 @@ pub struct BodyFacts {
     /// Compiler places behind projected columns, keyed by their
     /// parent local and display column.
     #[serde(skip)]
-    pub(crate) projected_columns: BTreeMap<(Local, String), BTreeSet<TransientPlace>>,
+    pub(crate) projected_columns: BTreeMap<(Local, String), BTreeSet<PlaceId>>,
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
     pub drop_holders: BTreeMap<usize, BTreeSet<String>>,
@@ -341,7 +341,7 @@ pub struct BodyFacts {
     pub never_return_drops: BTreeSet<(Location, rustc_middle::mir::Local)>,
     /// Slots that carry this loan on every path to the holder end.
     #[serde(skip)]
-    pub(crate) definite_hold_origins: BTreeMap<(Occurrence, usize), BTreeSet<TransientPlace>>,
+    pub(crate) definite_hold_origins: BTreeMap<(Occurrence, usize), BTreeSet<PlaceId>>,
     /// A whole-pointee reborrow's one proven reference origin at issuance.
     #[serde(skip)]
     pub(crate) definite_reborrow_sources: BTreeMap<usize, usize>,
@@ -740,7 +740,7 @@ pub(crate) struct IteratorRelease {
     /// cells either side of the release are read only by the #1884 unit
     /// test, `scope_tests`.)
     #[cfg(test)]
-    pub storage: TransientPlace,
+    pub storage: PlaceId,
     pub loan: usize,
     pub edge: Occurrence,
     #[cfg(test)]
@@ -1021,6 +1021,9 @@ pub struct VarInfo {
 
 #[derive(Serialize)]
 pub struct ColumnInfo {
+    /// Compiler identity; the name below is presentation metadata.
+    #[serde(skip)]
+    pub place: PlaceId,
     #[serde(skip)]
     pub local: rustc_middle::mir::Local,
     pub name: String,
@@ -1047,6 +1050,15 @@ pub struct ColumnInfo {
     /// heap allocation (a zero-sized payload has none, #1608).
     #[serde(skip)]
     pub box_allocates: bool,
+}
+
+impl BodyFacts {
+    /// The deepest displayed ancestor of a compiler place. Display names
+    /// are returned as metadata, and never participate in the selection.
+    pub(crate) fn column(&self, place: &PlaceId) -> Option<&ColumnInfo> {
+        self.columns.iter().filter(|column| column.place.contains(place))
+            .max_by_key(|column| column.place.projection.len())
+    }
 }
 
 fn local<S: serde::Serializer>(local: &rustc_middle::mir::Local, s: S) -> Result<S::Ok, S::Error> {
@@ -1084,7 +1096,7 @@ pub(crate) enum SegmentPoint {
     Edge { from: Location, to: Location },
 }
 
-pub(crate) type SyntheticCleanup = BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, TempRemainder>>;
+pub(crate) type SyntheticCleanup = BTreeMap<(Location, PlaceId), BTreeMap<SegmentPoint, TempRemainder>>;
 
 /// The borrow-checker's state of a compiler place with a synthetic column.
 /// Drop remainders are kept separately because only executable paths drop.
@@ -1092,8 +1104,8 @@ pub(crate) type SyntheticCleanup = BTreeMap<(Location, TransientPlace), BTreeMap
 pub(crate) struct SyntheticCell {
     pub init: crate::facts::table::Init,
     pub reference_type: Option<ReferenceType>,
-    pub absent: Vec<TransientPlace>,
-    pub maybe_absent: Vec<TransientPlace>,
+    pub absent: Vec<PlaceId>,
+    pub maybe_absent: Vec<PlaceId>,
     pub lent: Vec<Lent>,
     pub may_lend: bool,
     pub holds: BTreeSet<usize>,
@@ -1111,7 +1123,7 @@ pub(crate) struct VariantRest {
     pub kept: bool,
 }
 
-pub(crate) type SyntheticCells = BTreeMap<TransientPlace, SyntheticCell>;
+pub(crate) type SyntheticCells = BTreeMap<PlaceId, SyntheticCell>;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
@@ -1140,6 +1152,9 @@ pub struct LoanInfo {
     /// `**next`. `lender` is the model's identity label.
     #[serde(skip)]
     pub(crate) reference_label: Option<String>,
+    /// Type checking inserted the dereferences at this coercion site.
+    #[serde(skip)]
+    pub(crate) deref_coercion: bool,
     #[serde(skip)]
     pub(crate) reference_drop_holders: BTreeSet<String>,
     #[serde(skip)]
@@ -2018,7 +2033,7 @@ impl DropRoute {
 /// A slot carrying the loan on an ending edge. The local index distinguishes
 /// bindings sharing a display column. Named slots include their field path;
 /// a hidden for-loop iterator has the name `<iterator>`.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Clone, Debug)]
 pub struct EndPlace {
     pub local: usize,
     /// The complete MIR projection, independent of the presentation name.
@@ -2042,13 +2057,21 @@ pub enum EndProjection {
 
 /// A place within this MIR body. No display name participates in equality.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TransientPlace {
+pub struct PlaceId {
     #[serde(serialize_with = "local")]
     pub local: rustc_middle::mir::Local,
     pub projection: Vec<EndProjection>,
 }
 
-impl TransientPlace {
+impl PlaceId {
+    pub(crate) fn local(local: Local) -> Self {
+        Self { local, projection: Vec::new() }
+    }
+
+    pub(crate) fn contains(&self, other: &Self) -> bool {
+        self.local == other.local && other.projection.starts_with(&self.projection)
+    }
+
     pub(crate) fn new<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, p: rustc_middle::mir::Place<'tcx>) -> Self {
         use rustc_middle::mir::ProjectionElem::*;
         let projection = p.projection.iter().map(|step| match step {
@@ -2066,13 +2089,34 @@ impl TransientPlace {
 }
 
 impl EndPlace {
+    pub(crate) fn id(&self) -> PlaceId {
+        PlaceId { local: Local::from_usize(self.local), projection: self.projection.clone() }
+    }
     pub(crate) fn matches<'tcx>(&self, tcx: rustc_middle::ty::TyCtxt<'tcx>, p: rustc_middle::mir::Place<'tcx>) -> bool {
-        self.local == p.local.index() && self.projection == Self::new(tcx, p, String::new()).projection
+        self.id() == PlaceId::new(tcx, p)
     }
 
     pub(crate) fn new<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, p: rustc_middle::mir::Place<'tcx>, name: String) -> Self {
-        let place = TransientPlace::new(tcx, p);
+        let place = PlaceId::new(tcx, p);
         Self { local: place.local.index(), projection: place.projection, name }
+    }
+}
+
+impl PartialEq for EndPlace {
+    fn eq(&self, other: &Self) -> bool {
+        self.local == other.local && self.projection == other.projection
+    }
+}
+
+impl Eq for EndPlace {}
+
+impl PartialOrd for EndPlace {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
+}
+
+impl Ord for EndPlace {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (&self.local, &self.projection).cmp(&(&other.local, &other.projection))
     }
 }
 
@@ -2125,7 +2169,7 @@ pub struct Ev {
     pub drop_route: DropRoute,
     /// Exact place of this drop, including a field elaborated from a parent drop.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub drop_place: Option<TransientPlace>,
+    pub drop_place: Option<PlaceId>,
     /// Actual instruction, including the exit or successor that distinguishes this occurrence.
     pub occurrence: Occurrence,
     /// MIR location used by the row model to display an early exit.
@@ -2149,7 +2193,7 @@ pub struct Ev {
     /// Reference slots on this edge with no live loan in their origins
     /// on the successor, including loans other than the one ending.
     #[serde(skip)]
-    pub(crate) stopped_references: BTreeSet<TransientPlace>,
+    pub(crate) stopped_references: BTreeSet<PlaceId>,
     /// A mutable owned local is initialized and unrestricted on this successor.
     #[serde(skip)]
     pub lender_writable: bool,
@@ -2209,6 +2253,17 @@ impl Ev {
 mod tests {
     use super::{DropRoute, Ev, Fact};
     use rustc_middle::mir::{BasicBlock, Location};
+
+    #[test]
+    fn holder_identity_ignores_words_but_keeps_locals_and_projections() {
+        use super::{EndPlace, EndProjection};
+        let first = EndPlace { local: 1, projection: vec![], name: "x".into() };
+        let renamed = EndPlace { name: "display only".into(), ..first.clone() };
+        assert_eq!(first, renamed);
+        assert_eq!(std::collections::BTreeSet::from([first.clone(), renamed]).len(), 1);
+        assert_ne!(first, EndPlace { local: 2, ..first.clone() });
+        assert_ne!(first, EndPlace { projection: vec![EndProjection::Deref], ..first.clone() });
+    }
 
     #[test]
     fn dedup_keeps_ends_with_distinct_mir_successors() {
@@ -2287,7 +2342,7 @@ pub enum Fact {
     /// A temporary holding a value that needs drop is dropped. `extended`:
     /// its lifetime was extended past its own row (`let r = &make();`).
     TempDrop {
-        place: TransientPlace,
+        place: PlaceId,
         what: String,
         created_line: usize,
         extended: bool,
@@ -2315,8 +2370,8 @@ pub struct TempRemainder {
     pub value: TempValue,
     /// Move paths known to be absent or possibly absent here. Keep their
     /// variant / field / array identity even for parts with no column.
-    pub absent: Vec<TransientPlace>,
-    pub maybe_absent: Vec<TransientPlace>,
+    pub absent: Vec<PlaceId>,
+    pub maybe_absent: Vec<PlaceId>,
 }
 
 #[derive(Serialize)]
@@ -2326,9 +2381,9 @@ pub struct TempMove {
     pub(crate) field: Option<String>,
     #[serde(serialize_with = "location")]
     pub at: Location,
-    pub from: TransientPlace,
+    pub from: PlaceId,
     /// Direct value transfers only. A call argument needn't produce the result.
-    pub into: Option<TransientPlace>,
+    pub into: Option<PlaceId>,
     pub after: TempValue,
     /// Where the value goes, as `Fact::Move` names a destination: a user
     /// place the assignment stores into, or the call (`f()`) it is passed to.
@@ -2336,7 +2391,7 @@ pub struct TempMove {
     pub(crate) to: Option<String>,
     /// The remainder of each enclosing field when the displayed value was staged there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub enclosing: Vec<(TransientPlace, TempValue)>,
+    pub enclosing: Vec<(PlaceId, TempValue)>,
 }
 
 #[derive(Serialize)]
@@ -2408,11 +2463,11 @@ impl BodyFacts {
     /// every destroyed temporary's (`Fact::TempDrop`), a `let`-extended
     /// one's, and every temporary that needs drop and has per-point cells
     /// (`TempInfo::has_cells`), from its creation on.
-    pub(crate) fn temporary_places(&self) -> BTreeSet<TransientPlace> {
+    pub(crate) fn temporary_places(&self) -> BTreeSet<PlaceId> {
         let dropped = self.rows.iter().flat_map(|row| &row.facts)
             .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.clone()), _ => None });
         let held = self.temps.iter().filter(|t| t.extended || t.extension.is_some() || t.needs_drop && t.has_cells())
-            .map(|t| TransientPlace { local: t.local, projection: Vec::new() });
+            .map(|t| PlaceId { local: t.local, projection: Vec::new() });
         dropped.chain(held).collect()
     }
 }

@@ -72,6 +72,7 @@ fn find_compiled_file(tcx: TyCtxt, wanted: &str) -> Option<std::path::PathBuf> {
 
 // "The main function"
 pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
+  let _binding_names = crate::expr_visitor_utils::BindingNameSession::begin();
 
   // The visitor's `info!` trace goes to a file only when asked for:
   // `RUSTVIZ_DEBUG_LOG=1` writes `output.log` in the current directory,

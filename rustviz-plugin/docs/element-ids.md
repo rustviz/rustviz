@@ -24,8 +24,9 @@ The plugin only writes these attributes. It records and sends nothing.
 | `data-rv-kind` | every element | One of the [kinds](#kinds). |
 | `data-rv-event` | `dot`, `call`, `fn`, `arrow` | The ownership events drawn there, space-separated, in the order they happen. See [Events](#events). |
 | `data-rv-state` | `line`, `branch_line`, `bracket` | The column's state over those rows. See [States](#states). |
-| `data-rv-var` | all but `code_line` | The column, by the name its header shows (`s`, `s₂`, `p.x`, `String::from`). For an arrow or `fn`, the column it starts at. |
+| `data-rv-var` | all but `code_line` | The column identity. Usually its displayed name (`s`, `s₂`, `p.x`, `String::from`); same-label columns within a body append `@b<body>:<places>`, where places are the serialized MIR locals and projections. For an arrow or `fn`, the column it starts at. |
 | `data-rv-to` | `arrow`, `fn` | The column an arrow points to. `caller` for a value returned to the function's caller. |
+| `data-rv-label`, `data-rv-to-label` | disambiguated column endpoints | The displayed name when it differs from the corresponding identity. Use this for text, never to compare column identities. |
 | `data-rv-line` | all but `header` | The source line, as numbered in the code panel's gutter. For a segment, its first line. |
 | `data-rv-line-end` | segments covering several lines | The segment's last line. |
 | `data-rv-part` | some nodes of a `branch_line` or `stop_bar` | The node is part of an element drawn as several nodes. See [Parts](#parts). |

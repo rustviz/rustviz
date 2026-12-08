@@ -23,7 +23,7 @@ fn member_places<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>,
 
 pub(super) fn synthetic_places<'tcx>(cx: &Cx<'_, 'tcx>, temps: &BTreeMap<Local, TempInfo>,
     borrows: impl Iterator<Item = Place<'tcx>>,
-) -> BTreeMap<TransientPlace, Place<'tcx>> {
+) -> BTreeMap<PlaceId, Place<'tcx>> {
     let args: BTreeSet<_> = cx.body.args_iter().filter(|arg| !cx.names.locals.contains_key(arg)).collect();
     let mut places: Vec<_> = args.iter().copied().map(Place::from).collect();
     places.extend(borrows.filter(|place| args.contains(&place.local) && !place.is_indirect()));
@@ -34,7 +34,7 @@ pub(super) fn synthetic_places<'tcx>(cx: &Cx<'_, 'tcx>, temps: &BTreeMap<Local, 
             member_places(cx.tcx, cx.body, root, &mut places);
         }
     }
-    places.into_iter().map(|place| (TransientPlace::new(cx.tcx, place), place)).collect()
+    places.into_iter().map(|place| (PlaceId::new(cx.tcx, place), place)).collect()
 }
 
 /// A field without its own move path inherits its nearest tracked parent's
@@ -64,7 +64,7 @@ pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 't
     };
     let variant_rest = exact.then(|| variant_rest(tcx, flow, place, &state, moved)).flatten();
     let places = |paths: Vec<MovePathIndex>| paths.into_iter()
-        .map(|p| TransientPlace::new(tcx, flow.md.move_paths[p].place)).collect();
+        .map(|p| PlaceId::new(tcx, flow.md.move_paths[p].place)).collect();
     Some(SyntheticCell {
         init: super::super::table::Init::parse(state.word())?,
         reference_type,
@@ -142,10 +142,10 @@ pub(super) fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Loca
 }
 
 pub(super) fn shared_cleanup<'a, 'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>,
-    dropped: Place<'tcx>, places: impl Iterator<Item = (&'a TransientPlace, Place<'tcx>)>,
+    dropped: Place<'tcx>, places: impl Iterator<Item = (&'a PlaceId, Place<'tcx>)>,
     drops: &[Location], executes: &BTreeSet<BasicBlock>,
     original: impl Fn(Location) -> Location,
-) -> Vec<(TransientPlace, BTreeMap<SegmentPoint, TempRemainder>)> {
+) -> Vec<(PlaceId, BTreeMap<SegmentPoint, TempRemainder>)> {
     let mut inputs = BTreeMap::<_, Vec<_>>::new();
     for &drop in drops {
         let edges = shared_cleanup_edges(rt.body, dropped, drop,
@@ -391,13 +391,13 @@ pub(super) fn collect<'tcx>(
                     if !matches!(prefix.last(), Some(ProjectionElem::Field(..) | ProjectionElem::ConstantIndex { .. })) { continue; }
                     let field = Place { local: p.local, projection: tcx.mk_place_elems(prefix) };
                     if let LookupResult::Exact(path) = rt.md.rev_lookup.find(field.as_ref()) {
-                        enclosing.push((TransientPlace::new(tcx, field), remainder(tcx, rt, &sites, true, path, Some(p)).value));
+                        enclosing.push((PlaceId::new(tcx, field), remainder(tcx, rt, &sites, true, path, Some(p)).value));
                     }
                 }
                 t.moves.push(TempMove {
                     field: p.projection.iter().all(|step| matches!(step, ProjectionElem::Field(..)))
                         .then(|| cx.names.name_in_temp(body, p, String::new())),
-                    at, from: TransientPlace::new(tcx, p), into: transfer.map(|p| TransientPlace::new(tcx, p)), after, to, enclosing,
+                    at, from: PlaceId::new(tcx, p), into: transfer.map(|p| PlaceId::new(tcx, p)), after, to, enclosing,
                 });
             }
         }
@@ -511,7 +511,7 @@ pub(super) fn remainder<'tcx>(
         TempValue::Remaining
     };
     let places = |paths: Vec<MovePathIndex>| paths.into_iter()
-        .map(|p| TransientPlace::new(tcx, rt.md.move_paths[p].place)).collect();
+        .map(|p| PlaceId::new(tcx, rt.md.move_paths[p].place)).collect();
     TempRemainder { value, absent: places(state.sub_moved), maybe_absent: places(state.sub_maybe) }
 }
 
@@ -531,7 +531,7 @@ pub(super) fn drop_event<'tcx>(
         && (!remainder.absent.is_empty() || !remainder.maybe_absent.is_empty()) {
         let moved: BTreeSet<_> = sites.iter().flat_map(|&at|
             may_after(moved_entry, &|st, l| moved_transfer(rt.md, rt.body, st, l), at, after)
-        ).map(|p| TransientPlace::new(cx.tcx, rt.md.move_paths[p].place)).collect();
+        ).map(|p| PlaceId::new(cx.tcx, rt.md.move_paths[p].place)).collect();
         remainder.absent.retain(|p| moved.contains(p));
         remainder.maybe_absent.retain(|p| moved.contains(p));
         if remainder.value == TempValue::Remaining && remainder.absent.is_empty() && remainder.maybe_absent.is_empty() {
@@ -548,7 +548,7 @@ pub(super) fn drop_event<'tcx>(
     let (mut row, mut ev) = cx.place_ev(exit.map_or(loc, |(_, at, _)| at), place.local, Fact::TempDrop {
         what: temp.what.clone(), created_line: temp.created_line, extended: temp.extended,
         early_exit: exit.filter(|_| route != DropRoute::Unwind).map(|(site, _, _)| cx.r.line_lo(site)),
-        place: TransientPlace::new(cx.tcx, place), remainder, flag,
+        place: PlaceId::new(cx.tcx, place), remainder, flag,
     });
     ev.occurrence = occurrence;
     ev.order = cx.rows.order(loc);

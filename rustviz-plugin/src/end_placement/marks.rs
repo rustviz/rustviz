@@ -1,7 +1,7 @@
 //! Emit reference marks from the compiler effects already bound to a return.
 use super::{branch_at, dominates, endpoints, events_at, identify_end, insert, remove_except_reserved, remove_from, replace_end, templates_in, Site};
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::{repoints::{occurrence_precedes, Boundary}, BodyFacts, DropRoute, Fact, Occurrence, TransientPlace};
+use crate::facts::{repoints::{occurrence_precedes, Boundary}, BodyFacts, DropRoute, Fact, Occurrence, PlaceId};
 use crate::svg_generator::data::{BranchType, ExternalEvent, ResourceAccessPoint, ResourceTy};
 use crate::svg_generator::hover_messages::{conditional_loan_end, loan_kind_word, styled_name_html};
 use rustc_middle::mir::{Location, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
@@ -20,7 +20,7 @@ struct Release<'a> {
   entry: bool,
 }
 
-type HolderEdge = (TransientPlace, Occurrence, Site);
+type HolderEdge = (PlaceId, Occurrence, Site);
 
 struct HolderMark<'a> {
   holder: ResourceAccessPoint,
@@ -387,9 +387,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   }
 }
 
-pub(crate) fn reference_slot(facts: &BodyFacts, rap: &ResourceAccessPoint) -> Option<TransientPlace> {
+pub(crate) fn reference_slot(facts: &BodyFacts, rap: &ResourceAccessPoint) -> Option<PlaceId> {
   if !rap.is_member() {
-    return Some(TransientPlace { local: rap.ref_local()?, projection: Vec::new() });
+    return Some(PlaceId { local: rap.ref_local()?, projection: Vec::new() });
   }
   let slots = facts.projected_columns.get(&(rap.scope_local()?, rap.name().clone()))?;
   slots.first().filter(|_| slots.len() == 1).cloned()

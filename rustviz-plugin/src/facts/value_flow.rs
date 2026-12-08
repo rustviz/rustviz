@@ -4,7 +4,7 @@
 
 use crate::row_space::RowOf;
 use super::places::Names;
-use super::TransientPlace;
+use super::PlaceId;
 use crate::svg_generator::data::TryMove;
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
@@ -65,7 +65,7 @@ pub(crate) enum ReturnPart {
     Tuple(usize),
     Array(usize),
     Variant(String, usize, usize),
-    Field(String, String),
+    Field(usize, String, String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -201,7 +201,7 @@ pub(crate) struct ValueFlow {
     // Only argument drawing can use operands on borrowck-only paths.
     imaginary: Operands,
     try_inputs: HashMap<Span, Vec<(Read, TryMove)>>,
-    owned_parameter_borrows: BTreeMap<Local, TransientPlace>,
+    owned_parameter_borrows: BTreeMap<Local, PlaceId>,
     results: BTreeMap<Location, BTreeSet<Destination>>,
     try_outputs: BTreeMap<Location, BTreeSet<Destination>>,
     try_returns: HashMap<Span, Vec<Option<Vec<ReturnPart>>>>,
@@ -427,7 +427,7 @@ impl ValueFlow {
     pub fn try_input(&self, span: Span) -> Option<&(Read, TryMove)> {
         unique(self.try_inputs.get(&span.source_callsite().with_parent(None))?.iter())
     }
-    pub fn own_parameter_place(&self, binding: Local, parameter: Local) -> Option<&TransientPlace> {
+    pub fn own_parameter_place(&self, binding: Local, parameter: Local) -> Option<&PlaceId> {
         self.owned_parameter_borrows.get(&binding).filter(|place| place.local == parameter)
     }
 }
@@ -549,7 +549,7 @@ fn aggregate_path<'tcx>(body: &Body<'tcx>, place: Place<'tcx>) -> Option<Vec<Ret
                         ReturnPart::Variant(v.name.to_string(), index, v.fields.len())
                     } else {
                         let v = adt.non_enum_variant();
-                        ReturnPart::Field(v.name.to_string(), v.fields[rustc_abi::FieldIdx::from_usize(index)].name.to_string())
+                        ReturnPart::Field(index, v.name.to_string(), v.fields[rustc_abi::FieldIdx::from_usize(index)].name.to_string())
                     }
                 };
                 path.push(part);
@@ -989,7 +989,7 @@ fn collect_blocks<'tcx>(
                         })
                     {
                         if let Some(binding) = a.0.as_local().filter(|l| names.locals.contains_key(l)) {
-                            out.owned_parameter_borrows.insert(binding, TransientPlace::new(tcx, *p));
+                            out.owned_parameter_borrows.insert(binding, PlaceId::new(tcx, *p));
                         }
                     }
                     if let Some(source) = source(*p, at) {

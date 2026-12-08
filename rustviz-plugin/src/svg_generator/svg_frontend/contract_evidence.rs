@@ -2,14 +2,14 @@
 //! drawing mark. Keep places and occurrences until a rule needs display words.
 use crate::row_space::RowOf;
 use super::*;
-use crate::facts::schema::{BodyFacts, Ev, Occurrence, TransientPlace};
+use crate::facts::schema::{BodyFacts, Ev, Occurrence, PlaceId};
 use rustc_middle::mir::{Local, Location, ProjectionElem};
 use rustc_middle::ty::{TyCtxt, TyKind};
 
 #[derive(Default)]
 pub(super) struct Evidence {
     pub events: Vec<(usize, Ev)>,
-    pub columns: BTreeMap<(Local, String), BTreeSet<TransientPlace>>,
+    pub columns: BTreeMap<(Local, String), BTreeSet<PlaceId>>,
     pub transfers: BTreeMap<String, Transfer>,
     pub aggregates: BTreeSet<(Location, Local)>,
     pub closures: BTreeMap<Local, (Vec<String>, usize)>,
@@ -25,8 +25,8 @@ pub(super) struct Evidence {
     pub decision_rows: BTreeMap<Location, usize>,
     pub or_pattern_bindings: BTreeSet<Local>,
     pub boolean_paths: BTreeMap<Location, Vec<(String, bool)>>,
-    pub transfer_destinations: BTreeMap<Location, TransientPlace>,
-    pub definitions: BTreeMap<Location, TransientPlace>,
+    pub transfer_destinations: BTreeMap<Location, PlaceId>,
+    pub definitions: BTreeMap<Location, PlaceId>,
     pub protocol_calls: BTreeSet<Location>,
     /// D51: the `?` operator's own call, `Try::branch` (its lang item): a
     /// Copy operand fed to it is an operator's operand, folded like `+`'s.
@@ -35,7 +35,7 @@ pub(super) struct Evidence {
     pub unrun_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
     /// The blocks past a call that never returns (`blocks_after_never_returning_calls`).
     pub diverged_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
-    pub synthetic_places: BTreeMap<String, TransientPlace>,
+    pub synthetic_places: BTreeMap<String, PlaceId>,
     pub return_shared: bool,
     pub still_live_ends: BTreeSet<(Occurrence, usize)>,
     pub live_at_ends: BTreeMap<Occurrence, BTreeSet<usize>>,
@@ -46,7 +46,7 @@ pub(super) struct Evidence {
     pub unborrowed_initializers: BTreeSet<(Local, usize)>,
     /// Per row, the places borrowck's loans in scope borrow at some MIR
     /// point of that row (`Borrows`, before and after each statement).
-    pub borrowed_rows: BTreeMap<usize, BTreeSet<TransientPlace>>,
+    pub borrowed_rows: BTreeMap<usize, BTreeSet<PlaceId>>,
     /// Calls (`{at:?}`) whose return value is itself a reference.
     pub reference_results: BTreeSet<String>,
     /// G1: the places, as the drawing names them (`o`, `p.kind`), whose
@@ -465,7 +465,7 @@ fn enum_places<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, path: St
 }
 
 pub(super) struct Transfer {
-    pub place: TransientPlace,
+    pub place: PlaceId,
     pub compiler_place: String,
     /// A single-field variant's payload was selected, without selecting a
     /// field *inside* that payload. The enum field is not a tuple field.
@@ -496,14 +496,14 @@ impl Evidence {
             return_rows: BTreeSet::from([tcx.end_row_of(body.span.source_callsite()).0]),
             ..Self::default()
         };
-        for place in facts.temps.iter().map(|t| TransientPlace { local: t.local, projection: Vec::new() })
+        for place in facts.temps.iter().map(|t| PlaceId { local: t.local, projection: Vec::new() })
             .chain(out.events.iter().filter_map(|(_, ev)| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.clone()), _ => None })) {
             out.synthetic_places.insert(crate::facts::draw_model::synthetic_name(&place), place);
         }
         for v in &facts.vars {
             let local = Local::from_usize(v.local);
             out.columns.entry((local, v.name.clone())).or_default()
-                .insert(TransientPlace { local, projection: vec![] });
+                .insert(PlaceId { local, projection: vec![] });
             if facts.value_flow.continuation_bindings.contains(&local) {
                 out.continuation_names.insert(v.name.clone());
             }
@@ -768,9 +768,9 @@ impl Evidence {
                 let row = sm.row_of(body.source_info(at).span.source_callsite()).0;
                 let places = out.borrowed_rows.entry(row).or_default();
                 loans.seek_before_primary_effect(at);
-                places.extend(loans.get().iter().map(|l| TransientPlace::new(tcx, bwf.borrow_set[l].borrowed_place())));
+                places.extend(loans.get().iter().map(|l| PlaceId::new(tcx, bwf.borrow_set[l].borrowed_place())));
                 loans.seek_after_primary_effect(at);
-                places.extend(loans.get().iter().map(|l| TransientPlace::new(tcx, bwf.borrow_set[l].borrowed_place())));
+                places.extend(loans.get().iter().map(|l| PlaceId::new(tcx, bwf.borrow_set[l].borrowed_place())));
             }
             if let rustc_middle::mir::TerminatorKind::Call { destination, .. } = &data.terminator().kind {
                 if destination.ty(body, tcx).ty.is_ref() { out.reference_results.insert(format!("{:?}", body.terminator_loc(bb))); }
@@ -783,9 +783,9 @@ impl Evidence {
                 // aggregate is still a new value, never a copy of one input.
                 if let Some(st) = data.statements.get(i) {
                     if let rustc_middle::mir::StatementKind::Assign(a) = &st.kind {
-                        out.definitions.insert(at, TransientPlace::new(tcx, a.0));
+                        out.definitions.insert(at, PlaceId::new(tcx, a.0));
                         if matches!(a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(_) | rustc_middle::mir::Operand::Copy(_))) {
-                            out.transfer_destinations.insert(at, TransientPlace::new(tcx, a.0));
+                            out.transfer_destinations.insert(at, PlaceId::new(tcx, a.0));
                         }
                         if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)) {
                             out.aggregates.insert((at, a.0.local));
@@ -801,7 +801,7 @@ impl Evidence {
                             .filter(|v| v.fields.len() == 1).map(|v| v.name.to_string());
                     } else if !matches!(step, ProjectionElem::Downcast(..)) { payload = None; }
                 }
-                out.transfers.insert(format!("{at:?}"), Transfer { place: TransientPlace::new(tcx, p), compiler_place: format!("{p:?}"), payload });
+                out.transfers.insert(format!("{at:?}"), Transfer { place: PlaceId::new(tcx, p), compiler_place: format!("{p:?}"), payload });
             }
         }
         // The exact projection at a Copy/Move operand is retained above.
@@ -816,7 +816,7 @@ impl Evidence {
 
     /// `p` and the column's compiler place overlap: the same place, a part
     /// of it, or a whole it is part of (not a sibling).
-    pub fn overlaps_column(&self, ctx: &Ctx<'_>, p: &TransientPlace) -> bool {
+    pub fn overlaps_column(&self, ctx: &Ctx<'_>, p: &PlaceId) -> bool {
         ctx.place.locals.iter().filter(|local| **local == p.local).any(|local| self.columns.get(&(*local, ctx.rap.name().clone()))
             .is_some_and(|ps| ps.iter().any(|c| c.projection.starts_with(&p.projection) || p.projection.starts_with(&c.projection))))
     }

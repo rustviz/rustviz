@@ -672,7 +672,7 @@ pub(crate) fn returned_value_containing(path: &[crate::facts::value_flow::Return
             ReturnPart::Variant(variant, _, 1) => format!("{} holding {payload}", ctor_value_phrase(variant)),
             ReturnPart::Variant(variant, i, _) =>
                 format!("{} with {payload} in field {i}", ctor_value_phrase(variant)),
-            ReturnPart::Field(ty, field) =>
+            ReturnPart::Field(_, ty, field) =>
                 format!("{} with {payload} in field {}", ctor_value_phrase(ty), styled_name_html(field)),
         };
     }

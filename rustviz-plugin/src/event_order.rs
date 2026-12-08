@@ -7,7 +7,7 @@ pub(crate) use repoints::DrawnReferenceEffects;
 
 use crate::row_space::RowOf;
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row, TempMove, TempValue, TransientPlace};
+use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row, TempMove, TempValue, PlaceId};
 use crate::svg_generator::data::{ExternalEvent as E, InitBy, ResourceAccessPoint, ResourceTy};
 use rustc_middle::mir::{Body, Local, Location, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_span::Span;
@@ -77,7 +77,7 @@ pub(crate) struct MemberBorrow {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DirectReferenceEnd {
-    pub(crate) slot: TransientPlace,
+    pub(crate) slot: PlaceId,
     pub(crate) definitions: BTreeSet<crate::facts::Occurrence>,
     pub(crate) end: crate::facts::Occurrence,
 }
@@ -1490,7 +1490,7 @@ impl<'tcx> Order<'_, 'tcx> {
     /// An aggregate transfer can end the source's use of the references
     /// it carries, while their loans continue past that instruction.
     fn aggregate_transfer_continuation(&self, event: &E) -> Option<String> {
-        use crate::facts::schema::{Occurrence, TransientPlace};
+        use crate::facts::schema::{Occurrence, PlaceId};
         use crate::svg_generator::hover_messages as hover;
         use rustc_middle::mir::Operand;
         use rustc_middle::ty::TyKind;
@@ -1516,7 +1516,7 @@ impl<'tcx> Order<'_, 'tcx> {
             {
                 continue;
             }
-            let source = TransientPlace::new(self.tcx, place);
+            let source = PlaceId::new(self.tcx, place);
             let edge = Occurrence { at, exit: None, successor: Some(at.successor_within_block()) };
             let loans = self.reference_facts.loans_outliving_place(self.facts, edge, source.local.index(), &source.projection);
             if !loans.possible.is_empty() {
@@ -1824,7 +1824,7 @@ impl<'tcx> Order<'_, 'tcx> {
                                 _ => return false,
                             },
                         };
-                        slot.projection.starts_with(&TransientPlace::new(self.tcx, destination).projection)
+                        slot.projection.starts_with(&PlaceId::new(self.tcx, destination).projection)
                     });
                 let at = stores.next().filter(|_| stores.next().is_none())?;
                 return self.delayed_effect_row(at, row).map(|_| SegmentPoint::After(at));
@@ -1832,7 +1832,7 @@ impl<'tcx> Order<'_, 'tcx> {
             if rap.is_mutref() { return None; }
             let slot = self.reference_slot(rap)?;
             if let Some(store) = self.references.installs.get(&event.get_id())
-                .filter(|store| TransientPlace::new(self.tcx, store.destination) == slot)
+                .filter(|store| PlaceId::new(self.tcx, store.destination) == slot)
             {
                 return Some(SegmentPoint::After(store.fact.occurrence.at));
             }
@@ -1968,7 +1968,7 @@ impl<'tcx> Order<'_, 'tcx> {
                     if !span.contains(stmt.source_info.span) && !stmt.source_info.span.contains(span) { return false; }
                     let moves_slot = |arg: &rustc_middle::mir::Operand<'tcx>| matches!(arg,
                         rustc_middle::mir::Operand::Move(place) if place.local == slot.local
-                            && TransientPlace::new(self.tcx, *place) == slot);
+                            && PlaceId::new(self.tcx, *place) == slot);
                     matches!(&stmt.kind, StatementKind::Assign(write)
                         if matches!(&write.1, Rvalue::Aggregate(_, operands) if operands.iter().any(moves_slot)))
                 });
@@ -2024,11 +2024,11 @@ impl<'tcx> Order<'_, 'tcx> {
         Some((local, SegmentPoint::After(at)))
     }
 
-    fn reference_slot(&self, rap: &ResourceAccessPoint) -> Option<TransientPlace> {
+    fn reference_slot(&self, rap: &ResourceAccessPoint) -> Option<PlaceId> {
         crate::end_placement::reference_slot(self.facts, rap)
     }
 
-    fn projected_column(&self, rap: &ResourceAccessPoint) -> Option<TransientPlace> {
+    fn projected_column(&self, rap: &ResourceAccessPoint) -> Option<PlaceId> {
         let slots = self.facts.projected_columns.get(&(rap.scope_local()?, rap.name().clone()))?;
         slots.first().filter(|_| slots.len() == 1).cloned()
     }
@@ -2041,7 +2041,7 @@ impl<'tcx> Order<'_, 'tcx> {
         let slot = self.projected_column(field)?;
         let statement = self.body[at.block].statements.get(at.statement_index)?;
         let StatementKind::Assign(write) = &statement.kind else { return None };
-        let written = TransientPlace::new(self.tcx, write.0);
+        let written = PlaceId::new(self.tcx, write.0);
         if written.local != slot.local || !slot.projection.starts_with(&written.projection) {
             return None;
         }
@@ -2791,7 +2791,7 @@ pub struct RowLayout {
     /// drawn on the same column.
     pub(crate) column_locals: BTreeMap<u64, BTreeSet<Local>>,
     /// A presentation column backed by a compiler temporary or ABI place.
-    pub(crate) synthetic_places: BTreeMap<u64, TransientPlace>,
+    pub(crate) synthetic_places: BTreeMap<u64, PlaceId>,
     pub(crate) temp_drop_flags: BTreeSet<usize>,
     pub(crate) temp_scope_ends: BTreeMap<usize, crate::facts::TempValue>,
     pub(crate) loop_scope_owns: BTreeSet<usize>,
@@ -3109,7 +3109,7 @@ impl RowLayout {
         }
     }
 
-    pub(crate) fn record_reference_mark<'a>(&mut self, id: usize, slot: TransientPlace,
+    pub(crate) fn record_reference_mark<'a>(&mut self, id: usize, slot: PlaceId,
         end: crate::facts::Occurrence, proofs: impl Iterator<Item = &'a crate::facts::HolderEndProof>,
     ) {
         let definitions: BTreeSet<_> = proofs.filter_map(|proof| {

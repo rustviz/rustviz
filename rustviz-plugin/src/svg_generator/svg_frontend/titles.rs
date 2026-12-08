@@ -613,7 +613,8 @@ pub(crate) fn display_loan_sources(
                 .as_ref()
                 .map(hover_messages::projected_place_html)
                 .or_else(|| {
-                    display_place(function, column, &loan.lender, columns)
+                    loan.reference_label.clone().filter(|_| loan.deref_coercion)
+                        .or_else(|| display_place(function, column, &loan.lender, columns))
                         .map(|p| styled_name_html(&p))
                 })
         })

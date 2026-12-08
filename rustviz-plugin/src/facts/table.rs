@@ -13,7 +13,7 @@ use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State, SyntheticCell, SyntheticCells, TransientPlace};
+use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State, SyntheticCell, SyntheticCells, PlaceId};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -223,7 +223,7 @@ pub(crate) struct RowPlanColumn<'a> {
     pub name: &'a str,
     pub local: Option<Local>,
     pub locals: Option<&'a BTreeSet<Local>>,
-    pub synthetic: Option<&'a TransientPlace>,
+    pub synthetic: Option<&'a PlaceId>,
 }
 
 impl RowPlanColumn<'_> {
@@ -244,8 +244,8 @@ impl RowPlanColumn<'_> {
 pub(crate) struct DrawKey<'a> {
     init: Init,
     parts: Option<&'a Parts>,
-    absent: &'a [TransientPlace],
-    maybe_absent: &'a [TransientPlace],
+    absent: &'a [PlaceId],
+    maybe_absent: &'a [PlaceId],
     lent: Vec<(usize, &'static str)>,
     reference_live: Option<bool>,
     manually_taken: Option<&'a Extraction>,
@@ -525,7 +525,7 @@ struct BodyTable {
     legs: LegMap<(Cells, SyntheticCells)>,
     cleanup_rows: BTreeMap<usize, Vec<(CleanupColumn, SegmentPoint)>>,
     #[cfg(test)]
-    synthetic_cleanup: BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
+    synthetic_cleanup: BTreeMap<(Location, PlaceId), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
     synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
     branch_entries: FxIndexMap<rustc_hir::HirId, Cells>,
     synthetic_branch_entries: FxIndexMap<rustc_hir::HirId, SyntheticCells>,
@@ -562,7 +562,7 @@ struct BodyTable {
 #[derive(Debug)]
 enum CleanupColumn {
     Named(Local, String),
-    Synthetic(TransientPlace),
+    Synthetic(PlaceId),
 }
 
 impl CleanupColumn {
@@ -909,14 +909,14 @@ impl StateTable {
     #[cfg(test)]
     pub(crate) fn arm_row_exit(
         &self, function: FunctionStart, row: usize, column: &str, leg: &[SourceArm],
-        place: Option<&TransientPlace>,
+        place: Option<&PlaceId>,
     ) -> Option<Result<&Cell, &SyntheticCell>> {
         let row = self.bodies.get(&function.body)?.rows.get(&row)?;
         let column = RowPlanColumn { name: column, local: None, locals: None, synthetic: place };
         Some(row.leg_snapshot(leg, true)?.select(column)?.cell)
     }
 
-    pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &TransientPlace,
+    pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &PlaceId,
         point: SegmentPoint,
     ) -> Option<&SyntheticCell> {
         self.bodies.get(&function.body)?.synthetic_points.get(&point)?.get(place)
@@ -985,7 +985,7 @@ impl StateTable {
     /// The checked state and runtime remainder for each executable input
     /// to the same destructor, including its normal successor.
     #[cfg(test)]
-    pub(crate) fn synthetic_cleanup_inputs(&self, function: FunctionStart, place: &TransientPlace,
+    pub(crate) fn synthetic_cleanup_inputs(&self, function: FunctionStart, place: &PlaceId,
         drop: Location,
     ) -> Option<&BTreeMap<SegmentPoint, SyntheticCleanupLeg>> {
         self.bodies.get(&function.body)?.synthetic_cleanup.get(&(drop, place.clone()))
@@ -994,7 +994,7 @@ impl StateTable {
     /// Every executable input either made this value or left its slot
     /// untouched. A checked-only path does not count as a runtime choice.
     pub(crate) fn synthetic_join_maybe_assigned(&self, body: DefId, branch: rustc_hir::HirId,
-        place: &TransientPlace,
+        place: &PlaceId,
     ) -> bool {
         let Some(join) = self.bodies.get(&body).and_then(|body| body.synthetic_joins.get(&branch))
             else { return false };
@@ -1922,7 +1922,7 @@ mod tests {
     }
 
     fn col(name: &str) -> ColumnInfo {
-        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, box_allocates: false, array_len: None, hidden_fields: false }
+        ColumnInfo { place: PlaceId::local(rustc_middle::mir::Local::from_usize(1)), local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, box_allocates: false, array_len: None, hidden_fields: false }
     }
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
@@ -1999,6 +1999,7 @@ mod tests {
                 issue: None,
                 lender_local: None,
                 reference_label: None,
+                deref_coercion: false,
                 reference_drop_holders: Default::default(),
                 inherited_holders: Default::default(),
                 region_holder: None,

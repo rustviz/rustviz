@@ -105,17 +105,9 @@ impl<'tcx> Names<'tcx> {
             {
                 continue;
             }
-            let Some(root) = body.local_decls[place.local].source_info.scope.lint_root(&body.source_scopes) else { continue };
-            // For a simple formal argument MIR records the parameter's node.
-            let pat = match tcx.hir_node(root) {
-                rustc_hir::Node::Pat(p) => p,
-                rustc_hir::Node::Param(p) => p.pat,
-                _ => continue,
-            };
-            let rustc_hir::PatKind::Binding(_, id, ..) = pat.kind else { continue };
-            let Some(label) = names.by_hir.get(&id) else { continue };
+            let Some((id, label)) = names.local(tcx, body, place.local) else { continue };
             bindings.declarations.insert(id, place.local);
-            bindings.locals.insert(place.local, label.clone());
+            bindings.locals.insert(place.local, label);
         }
         for (local, label) in unnamed_parameters(tcx, body) {
             bindings.locals.entry(local).or_insert(label);

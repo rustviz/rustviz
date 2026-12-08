@@ -234,7 +234,7 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
         let Some(holder) = endpoints(release).0.extract_rap().and_then(|rap| self.reference_slot(rap)) else {
             return false;
         };
-        holder == crate::facts::TransientPlace::new(self.tcx, store.destination)
+        holder == crate::facts::PlaceId::new(self.tcx, store.destination)
             && !ends.is_empty() && ends.iter().all(|end| end.release
                 && store.incoming.is_some_and(|loans| loans.contains(&end.loan))
                 && !store.installed.contains(&end.loan)

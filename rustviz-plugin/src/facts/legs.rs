@@ -1,7 +1,7 @@
 //! MIR edges and observations used by the row planner. A drawn arm uses
 //! its selected successor even when that successor is also a join block.
 
-use super::schema::{location, DropRoute, Fact, LoanInfo, Occurrence, Row, ScopeEnds, SegmentPoint, TransientPlace};
+use super::schema::{location, DropRoute, Fact, LoanInfo, Occurrence, Row, ScopeEnds, SegmentPoint, PlaceId};
 use super::rows::real_predecessors;
 use super::SourceArm;
 use rustc_data_structures::fx::FxIndexMap;
@@ -116,7 +116,7 @@ impl<C> Default for LegMap<C> {
 
 #[derive(Debug)]
 pub(crate) struct Cleanup<C> {
-    pub place: TransientPlace,
+    pub place: PlaceId,
     pub effect: Occurrence,
     pub incoming: SegmentPoint,
     pub leg: Vec<SourceArm>,

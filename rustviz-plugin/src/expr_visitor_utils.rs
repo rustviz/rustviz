@@ -108,14 +108,67 @@ pub struct BindingNames {
   /// Name of each binding, by the binding pattern's `HirId` (what a
   /// path's `Res::Local` points to).
   pub by_hir: HashMap<HirId, String>,
+  /// MIR consumers enter through the compiler local. HIR ids above are
+  /// used only at the compiler's binding-to-local bridge and by HIR visitors.
+  by_local: std::cell::RefCell<std::collections::BTreeMap<rustc_middle::mir::Local, (HirId, String)>>,
   /// For each numbered column name (`s₂`, `s₃`, …): what to say about it
   /// in the column header's hover text (see `ShadowNote`).
   pub notes: HashMap<String, ShadowNote>,
 }
 
+impl BindingNames {
+  pub(crate) fn local(&self, tcx: TyCtxt<'_>, body: &rustc_middle::mir::Body<'_>, local: rustc_middle::mir::Local) -> Option<(HirId, String)> {
+    if let Some(binding) = self.by_local.borrow().get(&local) { return Some(binding.clone()); }
+    let root = body.local_decls[local].source_info.scope.lint_root(&body.source_scopes)?;
+    let pat = match tcx.hir_node(root) {
+      rustc_hir::Node::Pat(p) => p,
+      rustc_hir::Node::Param(p) => p.pat,
+      _ => return None,
+    };
+    let rustc_hir::PatKind::Binding(_, id, ..) = pat.kind else { return None };
+    let binding = (id, self.by_hir.get(&id)?.clone());
+    self.by_local.borrow_mut().insert(local, binding.clone());
+    Some(binding)
+  }
+}
+
 thread_local! {
   static BINDING_NAMES: std::cell::RefCell<HashMap<rustc_hir::def_id::LocalDefId, std::rc::Rc<BindingNames>>> =
     std::cell::RefCell::new(HashMap::new());
+}
+
+/// Compiler ids are meaningful only within one compilation. Keep this
+/// cache's lifetime inside the visitor, including when rendering unwinds.
+pub(crate) struct BindingNameSession;
+
+impl BindingNameSession {
+  pub(crate) fn begin() -> Self {
+    BINDING_NAMES.with(|c| c.borrow_mut().clear());
+    Self
+  }
+}
+
+impl Drop for BindingNameSession {
+  fn drop(&mut self) {
+    BINDING_NAMES.with(|c| c.borrow_mut().clear());
+  }
+}
+
+#[cfg(test)]
+mod binding_session_tests {
+  use super::*;
+
+  #[test]
+  fn compiler_ids_do_not_outlive_the_compilation() {
+    let insert = || BINDING_NAMES.with(|c| c.borrow_mut().insert(
+      rustc_hir::def_id::CRATE_DEF_ID, std::rc::Rc::new(BindingNames::default())));
+    insert();
+    let session = BindingNameSession::begin();
+    BINDING_NAMES.with(|c| assert!(c.borrow().is_empty()));
+    insert();
+    drop(session);
+    BINDING_NAMES.with(|c| assert!(c.borrow().is_empty()));
+  }
 }
 
 /// The (cached) binding-name table of the fn body that `owner` owns.

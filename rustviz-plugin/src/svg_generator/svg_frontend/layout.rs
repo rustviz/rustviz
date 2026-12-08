@@ -419,7 +419,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     // The `data-rv-*` attributes of a segment's nodes: its hover
     // polygon and its lines belong to one segment of this branch event.
     // Different forks on one row can have identical endpoints.
-    let seg_rv = |seg: &BranchSeg, index: usize| Rv::new(rv_attrs::BRANCH_LINE).state(&seg.state).var(rap.name())
+    let seg_rv = |seg: &BranchSeg, index: usize| Rv::new(rv_attrs::BRANCH_LINE).state(&seg.state).var_for(*rap.hash(), rap.name())
         .rows(seg.rows.0, seg.rows.1)
         .at(format!("{branch} {arm} {run_index} {index}"));
 
@@ -639,7 +639,7 @@ pub(crate) const STOP_BAR_HALF_W: f64 = 6.0;
 /// reaches the join. Its hover polygon covers the bar's rows
 /// (`STOP_BAR_HOVER_HALF_H`).
 pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &str) -> String {
-    let rv = Rv::new(rv_attrs::STOP_BAR).var(name).row(row).at(format!("stop {x} {y}")).identity(identity);
+    let rv = Rv::new(rv_attrs::STOP_BAR).var_for(hash, name).row(row).at(format!("stop {x} {y}")).identity(identity);
     format!(
         "            <line data-hash=\"{hash}\" class=\"tooltip-trigger\" x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"stroke-width: 3px; stroke-linecap: round;\"/>\n            <polygon data-hash=\"{hash}\" class=\"tooltip-trigger\" points=\"{},{} {},{} {},{} {},{}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
         x - STOP_BAR_HALF_W, x + STOP_BAR_HALF_W, rv.attrs(),
@@ -705,7 +705,7 @@ pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) ->
         dy,
         title,
         rv: format!("{} data-rv-reference-span=\"{y1}:{y2}\"",
-            Rv::new(rv_attrs::BRACKET).state(state).var(name).rows(start, end).identity(identity).attrs()),
+            Rv::new(rv_attrs::BRACKET).state(state).var_for(hash, name).rows(start, end).identity(identity).attrs()),
     };
     let ends = [
         ((x as f64, y1 as f64), ((x + dx) as f64, (y1 + dy) as f64)),

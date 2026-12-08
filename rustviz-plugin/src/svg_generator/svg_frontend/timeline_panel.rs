@@ -422,7 +422,7 @@ fn pending_dot_rv(dot: &PendingDot) -> String {
         let parts: Vec<String> = ids.into_iter().map(arrow_identity).collect();
         rv_attrs::merge_identity(parts.iter().map(String::as_str))
     };
-    Rv::new(kind).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop).identity(&identity).attrs()
+    Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var).row(dot.row).drop(dot.drop).identity(&identity).attrs()
 }
 
 /// `raised`: an arrow's head lands on the dot (`DotLayer::incoming`).
@@ -696,6 +696,7 @@ fn ensure_owner_entry<'a>(
 }
 
 pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (String, i32, i32) {
+    let _column_ids = rv_attrs::ColumnIdSession::begin(single::column_identities(visualization_data));
     /* Template creation */
     let mut registry = Handlebars::new();
     prepare_registry(&mut registry);
@@ -1142,7 +1143,7 @@ fn render_labels_string(
             hash: hash.to_string(),
             name: column_data.name.clone(),
             title: column_data.title.clone(),
-            rv: Rv::new(rv_attrs::HEADER).var(&column_data.name).attrs(),
+            rv: Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name).attrs(),
         };
 
         if column_data.is_ref {
@@ -3710,7 +3711,7 @@ fn render_generic_arrow(
         head_points: String::new(),
         title: title,
         rv: Rv::new(rv_attrs::ARROW).event(rv_attrs::external_event_name(external_event))
-            .var(&rv_attrs::party_name(from)).to(&rv_attrs::party_name(to)).row(*line_number)
+            .var_party(from).to_party(to).row(*line_number)
             .identity(&arrow_identity(external_event.get_id())).attrs(),
         key: (external_event.get_id(), *line_number),
         names: (rv_attrs::party_name(from).to_string(), rv_attrs::party_name(to).to_string()),
@@ -3803,7 +3804,7 @@ fn render_generic_arrow(
                 hash: from_function.hash.to_owned() as u64,
                 title: logo,
                 rv: Rv::new(rv_attrs::FN).event(rv_attrs::external_event_name(external_event))
-                    .var(&from_function.name).to(&rv_attrs::party_name(to_variable)).row(*line_number)
+                    .var(&from_function.name).to_party(to_variable).row(*line_number)
                     .identity(&arrow_identity(external_event.get_id())).attrs(),
             };
             dots.lanes.capture(Drawn {
@@ -3964,7 +3965,7 @@ fn render_generic_arrow(
                 hash: to_function.hash.to_owned() as u64,
                 title: with_logo_notes(styled_fn_name, external_event.get_id()),
                 rv: Rv::new(rv_attrs::FN).event(rv_attrs::external_event_name(external_event))
-                    .var(&rv_attrs::party_name(from_variable)).to(&to_function.name).row(*line_number)
+                    .var_party(from_variable).to(&to_function.name).row(*line_number)
                     .identity(&arrow_identity(external_event.get_id())).attrs(),
             };
             dots.lanes.capture(Drawn {
@@ -4066,7 +4067,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         // have ArrowData populated and assembling the template
         // is overkill for one site.
         let rv = Rv::new(rv_attrs::ARROW).event("init_ref_param")
-            .var("caller").to(param.name()).row(*line_number).identity(&arrow_identity(*id)).attrs();
+            .var("caller").to_for(*param.hash(), param.name()).row(*line_number).identity(&arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), effect: String::new(), event: "init_ref_param", var: "caller".into(), to: param.name().to_string(),
             columns: (None, Some(*param.hash())),
@@ -4316,7 +4317,7 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         };
         let title = ARROW_TITLES.with(|t| t.borrow().get(id).cloned()).unwrap_or(title);
         let rv = Rv::new(rv_attrs::ARROW).event(rv_attrs::external_event_name(external_event))
-            .var(rap.name()).to("caller").row(*line_number).identity(&arrow_identity(*id)).attrs();
+            .var_for(*rap.hash(), rap.name()).to("caller").row(*line_number).identity(&arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), effect: String::new(), event: rv_attrs::external_event_name(external_event), var: rap.name().to_string(), to: "caller".into(),
             columns: (Some(*rap.hash()), None),

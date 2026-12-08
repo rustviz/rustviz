@@ -994,7 +994,8 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
             }).collect(),
     };
     for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
-        let a = |k: &str| n.attribute(k).unwrap_or("").to_owned();
+        // Rustc probes need source labels; the drawing keeps its distinct column ids.
+        let a = |k: &str| (if k == "data-rv-var" { n.attribute("data-rv-label").or_else(|| n.attribute(k)) } else { n.attribute(k) }).unwrap_or("").to_owned();
         let hash = n.descendants().find_map(|c| c.attribute("data-hash")).unwrap_or("").to_owned();
         match a("data-rv-kind").as_str() {
             "dot" => {

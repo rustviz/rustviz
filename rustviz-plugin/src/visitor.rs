@@ -3756,14 +3756,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   }
 
   fn temp_move(&self, event: &ExternalEvent) -> Option<(u64, TempMoveDisplay)> {
-    use crate::facts::{TransientPlace, TempValue};
+    use crate::facts::{PlaceId, TempValue};
     let ExternalEvent::Move { from: ResourceTy::Value(from), to, .. } = event else { return None };
     if !from.is_split_scrutinee_temporary() { return None; }
     let facts = self.body_facts?;
     let source = from.owner_local()?;
     let dest = to.extract_rap()?;
     let local = dest.owner_local().or_else(|| dest.ref_local())?;
-    let mut work = vec![TransientPlace { local: source, projection: Vec::new() }];
+    let mut work = vec![PlaceId { local: source, projection: Vec::new() }];
     let mut seen = BTreeSet::new();
     let mut effects = Vec::new();
     while let Some(pictured) = work.pop() {
@@ -11230,7 +11230,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     self.raps.get_mut(&tmp_name).unwrap().temp_owner = owner;
     let tmp = self.raps.get(&tmp_name).unwrap().rap.to_owned();
     if let Some(local) = tmp.owner_local() {
-      self.row_layout.synthetic_places.insert(*tmp.hash(), crate::facts::TransientPlace {
+      self.row_layout.synthetic_places.insert(*tmp.hash(), crate::facts::PlaceId {
         local, projection: Vec::new(),
       });
     }
@@ -12859,11 +12859,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     if let Some(local) = local {
       let ty = self.mir_body.local_decls[local].ty;
-      self.register_temporary_place(name, ty, crate::facts::TransientPlace { local, projection: Vec::new() });
+      self.register_temporary_place(name, ty, crate::facts::PlaceId { local, projection: Vec::new() });
     }
   }
 
-  fn register_temporary_place(&mut self, name: &str, ty: rustc_middle::ty::Ty<'tcx>, place: crate::facts::TransientPlace) {
+  fn register_temporary_place(&mut self, name: &str, ty: rustc_middle::ty::Ty<'tcx>, place: crate::facts::PlaceId) {
     let Some(column) = self.raps.get(name) else { return };
     self.row_layout.synthetic_places.insert(*column.rap.hash(), place.clone());
     for (index, (field, ty)) in self.member_fields(ty).into_iter().enumerate() {

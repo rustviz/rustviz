@@ -5,7 +5,7 @@ use crate::svg_generator::data::{ApproxNote, ExternalEvent, ResourceAccessPoint,
 use rustc_hir::intravisit::Visitor;
 use rustc_interface::interface::Compiler;
 use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 // These occurrences need not have a separate SVG dot. Inspect the same
 // borrowck query and visitor as the installed plugin, before layout.
@@ -47,6 +47,56 @@ fn with_fixture_body(fixture: &str, name: &str, check: impl Fn(TyCtxt<'_>, &Body
     let args = ["rustc", &path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
         "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
     rustc_driver::run_compiler(&args, &mut Check(name, check));
+}
+
+#[test]
+fn identity_same_spelled_calls_keep_each_store_result() {
+    with_fixture_body("identity_by_mir_local", "main", |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let expected: BTreeSet<_> = facts.call_relationships.calls.iter().filter_map(|call| {
+            let holders = call.holders.as_ref()?;
+            holders.result.as_ref()?;
+            Some(holders.stores.iter().flat_map(|store| store.loans.iter())
+                .map(|&loan| (loan, call.location)).collect::<Vec<_>>())
+        }).flatten().collect();
+        assert!(expected.len() >= 2, "fixture must have multiple stored call results");
+        // Reproduce the base key exactly, using rustc's item_name. This
+        // fixture must exercise a collision, not just two unrelated loans.
+        let legacy: BTreeSet<_> = expected.iter().map(|&(loan, at)| {
+            let call = call_relationships::CallId::at(&bwf.body, at).unwrap();
+            (loan, tcx.item_name(call.callee).to_string())
+        }).collect();
+        assert!(legacy.len() < expected.len(), "fixture no longer exposes the base's short-name collision");
+        eprintln!("S2 call-result pin: {} MIR call keys; {} base short-name keys", expected.len(), legacy.len());
+        let rebuilt = body::body_facts(tcx, bwf, "main".into());
+        let table = table::StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
+        let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
+            tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
+            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[], Vec::new());
+        assert_eq!(single.arg_store_results.len(), expected.len(), "a same-spelled call lost a stored result");
+        let slots: Vec<_> = facts.columns.iter().filter(|c| c.kind == "var" && c.name == "slot").collect();
+        assert_eq!(slots.len(), 2);
+        let first = single.model.place_for(&slots[0].place).unwrap();
+        let second = single.model.place_for(&slots[1].place).unwrap();
+        assert_ne!(first.place_ix, second.place_ix, "sibling locals share a label, never an identity");
+    });
+}
+
+#[test]
+fn identity_coerced_operand_reaches_its_consuming_call() {
+    with_fixture_body("store_through_mut_ref_1124", "by_coerce", |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let rebuilt = body::body_facts(tcx, bwf, "by_coerce".into());
+        let table = table::StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
+        let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
+            tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
+            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[], Vec::new());
+        assert!(!single.arg_stores.is_empty());
+        for &(loan, call) in single.arg_stores.keys() {
+            assert!(single.model.arrow_records.iter().any(|record| record.loan == Some(loan) && record.consumer_id == Some(call)),
+                "loan {loan} has no record for its MIR consumer {call:?}");
+        }
+    });
 }
 
 fn check_reference_join(func: &str, column: &str, expected_arms: usize) {
@@ -504,8 +554,8 @@ fn issue_1966_synthetic_extended_field_has_its_own_loan() {
     });
     with_fixture_body("straight_display_windows_1966", "projected_extended_window", |_, facts| {
         let local = facts.temps.iter().find(|temp| temp.extended).expect("the tuple temporary").local;
-        let place = TransientPlace { local, projection: vec![EndProjection::Field(1)] };
-        let sibling = TransientPlace { local, projection: vec![EndProjection::Field(0)] };
+        let place = PlaceId { local, projection: vec![EndProjection::Field(1)] };
+        let sibling = PlaceId { local, projection: vec![EndProjection::Field(0)] };
         let loan = facts.loans.iter().find(|loan| loan.lender_local == Some(local))
             .expect("borrow of the second field");
         let cells = &facts.segment_points[&SegmentPoint::After(loan.issue.unwrap())].synthetic;
@@ -530,13 +580,13 @@ fn issue_1966_synthetic_cleanup_keeps_each_incoming_edge() {
                 let TerminatorKind::Drop { place, .. } = block.terminator().kind else { continue };
                 if block.is_cleanup || !facts.temporary(place.local).is_some_and(|temp| temp.conditional) { continue; }
                 let drop = body.terminator_loc(bb);
-                let key = TransientPlace::new(tcx, place);
+                let key = PlaceId::new(tcx, place);
                 let cell = |point| table.synthetic_point_cell(function, &key, point).expect("cleanup boundary");
                 assert!(facts.joins.keys().any(|&join|
                     table.synthetic_join_maybe_assigned(facts.def_id, join, &key)),
                     "the conditional joins a creation edge and an untouched edge");
                 let inputs = table.synthetic_cleanup_inputs(function, &key, drop).expect("shared cleanup inputs");
-                let field = TransientPlace { local: place.local, projection: vec![EndProjection::Field(0)] };
+                let field = PlaceId { local: place.local, projection: vec![EndProjection::Field(0)] };
                 let field_inputs = table.synthetic_cleanup_inputs(function, &field, drop)
                     .expect("the shared drop also ends the projected guard");
                 assert_eq!(inputs.len(), 2);

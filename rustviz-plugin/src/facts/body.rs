@@ -808,7 +808,7 @@ pub(crate) fn staged_residual_drop<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, f
     let StatementKind::Assign(a) = &st.kind else { return None };
     let drops = facts.rows.iter().flat_map(|row| &row.facts).any(|event| {
         event.drop_route != DropRoute::Unwind
-            && matches!(&event.fact, Fact::TempDrop { place, .. } if *place == TransientPlace::new(tcx, a.0)) &&
+            && matches!(&event.fact, Fact::TempDrop { place, .. } if *place == PlaceId::new(tcx, a.0)) &&
             preceding_call(body, event.occurrence.at, |f| is_residual_conversion(tcx, f)).is_some_and(|call|
                 !facts.skipped_residuals.contains(&body.source_info(call).span.with_parent(None))
                     && !facts.skipped_closure_returns.contains_key(&call.block))
@@ -2688,7 +2688,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         } else {
             "field"
         };
-        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), mp.place.ty(&body.local_decls, tcx).ty), array_len: array_len(mp.place), hidden_fields: false });
+        column_info.push(ColumnInfo { place: PlaceId::new(tcx, mp.place), local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), mp.place.ty(&body.local_decls, tcx).ty), array_len: array_len(mp.place), hidden_fields: false });
         columns.push((mpi, mp.place, n));
     }
     // Fields with no move path of their own (nothing moves or assigns them
@@ -2785,7 +2785,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // D29: the first `p`'s `p.name` got no init or drop mark.)
             if !column_info.iter().any(|c| c.name == n && c.local == fp.local) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
+                column_info.push(ColumnInfo { place: PlaceId::new(tcx, fp), local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a
@@ -3378,6 +3378,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             issuance_path: issuance_path(*loc),
             lender_local: Some(bp.local),
             reference_label: cx.names.words(tcx, body, written),
+            deref_coercion: written != bp,
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
@@ -3488,7 +3489,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             issued_on: u.at.and_then(|at| cx.rows.edge_at(at)),
             issuance_path: u.at.map(issuance_path).unwrap_or_default(),
             lender_local: u.place.map(|p| p.local).or(u.param),
-            reference_label: None,
+            reference_label: u.place.and_then(|p| {
+                let written = super::place_wording::coerced_from(tcx, body, p)
+                    .filter(|_| u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at)))?;
+                cx.names.words(tcx, body, written)
+            }),
+            deref_coercion: u.place.is_some_and(|p| super::place_wording::coerced_from(tcx, body, p).is_some()
+                && u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at))),
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
@@ -5039,7 +5046,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let borrowed = bwf.borrow_set[loan].borrowed_place();
                         place_under(borrowed, *place) || place_under(*place, borrowed)
                     }))
-                    .then(|| TransientPlace::new(tcx, *place))
+                    .then(|| PlaceId::new(tcx, *place))
             }));
         }
         if li.runs && executes_at(at.block) && ev.drop_route != DropRoute::Unwind {
@@ -5202,7 +5209,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 let borrowed = bwf.borrow_set[loan].borrowed_place();
                                 place_under(borrowed, hp) || place_under(hp, borrowed)
                             }) {
-                                f.1.stopped_references.insert(TransientPlace::new(tcx, hp));
+                                f.1.stopped_references.insert(PlaceId::new(tcx, hp));
                             }
                         }
                         if executable.contains(&s) {
@@ -5219,7 +5226,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                     .or_insert_with(|| direct.before(loc, slot).definite_loan());
                                 if *origin == Some(l.loan) {
                                     definite_hold_origins.entry((f.1.occurrence, l.loan)).or_default()
-                                        .insert(super::schema::TransientPlace::new(tcx, slot));
+                                        .insert(super::schema::PlaceId::new(tcx, slot));
                                 }
                             }
                         }
@@ -6271,7 +6278,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .values().map(|borrow| borrow.borrowed_place()));
     for &iterator in &iterators {
         let place = Place::from(iterator);
-        synthetic_places.insert(TransientPlace::new(tcx, place), place);
+        synthetic_places.insert(PlaceId::new(tcx, place), place);
     }
     let synthetic_locals: BTreeSet<_> = synthetic_places.keys().map(|place| place.local).collect();
     let mut synthetic_cleanup = SyntheticCleanup::new();
@@ -6923,7 +6930,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     event.1.occurrence = Occurrence { at, exit: Some(loc), successor: Some(start.start_location()) };
                     event.1.drop_route = DropRoute::Unwind;
                     if tests_flag(at, place) { drop_flags.insert(at); }
-                    event.1.drop_place = Some(TransientPlace::new(tcx, place));
+                    event.1.drop_place = Some(PlaceId::new(tcx, place));
                     event.1.order = cx.rows.order(at);
                     push(&mut evs, event);
                 } else if let Some(temp) = temps.get_mut(&place.local) {
@@ -7157,7 +7164,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 ev.1.order = cx.rows.order(loc);
                                 ev.1.display_location = *at;
                                 ev.1.occurrence.exit = Some(*at);
-                                ev.1.drop_place = Some(TransientPlace::new(tcx, dropped));
+                                ev.1.drop_place = Some(PlaceId::new(tcx, dropped));
                                 push(&mut evs, ev);
                             }
                         }
@@ -7202,7 +7209,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             let h = if previous_none { "nothing_to_drop" } else { h };
                             let mut ev = cx.place_ev(loc, place.local, Fact::Drop { path: n, how: h, at_reassign, early_exit, also_on_exits: also });
                             ev.1.drop_route = route;
-                            ev.1.drop_place = Some(TransientPlace::new(tcx, dropped));
+                            ev.1.drop_place = Some(PlaceId::new(tcx, dropped));
                             push(&mut evs, ev);
                         }
                     }
@@ -9261,7 +9268,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             && (result == Some(it.result) || end.end_places.iter().any(|slot|
                 slot.local == it.storage.index() && slot.projection.is_empty())));
         let Some(iterator) = candidates.next().filter(|_| candidates.next().is_none()) else { continue };
-        let storage = TransientPlace::new(tcx, Place::from(iterator.storage));
+        let storage = PlaceId::new(tcx, Place::from(iterator.storage));
         let mut input = state_at(&[from], false, false, None, None, Some(SegmentPoint::Before(from)));
         let mut output = state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to }));
         let Some((mut before, after)) = input.synthetic.remove(&storage).zip(output.synthetic.remove(&storage)) else { continue };
@@ -10306,7 +10313,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         let successor = cx.r.real_succs(at).into_iter().next();
         let effect = Occurrence { at, exit: None, successor };
-        let place_key = TransientPlace::new(tcx, place);
+        let place_key = PlaceId::new(tcx, place);
         let edges = temporaries::shared_cleanup_edges(body, place, at, |from, _| checked.contains(&from));
         for (from, to) in edges {
             let Some(&row) = cx.rows.row.get(&to) else { continue };
@@ -10671,7 +10678,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let mut fields = BTreeMap::<_, BTreeSet<_>>::new();
             for (_, slot, name) in columns.iter().chain(&synth) {
                 if !slot.projection.is_empty() {
-                    fields.entry((slot.local, name.clone())).or_default().insert(TransientPlace::new(tcx, *slot));
+                    fields.entry((slot.local, name.clone())).or_default().insert(PlaceId::new(tcx, *slot));
                 }
             }
             fields

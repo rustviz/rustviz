@@ -175,7 +175,7 @@ pub(crate) fn component(root: &str, path: &[super::value_flow::ReturnPart]) -> S
         label = match part {
             ReturnPart::Tuple(i) => format!("field {i} of {label}"),
             ReturnPart::Array(i) => format!("element {i} of {label}"),
-            ReturnPart::Field(_, field) => format!("field {field} of {label}"),
+            ReturnPart::Field(_, _, field) => format!("field {field} of {label}"),
             ReturnPart::Variant(variant, _, 1) => format!("the {variant} payload of {label}"),
             ReturnPart::Variant(variant, i, _) => format!("field {i} of the {variant} payload of {label}"),
         };

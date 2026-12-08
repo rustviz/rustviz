@@ -103,8 +103,8 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
         if matches!(elem, "header" | "fn" | "code_line") { continue; }
         out.push(SvgMark {
             elem: elem.to_owned(),
-            var: n.attribute("data-rv-var").unwrap_or("").to_owned(),
-            to: n.attribute("data-rv-to").unwrap_or("").to_owned(),
+            var: n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or("").to_owned(),
+            to: n.attribute("data-rv-to-label").or_else(|| n.attribute("data-rv-to")).unwrap_or("").to_owned(),
             line: n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0),
             line_end: n.attribute("data-rv-line-end").and_then(|l| l.parse().ok()),
             // (Less the checker-only end tags, T5's `runs_no_further` and
@@ -784,7 +784,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
     // line, end): where a statement with no mark of its own on its row went
     // (a census item's `home`).
     let all: Vec<(String, String, usize, Option<usize>, String)> = roxmltree::Document::parse(svg).ok().map(|doc| doc.descendants()
-        .filter_map(|n| Some((n.attribute("data-rv-kind")?.to_owned(), n.attribute("data-rv-var").unwrap_or("").to_owned(),
+        .filter_map(|n| Some((n.attribute("data-rv-kind")?.to_owned(), n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or("").to_owned(),
             n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0), n.attribute("data-rv-line-end").and_then(|l| l.parse().ok()),
             clean(n.attribute("data-tooltip-text")?)))).collect()).unwrap_or_default();
     let home_text = |h: &serde_json::Value| -> Option<String> {

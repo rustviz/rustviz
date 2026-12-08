@@ -15,6 +15,33 @@ use rustc_span::{sym, Symbol};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A resolved call occurrence within one body. A spelling such as `replace`
+/// identifies neither the callee nor a particular invocation of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CallId {
+    pub callee: DefId,
+    pub at: Location,
+}
+
+impl PartialOrd for CallId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
+}
+
+impl Ord for CallId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.at, self.callee.krate.as_u32(), self.callee.index.as_u32())
+            .cmp(&(other.at, other.callee.krate.as_u32(), other.callee.index.as_u32()))
+    }
+}
+
+impl CallId {
+    pub(crate) fn at(body: &Body<'_>, at: Location) -> Option<Self> {
+        if at.statement_index != body[at.block].statements.len() { return None; }
+        let TerminatorKind::Call { func, .. } = &body[at.block].terminator().kind else { return None };
+        Some(Self { callee: func.const_fn_def()?.0, at })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CallKind {

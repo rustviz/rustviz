@@ -29,7 +29,7 @@
 
 use super::{ArmId, CellRef, EffectId, EffectSlot};
 use crate::facts::flow::DefKind;
-use crate::facts::{SegmentPoint, TransientPlace};
+use crate::facts::{SegmentPoint, PlaceId};
 use rustc_middle::mir::Location;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -57,22 +57,19 @@ pub(crate) struct EffectIx(pub u32);
 
 /// A place the model draws, by its compiler identity: the MIR locals it
 /// stands for and, for a compiler temporary without a binding, its typed
-/// place. `typed` is the typed MIR places the column shows (filled once
-/// the body's projected columns are known); `label` is only the column's
+/// place. `typed` contains the MIR places before interning; `label` is only the column's
 /// display name, never compared.
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct PlaceId {
+pub(crate) struct DrawPlace {
     pub locals: Vec<usize>,
-    pub synthetic: Option<TransientPlace>,
-    pub typed: Vec<TransientPlace>,
+    pub synthetic: Option<PlaceId>,
+    pub typed: Vec<PlaceId>,
     pub label: String,
 }
 
-impl PlaceId {
-    fn key(&self) -> (Vec<usize>, Option<TransientPlace>, String) {
-        // (Two field columns of one local differ by their projection,
-        // which the label carries until `typed` is filled.)
-        (self.locals.clone(), self.synthetic.clone(), self.label.clone())
+impl DrawPlace {
+    fn key(&self) -> Vec<PlaceId> {
+        self.typed.clone()
     }
 }
 
@@ -200,12 +197,12 @@ pub(crate) struct Route {
 /// The body's arena.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct SiteArena {
-    pub places: Vec<PlaceId>,
+    pub places: Vec<DrawPlace>,
     pub sites: Vec<Site>,
     pub edges: Vec<FlowEdge>,
     pub routes: Vec<Route>,
     #[serde(skip)]
-    place_index: BTreeMap<(Vec<usize>, Option<TransientPlace>, String), PlaceIx>,
+    place_index: BTreeMap<Vec<PlaceId>, PlaceIx>,
     #[serde(skip)]
     route_index: BTreeMap<Route, RouteId>,
     #[serde(skip)]
@@ -221,7 +218,7 @@ pub(crate) struct SiteArena {
 
 impl SiteArena {
     /// The place's index, registering it the first time.
-    pub(crate) fn place(&mut self, place: PlaceId) -> PlaceIx {
+    pub(crate) fn place(&mut self, place: DrawPlace) -> PlaceIx {
         let key = place.key();
         if let Some(&ix) = self.place_index.get(&key) { return ix; }
         let ix = PlaceIx(self.places.len() as u32);
@@ -333,7 +330,7 @@ pub(crate) fn effect_token(id: &EffectId) -> String {
 }
 
 /// A typed MIR place as a token: `_2`, `_2.0`, `(*_3).1`.
-pub(crate) fn place_token(p: &TransientPlace) -> String {
+pub(crate) fn place_token(p: &PlaceId) -> String {
     use crate::facts::EndProjection as P;
     let mut s = format!("_{}", p.local.as_usize());
     for elem in &p.projection {
@@ -382,8 +379,9 @@ fn ser_opt_point<S: serde::Serializer>(p: &Option<SegmentPoint>, s: S) -> Result
 mod tests {
     use super::*;
 
-    fn place(label: &str) -> PlaceId {
-        PlaceId { locals: vec![1], synthetic: None, typed: Vec::new(), label: label.to_owned() }
+    fn place(label: &str) -> DrawPlace {
+        DrawPlace { locals: vec![1], synthetic: None,
+            typed: vec![PlaceId::local(rustc_middle::mir::Local::from_usize(1))], label: label.to_owned() }
     }
 
     #[test]
@@ -391,7 +389,9 @@ mod tests {
         let mut arena = SiteArena::default();
         let p = arena.place(place("s"));
         assert_eq!(arena.place(place("s")), p);
-        let q = arena.place(place("s.0"));
+        let mut field = place("s.0");
+        field.typed[0].projection.push(crate::facts::EndProjection::Field(0));
+        let q = arena.place(field);
         assert_ne!(p, q);
         let route = arena.route(Vec::new(), "");
         let at = SegmentPoint::After(Location::START);
@@ -408,6 +408,20 @@ mod tests {
         assert!(arena.edges.iter().any(|e| e.from == a && e.to == d && !e.proven));
         assert_eq!(arena.point(a), Some(at));
         assert_eq!(arena.point(d), None);
+    }
+
+    #[test]
+    fn place_identity_is_independent_of_display() {
+        let mut arena = SiteArena::default();
+        let original = arena.place(place("s"));
+        assert_eq!(original, arena.place(place("renamed")));
+        let mut shadow = place("s");
+        shadow.locals = vec![2];
+        shadow.typed[0].local = rustc_middle::mir::Local::from_usize(2);
+        assert_ne!(original, arena.place(shadow));
+        let mut projection = place("s");
+        projection.typed[0].projection.push(crate::facts::EndProjection::Deref);
+        assert_ne!(original, arena.place(projection));
     }
 
     #[test]

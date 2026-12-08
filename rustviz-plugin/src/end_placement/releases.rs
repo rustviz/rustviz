@@ -2,7 +2,7 @@
 use super::{branch_at, endpoints, events_at, insert, reference_slot, templates_in, Boundary, Events, Path, ReleaseClass, Site};
 use super::owner::{OuterLender, OuterRejection};
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::{BodyFacts, DropRoute, EndPlace, Fact, LoanInfo, Occurrence, SegmentPoint, SwitchEdge, TransientPlace};
+use crate::facts::{BodyFacts, DropRoute, EndPlace, Fact, LoanInfo, Occurrence, SegmentPoint, SwitchEdge, PlaceId};
 use crate::svg_generator::data::{ExternalEvent, ResourceAccessPoint, ResourceTy};
 use crate::svg_generator::hover_messages::{conditional_loan_end, loan_kind_word, styled_name_html};
 use rustc_middle::mir::{Local, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
@@ -52,7 +52,7 @@ struct Release<'a> {
   end: Boundary<'a>,
   site: Site,
   rule: ReleaseRule,
-  holders: BTreeMap<TransientPlace, (HolderEvidence, ResourceAccessPoint)>,
+  holders: BTreeMap<PlaceId, (HolderEvidence, ResourceAccessPoint)>,
   lender: Option<ResourceTy>,
 }
 
@@ -103,7 +103,7 @@ fn folded_into_call(body: &rustc_middle::mir::Body<'_>, facts: &BodyFacts, end: 
           && !proof.retains && end.fact.holder_proofs.contains(proof))))
 }
 
-type HolderKey = (TransientPlace, Occurrence);
+type HolderKey = (PlaceId, Occurrence);
 type HolderMarks = BTreeMap<HolderKey, (usize, ResourceAccessPoint, ReleaseRule)>;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -313,7 +313,7 @@ impl<'a> ExprVisitor<'a, '_> {
         // reborrow child ending here gives its own loan back.
         // The parameter's own region holds its caller loan everywhere, so
         // the other holder is the column the loan reached.
-        let is_param = |slot: &TransientPlace| loan.source == "caller" && slot.projection.is_empty()
+        let is_param = |slot: &PlaceId| loan.source == "caller" && slot.projection.is_empty()
           && loan.lender_local == Some(slot.local);
         let other_holder = holders.iter().any(|(slot, (evidence, _))| *evidence != HolderEvidence::Caller && !is_param(slot));
         // A shared parameter (`&T`) is `Copy` and stays initialized; a
@@ -379,7 +379,7 @@ impl<'a> ExprVisitor<'a, '_> {
       .is_none_or(|state| state.locals.get(rap.name()) == Some(&Some(local)))
   }
 
-  fn slice_binding_title(&self, end: Boundary<'_>, slot: &TransientPlace, holder: &ResourceAccessPoint,
+  fn slice_binding_title(&self, end: Boundary<'_>, slot: &PlaceId, holder: &ResourceAccessPoint,
     lender: &ResourceTy,
   ) -> Option<String> {
     if !end.release || !slot.projection.is_empty() { return None; }
@@ -408,7 +408,7 @@ impl<'a> ExprVisitor<'a, '_> {
   }
 
   fn release_holders(&self, facts: &BodyFacts, end: Boundary<'_>)
-    -> BTreeMap<TransientPlace, (HolderEvidence, ResourceAccessPoint)>
+    -> BTreeMap<PlaceId, (HolderEvidence, ResourceAccessPoint)>
   {
     let edge = end.fact;
     let at = edge.occurrence.at;
@@ -436,7 +436,7 @@ impl<'a> ExprVisitor<'a, '_> {
             !parent.direct_locals.contains(&base.local)
           } { return None; }
           let place = base.to_place(self.tcx);
-          Some(TransientPlace::new(self.tcx, place))
+          Some(PlaceId::new(self.tcx, place))
         }).collect()
     } else { BTreeSet::new() };
     edge.caller_slot.iter().map(|p| (p, HolderEvidence::Caller))
@@ -485,18 +485,18 @@ impl<'a> ExprVisitor<'a, '_> {
     })
   }
 
-  fn writes_back_holder(&self, end: Boundary<'_>, slot: &TransientPlace) -> bool {
+  fn writes_back_holder(&self, end: Boundary<'_>, slot: &PlaceId) -> bool {
     if end.release { return false; }
     let at = end.fact.occurrence.at;
     let Some(StatementKind::Assign(stage)) = self.mir_body[at.block].statements.get(at.statement_index)
       .map(|stmt| &stmt.kind) else { return false };
     let Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) = stage.1 else { return false };
-    if TransientPlace::new(self.tcx, src) != *slot { return false; }
+    if PlaceId::new(self.tcx, src) != *slot { return false; }
     let Some(next) = end.fact.occurrence.successor else { return false };
     self.mir_body[next.block].statements.get(next.statement_index).is_some_and(|stmt| {
       matches!(&stmt.kind, StatementKind::Assign(write)
         if matches!(write.1, Rvalue::Use(Operand::Move(temp) | Operand::Copy(temp)) if temp == stage.0)
-          && TransientPlace::new(self.tcx, write.0) == *slot)
+          && PlaceId::new(self.tcx, write.0) == *slot)
     })
   }
 
@@ -523,7 +523,7 @@ impl<'a> ExprVisitor<'a, '_> {
     holders.all(|other| other == holder).then(|| holder.clone())
   }
 
-  fn release_holder(&self, facts: &BodyFacts, slot: &TransientPlace, place: &EndPlace) -> Option<&ResourceAccessPoint> {
+  fn release_holder(&self, facts: &BodyFacts, slot: &PlaceId, place: &EndPlace) -> Option<&ResourceAccessPoint> {
     if !slot.projection.is_empty() {
       let places = facts.projected_columns.get(&(slot.local, place.name.clone()))?;
       if places.contains(slot) {
@@ -541,7 +541,7 @@ impl<'a> ExprVisitor<'a, '_> {
     }
     let local = loan.lender_local?;
     let borrowed = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, loan);
-    if let Some(slot) = borrowed.map(|place| TransientPlace::new(self.tcx, place)) {
+    if let Some(slot) = borrowed.map(|place| PlaceId::new(self.tcx, place)) {
       let mut projected = facts.projected_columns.iter().filter(|((root, _), _)| *root == local)
         .flat_map(|((_, column), places)| places.iter().filter_map(|place| {
           let suffix = slot.projection.strip_prefix(place.projection.as_slice())?;
@@ -562,7 +562,7 @@ impl<'a> ExprVisitor<'a, '_> {
       // An extended temporary's column records its MIR place. The deepest
       // column containing the borrowed place lends (`(temporary).age`).
       facts.temporary(local)?.extension.as_ref()?.borrow?;
-      let slot = TransientPlace::new(self.tcx, borrowed?);
+      let slot = PlaceId::new(self.tcx, borrowed?);
       #[expect(clippy::disallowed_methods, reason = "the deepest matching column is unique or rejected, independent of order")]
       let mut columns: Vec<_> = self.raps.columns.values().filter_map(|data| {
         let place = self.row_layout.synthetic_places.get(data.rap.hash())?;
@@ -596,7 +596,7 @@ impl<'a> ExprVisitor<'a, '_> {
     }
     let facts = self.body_facts?;
     let slot = if holder.is_member() { reference_slot(facts, holder)? }
-      else { TransientPlace { local: holder.scope_local()?, projection: Vec::new() } };
+      else { PlaceId { local: holder.scope_local()?, projection: Vec::new() } };
     let matches_slot = |place: &EndPlace| place.local == slot.local.index() && place.projection == slot.projection;
     let release = !matches!(event, ExternalEvent::RefDie { .. });
     let issued = to.extract_rap().and_then(|lender| self.ext_temp_borrow_span(lender)).and_then(|span| self.loan_at_span(span));
@@ -634,7 +634,7 @@ impl<'a> ExprVisitor<'a, '_> {
     // original caller slot of a transferred reference. Prefer the compiler
     // evidence for the value ending on this edge. If it names several
     // equally strong slots, the lender endpoint can still be drawn.
-    let mut candidates = BTreeMap::<_, (HolderEvidence, BTreeSet<&TransientPlace>)>::new();
+    let mut candidates = BTreeMap::<_, (HolderEvidence, BTreeSet<&PlaceId>)>::new();
     for release in &plan.releases {
       for (slot, &(evidence, _)) in &release.holders {
         let (best, slots) = candidates.entry(release.end.key()).or_insert_with(|| (evidence, BTreeSet::new()));
@@ -649,7 +649,7 @@ impl<'a> ExprVisitor<'a, '_> {
     // all stop here (`let (copy, last) = (r, r);` on a `?` return): each
     // gets its mark. Slots of one local (a struct and its field) stay
     // ambiguous and name no holder.
-    let selected: BTreeMap<_, BTreeSet<TransientPlace>> = candidates.into_iter().filter_map(|(key, (_, slots))| {
+    let selected: BTreeMap<_, BTreeSet<PlaceId>> = candidates.into_iter().filter_map(|(key, (_, slots))| {
       let locals: BTreeSet<_> = slots.iter().map(|slot| slot.local).collect();
       (locals.len() == slots.len()).then(|| (key, slots.into_iter().cloned().collect()))
     }).collect();
@@ -666,7 +666,7 @@ impl<'a> ExprVisitor<'a, '_> {
     // its holder. At a join several definitions reach the end and every
     // alternative keeps the holder.
     let body = self.mir_body;
-    let dominant = |release: &Release<'_>, slot: &TransientPlace| release.end.fact.holder_proofs.iter().any(|proof|
+    let dominant = |release: &Release<'_>, slot: &PlaceId| release.end.fact.holder_proofs.iter().any(|proof|
       !proof.retains && transient_place(&proof.slot) == *slot
         && proof.definition.is_some_and(|def| super::dominates(body, def.at, release.end.fact.occurrence.at)));
     let mut proven_loans = BTreeMap::<HolderKey, BTreeSet<usize>>::new();
@@ -785,7 +785,7 @@ impl<'a> ExprVisitor<'a, '_> {
     for ((slot, occurrence), (site, rap, ends)) in &mut holders {
       if !normal_call_return(self.mir_body, *occurrence) { continue; }
       for store in self.reference_effects.stores.values() {
-        if TransientPlace::new(self.tcx, store.destination) != *slot
+        if PlaceId::new(self.tcx, store.destination) != *slot
           || !store.prior.is_some_and(|prior| ends.values().any(|end| end.fact.holder_proofs.iter().any(|proof|
             transient_place(&proof.slot) == *slot && proof.definition == Some(prior))))
         {
@@ -819,7 +819,7 @@ impl<'a> ExprVisitor<'a, '_> {
     }
 
     let mut marks = HolderMarks::new();
-    let mut row_marks = BTreeMap::<(TransientPlace, Path, usize), (usize, ResourceAccessPoint, bool, rustc_middle::mir::Location)>::new();
+    let mut row_marks = BTreeMap::<(PlaceId, Path, usize), (usize, ResourceAccessPoint, bool, rustc_middle::mir::Location)>::new();
     // Other producers' dots that took a holder's mark: whether one carries a release.
     let mut adopted = BTreeMap::<usize, bool>::new();
     for ((slot, occurrence), (site, rap, ends)) in holders {
@@ -839,7 +839,7 @@ impl<'a> ExprVisitor<'a, '_> {
       // holder on that row (a repoint) separates the old value's end from
       // the new one's.
       let stored_on_row = self.reference_effects.stores.values().any(|store| store.row == site.row
-        && TransientPlace::new(self.tcx, store.destination) == slot);
+        && PlaceId::new(self.tcx, store.destination) == slot);
       // One producer per holder row: when another producer already ends
       // this holder's borrow with a dot on the same leg and row, that dot is
       // the holder's end there; a second dot below it would sit past where
@@ -1081,7 +1081,7 @@ impl<'a> ExprVisitor<'a, '_> {
           store.row == site.row
             && store.incoming.is_some_and(|ids| ids.contains(&end.loan))
             && !store.installed.contains(&end.loan)
-            && holders.contains_key(&TransientPlace::new(self.tcx, store.destination))
+            && holders.contains_key(&PlaceId::new(self.tcx, store.destination))
             && crate::facts::repoints::receives_call_result(self.mir_body, store.fact.occurrence.at, end.fact.occurrence));
       if before_repoint {
         if let Some((&(mark, _, _), true)) = named {
@@ -1195,7 +1195,7 @@ impl<'a> ExprVisitor<'a, '_> {
     }
   }
 
-  fn holder_title(&self, facts: &BodyFacts, slot: &TransientPlace, rap: &ResourceAccessPoint, ends: &[Boundary<'_>]) -> String {
+  fn holder_title(&self, facts: &BodyFacts, slot: &PlaceId, rap: &ResourceAccessPoint, ends: &[Boundary<'_>]) -> String {
     let name = styled_name_html(rap.name());
     let end = ends[0];
     let kind_of = |id| facts.loans.iter().find(|l| l.loan == id).and_then(loan_kind_word);
@@ -1232,7 +1232,7 @@ impl<'a> ExprVisitor<'a, '_> {
       let moved_to = self.mir_body[at.block].statements.get(at.statement_index).and_then(|st| {
         let StatementKind::Assign(assign) = &st.kind else { return None };
         let Rvalue::Use(Operand::Move(src)) = assign.1 else { return None };
-        (rap.is_mutref() && TransientPlace::new(self.tcx, src) == *slot).then(|| {
+        (rap.is_mutref() && PlaceId::new(self.tcx, src) == *slot).then(|| {
           continuing.iter().find(|place| place.matches(self.tcx, assign.0))
         }).flatten()
       });
@@ -1277,7 +1277,7 @@ impl<'a> ExprVisitor<'a, '_> {
   /// Whether `slot` is a reference parameter of this fn whose outer
   /// lifetime appears in the return type (directly, as `&'a T`, or through
   /// an elided `&self`).
-  fn slot_tied_to_result(&self, slot: &TransientPlace) -> bool {
+  fn slot_tied_to_result(&self, slot: &PlaceId) -> bool {
     use rustc_middle::ty;
     let owner = self.mir_body.source.def_id();
     if !slot.projection.is_empty() || !matches!(self.tcx.def_kind(owner), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn) {
@@ -1341,7 +1341,7 @@ impl<'a> ExprVisitor<'a, '_> {
   /// field's reference moves with its parent and the loan continues there.
   /// So is a hold end where an aggregate takes the holder itself
   /// (`let k = [a, b];` moves `a` into `k`).
-  fn moves_enclosing_value(&self, slot: &TransientPlace, occurrence: crate::facts::Occurrence) -> bool {
+  fn moves_enclosing_value(&self, slot: &PlaceId, occurrence: crate::facts::Occurrence) -> bool {
     let at = occurrence.at;
     let Some(StatementKind::Assign(assign)) = self.mir_body[at.block].statements.get(at.statement_index).map(|st| &st.kind)
       else { return false };
@@ -1356,7 +1356,7 @@ impl<'a> ExprVisitor<'a, '_> {
     };
     operands.into_iter().any(|operand| {
       let Operand::Move(src) = operand else { return false };
-      let src = TransientPlace::new(self.tcx, *src);
+      let src = PlaceId::new(self.tcx, *src);
       src.local == slot.local && slot.projection.starts_with(&src.projection)
         && (src.projection.len() < slot.projection.len() || whole)
     })
@@ -1396,17 +1396,17 @@ fn moves_column(events: &[(usize, ExternalEvent)], row: usize, rap: &ResourceAcc
   })
 }
 
-fn transient_place(place: &EndPlace) -> TransientPlace {
-  TransientPlace { local: Local::from_usize(place.local), projection: place.projection.clone() }
+fn transient_place(place: &EndPlace) -> PlaceId {
+  PlaceId { local: Local::from_usize(place.local), projection: place.projection.clone() }
 }
 
 fn projected_copy<'tcx>(
   assign: &(rustc_middle::mir::Place<'tcx>, Rvalue<'tcx>),
-  holders: &BTreeMap<TransientPlace, (HolderEvidence, ResourceAccessPoint)>,
+  holders: &BTreeMap<PlaceId, (HolderEvidence, ResourceAccessPoint)>,
   tcx: rustc_middle::ty::TyCtxt<'tcx>,
 ) -> bool {
   matches!(assign.1, Rvalue::Use(Operand::Copy(src)) if !src.projection.is_empty())
-    && holders.contains_key(&TransientPlace::new(tcx, assign.0))
+    && holders.contains_key(&PlaceId::new(tcx, assign.0))
 }
 
 #[cfg(test)]

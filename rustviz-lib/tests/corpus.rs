@@ -62746,12 +62746,19 @@ fn geometry_model_contract_geop1() {
     assert!(has(&svg, "n@L7-8:line:full_privilege"), "n's line up to the unreachable arm");
     assert!(svg.contains("data-rv-jump=\"true\" data-rv-id=\"n@L8-12:line:full_privilege\""),
         "n's jump stroke beside the unreachable arm");
-    // Two bindings named x (L9's `if let`, L11's `else if let`) share one
-    // column: the column draws both MIR locals, not the one whose rows
-    // happen to overlap its history most.
+    // Two bindings named x (L9's `if let`, L11's `else if let`) have
+    // distinct MIR identities. Each column retains its own privilege line.
     let svg = run_with_local_backend("else_if_let_name_reuse").timeline_panel_string();
-    assert!(has(&svg, "x@L9-10:line:partial_privilege"), "the first x has its line");
-    assert!(has(&svg, "x@L11-12:line:partial_privilege"), "the second x has its line");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let x_line = |start, end| doc.descendants().find(|n|
+        n.attribute("data-rv-label") == Some("x")
+        && n.attribute("data-rv-kind") == Some("line")
+        && n.attribute("data-rv-state") == Some("partial_privilege")
+        && n.attribute("data-rv-line") == Some(start)
+        && n.attribute("data-rv-line-end") == Some(end));
+    let first = x_line("9", "10").expect("the first x has its line");
+    let second = x_line("11", "12").expect("the second x has its line");
+    assert_ne!(first.attribute("data-rv-var"), second.attribute("data-rv-var"));
     // `(x, n) = match k { 0 => (s, 1), … };`: the arms run on L19-L21 and
     // MIR stores their tuple into x and n after the join, on the match's
     // first row. s forks at the head and joins after its moving arm (L19),
@@ -72030,4 +72037,70 @@ fn never_fn_statement_is_said_once_per_call_and_place() {
         let said: usize = tips.iter().map(|(_, tip, ..)| tip.matches("`spin` never returns: it loops forever, so the code after it never runs").count()).sum();
         assert_eq!(said, 1, "{fixture} {prefix}: {tips:?}");
     }
+}
+
+/// S2: rustc gives the sibling bindings separate locals and distinct types.
+/// A consumer must be able to distinguish the columns without reading text.
+#[test]
+fn identity_same_label_columns_have_distinct_ids() {
+    let svg = run_with_local_backend("identity_column_labels").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let headers: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("header"))
+        .filter(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("value")).collect();
+    assert_eq!(headers.len(), 2);
+    let ids: BTreeSet<_> = headers.iter().map(|n| n.attribute("data-rv-var").unwrap()).collect();
+    assert_eq!(ids.len(), 2, "same-label MIR columns must not share an SVG identity");
+    for header in headers {
+        let hash = header.attribute("data-hash").unwrap();
+        let id = header.attribute("data-rv-var").unwrap();
+        for mark in doc.descendants().filter(|n| n.attribute("data-rv-var").is_some()
+            && !matches!(n.attribute("data-rv-kind"), Some("arrow" | "fn"))) {
+            if mark.descendants().any(|n| n.attribute("data-hash") == Some(hash)) {
+                assert_eq!(mark.attribute("data-rv-var"), Some(id));
+            }
+        }
+    }
+}
+
+/// S2/S1: `cur = next` is a deref coercion. The compiler inserts the
+/// dereferences; both walks borrow the boxed List through `next`. Retain
+/// the true explanation of the pattern's field borrow.
+#[test]
+fn identity_coercion_uses_written_place_and_keeps_holder_clause() {
+    let svg = run_with_local_backend("cons_walks_2026").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let tips: Vec<_> = doc.descendants().filter_map(|n| n.attribute("data-tooltip-text"))
+        .map(common::contract::clean).collect();
+    assert!(tips.iter().any(|t| t == "Mutable borrow from next to cur"), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("**next")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("Field 1 of the Cons payload of *cur is immutably borrowed by next or cur or v; the borrowed place is read-only while the borrow is live")), "{tips:#?}");
+}
+
+/// S2: an end place's display can name its payload while the column names
+/// its container. The MIR identity still identifies that container's last
+/// use. These pattern tests read the discriminant on the cited source row;
+/// the nonmatching edge never reads that container again.
+#[test]
+fn identity_payload_spelling_keeps_the_containers_last_use() {
+    for (fixture, clauses) in [
+        ("holder_return_clear_of_leg_1476", vec!["pair was last used at L20 on this path"]),
+        ("rv3_1957_shared_payload_swap", vec!["outer was last used at L105 on this path", "slot was last used at L117 on this path"]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let tips: Vec<_> = doc.descendants().filter_map(|n| n.attribute("data-tooltip-text"))
+            .map(common::contract::clean).collect();
+        for clause in clauses { assert!(tips.iter().any(|t| t.contains(clause)), "{fixture}: missing {clause}"); }
+    }
+}
+
+/// A compiler-generated deref is an intermediate call. MIR's consuming
+/// `store` call receives the loan of b3 and may store it through r3.
+#[test]
+fn identity_coerced_call_keeps_the_store_clause() {
+    let svg = run_with_local_backend("store_through_mut_ref_1124").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(doc.descendants().filter_map(|n| n.attribute("data-tooltip-text"))
+        .map(common::contract::clean)
+        .any(|t| t.contains("store's signature lets it store this reference in r3, so b3 stays borrowed while r3 is in use")));
 }

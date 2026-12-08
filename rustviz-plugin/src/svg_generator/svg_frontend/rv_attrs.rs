@@ -16,7 +16,26 @@
 use crate::expr_visitor_utils::display_text;
 use crate::svg_generator::data::{AltRuntime, BreakAlt, Event, ExternalEvent, LineState, MaybeMovedAt, ResourceAccessPoint, ResourceTy, State, VisualizationData};
 use crate::row_space::{PanelLine, SvgRow, SvgRows};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+thread_local! {
+    static COLUMN_IDS: std::cell::RefCell<BTreeMap<u64, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// Figure-local serialization aliases for distinct columns with the same
+/// displayed label. The caller supplies identities from the MIR place arena.
+pub(super) struct ColumnIdSession;
+
+impl ColumnIdSession {
+    pub(super) fn begin(ids: BTreeMap<u64, String>) -> Self {
+        COLUMN_IDS.with(|cell| *cell.borrow_mut() = ids);
+        Self
+    }
+}
+
+impl Drop for ColumnIdSession {
+    fn drop(&mut self) { COLUMN_IDS.with(|cell| cell.borrow_mut().clear()); }
+}
 
 /// Element kinds (`data-rv-kind`).
 pub const HEADER: &str = "header";
@@ -40,6 +59,8 @@ pub struct Rv {
     state: Option<String>,
     var: Option<String>,
     to: Option<String>,
+    label: Option<String>,
+    to_label: Option<String>,
     rows: Option<(usize, usize)>,
     part: Option<&'static str>,
     /// A dot drawn with the drop mark (the column's value is dropped
@@ -126,10 +147,40 @@ impl Rv {
         self
     }
 
+    pub fn var_for(mut self, hash: u64, name: &str) -> Self {
+        self = self.var(name);
+        if let Some(id) = COLUMN_IDS.with(|cell| cell.borrow().get(&hash).cloned()) {
+            self.label = self.var.replace(id);
+        }
+        self
+    }
+
+    pub fn var_party(self, party: &ResourceTy) -> Self {
+        match party.extract_rap() {
+            Some(rap) => self.var_for(*rap.hash(), &party_name(party)),
+            None => self.var(&party_name(party)),
+        }
+    }
+
     /// Where an arrow points (its `var` is where it starts).
     pub fn to(mut self, name: &str) -> Self {
         self.to = Some(display_text(name));
         self
+    }
+
+    pub fn to_for(mut self, hash: u64, name: &str) -> Self {
+        self = self.to(name);
+        if let Some(id) = COLUMN_IDS.with(|cell| cell.borrow().get(&hash).cloned()) {
+            self.to_label = self.to.replace(id);
+        }
+        self
+    }
+
+    pub fn to_party(self, party: &ResourceTy) -> Self {
+        match party.extract_rap() {
+            Some(rap) => self.to_for(*rap.hash(), &party_name(party)),
+            None => self.to(&party_name(party)),
+        }
     }
 
     pub fn row(self, r: usize) -> Self {
@@ -177,6 +228,8 @@ impl Rv {
         if let Some(v) = &self.to {
             s.push_str(&format!(" data-rv-to=\"{}\"", escape(v)));
         }
+        if let Some(label) = &self.label { s.push_str(&format!(" data-rv-label=\"{}\"", escape(label))); }
+        if let Some(label) = &self.to_label { s.push_str(&format!(" data-rv-to-label=\"{}\"", escape(label))); }
         if let Some((a, b)) = self.rows {
             s.push_str(&format!(" data-rv-row=\"{} {}\"", a, b));
         }
@@ -468,7 +521,7 @@ pub fn finalize(svg: &str, rows: Option<&SvgRows>) -> String {
             id.push_str(p);
         }
         out.push_str(&format!(" data-rv-id=\"{}\" data-rv-kind=\"{}\"", id, kind));
-        for name in ["event", "state", "var", "to"] {
+        for name in ["event", "state", "var", "to", "label", "to-label"] {
             if let Some(v) = get(name) {
                 out.push_str(&format!(" data-rv-{}=\"{}\"", name, v));
             }

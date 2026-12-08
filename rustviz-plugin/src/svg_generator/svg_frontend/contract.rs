@@ -696,7 +696,7 @@ pub(crate) fn root_of(path: &str) -> String {
 /// `_1`): G1's `mir_name` doesn't forbid them as words (a compiler place
 /// is spelled `%N`, `draw_model::synthetic_name`, which it forbids).
 pub(crate) fn mir_spelled_bindings(body: &SingleBody) -> Vec<String> {
-    let names: BTreeSet<&str> = body.model.places_by_local.keys().filter_map(|k| k.rsplit_once('@').map(|(n, _)| n)).collect();
+    let names: BTreeSet<&str> = body.model.places_by_local.values().map(|p| p.name.as_str()).collect();
     names.into_iter().filter(|n| n.strip_prefix('_').is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))).map(str::to_owned).collect()
 }
 
