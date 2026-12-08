@@ -53885,3 +53885,58 @@ fn arrows_follow_the_transfer_mir_makes_t1() {
     let svg = run_with_local_backend("coerced_reborrow_end_1369").timeline_panel_string();
     assert_eq!(tip(&svg, "gx1>s1@L13:arrow:static_borrow").as_deref(), Some("Immutable borrow from *gx1 to s1"));
 }
+
+#[test]
+fn arrows_cover_mir_transfers_m2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    let tip = |svg: &str, id: &str| -> Option<String> {
+        rv_elements(svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t)
+    };
+    // T1: call results into field reassignments, nested call chains (including
+    // same-callee chains), and callable variable invocations (`add_one(x)`).
+    let svg = run_with_local_backend("loop_struct_line_1031").timeline_panel_string();
+    assert!(tip(&svg, "String::from>x.name@L89:arrow:move").is_some(), "T1: call result into field reassignment");
+    let svg = run_with_local_backend("book/x14_nested_string_fn").timeline_panel_string();
+    assert!(tip(&svg, "String::from>shout@L6:arrow:move").is_some(), "T1: call-into-call");
+    assert!(tip(&svg, "shout>shout@L6:arrow:move").is_some(), "T1: nested same-callee call-into-call");
+    let svg = run_with_local_backend("book/c13_01_closure_param").timeline_panel_string();
+    assert_eq!(
+        tip(&svg, "add_one>y@L3:arrow:copy").as_deref(),
+        Some("Copy of the value add_one() returns to y"),
+    );
+
+    // T2: projected sources/destinations resolved to drawn MIR columns
+    // (enum payloads `(opt as Some).0`, deref-field writes `(*r).a`).
+    let svg = run_with_local_backend("if_let_binding_move").timeline_panel_string();
+    assert_eq!(tip(&svg, "name>n@L9:arrow:move").as_deref(), Some("Move from (name as Some).0 to n"));
+    assert_eq!(tip(&svg, "opt>s@L15:arrow:move").as_deref(), Some("Move from (opt as Some).0 to s"));
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    assert_eq!(tip(&svg, "o>x2@L10:arrow:move").as_deref(), Some("Move from (o as Some).0 to x2"));
+    let svg = run_with_local_backend("field_write_through_local_ref").timeline_panel_string();
+    assert_eq!(tip(&svg, "String::from>r@L21:arrow:move").as_deref(), Some("Move from String::from to (*r).a"));
+
+    // T3: returns to caller (`_0` / `<return>`), including field reborrows
+    // through `&self`, indexed element copies, and closure call returns.
+    let svg = run_with_local_backend("book/c10_02_generic_struct_method").timeline_panel_string();
+    assert_eq!(tip(&svg, "self>caller@L8:arrow:copy").as_deref(), Some("Immutable borrow from (*self).x to the caller"));
+    let svg = run_with_local_backend("return_nested_place").timeline_panel_string();
+    assert_eq!(tip(&svg, "rs>caller@L68:arrow:copy").as_deref(), Some("Copy from (*rs[_]).x to the caller"));
+    let svg = run_with_local_backend("book/c13_05_closure_to_fn").timeline_panel_string();
+    assert_eq!(tip(&svg, "f>caller@L2:arrow:copy").as_deref(), Some("Copy of the value f() returns to the caller"));
+
+    // T4: borrowck loans carried by call results (including coerced reborrows
+    // `_2 = &(*_3)` like `s.as_str()`) and receiver-stored loans (`vr.push(..)`).
+    let svg = run_with_local_backend("book/c8_16_as_str").timeline_panel_string();
+    assert_eq!(tip(&svg, "s>t@L3:arrow:static_borrow").as_deref(), Some("Immutable borrow from s to t"));
+    assert!(tip(&svg, "as_str>t@L3:arrow:copy").is_none(), "T4 replaces direct call-result arrow on same target");
+    let svg = run_with_local_backend("no_drop_iter").timeline_panel_string();
+    assert_eq!(tip(&svg, "w>it2@L3:arrow:static_borrow").as_deref(), Some("Immutable borrow from w to it2"));
+    assert!(tip(&svg, "iter>it2@L3:arrow:move").is_none(), "T4 replaces direct call-result arrow on same target");
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    assert_eq!(tip(&svg, "x2>vr@L10:arrow:static_borrow").as_deref(), Some("Immutable borrow from x2 to vr"));
+    let svg = run_with_local_backend("field_two_lenders_siblings_1354").timeline_panel_string();
+    let grouped = tip(&svg, "s1>d.a@L33:arrow:static_borrow").expect("T4 grouped multi-lender field borrow");
+    assert!(grouped.contains("s1") && grouped.contains("s2") && grouped.contains("s3"), "{grouped}");
+}
