@@ -304,11 +304,12 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
             "r is given another reference",
             "The resource r points to is mutably borrowed by first through r; the reference r holds can't be used while the borrow is live, but r itself can be given a new reference",
             "The resource r points to is mutably borrowed by s through r; the reference r holds can't be used while the borrow is live, but r itself can be given a new reference",
-            "A mutable reference through r is passed to first. first may read or write through it (mutable reborrow — r can't be used while the reborrow is live)",
+            "A mutable reference through r is passed to first. first may read or write through it (mutable reborrow — the reference r holds can't be used while the borrow is live, but r itself can be given a new reference)",
         ],
         must_not_contain: &[
             "The resource r points to is mutably borrowed by first through r; r can't be used while the borrow is live",
             "The resource r points to is mutably borrowed by s through r; r can't be used while the borrow is live",
+            "r can't be used while the reborrow is live",
             "r can't be used until first returns",
         ],
     },

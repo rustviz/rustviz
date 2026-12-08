@@ -1745,6 +1745,8 @@ mod tests {
                 holder_stores: Vec::new(),
                 via_call: BTreeSet::new(),
                 implicit: false,
+                outlives_call: false,
+                lender_reassigned_while_live: false,
                 guard: None,
             }],
             rows,

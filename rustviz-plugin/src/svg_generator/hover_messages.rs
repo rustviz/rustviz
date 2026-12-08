@@ -5436,6 +5436,10 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
                 " (mutable reborrow — {} can't be used until {} returns)",
                 styled_from_name, styled_fn_name,
             ),
+            ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: false, repointed_reborrow: true, .. } => format!(
+                " (mutable reborrow — the reference {} holds can't be used while the borrow is live, but {} itself can be given a new reference)",
+                styled_from_name, styled_from_name,
+            ),
             ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: false, .. } => format!(
                 " (mutable reborrow — {} can't be used while the reborrow is live)",
                 styled_from_name,

@@ -4835,7 +4835,8 @@ fn model_arrow_events(
                         let call_loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
                         let released_later = if !call_loans.is_empty() {
                             call_loans.iter().any(|&loan| {
-                                vd.state_table.loan(body.function, loan).is_some_and(|info| !info.via_call.is_empty())
+                                vd.state_table.loan(body.function, loan)
+                                    .is_some_and(|info| !info.via_call.is_empty() || info.outlives_call)
                             }) || body.model.ends.iter().any(|end| {
                                 !end.hold_end && call_loans.contains(&end.loan) && end.row != row
                                     && if !call_pos.is_empty() {
@@ -4861,6 +4862,29 @@ fn model_arrow_events(
                             })
                         };
                         let ends_at_call = !result_keeps_borrow && !released_later;
+                        // (str8b / P01: a mutable reference binding whose MIR local
+                        // is assigned while the reborrow is live — e.g. cursor walks
+                        // `cur = &mut n.next` or in-place reslicing `slice = &mut slice[1..]`
+                        // — or repointed on a reachable path after the borrow can itself
+                        // be given a new reference while the borrow is live.)
+                        let repointed_reborrow = is_reborrow && !ends_at_call && from.extract_rap().is_some_and(|r| r.is_mutref()) && call_loans.iter().any(|&loan| {
+                            vd.state_table.loan(body.function, loan).is_some_and(|info| {
+                                info.lender_reassigned_while_live || info.lender_local.zip(info.issue).is_some_and(|(local, issue)| {
+                                    let pass_local = body.model.pass_locals.contains(&local);
+                                    body.model.place_at(&PlaceId::local(local)).is_some_and(|place| {
+                                        place.boundaries.iter().any(|o| {
+                                            o.effects.contains(&Fx::Repoint) && body.model.boundary_pos(o).is_some_and(|op| {
+                                                if pass_local {
+                                                    body.model.exec_order.strictly_acyclic_reaches(issue, op)
+                                                } else {
+                                                    body.model.exec_order.strictly_can_reach(issue, op)
+                                                }
+                                            })
+                                        })
+                                    })
+                                })
+                            })
+                        });
                         // (`mem::swap` / `replace` / `take`: what the call does
                         // to the borrowed place, as the walk found it.)
                         if let Some(effect) = anns.iter().find_map(|a| vd.row_layout.reference_arguments.get(&a.event).copied()
@@ -4875,7 +4899,7 @@ fn model_arrow_events(
                         let stored_in_lfl = if capture_of.is_none() && (!from.is_ref() || of_ref_var) { stored_in_of(body, &vd.state_table, &recs) } else { Default::default() };
                         ExternalEvent::PassByMutableReference {
                             manually_takes: has_flag(&anns, "manually_takes"),
-                            terminal: None, from, to, is_reborrow, ends_at_call,
+                            terminal: None, from, to, is_reborrow, ends_at_call, repointed_reborrow,
                             implicit, stored_in: stored_in_lfl,
                             result_keeps_borrow,
                             break_alt: break_alt_of(&anns),
@@ -11776,7 +11800,11 @@ impl<'a> Ctx<'a> {
                             };
                             let borrowed = if self.rap.is_ref() && through { format!("the value reached through {n}") }
                                 else { format!("{n}'s {res}") };
-                            lines.push(if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
+                            let repointed_while_live = mutable && self.rap.is_mutref() && through
+                                && lend_loans.iter().any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.lender_reassigned_while_live));
+                            lines.push(if repointed_while_live {
+                                format!("{borrowed} is {how} borrowed by {what}; the reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference")
+                            } else if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
                                 else if self.interior_or_generic() { format!("{borrowed} is {how} borrowed by {what}; {}", hm::shared_borrow_interior_clause(&n)) }
                                 else { format!("{borrowed} is {how} borrowed by {what}; {n} is read-only while the borrow is live") });
                             continue;
@@ -12069,20 +12097,23 @@ impl<'a> Ctx<'a> {
                                 // itself receives, `r = &mut *r;`: it goes on
                                 // being used through the new reference.)
                                 lines.push(hm::event_dot_self_reborrow_lend(name, mutable, value_type.is_none_or(|t| !t.resource)));
-                            } else if through && mutable && self.rap.is_mutref() && {
-                                let pass_local = self.place.locals.iter().any(|l| self.body.model.pass_locals.contains(l));
-                                self.place.boundaries.iter().any(|o| match (self.body.model.boundary_pos(b), self.body.model.boundary_pos(o)) {
-                                    (Some(bp), Some(op)) if o.row != b.row =>
-                                        (o.effects.contains(&Fx::Repoint) && if pass_local {
-                                            self.body.model.exec_order.strictly_acyclic_reaches(bp, op)
-                                        } else {
-                                            self.body.model.exec_order.strictly_can_reach(bp, op)
-                                        })
-                                        || (o.effects.contains(&Fx::Init) && self.body.model.exec_order.strictly_acyclic_reaches(bp, op)),
-                                    (None, _) | (_, None) => o.row > b.row && (o.effects.contains(&Fx::Init) || o.effects.contains(&Fx::Repoint)),
-                                    _ => false,
-                                })
-                            } {
+                            } else if through && mutable && self.rap.is_mutref() && (
+                                lend_loans.iter().any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.lender_reassigned_while_live))
+                                || {
+                                    let pass_local = self.place.locals.iter().any(|l| self.body.model.pass_locals.contains(l));
+                                    self.place.boundaries.iter().any(|o| match (self.body.model.boundary_pos(b), self.body.model.boundary_pos(o)) {
+                                        (Some(bp), Some(op)) if o.row != b.row =>
+                                            (o.effects.contains(&Fx::Repoint) && if pass_local {
+                                                self.body.model.exec_order.strictly_acyclic_reaches(bp, op)
+                                            } else {
+                                                self.body.model.exec_order.strictly_can_reach(bp, op)
+                                            })
+                                            || (o.effects.contains(&Fx::Init) && self.body.model.exec_order.strictly_acyclic_reaches(bp, op)),
+                                        (None, _) | (_, None) => o.row > b.row && (o.effects.contains(&Fx::Init) || o.effects.contains(&Fx::Repoint)),
+                                        _ => false,
+                                    })
+                                }
+                            ) {
                                 // (P01: the loan is of what the reference points to,
                                 // not of the variable: `slot = next;` gives slot a
                                 // new reference while kept's borrow is live, and

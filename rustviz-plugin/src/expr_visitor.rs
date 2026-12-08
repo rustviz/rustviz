@@ -3071,7 +3071,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       Evt::MBorrow => ExternalEvent::MutableBorrow { of_ref_var: pattern_ref(&lhs, &rhs), from: rhs, to: lhs, id, is_partial, is_reborrow: false, break_alt: None, via: None },
       Evt::PassBySRef => ExternalEvent::PassByStaticReference { from: rhs, to: lhs, id, implicit: ImplicitRef::No, refcell_borrow_mut: false, pointee_interior_mut: false, result_keeps_borrow: false, stored_in: StoredIn::default(), break_alt: None, still_borrowed_by: Vec::new(), of_ref_var: false, deep: None },
       Evt::PassByMRef => ExternalEvent::PassByMutableReference {
-        manually_takes: false, terminal: None, from: rhs, to: lhs, id, is_reborrow: false, ends_at_call: false, implicit: ImplicitRef::No,
+        manually_takes: false, terminal: None, from: rhs, to: lhs, id, is_reborrow: false, ends_at_call: false, repointed_reborrow: false, implicit: ImplicitRef::No,
         result_keeps_borrow: false, stored_in: StoredIn::default(), break_alt: None, of_ref_var: false, deep: None,
       },
       Evt::SDie =>  ExternalEvent::StaticDie { slot: id, of_ref_var: pattern_ref(&rhs, &lhs), from: rhs, to: lhs, id, static_lender: None, still_borrowed_by: Vec::new(), exhaustion: Vec::new() },
@@ -3970,7 +3970,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       }
     }
     self.add_external_event(line_num, ExternalEvent::PassByMutableReference {
-      manually_takes: false, terminal, from: arg, to: func, id, is_reborrow, ends_at_call, implicit, result_keeps_borrow: false, stored_in, break_alt: None, of_ref_var, deep,
+      manually_takes: false, terminal, from: arg, to: func, id, is_reborrow, ends_at_call, repointed_reborrow: false, implicit, result_keeps_borrow: false, stored_in, break_alt: None, of_ref_var, deep,
     });
     *self.unique_id += 1;
   }
@@ -6777,7 +6777,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         let stored_in = StoredIn(Some(destination), Vec::new(), Vec::new(), false, Vec::new(), false, Vec::new());
         self.add_external_event(line_num, if mutable {
           ExternalEvent::PassByMutableReference {
-            manually_takes: false, terminal: None, from: from_ro.clone(), to: to_ro.clone(), id, is_reborrow: false, ends_at_call: false,
+            manually_takes: false, terminal: None, from: from_ro.clone(), to: to_ro.clone(), id, is_reborrow: false, ends_at_call: false, repointed_reborrow: false,
             implicit: ImplicitRef::No, result_keeps_borrow: false, stored_in, break_alt: None, of_ref_var, deep: None,
           }
         } else {
@@ -10572,7 +10572,7 @@ pub fn keep_loop_head_loans(&mut self, head: &'tcx Expr<'tcx>, storage: Option<&
     let implicit = ImplicitRef::Capture { place: from.name(), unique: false, interior_mut: false };
     let ev = if is_mut {
       ExternalEvent::PassByMutableReference {
-        manually_takes: false, terminal: None, from, to, id, is_reborrow: false, ends_at_call: false, implicit,
+        manually_takes: false, terminal: None, from, to, id, is_reborrow: false, ends_at_call: false, repointed_reborrow: false, implicit,
         result_keeps_borrow: true, stored_in: StoredIn::default(), break_alt: None,
         of_ref_var: false, deep: None,
       }

@@ -2654,6 +2654,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut inscope = borrows.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
     let mut short_call_borrows = BTreeSet::new();
     let mut other_sites = BTreeSet::new();
+    let mut outlives_call_loans = BTreeSet::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         let term = data.terminator();
         let TerminatorKind::Call { args, target: Some(target), .. } = &term.kind else { continue };
@@ -2661,8 +2662,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         for (i, arg) in args.iter().enumerate() {
             if arg.node.ty(&body.local_decls, tcx).ref_mutability() != Some(rustc_hir::Mutability::Mut) { continue; }
             let issue = arg.node.place().and_then(|p| super::call_wording::operand_borrow(body, body.terminator_loc(bb), p));
-            let short = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc))
-                .is_some_and(|idx| !inscope.get().contains(BorrowIndex::from_usize(idx)));
+            let loan_idx = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc));
+            let short = loan_idx.is_some_and(|idx| !inscope.get().contains(BorrowIndex::from_usize(idx)));
+            if let Some(idx) = loan_idx.filter(|_| !short) {
+                outlives_call_loans.insert(idx);
+            }
             let site = (term.source_info.span.with_parent(None), i);
             if short {
                 short_call_borrows.insert(site);
@@ -2672,6 +2676,33 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     }
     short_call_borrows.retain(|site| !other_sites.contains(site));
+    let mut lender_reassigned_while_live = BTreeSet::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        if !runs.contains(&bb) { continue; }
+        for (si, stmt) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(assign) = &stmt.kind else { continue };
+            let place = &assign.0;
+            if !place.projection.is_empty() { continue; }
+            inscope.seek_before_primary_effect(Location { block: bb, statement_index: si });
+            for idx in inscope.get().iter() {
+                let bp = bwf.borrow_set[idx].borrowed_place();
+                if bp.local == place.local && bp.is_indirect() {
+                    lender_reassigned_while_live.insert(idx.as_usize());
+                }
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
+            if destination.projection.is_empty() {
+                inscope.seek_before_primary_effect(body.terminator_loc(bb));
+                for idx in inscope.get().iter() {
+                    let bp = bwf.borrow_set[idx].borrowed_place();
+                    if bp.local == destination.local && bp.is_indirect() {
+                        lender_reassigned_while_live.insert(idx.as_usize());
+                    }
+                }
+            }
+        }
+    }
 
 
     let array_len = |place: Place<'tcx>| match place.ty(&body.local_decls, tcx).ty.kind() {
@@ -3438,6 +3469,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: !cx.borrow_spelling.is_written(tcx, body, *loc),
+            outlives_call: outlives_call_loans.contains(&idx),
+            lender_reassigned_while_live: lender_reassigned_while_live.contains(&idx),
             guard: super::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
         });
     }
@@ -3549,6 +3582,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: u.place.is_some() && u.at.is_some_and(|loc| !cx.borrow_spelling.is_written(tcx, body, loc)),
+            outlives_call: false,
+            lender_reassigned_while_live: false,
             guard: None,
         });
     }

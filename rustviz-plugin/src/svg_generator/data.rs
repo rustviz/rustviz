@@ -2319,6 +2319,7 @@ pub enum ExternalEvent {
         to: ResourceTy, // must be a function
         is_reborrow: bool,
         ends_at_call: bool,
+        repointed_reborrow: bool,
         implicit: ImplicitRef, // see PassByStaticReference
         stored_in: StoredIn, // see PassByStaticReference
         result_keeps_borrow: bool,
