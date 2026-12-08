@@ -391,6 +391,5 @@ pub(crate) fn reference_slot(facts: &BodyFacts, rap: &ResourceAccessPoint) -> Op
   if !rap.is_member() {
     return Some(PlaceId { local: rap.ref_local()?, projection: Vec::new() });
   }
-  let slots = facts.projected_columns.get(&(rap.scope_local()?, rap.name().clone()))?;
-  slots.first().filter(|_| slots.len() == 1).cloned()
+  rap.fact_place(facts).filter(|p| facts.projected_columns.contains_key(*p)).cloned()
 }

@@ -525,8 +525,7 @@ impl<'a> ExprVisitor<'a, '_> {
 
   fn release_holder(&self, facts: &BodyFacts, slot: &PlaceId, place: &EndPlace) -> Option<&ResourceAccessPoint> {
     if !slot.projection.is_empty() {
-      let places = facts.projected_columns.get(&(slot.local, place.name.clone()))?;
-      if places.contains(slot) {
+      if facts.projected_columns.contains_key(slot) {
         return Some(&self.raps.place(slot.local, &place.name)?.rap);
       }
       return None;
@@ -542,8 +541,8 @@ impl<'a> ExprVisitor<'a, '_> {
     let local = loan.lender_local?;
     let borrowed = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, loan);
     if let Some(slot) = borrowed.map(|place| PlaceId::new(self.tcx, place)) {
-      let mut projected = facts.projected_columns.iter().filter(|((root, _), _)| *root == local)
-        .flat_map(|((_, column), places)| places.iter().filter_map(|place| {
+      let mut projected = facts.projected_columns.iter().filter(|(place, _)| place.local == local)
+        .filter_map(|(place, column)| {
           let suffix = slot.projection.strip_prefix(place.projection.as_slice())?;
           let rap = &self.raps.place(local, column)?.rap;
           let to = match suffix {
@@ -552,7 +551,7 @@ impl<'a> ExprVisitor<'a, '_> {
             _ => return None,
           };
           Some((place.projection.len(), to))
-        })).collect::<Vec<_>>();
+        }).collect::<Vec<_>>();
       projected.sort_by_key(|(len, _)| std::cmp::Reverse(*len));
       if let Some((_, to)) = projected.first().filter(|(len, _)| projected.get(1).is_none_or(|(next, _)| next != len)) {
         return Some(to.clone());

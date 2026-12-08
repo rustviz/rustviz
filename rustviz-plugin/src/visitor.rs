@@ -238,17 +238,18 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     for def_id in statics {
       let name = self.tcx.def_path_str(def_id);
-      if self.raps.contains_key(&name) {
-        continue;
-      }
+      if self.raps.statics.contains_key(&def_id) { continue; }
+      let key = crate::expr_visitor_utils::static_key(def_id);
       let ty = self.tcx.type_of(def_id).instantiate_identity().skip_normalization();
       let is_mut = matches!(self.tcx.def_kind(def_id), DefKind::Static { mutability: Mutability::Mut, .. });
-      self.add_owner(name.clone(), is_mut, self.ty_is_copy(ty, owner), self.ty_is_plain(ty, owner), self.ty_has_interior_mut(ty, owner), self.current_scope, true);
-      self.mark_owner_type(&name, ty);
-      let Some(rd) = self.raps.get_mut(&name) else { continue };
-      if let ResourceAccessPoint::Owner(o) = &mut rd.rap {
-        o.is_static = true;
-      }
+      self.add_rap_with_key(ResourceAccessPoint::Owner(crate::svg_generator::data::Owner {
+        name, hash: self.rap_hashes as u64, is_mut, is_copy: self.ty_is_copy(ty, owner),
+        is_plain_value: self.ty_is_plain(ty, owner), interior_mut: self.ty_has_interior_mut(ty, owner),
+        is_static: true, static_def: Some(def_id), ..Default::default()
+      }), key.clone(), self.current_scope, true);
+      self.raps.statics.insert(def_id, key.clone());
+      self.mark_owner_type(&key, ty);
+      let Some(rd) = self.raps.get_mut(&key) else { continue };
       let rap = rd.rap.clone();
       self.add_external_event(line_num, ExternalEvent::InitRefParam { param: rap, id: *self.unique_id, own_param: None, in_pattern: None, rest: None });
       *self.unique_id += 1;
@@ -1339,7 +1340,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // `rcvr_rty` is what the call reads: the receiver's own RAP, or
     // for `p.name.len()` / `self.n.abs()` with p / self a reference,
     // the field through it, drawn on p's column (#266).
-    let (rcvr_rap, rcvr_rty) = match self.raps.get(&rcvr_name) {
+    let receiver = match rcvr.kind {
+      ExprKind::Path(QPath::Resolved(_, path)) if static_of_path(path).is_some() => self.raps.path(path, &self.tcx),
+      _ => self.raps.get(&rcvr_name),
+    };
+    let (rcvr_rap, rcvr_rty) = match receiver {
       Some(rd) => (rd.rap.to_owned(), ResourceTy::Value(rd.rap.to_owned())),
       None => match self.field_access_through_ref(rcvr) {
         Some(rty @ ResourceTy::DerefField(..)) => (rty.deref_rap().unwrap().clone(), rty),
@@ -5475,8 +5480,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if let Some(c) = local_closure_of(&self.tcx, fn_expr) {
           let line = expr_to_line(expr, &self.tcx);
           for id in statics_written_in_closure(&self.tcx, c) {
-            let name = self.tcx.def_path_str(id);
-            if let Some(rap) = self.raps.get(&name).map(|r| r.rap.to_owned()) {
+            if let Some(rap) = self.raps.statics.get(&id).and_then(|key| self.raps.get(key)).map(|r| r.rap.to_owned()) {
               self.add_ev(line, Evt::Bind, ResourceTy::Value(rap), ResourceTy::Anonymous, false);
             }
           }
@@ -5866,7 +5870,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // let-chains (`if let A = x && let B = y`), whose condition the If
         // arm only registers when it is a single `let`. Skip the use
         // rather than crash the whole render.
-        let Some(rap) = self.raps.get(&name) else {
+        let Some(rap) = self.raps.path(p, &self.tcx) else {
           log::warn!("use of unregistered local `{}`; skipping", name);
           return;
         };

@@ -35,7 +35,6 @@ pub(crate) trait ColumnIndex {
     fn mir_type_words(&self) -> bool { false }
     fn places(&self, body: DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId>;
     fn column_for_place(&self, body: DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint>;
-    fn column_in_body(&self, body: DefId, name: &str) -> Option<&ResourceAccessPoint>;
     fn unique_temp_root(&self, body: DefId, local: Local) -> Option<&ResourceAccessPoint>;
 }
 
@@ -555,14 +554,14 @@ pub(crate) fn model_holder_title(
 
 pub(crate) fn display_place(
     fn_line: FunctionStart,
-    column: &str,
     place: &str,
+    id: Option<&crate::facts::PlaceId>,
     columns: &impl ColumnIndex,
 ) -> Option<String> {
     if !place.starts_with('(') {
         return Some(place.to_owned());
     }
-    if columns.column_in_body(fn_line.body, place).is_some() {
+    if id.and_then(|id| columns.column_for_place(fn_line.body, id)).is_some() {
         return Some(place.to_owned());
     }
     let mut depth = 0usize;
@@ -581,7 +580,7 @@ pub(crate) fn display_place(
     })?;
     let inner = &place[1..close];
     if let Some((base, _variant)) = inner.rsplit_once(" as ") {
-        return display_place(fn_line, column, base, columns);
+        return display_place(fn_line, base, None, columns);
     }
     None
 }
@@ -591,7 +590,7 @@ pub(crate) fn display_place(
 pub(crate) fn display_loan_sources(
     table: &StateTable,
     function: FunctionStart,
-    column: &str,
+    _column: &str,
     ids: &BTreeSet<usize>,
     columns: &impl ColumnIndex,
 ) -> Vec<Option<String>> {
@@ -613,7 +612,7 @@ pub(crate) fn display_loan_sources(
                 .map(hover_messages::projected_place_html)
                 .or_else(|| {
                     loan.reference_label.clone().filter(|_| loan.deref_coercion)
-                        .or_else(|| display_place(function, column, &loan.lender, columns))
+                        .or_else(|| display_place(function, &loan.lender, loan.lender_place.as_ref(), columns))
                         .map(|p| styled_name_html(&p))
                 })
         })
@@ -668,9 +667,9 @@ pub(crate) fn owner_loan_title(
     let candidate = if direct.len() == 1 { direct.first() } else { by.first().filter(|_| by.len() == 1) };
     let holder_id = candidate.copied().filter(|p| loans.iter().all(|l| l.current_places.contains(*p)));
     let holder = holder_id.and_then(|p| table.column_name(fn_line, p).or_else(|| loans.iter().find_map(|l| table.loan(fn_line, l.loan)?.place_wording(p))));
-    let shown_holder = holder.and_then(|h| display_place(fn_line, name, h, columns));
+    let shown_holder = holder.and_then(|h| display_place(fn_line, h, holder_id, columns));
     let holder = holder.filter(|_| shown_holder.is_some());
-    let holder_rap = |h: &str| columns.column_in_body(fn_line.body, h);
+    let holder_rap = |_h: &str| holder_id.and_then(|p| columns.column_for_place(fn_line.body, p));
     let subject = borrowed.first().copied().filter(|_| borrowed.len() == 1);
     // Whether `h` holds every loan in `ls`, each of one lender (`borrowed`
     // of `ls`), as its direct holder or the reference it was forwarded to.
@@ -715,7 +714,7 @@ pub(crate) fn owner_loan_title(
         .then(|| loans.iter().map(|l| {
             let p = l.current_places.first().filter(|_| l.current_places.len() == 1)?;
             let h = table.column_name(fn_line, p).or_else(|| table.loan(fn_line, l.loan)?.place_wording(p))?;
-            Some((display_place(fn_line, name, h, columns)?, exact_for(p, &[*l])))
+            Some((display_place(fn_line, h, Some(p), columns)?, exact_for(p, &[*l])))
         }).collect::<Option<Vec<(String, bool)>>>())
         .flatten()
         .map(|hs| (hs.iter().map(|(h, _)| h.clone()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>(), hs.iter().all(|(_, e)| *e)))
@@ -796,7 +795,7 @@ pub(crate) fn owner_loan_title(
     }
     let parts: BTreeSet<String> = borrowed
         .iter()
-        .filter_map(|p| display_place(fn_line, name, p, columns))
+        .filter_map(|p| display_place(fn_line, p, None, columns))
         .collect();
     let whole = whole || (!parts.is_empty() && parts.iter().all(|p| p == name));
     let reserved = loans.iter().any(|l| l.kind == "reserved") && !exclusive;
@@ -815,7 +814,7 @@ pub(crate) fn owner_loan_title(
         };
         let parts: Vec<_> = loans.iter().filter_map(|l| table.loan(fn_line, l.loan)).map(|info|
             info.projected.as_ref().map(hover_messages::projected_place_html)
-                .or_else(|| display_place(fn_line, name, &info.lender, columns).map(|p| styled_name_html(&p))))
+                .or_else(|| display_place(fn_line, &info.lender, info.lender_place.as_ref(), columns).map(|p| styled_name_html(&p))))
             .collect::<BTreeSet<_>>().into_iter().collect();
         let parts: Vec<_> = parts.into_iter().flatten().collect();
         hover_messages::state_lent_parts(name, &parts, exact_holder, kind, cell.may_lend)
@@ -851,7 +850,7 @@ pub(crate) fn owner_loan_title(
         )
     } else if let Some(parent) = subject
         .filter(|p| *p != name && rap.is_member())
-        .and_then(|p| display_place(fn_line, name, p, columns))
+        .and_then(|p| display_place(fn_line, p, None, columns))
         // (t5b: a loan of something inside the column, an or-pattern
         // alternative's `Some` payload of t.1, displays as the column
         // itself: it is not a parent the column is borrowed along with.)
@@ -976,7 +975,7 @@ pub(crate) fn owner_loan_title(
                     .iter()
                     .all(|l| table.loan(fn_line, l.loan).is_some_and(|i| i.through.is_some()))
         })
-        .and_then(|r| display_place(fn_line, name, r, columns))
+        .and_then(|r| display_place(fn_line, r, None, columns))
     {
         title.push_str(&hover_messages::state_through(&r));
     }
@@ -1044,9 +1043,9 @@ pub(crate) fn part_loan_state<'a>(
             && lent.holder != *col
             && lent.holder_place.as_ref().and_then(cell_for).is_some_and(|h| h.holds.contains(&lent.loan)))
         .then_some(lent.holder.as_str());
-        let exact = holder.is_some_and(|h| {
+        let exact = holder.is_some_and(|_| {
             loan.runs
-                && columns.column_in_body(fn_line.body, h).is_some_and(|r| columns.places(fn_line.body, r).iter().any(|p| loan.direct_holders.contains(p)))
+                && lent.holder_place.as_ref().is_some_and(|p| loan.direct_holders.contains(p))
                 && lent.holder_place.as_ref().and_then(|p| cell.holder_sources.get(p)).is_some_and(|src| {
                     !src.is_empty()
                         && src.iter().all(|&id| {
@@ -1060,7 +1059,7 @@ pub(crate) fn part_loan_state<'a>(
                         .and_then(|cell| cell.reference_type)
                         .is_some_and(|kind| !kind.mutable))
         });
-        let shown = holder.and_then(|h| display_place(fn_line, col, h, columns));
+        let shown = holder.and_then(|h| display_place(fn_line, h, lent.holder_place.as_ref(), columns));
         let place = loan.projected.as_ref().map_or_else(
             || hover_messages::part_name_html(&part_display_name(fn_line, col, &loan.lender, columns)),
             hover_messages::projected_place_html,
@@ -1124,7 +1123,7 @@ pub(crate) fn part_loan_state<'a>(
     if let Some(r) = through
         .first()
         .filter(|_| through.len() == 1 && behind_ref)
-        .and_then(|r| display_place(fn_line, col, r, columns))
+        .and_then(|r| display_place(fn_line, r, None, columns))
     {
         title.push_str(&hover_messages::state_through(&r));
     }
@@ -1147,11 +1146,11 @@ pub(crate) fn part_display_name(
     columns: &impl ColumnIndex,
 ) -> String {
     if let Some(inner) = lender.strip_prefix('*').filter(|i| i.starts_with('(')) {
-        if let Some(shown) = display_place(fn_line, column, inner, columns).filter(|d| d != inner) {
+        if let Some(shown) = display_place(fn_line, inner, None, columns).filter(|d| d != inner) {
             return format!("what the reference in {shown} points to");
         }
     }
-    display_place(fn_line, column, lender, columns)
+    display_place(fn_line, lender, None, columns)
         .filter(|d| !d.contains(" as "))
         .unwrap_or_else(|| format!("a part of {column}"))
 }

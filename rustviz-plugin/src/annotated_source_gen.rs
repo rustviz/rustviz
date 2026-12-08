@@ -212,7 +212,7 @@ pub fn annotate_expr(& mut self, expr: &'tcx Expr) {
       };
       let rap = match p.res {
         rustc_hir::def::Res::Local(id) => self.raps.binding(id),
-        _ if static_of_path(p).is_some() => self.raps.get(&name),
+        _ if static_of_path(p).is_some() => self.raps.path(p, &self.tcx),
         _ => self.raps.get(&fn_key(&name)),
       };
       if let Some(rd) = rap { self.annotate_src(name, p.span, is_func, *rd.rap.hash()); }
@@ -345,7 +345,11 @@ pub fn annotate_expr(& mut self, expr: &'tcx Expr) {
       // panel coloring; missing it just leaves the receiver
       // un-styled.
       if let Some(rcvr_name) = self.raps.place_name(rcvr, &self.tcx) {
-        if let Some(rd) = self.raps.get(&rcvr_name) {
+        let receiver = match rcvr.kind {
+          ExprKind::Path(QPath::Resolved(_, path)) if static_of_path(path).is_some() => self.raps.path(path, &self.tcx),
+          _ => self.raps.get(&rcvr_name),
+        };
+        if let Some(rd) = receiver {
           self.annotate_src(rcvr_name.clone(), rcvr.span, false, *rd.rap.hash());
         }
       } else {

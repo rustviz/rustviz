@@ -547,14 +547,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         _ => None,
       };
       let Some(r) = r else { continue };
-      let Some(col) = facts.columns.iter().find(|c| &c.name == r.name()) else { continue };
+      let Some(col) = r.fact_place(facts).and_then(|p| facts.column(p)) else { continue };
       let body = &self.bwf.body;
       let path_of = |mut arms: Vec<crate::facts::SourceArm>, scope| {
         arms.extend(crate::facts::enclosing_arms(self.tcx, scope, true));
         let mut path = Vec::new();
         declared_at(self.preprocessed_events, r, &arms, &mut path).then_some(path)
       };
-      let locals = facts.bindings.columns.get(&col.root);
+      let locals = self.row_layout.column_locals.get(r.hash());
       let decls: BTreeSet<_> = locals.into_iter().flatten().filter_map(|&local| {
         if r.ref_local().is_some_and(|l| l != local) { return None; }
         let pat = body.local_decls[local].source_info.scope.lint_root(&body.source_scopes)?;
@@ -1400,7 +1400,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // Match and closure callbacks emit their own slots. Require a
         // single local declared in this arm and a single MIR loan of
         // the drawn lender that reached this binding.
-        let mut locals = facts.bindings.columns.get(holder).into_iter().flatten().filter(|&&local| {
+        let mut locals = self.row_layout.column_locals.get(r.hash()).into_iter().flatten().filter(|&&local| {
           let scope = self.bwf.body.local_decls[local].source_info.scope;
           scope.lint_root(&self.bwf.body.source_scopes).is_some_and(|pat|
             arm.source.is_some_and(|source| crate::facts::enclosing_arms(self.tcx, pat, true).contains(&source)))
@@ -1512,8 +1512,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // ends the unused binding's holding before the fork, while its
         // sibling continues to carry the loan into the fork.
         if own && h == holder && site.path.is_empty() && site.before.is_some()
-          && e.end_places.iter().any(|p| facts.bindings.columns.get(holder).is_some_and(|ls|
-            ls.len() == 1 && ls[0].index() == p.local)) {
+          && e.end_places.iter().any(|p| r.fact_place(facts).is_some_and(|slot| *slot == p.id())) {
           handoffs.insert((site.clone(), *loan, e.occurrence.successor), Boundary { loan: *loan, fact: e, release: !own, row });
         }
         if !own && h != holder && row == line && !site.path.is_empty()

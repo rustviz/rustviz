@@ -327,8 +327,7 @@ fn projected_drops(
   let mut fields = effects.ends(loan).filter(|end| end.release && end.fact.location == drop.location)
     .flat_map(|end| &end.fact.end_places).filter(|place|
       !place.projection.is_empty() && drop.changed_local() == Some(Local::from_usize(place.local))
-        && facts.projected_columns.get(&(Local::from_usize(place.local), place.name.clone()))
-          .is_some_and(|places| places.iter().any(|slot| slot.projection == place.projection)));
+        && facts.projected_columns.contains_key(&place.id()));
   let field = fields.next().filter(|first| fields.all(|field| field == *first))?;
   let mut result = BTreeMap::new();
   for end in effects.ends(loan).filter(|end| end.release) {

@@ -24,7 +24,7 @@ The plugin only writes these attributes. It records and sends nothing.
 | `data-rv-kind` | every element | One of the [kinds](#kinds). |
 | `data-rv-event` | `dot`, `call`, `fn`, `arrow` | The ownership events drawn there, space-separated, in the order they happen. See [Events](#events). |
 | `data-rv-state` | `line`, `branch_line`, `bracket` | The column's state over those rows. See [States](#states). |
-| `data-rv-var` | all but `code_line` | The column identity. Usually its displayed name (`s`, `s₂`, `p.x`, `String::from`); same-label columns within a body append `@b<body>:<places>`, where places are the serialized MIR locals and projections. For an arrow or `fn`, the column it starts at. |
+| `data-rv-var` | all but `code_line` | The column identity. Usually its displayed name (`s`, `s₂`, `p.x`, `String::from`); same-label columns anywhere in a figure append `@b<body>_p<index>`, ordered by compiler body and places. Fields extend their compiler-selected parent identity (for example, `p@b3_p0.field`); labels remain separate metadata. For an arrow or `fn`, the column it starts at. |
 | `data-rv-to` | `arrow`, `fn` | The column an arrow points to. `caller` for a value returned to the function's caller. |
 | `data-rv-label`, `data-rv-to-label` | disambiguated column endpoints | The displayed name when it differs from the corresponding identity. Use this for text, never to compare column identities. |
 | `data-rv-line` | all but `header` | The source line, as numbered in the code panel's gutter. For a segment, its first line. |
@@ -87,8 +87,8 @@ Examples:
 | `t@L8:branch_line:full_privilege/side1` | one side line of a hollow arm column (a part) |
 
 When two elements would get the same base, the first in document order
-keeps it and the next ones get `#2`, `#3`, … (two columns both named `s`
-give `hdr:s` and `hdr:s#2`). Document order is deterministic, so the same
+keeps it and the next ones get `#2`, `#3`, … (distinct compiler columns with the same label have distinct `var` values;
+repeated marks of one column get the numeric suffix). Document order is deterministic, so the same
 program rendered by the same plugin version always gets the same ids.
 Treat an id as opaque outside one `(snippet, rustviz version)`: a later
 version may draw an extra dot, or merge two, and renumber.

@@ -213,6 +213,8 @@ impl Hash for Owner {
 
 #[derive(Clone, Debug, Default)]
 pub struct Owner {
+    /// Exact MIR column identity, assigned once at the compiler registration boundary.
+    pub column_place: Option<crate::facts::PlaceId>,
     pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,
@@ -306,6 +308,7 @@ pub struct Owner {
     /// True iff this column is a `static` item the function uses (#690):
     /// it exists before the function runs and is never dropped.
     pub is_static: bool,
+    pub static_def: Option<rustc_hir::def_id::DefId>,
 }
 
 /// What is moved out of an unbound temporary before Rust drops it and
@@ -389,6 +392,8 @@ impl Hash for Struct {
 
 #[derive(Clone, Debug)]
 pub struct Struct {
+    /// Exact MIR column identity, assigned once at the compiler registration boundary.
+    pub column_place: Option<crate::facts::PlaceId>,
     pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,
@@ -448,8 +453,10 @@ impl Eq for RefBinding {}
 impl Hash for RefBinding { fn hash<H: Hasher>(&self, _: &mut H) {} }
 
 // a reference of type &mut T
-#[derive(Clone, Hash, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub struct MutRef {         // let (mut) r1 = &mut a;
+    /// Exact MIR column identity, assigned once at the compiler registration boundary.
+    pub column_place: Option<crate::facts::PlaceId>,
     pub binding: RefBinding,
     pub name: String,
     pub hash: u64,
@@ -468,8 +475,19 @@ pub struct MutRef {         // let (mut) r1 = &mut a;
 }
 
 // a reference of type & T
-#[derive(Clone, Hash, PartialEq, Eq, Debug)]
+// Equality groups presentation columns; compiler places travel independently.
+impl PartialEq for MutRef {
+    fn eq(&self, other: &Self) -> bool { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of, &self.write) == (&other.binding, &other.name, &other.hash, &other.is_mut, &other.pointee_copy, &other.member_of, &other.write) }
+}
+impl Eq for MutRef {}
+impl Hash for MutRef {
+    fn hash<H: Hasher>(&self, state: &mut H) { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of, &self.write).hash(state); }
+}
+
+#[derive(Clone, Debug)]
 pub struct StaticRef {                // let (mut) r1 = & a;
+    /// Exact MIR column identity, assigned once at the compiler registration boundary.
+    pub column_place: Option<crate::facts::PlaceId>,
     pub binding: RefBinding,
     pub name: String,
     pub hash: u64,
@@ -480,6 +498,15 @@ pub struct StaticRef {                // let (mut) r1 = & a;
     /// field. Lets the layout pass include it in the parent's
     /// bounding box.
     pub member_of: Option<u64>,
+}
+
+// Equality groups presentation columns; compiler places travel independently.
+impl PartialEq for StaticRef {
+    fn eq(&self, other: &Self) -> bool { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of) == (&other.binding, &other.name, &other.hash, &other.is_mut, &other.pointee_copy, &other.member_of) }
+}
+impl Eq for StaticRef {}
+impl Hash for StaticRef {
+    fn hash<H: Hasher>(&self, state: &mut H) { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of).hash(state); }
 }
 
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]
@@ -579,8 +606,7 @@ pub enum ResourceTy {
 
 impl ResourceTy {
     pub(crate) fn fact_place<'a>(&self, facts: &'a crate::facts::BodyFacts) -> Option<&'a crate::facts::PlaceId> {
-        let rap = self.extract_rap()?;
-        facts.registered_place(rap.scope_local().or_else(|| rap.ref_local()).or_else(|| rap.owner_local())?, &self.real_name())
+        self.extract_rap()?.fact_place(facts)
     }
 
     pub fn name(&self) -> String {
@@ -845,7 +871,18 @@ pub fn is_param_value_line(evs: &[ExternalEvent]) -> bool {
 
 impl ResourceAccessPoint {
     pub(crate) fn fact_place<'a>(&self, facts: &'a crate::facts::BodyFacts) -> Option<&'a crate::facts::PlaceId> {
-        facts.registered_place(self.scope_local().or_else(|| self.ref_local()).or_else(|| self.owner_local())?, self.name())
+        let place = self.column_place()?;
+        facts.columns.iter().find(|c| c.place == *place).map(|c| &c.place)
+    }
+
+    pub(crate) fn column_place(&self) -> Option<&crate::facts::PlaceId> {
+        match self {
+            Self::Owner(r) => r.column_place.as_ref(),
+            Self::Struct(r) => r.column_place.as_ref(),
+            Self::StaticRef(r) => r.column_place.as_ref(),
+            Self::MutRef(r) => r.column_place.as_ref(),
+            Self::Function(_) => None,
+        }
     }
 
     pub(crate) fn ref_local(&self) -> Option<rustc_middle::mir::Local> {

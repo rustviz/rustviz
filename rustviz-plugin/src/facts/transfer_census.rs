@@ -24,7 +24,7 @@ pub(crate) enum Consumer {
     /// called ("tuple", "array", its constructor `Some`).
     Aggregate(String),
     /// A store into a static (`NAME = v`), by its path.
-    Static(String),
+    Static { #[serde(skip)] def: rustc_hir::def_id::DefId, name: String },
     /// The function's return value.
     Caller,
     /// Nothing reads the temporary before its storage ends: the value is
@@ -37,7 +37,7 @@ pub(crate) enum Consumer {
 /// else the first use of the temporary it stores into, following plain
 /// copies and moves of it (a few steps, in order, through `goto`s and
 /// call returns). `None`: the MIR doesn't say in these terms.
-pub(crate) fn consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, String>, at: Location) -> Option<Consumer> {
+pub(crate) fn consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, rustc_hir::def_id::DefId>, at: Location) -> Option<Consumer> {
     let data = body.basic_blocks.get(at.block)?;
     match data.statements.get(at.statement_index).map(|s| &s.kind) {
         Some(StatementKind::Assign(assign)) => match &assign.1 {
@@ -65,8 +65,8 @@ fn aggregate<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option
 }
 
 /// Where a value stored into `place` at `at` goes.
-fn stored<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, String>, place: Place<'tcx>, at: Location, depth: usize) -> Option<Consumer> {
-    if let Some(name) = statics.get(&place.local).filter(|_| !place.projection.is_empty()) { return Some(Consumer::Static(name.clone())); }
+fn stored<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, rustc_hir::def_id::DefId>, place: Place<'tcx>, at: Location, depth: usize) -> Option<Consumer> {
+    if let Some(&def) = statics.get(&place.local).filter(|_| !place.projection.is_empty()) { return Some(Consumer::Static { def, name: tcx.def_path_str(def) }); }
     if place.local == rustc_middle::mir::RETURN_PLACE { return Some(Consumer::Caller); }
     // (Only a compiler temporary's single slot is followed: a binding the
     // student wrote is a destination the facts name.)

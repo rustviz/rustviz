@@ -142,3 +142,53 @@ pub fn rv_problems(svg: &str) -> Vec<String> {
     }
     out
 }
+
+/// A source-label selector for wording/geometry fixtures. Identity checks
+/// must use `rv_elements`, whose compiler IDs are left intact.
+pub fn labelled_elements(svg: &str) -> Vec<RvElement> {
+    let doc = roxmltree::Document::parse(svg).expect("well-formed SVG");
+    let mut elements = rv_elements(svg);
+    for (e, n) in elements.iter_mut().zip(doc.descendants().filter(|n| n.attribute("data-rv-id").is_some())) {
+        e.id = labelled_id(n);
+        e.var = n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).map(str::to_owned);
+        e.to = n.attribute("data-rv-to-label").or_else(|| n.attribute("data-rv-to")).map(str::to_owned);
+    }
+    elements
+}
+
+/// Build a readable selector from the published mark fields. No compiler
+/// ID is parsed to recover a source name or used to join unrelated columns.
+pub fn labelled_id(n: roxmltree::Node<'_, '_>) -> String {
+    let raw = n.attribute("data-rv-id").unwrap_or_default();
+    let token = |s: &str| s.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect::<String>();
+    let lead = if n.attribute("data-rv-kind") == Some("header") { "hdr:" } else { "" };
+    let Some(var) = n.attribute("data-rv-var") else { return raw.to_owned() };
+    let Some(rest) = raw.strip_prefix(&format!("{lead}{}", token(var))) else { return raw.to_owned() };
+    let mut selector = format!("{lead}{}", token(n.attribute("data-rv-label").unwrap_or(var)));
+    if let Some(to) = n.attribute("data-rv-to") {
+        if let Some(tail) = rest.strip_prefix(&format!(">{}", token(to))) {
+            selector += &format!(">{}{tail}", token(n.attribute("data-rv-to-label").unwrap_or(to)));
+            return selector;
+        }
+    }
+    selector += rest;
+    selector
+}
+
+/// Match a fixture's readable selector or an exact opaque identity.
+pub fn matches_id<'a, 'input: 'a>(node: impl std::borrow::Borrow<roxmltree::Node<'a, 'input>>, selector: &str) -> bool {
+    let n = *node.borrow();
+    n.attribute("data-rv-id") == Some(selector) || labelled_id(n) == selector
+}
+
+/// Prefix selection for wording/geometry fixtures, including opaque selectors.
+pub fn id_starts_with<'a, 'input: 'a>(node: impl std::borrow::Borrow<roxmltree::Node<'a, 'input>>, prefix: &str) -> bool {
+    let n = *node.borrow();
+    n.attribute("data-rv-id").is_some_and(|id| id.starts_with(prefix)) || labelled_id(n).starts_with(prefix)
+}
+
+/// Select a mark from a source-labelled fixture without interpreting its opaque ID.
+pub fn has_id(svg: &str, selector: &str, exact: bool) -> bool {
+    let doc = roxmltree::Document::parse(svg).expect("well-formed SVG");
+    doc.descendants().any(|n| if exact { matches_id(n, selector) } else { id_starts_with(n, selector) })
+}

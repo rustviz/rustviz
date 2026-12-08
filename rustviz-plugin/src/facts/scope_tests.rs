@@ -146,7 +146,7 @@ fn check_reference_join(func: &str, column: &str, expected_arms: usize) {
     with_fixture_body("reference_arm_privileges_1962", func, move |tcx, facts| {
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
         let body = &bwf.body;
-        let local = facts.bindings.columns[column][0];
+        let local = facts.bindings.locals_named(column)[0];
         let mut joins = facts.joins.iter();
         let (branch, join) = joins.next().unwrap();
         assert!(joins.next().is_none());
@@ -188,7 +188,7 @@ fn issue_1966_switch_release_belongs_to_the_selected_entry() {
     with_fixture_body("else_if_condition_row_1380", "repro", |tcx, facts| {
         use super::legs::Boundary;
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
-        let slot = facts.bindings.columns["r"][0];
+        let slot = facts.bindings.locals_named("r")[0];
         let (from, to, loan) = facts.rows.iter().flat_map(|row| &row.facts).find_map(|event| {
             let Fact::BorrowEnd { loan, .. } = event.fact else { return None };
             let Occurrence { at, successor: Some(to), .. } = event.occurrence else { return None };
@@ -216,7 +216,7 @@ fn issue_1966_switch_release_belongs_to_the_selected_entry() {
 fn issue_1966_break_cleanup_keeps_its_call_release() {
     with_fixture_body("while_let_binding_kinds", "main", |tcx, facts| {
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
-        let slot = facts.bindings.columns["a"][0];
+        let slot = facts.bindings.locals_named("a")[0];
         let points: Vec<_> = facts.scope_ends.for_place(slot, "a").iter()
             .filter_map(|end| facts.legs.cleanup_releases.get(&(slot, end.input()?))).collect();
         assert!(!points.is_empty());
@@ -238,7 +238,7 @@ fn issue_1966_shared_storage_end_keeps_both_inputs() {
     with_fixture_body("for_copy_elems_1372", "main", |tcx, facts| {
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
         let body = &bwf.body;
-        let local = facts.bindings.columns["y"][0];
+        let local = facts.bindings.locals_named("y")[0];
         let mut incoming = BTreeMap::new();
         for input in facts.legs.cleanup.values().flatten().filter(|input| input.place.local == local) {
             let at = input.effect.at;
@@ -322,7 +322,7 @@ fn scope_review_process_exit_skips_cleanup() {
 fn scope_review_return_ends_plain_argument_storage() {
     with_body("early", |tcx, facts| {
         let text = |span| tcx.sess.source_map().span_to_snippet(span).unwrap();
-        let local = facts.bindings.columns["plain"][0];
+        let local = facts.bindings.locals_named("plain")[0];
         assert!(facts.scope_ends.for_place(local, "plain").iter().any(|e|
             e.site.is_some_and(|site| text(site) == "return") && e.has_value && e.effect == ScopeDrop::Storage));
     });
@@ -331,7 +331,7 @@ fn scope_review_return_ends_plain_argument_storage() {
 #[test]
 fn scope_review_merged_effect_is_independent_of_operand_order() {
     with_body("early", |_, facts| {
-        let local = facts.bindings.columns["plain"][0];
+        let local = facts.bindings.locals_named("plain")[0];
         let mut whole = facts.scope_ends.for_place(local, "plain")[0].clone();
         whole.site = None;
         whole.effect = ScopeDrop::Whole;
@@ -738,7 +738,7 @@ fn iterator_exhaustion_preserves_the_hidden_storage_input_1884() {
             let to = release.edge.successor.unwrap();
             assert!(super::iterator_exhaustion(tcx, body, to).is_some());
             assert_eq!(release.storage.local, iterator.storage);
-            assert_ne!(release.storage.local, facts.bindings.columns["xs"][0]);
+            assert_ne!(release.storage.local, facts.bindings.locals_named("xs")[0]);
             if last_next {
                 use rustc_middle::mir::{Rvalue, StatementKind};
                 assert_eq!(release.input_at.block, iterator.next.block);
@@ -927,7 +927,7 @@ fn a_process_exit_mark_reads_the_terminal_call_input() {
 fn scope_review_each_box_binding_declares_only_its_own_fields() {
     with_visitor("siblings", |v| {
         let mut seen = Vec::new();
-        for local in &v.raps.bindings.columns["p"] {
+        for local in &v.raps.bindings.locals_named("p") {
             let id = v.raps.bindings.declarations.iter().find(|(_, l)| *l == local).unwrap().0;
             let rustc_hir::Node::Pat(pat) = v.tcx.hir_node(*id) else { panic!("expected binding") };
             let mut declared = HashSet::new();
@@ -985,7 +985,7 @@ fn share_loop_drop(body: &mut rustc_middle::mir::Body<'_>) {
 #[test]
 fn scope_review_folded_continue_is_excluded_from_the_ordinary_drop() {
     with_body("folded", |tcx, facts| {
-        let s = facts.bindings.columns["s"][0];
+        let s = facts.bindings.locals_named("s")[0];
         let ends = facts.scope_ends.for_place(s, "s");
         let early = ends.iter().find(|e| e.site.is_some_and(|span|
             tcx.sess.source_map().span_to_snippet(span).is_ok_and(|text| text == "continue"))).unwrap();
@@ -1002,7 +1002,7 @@ fn scope_review_folded_continue_is_excluded_from_the_ordinary_drop() {
 #[test]
 fn scope_review_returning_helper_does_not_make_process_exit_unwind() {
     with_body("forwarded_exit", |_, facts| {
-        let local = facts.bindings.columns["text"][0];
+        let local = facts.bindings.locals_named("text")[0];
         assert!(facts.scope_ends.for_place(local, "text").is_empty());
     });
 }
@@ -1015,7 +1015,7 @@ fn note_review_distinguishes_deref_coercion_from_the_written_borrow() {
         let owner = facts.def_id.expect_local();
         let body = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, owner).body;
         let spelling = super::borrow_spelling::BorrowSpelling::collect(tcx, owner);
-        let s = facts.bindings.columns["s"][0];
+        let s = facts.bindings.locals_named("s")[0];
         let mut written = Vec::new();
         for (block, data) in body.basic_blocks.iter_enumerated() {
             for (statement_index, st) in data.statements.iter().enumerate() {
@@ -1038,7 +1038,7 @@ fn note_review_match_ergonomics_inserts_a_field_borrow() {
         let owner = facts.def_id.expect_local();
         let body = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, owner).body;
         let spelling = super::borrow_spelling::BorrowSpelling::collect(tcx, owner);
-        let inferred = facts.bindings.columns["inferred"][0];
+        let inferred = facts.bindings.locals_named("inferred")[0];
         let mut checked = 0;
         for (block, data) in body.basic_blocks.iter_enumerated() {
             for (statement_index, st) in data.statements.iter().enumerate() {
@@ -1162,7 +1162,7 @@ fn reference_liveness_follows_rustc_liveness() {
     with_fixture_body("static_basic", "main", |tcx, facts| {
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
         let body = &bwf.body;
-        let slot = facts.bindings.columns["s"][0];
+        let slot = facts.bindings.locals_named("s")[0];
         // rustc: `s` is live right after `let s = GREETING` assigns it.
         let mut live = MaybeLiveLocals.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
         let store = body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
@@ -1179,5 +1179,67 @@ fn reference_liveness_follows_rustc_liveness() {
     with_fixture_body("known_bugs/1732_stored_loan_kinds", "slots", |_, facts| {
         let row = facts.rows.iter().find(|row| row.line == 70).expect("the push row");
         assert!(row.after.live_references.contains("q"), "q stays live while `&q` is held");
+    });
+}
+
+#[test]
+fn registered_static_columns_use_the_compilers_items() {
+    with_fixture_visitor("identity_static_columns", "main", |v| {
+        let mut definitions = HashSet::new();
+        for block in v.mir_body.basic_blocks.iter() {
+            for statement in &block.statements {
+                let rustc_middle::mir::StatementKind::Assign(assignment) = &statement.kind else { continue };
+                if let rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Constant(value)) = &assignment.1 {
+                    definitions.extend(value.check_static_ptr(v.tcx));
+                }
+            }
+        }
+        assert_eq!(definitions.len(), 2, "rustc has two independent static allocations");
+        assert_eq!(v.raps.statics.len(), definitions.len());
+        let mut hashes = BTreeSet::new();
+        for def in definitions {
+            let key = &v.raps.statics[&def];
+            let rap = &v.raps.columns[key].rap;
+            let ResourceAccessPoint::Owner(owner) = rap else { panic!("a static is an owner column") };
+            assert_eq!(owner.static_def, Some(def));
+            hashes.insert(*rap.hash());
+        }
+        assert_eq!(hashes.len(), 2, "same-spelled items must retain distinct column registrations");
+    });
+}
+
+#[test]
+fn registered_projected_columns_retain_their_exact_places() {
+    with_fixture_visitor("typed_table_columns", "sibling_columns", |v| {
+        let facts = v.facts.unwrap();
+        v.raps.record_places(facts, &mut v.row_layout);
+        for (hash, places) in &v.row_layout.column_places {
+            for place in places {
+                let column = facts.columns.iter().find(|c| c.place == *place).expect("registered MIR column");
+                if !place.projection.is_empty() {
+                    assert_eq!(facts.projected_columns.get(place), Some(&column.name));
+                }
+                assert!(v.row_layout.column_locals[hash].contains(&place.local));
+            }
+        }
+        let fields: Vec<_> = facts.projected_columns.iter().filter(|(_, name)| *name == "value.0").map(|(p, _)| p).collect();
+        assert_eq!(fields.len(), 2);
+        assert_ne!(fields[0], fields[1], "same labels do not equate sibling MIR fields");
+    });
+}
+
+#[test]
+fn a_store_through_a_reference_changes_its_compiler_lenders() {
+    with_fixture_body("typed_table_columns", "sibling_columns", |_, facts| {
+        let fields: Vec<_> = facts.columns.iter().filter(|c| c.name == "value.0").collect();
+        assert_eq!(fields.len(), 2);
+        for field in fields {
+            let root = PlaceId::local(field.place.local);
+            let mut referent = field.place.clone();
+            referent.projection.push(EndProjection::Deref);
+            let expected = vec![facts.column(&root).unwrap().name.clone(), field.name.clone()];
+            assert_eq!(draw_model::lender_columns(facts, std::iter::once(&referent)), expected);
+        }
+        assert!(draw_model::lender_columns(facts, std::iter::once(&PlaceId::local(rustc_middle::mir::RETURN_PLACE))).is_empty());
     });
 }

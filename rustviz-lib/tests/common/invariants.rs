@@ -199,6 +199,7 @@ pub const INVARIANTS: &[(&str, &str)] = &[
 struct Dot {
     id: String,
     var: String,
+    label: String,
     hash: String,
     line: u32,
     x: f64,
@@ -394,6 +395,7 @@ pub fn parse(svg: &str) -> Fig {
             "dot" => {
                 let Some(c) = n.descendants().find(|c| c.has_tag_name("circle")) else { continue };
                 fig.dots.push(Dot {
+                    label: n.attribute("data-rv-label").unwrap_or(&var).to_owned(),
                     id, var, hash,
                     identity: LoanIdentity::read(n),
                     line: a("data-rv-line").parse().unwrap_or(0),
@@ -535,7 +537,7 @@ fn contents_moved(d: &Dot) -> bool {
     // A standalone move can also describe a conditional payload move.
     // On a compound dot, look for the payload-move clause among the
     // preceding borrow and release clauses.
-    let payload = format!("{}'s ", d.var);
+    let payload = format!("{}'s ", d.label);
     d.tip.starts_with('*') || d.tip.split(" / ").any(|part| {
         let part = part.trim_start_matches("• ");
         part.starts_with('*') && part.trim_start_matches('*').starts_with(&payload)
@@ -547,7 +549,7 @@ fn contents_moved(d: &Dot) -> bool {
 /// points to out first. The move names `*b` and the assignment explains
 /// why the old Box doesn't drop the moved value.
 fn reboxes_contents(d: &Dot) -> bool {
-    d.tip.split(" / ").any(|part| part.trim_start_matches("• ").starts_with(&format!("*{}'s ", d.var)))
+    d.tip.split(" / ").any(|part| part.trim_start_matches("• ").starts_with(&format!("*{}'s ", d.label)))
         && d.tip.contains("contents were moved out earlier, so the previous Box doesn't drop them")
 }
 
@@ -556,12 +558,12 @@ fn reboxes_contents(d: &Dot) -> bool {
 /// the array's line goes on, holding the elements left. Its dot names
 /// the elements (`pair[0]'s resource is moved`).
 fn elems_moved(d: &Dot) -> bool {
-    d.tip.trim_start_matches("• ").starts_with(&format!("{}[", d.var))
+    d.tip.trim_start_matches("• ").starts_with(&format!("{}[", d.label))
         // (An element of a Box's array, `(*b)[0]`, G1: "(*b)[0]'s resource is
         // moved to first (part of b's resource)".)
         || d.tip.split(" / ").any(|part| {
             let part = part.trim_start_matches("• ");
-            part.starts_with(&format!("(*{})[", d.var)) && part.contains(&format!("(part of {}'s ", d.var))
+            part.starts_with(&format!("(*{})[", d.label)) && part.contains(&format!("(part of {}'s ", d.label))
         })
 }
 
@@ -626,7 +628,7 @@ fn payload_move(d: &Dot, restricted: bool) -> bool {
                 // (An element's or field's move the clause itself calls a
                 // part: "arr[0]'s resource is moved to a (part of arr's
                 // resource)", after a guard's borrow on one dot.)
-                || clause.contains(" is moved") && clause.contains(&format!("(part of {}'s ", d.var))
+                || clause.contains(" is moved") && clause.contains(&format!("(part of {}'s ", d.label))
                 || clause.starts_with("The pattern moves ")
                 || clause.starts_with("Move from the value inside ")
         })

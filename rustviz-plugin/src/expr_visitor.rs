@@ -374,6 +374,8 @@ impl RefData {
 #[derive(Default)]
 pub struct BodyRaps {
   pub columns: HashMap<String, RapData>,
+  /// Static registration keys are compiler items, independent of labels.
+  pub statics: HashMap<rustc_hir::def_id::DefId, String>,
   /// Explicitly registered parameters, including the wrapper of an async fn.
   pub parameters: HashMap<rustc_hir::HirId, String>,
   /// Declaration registered for the column at this point in the HIR walk.
@@ -416,9 +418,8 @@ impl BodyRaps {
   /// A member's registered owner supplies its local; no path text is parsed.
   pub(crate) fn compiler_place(&self, facts: Option<&crate::facts::BodyFacts>, name: &str) -> Option<crate::facts::PlaceId> {
     let registered = self.columns.get(name);
-    let local = self.local(name).or_else(|| registered.and_then(|r| r.rap.scope_local().or(r.local)))
-      .or_else(|| registered.filter(|r| r.rap.is_member()).and_then(|r| self.struct_locals.get(&r.rap.get_owner()).copied()))?;
-    facts?.registered_place(local, name).cloned()
+    let _ = facts;
+    registered?.rap.column_place().cloned()
   }
 
   pub(crate) fn path_loan<'a>(&'a self, rd: &RapData, loans: &'a HashMap<String, RefData>) -> Option<&'a RefData> {
@@ -451,10 +452,10 @@ impl BodyRaps {
 
   /// Freeze the walk's registered columns as compiler places for table/model consumers.
   pub(crate) fn record_places(&self, facts: &crate::facts::BodyFacts, layout: &mut crate::event_order::RowLayout) {
-    for (&hash, locals) in &layout.column_locals {
-      let Some(name) = self.column_names.get(&hash) else { continue };
-      let places = locals.iter().filter_map(|&local| facts.registered_place(local, name).cloned()).collect();
-      layout.column_places.insert(hash, places);
+    let _ = facts; // Places are recorded when columns enter the compiler boundary.
+    for places in layout.column_places.values_mut() {
+      places.sort();
+      places.dedup();
     }
     for (&hash, place) in &layout.synthetic_places {
       layout.column_places.insert(hash, vec![place.clone()]);
@@ -492,6 +493,7 @@ impl BodyRaps {
   pub fn path(&self, path: &rustc_hir::Path<'_>, tcx: &TyCtxt<'_>) -> Option<&RapData> {
     match path.res {
       Res::Local(id) => self.binding(id),
+      Res::Def(DefKind::Static { .. }, def) => self.columns.get(self.statics.get(&def)?),
       _ => self.columns.get(&path_key(path, tcx)),
     }
   }
@@ -1671,6 +1673,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       return None;
     }
     let written_place = if let ExprKind::AddrOf(_, _, place) = expr.kind { place } else { expr };
+    if let Some(def) = source.static_item {
+      let r = self.raps.get(self.raps.statics.get(&def)?)?.rap.clone();
+      return Some(if source.deref {
+        ResourceTy::Deref(r)
+      } else if source.place.projection.as_slice() == [crate::facts::EndProjection::Deref] {
+        ResourceTy::Value(r)
+      } else {
+        let label = if source.element { self.place_label(written_place, r.name()) } else { source.label.clone() };
+        ResourceTy::Index(r, label, Default::default())
+      });
+    }
     let rap = |name: &str| self.raps.place(source.local, name).or_else(|| self.raps.get(name)).map(|r| r.rap.clone());
     if let Some(through) = &source.through {
       let via = rap(through).or_else(|| rap(&source.column))?;
@@ -1923,7 +1936,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   ) {
     self.add_rap(
       ResourceAccessPoint::StaticRef(StaticRef {
-        binding: RefBinding::default(),
+        column_place: None, binding: RefBinding::default(),
         name,
         hash: self.rap_hashes as u64,
         is_mut: mutability,
@@ -1945,7 +1958,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   ) {
     self.add_rap(
       ResourceAccessPoint::MutRef(MutRef {
-        binding: RefBinding::default(),
+        column_place: None, binding: RefBinding::default(),
         name,
         hash: self.rap_hashes as u64,
         is_mut: mutability,
@@ -1994,7 +2007,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   // It doesn't make much sense that a struct should be represented any different than an owner
   // the reason for this is that in the frontend structs are visualized differently in the timeline header
   pub fn add_struct(&mut self, name: String, owner: u64, mem: bool, mutability: bool, is_copy: bool, is_plain_value: bool, interior_mut: InteriorMut, scope: usize, is_global: bool) {
-    self.add_rap(ResourceAccessPoint::Struct(Struct { local: None,
+    self.add_rap(ResourceAccessPoint::Struct(Struct { column_place: None, local: None,
       name: name,
       hash: self.rap_hashes as u64,
       owner: owner,
@@ -2014,7 +2027,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     self.add_rap_with_key(r, key, scope, is_global);
   }
 
-  fn add_rap_with_key(&mut self, mut r: ResourceAccessPoint, key: String, scope: usize, is_global: bool) {
+  pub(crate) fn add_rap_with_key(&mut self, mut r: ResourceAccessPoint, key: String, scope: usize, is_global: bool) {
     self.in_scope.push(key.clone());
     let local = self.raps.local(&key);
     let scope_owner = r.is_member().then(|| self.raps.struct_locals.get(&r.get_owner()).copied()).flatten();
@@ -2034,9 +2047,21 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       }
       _ => {}
     }
+    // The HIR walk supplies presentation labels at this compiler boundary.
+    // Resolve them within the exact declaration once; every later consumer
+    // uses the retained compiler place, including projected fields.
+    let place = r.scope_local().or(local).and_then(|local| self.body_facts?.registered_place(local, r.name()).cloned());
+    match &mut r {
+      ResourceAccessPoint::Owner(r) => r.column_place = place.clone(),
+      ResourceAccessPoint::Struct(r) => r.column_place = place.clone(),
+      ResourceAccessPoint::StaticRef(r) => r.column_place = place.clone(),
+      ResourceAccessPoint::MutRef(r) => r.column_place = place.clone(),
+      ResourceAccessPoint::Function(_) => {},
+    }
     if let Some(owner) = r.scope_local() {
       let hash = self.raps.columns.get(&key).map_or(*r.hash(), |previous| *previous.rap.hash());
       self.row_layout.column_locals.entry(hash).or_default().insert(owner);
+      if let Some(place) = place { self.row_layout.column_places.entry(hash).or_default().push(place); }
       self.raps.column_names.insert(hash, key.clone());
       if is_global { self.raps.top_level_places.insert((owner, key.clone()), scope); }
       if let Some(previous) = self.raps.columns.get(&key).filter(|rd| rd.rap.is_member()) {
@@ -5930,7 +5955,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         };
         let written_place = written_place.strip_prefix("&mut ").or_else(|| written_place.strip_prefix('&')).unwrap_or(written_place);
         let place = format!("&{}{written_place}", if *mutable { "mut " } else { "" });
-        let from = if source.string_data || source.raw_pointer || (source.through.is_none() && !source.static_item) {
+        let from = if source.string_data || source.raw_pointer || (source.through.is_none() && source.static_item.is_none()) {
           let title = crate::svg_generator::hover_messages::returned_borrow_of(
             &place, source.through.as_deref(), source.string_data, source.string_data_field.then_some(source.label.as_str()),
             source.raw_pointer, *mutable);
@@ -12221,7 +12246,7 @@ pub fn match_rhs_path(&mut self, lhs: ResourceTy, rhs: &'tcx Expr<'tcx>, evt: Ev
   // the Match arm below now unwraps `?` to its operand before
   // we get this far. If this fires, some other desugaring is
   // leaking a synthetic local — worth a look, hence the warn.
-  let rhs_key = if matches!(p.res, Res::Local(_)) || static_of_path(p).is_some() { rhs_name.clone() } else { fn_key(&rhs_name) };
+  let rhs_key = path_key(p, &self.tcx);
   match if let Res::Local(id) = p.res { self.raps.binding(id) } else { self.raps.get(&rhs_key) } {
     Some(rd) => {
       let rhs_rap = rd.rap.to_owned();

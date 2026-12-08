@@ -324,7 +324,7 @@ impl Sel {
         if m.label != self.place || !self.kind.admits(&m.kind) {
             return false;
         }
-        if self.target.as_ref().is_some_and(|t| m.to.as_deref() != Some(t.as_str())) {
+        if self.target.as_ref().is_some_and(|t| m.to_label.as_deref() != Some(t.as_str())) {
             return false;
         }
         if self.state.as_ref().is_some_and(|s| m.state.as_deref() != Some(s.as_str())) {

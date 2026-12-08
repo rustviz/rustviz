@@ -2026,7 +2026,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         // (A value the fact layer gives to a compiler temporary: where the
         // MIR takes it, `Consumer`.)
         let consumed = consumer.as_ref();
-        let class = if matches!(consumed, Some(Consumer::Static(_))) { "store" } else { transfer };
+        let class = if matches!(consumed, Some(Consumer::Static { .. })) { "store" } else { transfer };
         let Some(f) = endpoint(from) else {
             // (A compiler temporary's own value: a call's result or an
             // expression's, which the result and store censuses state.)
@@ -2038,7 +2038,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             continue
         };
         let t = match consumed {
-            Some(Consumer::Static(name)) => Some(crate::expr_visitor_utils::display_text(name)),
+            Some(Consumer::Static { name, .. }) => Some(crate::expr_visitor_utils::display_text(name)),
             Some(Consumer::Caller) => Some("<caller>".to_owned()),
             Some(Consumer::Call(callee)) => endpoint(&format!("{callee}()")),
             _ => endpoint(to),

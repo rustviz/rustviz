@@ -1037,9 +1037,9 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             if let Rvalue::Use(Operand::Move(source)) = &a.1 {
                 if !tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty)) {
                     let prefix = PlaceId::new(tcx, dest);
-                    for ((local, column), places) in &facts.projected_columns {
-                        if *local != dest.local { continue; }
-                        for p in places {
+                    for (p, column) in &facts.projected_columns {
+                        if p.local != dest.local { continue; }
+                        {
                             if p.projection.len() <= prefix.projection.len() || !p.projection.starts_with(&prefix.projection) { continue; }
                             let Some(target) = mir_place(tcx, body, p) else { continue };
                             let suffix = &target.projection[dest.projection.len()..];

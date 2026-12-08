@@ -243,6 +243,8 @@ struct Logo {
 
 #[derive(Debug, Clone, Default)]
 pub struct Geo {
+    /// Display metadata for fixture selectors; all geometry joins use raw IDs.
+    labels: std::collections::BTreeMap<String, String>,
     segs: Vec<Seg>,
     dots: Vec<Dot>,
     arrows: Vec<Arrow>,
@@ -379,6 +381,9 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
     let sites = |n: roxmltree::Node| -> Vec<String> { ["data-rv-from-site", "data-rv-to-site", "data-rv-site"].iter().flat_map(|k| n.attribute(*k).unwrap_or("").split_whitespace()).map(str::to_owned).collect::<Vec<_>>() };
     for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
         let a = |k: &str| n.attribute(k).unwrap_or("").to_owned();
+        if let (Some(id), Some(label)) = (n.attribute("data-rv-var"), n.attribute("data-rv-label")) {
+            g.labels.insert(id.to_owned(), label.to_owned());
+        }
         let id = a("data-rv-id");
         let base = id.split('/').next().unwrap_or("").to_owned();
         let hash = n.attribute("data-hash")
@@ -507,21 +512,25 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
 }
 
 impl Geo {
+    fn selected_label(&self, identity: &str, selector: &str) -> bool {
+        identity == selector || self.labels.get(identity).is_some_and(|label| label == selector)
+    }
+
     /// Centre-line endpoints and code-panel arm rows, in drawing order.
     pub fn branch_segments<'a>(&'a self, var: &'a str) -> impl Iterator<Item = (Pt, Pt, Option<&'a str>)> + 'a {
-        self.segs.iter().filter(move |s| !s.main && s.var == var)
+        self.segs.iter().filter(move |s| !s.main && self.selected_label(&s.var, var))
             .map(|s| (s.a, s.b, s.arm_rows.as_deref()))
     }
 
     /// Centre-line endpoints of branch (lane) segments in the given state.
     pub fn branch_segments_in<'a>(&'a self, var: &'a str, state: &'a str) -> impl Iterator<Item = (Pt, Pt)> + 'a {
-        self.segs.iter().filter(move |s| !s.main && s.var == var && s.state == state)
+        self.segs.iter().filter(move |s| !s.main && self.selected_label(&s.var, var) && s.state == state)
             .map(|s| (s.a, s.b))
     }
 
     /// Centre-line endpoints of main column segments in the given state.
     pub fn main_segments<'a>(&'a self, var: &'a str, state: &'a str) -> impl Iterator<Item = (Pt, Pt)> + 'a {
-        self.segs.iter().filter(move |s| s.main && s.var == var && s.state == state)
+        self.segs.iter().filter(move |s| s.main && self.selected_label(&s.var, var) && s.state == state)
             .map(|s| (s.a, s.b))
     }
 
@@ -536,7 +545,7 @@ impl Geo {
         matches_tip: impl Fn(&str) -> bool,
     ) -> bool {
         self.arrows.iter().any(|a| {
-            a.var == var && a.to == to && a.line == line && matches_tip(&a.tip)
+            self.selected_label(&a.var, var) && self.selected_label(&a.to, to) && a.line == line && matches_tip(&a.tip)
                 && a.pieces.first().is_some_and(|&(start, _)| len(start, from) <= ARROW_REACH)
                 && a.head.is_some_and(|head| len(head, target) <= ARROW_REACH)
         })
@@ -565,7 +574,7 @@ impl Geo {
     /// Straight shaft pieces and hop chords must stay on the event row.
     pub fn arrow_stays_on_row(&self, var: &str, to: &str, line: &str, event: &str, crossed: &[&str]) -> bool {
         self.arrows.iter().any(|a| {
-            if a.var != var || a.to != to || a.line != line || a.event != event {
+            if !self.selected_label(&a.var, var) || !self.selected_label(&a.to, to) || a.line != line || a.event != event {
                 return false;
             }
             let Some((source, target)) = self.endpoint_dots(a) else { return false };
@@ -577,8 +586,8 @@ impl Geo {
                 && a.path_points().all(|(x, y)| (left - 0.01..=right + 0.01).contains(&x) && (y - row).abs() <= 15.0)
                 && crossed.iter().all(|col| a.hops.iter().any(|hop| {
                     let center = mid(hop.chord.0, hop.chord.1);
-                    self.dots.iter().any(|d| d.var == *col && d.line == line && near((d.x, d.y), center))
-                        || self.segs.iter().any(|s| !s.main && s.var == *col
+                    self.dots.iter().any(|d| self.selected_label(&d.var, col) && d.line == line && near((d.x, d.y), center))
+                        || self.segs.iter().any(|s| !s.main && self.selected_label(&s.var, col)
                             && off_piece(center, s.a, s.b) <= TOL)
                 }))
         })
@@ -590,10 +599,10 @@ impl Geo {
     /// where borrowck ends the loan; it never ends above it.)
     pub fn return_clears_off_row_legs(&self, var: &str, to: &str, line: &str, branch: &str) -> bool {
         self.arrows.iter().any(|a| {
-            if a.var != var || a.to != to || a.line != line || a.event != "static_die" { return false }
+            if !self.selected_label(&a.var, var) || !self.selected_label(&a.to, to) || a.line != line || a.event != "static_die" { return false }
             let Some((source, target)) = self.endpoint_dots(a) else { return false };
             if target.y < source.y { return false }
-            let mut legs = self.segs.iter().filter(|s| !s.main && s.var == branch).peekable();
+            let mut legs = self.segs.iter().filter(|s| !s.main && self.selected_label(&s.var, branch)).peekable();
             legs.peek().is_some() && legs.all(|s| a.pieces.iter().all(|&(p, q)| {
                 if p.1 == source.y || p.1 != q.1 || s.a.1 == s.b.1 { return true }
                 let t = (p.1 - s.a.1) / (s.b.1 - s.a.1);
@@ -606,7 +615,7 @@ impl Geo {
     /// Keep every route between the columns it connects, with room for a
     /// short head approach from the far side.
     pub fn arrows_stay_between_columns(&self, from: &str, to: &str, line: &str, jog: f64) -> bool {
-        let mut arrows = self.arrows.iter().filter(|a| a.var == from && a.to == to && a.line == line).peekable();
+        let mut arrows = self.arrows.iter().filter(|a| self.selected_label(&a.var, from) && self.selected_label(&a.to, to) && a.line == line).peekable();
         arrows.peek().is_some() && arrows.all(|a| {
             let Some((source, target)) = self.endpoint_dots(a) else { return false };
             let span = (source.x.min(target.x) - jog)..=(source.x.max(target.x) + jog);
@@ -655,7 +664,7 @@ impl Geo {
                 }
             }
         }
-        for gap in self.gaps.iter().filter(|gap| gap.leg.is_empty() == trunk && column.is_none_or(|var| gap.column == var)) {
+        for gap in self.gaps.iter().filter(|gap| gap.leg.is_empty() == trunk && column.is_none_or(|var| self.selected_label(&gap.column, var))) {
             let (start, end) = gap.ends;
             let marked = |y: f64| self.dots.iter().any(|dot| dot.hash == gap.hash && (dot.y - y).abs() <= TOL
                 && ((dot.x - gap.x).abs() <= TOL || gap.x.is_nan() || !trunk && is_fork_or_join(dot)));
@@ -666,7 +675,7 @@ impl Geo {
                 result.dot_gaps.push(format!("{} {} {}", gap.column, gap.leg, gap.between));
             }
         }
-        for s in self.segs.iter().filter(|s| s.main == trunk && !s.imaginary && column.is_none_or(|var| s.var == var)) {
+        for s in self.segs.iter().filter(|s| s.main == trunk && !s.imaginary && column.is_none_or(|var| self.selected_label(&s.var, var))) {
             // (An inactive arm's gray stretch, `inactive_arm`, says only
             // which arm the rows are for: no state, so no cell to come from.)
             // (Its ends are still checked below.)

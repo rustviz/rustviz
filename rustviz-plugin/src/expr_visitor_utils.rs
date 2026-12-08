@@ -489,6 +489,11 @@ pub fn path_name(p: &Path, tcx: &TyCtxt) -> String {
 }
 
 /// The `static` item a path names, if it names one.
+/// Serialization key at the legacy HIR registry boundary, derived only from DefId.
+pub(crate) fn static_key(def: rustc_hir::def_id::DefId) -> String {
+  format!("static {}:{}", def.krate.as_u32(), def.index.as_u32())
+}
+
 pub fn static_of_path(p: &Path) -> Option<rustc_hir::def_id::DefId> {
   match p.res {
     Res::Def(rustc_hir::def::DefKind::Static { .. }, def_id) => Some(def_id),
@@ -652,7 +657,8 @@ pub fn path_key(p: &Path, tcx: &TyCtxt) -> String {
   match p.res {
     // A local's own name, `s₂` for a second `let s` (`binding_name`).
     // A static's column is keyed like a variable (#690).
-    Res::Local(_) | Res::Def(rustc_hir::def::DefKind::Static { .. }, _) => path_name(p, tcx),
+    Res::Local(_) => path_name(p, tcx),
+    Res::Def(rustc_hir::def::DefKind::Static { .. }, def) => static_key(def),
     _ => fn_key(&path_name(p, tcx)),
   }
 }

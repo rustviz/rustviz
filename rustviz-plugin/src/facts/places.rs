@@ -114,9 +114,7 @@ impl<'tcx> Names<'tcx> {
         }
         // Longest alias first, so the most specific one names a place.
         aliases.sort_by_key(|(p, _, _)| std::cmp::Reverse(p.projection.len()));
-        for (local, name) in bindings.locals.iter() {
-            bindings.columns.entry(name.clone()).or_default().push(*local);
-        }
+        bindings.columns.extend(bindings.locals.keys().copied().map(super::PlaceId::local));
         Names { bindings, aliases }
     }
 

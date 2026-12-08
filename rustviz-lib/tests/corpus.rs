@@ -32485,7 +32485,7 @@ fn unreachable_closure_preserves_enclosing_facts_1935() {
 fn unreachable_binding_is_dashed_to_its_lexical_scope_end_1935() {
     let timeline = run_with_local_backend("unreachable_scope_1935").timeline_panel_string();
     let doc = roxmltree::Document::parse(&timeline).unwrap();
-    let column = || doc.descendants().filter(|n| n.attribute("data-rv-var") == Some("b"));
+    let column = || doc.descendants().filter(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("b"));
     // D15: the binding is in a dead else; b has a header and nothing else (no line, dot or dashed stretch).
     assert!(!column().any(|n| matches!(n.attribute("data-rv-kind"), Some("line" | "dot" | "branch_line"))));
 }
@@ -32547,7 +32547,7 @@ fn let_else_slice_binding_is_on_the_success_continuation_1934() {
     let borrower = rv_elements(&timeline, "x@L3:dot:");
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let failure = doc.descendants().find(|n|
-        n.attribute("data-rv-id") == Some("v@L3:dot:static_lend+static_reacquire+exit_path_drop"))
+        common::svg::matches_id(n, "v@L3:dot:static_lend+static_reacquire+exit_path_drop"))
         .and_then(|n| n.descendants().find(|c| c.has_tag_name("circle"))).expect("v's drop on the failed edge");
     let failure_x: f64 = failure.attribute("cx").unwrap().parse().unwrap();
     let failure_y: f64 = failure.attribute("cy").unwrap().parse().unwrap();
@@ -32565,7 +32565,7 @@ fn let_else_slice_binding_is_on_the_success_continuation_1934() {
 #[test]
 fn let_else_binding_lifeline_skips_failure_body_1935() {
     let timeline = run_with_local_backend("unreachable_let_else_1935").timeline_panel_string();
-    let elements = common::svg::rv_elements(&timeline);
+    let elements = common::svg::labelled_elements(&timeline);
     let x: Vec<_> = elements.iter().filter(|e| e.var.as_deref() == Some("x") && e.kind == "line").collect();
     // D15: the whole let-else sits in the dead else of `if true`; x is never bound at runtime, so no line
     // (and none across the failure body's rows) is drawn for it.
@@ -32589,7 +32589,7 @@ fn preexisting_loan_ends_on_failed_let_else_path_1935() {
 #[test]
 fn unreachable_return_keeps_normal_scope_end_1935() {
     let timeline = run_with_local_backend("unreachable_return_after_break_1935").timeline_panel_string();
-    let elements = common::svg::rv_elements(&timeline);
+    let elements = common::svg::labelled_elements(&timeline);
     // The constant switch takes the labeled break and reaches the normal
     // MIR drops at the function's closing brace.
     for owner in ["b", "v"] {
@@ -32657,7 +32657,7 @@ fn closure_break_ends_the_owned_segment_1909() {
     // The constant switch skips the fallback at runtime, but rustc
     // checks that edge, where the call was skipped and c remains owned.
     let checked: Vec<_> = doc.descendants().filter(|node|
-        node.attribute("data-rv-kind") == Some("line") && node.attribute("data-rv-var") == Some("c")
+        node.attribute("data-rv-kind") == Some("line") && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("c")
             && node.attribute("data-rv-state") == Some("full_privilege")
             && node.attribute("data-rv-line-end").and_then(|end| end.parse::<usize>().ok()).is_some_and(|end| end > 5))
         .collect();
@@ -32831,7 +32831,7 @@ fn completed_block_binding_reads_later_mir_on_the_same_row_1909() {
         "s's resource is mutably borrowed by r", "s is the owner");
     let timeline = run_with_local_backend("issue_1909_review_binding").timeline_panel_string();
     // Rustc rejects a read on row 6 after the same-row consumption (E0382).
-    assert!(!common::svg::rv_elements(&timeline).iter().any(|e| e.kind == "line"
+    assert!(!common::svg::labelled_elements(&timeline).iter().any(|e| e.kind == "line"
         && e.var.as_deref() == Some("s") && e.state.as_deref() == Some("full_privilege")
         && e.line.as_deref().is_some_and(|start| start.parse::<usize>().unwrap() <= 5)
         && e.line_end.as_deref().is_some_and(|end| end.parse::<usize>().unwrap() > 5)));
@@ -33014,7 +33014,7 @@ fn lender_rows(tl: &str, source: &str, holder: &str) -> Vec<String> {
 #[test]
 fn aggregate_operand_issue_rows_1657() {
     let tl = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
-    let elements = common::svg::rv_elements(&tl);
+    let elements = common::svg::labelled_elements(&tl);
     // The write through q and the store into data[0] precede the loans.
     // rustc issues two distinct shared borrows of *q, one on each row.
     for (source, holder, expected) in [
@@ -33044,7 +33044,7 @@ fn aggregate_reborrow_limits_the_parent_until_last_use_1657() {
     // MIR issues &sibling on its operand and &*parent at the block's
     // tail, after *parent += 1.
     let svg = run_with_local_backend(snippet).timeline_panel_string();
-    let elements = common::svg::rv_elements(&svg);
+    let elements = common::svg::labelled_elements(&svg);
     for (var, row) in [("sibling", "58"), ("parent", "61")] {
         let rows: Vec<_> = elements.iter().filter(|e| e.kind == "arrow"
             && e.var.as_deref() == Some(var) && e.to.as_deref() == Some("later")).map(|e| e.line.as_deref()).collect();
@@ -33063,7 +33063,12 @@ fn rv_elements(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64), (f64,
     let found = rv_elements_by_id(tl, prefix);
     if found.is_empty() {
         if let Some(marks) = common::marks::legacy(tl, prefix).filter(|_| common::marks::has_compiler_ids(tl)) {
-            return marks.into_iter().map(|m| (m.id, m.tip, m.xs, m.ys)).collect();
+            let doc = roxmltree::Document::parse(tl).unwrap();
+            return marks.into_iter().map(|m| {
+                let id = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(m.id.as_str()))
+                    .map(common::svg::labelled_id).unwrap_or(m.id);
+                (id, m.tip, m.xs, m.ys)
+            }).collect();
         }
     }
     found
@@ -33080,7 +33085,7 @@ fn rv_elements_by_id(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64),
         out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
     };
     let mut out = Vec::new();
-    for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(prefix))) {
+    for n in doc.descendants().filter(|n| common::svg::labelled_id(*n).starts_with(prefix)) {
         let (mut xs, mut ys) = (Vec::new(), Vec::new());
         for d in n.descendants() {
             let num = |k: &str| d.attribute(k).and_then(|a| a.parse::<f64>().ok());
@@ -33094,7 +33099,7 @@ fn rv_elements_by_id(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64),
         }
         let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
         let tip = n.attribute("data-tooltip-text").map(|t| plain(&common::contract::expand_lead_in(t))).unwrap_or_default();
-        out.push((n.attribute("data-rv-id").unwrap().to_owned(), tip, range(&xs), range(&ys)));
+        out.push((common::svg::labelled_id(n), tip, range(&xs), range(&ys)));
     }
     out
 }
@@ -33315,10 +33320,10 @@ fn imaginary_else_has_its_own_leg_1873() {
 
 fn assert_imaginary_leg_endpoints(timeline: &str, var: &str, arm: &str, fork_row: usize) -> f64 {
     let doc = roxmltree::Document::parse(timeline).unwrap();
-    let same_arm = |n: &roxmltree::Node<'_, '_>| n.attribute("data-rv-var") == Some(var)
+    let same_arm = |n: &roxmltree::Node<'_, '_>| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var)
         && n.ancestors().any(|a| a.attribute("data-rv-arm-start") == Some(arm));
     let num = |n: roxmltree::Node<'_, '_>, key: &str| n.attribute(key).unwrap().parse::<f64>().unwrap();
-    let find = |id: &str| doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id))
+    let find = |id: &str| doc.descendants().find(|n| common::svg::matches_id(n, id))
         .unwrap_or_else(|| panic!("missing {id}"));
     let fork = find(&format!("{var}@L{fork_row}:dot:branch"));
     let bar = doc.descendants().find(|n| same_arm(n) && n.has_tag_name("line")
@@ -33510,7 +33515,7 @@ fn scope_exit_sites_1904() {
         &["p.taken was moved out earlier, so no resource is dropped."],
         &["remaining initialized fields", "Its resource is dropped."]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("p@L119:dot:owner_go_out_of_scope")).unwrap();
+    let dot = doc.descendants().find(|n| common::svg::matches_id(n, "p@L119:dot:owner_go_out_of_scope")).unwrap();
     assert!(!dot.descendants().any(|n| n.has_tag_name("polygon")));
 }
 
@@ -33967,7 +33972,7 @@ fn one_line_arms_review_1871() {
 fn column_line_at(svg: &str, column: &str, row: usize) -> (String, Vec<String>) {
     let doc = roxmltree::Document::parse(svg).expect("well-formed timeline");
     let lines: Vec<_> = doc.descendants()
-        .filter(|n| n.attribute("data-rv-kind") == Some("line") && n.attribute("data-rv-var") == Some(column))
+        .filter(|n| n.attribute("data-rv-kind") == Some("line") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(column))
         .filter(|n| {
             let line = |key| n.attribute(key).and_then(|n| n.parse::<usize>().ok());
             line("data-rv-line").is_some_and(|start| start <= row)
@@ -34047,7 +34052,7 @@ fn drawing_oracle_probes_an_explicit_segment_on_a_tagged_row() {
     // &f on its imaginary path, so the oracle must report this marker.
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let header = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("header")
-        && n.attribute("data-rv-var") == Some("f")).unwrap();
+        && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("f")).unwrap();
     let hash = header.attribute("data-hash").unwrap();
     let x = header.attribute("x").unwrap();
     let doc = roxmltree::Document::parse(&code).unwrap();
@@ -34446,7 +34451,7 @@ fn sibling_reassignment_does_not_hide_the_live_holder_1862() {
     let svg = run_with_local_backend("reference_loan_holders_1862").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let titles: Vec<_> = doc.descendants()
-        .filter(|n| n.attribute("data-rv-kind") == Some("branch_line") && n.attribute("data-rv-var") == Some("r"))
+        .filter(|n| n.attribute("data-rv-kind") == Some("branch_line") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("r"))
         .filter(|n| n.attribute("data-rv-line-end") == Some("13"))
         .flat_map(|n| timeline_tooltips(&svg[n.range()])).collect();
     // (lfK, K2: resolved. r@L11-13 named m as the borrower through L13, but
@@ -35671,7 +35676,7 @@ fn branch_columns_start_and_stop_at_their_marks() {
         let timeline = run_with_local_backend(name).timeline_panel_string();
         for id in ids {
             assert!(
-                timeline.contains(&format!("data-rv-id=\"{}", id)),
+                common::svg::has_id(&timeline, id, false),
                 "{}: no element {}", name, id
             );
             if id.contains(":reference_ended") {
@@ -35841,24 +35846,12 @@ fn branches_that_diverge_stop_short() {
 /// in a timeline panel, with the state each names
 /// (`r@L5-7:line:partial_privilege` gives `("line", "partial_privilege")`).
 fn ref_line_states(svg: &str, var: &str) -> Vec<(String, String)> {
-    let prefix = format!("data-rv-id=\"{}@L", var);
-    let mut out = Vec::new();
-    for (i, _) in svg.match_indices(&prefix) {
-        let rest = &svg[i + prefix.len()..];
-        let id = &rest[..rest.find('"').unwrap_or(0)];
-        let mut parts = id.split(':');
-        let (_rows, kind, state) = (parts.next(), parts.next(), parts.next());
-        if let (Some(kind), Some(state)) = (kind, state) {
-            if matches!(kind, "line" | "branch_line" | "bracket") {
-                let state = state.split(['/', '#']).next().unwrap_or(state).trim_end_matches("_gray");
-                // (Before its first assignment, in an arm: no value yet.)
-                if !state.ends_with("_uninit") {
-                    out.push((kind.to_owned(), state.to_owned()));
-                }
-            }
-        }
-    }
-    out
+    common::svg::labelled_elements(svg).into_iter().filter(|e| e.var.as_deref() == Some(var)
+        && matches!(e.kind.as_str(), "line" | "branch_line" | "bracket"))
+        .filter_map(|e| {
+            let state = e.state?.trim_end_matches("_gray").to_owned();
+            (!state.ends_with("_uninit")).then_some((e.kind, state))
+        }).collect()
 }
 
 /// A reference's line shows what it can do through itself, which its type
@@ -35892,19 +35885,9 @@ fn reference_lines_follow_the_reference_type() {
 /// `row` to `row + 1`, from its `data-rv-id` (`p.name@L15-17:line:
 /// revoked_privilege`).
 fn line_state_at(svg: &str, var: &str, row: usize) -> Option<String> {
-    let prefix = format!("data-rv-id=\"{}@L", var);
-    for (i, _) in svg.match_indices(&prefix) {
-        let rest = &svg[i + prefix.len()..];
-        let id = &rest[..rest.find('"')?];
-        let mut parts = id.split(':');
-        let (Some(rows), Some("line"), Some(state)) = (parts.next(), parts.next(), parts.next()) else { continue };
-        let (a, b) = rows.split_once('-')?;
-        let (a, b): (usize, usize) = (a.parse().ok()?, b.parse().ok()?);
-        if a <= row && row < b {
-            return Some(state.to_owned());
-        }
-    }
-    None
+    common::svg::labelled_elements(svg).into_iter().find(|e| e.var.as_deref() == Some(var) && e.kind == "line"
+        && e.line.as_deref().and_then(|v| v.parse::<usize>().ok()).is_some_and(|a| a <= row)
+        && e.line_end.as_deref().and_then(|v| v.parse::<usize>().ok()).is_some_and(|b| row < b)).and_then(|e| e.state)
 }
 
 /// #1310: a struct (or tuple) literal whose reference field holds a copy of
@@ -36819,7 +36802,7 @@ fn nested_for_names_the_iterator_on_the_header_and_body() {
     let rv = run_with_local_backend("if_branch_nested_decls");
     let svg = rv.timeline_panel_string();
     let titles: Vec<_> = start_tags(&svg, "polygon").into_iter().filter(|tag| {
-        attr(tag, "data-rv-kind") == Some("branch_line") && attr(tag, "data-rv-var") == Some("v")
+        attr(tag, "data-rv-kind") == Some("branch_line") && attr(tag, "data-rv-label").or_else(|| attr(tag, "data-rv-var")) == Some("v")
     }).collect();
     // (sk1, single renderer: on row 10 the element n, a reference into v,
     // holds a loan of it too; after its last use (L11) only the iterator
@@ -37267,13 +37250,12 @@ fn arrow_tip_is(tips: &[String], text: &str) -> bool {
 /// every event it states (`y1@L19:dot:loan_end`, `k2@L34:dot:loan_end+move+branch_join`), so the old
 /// id's events must all be among the new id's, a die being a `loan_end` or a `hold_end` there.
 fn mark_with_events(svg: &str, id: &str) -> bool {
-    if svg.contains(&format!("data-rv-id=\"{}", id)) { return true; }
+    let elements = common::svg::labelled_elements(svg);
+    if elements.iter().any(|e| e.id.starts_with(id)) { return true; }
     let Some((head, events)) = id.split_once(":dot:") else { return false };
     let wanted: Vec<&str> = events.trim_end_matches('"').split('#').next().unwrap_or("").split('+').filter(|e| !e.is_empty()).collect();
-    let prefix = format!("data-rv-id=\"{head}:dot:");
-    svg.match_indices(&prefix).any(|(at, _)| {
-        let rest = &svg[at + prefix.len()..];
-        let new_id = rest.split('"').next().unwrap_or("");
+    let prefix = format!("{head}:dot:");
+    elements.iter().filter_map(|e| e.id.strip_prefix(&prefix)).any(|new_id| {
         let have: Vec<&str> = new_id.split('#').next().unwrap_or("").split('+').collect();
         wanted.iter().all(|want| have.contains(want) || *want == "copy" && (have.contains(&"duplicate") || have.contains(&"acquire"))
             || want.ends_with("_die") && (have.contains(&"loan_end") || have.contains(&"hold_end") || have.contains(&"borrow_end")))
@@ -38137,7 +38119,7 @@ fn one_line_arm_join_leg_starts_at_a_dot() {
         .map(|t| (num_attr(t, "cx"), num_attr(t, "cy")))
         .collect();
     let strokes: Vec<_> = start_tags(&timeline, "line").into_iter()
-        .filter(|t| attr(t, "data-rv-var") == Some("s") && attr(t, "data-rv-kind") == Some("branch_line"))
+        .filter(|t| attr(t, "data-rv-label").or_else(|| attr(t, "data-rv-var")) == Some("s") && attr(t, "data-rv-kind") == Some("branch_line"))
         .map(|t| {
             let a = (num_attr(t, "x1"), num_attr(t, "y1"));
             let b = (num_attr(t, "x2"), num_attr(t, "y2"));
@@ -38145,7 +38127,7 @@ fn one_line_arm_join_leg_starts_at_a_dot() {
         })
         .collect();
     let join_dots: Vec<_> = start_tags(&timeline, "circle").into_iter()
-        .filter(|t| attr(t, "data-rv-var") == Some("s") && attr(t, "data-rv-event") == Some("branch_join"))
+        .filter(|t| attr(t, "data-rv-label").or_else(|| attr(t, "data-rv-var")) == Some("s") && attr(t, "data-rv-event") == Some("branch_join"))
         .map(|t| (num_attr(t, "cx"), num_attr(t, "cy")))
         .collect();
     let touches = |p: (f64, f64), points: &[(f64, f64)]|
@@ -38564,7 +38546,7 @@ fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        let dot = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(mark))
+        let dot = doc.descendants().find(|node| common::svg::matches_id(node, mark))
             .and_then(|node| node.descendants().find(|child| child.has_tag_name("circle")))
             .unwrap_or_else(|| panic!("{name}: no circle for {mark}"));
         let coord = |axis| dot.attribute(axis).unwrap().parse::<f64>().unwrap();
@@ -38628,7 +38610,7 @@ fn single_mark_titles(svg: &str, kind: &str, id: &str) -> Vec<String> {
     };
     let doc = roxmltree::Document::parse(svg).unwrap();
     doc.descendants()
-        .filter(|n| n.attribute("data-rv-kind") == Some(kind) && n.attribute("data-rv-id") == Some(id))
+        .filter(|n| n.attribute("data-rv-kind") == Some(kind) && common::svg::matches_id(n, id))
         .map(|n| strip_html(n.attribute("data-tooltip-text").unwrap_or("")))
         .collect()
 }
@@ -38704,8 +38686,8 @@ fn single_parameter_field_entry_clauses_1966() {
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        let ids: Vec<_> = doc.descendants().filter_map(|n| n.attribute("data-rv-id"))
-            .filter(|id| id.starts_with(prefix)).collect();
+        let ids: Vec<_> = doc.descendants().filter(|n| common::svg::id_starts_with(n, prefix))
+            .filter_map(|n| n.attribute("data-rv-id")).collect();
         assert!(!ids.is_empty(), "{fixture}: missing {prefix}");
         for id in ids {
             for title in single_mark_titles(&svg, "dot", id) {
@@ -38846,7 +38828,7 @@ fn single_source_text_port_pins_1966() {
         let doc = roxmltree::Document::parse(svg).unwrap();
         let mut out = Vec::new();
         for node in doc.descendants() {
-            if node.attribute("data-rv-var") != Some(var) { continue; }
+            if node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) != Some(var) { continue; }
             let Some(tip) = node.attribute("data-tooltip-text") else { continue };
             if let Some(target) = line {
                 let start: usize = node.attribute("data-rv-line").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -39071,7 +39053,7 @@ fn shared_column_boundaries_follow_each_bindings_local_1966() {
     for row in ["6", "11"] {
         assert!(doc.descendants().any(|node| {
             node.attribute("data-rv-kind") == Some("line")
-                && node.attribute("data-rv-var") == Some("x")
+                && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("x")
                 && node.attribute("data-rv-line") == Some(row)
                 && node.attribute("data-rv-state") == Some("full_privilege")
         }), "the binding of x at line {row} must reach its move");
@@ -39087,7 +39069,7 @@ fn callable_receiver_span_uses_the_normal_return_1966() {
     // can take a shared reference to f and can still call it again.
     let after_first_call: Vec<_> = doc.descendants().filter(|node| {
         node.attribute("data-rv-kind") == Some("line")
-            && node.attribute("data-rv-var") == Some("f")
+            && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("f")
             && node.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| n <= 7)
             && node.attribute("data-rv-line-end").and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| n >= 8)
     }).collect();
@@ -39103,7 +39085,7 @@ fn call_borrow_ends_on_the_returning_path_1966() {
         ("rv3_closure_review", 19),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
-        let lines = common::svg::rv_elements(&svg);
+        let lines = common::svg::labelled_elements(&svg);
         // rustc accepts borrowing f again immediately after each call.
         // The None edge of arg? exits and never reaches this segment.
         let continuation: Vec<_> = lines.iter().filter(|e| e.kind == "line"
@@ -39153,14 +39135,14 @@ fn unchanged_reference_connects_at_both_fork_apexes_1966() {
     // with no split or join apexes to reach. Checked: a and b have their L7
     // dot and no fork geometry finding.
     for name in ["a", "b"] {
-        assert!(doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some(name)
+        assert!(doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(name)
             && n.attribute("data-rv-line") == Some("7")), "{name}: no L7 dot");
         assert!(common::geometry::check(&geometry).iter().all(|(check, finding)| *check != "fork-without-dot" || !finding.starts_with(&format!("{name} "))));
     }
     for name in [] as [&str; 0] {
         let apex = |event| {
             let dot = doc.descendants().find(|n| {
-                n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some(name)
+                n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(name)
                     && n.attribute("data-rv-line") == Some("7")
                     && n.attribute("data-rv-event").is_some_and(|list| list.split_whitespace().any(|e| e == event))
             }).unwrap_or_else(|| panic!("{name}: missing {event} apex"));
@@ -39316,7 +39298,7 @@ fn issue_1935_match_initializers_own_their_values_at_the_join() {
         let svg = render_cell(fixture).unwrap().timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
         assert!(doc.descendants().any(|node| {
-            node.attribute("data-rv-var") == Some(column)
+            node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some(column)
                 && node.attribute("data-rv-line") == Some(row)
                 && node.attribute("data-rv-kind") == Some("line")
                 && node.attribute("data-rv-state") == Some("full_privilege")
@@ -39384,7 +39366,7 @@ fn issue_1935_box_column_reaches_the_allocation_drop() {
     // Drop elaboration still drops the box allocation after the move of
     // *b into p.b. The move and the allocation drop have different rows.
     assert!(doc.descendants().any(|node| {
-        node.attribute("data-rv-var") == Some("b")
+        node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("b")
             && node.attribute("data-rv-kind") == Some("line")
             && node.attribute("data-rv-line") == Some("9")
             && node.attribute("data-rv-line-end") == Some("10")
@@ -39402,7 +39384,7 @@ fn issue_1935_unused_field_reborrow_ends_once() {
     // place use of h is of h.n on the failed edge of the let-else.
     let ends: Vec<_> = doc.descendants().filter(|node| {
         node.attribute("data-rv-kind") == Some("dot")
-            && node.attribute("data-rv-var") == Some("h.r")
+            && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("h.r")
             && node.attribute("data-rv-event").is_some_and(|event| {
                 event.split_whitespace().any(|word| matches!(word, "ref_die" | "static_die"))
             })
@@ -39455,7 +39437,7 @@ fn issue_1935_successful_try_keeps_the_enclosing_loan() {
     // print after ?. It accepts either write on the sibling arm.
     for field in ["p.a", "p.b"] {
         let entries: Vec<_> = doc.descendants().filter(|node| {
-            node.attribute("data-rv-var") == Some(field)
+            node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some(field)
                 // #1966 r49: the else-entry stroke may run on to L17.
                 && node.attribute("data-rv-line").is_some_and(|line| line == "16" || line.starts_with("16-"))
                 && node.attribute("data-rv-kind") == Some("branch_line")
@@ -39468,8 +39450,7 @@ fn issue_1935_successful_try_keeps_the_enclosing_loan() {
                 && matches!(node.parent().and_then(|arm| arm.attribute("data-arm-rows")), Some("16 18" | "16 19" | "16 20"))
         }).and_then(|node| node.attribute("data-rv-id"))
             // (Or the else arm's entry stroke, with no arm-rows grouping.)
-            .or_else(|| entries.iter().find(|n| n.attribute("data-rv-id")
-                .is_some_and(|id| id.starts_with(&format!("{field}@L16-17:branch_line:partial_privilege")))).and_then(|n| n.attribute("data-rv-id")))
+            .or_else(|| entries.iter().find(|n| common::svg::id_starts_with(*n, &format!("{field}@L16-17:branch_line:partial_privilege"))).and_then(|n| n.attribute("data-rv-id")))
             .unwrap_or_else(|| panic!("{field} must be shared on else entry"));
         check_review_tip(&svg, id, &[
             &format!("{field} is the owner of the resource"),
@@ -39573,7 +39554,7 @@ fn shared_row_reservations_keep_the_join_at_the_closing_brace() {
     for column in ["p", "p.a", "p.b"] {
         let joins: Vec<_> = doc.descendants().filter(|node| {
             node.attribute("data-rv-kind") == Some("dot")
-                && node.attribute("data-rv-var") == Some(column)
+                && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some(column)
                 && node.attribute("data-rv-event").is_some_and(|events| events.split_whitespace().any(|e| e == "branch_join"))
         }).collect();
         assert!(joins.iter().any(|node| node.attribute("data-rv-line") == Some("35")), "{column}: missing join at L35");
@@ -39587,7 +39568,7 @@ fn function_result_arrows_and_logos_fit_in_the_timeline() {
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let height: f64 = doc.root_element().attribute("height").unwrap().trim_end_matches("px").parse().unwrap();
     let marks = |kind| doc.descendants().filter(move |node| {
-        node.attribute("data-rv-kind") == Some(kind) && node.attribute("data-rv-to") == Some("caller")
+        node.attribute("data-rv-kind") == Some(kind) && node.attribute("data-rv-to-label").or_else(|| node.attribute("data-rv-to")) == Some("caller")
     });
     assert_eq!(marks("fn").count(), 3);
     assert_eq!(marks("arrow").count(), 3);
@@ -40577,10 +40558,11 @@ fn tooltip_of_id(timeline_svg: &str, id: &str) -> Option<String> {
 }
 
 fn tooltip_of_id_by_prefix(timeline_svg: &str, id: &str) -> Option<String> {
-    let at = timeline_svg.find(&format!("data-rv-id=\"{id}"))?;
-    let lo = timeline_svg[..at].rfind('<')?;
-    let hi = at + timeline_svg[at..].find('>')?;
-    tooltip_lines(&timeline_svg[lo..=hi]).into_iter().next().map(|l| l.join(" "))
+    let doc = roxmltree::Document::parse(timeline_svg).ok()?;
+    let n = doc.descendants().find(|n| common::svg::id_starts_with(n, id)
+        || common::svg::labelled_id(*n).starts_with(id))?;
+    let range = n.range();
+    tooltip_lines(&timeline_svg[range]).into_iter().next().map(|l| l.join(" "))
 }
 
 /// The corpus oracles and geometry checks exercise every minimized #1906
@@ -40613,7 +40595,7 @@ fn progen_1906_statement_boundaries() {
     ] {
         let name = format!("edition2024/progen_1906_{case}");
         let svg = run_with_local_backend(&name).timeline_panel_string();
-        let elements = common::svg::rv_elements(&svg);
+        let elements = common::svg::labelled_elements(&svg);
         // (Single: the stroke after a maybe-moved join says why, as the join's dot does.
         // Migrated, D39, cx-rv3-cn2w3 F1: it used to say only "can't prove that c holds a value
         // here"; `break 'blk c()` consumes c on one path, rustc E0382 "`c` moved due to this call".)
@@ -40657,7 +40639,7 @@ fn progen_1906_statement_boundaries() {
 
 /// The visible circle of an ordinary or combined drop dot.
 fn dot_xy(doc: &roxmltree::Document, id: &str) -> Option<(f64, f64)> {
-    let n = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id))?;
+    let n = doc.descendants().find(|n| common::svg::matches_id(n, id))?;
     let c = if n.has_tag_name("circle") { n } else { n.descendants().find(|d| d.has_tag_name("circle"))? };
     Some((c.attribute("cx")?.parse().ok()?, c.attribute("cy")?.parse().ok()?))
 }
@@ -40966,7 +40948,7 @@ fn progen_1906_reassignment_and_capture_titles() {
 #[test]
 fn progen_1906_no_parent_segment_over_closure_arms() {
     let svg = run_with_local_backend("edition2024/progen_1906_closure_branch").timeline_panel_string();
-    let elements = common::svg::rv_elements(&svg);
+    let elements = common::svg::labelled_elements(&svg);
     assert!(elements.iter().any(|e| e.var.as_deref() == Some("c") && e.kind == "branch_line"));
     assert!(!elements.iter().any(|e| e.var.as_deref() == Some("c") && e.kind == "line"
         && e.line.as_ref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n >= 3 && n < 9)),
@@ -41244,7 +41226,7 @@ fn assert_active_owner_title(snippet: &str, var: &str, from: usize, until: usize
             // (D39: single's arm strokes carry no data-underline-y; any non-gray arm stroke is active.)
             (kind == Some("line") || kind == Some("branch_line"))
                 && n.attribute("data-rv-part").is_none()
-                && n.attribute("data-rv-var") == Some(var)
+                && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var)
                 && !n.attribute("data-rv-state").unwrap_or("").ends_with("_gray")
                 && n.attribute("data-rv-line").and_then(|x| x.parse::<usize>().ok()).is_some_and(|x| x <= row)
                 && n.attribute("data-rv-line-end").and_then(|x| x.parse::<usize>().ok()).is_some_and(|x| row < x)
@@ -41262,7 +41244,7 @@ fn assert_active_owner_title(snippet: &str, var: &str, from: usize, until: usize
 
 fn assert_owner_title(snippet: &str, var: &str, from: usize, until: usize, state: Option<&str>, want: &str, forbidden: &str) {
     let svg = run_with_local_backend(snippet).timeline_panel_string();
-    let lines = common::svg::rv_elements(&svg);
+    let lines = common::svg::labelled_elements(&svg);
     // D39: a row with no line of `var` is skipped (single draws a column
     // only where it has a value, and a reference's line only to its last
     // use, D9), but some row of the range must have one, and every line
@@ -41476,7 +41458,7 @@ fn part_loans_restrict_the_owner_line() {
         ("1766_overwrite_sibling_field_same_row", "p", 6, "partial_privilege", "p is the owner of the resource; the borrow checker counts p.1 as immutably borrowed while h is in use", "borrowed by other"),
     ] {
         let tl = run_with_local_backend(&format!("rv3_issues/{snippet}")).timeline_panel_string();
-        let line = tl.split('<').filter(|tag| attr(tag, "data-rv-kind") == Some("line") && attr(tag, "data-rv-var") == Some(col))
+        let line = tl.split('<').filter(|tag| attr(tag, "data-rv-kind") == Some("line") && attr(tag, "data-rv-label").or_else(|| attr(tag, "data-rv-var")) == Some(col))
             .find(|tag| {
                 let number = |key| attr(tag, key).and_then(|n| n.parse::<usize>().ok());
                 number("data-rv-line").is_some_and(|lo| lo <= row) && number("data-rv-line-end").is_some_and(|hi| row < hi)
@@ -41496,7 +41478,7 @@ fn part_loans_restrict_the_owner_line() {
 fn part_loans_follow_the_drawn_arm() {
     let tl = run_with_local_backend("rv3_part_loan_arms").timeline_panel_string();
     let mut exits = Vec::new();
-    for tag in start_tags(&tl, "line").into_iter().filter(|t| attr(t, "data-rv-var") == Some("p")
+    for tag in start_tags(&tl, "line").into_iter().filter(|t| attr(t, "data-rv-label").or_else(|| attr(t, "data-rv-var")) == Some("p")
         && attr(t, "data-rv-kind") == Some("branch_line") && attr(t, "data-rv-line") == Some("5")
         && num_attr(t, "y2") > num_attr(t, "y1") && attr(t, "data-rv-state") == Some("revoked_privilege")) {
         // Join diagonals point from an arm back to the parent column.
@@ -41515,7 +41497,7 @@ fn part_loans_follow_the_drawn_arm() {
         assert!(tip.contains(field) && !tip.contains(sibling), "{tip}");
     }
     check_review_tip(&tl, "p@L5-6:line:revoked_privilege", &["the borrow checker counts p.a and p.b as mutably borrowed while r is in use"], &["borrowed by r"]);
-    let elements = common::svg::rv_elements(&tl);
+    let elements = common::svg::labelled_elements(&tl);
     for row in 13..15 {
         let stroke = elements.iter().find(|e| e.kind == "branch_line"
             && e.var.as_deref() == Some("p") && e.state.as_deref() == Some("revoked_privilege")
@@ -42089,8 +42071,8 @@ fn rv_ids_are_stable_across_runs() {
 fn rv_ids_pin_a_simple_program() {
     use common::svg::RvElement;
     let rv = run_with_local_backend("rv_element_ids");
-    let timeline = common::svg::rv_elements(&rv.timeline_panel_string());
-    let code = common::svg::rv_elements(&rv.code_panel_string());
+    let timeline = common::svg::labelled_elements(&rv.timeline_panel_string());
+    let code = common::svg::labelled_elements(&rv.code_panel_string());
     let el = |id: &str| -> RvElement {
         timeline.iter().chain(&code).find(|e| e.id == id).cloned()
             .unwrap_or_else(|| panic!("no element with data-rv-id {:?}; ids: {:#?}", id,
@@ -42133,7 +42115,10 @@ fn rv_ids_pin_a_simple_program() {
     assert_eq!((seg.kind.as_str(), seg.state, seg.line, seg.line_end),
         ("line", o("partial_privilege"), o("7"), o("8")));
     assert_eq!(el("hdr:s").kind, "header");
-    assert_eq!(el("hdr:s#2").var, o("s"));
+    let headers: Vec<_> = common::svg::rv_elements(&rv.timeline_panel_string()).into_iter()
+        .filter(|e| e.kind == "header" && e.var.as_ref().is_some_and(|id| id.starts_with("s@b"))).collect();
+    assert_eq!(headers.len(), 2);
+    assert_ne!(headers[0].var, headers[1].var);
     assert_eq!(el("code:L9"), RvElement {
         id: "code:L9".into(), kind: "code_line".into(), event: None, state: None,
         var: None, to: None, line: o("9"), line_end: None, part: None, drop: None,
@@ -42152,7 +42137,7 @@ fn rv_ids_pin_a_simple_program() {
 fn same_line_return_arrows_follow_source_order() {
     let returns = |name: &str| {
         let svg = run_with_local_backend(name).timeline_panel_string();
-        common::svg::rv_elements(&svg).into_iter()
+        common::svg::labelled_elements(&svg).into_iter()
             .filter(|e| e.kind == "arrow" && e.event.as_deref() == Some("static_die"))
             .map(|e| (e.var.unwrap(), e.to.unwrap())).collect::<Vec<_>>()
     };
@@ -43736,7 +43721,7 @@ fn reference_bracket_starts_when_the_call_result_is_initialized() {
 fn bracket_ranges(svg: &str, var: &str) -> Vec<(f64, f64)> {
     let doc = roxmltree::Document::parse(&svg).unwrap();
     doc.descendants().filter(|node| node.attribute("data-rv-kind") == Some("bracket")
-        && node.attribute("data-rv-var") == Some(var)).map(|path| {
+        && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some(var)).map(|path| {
         let d: Vec<_> = path.attribute("d").unwrap().split_whitespace().collect();
         let y = |i: usize| d[i].parse::<f64>().unwrap();
         (y(2), y(2) + y(5) + y(7) + y(10))
@@ -45799,7 +45784,7 @@ fn call_sites(tl: &str, call: &str) -> Vec<(f64, f64)> {
     let doc = roxmltree::Document::parse(tl).expect("timeline svg parses");
     rv_elements(tl, "").into_iter().filter(|(id, tip, ..)| id.contains(":call:") && tip.starts_with(call))
         .filter_map(|(id, ..)| {
-            let n = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id.as_str()))?;
+            let n = doc.descendants().find(|n| common::svg::matches_id(n, id.as_str()))?;
             Some((n.attribute("x")?.parse().ok()?, n.attribute("y")?.parse().ok()?))
         }).collect()
 }
@@ -47314,9 +47299,9 @@ fn assert_field_borrow_reaches_if_let_use(svg: &str, decision: usize, last_use_y
     let geometry = common::geometry::parse(&doc);
     // D39 / D25: migrated; the fork is found by its place, row and `branch` kind (single lists
     // the dot's kinds as `last_use+branch+mutable_lend`).
-    let fork_id = doc.descendants().filter_map(|n| n.attribute("data-rv-id"))
+    let fork_id = doc.descendants().map(common::svg::labelled_id)
         .find(|id| id.starts_with(&format!("self@L{decision}:dot:")) && id.rsplit(':').next().is_some_and(|k| k.split('+').any(|k| k == "branch")))
-        .map(str::to_string).expect("the if-let fork");
+        .expect("the if-let fork");
     let fork = dot_xy(&doc, &fork_id).expect("the if-let fork");
     assert!(geometry.main_segments("self", "full_privilege")
         .any(|(_, end)| common::geometry::near(end, fork)), "self's trunk must reach {fork_id}");
@@ -47860,9 +47845,12 @@ fn arrow_horizontal_runs(svg: &str) -> Vec<(String, f64, f64, f64)> {
 /// `arrow_horizontal_runs`, keyed by each arrow's `data-rv-id`
 /// (`f>a@L9:arrow:move`) instead of its tooltip.
 fn arrow_horizontal_runs_by_id(svg: &str) -> Vec<(String, f64, f64, f64)> {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let selectors: BTreeMap<_, _> = doc.descendants().filter_map(|n| Some((n.attribute("data-rv-id")?.to_owned(), common::svg::labelled_id(n)))).collect();
     arrow_runs_keyed(svg, |_, group| {
         let at = group.find("data-rv-id=\"").map_or(group.len(), |i| i + "data-rv-id=\"".len());
-        group[at..].split('"').next().unwrap_or("").to_string()
+        let raw = group[at..].split('"').next().unwrap_or("").replace("&gt;", ">");
+        selectors.get(&raw).cloned().unwrap_or(raw)
     })
 }
 
@@ -48158,7 +48146,7 @@ fn a_match_on_a_borrow_of_a_whole_gives_it_back_once() {
 #[test]
 fn a_closure_call_writes_the_static_it_names() {
     let rv = run_with_local_backend("closure_static_write_1203");
-    let ids: Vec<String> = common::svg::rv_elements(&rv.timeline_panel_string()).into_iter().map(|e| e.id).collect();
+    let ids: Vec<String> = common::svg::labelled_elements(&rv.timeline_panel_string()).into_iter().map(|e| e.id).collect();
     // D39: retired; a closure's body isn't traced at its call (README Limitations: closures),
     // and no mark kind of the contract requires a static's write inside one; the static is
     // never said to be dropped (single renderer)
@@ -48197,7 +48185,7 @@ fn a_try_after_an_argument_drops_what_the_argument_holds() {
     let doc = roxmltree::Document::parse(&tl).unwrap();
     for (name, line) in [("s", "14"), ("w", "17"), ("q", "18")] {
         // (Single: the dot's events are `move owner_go_out_of_scope`; its text gives the early-return path.)
-        let drops: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some(name)
+        let drops: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(name)
             && n.attribute("data-rv-line") == Some(line)
             && n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "owner_go_out_of_scope"))
             && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("early-return `?` at L"))).collect();
@@ -48323,7 +48311,7 @@ fn a_value_lent_in_one_branch_and_moved_in_another_stays_moved() {
 fn a_reassignment_that_drops_nothing_has_no_drop_triangle() {
     let svg = run_with_local_backend("tuple_self_swap_1138").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let dot = doc.descendants().find(|n| n.attribute("data-rv-var") == Some("w")
+    let dot = doc.descendants().find(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("w")
         && n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-line") == Some("35"))
         .expect("w's reassignment dot");
     assert!(!dot.descendants().any(|n| n.has_tag_name("polygon")), "no old field remains to drop");
@@ -48453,8 +48441,8 @@ fn code_panel_colours_every_variable_with_its_columns_colour() {
         hits[0]
     };
     let column_hash = |var: &str| -> String {
-        let key = format!("data-rv-id=\"hdr:{}\"", var);
-        let tag = start_tags(&tl, "text").into_iter().find(|t| t.contains(&key))
+        let tag = start_tags(&tl, "text").into_iter().find(|t|
+            attr(t, "data-rv-kind") == Some("header") && attr(t, "data-rv-label").or_else(|| attr(t, "data-rv-var")) == Some(var))
             .unwrap_or_else(|| panic!("no column header for {}", var));
         attr(tag, "data-hash").unwrap().to_owned()
     };
@@ -48546,7 +48534,7 @@ fn arrows_and_logos(svg: &str) -> (Vec<(String, String, Vec<((f64, f64), (f64, f
     let mut arrows = Vec::new();
     let mut logos = Vec::new();
     for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
-        let id = n.attribute("data-rv-id").unwrap().to_owned();
+        let id = common::svg::labelled_id(n);
         let class = |c: roxmltree::Node, k: &str| c.attribute("class").is_some_and(|v| v.split(' ').any(|v| v == k));
         match n.attribute("data-rv-kind") {
             Some("arrow") => {
@@ -48865,9 +48853,9 @@ fn branch_legs_and_joins_meet_their_dots() {
     }
     assert_eq!(bad, Vec::<String>::new());
     let dot = |tl: &str, id: &str| -> (f64, f64) {
-        let t = start_tags(tl, "circle").into_iter().find(|t| attr(t, "data-rv-id") == Some(id))
-            .unwrap_or_else(|| panic!("no dot {}", id));
-        (attr(t, "cx").unwrap().parse().unwrap(), attr(t, "cy").unwrap().parse().unwrap())
+        let doc = roxmltree::Document::parse(tl).unwrap();
+        let n = doc.descendants().find(|n| common::svg::matches_id(n, id)).unwrap_or_else(|| panic!("no dot {id}"));
+        (n.attribute("cx").unwrap().parse().unwrap(), n.attribute("cy").unwrap().parse().unwrap())
     };
     // #1294, `moves`: s's inner join (the `else if`'s, right of the outer
     // one) is above the outer one, both for the `}` on line 53.
@@ -48968,14 +48956,14 @@ fn one_line_arms_whose_arrows_overlap_get_rows_of_their_own() {
     // Q1 again: the two calls' logos on rows of their own.
     let doc = roxmltree::Document::parse(&tl).expect("timeline svg parses");
     let logo_y = |id: &str| -> f64 {
-        doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id))
+        doc.descendants().find(|n| common::svg::matches_id(n, id))
             .and_then(|n| n.attribute("y")?.parse().ok())
             .unwrap_or_else(|| panic!("no {}", id))
     };
     // (D39: single puts the two calls' logos on one row at different x,
     // beside their own columns, so they don't cover each other.)
     let logo_x = |id: &str| -> f64 {
-        doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id))
+        doc.descendants().find(|n| common::svg::matches_id(n, id))
             .and_then(|n| n.attribute("x")?.parse().ok()).unwrap_or_else(|| panic!("no {}", id))
     };
     assert!((logo_y("f>take@L73:fn:move") - logo_y("h>take@L73:fn:move")).abs() > 25.0
@@ -49237,8 +49225,8 @@ fn copy_locals_end_at_the_exit_1348() {
         ("q@L56:dot:owner_go_out_of_scope", "q@L57:dot:owner_go_out_of_scope"),
     ];
     for (at_exit, at_brace) in cases {
-        assert!(timeline.contains(&format!("data-rv-id=\"{}\"", at_exit)), "no {}", at_exit);
-        assert!(!timeline.contains(&format!("data-rv-id=\"{}\"", at_brace)), "still {}", at_brace);
+        assert!(common::svg::has_id(&timeline, at_exit, true), "no {}", at_exit);
+        assert!(!common::svg::has_id(&timeline, at_brace, true), "still {}", at_brace);
     }
     // n's end in each inner branch of `if d { return; } else { return; }`.
     // (Single: one-line undivided arms, so one dot states both returns, path-labelled.)
@@ -49271,7 +49259,7 @@ fn ended_borrow_inner_join_has_a_leg_on() {
 fn reborrowed_array_elements_stay_borrowed_with_the_array() {
     let timeline = run_with_local_backend("array_of_mut_refs_1330").timeline_panel_string();
     let ids = |prefix: &str| -> Vec<String> {
-        common::svg::rv_elements(&timeline).into_iter().map(|e| e.id).filter(|id| id.starts_with(prefix)).collect()
+        common::svg::labelled_elements(&timeline).into_iter().map(|e| e.id).filter(|id| id.starts_with(prefix)).collect()
     };
     // `let k = [a, b, c];` on line 30, k's last use on line 31.
     // `let k = [&mut *a, &mut *b];` on line 49, k's last use on line 50.
@@ -49331,7 +49319,7 @@ fn one_line_diamonds_end_brackets_at_forks_and_return_outward() {
     // #1309: which way each return's L goes from its arm's dot.
     let leftward = |tl: &str, id: &str| -> bool {
         let doc = roxmltree::Document::parse(tl).expect("timeline svg parses");
-        let g = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id))
+        let g = doc.descendants().find(|n| common::svg::matches_id(n, id))
             .unwrap_or_else(|| panic!("no arrow {id}"));
         let p: Vec<f64> = g.descendants().find(|n| n.has_tag_name("polyline")).and_then(|n| n.attribute("points"))
             .unwrap_or("").split_whitespace().filter_map(|w| w.parse().ok()).collect();
@@ -49360,7 +49348,7 @@ fn one_line_diamonds_end_brackets_at_forks_and_return_outward() {
     // moved there and whole on the other. The heads are a row apart.)
     let tip = |id: &str| -> (f64, f64) {
         let doc = roxmltree::Document::parse(&tl).expect("timeline svg parses");
-        let g = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id))
+        let g = doc.descendants().find(|n| common::svg::matches_id(n, id))
             .unwrap_or_else(|| panic!("no arrow {id}"));
         let p: Vec<f64> = g.descendants().find(|n| n.has_tag_name("polygon")).and_then(|n| n.attribute("points"))
             .unwrap_or("").split([' ', ',']).filter_map(|w| w.parse().ok()).collect();
@@ -49379,13 +49367,13 @@ fn one_line_diamonds_end_brackets_at_forks_and_return_outward() {
         ("String::new>x@L72:fn:move", "x", true), ("String::new>b@L76:fn:move", "b", true),
         ("String::from>s@L82:fn:move", "s", true),
     ] {
-        let n = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(logo))
+        let n = doc.descendants().find(|n| common::svg::matches_id(n, logo))
             .unwrap_or_else(|| panic!("no logo {logo}"));
         let (lx, ly): (f64, f64) = (n.attribute("x").unwrap().parse().unwrap(), n.attribute("y").unwrap().parse().unwrap());
         let line = &logo[logo.find('@').unwrap()..logo.find(":fn").unwrap()];
         // The arm's dot: on the logo's row, nearest to it.
         let dot = doc.descendants().filter(|c| c.has_tag_name("circle"))
-            .filter(|c| c.attribute("data-rv-id").is_some_and(|id| id.starts_with(&format!("{var}{line}:dot:"))))
+            .filter(|c| common::svg::id_starts_with(c, &format!("{var}{line}:dot:")))
             .filter_map(|c| Some((c.attribute("cx")?.parse::<f64>().ok()?, c.attribute("cy")?.parse::<f64>().ok()?)))
             .filter(|&(_, cy)| (cy + 5.0 - ly).abs() < 0.5)
             .min_by(|a, b| (a.0 - lx).abs().total_cmp(&(b.0 - lx).abs()))
@@ -49434,9 +49422,9 @@ fn one_line_diamonds_end_brackets_at_forks_and_return_outward() {
 #[test]
 fn array_of_moved_mut_params_ends_on_one_dot() {
     let tl = run_with_local_backend("array_moved_mut_params_one_end_1337").timeline_panel_string();
-    let ids: Vec<&str> = tl.split("data-rv-id=\"").skip(1).filter_map(|c| c.split('"').next()).collect();
+    let ids: Vec<String> = common::svg::labelled_elements(&tl).into_iter().map(|e| e.id).collect();
     for line in [8, 12, 17] {
-        let dots: Vec<&&str> = ids.iter().filter(|id| id.starts_with(&format!("k@L{line}:dot:")) && id.contains("mutable_die")).collect();
+        let dots: Vec<&String> = ids.iter().filter(|id| id.starts_with(&format!("k@L{line}:dot:")) && id.contains("mutable_die")).collect();
         assert_eq!(dots.len(), 1, "one end dot on line {line}: {dots:?}");
         // k contains both local reborrows and the moved reference a.
         // MIR ends the reborrows through b/c here; a's caller loan
@@ -49470,7 +49458,7 @@ fn unread_field_of_call_result_returns_at_last_use() {
             rv_elements(&tl, &format!("{lender}@L{row}:dot:")).iter().any(|(_, tip, ..)| tip.contains("no longer immutably borrowed") || tip.contains("no longer borrows"))
                 || rv_elements(&tl, &format!("{field}@L{row}:dot:")).iter().any(|(_, tip, ..)| tip.contains("is not used after this point"))
         };
-        assert!(tl.contains(&format!("data-rv-id=\"{id}\"")) || lender_end(), "missing return {id}");
+        assert!(common::svg::has_id(&tl, &format!("{id}"), true) || lender_end(), "missing return {id}");
     }
 }
 
@@ -49719,7 +49707,7 @@ fn stop_bars_are_not_under_dots() {
         check_review_tip(&tl, "s@L33-34:line:full_privilege", &["s is the owner"], &["moved"]);
     }
     for id in ["q@L7:stop_bar", "q@L15:stop_bar", "q@L22:stop_bar"] {
-        assert!(!tl.contains(&format!("data-rv-id=\"{id}\"")), "stop_bar_under_dot_1375: {id} under q's move");
+        assert!(!common::svg::has_id(&tl, &format!("{id}"), true), "stop_bar_under_dot_1375: {id} under q's move");
     }
 }
 
@@ -49768,9 +49756,8 @@ fn box_deref_write_drop_marks() {
         // b2.0 moved to s3. The remaining i32 needs no drop.
         ("b2@L18", "reassign_no_drop"),
     ] {
-        let dots: Vec<&str> = tl.match_indices(&format!("data-rv-id=\"{}:dot:", id))
-            .map(|(i, _)| { let rest = &tl[i + 12..]; &rest[..rest.find('"').unwrap()] })
-            .collect();
+        let dots: Vec<String> = common::svg::labelled_elements(&tl).into_iter().map(|e| e.id)
+            .filter(|key| key.starts_with(&format!("{id}:dot:"))).collect();
         assert_eq!(dots, vec![format!("{id}:dot:acquire+{event}").as_str()], "{id}'s dots at the write");
     }
     check_review_tip(&tl, "b2@L18:dot:acquire+reassign_no_drop", &[
@@ -49907,9 +49894,8 @@ fn exits_state_maybe_init_drops_1436() {
 #[test]
 fn box_write_in_condition_drop_marks() {
     let dots_of = |tl: &str, id: &str| -> Vec<String> {
-        tl.match_indices(&format!("data-rv-id=\"{}:dot:", id))
-            .map(|(i, _)| { let rest = &tl[i + 12..]; rest[..rest.find('"').unwrap()].to_owned() })
-            .collect()
+        common::svg::labelled_elements(tl).into_iter().map(|e| e.id)
+            .filter(|key| key.starts_with(&format!("{id}:dot:"))).collect()
     };
     let tl = run_with_local_backend("edition2024/box_write_in_condition_1391").timeline_panel_string();
     for id in ["b@L8", "b@L13", "b@L17", "b@L21"] {
@@ -49960,7 +49946,7 @@ fn branch_ref_borrow_ends() {
             assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
-            assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
+            assert!(!common::svg::has_id(&tl, id, false), "{}: unexpected {}", snippet, id);
         }
     }
 }
@@ -49999,7 +49985,7 @@ fn holder_local_ref_borrow_ends() {
             assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
-            assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
+            assert!(!common::svg::has_id(&tl, id, false), "{}: unexpected {}", snippet, id);
         }
     }
 
@@ -50134,7 +50120,7 @@ fn branch_local_ref_ends_with_scope() {
             assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
-            assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
+            assert!(!common::svg::has_id(&tl, id, false), "{}: unexpected {}", snippet, id);
         }
     }
 }
@@ -50167,7 +50153,7 @@ fn ref_arm_copy_before_scope_end() {
 #[test]
 fn reborrow_copy_in_match_arm_keeps_lender_shared() {
     let tl = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
-    let ids: Vec<String> = common::svg::rv_elements(&tl).into_iter().map(|e| e.id).collect();
+    let ids: Vec<String> = common::svg::labelled_elements(&tl).into_iter().map(|e| e.id).collect();
     for line in [17, 31, 45, 68] {
         // D39: retired; geometry (old layout): single gives the `let _r2 =
         // r;` row one dot that ends the loan (D40.2), and m's line ends
@@ -50245,7 +50231,7 @@ fn struct_field_moves_and_ends() {
                 check_review_tip(&tl, id, &["resource is dropped"], &["No resource is dropped"]);
                 continue;
             }
-            assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
+            assert!(!common::svg::has_id(&tl, id, false), "{}: unexpected {}", snippet, id);
         }
     }
     let svg = run_with_local_backend("struct_last_field_moved_in_arms_1541").timeline_panel_string();
@@ -50495,13 +50481,13 @@ fn struct_lines_after_maybe_moves_1568_1583() {
     assert_eq!(line_state_at(&svg, "g2.r", 56), None, "g2.r's line runs past g2's move");
     // (k is never used: rustc ends k.r's borrow where k is made, L39.)
     for id in ["c2.r@L31:dot:move+hold_end", "k.r@L39:dot:static_borrow+acquire"] {
-        assert!(svg.contains(&format!("data-rv-id=\"{}", id)), "copied_ref_field_end_1568: no element {}", id);
+        assert!(common::svg::has_id(&svg, id, false), "copied_ref_field_end_1568: no element {}", id);
     }
     check_review_tip(&svg, "c2.r@L31:dot:move+hold_end", &["borrow continues", "s1 stays borrowed while c.r is in use"], &["c2.r's immutable borrow ends"]);
     check_review_tip(&svg, "k.r@L39:dot:static_borrow+acquire",
         &["k.r immutably borrows a resource"],
         &["can read and write"]);
-    assert!(!svg.contains("data-rv-id=\"k.r@L42:"), "k.r's end is drawn below its column");
+    assert!(!common::svg::has_id(&svg, "k.r@L42:", false), "k.r's end is drawn below its column");
     let svg = run_with_local_backend("fields_maybe_all_moved_1583").timeline_panel_string();
     for (var, row) in [("p", 17), ("q", 28), ("w", 38), ("x", 49), ("y", 57), ("z", 64)] {
         assert_eq!(line_state_at(&svg, var, row).as_deref(), Some("full_privilege"), "{}'s line stops at the join on row {}", var, row);
@@ -50617,7 +50603,7 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
             assert!(mark_with_events(&tl, id), "{}: no {}", snippet, id);
         }
         for id in absent {
-            assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
+            assert!(!common::svg::has_id(&tl, id, false), "{}: unexpected {}", snippet, id);
         }
         // (rgap: the 1548 dots' text, for the migrated ids.)
         if snippet == "iflet_call_value_borrow_row_1548" {
@@ -50706,7 +50692,7 @@ fn try_block_drops_on_the_residual_target_1656() {
             // (D39: single tags a `?`'s exit drop `exit_path_drop`, D10.)
             n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|s| s == "owner_drop_if_try_returns" || s == "exit_path_drop"))
             && n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()) == Some(line)
-        ).filter_map(|n| n.attribute("data-rv-var")).collect();
+        ).filter_map(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var"))).collect();
         assert_eq!(owners, [variable], "conditional drops at {statement}");
     }
 }
@@ -50791,7 +50777,7 @@ fn arm_leg_no_value_yet_is_dashed_1866() {
         assert!(line_state_at(&svg, "ym", row).is_none_or(|state| state.ends_with("_uninit")),
             "ym must not appear initialized before its RHS is stored at L46");
     }
-    assert!(!svg.contains("data-rv-id=\"ym@L40-41:branch_line:full_privilege\""), "not solid");
+    assert!(!common::svg::has_id(&svg, "ym@L40-41:branch_line:full_privilege", true), "not solid");
     check_review_tip(&svg, "ym@L46:dot:acquire", &["owns a value that can hold references"], &["has no value yet"]);
 }
 
@@ -50833,7 +50819,7 @@ fn vec_element_transfers_follow_mir() {
     let svg = run_with_local_backend("known_bugs/1682_vec_macro_element_move").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
     for unbuilt in ["pv", "qv", "wv", "bv"] {
-        assert!(!svg.contains(&format!("data-rv-id=\"{unbuilt}@")), "{unbuilt} is never initialized or read");
+        assert!(!common::svg::has_id(&svg, &format!("{unbuilt}@"), false), "{unbuilt} is never initialized or read");
     }
     for src in ["panic_s", "quit_s", "wrap_s", "block_s"] {
         assert!(!tips.iter().any(|t| t.contains(&format!("Move from {src} to "))), "{src} is never evaluated");
@@ -50943,7 +50929,7 @@ fn vec_closure_cleanup_1779_walks_past_storage_dead() {
 fn fnonce_receiver_precedes_its_arguments() {
     let svg = run_with_local_backend("rv3_issues/1704_fnonce_field_and_arg_reassign").timeline_panel_string();
     for id in ["h.f@L4:dot:move", "f@L7:dot:move+acquire", "f@L8:dot:move"] {
-        assert!(svg.contains(&format!("data-rv-id=\"{id}\"")), "missing {id}");
+        assert!(common::svg::has_id(&svg, &format!("{id}"), true), "missing {id}");
     }
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("its previous resource") && t.contains("is dropped")));
@@ -51126,7 +51112,7 @@ fn drawn_clauses(timeline: &str, variable: &str, line: &str) -> Vec<(i32, i32, S
     let doc = roxmltree::Document::parse(timeline).unwrap();
     let mut dots = Vec::new();
     for dot in doc.descendants().filter(|e| e.attribute("data-rv-kind") == Some("dot")
-        && e.attribute("data-rv-var") == Some(variable) && e.attribute("data-rv-line") == Some(line)) {
+        && e.attribute("data-rv-label").or_else(|| e.attribute("data-rv-var")) == Some(variable) && e.attribute("data-rv-line") == Some(line)) {
         let circle = dot.descendants().find(|n| n.has_tag_name("circle")).unwrap();
         let x = circle.attribute("cx").unwrap().parse().unwrap();
         let y = circle.attribute("cy").unwrap().parse().unwrap();
@@ -51249,7 +51235,7 @@ fn ordered_rows_keep_the_source_read_and_the_previous_field_value() {
     let svg = rv.timeline_panel_string();
     for id in ["t>h.r@L6:arrow:static_borrow", "u>h.r@L6:arrow:static_borrow"] {
         assert!(roxmltree::Document::parse(&svg).unwrap().descendants()
-            .any(|node| node.attribute("data-rv-id") == Some(id)), "missing separate write {id}");
+            .any(|node| common::svg::matches_id(node, id)), "missing separate write {id}");
     }
     assert_drawn_sequence("closure_in_one_line_arm_1420", "_c", "25",
         // D39: retired; contract fact HOLD.R1 is stated in other words (no missing record); sole clause of this call, so it is vacuous in single mode (the fixture must still render) (single renderer)
@@ -51640,7 +51626,7 @@ fn assert_reference_ends_at_use(fixture: &str, column: &str, first: usize, last:
     let svg = run_with_local_backend(fixture).timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let mut strokes = 0;
-    for n in doc.descendants().filter(|n| n.attribute("data-rv-var") == Some(column)
+    for n in doc.descendants().filter(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(column)
         && matches!(n.attribute("data-rv-kind"), Some("line" | "branch_line" | "bracket"))) {
         let Some(start) = n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()) else { continue };
         if start < first || start > scope { continue; }
@@ -51650,7 +51636,7 @@ fn assert_reference_ends_at_use(fixture: &str, column: &str, first: usize, last:
         strokes += 1;
         // (Single: arms that don't change the column share one lane (D10), which runs to the last
         // arm's own last-use dot: the latest dot of the column inside the scope that ends a hold.)
-        let lane_end = doc.descendants().filter(|d| d.attribute("data-rv-var") == Some(column) && d.attribute("data-rv-kind") == Some("dot"))
+        let lane_end = doc.descendants().filter(|d| d.attribute("data-rv-label").or_else(|| d.attribute("data-rv-var")) == Some(column) && d.attribute("data-rv-kind") == Some("dot"))
             .filter(|d| d.attribute("data-rv-id").is_some_and(|id| id.contains("hold_end") || id.contains("last_use") || id.contains("_die")))
             .filter_map(|d| d.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()))
             .filter(|&row| row >= first && row <= scope).max().unwrap_or(last);
@@ -52280,12 +52266,12 @@ fn review_let_else_distinguishes_two_loans_of_the_same_lender() {
 fn review_let_else_returns_from_both_nested_arms() {
     let svg = render_cell("rv3_let_else_nested_ends").unwrap().timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let x = |id| doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id))
+    let x = |id| doc.descendants().find(|n| common::svg::matches_id(n, id))
         .and_then(|n| n.attribute("cx")).and_then(|c| c.parse::<f64>().ok()).unwrap();
     let fork = x("v@L4:dot:branch");
     assert!(x("v@L5:dot:static_reacquire") < fork);
     assert!(x("v@L9:dot:static_reacquire") > fork);
-    assert!(doc.descendants().all(|n| !n.attribute("data-rv-id").is_some_and(|id| id.starts_with("p>v@L10:arrow:"))));
+    assert!(doc.descendants().all(|n| !common::svg::id_starts_with(n, "p>v@L10:arrow:")));
 }
 
 #[test]
@@ -52411,7 +52397,7 @@ fn stored_call_result_keeps_each_input_loan_kind_1888() {
     // pick receives &mut p and &q. Both slots contain &String, so the
     // strings can both be read while nested keeps the result alive.
     let svg = run_with_local_backend("known_bugs/1732_stored_loan_kinds").timeline_panel_string();
-    let elements = common::svg::rv_elements(&svg);
+    let elements = common::svg::labelled_elements(&svg);
     for (source, dest) in [("q", "p"), ("p", "q")] {
         assert!(elements.iter().all(|e| e.kind != "arrow" || e.var.as_deref() != Some(source) || e.to.as_deref() != Some(dest)),
             "pick should draw no {source} to {dest} arrow");
@@ -52678,7 +52664,7 @@ fn returned_loan_has_no_slot_transfer_1898() {
     // the fixture's ptr::eq asserts hold). True: b (q) stays borrowed while
     // slot is in use (D2). jg1's F 14 root cause. (The call summaries store
     // nothing into slot: `BodyModel::tied_only`.)
-    let elements = common::svg::rv_elements(&svg);
+    let elements = common::svg::labelled_elements(&svg);
     for (from, to, row) in [("b", "slot", "39"), ("q", "slot", "54")] {
         assert!(elements.iter().all(|e| e.kind != "arrow" || e.var.as_deref() != Some(from)
             || e.to.as_deref() != Some(to) || e.line.as_deref() != Some(row)), "unexpected {from} to {to} arrow");
@@ -53217,7 +53203,7 @@ fn checked_only_joins_distinguish_initialization_from_execution_1929() {
 
 fn residual_dots<'a, 'input>(svg: &'a roxmltree::Document<'input>, variable: &str, row: &str) -> Vec<roxmltree::Node<'a, 'input>> {
     svg.descendants().filter(|node| node.attribute("data-rv-kind") == Some("dot")
-        && node.attribute("data-rv-var") == Some(variable) && node.attribute("data-rv-line") == Some(row)
+        && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some(variable) && node.attribute("data-rv-line") == Some(row)
         && node.attribute("data-rv-event").is_some_and(|events|
             events.split_whitespace().any(|event| event == "owner_drop_if_try_returns"))).collect()
 }
@@ -53493,7 +53479,7 @@ fn owner_lines_explain_a_field_loan_until_its_holder_drops_1916() {
     let else_stroke = doc.descendants().find(|node| {
         let source_row = |name| node.attribute(name).and_then(|l| l.parse::<usize>().ok());
         node.attribute("data-rv-kind") == Some("branch_line")
-            && node.attribute("data-rv-var") == Some("b")
+            && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("b")
             && node.attribute("data-rv-state") == Some("partial_privilege")
             && node.attribute("data-rv-part").is_none()
             && source_row("data-rv-line").is_some_and(|l| l <= 12)
@@ -53884,7 +53870,7 @@ fn repointed_holder_named_after_returning_arm_1884() {
 fn nested_panic_does_not_cover_sibling_break_1884() {
     let svg = run_with_local_backend("unwind_paths_1884").timeline_panel_string();
     for row in [16, 19, 23] {
-        assert!(svg.contains(&format!("r>value@L{row}:arrow:static_die")), "missing end on {row}");
+        assert!(common::svg::has_id(&svg, &format!("r>value@L{row}:arrow:static_die"), false), "missing end on {row}");
     }
 }
 
@@ -54065,7 +54051,7 @@ fn p4_reference_segments_use_mir_places_and_arm_boundaries() {
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // D39: retired; geometry (old layout): single's arm strokes carry no
     // data-underline-y hover ranges; the two stretches still exist.
-    for id in field_ids { assert!(doc.descendants().any(|n| n.attribute("data-rv-id") == Some(id)), "{id}"); }
+    for id in field_ids { assert!(doc.descendants().any(|n| common::svg::matches_id(n, id)), "{id}"); }
     assert_eq!(code_row_y(&code, "*field += 2;") - code_row_y(&code, "let field = &mut r.left;"), 60.0);
     // The reference slot stays initialized from entry through its last
     // use. The bracket promises no particular referent across the store.
@@ -54940,7 +54926,7 @@ fn shared_scope_drop_flags_follow_the_exit_operand() {
         let doc = roxmltree::Document::parse(&svg).unwrap();
         for (column, triangle) in [("pair.a", true), ("pair.b", false)] {
             let id = format!("{column}@L18:dot:owner_go_out_of_scope");
-            let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(&id)).unwrap();
+            let dot = doc.descendants().find(|n| common::svg::matches_id(n, &id)).unwrap();
             assert_eq!(dot.descendants().any(|n| n.has_tag_name("polygon")), triangle, "{id}");
         }
         return;
@@ -54958,7 +54944,7 @@ fn scope_end_of_a_lock_uses_the_targets_drop_glue() {
     let doc = roxmltree::Document::parse(&svg).unwrap();
     for (name, needs_drop) in [("m", false), ("rw", false), ("cv", false), ("sh.count", false)] {
         let id = format!("{name}@L22:dot:owner_go_out_of_scope");
-        let dot = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(&id)).unwrap();
+        let dot = doc.descendants().find(|node| common::svg::matches_id(node, &id)).unwrap();
         let (yes, no) = ("Its resource is dropped.", "This value needs no drop glue.");
         let (want, forbid) = if needs_drop { (yes, no) } else { ("goes out of scope", yes) };
         check_review_tip(&svg, &id, &[want], &[forbid]);
@@ -55020,7 +55006,7 @@ fn scope_review_array_replacement_and_remaining_range() {
         &["a[0] was moved out earlier", "only a[1..65] is dropped"], &["Any remaining initialized parts"]);
     check_review_tip(&svg, "a@L26:dot:owner_go_out_of_scope", &["No resource is dropped"], &["Any remaining initialized parts"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("a@L26:dot:owner_go_out_of_scope")).unwrap();
+    let dot = doc.descendants().find(|n| common::svg::matches_id(n, "a@L26:dot:owner_go_out_of_scope")).unwrap();
     assert!(!dot.descendants().any(|n| n.has_tag_name("polygon")));
 }
 
@@ -55073,7 +55059,7 @@ fn scope_review_partial_field_drops_have_triangles() {
     // triangle (D42: a dropped drop marker is a regression).
     for name in ["p.a", "p.q"] {
         let id = format!("{name}@L9:dot:owner_go_out_of_scope");
-        let dot = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(&id)).unwrap();
+        let dot = doc.descendants().find(|node| common::svg::matches_id(node, &id)).unwrap();
         assert!(dot.descendants().any(|node| node.has_tag_name("polygon")), "{id}");
     }
 }
@@ -55101,7 +55087,7 @@ fn p4_write_replacement_is_drawn_where_the_rhs_finishes() {
     let svg = field.timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     assert!(doc.descendants().any(|n| {
-        n.attribute("data-rv-var") == Some("p.h") && n.attribute("data-rv-line") == Some("87")
+        n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("p.h") && n.attribute("data-rv-line") == Some("87")
             && n.attribute("data-rv-event").is_some_and(|ev| ev.split_whitespace().any(|e| e == "owner_drop_at_reassign"))
             && n.attribute("data-tooltip-text").is_some_and(|tip| tip.contains("its previous resource is dropped"))
     }));
@@ -55388,7 +55374,7 @@ fn p4_loop_continuation_does_not_join_an_iteration_local() {
     let svg = rv.timeline_panel_string();
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|t| t.contains("payload goes out of scope at the end of each pass. No resource is dropped")));
-    for element in common::svg::rv_elements(&svg).into_iter().filter(|e| e.id.starts_with("payload@L19:dot:")) {
+    for element in common::svg::labelled_elements(&svg).into_iter().filter(|e| e.id.starts_with("payload@L19:dot:")) {
         assert_eq!(element.event.as_deref(), Some("owner_go_out_of_scope"), "{}", element.id);
     }
     assert!(tips.iter().any(|t| t.contains("every break comes after value gets a new resource")));
@@ -55725,7 +55711,7 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
     // (D39: migrated; the write on p's own column is p's write_through_ref
     // dot: single states the write's wording on r's dot, `write`.)
     let p_write = dots.iter().find(|(id, ..)| id.contains("write_through_ref")).expect("p's dot for the write through r");
-    let dot = doc.descendants().find(|el| el.attribute("data-rv-id") == Some(&p_write.0)).unwrap()
+    let dot = doc.descendants().find(|el| common::svg::matches_id(el, &p_write.0)).unwrap()
         .descendants().find(|el| el.has_tag_name("circle")).unwrap();
     let write_x: f64 = dot.attribute("cx").unwrap().parse().unwrap();
     let write_y: f64 = dot.attribute("cy").unwrap().parse().unwrap();
@@ -57911,7 +57897,7 @@ fn approximation_guard_note_follows_the_reachable_call() {
     // on L15. The second borrow is reached after the branch rejoins.
     assert_eq!(notes.len(), 1, "{notes:?}");
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let mark = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(&notes[0].0)).unwrap();
+    let mark = doc.descendants().find(|n| common::svg::matches_id(n, &notes[0].0)).unwrap();
     assert_eq!(mark.attribute("data-rv-var"), Some("cell"));
     assert_eq!(mark.attribute("data-rv-line"), Some("16"));
     assert!(mark.attribute("data-rv-event").is_some_and(|events|
@@ -58852,7 +58838,7 @@ fn p4_owner_review_aggregate_field_move_stays_on_its_arm() {
             let near_arm = |key| node.attribute(key).and_then(|v| v.parse::<f64>().ok())
                 .is_some_and(|v| (v - x).abs() <= 2.0);
             node.attribute("data-rv-kind") == Some("branch_line")
-                && node.attribute("data-rv-var") == Some("base")
+                && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("base")
                 && matches!(node.attribute("data-rv-part"), Some("line" | "side1"))
                 && source_row("data-rv-line").is_some_and(|l| l <= row)
                 && source_row("data-rv-line-end").is_some_and(|l| row < l)
@@ -58956,7 +58942,7 @@ fn issue_1954_inline_closure_identity_is_independent_of_display_name() {
     // two distinct closure definitions and MIR callable operands.
     for row in [7, 43] {
         let id = format!("the_inline_closure>caller@L{row}:fn:");
-        let hashes: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|v| v.starts_with(&id)))
+        let hashes: Vec<_> = doc.descendants().filter(|n| common::svg::id_starts_with(n, &id))
             .map(|n| n.attribute("data-hash").unwrap()).collect();
         assert_eq!(hashes.len(), 2, "{row}: {hashes:?}");
         assert_ne!(hashes[0], hashes[1], "{row}: {hashes:?}");
@@ -59958,7 +59944,7 @@ fn issue_1966_temporaries_start_at_their_creation() {
         check_review_tip(&svg, acquisition, &[clause], &[]);
         check_review_tip(&svg, drop_mark, &[drop_clause], &[]);
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        if doc.descendants().any(|node| node.attribute("data-rv-var") == Some("(temporary)")
+        if doc.descendants().any(|node| node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("(temporary)")
             && node.attribute("data-rv-kind") == Some("line")
             && node.attribute("data-rv-state") == Some("full_privilege_uninit")) {
             premature_columns.push(fixture);
@@ -60087,7 +60073,7 @@ fn issue_1966_arm_cleanup_reaches_the_normal_join() {
     assert!(doc.descendants().any(|node| {
         let pos = |key| node.attribute(key).and_then(|v| v.parse().ok()).unwrap_or(f64::NAN);
         node.has_tag_name("line") && node.attribute("data-rv-kind") == Some("branch_line")
-            && node.attribute("data-rv-var") == Some("value")
+            && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("value")
             && node.attribute("data-rv-state").is_some_and(|state| state.starts_with("full_privilege"))
             && common::geometry::near((pos("x1"), pos("y1")), (*x, *y))
             && common::geometry::near((pos("x2"), pos("y2")), (*join_x, *join_y))
@@ -60360,7 +60346,7 @@ fn trunk_row_plan_has_fact_cells_and_stops_at_mir_move_1966() {
     let owned: Vec<_> = geometry.main_segments("text", "full_privilege").collect();
     assert!(!owned.is_empty(), "text owns its String until the move into consume");
     let mark = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
-        && n.attribute("data-rv-var") == Some("text") && n.attribute("data-rv-event") == Some("move"))
+        && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("text") && n.attribute("data-rv-event") == Some("move"))
         .expect("text's whole-place move mark");
     let coord = |name| mark.attribute(name).unwrap().parse::<f64>().unwrap();
     let (x, y) = (coord("cx"), coord("cy"));
@@ -60427,7 +60413,7 @@ fn check_reference_brackets_1966(fixture: &str, expected: &[(&str, usize, usize)
     for &(column, ..) in expected {
         let want: Vec<_> = expected.iter().filter(|e| e.0 == column).map(|e| (e.1, e.2)).collect();
         let parts: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("bracket")
-            && n.attribute("data-rv-var") == Some(column)).collect();
+            && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(column)).collect();
         let spans: Vec<_> = parts.iter().map(|n| (
             n.attribute("data-rv-line").unwrap().parse::<usize>().unwrap(),
             n.attribute("data-rv-line-end").unwrap().parse::<usize>().unwrap(),
@@ -60493,16 +60479,16 @@ fn scrutinee_temporary_emptied_by_its_arm_ends_at_the_move_2029() {
         let timeline = run_with_local_backend(name).timeline_panel_string();
         let dots: Vec<String> = rv_elements_by_id(&timeline, dot).into_iter().map(|(_, tip, ..)| tip).collect();
         assert!(dots.iter().any(|tip| tip.contains(clause.as_str())), "{name}: no {dot} saying {clause:?}; got {dots:?}");
-        assert!(!timeline.contains(&format!("data-rv-id=\"{stroke}\"")), "{name}: {stroke} still runs on past the move");
+        assert!(!common::svg::has_id(&timeline, &format!("{stroke}"), true), "{name}: {stroke} still runs on past the move");
     }
     // (The `while let`'s `break` path held nothing: "still holds what is
     // left of its resource" was false.)
     let timeline = run_with_local_backend("temporary_scrutinee_partly_moved").timeline_panel_string();
-    assert!(!timeline.contains("data-rv-id=\"(temporary_4)@L33:dot:break_jump\""), "the break path is said to hold what is left of its resource");
+    assert!(!common::svg::has_id(&timeline, "(temporary_4)@L33:dot:break_jump", true), "the break path is said to hold what is left of its resource");
     // (Control: the `else` path of `n > 0 && let Ok(u) = res()` holds the
     // temporary until its drop at L18; its line still reaches that drop.)
     let timeline = run_with_local_backend("edition2024/temporary_let_chain_partly_moved").timeline_panel_string();
-    assert!(timeline.contains("data-rv-id=\"(temporary)@L16-18:"), "the else path's line into its drop at L18 is gone");
+    assert!(common::svg::has_id(&timeline, "(temporary)@L16-18:", false), "the else path's line into its drop at L18 is gone");
 }
 
 /// rowplan2 (rowplan's follow-up 1): a merge mark that no conditional of
@@ -60564,7 +60550,17 @@ fn corpus_row_plan_geometry(trunk: bool) {
         let svg = rv.timeline_panel_string();
         let doc = match roxmltree::Document::parse(&svg) { Ok(doc) => doc, Err(e) => return Some(Err(format!("{name}: {e}"))) };
         let geometry = common::geometry::parse(&doc);
-        let checks = if trunk { geometry.check_trunk(None) } else { geometry.check_arms(None) };
+        let mut checks = if trunk { geometry.check_trunk(None) } else { geometry.check_arms(None) };
+        // Known findings are fixture selectors; geometry above joined raw compiler identities.
+        for finding in &mut checks.connectivity {
+            for node in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
+                let raw = node.attribute("data-rv-id").unwrap();
+                if let Some(tail) = finding.strip_prefix(&format!("{raw} at ")) {
+                    *finding = format!("{} at {tail}", common::svg::labelled_id(node));
+                    break;
+                }
+            }
+        }
         let mut gaps = String::new();
         for gap in geometry.boundary_gaps() {
             if gap.kind == "DisplayMark" { continue; }
@@ -60767,7 +60763,7 @@ fn undivided_reference_runs_through_a_returning_arm_1966() {
     let geometry = common::geometry::parse(&doc);
     let dot_y = |line: &str| -> (f64, f64) {
         let dot = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
-            && n.attribute("data-rv-var") == Some("s") && n.attribute("data-rv-line") == Some(line))
+            && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("s") && n.attribute("data-rv-line") == Some(line))
             .unwrap_or_else(|| panic!("s: no dot on L{line}"));
         let c = dot.descendants().find(|n| n.has_tag_name("circle")).unwrap();
         (c.attribute("cx").unwrap().parse().unwrap(), c.attribute("cy").unwrap().parse().unwrap())
@@ -60795,7 +60791,7 @@ fn parameter_field_column_starts_at_the_signature_1966() {
     let geometry = common::geometry::parse(&doc);
     let dot = |line: &str| -> (f64, f64) {
         let dot = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
-            && n.attribute("data-rv-var") == Some("self.name") && n.attribute("data-rv-line") == Some(line))
+            && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("self.name") && n.attribute("data-rv-line") == Some(line))
             .unwrap_or_else(|| panic!("self.name: no dot on L{line}"));
         let c = dot.descendants().find(|n| n.has_tag_name("circle")).unwrap();
         (c.attribute("cx").unwrap().parse().unwrap(), c.attribute("cy").unwrap().parse().unwrap())
@@ -60952,7 +60948,7 @@ fn single_exit_path_drop_draws_its_triangle_1966() {
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        let dots: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-id") == Some(id)).collect();
+        let dots: Vec<_> = doc.descendants().filter(|n| common::svg::matches_id(n, id)).collect();
         assert!(!dots.is_empty(), "{fixture}: missing {id}");
         for dot in dots {
             assert!(dot.attribute("data-tooltip-text").is_some_and(|t| t.contains("is dropped here")), "{fixture} {id}: {:?}", dot.attribute("data-tooltip-text"));
@@ -60964,7 +60960,7 @@ fn single_exit_path_drop_draws_its_triangle_1966() {
     let svg = run_with_local_backend("arm_join_boundaries_1966").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let dots: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot")
-        && n.attribute("data-rv-var") == Some("input") && n.attribute("data-rv-line") == Some("53")).collect();
+        && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("input") && n.attribute("data-rv-line") == Some("53")).collect();
     assert!(!dots.is_empty());
     assert!(dots.iter().any(|n| n.attribute("data-tooltip-text").is_some_and(|t| t.contains("no payload remains to drop"))));
     assert!(dots.iter().all(|n| n.attribute("data-rv-drop") != Some("true")));
@@ -61489,7 +61485,7 @@ fn single_copy_and_write_contract_1966() {
         let doc = roxmltree::Document::parse(&svg).unwrap();
         let mut text = String::new();
         for node in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot")
-            && n.attribute("data-rv-var") == Some(var)
+            && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var)
             && n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()) == Some(line)) {
             if let Some(title) = node.attribute("data-tooltip-text") {
                 let mut tag = false;
@@ -62124,7 +62120,7 @@ fn single_scope_row_text(fixture: &str, row: usize, var: Option<&str>) -> String
     let doc = roxmltree::Document::parse(&svg).unwrap();
     doc.descendants().filter(|node| {
         node.attribute("data-rv-line").and_then(|r| r.parse::<usize>().ok()) == Some(row)
-            && var.is_none_or(|v| node.attribute("data-rv-var") == Some(v))
+            && var.is_none_or(|v| node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some(v))
     }).filter_map(|node| node.attribute("data-tooltip-text")).map(|tip| {
         let mut in_tag = false;
         tip.chars().filter(|c| match c {
@@ -62168,7 +62164,7 @@ fn single_scope_none_return_does_not_drop_a_string_payload() {
         assert!(!text.contains("Its resource is dropped"), "{text}");
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        assert!(!doc.descendants().any(|n| n.attribute("data-rv-var") == Some(var)
+        assert!(!doc.descendants().any(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var)
             && n.attribute("data-rv-line").and_then(|r| r.parse::<usize>().ok()) == Some(row)
             && n.attribute("data-rv-drop") == Some("true")), "{fixture}: no payload destructor runs on None");
     }
@@ -62467,7 +62463,7 @@ fn single_typed_borrows_q_occ() {
     // r.to_string(). A fork dot must not state an unconditional end.
     let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_15_fork_without_dot").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let tips: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("r@L4:dot:")))
+    let tips: Vec<_> = doc.descendants().filter(|n| common::svg::id_starts_with(n, "r@L4:dot:"))
         .filter_map(|n| n.attribute("data-rv-id")).flat_map(|id| single_mark_titles(&svg, "dot", id)).collect();
     assert!(!tips.is_empty());
     // (cx-rv3-ends1: that successor is the `if`'s, `is_empty()` true: the
@@ -63345,7 +63341,7 @@ fn hollow_arm_corners_are_connected_geop5() {
     let svg = run_with_local_backend("two_ends_nested_arm_1559").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let lines: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("line")
-        && n.attribute("data-rv-var") == Some("s") && n.attribute("class").is_some_and(|c| c.contains("hollow")))
+        && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("s") && n.attribute("class").is_some_and(|c| c.contains("hollow")))
         .map(|n| {
             let number = |key| n.attribute(key).unwrap().parse::<f64>().unwrap();
             (n.attribute("data-rv-part").unwrap_or(""), (number("x1"), number("y1")), (number("x2"), number("y2")))
@@ -63524,7 +63520,7 @@ fn single_s1_exits_and_bindings_on_existing_figures() {
     // doesn't run (L26-30).
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let row = |n: &roxmltree::Node, a: &str| n.attribute(a).and_then(|r| r.parse::<usize>().ok());
-    let partly_after: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-var") == Some("o")
+    let partly_after: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("o")
         && row(n, "data-rv-line").is_some_and(|l| (19..=30).contains(&l))
         && row(n, "data-rv-line-end").is_some_and(|l| l > 26)
         && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("Part of o was moved out")))
@@ -64426,8 +64422,8 @@ fn d44_marks_stating(svg: &str, line: usize, text: &str) -> Vec<common::marks::M
 }
 
 fn rv_mark(svg: &str, id: &str) -> Option<BTreeMap<String, String>> {
-    let at = svg.find(&format!(" data-rv-id=\"{id}\""))?;
-    let start = svg[..at].rfind('<')?;
+    let doc = roxmltree::Document::parse(svg).ok()?;
+    let start = doc.descendants().find(|n| common::svg::matches_id(n, id))?.range().start;
     let mut rest = &svg[start + 1..];
     rest = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
     let mut out = BTreeMap::new();
@@ -64573,8 +64569,7 @@ fn single_checker_uses_exact_release_loans() {
         // Mutate just this proven shared release, retaining its compiler
         // identities. The actual painted claim still has to agree.
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        let mark = doc.descendants().find(|n| n.attribute("data-rv-id")
-            .is_some_and(|id| id.starts_with(target))).expect("reviewed release mark");
+        let mark = doc.descendants().find(|n| common::svg::id_starts_with(n, target)).expect("reviewed release mark");
         let range = mark.range();
         let changed = svg[range.clone()].replace(event, &event.replace("static", "mutable"))
             .replace("immutably", "mutably").replace("shared borrow", "mutable borrow");
@@ -66321,7 +66316,7 @@ fn geob_marks(svg: &str) -> Vec<GeobMark> {
         }
         if xs.is_empty() || ys.is_empty() { continue; }
         let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-        out.push(GeobMark { id: a("data-rv-id"), var: a("data-rv-var"), kind: a("data-rv-kind"), event: a("data-rv-event"), leg: a("data-rv-leg"),
+        out.push(GeobMark { id: common::svg::labelled_id(n), var: n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or("").to_owned(), kind: a("data-rv-kind"), event: a("data-rv-event"), leg: a("data-rv-leg"),
             state: a("data-rv-state"), tip: n.attribute("data-tooltip-text").map(|t| plain(&common::contract::expand_lead_in(t))).unwrap_or_default(), xs: range(&xs), ys: range(&ys) });
     }
     out
@@ -66472,7 +66467,7 @@ fn value_flow_edges_keep_exit_and_guard_identity_geob() {
 fn b2_jumps(svg: &str, var: &str) -> Vec<(u32, u32, String)> {
     let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
     let mut out: Vec<(u32, u32, String)> = doc.descendants()
-        .filter(|n| n.attribute("data-rv-jump") == Some("true") && n.attribute("data-rv-var") == Some(var))
+        .filter(|n| n.attribute("data-rv-jump") == Some("true") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var))
         .filter_map(|n| Some((n.attribute("data-rv-line")?.parse().ok()?, n.attribute("data-rv-line-end")?.parse().ok()?,
             n.attribute("data-tooltip-text").unwrap_or("").to_owned())))
         .collect();
@@ -66582,20 +66577,12 @@ fn runs_follow_value_flow_edges_b2() {
 /// The clauses of every `{var}@L{row}:dot:…` mark of a timeline, one list
 /// per mark (markup stripped, the `• ` list bullet dropped).
 fn dot_clauses(svg: &str, var: &str, row: usize) -> Vec<Vec<String>> {
-    let prefix = format!(" data-rv-id=\"{var}@L{row}:dot:");
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(at) = svg[from..].find(&prefix) {
-        let id_start = from + at + " data-rv-id=\"".len();
-        let id = &svg[id_start..id_start + svg[id_start..].find('"').unwrap()];
-        let mark = rv_mark(svg, id).unwrap_or_else(|| panic!("no mark {id}"));
-        let raw = mark.get("data-tooltip-text").cloned().unwrap_or_default();
-        let lines = tooltip_lines(&format!("data-tooltip-text=\"{raw}\"")).into_iter().flatten()
-            .map(|l| l.trim_start_matches("• ").to_owned()).collect();
-        out.push(lines);
-        from = id_start;
-    }
-    out
+    let doc = roxmltree::Document::parse(svg).expect("timeline SVG");
+    let prefix = format!("{var}@L{row}:dot:");
+    doc.descendants().filter(|n| common::svg::id_starts_with(n, &prefix)).map(|n| {
+        tooltip_lines(&svg[n.range()]).into_iter().flatten()
+            .map(|line| line.trim_start_matches("• ").to_owned()).collect()
+    }).collect()
 }
 
 /// Task C (the single renderer): a scope end's clause belongs to the MIR
@@ -67662,7 +67649,7 @@ fn single_xc1_store_through_call_result_t003() {
     check_review_tip(&svg, "tr@L38:dot:", &["The resource tr points to is immutably borrowed by refs", "The new reference is stored in an element of refs"],
         &["borrowed by a reference"]);
     for arrow in ["t1>refs@L19:arrow:static_borrow", "tr>refs@L38:arrow:static_borrow"] {
-        assert!(svg.contains(&format!("data-rv-id=\"{arrow}\"")), "ref_copy_into_holder_1384: no {arrow}");
+        assert!(common::svg::has_id(&svg, &format!("{arrow}"), true), "ref_copy_into_holder_1384: no {arrow}");
     }
 }
 
@@ -67671,7 +67658,7 @@ fn single_xc1_returned_reference_holder_ends() {
     let svg = run_with_local_backend("return_ref_param_whole").timeline_panel_string();
     check_review_tip(&svg, "r@L12:dot:", &["r's immutable borrow ends; this is the borrow of s", "This is the last use of this reference in r"], &[]);
     check_review_tip(&svg, "s@L12:dot:", &["s's resource is no longer immutably borrowed", "r uses this borrow for the last time here"], &[]);
-    assert!(svg.contains("data-rv-id=\"r>s@L12:arrow:static_die\""), "return_ref_param_whole: no release arrow from r to s");
+    assert!(common::svg::has_id(&svg, "r>s@L12:arrow:static_die", true), "return_ref_param_whole: no release arrow from r to s");
 }
 
 #[test]
@@ -67682,7 +67669,7 @@ fn single_xc1_reference_to_call_temporary_holder_ends_1155() {
     check_review_tip(&svg, "it@L18:dot:", &["The value it points to holds the immutable borrow of v; that borrow ends with it's last use here"],
         &["it's immutable borrow ends"]);
     check_review_tip(&svg, "v@L18:dot:", &["v's resource is no longer immutably borrowed", "it uses this borrow for the last time here"], &[]);
-    assert!(svg.contains("data-rv-id=\"it>v@L18:arrow:static_die\""), "borrow_call_result_no_drop_1155: no release arrow from it to v");
+    assert!(common::svg::has_id(&svg, "it>v@L18:arrow:static_die", true), "borrow_call_result_no_drop_1155: no release arrow from it to v");
 }
 
 #[test]
@@ -67692,7 +67679,7 @@ fn single_xc1_reborrow_through_call_ends_not_the_mutable_loan_1596() {
         &["this is the borrow of data.", "data's resource is no longer"]);
     check_review_tip(&svg, "copy@L38:dot:", &["third no longer borrows the resource copy points to", "third uses this borrow for the last time here"], &[]);
     assert!(rv_elements(&svg, "data@L38:dot:").is_empty(), "1596: data stays mutably borrowed at L38 (copy carries its loan to L40)");
-    assert!(svg.contains("data-rv-id=\"third>copy@L38:arrow:static_die\"") && !svg.contains("third>data@"),
+    assert!(common::svg::has_id(&svg, "third>copy@L38:arrow:static_die", true) && !svg.contains("third>data@"),
         "1596: third releases the reborrow of *copy, never data");
 }
 
@@ -67716,9 +67703,9 @@ fn sk1_strokes(name: &str, var: &str, line: usize) -> Vec<String> {
     let covers = |id: &str| id.strip_prefix(var).and_then(|rest| rest.strip_prefix("@L")).and_then(|rest| rest.split_once(':'))
         .and_then(|(rows, _)| rows.split_once('-')).and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
         .is_some_and(|(a, b)| a <= line && line < b);
-    doc.descendants().filter(|n| n.attribute("data-rv-var") == Some(var)
+    doc.descendants().filter(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var)
             && matches!(n.attribute("data-rv-kind"), Some("line" | "branch_line" | "bracket"))
-            && n.attribute("data-rv-id").is_some_and(covers))
+            && covers(&common::svg::labelled_id(*n)))
         .filter_map(|n| n.attribute("data-tooltip-text")).map(|t| plain(&common::contract::expand_lead_in(t))).collect()
 }
 
@@ -67996,7 +67983,7 @@ fn tr3_marks(name: &str) -> Vec<(String, String, usize, String, String)> {
         out
     };
     doc.descendants().filter_map(|n| Some((
-        n.attribute("data-rv-kind")?.to_owned(), n.attribute("data-rv-var").unwrap_or("").to_owned(),
+        n.attribute("data-rv-kind")?.to_owned(), n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or("").to_owned(),
         n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0), n.attribute("data-rv-id").unwrap_or("").to_owned(),
         plain(n.attribute("data-tooltip-text")?)))).collect()
 }
@@ -68289,13 +68276,13 @@ fn arrow_end_dots(svg: &str, arrow: &str) -> Vec<(Option<String>, Option<String>
     let num = |s: &str| s.split(|c: char| c == ' ' || c == ',').filter(|t| !t.is_empty())
         .filter_map(|t| t.parse::<f64>().ok()).collect::<Vec<_>>();
     let dots: Vec<(String, String, f64, f64)> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot"))
-        .filter_map(|n| Some((n.attribute("data-rv-id")?.to_owned(), n.attribute("data-rv-var")?.to_owned(),
+        .filter_map(|n| Some((common::svg::labelled_id(n), n.attribute("data-rv-var")?.to_owned(),
             n.attribute("cx")?.parse().ok()?, n.attribute("cy")?.parse().ok()?))).collect();
     let near = |var: &str, (x, y): (f64, f64), within: f64| dots.iter().filter(|d| d.1 == var)
         .map(|d| (((d.2 - x).powi(2) + (d.3 - y).powi(2)).sqrt(), &d.0))
         .filter(|(dist, _)| *dist <= within).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id.clone());
     doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")
-        && n.attribute("data-rv-id").is_some_and(|id| id == arrow || id.strip_prefix(arrow).is_some_and(|r| r.starts_with('#'))))
+        && { let id = common::svg::labelled_id(*n); id == arrow || id.strip_prefix(arrow).is_some_and(|r| r.starts_with('#')) })
         .map(|g| {
             let shaft = g.children().find(|c| c.attribute("class") == Some("arrow-shaft")).expect("arrow shaft");
             let points = shaft.attribute("points").map(num)
@@ -68317,8 +68304,11 @@ fn arrow_end_dots(svg: &str, arrow: &str) -> Vec<(Option<String>, Option<String>
 /// cx-rv3-geoE: the arrow findings (`common::invariants`) of a fixture's
 /// single-mode timeline that name `arrow`.
 fn arrow_findings(name: &str, svg: &str, arrow: &str) -> Vec<(&'static str, String)> {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let ids: Vec<_> = doc.descendants().filter(|n| common::svg::id_starts_with(n, arrow))
+        .filter_map(|n| n.attribute("data-rv-id")).collect();
     common::invariants::check(&common::invariants::parse(svg), &read_corpus(name)).into_iter()
-        .filter(|(inv, what)| (inv.starts_with("arrow") || inv.starts_with("heads") || inv.starts_with("shaft")) && what.contains(arrow))
+        .filter(|(inv, what)| (inv.starts_with("arrow") || inv.starts_with("heads") || inv.starts_with("shaft")) && ids.iter().any(|id| what.contains(id)))
         .collect()
 }
 
@@ -69518,7 +69508,7 @@ fn cn1_census_producers_state_their_facts() {
     // (A tuple's parts go only where each field goes.)
     check_review_tip(&svg, "x>s@L25:arrow:", &["Move from x to s"], &[]);
     check_review_tip(&svg, "y>t@L25:arrow:", &["Move from y to t"], &[]);
-    assert!(!svg.contains("data-rv-id=\"right&gt;drop@L27:arrow:move\"") && !svg.contains("data-rv-id=\"right>drop@L27:arrow:move\""),
+    assert!(!common::svg::has_id(&svg, "right&gt;drop@L27:arrow:move", true) && !common::svg::has_id(&svg, "right>drop@L27:arrow:move", true),
         "right goes into the tuple's field 1, not into drop");
     // (REL.C2: a hand-off names the lender and who keeps the loan.)
     // (lfO: in plain words; the jargon "A holder stops keeping this loan live"
@@ -69694,7 +69684,7 @@ fn cn2_pin(fixture: &str, mark: &str, must: &[&str], must_not: &[&str]) {
     let rv = run_with_local_backend(fixture);
     let svg = rv.timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let tips: Vec<String> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(mark)))
+    let tips: Vec<String> = doc.descendants().filter(|n| common::svg::id_starts_with(n, mark))
         .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
     for m in must {
         assert!(tips.iter().any(|t| t.contains(m)), "{fixture} {mark}: missing {m:?} in {tips:#?}");
@@ -70107,7 +70097,7 @@ fn crfix3_census_fold_target_is_on_the_borrows_row() {
 fn geo6b1_arrows(svg: &str, prefix: &str) -> Vec<(String, String, String, Option<String>, String)> {
     let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
     doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")
-        && n.attribute("data-rv-id").is_some_and(|id| id.starts_with(prefix)))
+        && common::svg::id_starts_with(n, prefix))
         .map(|n| {
             let tip = n.attribute("data-tooltip-text").unwrap_or("");
             let mut plain = String::new();
@@ -70189,7 +70179,7 @@ fn geo6b1_distinct_effects_with_the_same_ends_are_parallel_arrows() {
 fn geo6b1_a_deref_coercion_lends_to_the_call_its_result_goes_into() {
     let svg = run_with_local_backend("edition2024/progen_1906_1127_44_event_on_dead_column").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
-    let marks: Vec<(String, String)> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L15:call:")))
+    let marks: Vec<(String, String)> = doc.descendants().filter(|n| common::svg::id_starts_with(n, "v@L15:call:"))
         .map(|n| (n.attribute("data-rv-effect").unwrap_or("").to_owned(), n.attribute("data-tooltip-text").unwrap_or("").to_owned())).collect();
     let last = marks.iter().find(|(effects, _)| effects.contains("Borrow@bb18[6]")).expect("the mark of v.last()'s deref");
     assert!(last.1.contains("passed to") && last.1.contains("last") && !last.1.contains("first"), "{marks:?}");
@@ -70671,7 +70661,7 @@ fn fdot_call_icons_sit_on_their_dots_as_rv3_draws_them() {
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        let find = |prefix: &str| doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(prefix))).collect::<Vec<_>>();
+        let find = |prefix: &str| doc.descendants().filter(|n| common::svg::id_starts_with(n, prefix)).collect::<Vec<_>>();
         let (icons, dots) = (find(icon_id), find(dot_id));
         assert_eq!((icons.len(), dots.len()), (1, 1), "{name}: one {icon_id} and one {dot_id}");
         let (icon, dot) = (icons[0], dots[0]);
@@ -70917,7 +70907,7 @@ fn lfd_hops_only_over_dots() {
     assert!(bad.is_empty(), "{bad:#?}");
     let svg = run_with_local_backend("book/c4_02_copy_tuple").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let copy = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("p>q@L3:arrow:copy")).expect("p>q copy arrow");
+    let copy = doc.descendants().find(|n| common::svg::matches_id(n, "p>q@L3:arrow:copy")).expect("p>q copy arrow");
     assert_eq!(copy.descendants().filter_map(|n| n.attribute("d")).map(|d| d.matches(" A ").count()).sum::<usize>(), 2, "p>q hops p.0's and p.1's dots");
 }
 
@@ -70929,17 +70919,17 @@ fn lfd_hops_only_over_dots() {
 fn lfd_drop_marker_on_its_column_centre() {
     let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let header = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("hdr:v")).and_then(|n| n.attribute("x")?.parse::<f64>().ok()).expect("v's header");
+    let header = doc.descendants().find(|n| common::svg::matches_id(n, "hdr:v")).and_then(|n| n.attribute("x")?.parse::<f64>().ok()).expect("v's header");
     // (D39, geoW2: D59 divides v at the `if`, the panic arm departing with
     // v dropped: the drop is the end of that arm's own lane, on the lane's
     // centre line, and the column's centre is where v's other dots are.)
-    let drop = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L4:dot:"))
+    let drop = doc.descendants().find(|n| common::svg::id_starts_with(n, "v@L4:dot:")
         && n.attribute("data-rv-drop") == Some("true")).expect("v's L4 drop");
     let cx: f64 = std::iter::once(drop).chain(drop.descendants()).find(|n| n.attribute("cx").is_some()).and_then(|n| n.attribute("cx")?.parse().ok()).unwrap();
-    let lane = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L3-4:branch_line:full_privilege#2")))
+    let lane = doc.descendants().filter(|n| common::svg::id_starts_with(n, "v@L3-4:branch_line:full_privilege#2"))
         .find_map(|n| n.attribute("points")).map(|p| p.split([' ', ',']).filter_map(|v| v.parse::<f64>().ok()).step_by(2).sum::<f64>() / 4.0).expect("v's If lane");
     assert!((cx - lane).abs() <= 0.5, "v@L4's drop at x={cx}, its lane at x={lane}");
-    let l6: f64 = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L6:dot:")))
+    let l6: f64 = doc.descendants().find(|n| common::svg::id_starts_with(n, "v@L6:dot:"))
         .and_then(|d| std::iter::once(d).chain(d.descendants()).find_map(|n| n.attribute("cx")?.parse().ok())).expect("v@L6");
     assert!((l6 - header).abs() <= 0.5, "v@L6 at x={l6}, v's column at x={header}");
 }
@@ -71129,7 +71119,7 @@ fn geow1_arrow_search_is_row_local() {
     let fixture = tail;
     let full = arrow_geometry(renders.next().unwrap()["timeline_panel"].as_str().unwrap());
     let rest = arrow_geometry(renders.next().unwrap()["timeline_panel"].as_str().unwrap());
-    assert!(full.keys().any(|id| id.starts_with("q>(temporary)@L28:arrow")) && !rest.values().any(|(l, _)| l == "28" || l == "46"), "{rest:?}");
+    assert!(full.values().any(|(line, _)| line == "28") && !rest.values().any(|(l, _)| l == "28" || l == "46"), "{rest:?}");
     for (id, drawn) in full.iter().filter(|(_, (l, _))| l.parse::<usize>().is_ok_and(|l| l <= 25)) {
         assert_eq!(rest.get(id), Some(drawn), "{fixture}: {id} is drawn otherwise without L28's and L46's arrows");
     }
@@ -71261,7 +71251,7 @@ fn arrows_by_id(timeline: &str) -> BTreeMap<String, (String, String, String)> {
     };
     doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")).filter_map(|n| {
         let tip = plain(n.attribute("data-tooltip-text")?);
-        Some((n.attribute("data-rv-id")?.to_string(), (tip, n.attribute("data-rv-var")?.to_string(), n.attribute("data-rv-to")?.to_string())))
+        Some((common::svg::labelled_id(n), (tip, n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var"))?.to_string(), n.attribute("data-rv-to-label").or_else(|| n.attribute("data-rv-to"))?.to_string())))
     }).collect()
 }
 
@@ -71331,7 +71321,7 @@ fn geow2_distinct_effects_with_one_wording_get_their_own_tracks() {
         // (Each arrow between the pair on the line: its effect and its track.)
         let mut tracks: Vec<(String, f64, String)> = Vec::new();
         for g in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow") && n.attribute("data-rv-line") == Some(line)) {
-            let (Some(var), Some(to)) = (g.attribute("data-rv-var"), g.attribute("data-rv-to")) else { continue };
+            let (Some(var), Some(to)) = (g.attribute("data-rv-label").or_else(|| g.attribute("data-rv-var")), g.attribute("data-rv-to-label").or_else(|| g.attribute("data-rv-to"))) else { continue };
             if !((var, to) == pair || (to, var) == pair) { continue; }
             let Some(shaft) = g.descendants().find(|n| n.attribute("class").is_some_and(|c| c.contains("arrow-shaft"))) else { continue };
             let nums: Vec<f64> = shaft.attribute("points").or(shaft.attribute("d")).unwrap_or("")
@@ -72302,4 +72292,78 @@ fn typed_holder_end_uses_the_current_same_name_binding() {
                 &[&format!("{lender} is moved")]);
         }
     }
+}
+
+/// Standalone rustc MIR gives first and second separate bodies, each with
+/// its own String local and move. A figure must preserve both identities.
+#[test]
+fn identity_figure_columns_keep_cross_body_endpoints_separate() {
+    let svg = run_with_local_backend("identity_figure_columns").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let label = |n: roxmltree::Node<'_, '_>, key| n.attribute(key).map(str::to_owned);
+    for word in ["value", "moved"] {
+        let headers: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("header")
+            && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(word)).collect();
+        assert_eq!(headers.len(), 2, "each function declares {word}");
+        let ids: BTreeSet<_> = headers.iter().map(|&n| label(n, "data-rv-var").unwrap()).collect();
+        assert_eq!(ids.len(), 2, "{word}: distinct compiler bodies must have distinct column IDs");
+        let arrow_ids: BTreeSet<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow"))
+            .flat_map(|n| [("data-rv-var", "data-rv-label"), ("data-rv-to", "data-rv-to-label")].into_iter()
+                .filter_map(move |(id, text)| (n.attribute(text).or_else(|| n.attribute(id)) == Some(word))
+                    .then(|| label(n, id)).flatten())).collect();
+        assert_eq!(arrow_ids, ids, "{word}: every endpoint must use its header's identity");
+    }
+    let tips: Vec<_> = doc.descendants().filter_map(|n| n.attribute("data-tooltip-text")).map(common::contract::clean).collect();
+    assert!(tips.iter().any(|s| s.contains("Move from value to moved")));
+    assert!(!tips.iter().any(|s| s.contains("Copy from value to moved")), "String is moved, never copied");
+}
+
+#[test]
+fn same_spelled_static_uses_keep_distinct_compiler_items() {
+    // rustc resolves these sibling items to separate DefIds and allocations.
+    // The fixture's executable asserts their independent values (1 and 2).
+    let output = run_with_local_backend("identity_static_columns");
+    let code = output.code_panel_string();
+    let doc = roxmltree::Document::parse(&code).unwrap();
+    let uses: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("tspan") && n.text() == Some("VALUE"))
+        .filter_map(|n| n.attribute("data-hash")).collect();
+    assert_eq!(uses.len(), 2, "each static use retains its source highlight");
+    assert_ne!(uses[0], uses[1], "two compiler items cannot share a highlight identity");
+}
+
+/// rustc's MIR reads `copy (*index_result)` for these `&str` elements.
+/// The Index receiver is a projected Vec column, not an unnamed call.
+#[test]
+fn compiler_index_receivers_keep_projected_column_endpoints() {
+    for (fixture, transfers) in [
+        ("holder_borrows_1094", vec![("shelf.items[0]", "first")]),
+        ("p4_indexed_review", vec![("shelf.items[0]", "r")]),
+        ("struct_field_holder_1088", vec![("shelf.items[0]", "first"), ("other.items[0]", "c")]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let tips: Vec<_> = doc.descendants().filter_map(|n| n.attribute("data-tooltip-text"))
+            .map(common::contract::clean).collect();
+        for (source, destination) in transfers {
+            assert!(tips.iter().any(|t| t == &format!("Copy from {source} to {destination}")),
+                "{fixture}: the MIR copy needs its projected source column");
+            assert!(!tips.iter().any(|t| t.contains(&format!("Move from {source} to {destination}"))),
+                "{fixture}: copying &str cannot move the referent");
+        }
+    }
+}
+
+/// rustc builds q from String::from's result for `name`, and a move of
+/// make_p's temporary field for `tag`. The latter is not another result
+/// from String::from (MIR: `_10 = P { name: move _11, tag: move (_12.1) }`).
+#[test]
+fn compiler_struct_update_operand_keeps_its_source_identity() {
+    let svg = run_with_local_backend("temporary_let_else_update_matched_field").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let calls: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("fn")
+        && n.attribute("data-rv-var") == Some("String::from")).collect();
+    assert!(calls.iter().any(|n| n.attribute("data-rv-to") == Some("q.name")),
+        "keep the actual String::from result transferred to q.name");
+    assert!(!calls.iter().any(|n| n.attribute("data-rv-to") == Some("q")),
+        "a move of make_p's field must not be attributed to String::from");
 }

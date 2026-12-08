@@ -226,7 +226,15 @@ pub struct BodyBindings {
     pub arrays: BTreeMap<rustc_middle::mir::Local, crate::svg_generator::data::ElemsLeft>,
     pub emptied_boxes: BTreeSet<rustc_middle::mir::Local>,
     pub declarations: std::collections::HashMap<rustc_hir::HirId, rustc_middle::mir::Local>,
-    pub columns: BTreeMap<String, Vec<rustc_middle::mir::Local>>,
+    pub columns: BTreeSet<PlaceId>,
+}
+
+#[cfg(test)]
+impl BodyBindings {
+    /// Test fixture selection only; production never resolves a label to a local.
+    pub(crate) fn locals_named(&self, name: &str) -> Vec<Local> {
+        self.locals.iter().filter_map(|(&local, label)| (label == name).then_some(local)).collect()
+    }
 }
 
 #[derive(Serialize)]
@@ -293,10 +301,9 @@ pub struct BodyFacts {
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) synthetic_cleanup: SyntheticCleanup,
-    /// Compiler places behind projected columns, keyed by their
-    /// parent local and display column.
+    /// Projected columns by exact compiler place; labels are display metadata.
     #[serde(skip)]
-    pub(crate) projected_columns: BTreeMap<(Local, String), BTreeSet<PlaceId>>,
+    pub(crate) projected_columns: BTreeMap<PlaceId, String>,
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
     pub drop_holders: BTreeMap<usize, BTreeSet<PlaceId>>,
@@ -1070,6 +1077,14 @@ impl BodyFacts {
     /// are returned as metadata, and never participate in the selection.
     pub(crate) fn column(&self, place: &PlaceId) -> Option<&ColumnInfo> {
         self.columns.iter().filter(|column| column.place.contains(place))
+            .max_by_key(|column| column.place.projection.len())
+    }
+
+    /// The drawn ancestor of an operand. A Box payload has a state-table
+    /// cell but shares its Box's drawn column; its owned fields may have
+    /// columns of their own.
+    pub(crate) fn drawn_column(&self, place: &PlaceId) -> Option<&ColumnInfo> {
+        self.columns.iter().filter(|column| column.kind != "box_payload" && column.place.contains(place))
             .max_by_key(|column| column.place.projection.len())
     }
 }
@@ -2097,7 +2112,7 @@ pub struct EndPlace {
     pub name: String,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum EndProjection {
     Deref,
@@ -2111,7 +2126,7 @@ pub enum EndProjection {
 }
 
 /// A place within this MIR body. No display name participates in equality.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PlaceId {
     #[serde(serialize_with = "local")]
     pub local: rustc_middle::mir::Local,
@@ -2211,6 +2226,10 @@ pub struct HolderEndProof {
 /// A fact with its position on the row.
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct Ev {
+    /// Final named destination of this transfer, followed through staging
+    /// temporaries by the same MIR flow that supplies its wording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<PlaceId>,
     /// Exact places named by a loan event's holder clause. Labels are display
     /// metadata; release planning consumes these identities.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -2333,6 +2352,7 @@ mod tests {
     #[test]
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
+            destination: None,
             loan_holders: Default::default(),
             location: Location::START, display_location: Location::START, drop_route: DropRoute::Normal, place: None, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
             end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],

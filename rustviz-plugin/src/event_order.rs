@@ -2021,8 +2021,7 @@ impl<'tcx> Order<'_, 'tcx> {
     }
 
     fn projected_column(&self, rap: &ResourceAccessPoint) -> Option<PlaceId> {
-        let slots = self.facts.projected_columns.get(&(rap.scope_local()?, rap.name().clone()))?;
-        slots.first().filter(|_| slots.len() == 1).cloned()
+        rap.fact_place(self.facts).filter(|p| self.facts.projected_columns.contains_key(*p)).cloned()
     }
 
     fn shared_loan_survives_overwrite(&self, event: &E, point: SegmentPoint) -> Option<String> {
@@ -2394,7 +2393,7 @@ impl<'tcx> Order<'_, 'tcx> {
             }
             let has_boundary =
                 indices.iter().any(|&i| end(&events[i].1) || matches!(events[i].1, E::OwnerDropAtReassign { .. })
-                    || matches!(&events[i].1, E::GoOutOfScope { ro, .. } if self.facts.bindings.columns.get(ro.name()).is_some_and(|ls| ls.len() > 1)));
+                    || matches!(&events[i].1, E::GoOutOfScope { ro, .. } if layout.column_locals.get(ro.hash()).is_some_and(|ls| ls.len() > 1)));
             let exact = |e: &E| self.transfers.get(&e.get_id()).is_some_and(|site| site.row == line);
             let has_repoint = normal_facts(row).any(|f| matches!(f.fact, Fact::Repoint { .. }));
             let has_activation = normal_facts(row).any(|f| matches!(f.fact, Fact::Borrow{loan,..} if self.activations.contains_key(&loan)));
@@ -3280,6 +3279,7 @@ mod tests {
     fn unwind_only_row_allows_the_normal_field_store_lookup() {
         let mut row = Row {
             facts: vec![Ev {
+                destination: None,
                 loan_holders: BTreeSet::new(),
                 location: Location::START,
                 display_location: Location::START,

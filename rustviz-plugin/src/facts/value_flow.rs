@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Source {
+    pub place: PlaceId,
     pub local: Local,
     pub column: String,
     pub label: String,
@@ -31,7 +32,7 @@ pub(crate) struct Source {
     pub needs_drop: bool,
     pub guard: bool,
     pub downcast: bool,
-    pub static_item: bool,
+    pub static_item: Option<DefId>,
     pub string_data: bool,
     pub string_data_field: bool,
     pub raw_pointer: bool,
@@ -743,9 +744,9 @@ fn collect_blocks<'tcx>(
         let ty = place.ty(&body.local_decls, tcx).ty;
         let guard = body.local_decls[place.local].is_ref_for_guard();
         let (place, indexed, through_element, stages, string_data) = normalize(place, at);
-        let static_item = matches!(body.local_decls[place.local].local_info(), LocalInfo::StaticRef { .. });
+        let static_item = match body.local_decls[place.local].local_info() { LocalInfo::StaticRef { def_id, .. } => Some(*def_id), _ => None };
         let raw_pointer = place.projection.iter().enumerate().any(|(i, elem)| {
-            elem == ProjectionElem::Deref && !(static_item && i == 0)
+            elem == ProjectionElem::Deref && !(static_item.is_some() && i == 0)
                 && rustc_middle::mir::PlaceRef { local: place.local, projection: &place.projection[..i] }
                     .ty(&body.local_decls, tcx).ty.is_raw_ptr()
         });
@@ -764,6 +765,7 @@ fn collect_blocks<'tcx>(
         };
         let projection = &place.projection[skip..];
         Some(Source {
+            place: PlaceId::new(tcx, place),
             local: place.local,
             label,
             through,
@@ -916,6 +918,7 @@ fn collect_blocks<'tcx>(
                 return None;
             };
             Some(Source {
+                place: PlaceId::new(tcx, place),
                 local: place.local,
                 column: String::new(),
                 label: String::new(),
@@ -927,7 +930,7 @@ fn collect_blocks<'tcx>(
                 is_ref: false,
                 needs_drop: false,
                 stages: BTreeSet::new(),
-                guard: false, downcast: false, static_item: false, string_data: false,
+                guard: false, downcast: false, static_item: None, string_data: false,
                 string_data_field: false, raw_pointer: false,
                 temporary: Some(*span),
             })

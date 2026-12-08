@@ -1214,7 +1214,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     /// RAP column): a borrow of it is one of
     /// rustc's loans here.
     pub fn is_body_local(&self, name: &str) -> bool {
-        self.raps.bindings.columns.contains_key(name)
+        self.raps.local(name).is_some_and(|local| self.raps.bindings.columns.contains(&crate::facts::PlaceId::local(local)))
     }
 
     /// The type of field `f` (a name, or a tuple index) of a struct or

@@ -350,15 +350,15 @@ pub(crate) fn array_copies<'tcx>(
     use crate::svg_generator::hover_messages as hover;
     use rustc_middle::mir::{ProjectionElem, Rvalue, StatementKind};
     let typing_env = body.typing_env(tcx);
-    let column = |local: rustc_middle::mir::Local, name: &str| facts.bindings.locals.get(&local).is_some_and(|n| n == name)
-        || facts.projected_columns.contains_key(&(local, name.to_owned()));
+    let column = |loan: &crate::facts::LoanInfo| loan.lender_place.as_ref()
+        .is_some_and(|p| facts.columns.iter().any(|c| c.place == *p));
     let bare_deref = |l: &crate::facts::LoanInfo| l.issue.and_then(|at| body[at.block].statements.get(at.statement_index))
         .is_some_and(|s| matches!(&s.kind, StatementKind::Assign(a)
             if matches!(a.1, Rvalue::Ref(_, _, p) if p.projection.as_slice() == [ProjectionElem::Deref])));
     let name = |l: &crate::facts::LoanInfo| {
         if let Some(p) = l.payload.as_ref().or(l.projected.as_ref()) { hover::projected_place_html(p) }
         else if let Some(through) = l.through.as_ref().filter(|_| bare_deref(l)) { format!("what {} points to", hover::styled_name_html(through)) }
-        else if l.lender_local.is_some_and(|local| column(local, &l.lender)) { hover::styled_name_html(&l.lender) }
+        else if column(l) { hover::styled_name_html(&l.lender) }
         else { "another value".to_owned() }
     };
     let mut out = BTreeMap::new();
@@ -376,7 +376,7 @@ pub(crate) fn array_copies<'tcx>(
         let Some(loan) = installed.next() else { continue };
         if installed.next().is_some() || !loan.holder_stores.iter().any(|st| stored(st) && st.complete) { continue; }
         let Some(lender_local) = loan.lender_local else { continue };
-        let read_only = if column(lender_local, &loan.lender) {
+        let read_only = if column(loan) {
             body.local_decls[lender_local].ty.is_freeze(tcx, typing_env)
         } else if bare_deref(loan) && loan.through.is_some() { false } else { continue };
         let active = &bindings[&location];
@@ -1508,10 +1508,11 @@ fn shown_column(name: &str) -> Option<String> {
 /// value (`p` for `p.y` in `println!("{} {}", p.x(), p.y)`), where the place
 /// it refers to is a drawn column with its own hand-off to the same call on
 /// the row: that column's, drawn there, never as the enclosing value passed.
-fn drawn_by_alias(body: &SingleBody, r: &crate::facts::draw_model::ArrowRecord, drawn: &dyn Fn(&str) -> bool) -> bool {
+fn drawn_by_alias(body: &SingleBody, r: &crate::facts::draw_model::ArrowRecord, drawn: &dyn Fn(&PlaceId) -> bool) -> bool {
     let Arrow::Borrow { holder, kind, row, .. } = &r.arrow else { return false };
-    r.macro_alias.as_deref().is_some_and(|c| drawn(c) && body.model.arrows.iter().any(|a|
-        matches!(a, Arrow::Borrow { lender: l, holder: h, kind: k, row: rr } if l == c && h == holder && k == kind && rr == row)))
+    r.macro_alias.as_ref().is_some_and(|c| drawn(c) && body.model.arrow_records.iter().any(|other|
+        other.from_places.contains(c) && matches!(&other.arrow, Arrow::Borrow { holder: h, kind: k, row: rr, .. }
+            if h == holder && k == kind && rr == row)))
 }
 
 /// The row a construction's store is drawn on: its place's `Init` there.
@@ -3840,7 +3841,7 @@ fn model_arrow_events(
             // enclosing value, `p`: drawn once, from that place's own column,
             // never as `p` passed. A place with no column of its own,
             // `self.data` through `self`, keeps its tr3 title.)
-            if !recs.is_empty() && recs.iter().all(|r| drawn_by_alias(body, r, &|c: &str| columns.contains_key(&(body.function.body.index, c.to_owned())))) {
+            if !recs.is_empty() && recs.iter().all(|r| drawn_by_alias(body, r, &|p: &PlaceId| vd.column_for_place(body.function.body, p).is_some())) {
                 skip(arrow, "macro_alias");
                 continue;
             }
@@ -6139,22 +6140,29 @@ pub(super) fn registered_places(vd: &VisualizationData, def: rustc_hir::def_id::
 /// Column metadata index per compiler body for `titles::ColumnIndex`
 /// (registered columns only; never reads `vd.timelines` history).
 struct BodyColumns<'a> {
-    entries: Vec<(rustc_hir::def_id::DefId, &'a ResourceAccessPoint)>,
+    columns: std::collections::HashMap<(rustc_hir::def_id::DefId, PlaceId), &'a ResourceAccessPoint>,
     slots: BTreeMap<u64, Vec<PlaceId>>,
+    temporary_roots: std::collections::HashMap<(rustc_hir::def_id::DefId, rustc_middle::mir::Local), Option<&'a ResourceAccessPoint>>,
 }
 
 impl<'a> BodyColumns<'a> {
     fn from_registration(vd: &'a VisualizationData) -> Self {
-        let entries: Vec<_> = vd
-            .timelines
-            .iter()
-            .filter_map(|(hash, tl)| {
-                let start = vd.fn_source_lines.get(hash)?;
-                Some((start.body, &tl.resource_access_point))
-            })
-            .collect();
-        let slots = entries.iter().map(|(body, rap)| (*rap.hash(), registered_places(vd, *body, rap))).collect();
-        Self { entries, slots }
+        let mut columns = std::collections::HashMap::new();
+        let mut slots = BTreeMap::new();
+        let mut temporary_roots = std::collections::HashMap::new();
+        for (hash, timeline) in &vd.timelines {
+            let Some(start) = vd.fn_source_lines.get(hash) else { continue };
+            let rap = &timeline.resource_access_point;
+            if let Some(local) = rap.owner_local().filter(|_| rap.is_temporary()) {
+                temporary_roots.entry((start.body, local)).and_modify(|root| *root = None).or_insert(Some(rap));
+            }
+            let places = registered_places(vd, start.body, &timeline.resource_access_point);
+            for place in &places {
+                columns.insert((start.body, place.clone()), &timeline.resource_access_point);
+            }
+            slots.insert(*hash, places);
+        }
+        Self { columns, slots, temporary_roots }
     }
 }
 
@@ -6163,22 +6171,11 @@ impl ColumnIndex for BodyColumns<'_> {
         self.slots.get(rap.hash()).cloned().unwrap_or_default()
     }
     fn column_for_place(&self, body: rustc_hir::def_id::DefId, place: &PlaceId) -> Option<&ResourceAccessPoint> {
-        self.entries.iter().find_map(|&(b, r)| (b == body && self.slots.get(r.hash()).is_some_and(|ps| ps.contains(place))).then_some(r))
+        self.columns.get(&(body, place.clone())).copied()
     }
-
     fn mir_type_words(&self) -> bool { true }
-    fn column_in_body(&self, body: rustc_hir::def_id::DefId, name: &str) -> Option<&ResourceAccessPoint> {
-        self.entries.iter().find_map(|&(b, r)| (b == body && r.name() == name).then_some(r))
-    }
-
-
     fn unique_temp_root(&self, body: rustc_hir::def_id::DefId, local: rustc_middle::mir::Local) -> Option<&ResourceAccessPoint> {
-        let mut roots = self
-            .entries
-            .iter()
-            .filter_map(|&(b, r)| (b == body && r.is_temporary() && r.owner_local() == Some(local)).then_some(r));
-        let root = roots.next()?;
-        roots.next().is_none().then_some(root)
+        self.temporary_roots.get(&(body, local)).copied().flatten()
     }
 }
 
@@ -6676,19 +6673,28 @@ fn place_column<'p>(body: &'p SingleBody, place: &'p crate::facts::draw_model::P
 /// `ArrowRecord::from_columns`), so the arrow has its source dot. Only the
 /// transfer's own effects are kept, and only those the column's own
 /// boundaries on that row don't already carry.
-fn part_transfer_boundaries(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, drawn: &dyn Fn(&str) -> bool)
+fn part_transfer_boundaries(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, drawn: &dyn Fn(&PlaceId) -> bool)
     -> Vec<(ModelBoundary, String)> {
     let mut out: Vec<(ModelBoundary, String)> = Vec::new();
     if place.locals.len() != 1 { return out; }
     let column = &body.model.sites.places[place.place_ix.0 as usize].typed;
     for part in body.model.places_by_local.values().filter(|q| q.place_ix != place.place_ix) {
         let part_ids = &body.model.sites.places[part.place_ix.0 as usize].typed;
-        if !part_ids.iter().all(|part| column.iter().any(|parent| parent.contains(part))) || drawn(&part.name) { continue; }
+        if !part_ids.iter().all(|part| column.iter().any(|parent| parent.contains(part))) || part_ids.iter().any(drawn) { continue; }
+        // A payload belonging to a separately drawn child (for example
+        // `*p.q` inside the Box field `p.q`) is explained on that child.
+        // Compiler containment keeps its transfer off the outer column.
+        if part_ids.iter().any(|part| body.model.sites.places.iter().flat_map(|p| &p.typed)
+            .any(|child| child.contains(part) && part.projection.len() == child.projection.len() + 1
+                && part.projection.last() == Some(&crate::facts::EndProjection::Deref)
+                && column.iter().any(|parent| parent != child && parent.contains(child)) && drawn(child))) {
+            continue;
+        }
         for b in part.boundaries.iter().filter(|b| b.selection.is_dot() && b.staged.is_none()) {
             // (The arrows that start at the part on this row, drawn from
             // this column: no call's result, the column's own drawn place.)
             let from_here = |a: &Arrow| body.model.records_of(a).any(|r| r.from_call.is_none()
-                && r.from_places.iter().find(|id| body.model.place_for(id).is_some_and(|p| drawn(&p.name)))
+                && r.from_places.iter().find(|id| drawn(id))
                     .is_some_and(|id| column.contains(id)));
             // (A copy or move goes to a call or a drawn column: one into a
             // compiler temporary an operator reads, `p.x > 0`, has no
@@ -6696,7 +6702,7 @@ fn part_transfer_boundaries(body: &SingleBody, place: &crate::facts::draw_model:
             let source = |a: &Arrow, kind: Fx| arrow_row(a) == b.row && from_here(a) && match (a, kind) {
                 (Arrow::Borrow { .. }, Fx::Borrow) => body.model.records_of(a).any(|r| r.from_places.first().is_some_and(|p| part_ids.contains(p))),
                 (Arrow::Copy { to, .. }, Fx::Copy) | (Arrow::Move { to, .. }, Fx::Move) =>
-                    body.model.records_of(a).any(|r| r.from_places.first().is_some_and(|p| part_ids.contains(p))) && (to.ends_with("()") || drawn(to)),
+                    body.model.records_of(a).any(|r| r.from_places.first().is_some_and(|p| part_ids.contains(p))) && (to.ends_with("()") || body.model.records_of(a).any(|r| r.to_places.iter().any(drawn))),
                 _ => false,
             };
             let kinds: BTreeSet<Fx> = [Fx::Borrow, Fx::Copy, Fx::Move].into_iter()
@@ -8994,7 +9000,7 @@ impl<'a> Ctx<'a> {
         if let Some(name) = Some(item.to.trim_end_matches("()")).filter(|m| m.ends_with('!')) { return Some(name.to_owned()); }
         // (Plain words: the caller styles them once, `styled_name_html`.)
         match item.consumer.as_ref()? {
-            Consumer::Static(name) => Some(format!("the static {name}")),
+            Consumer::Static { name, .. } => Some(format!("the static {name}")),
             Consumer::Aggregate(built) => Some(match built.as_str() {
                 "tuple" => "a tuple".to_owned(),
                 "array" => "an array".to_owned(),
@@ -11458,7 +11464,7 @@ impl<'a> Ctx<'a> {
                         // drawn column's place, `p.y`, that MIR names by this
                         // one, `p`: that column's lend, stated there.)
                         if lend_loans.is_empty() && holder.ends_with("()") {
-                            let drawn = |c: &str| self.cols.column_in_body(self.body.function.body, c).is_some();
+                            let drawn = |p: &PlaceId| self.cols.column_for_place(self.body.function.body, p).is_some();
                             let recs: Vec<_> = self.body.model.arrow_records.iter().filter(|r| matches!(&r.arrow,
                                 Arrow::Borrow { lender, holder: h, row, .. } if lends_here(lender) && *h == holder && *row == b.row)).collect();
                             if !recs.is_empty() && recs.iter().all(|r| drawn_by_alias(self.body, r, &drawn)) { events.pop(); continue; }
@@ -14286,23 +14292,57 @@ pub(super) fn column_extents(vd: &VisualizationData) -> BTreeMap<u64, (i64, i64)
 }
 
 /// Preserve display labels in ordinary figures. Where two registered
-/// columns of a body have the same label, serialize their compiler places
+/// columns anywhere in a figure have the same label, serialize their compiler places
 /// separately; a scope marker is presentation metadata, not an identity.
 pub(super) fn column_identities(vd: &VisualizationData) -> BTreeMap<u64, String> {
     BODIES.with(|cell| {
         let bodies = cell.borrow();
-        let mut labels: BTreeMap<(_, String), Vec<(u64, Vec<crate::facts::PlaceId>)>> = BTreeMap::new();
+        let mut labels: BTreeMap<String, Vec<(u64, rustc_hir::def_id::DefId, String)>> = BTreeMap::new();
         for (&hash, timeline) in &vd.timelines {
             let Some(start) = vd.fn_source_lines.get(&hash) else { continue };
             let Some(body) = bodies.iter().find(|body| body.function.body == start.body) else { continue };
             let rap = &timeline.resource_access_point;
-            let Some((place, _)) = body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash)) else { continue };
-            let ids = body.model.sites.places[place.place_ix.0 as usize].typed.clone();
-            labels.entry((start.body.index, crate::expr_visitor_utils::display_text(rap.name()))).or_default().push((hash, ids));
+            if rap.is_fn() { continue; }
+            let static_def = match rap { ResourceAccessPoint::Owner(owner) => owner.static_def, _ => None };
+            let key = if let Some(def) = static_def {
+                format!("static{}:{}", def.krate.as_u32(), def.index.as_u32())
+            } else {
+                let ids = body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash))
+                    .map(|(place, _)| body.model.sites.places[place.place_ix.0 as usize].typed.clone())
+                    .unwrap_or_else(|| registered_places(vd, start.body, rap));
+                if ids.is_empty() { continue; }
+                serde_json::to_string(&ids).unwrap()
+            };
+            labels.entry(crate::expr_visitor_utils::display_text(rap.name())).or_default().push((hash, start.body, key));
         }
-        labels.into_iter().filter(|(_, columns)| columns.len() > 1).flat_map(|((body, name), columns)| {
-            columns.into_iter().map(move |(hash, places)| (hash, format!("{name}@b{}:{}", body.as_u32(), serde_json::to_string(&places).unwrap())))
-        }).collect()
+        let mut ids: BTreeMap<u64, String> = labels.into_iter().filter(|(_, columns)| columns.len() > 1).flat_map(|(name, mut columns)| {
+            columns.sort_by_key(|(hash, body, places)| (body.krate.as_u32(), body.index.as_u32(), places.clone(), *hash));
+            // Compact presentation IDs keep the compiler identity in the
+            // registration, without embedding JSON delimiters in SVG IDs.
+            columns.into_iter().enumerate().map(move |(index, (hash, body, _))|
+                (hash, format!("{name}@b{}_p{index}", body.index.as_u32())))
+        }).collect();
+        // Preserve the readable field hierarchy in serialization. The
+        // parent is selected by compiler-place containment, never by the
+        // field's spelling; the suffix below is presentation only.
+        let mut registered: Vec<_> = vd.timelines.iter().filter_map(|(&hash, timeline)| {
+            let body = vd.fn_source_lines.get(&hash)?.body;
+            let places = registered_places(vd, body, &timeline.resource_access_point);
+            let depth = places.iter().map(|p| p.projection.len()).min()?;
+            Some((depth, hash, body, places, crate::expr_visitor_utils::display_text(timeline.resource_access_point.name())))
+        }).collect();
+        registered.sort_by_key(|(depth, hash, ..)| (*depth, *hash));
+        for (depth, hash, body, places, name) in &registered {
+            let parent = registered.iter().filter(|(d, _, b, parents, _)| d < depth && b == body
+                && places.iter().all(|p| parents.iter().any(|parent| parent.contains(p))))
+                .max_by_key(|(d, ..)| d);
+            let Some((_, parent_hash, _, _, parent_name)) = parent else { continue };
+            let Some(parent_id) = ids.get(parent_hash) else { continue };
+            if let Some(suffix) = name.strip_prefix(parent_name).filter(|suffix| suffix.starts_with('.')) {
+                ids.insert(*hash, format!("{parent_id}{suffix}"));
+            }
+        }
+        ids
     })
 }
 
@@ -14478,7 +14518,7 @@ fn render_with(
         let mut exit_drops: BTreeMap<(String, usize), Vec<crate::facts::ScopeEnd>> = BTreeMap::new();
         // tr3: transfers out of parts drawn on this column.
         let parts = part_transfer_boundaries(body, place,
-            &|n: &str| shown(n).is_some_and(|n| columns.contains_key(&(body.function.body.index, n))));
+            &|p: &PlaceId| body_cols.column_for_place(body.function.body, p).is_some());
         // (RV3_CONTRACT: each dot's boundaries, for the coverage check.)
         let recording = contract::enabled();
         let mut members: BTreeMap<(String, usize), Vec<&ModelBoundary>> = BTreeMap::new();
@@ -15245,16 +15285,21 @@ fn render_with(
             // write lands in that reference's referent, which this column
             // doesn't own; only a reference column says what it points to.)
             if mine.through.is_some() && !rap.is_ref() { continue; }
-            let lender_of = |info: &crate::facts::LoanInfo| info.part_of.first().and_then(|p| body.model.place_model(p)).map(|p| p.name.clone()).or_else(|| shown(&info.lender));
-            let lenders: BTreeSet<String> = exclusive.iter().filter_map(|info| lender_of(info)).collect();
-            if !lenders.contains(rap.name()) { continue; }
+            let lender_of = |info: &crate::facts::LoanInfo| {
+                let p = info.part_of.iter().find(|p| body.model.place_model(p).is_some()).cloned()
+                    .or_else(|| info.lender_place.as_ref().and_then(|p| body.model.column_id(p)).cloned())
+                    .or_else(|| info.lender_local.map(PlaceId::local))?;
+                Some((p.clone(), body.model.place_model(&p)?.name.clone()))
+            };
+            let lenders: BTreeMap<PlaceId, String> = exclusive.iter().filter_map(|info| lender_of(info)).collect();
+            if !body.model.sites.places[place.place_ix.0 as usize].typed.iter().any(|p| lenders.contains_key(p)) { continue; }
             // (A reborrow made through another of these loans, `&mut *r`
             // with `r = &mut s`, borrows the same data: one possible place
             // per chain of loans, named by its first lender.)
-            let roots: BTreeSet<String> = exclusive.iter()
+            let roots: BTreeMap<PlaceId, String> = exclusive.iter()
                 .filter(|info| !info.made_through.iter().any(|parent| exclusive.iter().any(|o| o.loan == *parent)))
                 .filter_map(|info| lender_of(info)).collect();
-            let lenders = if roots.len() > 1 { roots } else { BTreeSet::from([rap.name().clone()]) };
+            let lenders = if roots.len() > 1 { roots } else { BTreeMap::from([(own.place.clone(), rap.name().clone())]) };
             let Some(lane) = place.live.get(&row).map(|live| lane_at(&live.leg, row)) else { continue };
             // (A dot of its own that changes nothing of this place's state:
             // the place's stroke runs on through it.)
@@ -15275,10 +15320,13 @@ fn render_with(
                 else { format!("{n}'s {}", if holds_value { "value" } else { "resource" }) };
             let text = if lenders.len() > 1 {
                 if rap.is_ref() && label == *rap.name() { continue; }
-                let alts: Vec<(String, bool, bool)> = lenders.iter().map(|l| {
-                    let other = body_cols.column_in_body(body.function.body, l);
+                let mut alts: Vec<(String, bool, bool)> = lenders.iter().map(|(p, l)| {
+                    let other = body_cols.column_for_place(body.function.body, p);
                     (l.clone(), other.is_some_and(|r| r.is_ref()), other.is_some_and(|r| if r.is_ref() { r.points_to_copy() } else { r.holds_value() }))
                 }).collect();
+                // Wording order is alphabetical; identity remains the
+                // compiler place used above to select each column.
+                alts.sort();
                 // (vfix6: through a stored reference, it is that reference,
                 // not the writer, that points into one of them: `w` points
                 // into refs, whose element points into e or g.)
@@ -16926,7 +16974,7 @@ fn render_with(
                 let normal = crate::facts::draw_model::DropRecord { route: crate::facts::schema::DropRoute::Normal, ..drop.clone() };
                 // (The whole value of a column: its scope ends with it.)
                 let whole = drop.how == "drops" && body.model.column_places.contains(&drop.place);
-                let rap = drop.column.as_ref().filter(|_| whole).and_then(|c| BodyColumns::from_registration(vd).column_in_body(body.function.body, c).cloned());
+                let rap = whole.then(|| body_cols.column_for_place(body.function.body, &drop.place).cloned()).flatten();
                 let clause = match &rap {
                     Some(rap) => {
                         let n = styled_name_html(rap.name());

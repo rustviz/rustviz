@@ -6326,13 +6326,6 @@ impl ColumnIndex for VisualizationData {
                 && self.places(body, r).contains(place))
     }
 
-    fn column_in_body(&self, body: rustc_hir::def_id::DefId, name: &str) -> Option<&ResourceAccessPoint> {
-        self.timelines.values().map(|t| &t.resource_access_point).find(|r| {
-            r.name() == name && self.fn_source_lines.get(r.hash()).is_some_and(|start| start.body == body)
-        })
-    }
-
-
     fn unique_temp_root(&self, body: rustc_hir::def_id::DefId, local: rustc_middle::mir::Local) -> Option<&ResourceAccessPoint> {
         let mut roots = self.timelines.values().map(|t| &t.resource_access_point).filter(|r| {
             r.is_temporary() && r.owner_local() == Some(local)

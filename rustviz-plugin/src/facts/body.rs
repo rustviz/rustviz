@@ -1933,6 +1933,13 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
     fn place_ev(&self, l: Location, place: Place<'tcx>, fact: Fact) -> (usize, Ev) {
         let mut event = self.ev(l, fact);
         event.1.place = Some(PlaceId::new(self.tcx, place));
+        if matches!(event.1.fact, Fact::Move { .. } | Fact::Copy { .. }) {
+            if let Some(StatementKind::Assign(a)) = self.body[l.block].statements.get(l.statement_index).map(|s| &s.kind) {
+                if !matches!(a.1, Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..)) {
+                    event.1.destination = self.destination(a.0, l, 0).2.map(|p| PlaceId::new(self.tcx, p));
+                }
+            }
+        }
         event
     }
 
@@ -1944,7 +1951,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { destination: None, loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -3264,6 +3271,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         // Who holds it as it is taken (the Borrow event's holder); later
         // holders (`let s = r;`) join `holders` below.
+        let issued_holders = holders.clone();
         let at_issue = if holders.is_empty() { direct.clone() } else { initial_holder.iter().map(|_| direct.trim_start_matches("closure ").to_owned()).chain(holders.iter().filter(|p| Some(*p) != initial_holder.as_ref()).filter_map(&holder_label)).collect::<Vec<_>>().join("|") };
         if let TwoPhaseActivation::ActivatedAt(a) = bd.activation_location() {
             activation.insert(idx, a);
@@ -3341,7 +3349,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && cx.names.through(tcx, body, bp).is_none()))
         }).map(|(_, p, _)| PlaceId::new(tcx, *p)).collect();
         if runs.contains(&loc.block) {
-            push(&mut evs, cx.place_ev(*loc, bp, Fact::Borrow { loan: idx, lender: lender.clone(), kind, holder }));
+            let mut event = cx.place_ev(*loc, bp, Fact::Borrow { loan: idx, lender: lender.clone(), kind, holder });
+            event.1.loan_holders = issued_holders;
+            push(&mut evs, event);
         }
         let assigned = bd.assigned_place();
         let coerced = body[loc.block].statements.get(loc.statement_index + 1).is_some_and(|st| {
@@ -3447,6 +3457,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 holders.insert(h);
             }
         }
+        let issued_holders = holders.clone();
         let at_issue = if holders.is_empty() { direct.clone() } else { initial_holder.iter().map(|_| direct.trim_start_matches("closure ").to_owned()).chain(holders.iter().filter(|p| Some(*p) != initial_holder.as_ref()).filter_map(&holder_label)).collect::<Vec<_>>().join("|") };
         if let Some(hs) = holders_any.get(&bi) {
             for (_, h) in hs {
@@ -3460,6 +3471,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             if runs.contains(&loc.block) {
                 let mut event = cx.ev(loc, Fact::Borrow { loan: id, lender: u.lender.clone(), kind: u.kind, holder: at_issue });
                 event.1.place = u.place.map(|place| PlaceId::new(tcx, place));
+                event.1.loan_holders = issued_holders;
                 push(&mut evs, event);
             }
         }
@@ -10723,13 +10735,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         leg_census,
         window_only_points,
         projected_columns: {
-            let mut fields = BTreeMap::<_, BTreeSet<_>>::new();
-            for (_, slot, name) in columns.iter().chain(&synth) {
-                if !slot.projection.is_empty() {
-                    fields.entry((slot.local, name.clone())).or_default().insert(PlaceId::new(tcx, *slot));
-                }
-            }
-            fields
+            columns.iter().chain(&synth).filter(|(_, slot, _)| !slot.projection.is_empty())
+                .map(|(_, slot, name)| (PlaceId::new(tcx, *slot), name.clone())).collect()
         },
         residual_drops,
         skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),

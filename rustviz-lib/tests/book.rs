@@ -2379,7 +2379,7 @@ fn timeline_dot<'a, 'input>(
 ) -> ((f64, f64), roxmltree::Node<'a, 'input>) {
     let mut dots = doc.descendants().filter(|n| {
         n.attribute("data-rv-kind") == Some("dot")
-            && n.attribute("data-rv-var") == Some(var)
+            && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var)
             && n.attribute("data-rv-line") == Some(line)
             && n.attribute("data-rv-event")
                 .is_some_and(|events| events.split_whitespace().any(|e| e == event))
@@ -2435,9 +2435,9 @@ fn check_book_paths(id: &str, timeline: &str) {
             // lane L7-10. Quit's end is the hold-end dot on L9 (self was last used at L8); Write's lend, hold
             // end and give-back are one dot on L10 with s's borrow and its end; the borrow arrow and the return
             // arrow are drawn between them.
-            assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some("self")
+            assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("self")
                 && n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "branch"))), "{id}: no fork dot for self");
-            assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("branch_line") && n.attribute("data-rv-var") == Some("self")),
+            assert!(!doc.descendants().any(|n| n.attribute("data-rv-kind") == Some("branch_line") && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("self")),
                 "{id}: no per-arm leg for self");
             let (quit_end, _) = timeline_dot(&doc, "self", "9", "hold_end");
             let (write_lend, give_back_dot) = timeline_dot(&doc, "self", "10", "static_lend");
@@ -2477,13 +2477,13 @@ fn check_book_paths(id: &str, timeline: &str) {
             assert!(
                 !doc.descendants().any(|n| {
                     n.attribute("data-rv-kind") == Some("dot")
-                        && n.attribute("data-rv-var") == Some("s")
+                        && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("s")
                         && n.attribute("data-rv-line") == Some("3")
                         && n.attribute("data-rv-drop") == Some("true")
                 }),
                 "{id}: s has no drop mark on the return row"
             );
-            assert!(doc.descendants().any(|n| n.attribute("data-rv-id") == Some("s@L4-6:line:full_privilege")
+            assert!(doc.descendants().any(|n| common::svg::matches_id(n, "s@L4-6:line:full_privilege")
                 && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("returned before this join"))),
                 "{id}: after the if, s is still owned: the branch that moved it returned");
             assert!(ret.1 < drop.1 && geo.main_segments("s", "full_privilege").any(|(_, to)| near(to, drop))
@@ -2491,7 +2491,7 @@ fn check_book_paths(id: &str, timeline: &str) {
                 "{id}: the continuing ownership line reaches the drop");
             // The contract's Return arrow, "m_08 L3 Move from s to the
             // caller" (teaching contract, arrows table; DoD 5).
-            assert!(doc.descendants().any(|n| n.attribute("data-rv-id").is_some_and(|i| i.starts_with("s>caller@L3:arrow:"))),
+            assert!(doc.descendants().any(|n| common::svg::id_starts_with(n, "s>caller@L3:arrow:")),
                 "{id}: no s -> caller return arrow at L3");
         }
         _ => {}
@@ -2576,7 +2576,7 @@ fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>, notes: &mut
             let readable = format!("{name} holds an immutable reference; it can read the borrowed value");
             let initialized_lines: Vec<_> = doc.descendants().filter(|node|
                 node.attribute("data-rv-kind") == Some("line")
-                    && node.attribute("data-rv-var") == Some(name)
+                    && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some(name)
                     && node.attribute("data-rv-line") == Some("1")).collect();
             if initialized_lines.is_empty() || initialized_lines.iter().any(|node|
                 // (D39: single goes on with the lender after the clause, D20 notes.)

@@ -9,7 +9,7 @@ use rustc_middle::ty::{TyCtxt, TyKind};
 #[derive(Default)]
 pub(super) struct Evidence {
     pub events: Vec<(usize, Ev)>,
-    pub columns: BTreeMap<(Local, String), BTreeSet<PlaceId>>,
+    pub columns: BTreeMap<PlaceId, String>,
     pub transfers: BTreeMap<String, Transfer>,
     pub aggregates: BTreeSet<(Location, Local)>,
     pub closures: BTreeMap<Local, (Vec<String>, usize)>,
@@ -502,8 +502,7 @@ impl Evidence {
         }
         for v in &facts.vars {
             let local = Local::from_usize(v.local);
-            out.columns.entry((local, v.name.clone())).or_default()
-                .insert(PlaceId { local, projection: vec![] });
+            out.columns.insert(PlaceId::local(local), v.name.clone());
             if facts.value_flow.continuation_bindings.contains(&local) {
                 out.continuation_names.insert(v.name.clone());
             }
@@ -810,21 +809,19 @@ impl Evidence {
     }
 
     pub fn is_whole_column(&self, ctx: &Ctx<'_>, transfer: &Transfer) -> bool {
-        ctx.place.locals.iter().any(|local| self.columns.get(&(*local, ctx.rap.name().clone()))
-            .is_some_and(|ps| ps.contains(&transfer.place)))
+        ctx.body.model.sites.places[ctx.place.place_ix.0 as usize].typed.contains(&transfer.place)
     }
 
     /// `p` and the column's compiler place overlap: the same place, a part
     /// of it, or a whole it is part of (not a sibling).
     pub fn overlaps_column(&self, ctx: &Ctx<'_>, p: &PlaceId) -> bool {
-        ctx.place.locals.iter().filter(|local| **local == p.local).any(|local| self.columns.get(&(*local, ctx.rap.name().clone()))
-            .is_some_and(|ps| ps.iter().any(|c| c.projection.starts_with(&p.projection) || p.projection.starts_with(&c.projection))))
+        ctx.body.model.sites.places[ctx.place.place_ix.0 as usize].typed.iter().any(|c| c.contains(p) || p.contains(c))
     }
 
     fn holder_in_scope(&self, name: &str, row: usize) -> bool {
         // Join canonical column labels back to their compiler locals. An
         // ambiguous shadowed label cannot justify a new holder obligation.
-        let locals: BTreeSet<_> = self.columns.keys().filter(|(_, column)| column == name).map(|(local, _)| *local).collect();
+        let locals: BTreeSet<_> = self.columns.iter().filter(|(_, column)| *column == name).map(|(place, _)| place.local).collect();
         if locals.len() > 1 { return false; }
         !locals.iter().any(|local| self.initializer_rows.get(local).is_some_and(|&(first, end)| first <= row && row < end))
     }

@@ -2654,7 +2654,7 @@ mod tests {
 
     fn holder() -> ResourceAccessPoint {
         ResourceAccessPoint::StaticRef(StaticRef {
-            binding: Default::default(), name: "r".into(), hash: 3, is_mut: false, pointee_copy: true, member_of: None,
+            column_place: None, binding: Default::default(), name: "r".into(), hash: 3, is_mut: false, pointee_copy: true, member_of: None,
         })
     }
 
