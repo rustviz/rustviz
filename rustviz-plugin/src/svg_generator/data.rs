@@ -4133,7 +4133,7 @@ impl Visualizable for VisualizationData {
 
                     b_history.push((line_number,  
                         Event::Branch {
-                                        join: join_id.and_then(|id| self.state_table.join_cell(*body, id, rap)).cloned().map(std::rc::Rc::new),
+                                        join: join_id.and_then(|id| self.state_table.join_cell(*body, id, self.row_layout.column_places.get(rap.hash()).map_or(&[], Vec::as_slice))).cloned().map(std::rc::Rc::new),
                                         join_row: join_id.and_then(|id| self.state_table.join_row(*body, id)),
                                         synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(rap.hash()))
                                             .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(*body, join, place)),
@@ -4408,7 +4408,7 @@ impl Visualizable for VisualizationData {
                             exits: branch.exits.clone() });
                     }
                     maybe_append_event(self, &is.clone(), Event::Branch { 
-                                        join: join_id.and_then(|id| self.state_table.join_cell(body, id, var)).cloned().map(std::rc::Rc::new),
+                                        join: join_id.and_then(|id| self.state_table.join_cell(body, id, self.row_layout.column_places.get(var.hash()).map_or(&[], Vec::as_slice))).cloned().map(std::rc::Rc::new),
                                         join_row: join_id.and_then(|id| self.state_table.join_row(body, id)),
                                         synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(var.hash()))
                                             .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(body, join, place)),

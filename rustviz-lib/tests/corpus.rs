@@ -41883,6 +41883,52 @@ fn corpus_expected_tooltips_present() {
     );
 }
 
+#[test]
+fn typed_table_columns_keep_sibling_fields_separate() {
+    // rustc's MIR gives the two `value` bindings distinct locals. The
+    // first moves field 0 and retains field 1; the second does the reverse.
+    // The name-keyed table included each sibling's field in both lists.
+    let rv = run_with_local_backend("typed_table_columns");
+    let tips = timeline_tooltips(&rv.timeline_panel_string());
+    for field in ["value.0", "value.1"] {
+        assert!(tips.iter().any(|tip| tip.contains(&format!("value still owns {field}."))));
+        assert!(!tips.iter().any(|tip| tip.contains(&format!("{field} and {field}"))),
+            "a same-named field from a different MIR local was counted twice: {tips:#?}");
+    }
+}
+
+#[test]
+fn typed_model_store_uses_the_reference_slots_own_contents() {
+    // In f5, two arms bind e from iter_mut().next() and last_mut(). Each
+    // points to an element of refs. `*e = &a1` replaces that element's
+    // reference; it does not replace e or make e refer to a1.
+    let rv = run_with_local_backend("iter_next_into_holder_1395");
+    let tips = timeline_tooltips(&rv.timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("a1's resource is immutably borrowed by the reference stored in an element of refs through e")));
+    assert!(!tips.iter().any(|t| t.contains("a1's resource is immutably borrowed by e;")));
+}
+
+#[test]
+fn typed_model_macro_staging_does_not_invent_a_holder_field() {
+    // rustc copies dbg!'s staged &Rect into r: &Rect. There is no r.0
+    // reference slot; Rect's sole field is w: u32.
+    let rv = run_with_local_backend("macro_dbg");
+    let tips = timeline_tooltips(&rv.timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("b's value is immutably borrowed by r;")));
+    assert!(!tips.iter().any(|t| t.contains("borrowed by r.0") || t.contains("borrowed by b.0")));
+}
+
+#[test]
+fn typed_model_payload_end_is_not_a_whole_container_last_use() {
+    // as_mut lends w.o's stored reference to x; the matching arm reads it
+    // through x on the next row. Only the nonmatching path can end here.
+    // A payload holder end must not add an unqualified whole-value end.
+    let svg = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
+    check_review_tip(&svg, "w.o@L118:dot:",
+        &["on the path where the pattern doesn't match", "w.o stays borrowed while x is in use", "z stays borrowed"],
+        &["This is the last use of this value in w.o on this path."]);
+}
+
 /// Snippets whose output used to depend on HashMap/HashSet iteration
 /// order (#211). std's hash collections are seeded per process, so
 /// each `cargo rv-plugin` run could pick a different order.

@@ -57,9 +57,7 @@ pub(crate) fn arm_cell<'a>(
 
 fn drawing_column<'a>(vd: &'a VisualizationData, rap: &'a ResourceAccessPoint) -> RowPlanColumn<'a> {
     RowPlanColumn {
-        name: rap.name(),
-        local: rap.scope_local(),
-        locals: vd.row_layout.column_locals.get(rap.hash()),
+        places: vd.row_layout.column_places.get(rap.hash()).map_or(&[], Vec::as_slice),
         synthetic: vd.row_layout.synthetic_places.get(rap.hash()),
     }
 }

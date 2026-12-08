@@ -2782,6 +2782,8 @@ pub struct RowLayout {
     /// MIR locals assigned to a display column, including disjoint bindings
     /// drawn on the same column.
     pub(crate) column_locals: BTreeMap<u64, BTreeSet<Local>>,
+    /// Compiler places established by column registration, never by a table lookup.
+    pub(crate) column_places: BTreeMap<u64, Vec<PlaceId>>,
     /// A presentation column backed by a compiler temporary or ABI place.
     pub(crate) synthetic_places: BTreeMap<u64, PlaceId>,
     pub(crate) temp_drop_flags: BTreeSet<usize>,
@@ -2986,6 +2988,7 @@ impl RowLayout {
         self.cleanup_linked_returns.append(&mut other.cleanup_linked_returns);
         self.unstacked_call_returns.append(&mut other.unstacked_call_returns);
         self.column_locals.append(&mut other.column_locals);
+        self.column_places.append(&mut other.column_places);
         self.synthetic_places.append(&mut other.synthetic_places);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);
         self.reference_results.append(&mut other.reference_results);

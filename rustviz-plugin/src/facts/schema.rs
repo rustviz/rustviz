@@ -262,7 +262,7 @@ pub struct BodyFacts {
     pub(crate) usable_after_release: BTreeSet<(usize, Occurrence)>,
     /// Number of owned resource fields in the binding's closure type.
     #[serde(skip)]
-    pub closure_captures: BTreeMap<String, usize>,
+    pub closure_captures: BTreeMap<PlaceId, usize>,
     /// A direct holder named without its enum variant (`o.0` for the Some
     /// payload of `o`, which has no Rust place expression): its typed
     /// description ("the Some payload of o").
@@ -271,7 +271,7 @@ pub struct BodyFacts {
     /// What the binding's closure captures, and how ("by value", "by
     /// mutable reference", …), in rustc's capture order.
     #[serde(skip)]
-    pub closure_capture_list: BTreeMap<String, Vec<(String, &'static str)>>,
+    pub closure_capture_list: BTreeMap<PlaceId, Vec<(String, &'static str)>>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
     /// Additional point cells for the row planner. These do not affect
@@ -299,7 +299,7 @@ pub struct BodyFacts {
     pub(crate) projected_columns: BTreeMap<(Local, String), BTreeSet<PlaceId>>,
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
-    pub drop_holders: BTreeMap<usize, BTreeSet<String>>,
+    pub drop_holders: BTreeMap<usize, BTreeSet<PlaceId>>,
     /// Old loans kept alive by drop-use at an assignment's destructor.
     #[serde(skip)]
     pub(crate) reassign_drop_loans: BTreeMap<Location, BTreeSet<usize>>,
@@ -376,7 +376,7 @@ pub struct BodyFacts {
     /// promoted or static reference: `longest(s1.as_str(), "xyz")`,
     /// `v.first().unwrap_or(&0)`), which no loan records.
     #[serde(skip)]
-    pub constant_ref_holders: BTreeSet<String>,
+    pub constant_ref_holders: BTreeSet<PlaceId>,
     /// Borrow issues whose references are staged directly in an aggregate.
     #[serde(skip)]
     pub issued_operand_loans: BTreeSet<usize>,
@@ -1184,7 +1184,7 @@ pub struct LoanInfo {
     #[serde(skip)]
     pub(crate) reference_drop_holders: BTreeSet<PlaceId>,
     #[serde(skip)]
-    pub(crate) reference_targets: BTreeMap<(rustc_middle::mir::Local, String), ReferenceTarget>,
+    pub(crate) reference_targets: BTreeMap<PlaceId, ReferenceTarget>,
     /// #2026: the reference local this loan borrows a part of the data
     /// behind, `&(*cur as Cons).1` for `cur: &List`: the borrowed place is
     /// `*cur` followed by a field or variant projection. Nothing of the
@@ -1369,15 +1369,17 @@ impl LoanInfo {
         self.source == "static"
     }
 
-    pub(crate) fn target_for(&self, local: Option<rustc_middle::mir::Local>, name: &str) -> super::semantics::BorrowTarget {
+    pub(crate) fn target_for(&self, places: &[PlaceId]) -> super::semantics::BorrowTarget {
         use super::semantics::BorrowTarget;
         // This displayed reference column is the borrowed MIR place itself,
         // including a field slot such as h.r (not a dereference of that slot).
         if self.borrowed_type.is_some_and(|ty| ty.reference.is_some())
-            && local.is_none_or(|l| Some(l) == self.lender_local) && name == self.lender {
+            && self.lender_place.as_ref().is_some_and(|p| places.contains(p)) {
             return BorrowTarget::BindingSlot;
         }
-        match local.and_then(|l| self.reference_targets.get(&(l, name.to_owned()))) {
+        let mut targets = places.iter().filter_map(|p| self.reference_targets.get(p));
+        let target = targets.next().filter(|first| targets.all(|other| other == *first));
+        match target {
             Some(ReferenceTarget::Binding | ReferenceTarget::Ancestor) => BorrowTarget::BindingSlot,
             Some(ReferenceTarget::Referent | ReferenceTarget::NestedReferent | ReferenceTarget::Coerced) => BorrowTarget::Referent,
             Some(ReferenceTarget::Part | ReferenceTarget::VariantPayload) => BorrowTarget::Projected,
@@ -1403,6 +1405,8 @@ pub struct Lent {
     /// for a field `h.r`; `s` once `let s = r;` ran), or the call / macro
     /// it was passed to.
     pub holder: String,
+    #[serde(skip)]
+    pub(crate) holder_place: Option<PlaceId>,
     /// The hidden iterator carries this loan at this boundary.
     #[serde(skip)]
     pub iterator: Option<rustc_middle::mir::Local>,
@@ -1419,7 +1423,7 @@ pub struct Lent {
     pub(crate) current_places: BTreeSet<PlaceId>,
     /// References proved to contain this loan's value after a call.
     #[serde(skip)]
-    pub(crate) forwarded_to: BTreeSet<String>,
+    pub(crate) forwarded_to: BTreeSet<PlaceId>,
     /// The drop-use origins of this holder carry the loan to a reassignment drop.
     #[serde(skip)]
     pub drop_holder: Option<DropLoanHolder>,
@@ -1540,6 +1544,10 @@ pub struct MixedInit {
 /// States of the columns after a row, as the next row sees them.
 #[derive(Serialize, Clone, Default)]
 pub struct State {
+    /// Exact compiler places for the displayed state entries. Labels are
+    /// serialization metadata; table consumers use these identities.
+    #[serde(skip)]
+    pub(crate) places: BTreeMap<String, PlaceId>,
     #[serde(skip)]
     pub(crate) synthetic: SyntheticCells,
     /// The MIR local for the active place on a presentation column. A boundary

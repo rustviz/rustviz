@@ -572,8 +572,9 @@ pub fn fact_boundaries_attr(vd: &VisualizationData, rows: Option<&SvgRows>) -> S
             let found = if let Some(place) = synthetic {
                 vd.state_table.synthetic_point_cell(function, place, point).is_some()
             } else {
-                vd.state_table.segment_point_cell(function, rap.name(), point)
-                    .is_some_and(|cell| local.is_none_or(|local| cell.local == Some(local)))
+                vd.row_layout.column_places.get(rap.hash()).into_iter().flatten().any(|place|
+                    vd.state_table.segment_point_cell(function, place, point)
+                        .is_some_and(|cell| local.is_none_or(|local| cell.local == Some(local))))
             };
             if !found {
                 if let Some(PanelLine(line)) = rows.map(|rows| rows.panel_line(SvgRow(*row))) {

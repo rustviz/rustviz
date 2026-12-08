@@ -36,7 +36,6 @@ pub(crate) trait ColumnIndex {
     fn places(&self, body: DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId>;
     fn column_for_place(&self, body: DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint>;
     fn column_in_body(&self, body: DefId, name: &str) -> Option<&ResourceAccessPoint>;
-    fn other_column_in_body(&self, body: DefId, name: &str, exclude_hash: u64) -> Option<&ResourceAccessPoint>;
     fn unique_temp_root(&self, body: DefId, local: Local) -> Option<&ResourceAccessPoint>;
 }
 
@@ -199,7 +198,7 @@ pub(crate) fn planned_segment<'a>(
     stacked: bool,
     columns: &impl ColumnIndex,
     side: &SideFacts<'_>,
-    cell_for: &impl Fn(&str) -> Option<&'a Cell>,
+    cell_for: &impl Fn(&crate::facts::PlaceId) -> Option<&'a Cell>,
 ) -> Option<(State, String)> {
     if matches!(state, State::FullPrivilege { s: LineState::ReferenceEnded }) {
         let title = state.print_message_with_name(rap.name());
@@ -260,7 +259,7 @@ pub(crate) fn owner_segment_of<'a>(
     stacked: bool,
     columns: &impl ColumnIndex,
     side: &SideFacts<'_>,
-    cell_for: &impl Fn(&str) -> Option<&'a Cell>,
+    cell_for: &impl Fn(&crate::facts::PlaceId) -> Option<&'a Cell>,
 ) -> Option<(State, String)> {
     let name = rap.name();
     let full = State::FullPrivilege { s: LineState::Full };
@@ -268,7 +267,7 @@ pub(crate) fn owner_segment_of<'a>(
         && !arm
         && cell.init == Init::Partly
         && matches!(rap, ResourceAccessPoint::Struct(Struct { is_box: false, .. }))
-        && trunk_ends_at_fields(table, fn_line, name, cell_for)
+        && trunk_ends_at_fields(table, fn_line, &cell.place, cell_for)
     {
         return None;
     }
@@ -350,7 +349,7 @@ pub(crate) fn owner_segment_of<'a>(
     let (state, mut loan_title, whole, keep_ownership) =
         owner_loan_title(rap, table, fn_line, cell, layout, imaginary, arm, columns, side);
     if !imaginary {
-        if let Some(holder) = table.shared_drop_holder(fn_line, name, cell) {
+        if let Some(holder) = table.shared_drop_holder(fn_line, cell) {
             append_drop_holder(&mut loan_title, name, holder);
         }
     }
@@ -400,8 +399,7 @@ pub(crate) fn owner_value_title(
     let holds_value = || {
         if columns.mir_type_words() { return rap.holds_value(); }
         table
-            .column_needs_drop(fn_line, name, cell.local)
-            .or_else(|| table.column_needs_drop(fn_line, name, rap.owner_local()))
+            .column_needs_drop(fn_line, &cell.place)
             .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop)
     };
     if side.model_occupancy && cell.holder_type != Some(HolderType::Primitive)
@@ -503,7 +501,7 @@ pub(crate) fn model_holder_title(
     use crate::facts::semantics::Occupancy;
     let name = rap.name();
     let n = styled_name_html(name);
-    let mut title = match table.column_value_type(function, name, cell.local) {
+    let mut title = match table.column_value_type(function, &cell.place) {
         Some(ty) => hover_messages::state_holder_starts_empty(name, !ty.resource),
         None => format!("{n} can hold references ({n} isn't a reference itself)"),
     };
@@ -624,26 +622,7 @@ pub(crate) fn display_loan_sources(
         .collect()
 }
 
-/// `display_place` of each, sorted, without repeats.
-pub(crate) fn display_places<'a, T: AsRef<str> + ?Sized + 'a>(
-    table: &StateTable,
-    fn_line: FunctionStart,
-    column: &str,
-    places: impl IntoIterator<Item = &'a T>,
-    columns: &impl ColumnIndex,
-) -> Vec<Option<String>> {
-    let set: BTreeSet<Option<String>> = places
-        .into_iter()
-        .map(|p| {
-            let p = p.as_ref();
-            table
-                .projected_lender(fn_line, p)
-                .map(hover_messages::projected_place_html)
-                .or_else(|| display_place(fn_line, column, p, columns).map(|p| styled_name_html(&p)))
-        })
-        .collect();
-    set.into_iter().collect()
-}
+
 
 /// The style and title of an owner column's line while loans restrict it
 /// (the cell's `lent`), and whether those loans borrow all of it (not a
@@ -681,35 +660,22 @@ pub(crate) fn owner_loan_title(
         .iter()
         .filter_map(|l| table.loan(fn_line, l.loan).map(|info| info.lender.as_str()))
         .collect();
-    let by: BTreeSet<_> = loans
-        .iter()
-        .flat_map(|l| l.current.iter().map(String::as_str))
-        .collect();
-    let iterator = loans
-        .first()
-        .and_then(|l| l.iterator)
+    let by: BTreeSet<_> = loans.iter().flat_map(|l| l.current_places.iter()).collect();
+    let iterator = loans.first().and_then(|l| l.iterator)
         .is_some_and(|local| loans.iter().all(|l| l.iterator == Some(local)));
-    let direct: BTreeSet<_> = loans
-        .iter()
-        .filter_map(|l| columns.column_for_place(fn_line.body, table.loan(fn_line, l.loan)?.direct_holder.as_ref()?).map(|r| r.name().as_str()))
-        .filter(|h| by.contains(h))
-        .collect();
-    let candidate = if direct.len() == 1 {
-        direct.first()
-    } else {
-        by.first().filter(|_| by.len() == 1)
-    };
-    let holder = candidate
-        .copied()
-        .filter(|h| loans.iter().all(|l| l.current.contains(*h)));
+    let direct: BTreeSet<_> = loans.iter().filter_map(|l| table.loan(fn_line, l.loan)?.direct_holder.as_ref())
+        .filter(|p| by.contains(p)).collect();
+    let candidate = if direct.len() == 1 { direct.first() } else { by.first().filter(|_| by.len() == 1) };
+    let holder_id = candidate.copied().filter(|p| loans.iter().all(|l| l.current_places.contains(*p)));
+    let holder = holder_id.and_then(|p| table.column_name(fn_line, p).or_else(|| loans.iter().find_map(|l| table.loan(fn_line, l.loan)?.place_wording(p))));
     let shown_holder = holder.and_then(|h| display_place(fn_line, name, h, columns));
     let holder = holder.filter(|_| shown_holder.is_some());
     let holder_rap = |h: &str| columns.column_in_body(fn_line.body, h);
     let subject = borrowed.first().copied().filter(|_| borrowed.len() == 1);
     // Whether `h` holds every loan in `ls`, each of one lender (`borrowed`
     // of `ls`), as its direct holder or the reference it was forwarded to.
-    let exact_for = |h: &str, ls: &[&Lent]| {
-        if holder_rap(h).is_some_and(|r| r.is_closure()) {
+    let exact_for = |place: &crate::facts::PlaceId, ls: &[&Lent]| {
+        if columns.column_for_place(fn_line.body, place).is_some_and(|r| r.is_closure()) {
             return true;
         }
         let borrowed: BTreeSet<_> = ls
@@ -717,17 +683,16 @@ pub(crate) fn owner_loan_title(
             .filter_map(|l| table.loan(fn_line, l.loan).map(|info| info.lender.as_str()))
             .collect();
         let inherited = borrowed.first().is_some_and(|p| *p != name && rap.is_member());
-        let sources = cell.holder_sources.get(h);
+        let sources = cell.holder_sources.get(place);
         borrowed.len() == 1
             && ls.iter().all(|l| {
-                !table.kept_through_drop(fn_line, l.loan, h)
+                !table.kept_through_drop(fn_line, l.loan, place)
                     && table.loan(fn_line, l.loan).is_some_and(|i| {
-                        (l.current_places.iter().filter(|p| i.direct_holders.contains(p))
-                            .filter_map(|p| i.place_wording(p)).any(|words| words == h) || l.forwarded_to.contains(h))
+                        (i.direct_holders.contains(place) || l.forwarded_to.contains(place))
                             && (!inherited
                                 || i.holder_stores
                                     .iter()
-                                    .any(|store| store.complete && store.place.name == h))
+                                    .any(|store| store.complete && store.place.id() == *place))
                             && sources.is_some_and(|s| {
                                 s.len() == 1
                                     && s.iter().all(|&id| {
@@ -738,18 +703,19 @@ pub(crate) fn owner_loan_title(
                             })
                     })
             })
-            && !(exclusive && holder_rap(h).is_some_and(|r| r.is_ref() && !r.is_mutref()))
+            && !(exclusive && columns.column_for_place(fn_line.body, place).is_some_and(|r| r.is_ref() && !r.is_mutref()))
     };
-    let exact = holder.is_some_and(|h| exact_for(h, &loans)) && !iterator;
+    let exact = holder_id.is_some_and(|p| exact_for(p, &loans)) && !iterator;
     let exact_holder = shown_holder.as_deref().filter(|_| exact);
     // RV3: several shared loans live at once, each carried by one variable
     // (`r1` and `r2`, both `&s`): name them all. Whether every one is the
     // loan's proven holder decides the wording, as for one holder.
     let several_holders: Option<(Vec<String>, bool)> = (side.model_occupancy && !exclusive && !iterator
-        && holder.is_none() && !cell.may_lend && table.shared_drop_holder(fn_line, name, cell).is_none() && loans.len() > 1)
+        && holder.is_none() && !cell.may_lend && table.shared_drop_holder(fn_line, cell).is_none() && loans.len() > 1)
         .then(|| loans.iter().map(|l| {
-            let h = l.current.first().filter(|_| l.current.len() == 1)?;
-            Some((display_place(fn_line, name, h, columns)?, exact_for(h, &[*l])))
+            let p = l.current_places.first().filter(|_| l.current_places.len() == 1)?;
+            let h = table.column_name(fn_line, p).or_else(|| table.loan(fn_line, l.loan)?.place_wording(p))?;
+            Some((display_place(fn_line, name, h, columns)?, exact_for(p, &[*l])))
         }).collect::<Option<Vec<(String, bool)>>>())
         .flatten()
         .map(|hs| (hs.iter().map(|(h, _)| h.clone()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>(), hs.iter().all(|(_, e)| *e)))
@@ -806,9 +772,9 @@ pub(crate) fn owner_loan_title(
         }
         return (state, title, whole, false);
     }
-    let possible_sources = holder.and_then(|h| cell.holder_sources.get(h));
+    let possible_sources = holder_id.and_then(|p| cell.holder_sources.get(p));
     let read_only = whole && !rap.may_have_interior_mut();
-    let drop_holder = table.shared_drop_holder(fn_line, name, cell);
+    let drop_holder = table.shared_drop_holder(fn_line, cell);
     let checked_carrier = arm && !exclusive && kept_by.is_some() && drop_holder.is_none();
     let checker_shared = |checker: &str| {
         let place = if rap.holds_value() { "value" } else { "resource" };
@@ -847,7 +813,10 @@ pub(crate) fn owner_loan_title(
         } else {
             "shared"
         };
-        let parts = display_places(table, fn_line, name, borrowed.iter().copied(), columns);
+        let parts: Vec<_> = loans.iter().filter_map(|l| table.loan(fn_line, l.loan)).map(|info|
+            info.projected.as_ref().map(hover_messages::projected_place_html)
+                .or_else(|| display_place(fn_line, name, &info.lender, columns).map(|p| styled_name_html(&p))))
+            .collect::<BTreeSet<_>>().into_iter().collect();
         let parts: Vec<_> = parts.into_iter().flatten().collect();
         hover_messages::state_lent_parts(name, &parts, exact_holder, kind, cell.may_lend)
     } else if reserved {
@@ -950,7 +919,7 @@ pub(crate) fn owner_loan_title(
         });
     let duration_holder = kept_by.or_else(|| {
         exact_holder.filter(|_| {
-            holder.is_some_and(|h| loans.iter().all(|loan| loan.forwarded_to.contains(h)))
+            holder_id.is_some_and(|p| loans.iter().all(|loan| loan.forwarded_to.contains(p)))
         })
     });
     let duration = duration_holder
@@ -1041,7 +1010,7 @@ pub(crate) fn part_loan_state<'a>(
     cell: &Cell,
     columns: &impl ColumnIndex,
     side: &SideFacts<'_>,
-    cell_for: &impl Fn(&str) -> Option<&'a Cell>,
+    cell_for: &impl Fn(&crate::facts::PlaceId) -> Option<&'a Cell>,
 ) -> Option<(State, Option<String>)> {
     if rap.is_ref() || rap.is_fn() || rap.is_closure() || !matches!(cell.init, Init::Own | Init::Partly) {
         return None;
@@ -1073,12 +1042,12 @@ pub(crate) fn part_loan_state<'a>(
         let loan = table.loan(fn_line, lent.loan)?;
         let holder = (lent.kind != "reserved"
             && lent.holder != *col
-            && cell_for(&lent.holder).is_some_and(|h| h.holds.contains(&lent.loan)))
+            && lent.holder_place.as_ref().and_then(cell_for).is_some_and(|h| h.holds.contains(&lent.loan)))
         .then_some(lent.holder.as_str());
         let exact = holder.is_some_and(|h| {
             loan.runs
                 && columns.column_in_body(fn_line.body, h).is_some_and(|r| columns.places(fn_line.body, r).iter().any(|p| loan.direct_holders.contains(p)))
-                && cell.holder_sources.get(h).is_some_and(|src| {
+                && lent.holder_place.as_ref().and_then(|p| cell.holder_sources.get(p)).is_some_and(|src| {
                     !src.is_empty()
                         && src.iter().all(|&id| {
                             table
@@ -1087,7 +1056,7 @@ pub(crate) fn part_loan_state<'a>(
                         })
                 })
                 && !(rank(lent.kind) == 2
-                    && cell_for(h)
+                    && lent.holder_place.as_ref().and_then(cell_for)
                         .and_then(|cell| cell.reference_type)
                         .is_some_and(|kind| !kind.mutable))
         });
@@ -1138,7 +1107,8 @@ pub(crate) fn part_loan_state<'a>(
         .may_lend
         .then(|| {
             let h = cell.lent.first()?.holder.as_str();
-            let sources = cell.holder_sources.get(h)?;
+            let id = cell.lent.first()?.holder_place.as_ref()?;
+            let sources = cell.holder_sources.get(id)?;
             (sources.len() > 1 && cell.lent.iter().all(|loan| loan.holder == h)).then_some((h, sources))
         })
         .flatten()
@@ -1277,7 +1247,7 @@ pub(crate) fn reference_segment(
         .lent
         .iter()
         .filter_map(|l| {
-            let target = table.reference_target(function, name, cell, l.loan)?;
+            let target = table.reference_target(function, cell, l.loan)?;
             (!cell.replaced_references.contains(&l.loan)
                 && (mutable || matches!(target, Binding | Ancestor)))
             .then_some((l, target))
@@ -1300,9 +1270,9 @@ pub(crate) fn reference_segment(
             .reference_carriers
             .get(&l.loan)?
             .iter()
-            .filter(|carrier| *carrier != name);
+            .filter(|carrier| **carrier != cell.place);
         let current = carriers.next().filter(|_| carriers.next().is_none())?;
-        columns.other_column_in_body(function.body, current, *rap.hash())
+        columns.column_for_place(function.body, current).filter(|r| r.hash() != rap.hash())
     };
     let direct = |loan: &Lent, h: &ResourceAccessPoint| {
         table.loan(function, loan.loan).is_some_and(|info| {
@@ -1579,12 +1549,12 @@ pub(crate) fn reference_segment(
 pub(crate) fn trunk_ends_at_fields<'a>(
     table: &StateTable,
     function: FunctionStart,
-    name: &str,
-    cell_for: &impl Fn(&str) -> Option<&'a Cell>,
+    place: &crate::facts::PlaceId,
+    cell_for: &impl Fn(&crate::facts::PlaceId) -> Option<&'a Cell>,
 ) -> bool {
-    let fields = table.fields_of(function, name);
+    let fields = table.fields_of(function, place);
     !fields.is_empty()
-        && table.fields_complete(function, name)
+        && table.fields_complete(function, place)
         && fields.iter().all(|field| {
             cell_for(field)
                 .is_some_and(|cell| cell.init == Init::Moved && table.has_move(function, field, cell))
@@ -1599,20 +1569,20 @@ pub(crate) fn partly_moved_cell_title<'a>(
     fn_line: FunctionStart,
     r: usize,
     cell: &Cell,
-    cell_for: &impl Fn(&str) -> Option<&'a Cell>,
+    cell_for: &impl Fn(&crate::facts::PlaceId) -> Option<&'a Cell>,
 ) -> Option<String> {
     let mut parts = cell.parts.as_ref().cloned().unwrap_or_default();
     let imaginary: Vec<_> = parts
         .maybe
         .iter()
-        .filter(|p| cell_for(p).is_some_and(|c| c.cause == Some("imaginary")))
+        .filter(|p| table.descendants_of(fn_line, &cell.place).iter().filter_map(cell_for).any(|c| c.name == **p && c.cause == Some("imaginary")))
         .cloned()
         .collect();
     if !imaginary.is_empty() {
         parts.maybe.retain(|p| !imaginary.contains(p));
         return Some(hover_messages::state_parts_imaginary(rap.name(), &parts, &imaginary));
     }
-    if let Some(n) = table.array_len(fn_line, rap.name(), cell) {
+    if let Some(n) = table.array_len(fn_line, cell) {
         if n <= crate::facts::schema::MAX_NAMED_ARRAY_LEN
             && (!parts.moved.is_empty() || !parts.maybe.is_empty())
         {
@@ -1632,7 +1602,7 @@ pub(crate) fn partly_moved_cell_title<'a>(
         return Some(hover_messages::state_box_contents_moved(
             rap.name(),
             !parts.moved.contains(&contents),
-            table.box_allocates(fn_line, rap.name()),
+            table.box_allocates(fn_line, std::slice::from_ref(&cell.place)),
         ));
     }
     if !is_struct {
@@ -1647,16 +1617,17 @@ pub(crate) fn partly_moved_cell_title<'a>(
             .then(|| hover_messages::state_table_partly_moved(rap.name(), &surely, &maybe, &[], false));
     }
     let ResourceAccessPoint::Struct(Struct { is_box, .. }) = rap else { return None };
-    let fields = table.fields_of(fn_line, rap.name());
+    let fields = table.fields_of(fn_line, &cell.place);
     let is_box = *is_box;
     let covers = |f: &str, n: &str| {
         let n = n.trim_start_matches('*');
         n.starts_with(&format!("{f}.")) || n.starts_with(&format!("{f}["))
     };
-    let field_init: Vec<(String, Init)> = fields
+    let field_init: Vec<(crate::facts::PlaceId, String, Init)> = fields
         .iter()
         .cloned()
-        .filter_map(|f| {
+        .filter_map(|place| {
+            let f = table.column_name(fn_line, &place)?.to_owned();
             let init = if parts.moved.contains(&f) {
                 Init::Moved
             } else if parts.maybe.contains(&f) {
@@ -1664,40 +1635,40 @@ pub(crate) fn partly_moved_cell_title<'a>(
             } else if parts.moved.iter().chain(parts.maybe.iter()).any(|n| covers(&f, n)) {
                 Init::Partly
             } else {
-                cell_for(&f)?.init
+                cell_for(&place)?.init
             };
-            Some((f, init))
+            Some((place, f, init))
         })
         .collect();
-    let complete = table.fields_complete(fn_line, rap.name()) && field_init.len() == fields.len();
+    let complete = table.fields_complete(fn_line, &cell.place) && field_init.len() == fields.len();
     if complete
         && !field_init.is_empty()
-        && field_init.iter().all(|(_, i)| matches!(i, Init::Moved | Init::Maybe))
+        && field_init.iter().all(|(_, _, i)| matches!(i, Init::Moved | Init::Maybe))
     {
         let surely: Vec<String> = field_init
             .iter()
-            .filter(|(_, i)| *i == Init::Moved)
-            .map(|(f, _)| f.clone())
+            .filter(|(_, _, i)| *i == Init::Moved)
+            .map(|(_, f, _)| f.clone())
             .collect();
         let maybe: Vec<String> = field_init
             .iter()
-            .filter(|(_, i)| *i == Init::Maybe)
-            .map(|(f, _)| f.clone())
+            .filter(|(_, _, i)| *i == Init::Maybe)
+            .map(|(_, f, _)| f.clone())
             .collect();
         if is_box {
             return Some(if maybe.is_empty() {
                 // (The single renderer names the parts, OWN.C2; the default
                 // keeps its words until it is deleted, D38.)
-                hover_messages::state_box_parts_moved(rap.name(), &surely, table.box_allocates(fn_line, rap.name()))
+                hover_messages::state_box_parts_moved(rap.name(), &surely, table.box_allocates(fn_line, std::slice::from_ref(&cell.place)))
             } else {
-                hover_messages::state_box_fields_maybe_gone(rap.name(), &surely, &maybe, table.box_allocates(fn_line, rap.name()))
+                hover_messages::state_box_fields_maybe_gone(rap.name(), &surely, &maybe, table.box_allocates(fn_line, std::slice::from_ref(&cell.place)))
             });
         }
         if maybe.is_empty() {
             return Some(hover_messages::state_fields_all_moved(rap.name(), &surely));
         }
         let mut title = hover_messages::state_table_fields_maybe_gone(rap.name(), &surely, &maybe);
-        if table.drops_rest_at_exit(fn_line, rap.name(), r) {
+        if table.drops_rest_at_exit(fn_line, &cell.place, r) {
             title.push_str(&format!(
                 "; what is left in {} is dropped when it goes out of scope",
                 styled_name_html(rap.name())
@@ -1718,7 +1689,7 @@ pub(crate) fn partly_moved_cell_title<'a>(
         .collect();
     let mut partly = Vec::new();
     let mut partly_maybe = Vec::new();
-    for (f, init) in &field_init {
+    for (id, f, init) in &field_init {
         if surely
             .iter()
             .chain(maybe.iter())
@@ -1729,7 +1700,7 @@ pub(crate) fn partly_moved_cell_title<'a>(
         match init {
             Init::Moved => surely.push(f.clone()),
             Init::Maybe => maybe.push(f.clone()),
-            Init::Partly if cell_for(f).is_none_or(|c| c.unnamed_maybe || c.may) => {
+            Init::Partly if cell_for(id).is_none_or(|c| c.unnamed_maybe || c.may) => {
                 partly_maybe.push(f.clone())
             }
             Init::Partly => partly.push(f.clone()),
@@ -1741,8 +1712,8 @@ pub(crate) fn partly_moved_cell_title<'a>(
     }
     let retained: Vec<_> = field_init
         .iter()
-        .filter_map(|(field, init)| {
-            let cell = cell_for(field)?;
+        .filter_map(|(id, field, init)| {
+            let cell = cell_for(id)?;
             (*init == Init::Own && !has_partial_move(cell)).then_some((field, cell))
         })
         .collect();
@@ -1751,12 +1722,13 @@ pub(crate) fn partly_moved_cell_title<'a>(
         && partly.is_empty()
         && partly_maybe.is_empty()
         && !retained.is_empty()
-        && fields.iter().all(|field| {
+        && fields.iter().all(|id| {
+            let Some(field) = cell_for(id).map(|c| c.name.as_str()) else { return false };
             surely
                 .iter()
                 .any(|moved| moved.trim_start_matches('*') == field || covers(field, moved))
                 || retained.iter().any(|(name, cell)| {
-                    *name == field && cell.lent.iter().all(|l| matches!(l.kind, "shared" | "reserved"))
+                    name.as_str() == field && cell.lent.iter().all(|l| matches!(l.kind, "shared" | "reserved"))
                 })
         });
     let mut title = hover_messages::state_table_partly_moved_hedged(

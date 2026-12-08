@@ -1231,9 +1231,12 @@ fn let_else_segment(vd: &VisualizationData, rap: &ResourceAccessPoint, history: 
 // Match arms are exhaustive in Rust, so all paths are present.
 
 
-fn option_ref_copy(vd: &VisualizationData, hash: &u64, name: &str, row: Option<usize>) -> Option<bool> {
+fn option_ref_copy(vd: &VisualizationData, hash: &u64, _name: &str, row: Option<usize>) -> Option<bool> {
     let fn_line = *vd.fn_source_lines.get(hash)?;
-    vd.state_table.option_ref_copy(fn_line, name, row.map(|r| vd.svg_rows().model_row(SvgRow(r)).0))
+    let mut copies = vd.row_layout.column_places.get(hash)?.iter().map(|place|
+        vd.state_table.option_ref_copy(fn_line, place, row.map(|r| vd.svg_rows().model_row(SvgRow(r)).0)));
+    let first = copies.next()??;
+    copies.all(|copy| copy == Some(first)).then_some(first)
 }
 
 fn traverse_timeline2<'a> (t: &'a TimelineColumnData, history: & 'a Vec<(usize, Event)>, id: usize) -> Option<& 'a TimelineColumnData> {
@@ -6329,12 +6332,6 @@ impl ColumnIndex for VisualizationData {
         })
     }
 
-    fn other_column_in_body(&self, body: rustc_hir::def_id::DefId, name: &str, exclude_hash: u64) -> Option<&ResourceAccessPoint> {
-        self.timelines.values().map(|t| &t.resource_access_point).find(|h| {
-            h.name() == name && *h.hash() != exclude_hash
-                && self.fn_source_lines.get(h.hash()).is_some_and(|f| f.body == body)
-        })
-    }
 
     fn unique_temp_root(&self, body: rustc_hir::def_id::DefId, local: rustc_middle::mir::Local) -> Option<&ResourceAccessPoint> {
         let mut roots = self.timelines.values().map(|t| &t.resource_access_point).filter(|r| {

@@ -99,6 +99,49 @@ fn identity_coerced_operand_reaches_its_consuming_call() {
     });
 }
 
+#[test]
+fn typed_table_columns_do_not_read_a_same_named_sibling() {
+    with_fixture_body("typed_table_columns", "sibling_columns", |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let columns: Vec<_> = facts.columns.iter().filter(|c| c.name == "value.0").collect();
+        assert_eq!(columns.len(), 2);
+        let (a, b) = (&columns[0].place, &columns[1].place);
+        assert_ne!(a.local, b.local, "rustc must give the sibling bindings different locals");
+        assert_eq!(a.projection, b.projection);
+        let table = table::StateTable::from_facts(&CrateFacts {
+            version: VERSION, bodies: vec![body::body_facts(tcx, bwf, "sibling_columns".into())], errors: Vec::new(),
+        });
+        let function = table::FunctionStart { body: facts.def_id, line: facts.first_line };
+        let mut wrong_legacy_reads = 0;
+        for row in &facts.rows {
+            let Some(active) = row.after.places.get("value.0") else { continue };
+            let other = if active == a { b } else { a };
+            if table.cell(function, active, row.line, row.line).is_some() {
+                assert!(table.cell(function, other, row.line, row.line).is_none(),
+                    "the other binding must not inherit this row's cell");
+                // This is the base table's key: it can return this same
+                // cell for either binding because it has only the label.
+                wrong_legacy_reads += usize::from(row.after.state.contains_key("value.0"));
+            }
+        }
+        assert!(wrong_legacy_reads >= 2, "the fixture must exercise both sibling lifetimes");
+        eprintln!("S2 table pin: {wrong_legacy_reads} same-label reads rejected by MIR identity");
+        let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
+            tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
+            facts.first_line, &[], Vec::new());
+        let first = single.model.place_at(a).unwrap();
+        let second = single.model.place_at(b).unwrap();
+        assert_ne!(first.place_ix, second.place_ix);
+        assert_eq!(single.model.column_place(std::slice::from_ref(a), None).unwrap().0.place_ix, first.place_ix);
+        assert_eq!(single.model.column_place(std::slice::from_ref(b), None).unwrap().0.place_ix, second.place_ix);
+        for model in single.model.places.values() {
+            let ids = &single.model.sites.places[model.place_ix.0 as usize].typed;
+            assert_eq!(single.model.places.get(ids).unwrap().place_ix, model.place_ix,
+                "presentation ordering must preserve the typed index for {}", model.name);
+        }
+    });
+}
+
 fn check_reference_join(func: &str, column: &str, expected_arms: usize) {
     with_fixture_body("reference_arm_privileges_1962", func, move |tcx, facts| {
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
@@ -507,6 +550,7 @@ fn with_fixture_layout(
         v.emit_borrow_ends();
         v.mark_temp_moves(0);
         let facts = v.facts.unwrap();
+        v.raps.record_places(facts, &mut v.row_layout);
         let start = FunctionStart { body: facts.def_id, line: facts.first_line };
         #[expect(clippy::disallowed_methods, reason = "the fixture only uses these column hashes as map keys")]
         let columns: Vec<_> = v.raps.values().map(|data| *data.rap.hash()).collect();
@@ -637,7 +681,7 @@ fn check_owner_arm_join(name: &str, arm: usize, expected: crate::facts::table::I
             .find(|event| matches!(event, Event::Branch { .. })).expect("a fork on the owner's column");
         let Event::Branch { branch_history, .. } = event else { unreachable!() };
         let cell = vd.state_table.executable_arm_join_cell(vd.fn_source_lines[&hash],
-            branch_history[arm].source.unwrap(), &timeline.resource_access_point).unwrap();
+            branch_history[arm].source.unwrap(), &vd.row_layout.column_places[&hash][0]).unwrap();
         assert_eq!(cell.init, expected);
         assert!(cell.lent.is_empty());
     });

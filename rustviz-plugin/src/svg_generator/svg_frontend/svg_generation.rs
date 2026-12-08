@@ -1210,12 +1210,12 @@ impl OneLineArmGaps {
 /// the events' lines are still source lines.
 fn one_row_layout(visualization_data: &mut VisualizationData) -> BTreeSet<usize> {
     fn walk(events: &[(usize, ExternalEvent)], table: &crate::facts::table::StateTable,
-        out: &mut BTreeSet<usize>, exits: &mut BTreeSet<(usize, usize)>) {
+        out: &mut BTreeSet<usize>, exits: &mut BTreeSet<(usize, usize)>, places: &BTreeMap<u64, Vec<crate::facts::PlaceId>>) {
         for (_, e) in events {
             if let ExternalEvent::Branch { body, branches, split_point, merge_point, live_vars, id, .. } = e {
                 if branch_is_collapsed(*split_point, *merge_point) {
                     #[expect(clippy::disallowed_methods, reason = "collected into a sorted set")]
-                    let names: BTreeSet<String> = live_vars.iter().map(|r| r.name().to_owned()).collect();
+                    let names = live_vars.iter().flat_map(|r| places.get(r.hash()).into_iter().flatten().cloned()).collect();
                     // (This conditional's own arms, by compiler identity: not
                     // a sibling conditional's on the same line.)
                     let sources: Vec<_> = branches.iter().map(|b| b.source).collect();
@@ -1229,14 +1229,14 @@ fn one_row_layout(visualization_data: &mut VisualizationData) -> BTreeSet<usize>
                     }
                 }
                 for b in branches {
-                    walk(&b.e_data, table, out, exits);
+                    walk(&b.e_data, table, out, exits, places);
                 }
             }
         }
     }
     let mut out = BTreeSet::new();
     walk(&visualization_data.preprocess_external_events, &visualization_data.state_table,
-        &mut out, &mut visualization_data.exits_at_split);
+        &mut out, &mut visualization_data.exits_at_split, &visualization_data.row_layout.column_places);
     out
 }
 

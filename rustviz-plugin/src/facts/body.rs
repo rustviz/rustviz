@@ -3184,25 +3184,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // Classify each capture field as we would the captured value. Following
     // moves between bindings would count a restored closure more than once.
     let owner = tcx.local_def_id_to_hir_id(def_id.expect_local()).owner;
-    let closure_captures = cx.names.bindings.columns.iter().filter_map(|(name, locals)| {
-        let mut counts = locals.iter().map(|&l| match body.local_decls[l].ty.kind() {
-            TyKind::Closure(_, args) => Some(args.as_closure().upvar_tys().iter()
-                .filter(|ty| !ty.is_ref() && !tcx.type_is_copy_modulo_regions(typing_env, *ty)
-                    && !crate::expr_visitor::ty_is_plain(tcx, *ty, owner)).count()),
-            _ => None,
-        });
-        let count = counts.next()??;
-        counts.all(|n| n == Some(count)).then(|| (name.clone(), count))
+    let closure_captures = body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
+        let TyKind::Closure(_, args) = decl.ty.kind() else { return None };
+        let count = args.as_closure().upvar_tys().iter()
+            .filter(|ty| !ty.is_ref() && !tcx.type_is_copy_modulo_regions(typing_env, *ty)
+                && !crate::expr_visitor::ty_is_plain(tcx, *ty, owner)).count();
+        Some((PlaceId::local(local), count))
     }).collect();
-    // What each closure column's closure captures and how (rustc's capture
-    // analysis), when every local of the column holds the same closure.
-    let closure_capture_list = cx.names.bindings.columns.iter().filter_map(|(name, locals)| {
-        let mut ids = locals.iter().map(|&l| match body.local_decls[l].ty.kind() {
-            TyKind::Closure(id, _) => Some(*id),
-            _ => None,
-        });
-        let id = ids.next()??;
-        if !ids.all(|other| other == Some(id)) { return None; }
+    let closure_capture_list = body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
+        let TyKind::Closure(id, _) = decl.ty.kind() else { return None };
         let list: Vec<(String, &'static str)> = tcx.closure_captures(id.as_local()?).iter().map(|c| {
             use rustc_middle::ty::{BorrowKind, UpvarCapture};
             let place = if c.place.projections.is_empty() {
@@ -3215,7 +3205,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 UpvarCapture::ByRef(BorrowKind::UniqueImmutable) => "by unique borrow",
             })
         }).collect();
-        (!list.is_empty()).then(|| (name.clone(), list))
+        (!list.is_empty()).then(|| (PlaceId::local(local), list))
     }).collect();
     let mut binding_loans = BTreeMap::new();
     let reference_slots: Vec<_> = columns.iter().chain(&synth).filter_map(|(_, slot, name)| {
@@ -3377,7 +3367,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             private_fields: private_scope_fields.iter().filter(|(_, field, _)| place_under(*field, bp))
                 .map(|(_, p, _)| PlaceId::new(tcx, *p)).collect(),
             part_behind_reference: super::semantics::part_behind_reference(body, bp),
-            reference_targets: reference_slots.iter().filter_map(|(slot, name, _)| {
+            reference_targets: reference_slots.iter().filter_map(|(slot, _, _)| {
                 let target = if place_under(*slot, bp) {
                     if !place_under(bp, *slot) { ReferenceTarget::Ancestor }
                     else if coerced { ReferenceTarget::Coerced }
@@ -3397,7 +3387,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 } else {
                     return None;
                 };
-                Some(((slot.local, (*name).clone()), target))
+                Some((PlaceId::new(tcx, *slot), target))
             }).collect(),
             loan: idx,
             line: cx.row_of(*loc),
@@ -4931,7 +4921,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             loan.reference_drop_holders = drop_uses.remove(&loan.loan).unwrap_or_default();
         }
     }
-    let mut drop_holders = BTreeMap::<usize, BTreeSet<String>>::new();
+    let mut drop_holders = BTreeMap::<usize, BTreeSet<PlaceId>>::new();
     let mut reassign_drop_holders = BTreeMap::<_, BTreeSet<_>>::new();
     let mut reassign_drop_loans = BTreeMap::<_, BTreeSet<_>>::new();
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
@@ -5011,7 +5001,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let ty = place.ty(&body.local_decls, tcx).ty;
                 if exit && ty.ty_adt_def().is_some_and(|adt| adt.has_dtor(tcx)) {
                     drop_holders.entry(*loan).or_default().extend(
-                        places.iter().filter(|p| p.local == place.local.index()).map(|p| p.name.clone())
+                        places.iter().filter(|p| p.local == place.local.index()).map(EndPlace::id)
                     );
                 }
                 let carries_at_drop = || table.zip(drop_origins.get(&place.local)).is_some_and(|(t, origins)| {
@@ -7637,8 +7627,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             })
         });
         let mut column_locals = BTreeMap::new();
+        let mut column_places: BTreeMap<String, Option<PlaceId>> = BTreeMap::new();
         let mut holder_types = BTreeMap::new();
         let mut record_type = |name: &str, place: Place<'tcx>| {
+            let id = PlaceId::new(tcx, place);
+            column_places.entry(name.to_owned()).and_modify(|prev| {
+                if prev.as_ref() != Some(&id) { *prev = None; }
+            }).or_insert(Some(id));
             column_locals.entry(name.to_owned()).and_modify(|prev| {
                 if *prev != Some(place.local) { *prev = None; }
             }).or_insert(Some(place.local));
@@ -7952,6 +7947,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         // When different locals are active on different paths the column has no single state.
         st.locals = column_locals;
+        st.places = column_places.into_iter().filter_map(|(name, place)| Some((name, place?))).collect();
         st.state.retain(|name, _| st.locals.get(name) != Some(&None));
         st.holder_types = holder_types.into_iter().filter_map(|(name, ty)| Some((name, ty?))).collect();
         st.reference_types = reference_slots.iter().filter_map(|(slot, name, kind)|
@@ -8061,7 +8057,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
             let first = loan_holder(l);
-            let holder = if now.is_empty() || primary_holder(l).as_ref().is_some_and(|h| now.contains(h)) { first } else { holder_label(&now[0]).unwrap_or_default() };
+            let primary = primary_holder(l);
+            let use_primary = now.is_empty() || primary.as_ref().is_some_and(|h| now.contains(h));
+            let holder_place = if use_primary { primary } else { now.first().cloned() };
+            let holder = if use_primary { first } else { holder_label(&now[0]).unwrap_or_default() };
             let mut current = BTreeSet::new();
             let mut current_places = BTreeSet::new();
             let iterator = table.and_then(|t| {
@@ -8168,7 +8167,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             };
             for key in synthetic_lenders.get(&l.loan).into_iter().flatten() {
                 if let Some(cell) = st.synthetic.get_mut(*key).filter(|cell| cell.init.has_value()) {
-                    cell.lent.push(Lent { loan: l.loan, kind, holder: holder.clone(), ..Default::default() });
+                    cell.lent.push(Lent { loan: l.loan, kind, holder: holder.clone(), holder_place: holder_place.clone(), ..Default::default() });
                 }
             }
             for place in &l.columns {
@@ -8176,15 +8175,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if st.locals.get(c).is_some_and(|local| *local != Some(place.local)) { continue; }
                 // Only columns that hold a value can be lent.
                 if matches!(st.state.get(c), Some(&"own" | &"partly" | &"maybe")) {
-                    st.lent.entry(c.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
+                    st.lent.entry(c.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), holder_place: holder_place.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
                     for (slot, name, kind) in &reference_slots {
                         if *name != c || st.locals.get(c) != Some(&Some(slot.local)) { continue; }
-                        if matches!(l.reference_targets.get(&(slot.local, c.clone())), Some(ReferenceTarget::Part)) {
+                        if matches!(l.reference_targets.get(&PlaceId::new(tcx, *slot)), Some(ReferenceTarget::Part)) {
                             if let Some(lent) = st.lent.get_mut(c).and_then(|v| v.last_mut()).filter(|x| x.loan == l.loan) {
                                 lent.referent_part = true;
                             }
                         }
-                        match l.reference_targets.get(&(slot.local, c.clone())) {
+                        match l.reference_targets.get(&PlaceId::new(tcx, *slot)) {
                             Some(ReferenceTarget::Binding | ReferenceTarget::Ancestor) if kind.mutable => {
                                 st.lent_references.insert(c.clone());
                             }
@@ -8216,7 +8215,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // A lender that is no column (`*r` reborrowed through `r`,
             // `v[_]`): listed under its own name too (not a temporary).
             if !l.lender_place.as_ref().is_some_and(|p| l.columns.contains(p)) && l.source == "borrow" {
-                st.lent.entry(l.lender.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
+                st.lent.entry(l.lender.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), holder_place: holder_place.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
             }
         }
         // What each variable's references hold where the next row of the
@@ -8475,7 +8474,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     if !slot.projection.is_empty() {
                         st.holder_sources.entry(name.clone()).or_default().insert(info.loan);
                     }
-                    if forwarded { loan.forwarded_to.insert(name.clone()); }
+                    if forwarded { loan.forwarded_to.insert(PlaceId::new(tcx, slot)); }
                 }
             }
         }
@@ -10706,8 +10705,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let incoming: Vec<Location> = j.incoming.iter().map(|e| e.from).collect();
         (hir, super::notes::join_cause(tcx, body, &executes_at, j.at.block, &incoming, &|span| cx.r.line_lo(span)))
     }).collect();
-    let constant_ref_holders = cx.names.bindings.columns.iter()
-        .filter(|(_, locals)| locals.iter().any(|l| constant_refs.contains(l))).map(|(n, _)| n.clone()).collect();
+    let constant_ref_holders = constant_refs.iter().copied().map(PlaceId::local).collect();
     BodyFacts {
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes,

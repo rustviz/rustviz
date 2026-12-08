@@ -158,6 +158,8 @@ impl Part {
 /// builds and its operands, a nested aggregate as its own part (D21).
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Construction {
+    #[serde(skip)]
+    pub place: PlaceId,
     #[serde(serialize_with = "location")]
     pub at: Location,
     #[serde(skip)]
@@ -1401,7 +1403,7 @@ pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, f
                 },
                 _ => Vec::new(),
             };
-            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed, fields });
+            out.push(Construction { place: PlaceId::new(tcx, a.0), at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed, fields });
         }
     }
     out

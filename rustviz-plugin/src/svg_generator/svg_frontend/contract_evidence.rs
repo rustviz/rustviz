@@ -293,7 +293,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
             let mut holders = BTreeSet::new();
             for loan in borrowed.iter().filter(|l| ctx.place.locals.iter().any(|local|
                 l.lender_local == Some(*local)
-                    && l.target_for(Some(*local), ctx.rap.name()) == crate::facts::semantics::BorrowTarget::Referent)) {
+                    && l.target_for(ctx.column_key().places) == crate::facts::semantics::BorrowTarget::Referent)) {
                 holders.extend(loan.holders.iter().filter_map(|p| loan.place_wording(p).map(str::to_owned)));
                 holders.extend(loan.to_call.iter().cloned());
             }

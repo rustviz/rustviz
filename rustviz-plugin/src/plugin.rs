@@ -300,7 +300,8 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     visitor.visit_body(hir_body);
     if let Some(facts) = facts {
       // (After the walk: the model binds the columns it registered.)
-      let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
+      visitor.raps.record_places(facts, &mut visitor.row_layout);
+      let shared = visitor.raps.shared_columns(&visitor.row_layout.column_places);
       let annotations = visitor.annotations.iter().cloned().collect();
       // A panic in this body's model or renderer fails the render,
       // naming the body (not an unnamed internal error).
@@ -319,6 +320,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     visitor.emit_borrow_ends();
     visitor.mark_temp_moves(0);
     visitor.collect_approx_notes(hir_body);
+    if let Some(facts) = facts { visitor.raps.record_places(facts, &mut visitor.row_layout); }
     approx_notes.append(&mut visitor.approx_notes);
     rap_hash_num = visitor.rap_hashes;
     visitor.record_assignment_order(&mut row_layout.assignment_order);

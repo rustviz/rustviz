@@ -21,6 +21,10 @@ pub(crate) struct EndHolder {
     /// The value generation(s), and the actual reads that prove provenance.
     pub proofs: Vec<HolderEndProof>,
     pub live: bool,
+    /// The displayed container stands for a reference slot inside an enum
+    /// payload. Its slot's end does not prove a whole-container last use.
+    #[serde(skip)]
+    pub contained_reference: bool,
     pub last_use: Option<usize>,
     #[serde(skip)]
     pub last_at: Option<Location>,
@@ -802,8 +806,9 @@ pub(super) fn resolve<'tcx>(
     let after = effect_point(ev.occurrence);
     let lender = release_lender(tcx, body, bwf, facts, info, at);
     let remaining = match &lender {
-        Some(Lender::Column(name) | Lender::Deref(name)) => {
-            let col = RowPlanColumn { name, local: info.lender_local, locals: None, synthetic: None };
+        Some(Lender::Column(_) | Lender::Deref(_)) => {
+            let places: Vec<_> = borrowed_place(tcx, body, bwf, info).and_then(|place| facts.column(&PlaceId::new(tcx, place))).map(|c| c.place.clone()).into_iter().collect();
+            let col = RowPlanColumn { places: &places, synthetic: None };
             table.row_plan_cell(function, col, after).map(|obs| match obs.cell {
                 Ok(c) => c.lent.clone(),
                 Err(c) => c.lent.clone(),
@@ -897,7 +902,7 @@ pub(super) fn resolve<'tcx>(
                 .any(|other| arm.branch == other.branch && arm.index != other.index)));
     let mut holder = |place: EndPlace| {
         let local = Local::from_usize(place.local);
-        let col = RowPlanColumn { name: &place.name, local: Some(local), locals: None, synthetic: None };
+        let col = RowPlanColumn { places: &[place.id()], synthetic: None };
         let installed = stored_receiver(body, facts, loan, ev.occurrence) == Some(&place)
             || body[at.block].statements.get(at.statement_index).is_some_and(|st|
                 matches!(&st.kind, StatementKind::Assign(a) if place.matches(tcx, a.0)))
@@ -955,7 +960,15 @@ pub(super) fn resolve<'tcx>(
             && o.holders.is_empty() && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())))
             && holds_only_this();
         let used_on_edge = last == Some(at) || read_after || dropped_here || read_on_mark || overwritten || lent_ends_here;
-        let available = release_holder(facts, &place).is_some() && (installed || has_value
+        // A HoldEnd can name the containing value while the reference that
+        // continues is in an enum payload. That payload's end alone proves
+        // neither a whole-container last use nor a reference endpoint.
+        let contained = matches!(ev.fact, Fact::HoldEnd { .. })
+            && !ev.loan_holders.contains(&place.id())
+            && ev.loan_holders.iter().any(|slot| place.id().contains(slot)
+                && slot.projection[place.projection.len()..].iter().any(|step| matches!(step, crate::facts::EndProjection::Downcast(_)))
+                && slot.projection[place.projection.len()..].iter().all(|step| matches!(step, crate::facts::EndProjection::Downcast(_) | crate::facts::EndProjection::Field(_))));
+        let available = !contained && release_holder(facts, &place).is_some() && (installed || has_value
             && used_on_edge);
         let proofs: Vec<_> = ev.holder_proofs.iter().filter(|p| p.slot == place).cloned().collect();
         // Alternative borrow occurrences can establish the same holder /
@@ -1017,7 +1030,7 @@ pub(super) fn resolve<'tcx>(
             }
             (!loans.is_empty()).then_some(loans)
         });
-        EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
+        EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
             before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away, unused_store: false, contents }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();

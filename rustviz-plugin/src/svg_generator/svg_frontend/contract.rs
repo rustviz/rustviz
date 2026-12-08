@@ -798,8 +798,8 @@ fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
     let var = with_index(ctx.body.function.body, |ix| ix.vars.iter()
         .find(|v| v.name == *name && ctx.place.local.is_none_or(|l| l == v.local)).cloned()).flatten();
     // (A compiler temporary's place has its MIR type in the model.)
-    let ty = ctx.table.place_value_type(ctx.body.function, name, &ctx.place.locals)
-        .or_else(|| ctx.body.model.synthetic_types.get(&ctx.place.name).copied());
+    let ty = ctx.table.place_value_type(ctx.body.function, ctx.column_key().places)
+        .or_else(|| ctx.column_key().synthetic.and_then(|id| ctx.body.model.synthetic_types.get(id).copied()));
     let needs_drop = ty.map(|t| t.needs_drop)
         .or(var.as_ref().map(|v| v.needs_drop)).unwrap_or(!ctx.rap.never_drops());
     PlaceKind {
@@ -1058,7 +1058,7 @@ pub(super) fn stroke(
                 // (cn2 F1: else the join's `JoinWhy`, which the stroke's
                 // text reads too; the E0381 rule below, N1, is only the
                 // last resort for a cell no join explains.)
-                let cause = cell.cause.or_else(|| ctx.table.cell(ctx.body.function, &name, row, row)
+                let cause = cell.cause.or_else(|| ctx.table.cell(ctx.body.function, &cell.place, row, row)
                     .filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause))
                     .or_else(|| super::join_why(ctx.body, ctx.table, ctx.place, ctx.rap, row, state));
                 let why = if cell.borrowck_maybe || cause == Some("imaginary") { "checked" }
@@ -1357,7 +1357,7 @@ pub(super) fn dot(
                     });
                     if !terminal { m.required.push(req("PART.R2", kind, "usable", &["partial"])); }
                     m.forbidden.push(req("PART.F1", kind, "whole_move", &[&crate::expr_visitor_utils::display_text(&parent)]));
-                    if path.starts_with('*') && ctx.table.is_box(ctx.body.function, &root_of(path)) {
+                    if path.starts_with('*') && ctx.table.is_box(ctx.body.function, ctx.column_key().places) {
                         m.required.push(req("PART.C1", kind, "box_freed", &[]));
                     }
                     "PART.R3"
@@ -1388,7 +1388,7 @@ pub(super) fn dot(
                         // goes to the referent, not into the reference slot
                         // `pp`, whose own value is unchanged, S059. A Box owns
                         // its contents: `*b = u` does move u into b's value.)
-                        if to.starts_with('*') && dest != "<caller>" && !ctx.table.is_box(ctx.body.function, &root_of(to)) {
+                        if to.starts_with('*') && dest != "<caller>" && !ctx.table.is_box(ctx.body.function, &ctx.body.model.arrow_records.iter().filter(|r| r.effect.as_ref().is_some_and(|id| id.occurrence == *occurrence)).flat_map(|r| r.to_places.iter().map(|p| crate::facts::PlaceId::local(p.local))).collect::<Vec<_>>()) {
                             m.forbidden.push(req("MOVE.F3", kind, "moved_to_slot", &[&dest]));
                         }
                         m.required.push(req(dest_rule, kind, "name", &[&dest]))
@@ -2009,7 +2009,7 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
 /// it, its other endpoint (G4, D13), on its row or where D46's homes put it,
 /// which the coverage check verifies. A transport the renderer attached to
 /// its exact carrying mark (`transport`) is checked on that mark only.
-pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>, undrawn: &dyn Fn(&str) -> bool,
+pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>, undrawn: &dyn Fn(&crate::facts::PlaceId) -> bool,
     result_homes: &BTreeMap<&Arrow, &Home>) {
     use crate::facts::draw_model::transfer_census::Consumer;
     let census_req = |fact: &'static str, args: &[&str]| req("CENSUS.TRANSFER", "census:transfer", fact, args);
@@ -2078,7 +2078,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             // (A copy nothing reads, the value of `o?;`: it goes to no place.)
             _ if transfer == "copy" && matches!(consumed, Some(Consumer::Discarded)) => "exempt:discarded".to_owned(),
             // (fx9: the source is a variable the fixture leaves undrawn.)
-            _ if undrawn(&f) => "exempt:undrawn_source".to_owned(),
+            _ if own.iter().filter_map(|r| r.source_place.as_ref()).any(undrawn) => "exempt:undrawn_source".to_owned(),
             _ if matches!(consumed, Some(Consumer::SelfCall)) => "folded:self_call".to_owned(),
             (None, _) => "dest_unnamed".to_owned(),
             (Some(t), _) if *t == f => "folded:self_call".to_owned(),
@@ -2220,9 +2220,9 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         // `[]` ƒ was on v's column a row above first's) is unresolved.
         let fold_dest = (status.starts_with("folded:") && !matches!(status.as_str(), "folded:self_call" | "folded:unit_return" | "folded:transport"))
             .then(|| t.clone()).flatten()
-            .filter(|t| body.model.places.contains_key(t) && !undrawn(t))
+            .filter(|_| own.iter().any(|r| body.model.destination_model(r).is_some()) && !own.iter().flat_map(|r| &r.to_places).any(undrawn))
             .and_then(|t| Some((t, panel(row)?)));
-        let off_target = fold_dest.as_ref().is_some_and(|(t, _)| !body.model.places[t].boundaries.iter().any(|b| b.row == row));
+        let off_target = fold_dest.as_ref().is_some_and(|_| !own.iter().filter_map(|r| body.model.destination_model(r)).any(|p| p.boundaries.iter().any(|b| b.row == row)));
         let disposition = if status == "drawn" { "emitted".to_owned() }
             else if off_target { format!("unresolved:fold_target({status})") }
             else if status.starts_with("folded:") || status.starts_with("exempt:") { status.clone() }
@@ -2237,8 +2237,9 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
     // (D53: a parameter the drawing shows whole has its own arrow from the
     // caller, `param_arrow`; one with no arrow drawn owes the statement on
     // its first dot.)
-    for name in body.model.params.iter().filter(|(_, p)| p.whole).map(|(n, _)| n) {
-        let Some(entry) = body.model.places.get(name).and_then(|p| p.boundaries.iter().find(|b| b.structure == "fn_entry")) else { continue };
+    for param in body.model.params.values().filter(|p| p.whole) {
+        let name = &param.name;
+        let Some(entry) = body.model.place_at(&param.place).and_then(|p| p.boundaries.iter().find(|b| b.structure == "fn_entry")) else { continue };
         let Some(line) = panel(entry.row) else { continue };
         let var = crate::expr_visitor_utils::display_text(name);
         let arrow = OUT.with(|cell| cell.borrow().marks.iter().any(|m| m.fn_line == body.fn_line && m.kinds.contains(&"arrow:param") && m.to.as_deref() == Some(var.as_str())));
@@ -2312,7 +2313,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             if let Some(t) = t.as_ref().filter(|t| !t.starts_with('<') && !to.ends_with("()")) {
                 // (Its bind: at the store, which a multiline literal puts on
                 // another row than the call.)
-                let store_row = r.result_store.as_ref().and_then(|at| body.model.places.get(&to)
+                let store_row = r.result_store.as_ref().and_then(|at| body.model.destination_model(r)
                     .and_then(|p| p.boundaries.iter().find(|b| b.at.is_some_and(|l| format!("{l:?}") == *at)))).map(|b| b.row)
                     .filter(|r| *r != row).and_then(panel);
                 targets.push(FoldTarget { var: target_var(&to, t), line: store_row, mark: None, home: None, facts: vec![
@@ -2354,7 +2355,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 .map(|c| c.lines.clone()).collect());
             // (A deref's result goes to the call it autoderefs for, `v.first()`:
             // its destination is that call, not a binding with a dot.)
-            (!rows.is_empty() && !rows.contains(&row_lines), t.as_ref().filter(|t| status == "folded:index" && body.model.places.contains_key(*t))
+            (!rows.is_empty() && !rows.contains(&row_lines), t.as_ref().filter(|_| status == "folded:index" && body.model.destination_model(r).is_some())
                 .and_then(|t| Some((t.clone(), panel(row)?))))
         });
         let disposition = match &fold_target { Some((true, _)) => format!("unresolved:fold_target({status})"), _ => disposition };
@@ -2397,7 +2398,7 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     // `longest(.., string2)` with `string2 = "xyz"`: no variable is lent.)
     let constant = loan.and_then(|l| table.loan(body.function, l)).is_some_and(|info| info.is_constant())
         || ends.iter().any(|&i| matches!(&body.model.ends[i].lender, Some(crate::facts::draw_model::Lender::Deref(r))
-            if super::reference_targets(body, &format!("*{r}"), row).is_some_and(|(_, t)| !t.is_empty() && t.iter().all(|t| t.constant))));
+            if body.model.ends[i].borrowed.as_ref().and_then(|p| super::reference_targets(body, p, row)).is_some_and(|(_, t)| !t.is_empty() && t.iter().all(|t| t.constant))));
     let ended = census_req(if caller { "caller_hold_end" } else { "loan_end" }, &[]);
     // (The holders the end resolves to, `EndOccurrence::holders`, else the
     // fact's own: a union `a|b` names several.)
@@ -2466,7 +2467,7 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
             lender_names.extend(ends.iter().flat_map(|&i| &body.model.ends[i].columns).filter_map(|c| endpoint(c)).filter(|c| !held.contains(c)));
         }
         // (A loan through a reference: what that reference points to.)
-        if let Some((_, targets)) = lenders.first().and_then(|(_, l)| super::reference_targets(body, &format!("*{l}"), end_row)) {
+        if let Some((_, targets)) = ends.iter().filter_map(|&i| body.model.ends[i].borrowed.as_ref()).find_map(|p| super::reference_targets(body, p, end_row)) {
             lender_names.extend(targets.iter().filter_map(|t| endpoint(&t.place.name)));
         }
     }
@@ -2555,7 +2556,7 @@ fn stored_keepers(body: &SingleBody, row: usize, to: &str, loan: Option<usize>) 
         .and_then(|stores| stores.iter().find(|(_, callee)| Some(callee.as_str()) == call).or(stores.last())) {
         return endpoint(receiver).into_iter().collect();
     }
-    let Some((_, targets)) = super::deref_store_targets(body, to, row) else { return Vec::new() };
+    let Some((_, targets)) = super::deref_store_targets(body, &body.model.arrow_records.iter().filter(|r| r.loan == loan && super::arrow_row(&r.arrow) == row).filter_map(|r| r.destination_place.clone()).collect::<Vec<_>>(), row) else { return Vec::new() };
     let mut out: Vec<String> = targets.iter().filter_map(|t| endpoint(&t.place.name)).collect();
     out.sort();
     out.dedup();

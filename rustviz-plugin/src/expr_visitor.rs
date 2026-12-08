@@ -449,12 +449,24 @@ impl BodyRaps {
     self.active.insert(column.to_owned(), local);
   }
 
+  /// Freeze the walk's registered columns as compiler places for table/model consumers.
+  pub(crate) fn record_places(&self, facts: &crate::facts::BodyFacts, layout: &mut crate::event_order::RowLayout) {
+    for (&hash, locals) in &layout.column_locals {
+      let Some(name) = self.column_names.get(&hash) else { continue };
+      let places = locals.iter().filter_map(|&local| facts.registered_place(local, name).cloned()).collect();
+      layout.column_places.insert(hash, places);
+    }
+    for (&hash, place) in &layout.synthetic_places {
+      layout.column_places.insert(hash, vec![place.clone()]);
+    }
+  }
+
   /// The registered columns that draw several MIR locals (same-name
   /// bindings in disjoint scopes share one), by column name with those
   /// locals: the single-source model builds a place for exactly each.
-  pub(crate) fn shared_columns(&self, column_locals: &BTreeMap<u64, BTreeSet<Local>>) -> Vec<(String, BTreeSet<Local>)> {
-    column_locals.iter().filter(|(_, locals)| locals.len() > 1)
-      .filter_map(|(hash, locals)| Some((self.column_names.get(hash)?.clone(), locals.clone()))).collect()
+  pub(crate) fn shared_columns(&self, column_places: &BTreeMap<u64, Vec<crate::facts::PlaceId>>) -> Vec<(String, Vec<crate::facts::PlaceId>)> {
+    column_places.iter().filter(|(_, places)| places.len() > 1)
+      .filter_map(|(hash, places)| Some((self.column_names.get(hash)?.clone(), places.clone()))).collect()
   }
 
   fn root_local(&self, column: &str) -> Option<Local> {
