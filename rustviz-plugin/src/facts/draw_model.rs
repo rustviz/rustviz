@@ -1158,6 +1158,56 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
     Some(if assign.0.local == rustc_middle::mir::RETURN_PLACE { format!("{what} returned to the caller") } else { what })
 }
 
+/// Identity of an arrow endpoint within its compiler body. Labels are kept
+/// in the model's wording table, never in equality, ordering, or lookup keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // The remaining transfer producers migrate in the next layer.
+pub(crate) enum Endpoint {
+    Place(PlaceId),
+    Temporary(PlaceId),
+    Call(super::call_relationships::CallId),
+    ReturnedValue,
+    Caller,
+    Static(rustc_hir::def_id::DefId),
+}
+
+impl Endpoint {
+    pub(crate) fn place(&self) -> Option<&PlaceId> {
+        match self { Self::Place(p) | Self::Temporary(p) => Some(p), _ => None }
+    }
+
+    fn tag(&self) -> u8 {
+        match self { Self::Place(_) => 0, Self::Temporary(_) => 1, Self::Call(_) => 2,
+            Self::ReturnedValue => 3, Self::Caller => 4, Self::Static(_) => 5 }
+    }
+}
+
+impl PartialOrd for Endpoint {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
+}
+impl Ord for Endpoint {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.tag().cmp(&other.tag()).then_with(|| match (self, other) {
+            (Self::Place(a), Self::Place(b)) | (Self::Temporary(a), Self::Temporary(b)) => a.cmp(b),
+            (Self::Call(a), Self::Call(b)) => a.cmp(b),
+            (Self::Static(a), Self::Static(b)) => (a.krate.as_u32(), a.index.as_u32()).cmp(&(b.krate.as_u32(), b.index.as_u32())),
+            _ => std::cmp::Ordering::Equal,
+        })
+    }
+}
+impl Serialize for Endpoint {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Place(p) => s.serialize_newtype_variant("Endpoint", 0, "place", p),
+            Self::Temporary(p) => s.serialize_newtype_variant("Endpoint", 1, "temporary", p),
+            Self::Call(c) => s.serialize_newtype_variant("Endpoint", 2, "call", &(c.callee.krate.as_u32(), c.callee.index.as_u32(), c.at.block.index(), c.at.statement_index)),
+            Self::ReturnedValue => s.serialize_unit_variant("Endpoint", 3, "returned_value"),
+            Self::Caller => s.serialize_unit_variant("Endpoint", 4, "caller"),
+            Self::Static(d) => s.serialize_newtype_variant("Endpoint", 5, "static", &(d.krate.as_u32(), d.index.as_u32())),
+        }
+    }
+}
+
 /// An arrow between two places, from one fact effect.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Arrow {
@@ -1166,7 +1216,7 @@ pub(crate) enum Arrow {
     Borrow { lender: String, holder: String, kind: &'static str, row: usize },
     /// A loan's end: the holder that stops carrying it and, for a
     /// `BorrowEnd`, the place it restricted.
-    Release { holder: Option<String>, lender: Option<Lender>, loan: usize, row: usize },
+    Release { holder: Option<Endpoint>, lender: Option<Lender>, loan: usize, row: usize },
     /// A value handed to the caller (`_0`).
     Return { from: String, row: usize },
 }
@@ -1265,7 +1315,7 @@ fn arrow_instances(
     let same_loan = |out: &[ArrowInstance], x: &ArrowRecord, y: &ArrowRecord| match (&x.arrow, &y.arrow) {
         (Arrow::Release { loan: a, holder, .. }, Arrow::Release { loan: b, .. }) => a == b || match (borrow_of(*a), borrow_of(*b)) {
             (Some(i), Some(j)) => records[i].arrow != records[j].arrow
-                || !matches!(&records[i].arrow, Arrow::Borrow { holder: h, .. } if Some(h) == holder.as_ref())
+                || !matches!(&records[i].arrow, Arrow::Borrow { .. } if holder.as_ref().and_then(Endpoint::place).is_some_and(|p| records[i].to_places.contains(p)))
                 || out.iter().any(|inst| inst.records.contains(&i) && inst.records.contains(&j)),
             _ => true,
         },
@@ -1356,7 +1406,7 @@ fn release_kind(records: &[ArrowRecord], ends: &[EndOccurrence], arrow: &Arrow) 
 
 /// The arrow rule: which arrow a fact effect draws, with its holder and
 /// lender resolved by `holder` / `lender` (the release rules below).
-pub(crate) fn arrow(fact: &Fact, row: usize, holder: impl Fn() -> Option<String>, lender: impl Fn(usize) -> Option<Lender>) -> Option<Arrow> {
+pub(crate) fn arrow(fact: &Fact, row: usize, holder: impl Fn() -> Option<Endpoint>, lender: impl Fn(usize) -> Option<Lender>) -> Option<Arrow> {
     Some(match fact {
         Fact::Move { path, to, .. } if is_return(to) => Arrow::Return { from: path.clone(), row },
         Fact::Move { path, to, .. } => Arrow::Move { from: path.clone(), to: to.clone(), row },
@@ -1387,16 +1437,16 @@ pub(crate) enum Lender {
     /// A parameter's loan, from outside the drawing.
     Caller,
     /// The column of the borrowed place.
-    Column(String),
+    Column(Endpoint),
     /// What the reference column points to (`*r`).
-    Deref(String),
+    Deref(Endpoint),
     /// A `let`-extended temporary, drawn as a `(temporary)` column.
     Temporary(usize),
 }
 
 /// The holder side of a release (moved from `end_placement::owner`): the
 /// end place's own column, if the drawing has one. A projected end place
-/// (`h.r`) is a column only when the facts list it under that name.
+/// (`h.r`) is a column only when the facts register that exact place.
 pub(crate) fn release_holder(facts: &BodyFacts, place: &EndPlace) -> Option<Local> {
     let holder = Local::from_usize(place.local);
     if !place.projection.is_empty() {
@@ -1439,8 +1489,22 @@ pub(crate) fn borrowed_place<'tcx>(
     (place.local == local).then_some(place)
 }
 
+/// Repeated MIR lowerings of one compiler binding use distinct locals.
+/// Registration keeps the local selected by the binding's HirId. Retain that
+/// bridge for endpoint lookup, without making the display label an identity.
+fn endpoint_columns(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<PlaceId, PlaceId> {
+    let bindings = crate::expr_visitor_utils::body_binding_names(&tcx, body.source.def_id().expect_local());
+    facts.columns.iter().filter_map(|column| {
+        let (declaration, _) = bindings.local(tcx, body, column.place.local)?;
+        let local = *facts.bindings.declarations.get(&declaration)?;
+        if local == column.place.local { return None; }
+        let registered = PlaceId { local, projection: column.place.projection.clone() };
+        facts.columns.iter().any(|c| c.place == registered).then(|| (column.place.clone(), registered))
+    }).collect()
+}
+
 /// The lender side of a release (the model's form of
-/// `ExprVisitor::release_lender`, by column name rather than walk column):
+/// `ExprVisitor::release_lender`, retaining the compiler place):
 /// the deepest projected column containing the borrowed place, else the
 /// lender's own column, or `*r` for a reborrow through the reference `r`.
 pub(crate) fn release_lender<'tcx>(
@@ -1462,7 +1526,7 @@ pub(crate) fn release_lender<'tcx>(
     }
     if let Some(slot) = borrowed.map(|place| PlaceId::new(tcx, place)) {
         let mut projected: Vec<(usize, Lender)> = facts.projected_columns.iter().filter(|(place, _)| place.local == local)
-            .filter_map(|(place, column)| {
+            .filter_map(|(place, _)| {
                 // (Or a part of the column's own value, a field or element
                 // of it, `a.0[0].0` in the column `a.0`, as `column_of_place`
                 // draws the lend. Not data reached through a reference (that
@@ -1472,7 +1536,7 @@ pub(crate) fn release_lender<'tcx>(
                 let suffix = slot.projection.strip_prefix(place.projection.as_slice())?;
                 (suffix.is_empty() || !slot.projection.contains(&EndProjection::Deref)
                     && suffix.iter().all(|e| !matches!(e, EndProjection::Downcast(_))))
-                    .then(|| (place.projection.len(), Lender::Column(column.clone())))
+                    .then(|| (place.projection.len(), Lender::Column(Endpoint::Place(place.clone()))))
             }).collect();
         projected.sort_by_key(|(len, _)| std::cmp::Reverse(*len));
         if let Some((_, to)) = projected.first().filter(|(len, _)| projected.get(1).is_none_or(|(next, _)| next != len)) {
@@ -1484,21 +1548,21 @@ pub(crate) fn release_lender<'tcx>(
         use super::schema::EndProjection;
         if let Some(k) = slot.projection.iter().position(|e| *e == EndProjection::Deref).filter(|&k| k > 0) {
             let through = facts.projected_columns.iter().find(|(place, _)| place.local == local && place.projection.as_slice() == &slot.projection[..k]);
-            if let Some((_, column)) = through { return Some(Lender::Deref(column.clone())); }
+            if let Some((place, _)) = through { return Some(Lender::Deref(Endpoint::Place(place.clone()))); }
         }
     }
-    let Some(name) = facts.bindings.locals.get(&local) else {
+    let Some(_) = facts.bindings.locals.get(&local) else {
         facts.temporary(local)?.extension.as_ref()?.borrow?;
         return Some(Lender::Temporary(local.index()));
     };
     if body.local_decls[local].ty.is_ref() {
         let place = borrowed?;
         if place.projection.first() == Some(&ProjectionElem::Deref) {
-            return Some(Lender::Deref(name.clone()));
+            return Some(Lender::Deref(Endpoint::Place(PlaceId::local(local))));
         }
         if !place.projection.is_empty() { return None; }
     }
-    Some(Lender::Column(name.clone()))
+    Some(Lender::Column(Endpoint::Place(PlaceId::local(local))))
 }
 
 /// Whether `local` is assigned (as a whole) somewhere on a path from `from`
@@ -5535,6 +5599,9 @@ pub(crate) struct InventoryTransfer {
 pub(crate) struct BodyModel {
     #[serde(skip)]
     pub(crate) place_words: BTreeMap<PlaceId, String>,
+    /// Exact declaration bridge for repeated MIR lowerings of a binding.
+    #[serde(skip)]
+    endpoint_columns: BTreeMap<PlaceId, PlaceId>,
     /// Task A: the body's site arena.
     pub sites: SiteArena,
     /// geo6a A1 (computed only, D54): the body's ways out of its scopes.
@@ -7164,6 +7231,18 @@ fn assigned_place<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Location) -> O
 }
 
 impl BodyModel {
+    pub(crate) fn endpoint_column<'a>(&'a self, endpoint: &'a Endpoint) -> Option<&'a PlaceId> {
+        endpoint.place().map(|p| self.endpoint_columns.get(p).unwrap_or(p))
+    }
+
+    pub(crate) fn endpoint_wording(&self, endpoint: &Endpoint) -> &str {
+        endpoint.place().and_then(|p| self.place_wording(p)).unwrap_or("the value")
+    }
+
+    pub(crate) fn endpoint_is(&self, endpoint: &Endpoint, place: &PlaceModel) -> bool {
+        self.endpoint_column(endpoint).is_some_and(|p| self.sites.places[place.place_ix.0 as usize].typed.contains(p))
+    }
+
     pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
         self.place_words.get(place).map(String::as_str)
     }
@@ -7873,7 +7952,7 @@ impl BodyModel {
                 // `p = P { a: &z, b: &z }`, is released by that field, p.a
                 // and p.b each with an arrow of its own, never by the whole
                 // p for both (D23: the place that keeps the reference).
-                let field_holder = |place: &EndPlace| -> Option<String> {
+                let field_holder = |place: &EndPlace| -> Option<PlaceId> {
                     let Fact::BorrowEnd { loan, .. } = &ev.fact else { return None };
                     let info = facts.loans.iter().find(|i| i.loan == *loan)?;
                     let [store] = info.holder_stores.as_slice() else { return None };
@@ -7881,7 +7960,7 @@ impl BodyModel {
                         && store.place.projection.len() > place.projection.len()
                         && store.place.projection.starts_with(&place.projection)
                         && store.place.projection.iter().all(|p| matches!(p, EndProjection::Field(_)))
-                        && facts.columns.iter().any(|c| c.name == store.place.name)
+                        && facts.columns.iter().any(|c| c.place == store.place.id())
                         // (Nothing else writes the field, or the whole value,
                         // after the store: the field still holds the loan.)
                         && !assigned_between(body, Local::from_usize(place.local), store.occurrence.at, ev.occurrence.at)
@@ -7889,10 +7968,10 @@ impl BodyModel {
                             rustc_middle::mir::Location { block: bb, statement_index: i } != store.occurrence.at
                             && matches!(&st.kind, StatementKind::Assign(a) if a.0.local.index() == store.place.local
                                 && !a.0.projection.is_empty() && PlaceId::new(tcx, a.0).projection.starts_with(&store.place.projection)))))
-                        .then(|| store.place.name.clone())
+                        .then(|| store.place.id())
                 };
                 let holder = || end.and_then(|i| match &end_occurrences[i].endpoint {
-                    EndEndpoint::Holder(place) => Some(field_holder(place).unwrap_or_else(|| place.name.clone())),
+                    EndEndpoint::Holder(place) => Some(Endpoint::Place(field_holder(place).unwrap_or_else(|| place.id()))),
                     EndEndpoint::LenderOnly => None,
                 });
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
@@ -7924,7 +8003,8 @@ impl BodyModel {
                             .filter(|p| p.projection.is_empty())
                             .filter(|p| info.made_through.iter().any(|m| facts.loans.iter().any(|o| o.loan == *m
                                 && o.lender_local == Some(p.local) && o.end_lines.contains(&row))))
-                            .and_then(|p| facts.bindings.locals.get(&p.local).cloned())
+                            .filter(|p| facts.bindings.locals.contains_key(&p.local))
+                            .map(|p| Endpoint::Place(PlaceId::new(tcx, p)))
                             .map_or(Lender::Deref(through), Lender::Column),
                         l => l,
                     }));
@@ -11250,7 +11330,7 @@ impl BodyModel {
                 if reference && boundary.effects.is_empty() && boundary.selection.is_dot() && boundary.ends.iter().any(|&i| {
                     let end = &end_occurrences[i];
                     end.reason == EndReason::LoanEnds && matches!(&end.lender, Some(Lender::Column(l))
-                        if l.strip_prefix(place.name.as_str()).is_some_and(|rest| rest.starts_with('.')))
+                        if l.place().is_some_and(|l| arena.places[place.place_ix.0 as usize].typed.iter().any(|p| p != l && p.contains(l))))
                 }) {
                     boundary.effects.insert(EffectKind::BorrowEnd);
                 }
@@ -11463,7 +11543,7 @@ impl BodyModel {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => !(displayed(from) || r.from_call.is_some() || r.call.is_some()) || !displayed(to),
             Arrow::Borrow { lender, holder, .. } => !displayed(lender) || !displayed(holder),
             Arrow::Return { from, .. } => !(displayed(from) || r.from_call.is_some()),
-            Arrow::Release { holder, .. } => holder.as_deref().is_some_and(|h| !displayed(h)),
+            Arrow::Release { holder, .. } => holder.as_ref().and_then(Endpoint::place).is_some_and(|h| !facts.columns.iter().any(|c| c.place == *h)),
         }).count();
         // Task A: each registered place's typed MIR places, and each site's
         // value (the definitions reaching its place at its MIR point).
@@ -11610,7 +11690,9 @@ impl BodyModel {
         }
         tell_temporaries_apart(body, facts, &mut drop_records);
         Self {
-            place_words: facts.loans.iter().flat_map(|l| l.place_words.iter().map(|(p, w)| (p.clone(), w.clone()))).collect(),
+            endpoint_columns: endpoint_columns(tcx, body, facts),
+            place_words: facts.loans.iter().flat_map(|l| l.place_words.iter().map(|(p, w)| (p.clone(), w.clone())))
+                .chain(facts.columns.iter().map(|c| (c.place.clone(), c.name.clone()))).collect(),
             sites: arena, effect_ids, exit_points: exit_points.clone(),
             loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
             column_places: facts.columns.iter().map(|c| c.place.clone()).collect(),
@@ -13381,6 +13463,73 @@ pub(crate) fn plan_gaps(place: &PlaceModel) -> Vec<(&'static str, &'static str, 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn release_endpoints_survive_display_label_collisions() {
+        struct Check { guard: bool }
+        impl rustc_driver::Callbacks for Check {
+            fn config(&mut self, config: &mut rustc_interface::Config) {
+                config.override_queries = Some(crate::portable::override_queries);
+            }
+            fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
+                let mut krate = crate::facts::collect_crate(tcx, &|_| true);
+                assert!(krate.errors.is_empty(), "{:?}", krate.errors);
+                let mut projected = false;
+                let mut through_slot = false;
+                let mut checked = 0;
+                let mut aliases = 0;
+                for facts in &mut krate.bodies {
+                    let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+                    let endpoints = |facts: &BodyFacts| facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
+                        let Fact::BorrowEnd { loan, .. } = ev.fact else { return None };
+                        let info = facts.loans.iter().find(|i| i.loan == loan)?;
+                        let lender = release_lender(tcx, &bwf.body, bwf, facts, info, ev.occurrence.at)?;
+                        Some((loan, ev.occurrence, lender))
+                    }).collect::<Vec<_>>();
+                    let before = endpoints(facts);
+                    let columns = endpoint_columns(tcx, &bwf.body, facts);
+                    aliases += columns.len();
+                    for (_, _, lender) in &before {
+                        match lender {
+                            Lender::Column(Endpoint::Place(p)) => projected |= !p.projection.is_empty(),
+                            Lender::Deref(Endpoint::Place(p)) => through_slot |= !p.projection.is_empty(),
+                            _ => {}
+                        }
+                    }
+                    // Both spellings are deliberately hostile to the old
+                    // endpoint parser. They change no MIR place or loan.
+                    for label in ["same display label", "call()"] {
+                        for column in &mut facts.columns { column.name = label.into(); }
+                        for name in facts.projected_columns.values_mut() { *name = label.into(); }
+                        facts.bindings = std::rc::Rc::new(super::super::schema::BodyBindings {
+                            locals: facts.bindings.locals.keys().map(|&local| (local, label.to_owned())).collect(),
+                            arrays: facts.bindings.arrays.clone(), emptied_boxes: facts.bindings.emptied_boxes.clone(),
+                            declarations: facts.bindings.declarations.clone(), columns: facts.bindings.columns.clone(),
+                        });
+                        assert_eq!(endpoint_columns(tcx, &bwf.body, facts), columns);
+                        assert_eq!(endpoints(facts), before, "release endpoints changed with wording in {}", facts.func);
+                    }
+                    checked += before.len();
+                }
+                if self.guard {
+                    assert!(aliases > 0, "fixture must exercise repeated MIR lowerings of one binding");
+                } else {
+                    assert!(checked >= 3, "fixture must exercise several releases");
+                    assert!(projected && through_slot, "fixture must exercise field lenders and a dereference through a field");
+                }
+                rustc_driver::Compilation::Stop
+            }
+        }
+        let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+        for (fixture, guard) in [
+            (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/identity_release_endpoints.rs"), false),
+            (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/aggregate_hold_end_1941.rs"), true),
+        ] {
+            let args = ["rustc", fixture, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
+                "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
+            rustc_driver::run_compiler(&args, &mut Check { guard });
+        }
+    }
     use super::*;
 
     #[test]
@@ -13903,11 +14052,11 @@ mod tests {
         let named = Fact::Move { path: "s".into(), to: "_0".into(), in_macro: None };
         assert_eq!(arrow(&named, 4, || None, |_| None), Some(Arrow::Move { from: "s".into(), to: "_0".into(), row: 4 }));
         let end = Fact::BorrowEnd { loan: 2, lender: "x".into(), holder: "r".into(), why: String::new(), to_line: 0, to_col: 0 };
-        assert_eq!(arrow(&end, 5, || Some("r".into()), |_| Some(Lender::Column("x".into()))),
-            Some(Arrow::Release { holder: Some("r".into()), lender: Some(Lender::Column("x".into())), loan: 2, row: 5 }));
+        assert_eq!(arrow(&end, 5, || Some(Endpoint::Place(PlaceId::local(Local::from_usize(2)))), |_| Some(Lender::Column(Endpoint::Place(PlaceId::local(Local::from_usize(1)))))),
+            Some(Arrow::Release { holder: Some(Endpoint::Place(PlaceId::local(Local::from_usize(2)))), lender: Some(Lender::Column(Endpoint::Place(PlaceId::local(Local::from_usize(1))))), loan: 2, row: 5 }));
         let hold = Fact::HoldEnd { loan: 2, holder: "q".into(), to_line: 0, to_col: 0 };
-        assert_eq!(arrow(&hold, 6, || Some("q".into()), |_| Some(Lender::Caller)),
-            Some(Arrow::Release { holder: Some("q".into()), lender: None, loan: 2, row: 6 }));
+        assert_eq!(arrow(&hold, 6, || Some(Endpoint::Place(PlaceId::local(Local::from_usize(3)))), |_| Some(Lender::Caller)),
+            Some(Arrow::Release { holder: Some(Endpoint::Place(PlaceId::local(Local::from_usize(3)))), lender: None, loan: 2, row: 6 }));
         let drop = Fact::ScopeEnd { path: "s".into(), note: "" };
         assert_eq!(arrow(&drop, 7, || None, |_| None), None);
         // T3: `<return>` (emitted by `facts/body.rs`) and returned reborrows

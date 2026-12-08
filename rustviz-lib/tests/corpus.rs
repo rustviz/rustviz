@@ -72706,3 +72706,22 @@ fn struct_update_arrow_source_identity_intr19() {
     assert!(arrows.iter().any(|e| e.kind == "arrow"
         && e.var.as_deref() == Some("(temporary 4)") && e.to.as_deref() == Some("q.tag")));
 }
+
+/// CR62: `caller` is an ordinary MIR local here, not the caller endpoint.
+/// rustc accepts moving it into `drop` after the reference's final use;
+/// the release must connect holder's and caller's actual column sites.
+#[test]
+fn release_endpoint_named_caller_is_a_local_column() {
+    let svg = run_with_local_backend("identity_release_endpoints").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let releases: Vec<_> = doc.descendants().filter(|node|
+        node.attribute("data-rv-kind") == Some("arrow")
+            && node.attribute("data-rv-event") == Some("static_die")
+            && node.attribute("data-rv-var") == Some("holder")
+            && node.attribute("data-rv-to") == Some("caller")).collect();
+    assert_eq!(releases.len(), 1, "the local's release must not disappear into the caller endpoint");
+    assert!(releases[0].attribute("data-rv-from-site").is_some());
+    assert!(releases[0].attribute("data-rv-to-site").is_some(), "a local release ends at its compiler site");
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|text| text.contains("holder's shared borrow of caller ends. This borrow no longer restricts access to caller")));
+}

@@ -1165,7 +1165,7 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
     if end.reason != EndReason::LoanEnds
         && end.holders.iter().any(|h| crate::expr_visitor_utils::display_text(&h.place.name) == m.var) {
         if let Some(Lender::Column(name) | Lender::Deref(name)) = &end.lender {
-            m.required.push(req("REL.C2", kind, "name", &[name]));
+            m.required.push(req("REL.C2", kind, "name", &[body.model.endpoint_wording(name)]));
         }
     }
 }
@@ -1549,8 +1549,8 @@ pub(super) fn dot(
                 // A qualifier identifies the resolved borrowed place, not
                 // merely its root variable (v and the data behind v differ).
                 let lender = info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
-                    Some(Lender::Column(l)) => styled_name_html(l),
-                    Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                    Some(Lender::Column(l)) => styled_name_html(ctx.body.model.endpoint_wording(l)),
+                    Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(ctx.body.model.endpoint_wording(l))),
                     _ => String::new(),
                 });
                 if !lender.is_empty() { allowed.push(format!("loan:{lender}")); }
@@ -1570,7 +1570,7 @@ pub(super) fn dot(
             // static data, `*text` of a string literal's reference. The
             // lender's side, a call borrowing through it, still owes its end.)
             if ctx.table.static_data(ctx.body.function, end.loan)
-                && !(matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name) || end.lent_columns.contains(&name)) { continue; }
+                && !(matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place)) || end.lent_columns.contains(&name)) { continue; }
             if macro_panic_end(ctx.body, end) { continue; }
             let kind = "dot:release";
             // The arrow chooses one endpoint, but the occurrence can end
@@ -1578,7 +1578,7 @@ pub(super) fn dot(
             // Each drawn mark still owes those facts, including a proven
             // former holder whose end explicitly names its earlier last use.
             let holder = end.holders.iter().find(|h| (h.live || h.proven) && is_here(&h.place));
-            let lender = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name)
+            let lender = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place))
                 || end.lent_columns.contains(&name);
             // (Folded off this row's path: the lender's note states it.)
             let folded = end.folded && b.row == end.row;
@@ -1760,7 +1760,7 @@ pub(super) fn dot(
         // (A lender whose loan ended on an incoming path and is lent again
         // here: the carriers on the other path, `EndOccurrence::rejoins`.)
         for end in ctx.body.model.ends.iter().filter(|end| end.reason == EndReason::LoanEnds && end.row != row
-            && (matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name) || end.lent_columns.contains(&name))
+            && (matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place)) || end.lent_columns.contains(&name))
             && end.rejoins.iter().any(|r| r.branch.as_ref().is_some_and(|b| joined.contains(&b)))) {
             for p in &end.later_continuing {
                 m.required.push(req("REL.C2", kind, "continuing_holder", &[&p.name]));
@@ -1947,10 +1947,10 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
     }
     match arrow {
         Arrow::Release { holder, lender, .. } => {
-            if let Some(h) = holder.as_deref().and_then(|h| endpoint(h)) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
+            if let Some(h) = holder.as_ref().and_then(|h| endpoint(body.model.endpoint_wording(h))) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
             use crate::facts::draw_model::Lender;
             let lender = match lender {
-                Some(Lender::Column(c) | Lender::Deref(c)) => endpoint(c),
+                Some(Lender::Column(c) | Lender::Deref(c)) => endpoint(body.model.endpoint_wording(c)),
                 Some(Lender::Caller) => Some("<caller>".to_owned()),
                 _ => None,
             };
@@ -1964,7 +1964,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
                 // nothing about it, and the hedge is justified, F025/F038.)
                 let live: Vec<_> = body.model.records_of(arrow)
                     .flat_map(|r| &r.ends).flat_map(|&i| body.model.ends[i].holders.iter())
-                    .filter(|h| &h.place.name == holder && h.live).collect();
+                    .filter(|h| holder.place() == Some(&h.place.id()) && h.live).collect();
                 let held = live.iter().any(|h| h.proven) && !live.iter().any(|h| h.reassigned_here && !h.proven);
                 // (lfM, R1/G5: nor where the holder can refer to one of
                 // several lenders ending together, `1 => q = &e` beside the
@@ -1973,7 +1973,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
                 // `possible_lenders`.)
                 let end_row = body.model.records_of(arrow).flat_map(|r| &r.ends).map(|&i| body.model.ends[i].row).next();
                 let holder_places: Vec<_> = live.iter().map(|h| h.place.id()).collect();
-                let alternatives = end_row.is_some_and(|r| !super::single::possible_lenders(body, table, holder, &holder_places, false, r, true).is_empty());
+                let alternatives = end_row.is_some_and(|r| !super::single::possible_lenders(body, table, body.model.endpoint_wording(holder), &holder_places, false, r, true).is_empty());
                 if held && !alternatives { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
             }
         }
