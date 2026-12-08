@@ -3923,6 +3923,7 @@ fn model_arrow_events(
             // are two `deref` calls, into two calls. Else the row's first
             // hop out of the call.)
             // (CR48: each hop's call by the occurrence its records reach.)
+            let mut projected_receiver = None;
             let to = if matches!(arrow, Arrow::Borrow { .. }) && column(&from).is_some() && column(&to).is_none()
                 && protocol_in(body, recs.iter().copied(), row, &to) == Some(Protocol::Deref) {
                 let mut next = to.clone();
@@ -3931,7 +3932,10 @@ fn model_arrow_events(
                 for _ in 0..4 {
                     let by_occurrence = body.model.arrow_records.iter().find_map(|r| match &r.arrow {
                         Arrow::Move { from: f, to: t, row: r_row } if *r_row == row && callee(f) == callee(&next)
-                            && r.producer_at().is_some_and(|at| into.contains(at)) => Some((t.clone(), r.consumer.clone(), vec![r])),
+                            && r.producer_at().is_some_and(|at| into.contains(at)) => {
+                                projected_receiver = r.place_words.clone();
+                                Some((t.clone(), r.consumer.clone(), vec![r]))
+                            }
                         _ => None,
                     });
                     let Some((n, consumer, records)) = by_occurrence.or_else(|| body.model.arrows.iter().find_map(|a| match a {
@@ -4368,6 +4372,19 @@ fn model_arrow_events(
                 let id = next_id;
                 next_id += 1;
                 identities.insert(id, identity.clone());
+                if let (Arrow::Borrow { kind, .. }, Some(receiver)) = (arrow, &projected_receiver) {
+                    let callee = styled_name_html(to.name().trim_end_matches("()"));
+                    let exclusive = LoanKind::from_fact(kind).exclusive();
+                    let (how, access) = if exclusive { ("mutable", "read or write") } else { ("shared", "read") };
+                    let implicit = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: exclusive }).iter()
+                        .flat_map(|a| &a.ingredients).any(|i| matches!(i,
+                            Ingredient::Implicit(crate::svg_generator::data::ImplicitRef::Receiver { autoref: true, .. })));
+                    let receiver_note = if implicit { "as self, implicitly borrowed" } else { "as self" };
+                    let reborrow = if exclusive && from.extract_rap().is_some_and(|r| r.is_mutref()) {
+                        format!(" (mutable reborrow — {} can't be used until {callee} returns)", styled_name_html(&from.name()))
+                    } else { String::new() };
+                    call_titles.insert(id, format!("A {how} reference to {} is passed to {callee} ({receiver_note}). {callee} may {access} it{reborrow}", styled_name_html(receiver)));
+                }
                 // (lfJ, D42: the binding gets it only where its pattern
                 // matches, as rv3 said.)
                 if pattern { paths.insert(id, "If the pattern matches".to_owned()); }
@@ -4562,7 +4579,7 @@ fn model_arrow_events(
                         ExternalEvent::Copy {
                             from, to, is_partial,
                             into_closure: has_flag(&anns, "into_closure"),
-                            closure_value: has_flag(&anns, "closure_value"),
+                            closure_value: rec.is_some_and(|r| r.transfer != "capture"),
                             into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
                             pointee: None,
                             id,
@@ -4592,7 +4609,7 @@ fn model_arrow_events(
                             id,
                             break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
                             break_out: has_flag(&anns, "break_out"),
-                            closure_value: has_flag(&anns, "closure_value"),
+                            closure_value: rec.is_some_and(|r| r.transfer != "capture"),
                         }
                     }
                     Arrow::Copy { .. } => {
@@ -4601,7 +4618,7 @@ fn model_arrow_events(
                         ExternalEvent::Copy {
                             from, to, is_partial,
                             into_closure: has_flag(&anns, "into_closure"),
-                            closure_value: has_flag(&anns, "closure_value"),
+                            closure_value: rec.is_some_and(|r| r.transfer != "capture"),
                             into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
                             pointee: None,
                             id,
@@ -10446,9 +10463,10 @@ impl<'a> Ctx<'a> {
                         // `let g = keep(|| s.len())`, is no capture: the
                         // closure captures only what its body uses.)
                         let call_result = from_call_result(a);
+                        let capture = self.body.model.records_of(a).any(|r| r.transfer == "capture");
                         let cap = match a {
-                            Arrow::Move { from, to, .. } if to == name && !call_result => shown(from).map(|f| (f, "moved")),
-                            Arrow::Copy { from, to, .. } if to == name && !call_result => shown(from).map(|f| (f, "copied")),
+                            Arrow::Move { from, to, .. } if to == name && capture && !call_result => shown(from).map(|f| (f, "moved")),
+                            Arrow::Copy { from, to, .. } if to == name && capture && !call_result => shown(from).map(|f| (f, "copied")),
                             Arrow::Borrow { lender, holder, kind, .. } if holder == name => {
                                 let how = match LoanKind::from_fact(kind) {
                                     LoanKind::Mutable => "mutably borrowed",
@@ -10496,7 +10514,22 @@ impl<'a> Ctx<'a> {
                         }).fold(Vec::new(), |mut v, w| { if !v.contains(&w) { v.push(w); } v })).unwrap_or_default();
                     match from_call.filter(|_| !borrows.is_empty()) {
                         Some(call) => lines.push(format!("{n} is bound to the closure {} returned, which borrows: {}", styled_name_html(&call), borrows.join(", "))),
-                        None => lines.push(hm::event_dot_closure_bind_with_captures(name, &captures)),
+                        None => {
+                            // (An existing closure value moved or copied in:
+                            // a record into this column's places, not a capture.)
+                            let places = self.column_key().places;
+                            let existing = captures.is_empty() && self.arrows_at(b.row).any(|a|
+                                matches!(a, Arrow::Move { .. } | Arrow::Copy { .. })
+                                    && self.body.model.records_of(a).any(|r| r.transfer != "capture"
+                                        && r.to_places.iter().any(|p| places.contains(p))));
+                            let retained = self.table.closure_capture_list(self.body.function, places);
+                            if existing && !retained.is_empty() {
+                                let parts: Vec<_> = retained.iter().map(|(place, how)| format!("{} ({how})", styled_name_html(place))).collect();
+                                lines.push(format!("Closure {n} is bound. It retains its captures: {}", parts.join(", ")));
+                            } else {
+                                lines.push(hm::event_dot_closure_bind_with_captures(name, &captures));
+                            }
+                        }
                     }
                 }
                 Fx::Init if reference_store => { events.push("acquire"); }
@@ -17729,10 +17762,12 @@ fn render_with(
         }
     }
     // D58.4 (D58.1's homes, restricted): a statement with no mark of its
-    // function on its row. Five classes are homed: where an owned argument
+    // function on its row. The homed classes include where an owned argument
     // moved into a `_` parameter dies, code that never runs, a reference
     // to a `static` returned, a value moved into an element of a returned
-    // `vec!`'s `Vec`, and a temporary's drop where paths merge. Each goes
+    // `vec!`'s `Vec`, a temporary's drop where paths merge, and a call's result
+    // passed to another call. The latter must keep its true explanation when
+    // an empty-state panic terminal no longer supplies a scope-end dot. Each goes
     // on the nearest mark of its function, "At L<n>: …" (the closest row,
     // then the column it is about first; a temporary's drop only on a
     // column of its operands, with its path named, G3). A function that
@@ -17779,7 +17814,7 @@ fn render_with(
             let why = if u.stated.kind == "note:result" {
                 "a call's result passed straight into another call on a row where its function draws no mark and neither call has a ƒ (D46.4's correction: no new ƒ); D58.4 homes no such statement"
             } else {
-                "D58.4 homes no statement of this class (only an owned argument of a `_` parameter, code that never runs, a reference to a static returned, an element of a returned `vec!`, and a temporary's drop)"
+                "D58.4 homes no statement of this class (only an owned argument of a `_` parameter, code that never runs, a reference to a static returned, an element of a returned `vec!`, a temporary's drop, and a call result passed to another call)"
             };
             record_no_home(u.body, &u.stated, transfer, u.line, &u.text, why);
             continue;
@@ -18321,7 +18356,8 @@ fn local_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
 /// D58.4: what kind of statement one with no mark of its function on its
 /// row is, by its facts (never its text): the classes cx-rv3-nhprop sorted
 /// the `no_home` statements into. D58.4 homes `WildOwned`, `Never`,
-/// `StaticRef`, `VecElement` and `TempDrop`; the caller's mark for the call
+/// `StaticRef`, `VecElement` and `TempDrop`; cxfix1 also preserves `PassedResult`
+/// explanations after removing empty-state panic ends. The caller's mark for the call
 /// implies `WildRef`, `WildCopy`, `Constant`, `StaticCopy` and `CallResult`;
 /// the rest are listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18346,6 +18382,8 @@ enum NoHomeClass {
     VecElement,
     /// A temporary's drop where paths merge ("On this path, …").
     TempDrop,
+    /// A call's result passed into another call, with no drawn source column.
+    PassedResult,
     /// Anything else (D58.4 doesn't home it).
     Other,
 }
@@ -18357,7 +18395,7 @@ impl NoHomeClass {
             NoHomeClass::WildOwned => "W-owned", NoHomeClass::WildRef => "W-ref", NoHomeClass::WildCopy => "W-copy",
             NoHomeClass::Never => "U-never", NoHomeClass::StaticRef => "T-sref", NoHomeClass::StaticCopy => "T-scopy",
             NoHomeClass::Constant => "T-const", NoHomeClass::CallResult => "T-vec", NoHomeClass::VecElement => "T-elem",
-            NoHomeClass::TempDrop => "D-temp", NoHomeClass::Other => "other",
+            NoHomeClass::TempDrop => "D-temp", NoHomeClass::PassedResult => "C-result", NoHomeClass::Other => "other",
         }
     }
 
@@ -18384,6 +18422,7 @@ fn no_home_class(body: &SingleBody, stated: &Stated, transfer: Option<usize>) ->
     }
     match stated.kind {
         "note:unreachable" => return NoHomeClass::Never,
+        "note:result" if !stated.results.is_empty() => return NoHomeClass::PassedResult,
         "note:drop" if transfer.is_none() && !stated.drops.is_empty() && stated.drops.iter().all(|id|
             body.model.drop_records.iter().any(|d| d.id == *id && d.temporary && d.route == crate::facts::schema::DropRoute::Normal)) =>
             return NoHomeClass::TempDrop,
@@ -18391,6 +18430,7 @@ fn no_home_class(body: &SingleBody, stated: &Stated, transfer: Option<usize>) ->
     }
     let Some(index) = transfer else { return NoHomeClass::Other };
     let t = &body.model.transfers[index];
+    if t.how == "argument" && t.producer.is_some() { return NoHomeClass::PassedResult; }
     if t.reference && body.static_references.contains(&index) { return NoHomeClass::StaticRef; }
     if body.static_sources.contains_key(&t.at) { return NoHomeClass::StaticCopy; }
     if body.vec_elements.contains(&index) { return NoHomeClass::VecElement; }
