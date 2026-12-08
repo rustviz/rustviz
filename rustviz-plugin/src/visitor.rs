@@ -2672,10 +2672,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // One its drop flag decides about (moved, or given a value, on
       // some paths only) is included too: the exit drops it if it
       // still holds a value (#1194).
-      let array_remainder = self.body_facts.zip(site).zip(rd.rap.owner_local()).is_some_and(|((body, site), local)| {
-        body.columns.iter().any(|col| col.local == local && col.name == name && col.array_len.is_some())
-          && body.rows.iter().flat_map(|row| &row.partial_drops).any(|(at, owner, column, drop)| {
-            *at == Some(site) && *owner == local && column == name && drop.drops_resource
+      let array_remainder = self.body_facts.zip(site).zip(rd.rap.column_place()).is_some_and(|((body, site), place)| {
+        body.columns.iter().any(|col| col.place == *place && col.array_len.is_some())
+          && body.rows.iter().flat_map(|row| &row.partial_drops).any(|(at, column, drop)| {
+            *at == Some(site) && column == place && drop.drops_resource
           })
       });
       if !array_remainder && self.ownership_here(*rd.rap.hash(), binds) == OwnHere::No {

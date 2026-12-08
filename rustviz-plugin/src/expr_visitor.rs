@@ -4219,7 +4219,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
           title.push_str(". Interior mutability lets the call change data reached through the receiver");
         }
         // Origins and liveness must agree at every lowering of the call.
-        let mut loans = facts.loans.iter().filter(|loan| facts.registered_place(source.local, &source.column).is_some_and(|p| loan.direct_holders.contains(p))
+        let mut loans = facts.loans.iter().filter(|loan| from.extract_rap().and_then(ResourceAccessPoint::column_place).is_some_and(|p| loan.direct_holders.contains(p))
           && records.iter().all(|call| call.receiver_loans.contains(&loan.loan)));
         if let Some(loan) = loans.next().filter(|_| loans.next().is_none()) {
           if let Some(lender) = loan.lender_local.and_then(|local| self.raps.place(local, &loan.lender)) {

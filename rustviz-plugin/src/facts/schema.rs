@@ -1744,7 +1744,7 @@ pub struct Row {
     /// Events on the row, in MIR evaluation order.
     pub facts: Vec<Ev>,
     #[serde(skip)]
-    pub partial_drops: Vec<(Option<rustc_span::Span>, rustc_middle::mir::Local, String, PartialDrop)>,
+    pub partial_drops: Vec<(Option<rustc_span::Span>, PlaceId, PartialDrop)>,
     /// Several arms of one branch on this row (`if c { a } else { b }`
     /// on one line): each arm's own state at its exit. Recorded for the
     /// presentation layer; how to draw them is a design decision.
@@ -1837,6 +1837,8 @@ pub(crate) struct ScopeArray {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ScopeEnd {
+    /// Exact compiler place retained by the cleanup producer.
+    pub place: PlaceId,
     /// Borrowck MIR effects whose cleanup this record describes, including
     /// shared cleanup displayed separately from its source exit.
     pub effect_locations: BTreeSet<Location>,
@@ -2031,11 +2033,9 @@ impl ScopeEnds {
             .filter_map(move |end| Some((local, end.input()?))))
     }
 
-    pub(super) fn normal_inputs(&self) -> impl Iterator<Item = (Local, &str, usize, SegmentPoint)> + '_ {
-        self.places.iter().flat_map(|(&local, paths)| paths.iter().flat_map(move |(name, ends)| {
-            ends.iter().filter_map(move |end| Some((local, name.as_str(), end.row,
-                SegmentPoint::Before(end.normal_effect()?.at))))
-        }))
+    pub(super) fn normal_inputs(&self) -> impl Iterator<Item = (&PlaceId, usize, SegmentPoint)> + '_ {
+        self.places.values().flat_map(|paths| paths.values().flatten())
+            .filter_map(|end| Some((&end.place, end.row, SegmentPoint::Before(end.normal_effect()?.at))))
     }
 
     pub(crate) fn at_exit(&self, site: rustc_span::Span) -> impl Iterator<Item = (rustc_middle::mir::Local, &str, ScopeEnd)> {

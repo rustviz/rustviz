@@ -681,11 +681,9 @@ impl DropWording {
 
         let mut wording = Self::default();
         for row in &body.rows {
-            for (site, local, name, partial) in &row.partial_drops {
+            for (site, place, partial) in &row.partial_drops {
                 let parts = wording.scope_partials.entry(row.line).or_default();
-                if let Some(place) = body.registered_place(*local, name) {
-                    record(parts, (site.map(|s| (s.lo(), s.hi())), place.clone()), partial.clone());
-                }
+                record(parts, (site.map(|s| (s.lo(), s.hi())), place.clone()), partial.clone());
             }
         }
         wording
@@ -1512,8 +1510,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let synthetic_points = b.segment_points.iter().filter(|(_, state)| !state.synthetic.is_empty())
         .map(|(&point, state)| (point, state.synthetic.clone())).collect();
     let mut cleanup_rows: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (local, column, row, point) in b.scope_ends.normal_inputs() {
-        if let Some(place) = b.registered_place(local, column) {
+    for (place, row, point) in b.scope_ends.normal_inputs() {
+        if b.columns.iter().any(|column| column.place == *place) {
             cleanup_rows.entry(row).or_default().push((CleanupColumn::Named(place.clone()), point));
         }
     }
@@ -1947,6 +1945,50 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_places_survive_display_label_changes() {
+        struct Check;
+        impl rustc_driver::Callbacks for Check {
+            fn config(&mut self, config: &mut rustc_interface::Config) {
+                config.override_queries = Some(crate::portable::override_queries);
+            }
+
+            fn after_analysis<'tcx>(
+                &mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>,
+            ) -> rustc_driver::Compilation {
+                let mut facts = crate::facts::collect_crate(tcx, &|_| true);
+                assert!(facts.errors.is_empty(), "{:?}", facts.errors);
+                for function in ["cleanup", "nested_empty"] {
+                    let body = facts.bodies.iter_mut().find(|body| body.func == function).unwrap();
+                    let cleanups = |body: &BodyFacts| body_table(body).cleanup_rows.into_iter()
+                        .flat_map(|(row, columns)| columns.into_iter().filter_map(move |(column, point)| match column {
+                            CleanupColumn::Named(place) => Some((row, place, point)),
+                            CleanupColumn::Synthetic(_) => None,
+                        })).collect::<Vec<_>>();
+                    let before = cleanups(body);
+                    let partials = DropWording::from_body(body).scope_partials;
+                    assert!(!before.is_empty(), "fixture must exercise normal cleanup places");
+                    assert!(partials.values().any(|parts| !parts.is_empty()), "fixture must exercise partial drops");
+                    assert!(before.iter().any(|(_, place, _)| !place.projection.is_empty()),
+                        "fixture must exercise distinct projections within one local");
+                    // Labels are metadata. Both a relabel and a label collision
+                    // must leave the compiler's cleanup identities unchanged.
+                    for column in &mut body.columns { column.name = "same display label".into(); }
+                    assert_eq!(cleanups(body), before, "cleanup identity depends on a display label in {function}");
+                    assert_eq!(DropWording::from_body(body).scope_partials, partials,
+                        "partial-drop identity depends on a display label in {function}");
+                }
+                rustc_driver::Compilation::Stop
+            }
+        }
+
+        let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/identity_cleanup_places.rs");
+        let args = ["rustc", fixture, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
+            "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
+        rustc_driver::run_compiler(&args, &mut Check);
+    }
+
+    #[test]
     fn incoming_leg_state_survives_a_call_and_later_join() {
         use rustc_middle::ty::TyCtxt;
 
@@ -1970,8 +2012,8 @@ mod tests {
                     join.incoming.iter().any(|edge| edge.state.get("item") == Some(&"moved"))
                         && join.incoming.iter().any(|edge| edge.state.get("item") == Some(&"own"))
                 }).map(|(&branch, _)| branch).expect("the match on moves");
-                let drop_input = body.scope_ends.normal_inputs().find_map(|(slot, name, _, point)|
-                    (slot == local && name == "item").then_some(point)).expect("conditional drop of item");
+                let drop_input = body.scope_ends.normal_inputs().find_map(|(place, _, point)|
+                    (*place == PlaceId::local(local)).then_some(point)).expect("conditional drop of item");
                 assert_eq!(init(table.point(drop_input, column).unwrap()), Init::Maybe);
                 for (index, expected) in [(0, Init::Moved), (1, Init::Own)] {
                     let leg = [SourceArm { branch, index }];

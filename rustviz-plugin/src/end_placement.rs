@@ -1423,7 +1423,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           .loans
           .iter()
           .filter(|l| {
-            facts.registered_place(local, holder).is_some_and(|p| l.holders.contains(p))
+            self.row_layout.column_places.get(r.hash()).into_iter().flatten().any(|p| p.local == local && l.holders.contains(p))
               && lender.is_some_and(|r| r.fact_place(facts).is_some_and(|p| l.columns.contains(p)) || &l.lender == r.name())
               && facts.rows.iter().flat_map(|row| &row.facts).any(|issue| {
                 matches!(issue.fact,Fact::Borrow{loan,..} if loan==l.loan)

@@ -5843,7 +5843,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             dropped,
                             ..PartialDrop::default()
                         };
-                        out.push((place.local, name.clone(), split));
+                        out.push((PlaceId::new(tcx, place), split));
                     }
                 }
                 continue;
@@ -5892,6 +5892,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let mut split = PartialDrop { flag: drop_at.is_some_and(|loc| scope_tests_flag(rt, at, after, loc, place)), drops_resource, incomplete: hidden && drops_resource, ..PartialDrop::default() };
             let mut flagged_fields = Vec::new();
             let mut observed_enums = BTreeSet::new();
+            let mut empty_places = BTreeMap::new();
             for (paths, conditional) in [(st.sub_moved, false), (st.sub_maybe, true)] {
                 let mut paths = paths;
                 paths.sort_by_key(|&ch| field_key(ch));
@@ -5930,6 +5931,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 observed_enums.insert((parent, name));
                             }
                             if parent.is_some_and(|p| rest_how(rt, at, after, p) == "nothing_to_drop") {
+                                let empty_place = move_paths[parent.unwrap()].place;
+                                empty_places.insert(PlaceId::new(tcx, empty_place), (empty_place, name.clone()));
                                 if !split.payloads_empty.contains(name) {
                                     split.payloads_empty.push(name.clone());
                                 }
@@ -6009,16 +6012,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             {
                 continue;
             }
-            for empty in split.payloads_empty.iter().filter(|empty| *empty != name) {
-                out.push((place.local, empty.clone(), PartialDrop {
-                    flag: columns.iter().any(|(_, p, n)| n == empty && p.local == place.local && drop_at.is_some_and(|loc| tests_flag(loc, *p))),
+            for (empty_id, (empty_place, empty)) in empty_places.iter().filter(|(_, (p, _))| *p != place) {
+                out.push((empty_id.clone(), PartialDrop {
+                    flag: drop_at.is_some_and(|loc| tests_flag(loc, *empty_place)),
                     payloads_empty: vec![empty.clone()],
                     payloads_moved: split.payloads_moved.iter().filter(|name| *name == empty).cloned().collect(),
                     variant_drops: split.variant_drops.iter().filter(|drop| drop.column == *empty).cloned().collect(),
                     ..PartialDrop::default()
                 }));
             }
-            out.push((place.local, name.clone(), split));
+            out.push((PlaceId::new(tcx, place), split));
         }
         out
     };
@@ -6403,13 +6406,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 _ => ScopeInput::Unlocated,
             };
             let mut end = ScopeEnd {
+                place: PlaceId::new(tcx, *place),
                 effect_locations: BTreeSet::from([loc]),
                 inputs: BTreeSet::from([input]),
                 definitely_initialized: state.word() == "own",
                 optional_unwind: rt.unwind_from.is_some_and(|at| matches!(&body[at.block].terminator().kind,
                     TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
                         || target.is_some() && !closure_has_no_return(tcx, func))),
-                partial: parts.iter().position(|(l, col, _)| *l == local && col == name).map(|i| parts.swap_remove(i).2),
+                partial: parts.iter().position(|(p, _)| *p == PlaceId::new(tcx, *place)).map(|i| parts.swap_remove(i).1),
                 array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
                 fieldless_on_exit: site.is_some() && state.may_init && rt.unwind_from.is_none()
                     && sites.iter().all(|&at| source_slots.fieldless_at(original_location(at), after, *place)),
@@ -6607,8 +6611,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let flag_for_whole = how != "nothing_to_drop" && flag(*lhs);
                     let parts = exact(*lhs).map_or_else(Vec::new, |path| partial_drops(&mut rt, &sites, false, Some(at), path, false));
                     let detail = |place: Place<'tcx>, how| {
-                        let split = cx.name(place).and_then(|name| parts.iter().find(|(local, label, _)|
-                            *local == place.local && *label == name).map(|(_, _, part)| part.clone()));
+                        let split = parts.iter().find(|(p, _)| *p == PlaceId::new(tcx, place)).map(|(_, part)| part.clone());
                         split.or_else(|| (how == "drops_rest").then(|| PartialDrop {
                             flag: flag(place), drops_resource: true, incomplete: true, ..PartialDrop::default()
                         }))
@@ -6927,7 +6930,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         if let LookupResult::Exact(top) = rt_md.rev_lookup.find(Place::from(*l).as_ref()) {
                             let site = cx.rows.exit_site.get(&loc).map(|&at| cx.r.exit_span(at));
                             scope_partials.entry(ev.0).or_default().extend(
-                                partial_drops(&mut rt, &runtime_locations(loc).collect::<Vec<_>>(), false, None, top, false).into_iter().map(|(local, name, parts)| (site, local, name, parts)));
+                                partial_drops(&mut rt, &runtime_locations(loc).collect::<Vec<_>>(), false, None, top, false).into_iter().map(|(place, parts)| (site, place, parts)));
                         }
                         push(&mut evs, ev);
                     }
@@ -7178,7 +7181,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             );
                             scope_partials.entry(row).or_default().extend(
                                 partial_drops(&mut rt, &edge, true, Some(loc), mpi, true).into_iter()
-                                    .map(|(local, name, parts)| (Some(site), local, name, parts)));
+                                    .map(|(place, parts)| (Some(site), place, parts)));
                             if how_there == "nothing_to_drop" {
                                 continue;
                             }
@@ -7236,7 +7239,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 );
                                 scope_partials.entry(row).or_default().extend(
                                     partial_drops(&mut rt, &runtime, false, Some(loc), top, exit.is_some()).into_iter()
-                                        .map(|(local, name, parts)| (site, local, name, parts)));
+                                        .map(|(place, parts)| (site, place, parts)));
                             }
                         }
                         for (n, h, also, dropped) in items {
