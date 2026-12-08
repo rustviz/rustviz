@@ -10844,7 +10844,8 @@ impl<'a> Ctx<'a> {
                     if let (Some(t), Some(_)) = (staged_from, assigned_at) {
                         // (A described source, "field 0 of the value returned
                         // by pair", is named as is; a place by its value.)
-                        let source = auto_deref_written(&t.source);
+                        // (`t.source` is already as the student writes it, S1.)
+                        let source = t.source.clone();
                         let what = if source.contains(' ') { styled_name_html(&source) }
                             else { format!("{}'s {}", styled_name_html(&source), if t.how == "copy" { "value" } else { "resource" }) };
                         lines.push(format!("The value being prepared for {n} takes {what}; {n} is assigned it when the assignment finishes"));

@@ -72575,7 +72575,6 @@ fn all_exit_for_loop_keeps_its_exhaustion_condition_agg6() {
     assert!(tips.iter().any(|t| t.contains("When the iterator's next() returns None, the loop exits instead of starting another iteration")));
     assert!(!tips.iter().any(|t| t.contains("the iterator's next() returned None")));
 }
-}
 
 // pol1: the fixtures are executable rustc witnesses. The short-circuit
 // fixture prints each destructor; the cursor and nested-break fixtures'

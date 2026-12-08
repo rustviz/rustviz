@@ -601,7 +601,7 @@ pub(crate) struct ArrowRecord {
     /// The call whose receiver retains this loan, rather than a call returning a reference.
     pub stored_by: Option<String>,
     /// MIR temporary receiving this operand before its result reaches a consumer.
-    pub destination_temp: Option<TransientPlace>,
+    pub destination_temp: Option<PlaceId>,
     /// Borrowck loan id for `Borrow` and `Release` arrows.
     pub loan: Option<usize>,
     /// Whether the transferred MIR value's type is `Copy` (from MIR types,
@@ -8262,9 +8262,9 @@ impl BodyModel {
                             && column_of_place(tcx, facts, dest).is_some();
                         if !incoming && !outgoing { continue; }
                         let from = if incoming || outgoing && traced.is_some() { traced.as_ref().unwrap().callee.clone() }
-                            else { synthetic_name(&TransientPlace::new(tcx, Place::from(source.local))) };
+                            else { synthetic_name(&PlaceId::new(tcx, Place::from(source.local))) };
                         let to = column_of_place(tcx, facts, dest)
-                            .unwrap_or_else(|| synthetic_name(&TransientPlace::new(tcx, Place::from(dest.local))));
+                            .unwrap_or_else(|| synthetic_name(&PlaceId::new(tcx, Place::from(dest.local))));
                         // An existing fact transfer can name this temporary
                         // by its expression rather than its synthetic column.
                         // Its MIR occurrence and source place still identify
@@ -8291,10 +8291,10 @@ impl BodyModel {
                             rec.edge = Some(format!("{:?} -> {:?}", traced.at, traced.target.start_location()));
                             rec.from_protocol = traced.protocol;
                             rec.call_result = Some(traced.origin);
-                            rec.destination_temp = incoming.then(|| TransientPlace::new(tcx, dest));
+                            rec.destination_temp = incoming.then(|| PlaceId::new(tcx, dest));
                         }
                         if outgoing && copy {
-                            found.push((synthetic_name(&TransientPlace::new(tcx, Place::from(source.local))), "Copy"));
+                            found.push((synthetic_name(&PlaceId::new(tcx, Place::from(source.local))), "Copy"));
                         }
                         arrow_records.push(rec);
                         record_locs.push(Some(at));
