@@ -1770,9 +1770,6 @@ pub(crate) struct Routes {
     /// row it shares with a path that goes on (`never_on_shared_row`), the
     /// one-row arm's mark says so.
     pub never_departures: BTreeSet<(rustc_middle::mir::Location, Local)>,
-    /// agg5 (1682): the locals whose type has no drop glue (`bool`, a
-    /// reference): a path of theirs that a `-> !` call ends ends there too.
-    pub no_drop_locals: BTreeSet<Local>,
     pub never_on_shared_row: BTreeSet<rustc_middle::mir::Location>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
@@ -9629,8 +9626,6 @@ impl BodyModel {
                 && d.how != "nothing_to_drop" && !d.temporary).map(move |d| (at, d.place.local))
                 .chain(facts.never_return_drops.iter().filter(move |(l, _)| *l == at).copied()))
             .collect();
-        routes.no_drop_locals = body.local_decls.indices()
-            .filter(|&l| !tcx.erase_and_anonymize_regions(body.local_decls[l].ty).needs_drop(tcx, body.typing_env(tcx))).collect();
         routes.never_on_shared_row = routes.diverging.iter()
             .filter(|(_, _, at, panics)| !*panics && panic_decided_on_its_row(tcx, body, at.block).is_some()).map(|d| d.2).collect();
         routes.panic_departures = routes.diverging.iter()
@@ -11845,13 +11840,8 @@ impl BodyModel {
                 // (rgap2, D29: so does a `-> !` call's path the place departs
                 // by, `Routes::never_departures`: its mark says what happens
                 // to the place there, not that its scope ends.)
-                // (agg5, 1682: likewise a place with nothing to drop whose
-                // arm's path ends at such a call, `c: bool` at `quit()`: no
-                // scope ends there either, never "c goes out of scope".)
-                let drops_nothing = !locals.is_empty() && locals.iter().all(|l| routes.no_drop_locals.contains(l));
                 let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (routes.never_returning_calls.contains(&at)
-                        || !leg.is_empty() && Drawn::of(cell.cell).has_value() && (locals.iter().any(|&l| routes.never_departures.contains(&(at, l)))
-                            || drops_nothing && !d.3 && !d.1.is_empty() && !routes.never_on_shared_row.contains(&at)))))
+                        || !leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
                     .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
                 boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, call, never_returns,
                     sites: vec![site], ..Default::default() });

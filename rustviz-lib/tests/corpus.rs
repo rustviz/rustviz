@@ -29773,7 +29773,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // nested keeps both loans live. Were "push stores a shared reference in nested (nested isn't a reference
             // itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p
             // live" and "… keeps the shared borrow of the binding q live" (q's was R-required).
-            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p and the shared borrow of the binding q live",
+            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p live and the shared borrow of the binding q live",
         ],
         must_not_contain: &[
             "pick's signature lets it store this reference in p",
@@ -52483,7 +52483,10 @@ fn shared_call_borrows_each_reference_slot_1888() {
     let holder = tooltip_of_id(&svg, "refs@L28:dot:").unwrap();
     for slot in ["p", "q"] {
         // Single states each slot's loan on its own arrow into refs.
-        assert_eq!(tooltip_of_id(&svg, &format!("{slot}>refs@L28:arrow:static_borrow")).unwrap(), format!("Immutable borrow from {slot} to refs (via push)"));
+        // (agg5: and, as for a mutable slot's (lfQ), that push stores the
+        // shared reference to the binding in refs, which keeps that shared
+        // borrow live; was "Immutable borrow from {slot} to refs (via push)".)
+        assert_eq!(tooltip_of_id(&svg, &format!("{slot}>refs@L28:arrow:static_borrow")).unwrap(), format!("Immutable borrow from {slot} to refs: push stores a shared reference in refs (refs isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of the binding {slot} live"));
         assert!(!holder.contains(&format!("immutably borrows the data {slot} points to")), "{holder}");
         let end = tooltip_of_id(&svg, &format!("refs>{slot}@L29:arrow:static_die")).unwrap();
         let want = format!("If refs holds a shared borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}");
@@ -62523,7 +62526,10 @@ fn single_return_provenance_requires_value_flow() {
     for (fixture, prefix, expected) in [
         ("stored_borrow_derived_holder_1015", "k>vk@L112:arrow:", "Immutable borrow from k to vk (via keepv)"),
         ("stored_borrow_sharers_974", "x>w@L42:arrow:", "Immutable borrow from x to w (via keep_ref)"),
-        ("known_bugs/1732_stored_loan_kinds", "r>dest@L24:arrow:", "Immutable borrow from *r to dest (via id)"),
+        // agg5: r's reborrow, which push stores in dest, carries the mutable loan of c that `choose` returned
+        // (borrowck's `made_through`): its arrow now says so and names push, the call that stores it (E0502 on
+        // a use of c while dest is in use). It still claims no call result. Was "Immutable borrow from *r to dest (via id)".
+        ("known_bugs/1732_stored_loan_kinds", "r>dest@L24:arrow:", "Immutable borrow from *r to dest: push stores a shared reference in dest (dest isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of c live"),
     ] {
         let control = run_with_local_backend(fixture).timeline_panel_string();
         assert!(rv_elements(&control, prefix).iter().any(|(_, text, ..)| text == expected));
@@ -72049,11 +72055,12 @@ fn never_fn_statement_is_said_once_per_call_and_place() {
 }
 
 /// agg5 (BLOCK-ASSIGN-ROW, #1253): a destructuring assignment of a labelled
-/// block's or a `loop`'s value stores into its places where the block ends,
-/// after the `break` path and the tail path join (MIR: `x = move lhs`,
+/// block's or a `loop`'s value with several ways out stores into its places
+/// where the block ends, after those paths join (MIR: `x = move lhs`,
 /// `n = copy lhs` after the join), never on the tail's row, which the
-/// `break` path skips. The staged receipts on x before then say that x
-/// keeps its old value until it is assigned.
+/// `break` path skips. The staged receipts on x before then say the value
+/// being prepared takes it, not that x acquires it. (One way out,
+/// `assign_loop_one`'s lone `break`: the store follows it on its row.)
 #[test]
 fn destructuring_assign_block_rows_1253() {
     for (fixture, assigned, tail, staged) in [
@@ -72061,7 +72068,6 @@ fn destructuring_assign_block_rows_1253() {
         ("destructuring_assign_block_1253", ["n@L31:dot:", "m@L31:dot:"], ["n@L30:dot:", "m@L30:dot:"], "x@L14:dot:"),
         ("destructuring_assign_block_1253", ["n@L60:dot:", "x@L60:dot:"], ["n@L59:dot:", "x@L59:dot:"], "x@L57:dot:"),
         ("destructuring_assign_loop_1253", ["n@L14:dot:", "x@L14:dot:"], ["n@L13:dot:", "x@L13:dot:"], "x@L13:dot:"),
-        ("destructuring_assign_loop_1253", ["m@L23:dot:", "y@L23:dot:"], ["m@L22:dot:", "y@L22:dot:"], "y@L22:dot:"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         for prefix in assigned {

@@ -7743,10 +7743,14 @@ fn stroke_title_inner(
                 // never "hasn't been assigned on every path", which is false
                 // for what runs, and no "every path that reaches this point".)
                 let unassigned = crate::svg_generator::hover_messages::state_maybe(rap.name(), Some("unassigned"));
+                let imaginary = crate::svg_generator::hover_messages::state_imaginary_unassigned(rap.name());
                 if state.init == "maybe" && !rap.is_ref() && title.contains(&unassigned) {
-                    title = title.replacen(&unassigned, &crate::svg_generator::hover_messages::state_imaginary_unassigned(rap.name()), 1);
+                    title = title.replacen(&unassigned, &imaginary, 1);
                     continue;
                 }
+                // (agg5: the cell's own title says it already, #995's
+                // `assigned_on_running_paths`.)
+                if state.init == "maybe" && !rap.is_ref() && title.contains(&imaginary) { continue; }
                 // (A stroke whose checked state isn't own, the borrow
                 // checker's merge with a path that never runs: that path
                 // doesn't leave the place initialized.)
@@ -8213,6 +8217,18 @@ fn op_assign_index_writes<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rust
         out.push((line, label.clone(), format!("{}'s {noun} is modified through {}, only if indexing succeeds", styled_name_html(&label), styled_name_html(&written))));
     }
     out
+}
+
+/// agg5 (1682): the call a path end of a place with nothing to drop is at,
+/// where that call never returns and doesn't start a panic (`quit()`, a
+/// closure that loops forever): the end of an arm's path whose model
+/// boundary rgap2's `never_departures` doesn't give the call (it gives
+/// only places with something to drop). No scope ends there.
+pub(super) fn quiet_never_return(body: &SingleBody, rap: &ResourceAccessPoint, b: &ModelBoundary) -> Option<(rustc_middle::mir::Location, String)> {
+    if b.never_returns.is_some() || b.structure != "fn_exit" || b.leg.is_empty() || !(rap.is_ref() || rap.drops_nothing()) { return None; }
+    if !b.route.as_ref().is_some_and(|r| r.kind.is_none() && r.written.is_none()) { return None; }
+    let at = segment_location(b.point)?;
+    body.diverging.get(&at).filter(|(call, panics, _)| !*panics && !call.is_empty()).map(|(call, ..)| (at, call.clone()))
 }
 
 /// agg4 (NEVER-FN): how a call that never returns leaves, as a clause:
@@ -11932,6 +11948,9 @@ impl<'a> Ctx<'a> {
                                             let place = if *binding { format!("the binding {l}") } else { l };
                                             Some(format!("the {} borrow of {place}", if *shared { "shared" } else { "mutable" }))
                                         }).collect();
+                                        // ("keeps A live and B live": each loan's own clause.)
+                                        let items: Vec<Option<String>> = items.iter().enumerate()
+                                            .map(|(i, item)| item.as_ref().map(|t| if i + 1 < items.len() { format!("{t} live") } else { t.clone() })).collect();
                                         let text = format!("{} stores a shared reference in {n} ({n} isn't a reference itself). While that reference is in use, the borrow checker keeps {} live",
                                             styled_name_html(&via), hm::place_list(&items, "and"));
                                         if !lines.contains(&text) { lines.push(text); }
@@ -14709,11 +14728,19 @@ fn render_with(
                     }
                 }
             }
+            // agg5 (1682): a place with nothing to drop whose arm's path
+            // ends at a `-> !` call that doesn't start a panic (`quit()`),
+            // its line ending there: no scope ends at the call, so its mark
+            // is the call's never-returns mark, as for the places rgap2's
+            // `never_departures` gives the call, never "c goes out of scope".
+            let never_patched = (!continues_on_drawing).then(|| quiet_never_return(body, rap, b)).flatten()
+                .map(|(at, call)| ModelBoundary { call: Some(call), never_returns: Some((at, false)), ..b.clone() });
+            let dot_b = never_patched.as_ref().unwrap_or(b);
             ctx.stated_effects.borrow_mut().clear();
             ctx.identity_ends.borrow_mut().clear();
             ctx.stated_ends.borrow_mut().clear();
             ctx.bare_exits.borrow_mut().clear();
-            let (events, mut lines, draw_drop, mut keys) = ctx.dot(b, starts, before, continues, continues_on_drawing,
+            let (events, mut lines, draw_drop, mut keys) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing,
                 reassigned, leaves_undivided);
             // (D82.3: a mark where a test's false path goes on says why,
             // keyed as the mark's last clause.)

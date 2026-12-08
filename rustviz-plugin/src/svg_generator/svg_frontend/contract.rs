@@ -1767,7 +1767,10 @@ pub(super) fn dot(
     // (MIR has no `StorageDead` for arguments), a shared cleanup.
     // (Not a path's end at a local closure's call that never returns:
     // no scope ends there, `never_returns`.)
-    let exits_fn = members.iter().any(|b| b.structure == "fn_exit" && b.never_returns.is_none());
+    // (agg5, 1682: nor a nothing-to-drop place's path end at a call that
+    // never returns, which the mark states as that call's, `quiet_never_return`.)
+    let exits_fn = members.iter().any(|b| b.structure == "fn_exit" && b.never_returns.is_none()
+        && super::single::quiet_never_return(ctx.body, ctx.rap, b).is_none());
     if (exits_fn || structures.contains("cleanup")) && !m.kinds.contains(&"dot:drop")
         && events.iter().any(|e| e.ends_with("go_out_of_scope"))
     {
