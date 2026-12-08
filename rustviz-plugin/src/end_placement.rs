@@ -341,7 +341,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let Some(owner) = to.extract_rap().and_then(|rap| rap.owner_local()) else { continue };
       let body = &self.bwf.body;
       let mut stores = facts.rows.iter().flat_map(|row| &row.facts).filter(|ev| {
-        ev.place_local == Some(holder) && matches!(ev.fact, Fact::Init { .. })
+        ev.changed_local() == Some(holder) && matches!(ev.fact, Fact::Init { .. })
       });
       let Some(store) = stores.next().filter(|_| stores.next().is_none()) else { continue };
       let Some(StatementKind::Assign(assign)) = body[store.location.block].statements
@@ -571,7 +571,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           Fact::ScopeEnd { path, .. } => path == &col.name || path == &col.root,
           _ => false,
         };
-        if !related || r.ref_local().zip(ev.place_local).is_some_and(|(r, p)| p != r) {
+        if !related || r.ref_local().zip(ev.changed_local()).is_some_and(|(r, p)| p != r) {
           continue;
         }
         let arms = crate::facts::location_arms(self.tcx, body, facts, ev.display_location);
@@ -588,7 +588,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             Fact::Copy { path, .. } | Fact::Move { path, .. } | Fact::Init { path, .. } => path == &col.name || path == &col.root,
             _ => false,
           };
-          if use_here && !r.ref_local().zip(ev.place_local).is_some_and(|(r, p)| p != r) {
+          if use_here && !r.ref_local().zip(ev.changed_local()).is_some_and(|(r, p)| p != r) {
             if let Some(path) = path_of(crate::facts::location_arms(self.tcx, body, facts, ev.location), body.location_to_hir_id(ev.location)) {
               paths.insert(path);
             }
@@ -1843,7 +1843,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             continue;
           }
           let initialized = |local| facts.rows.iter().flat_map(|r| &r.facts).any(|f|
-            f.place_local == Some(local) && matches!(&f.fact, Fact::Init {path, ..} if path == *h)
+            f.changed_local() == Some(local) && matches!(&f.fact, Fact::Init {path, ..} if path == *h)
               && dominates(body, f.location, e.location));
           // After it.next() a temporary carries the loan into the
           // switch. Its previous holder already crossed a HoldEnd.
@@ -2041,7 +2041,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               // pattern matched. That copy never held the scrutinee on
               // the failed edge. Keep the lender's return there.
               let stores: Vec<_> = facts.rows.iter().flat_map(|r| &r.facts)
-                .filter(|e| h.local.is_some() && e.place_local == h.local && matches!(&e.fact, Fact::Init { path, .. } if path == holder))
+                .filter(|e| h.local.is_some() && e.changed_local() == h.local && matches!(&e.fact, Fact::Init { path, .. } if path == holder))
                 .map(|e| e.location).collect();
               if on_entry && ev.end_places.is_empty() && !stores.is_empty() && stores.iter().all(|&store|
                 binds.iter().any(|&init| dominates(&self.bwf.body, init, store))) {

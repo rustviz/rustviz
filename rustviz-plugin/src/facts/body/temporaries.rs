@@ -545,7 +545,7 @@ pub(super) fn drop_event<'tcx>(
     }
     if remainder.value == TempValue::Empty { return None; }
     temp.has_root_drop |= place.projection.is_empty() && route != DropRoute::Unwind;
-    let (mut row, mut ev) = cx.place_ev(exit.map_or(loc, |(_, at, _)| at), place.local, Fact::TempDrop {
+    let (mut row, mut ev) = cx.place_ev(exit.map_or(loc, |(_, at, _)| at), place, Fact::TempDrop {
         what: temp.what.clone(), created_line: temp.created_line, extended: temp.extended,
         early_exit: exit.filter(|_| route != DropRoute::Unwind).map(|(site, _, _)| cx.r.line_lo(site)),
         place: PlaceId::new(cx.tcx, place), remainder, flag,

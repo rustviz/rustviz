@@ -39882,7 +39882,7 @@ fn facts_pin_holds() {
 fn facts_pin_constructs() {
     let rv = run_with_local_backend("rv3_facts_constructs");
     let facts = rv.facts().expect("the plugin gave no facts (RV3_FACTS)");
-    assert_eq!(facts["version"], 4);
+    assert_eq!(facts["version"], 5);
     assert_eq!(facts["errors"].as_array().map(Vec::len), Some(0), "{:#}", facts["errors"]);
     let main = fact_body(facts, "main");
     let s = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
@@ -72060,6 +72060,50 @@ fn identity_same_label_columns_have_distinct_ids() {
             }
         }
     }
+}
+
+/// rustc's MIR moves the two String fields separately and copies the two
+/// usize fields separately. A root local alone cannot identify these reads.
+#[test]
+fn identity_fact_operands_keep_their_complete_places() {
+    let rv = run_with_local_backend("identity_operand_places");
+    let facts = rv.facts().unwrap();
+    for (function, kind) in [("main", "Move"), ("copied", "Copy")] {
+        let body = fact_body(facts, function);
+        let local = body["vars"].as_array().unwrap().iter().find(|v| v["name"] == "pair").unwrap()["local"].clone();
+        for field in 0..2 {
+            let label = format!("pair.{field}");
+            let events: Vec<_> = body["rows"].as_array().unwrap().iter().flat_map(|r| r["facts"].as_array().unwrap())
+                .filter(|e| e["ev"] == kind && e["path"] == label).collect();
+            assert!(!events.is_empty(), "{function}: {kind} {label}");
+            for event in events {
+                assert_eq!(event["place"]["local"], local, "{function}: {kind} {label}");
+                assert_eq!(event["place"]["projection"], serde_json::json!([{"field": field}]),
+                    "{function}: {kind} {label} must keep its field identity");
+            }
+        }
+    }
+}
+
+/// MIR moves w.a into one call argument. Selecting it by PlaceId must
+/// retain the original field types, including value-flow inference regions.
+#[test]
+fn identity_transfer_keeps_original_mir_field_types() {
+    // Pin the production renderer as well as the contract-instrumented corpus.
+    let output = render_with_env("no_drop_partial_maybe", &[("RV3_CONTRACT", "0")]);
+    let svg = output["timeline_panel"].as_str().unwrap();
+    let tips = timeline_tooltips(svg);
+    assert_eq!(tips.iter().filter(|tip| *tip == "Move from w.a to take").count(), 1, "{tips:#?}");
+    assert!(!tips.iter().any(|tip| tip == "Move from w to take"), "the rest of w stays put");
+}
+
+/// MIR copies q.n into P's aggregate operand (it is i32, hence Copy).
+#[test]
+fn identity_exact_aggregate_operand_selects_its_consumer() {
+    let svg = run_with_local_backend("struct_update_unbound").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|tip| tip == "q.n's value is copied into a P value"), "{tips:#?}");
+    assert!(!tips.iter().any(|tip| tip.contains("q.n's resource is moved")), "i32 implements Copy");
 }
 
 /// S2/S1: `cur = next` is a deref coercion. The compiler inserts the

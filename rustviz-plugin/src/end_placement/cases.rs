@@ -89,7 +89,7 @@ impl ExprVisitor<'_, '_> {
         self.tcx, &self.bwf.body, local, &self.raps.bindings,
       )?;
       let mut inits = facts.rows.iter().flat_map(|row| &row.facts)
-        .filter(|ev| ev.place_local == Some(local) && matches!(ev.fact, Fact::Init { .. }));
+        .filter(|ev| ev.changed_local() == Some(local) && matches!(ev.fact, Fact::Init { .. }));
       let init = inits.next().filter(|_| inits.next().is_none())?;
       (Some(container_local) == loan.lender_local
         && ends.iter().all(|end| super::dominates(&self.bwf.body, init.location, end.fact.occurrence.at)

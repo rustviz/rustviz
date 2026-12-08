@@ -417,7 +417,7 @@ impl ExprVisitor<'_, '_> {
           let forced = blocks.predecessors()[next.block].iter().all(|&pred| pred == end.location.block
             || !crate::facts::real_successor_blocks(body, pred).contains(&next.block)
             || dom.dominates(next.block, pred));
-          forced && events().any(|event| event.place_local == issued && matches!(event.fact, Fact::Move { .. })
+          forced && events().any(|event| event.changed_local() == issued && matches!(event.fact, Fact::Move { .. })
             && next.dominates(event.location, dom))
         }) && covers_releases();
       if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork && !caller_fork && !field_fork && !before_move && !copied_fork && !pattern_fork {

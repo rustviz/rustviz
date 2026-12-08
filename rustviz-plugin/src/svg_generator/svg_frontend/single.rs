@@ -1823,7 +1823,7 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
             };
             let slot = match &ev.fact {
                 crate::facts::Fact::TempDrop { place, .. } => Some(place.clone()),
-                _ => ev.drop_place.clone(),
+                _ => ev.place.clone(),
             };
             let effect = EffectId { body: tcx.def_path_str(b.def_id), occurrence: ev.occurrence,
                 slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role };

@@ -234,7 +234,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
             e.events.iter().filter(|(r, _)| *r == row).map(|(_, ev)| ev).collect()
         } else { e.events_at(members).collect() };
         for ev in drops_here {
-            if let (Fact::Drop { how, at_reassign: false, .. }, Some(exit), Some(place)) = (&ev.fact, ev.occurrence.exit, ev.drop_place.as_ref()) {
+            if let (Fact::Drop { how, at_reassign: false, .. }, Some(exit), Some(place)) = (&ev.fact, ev.occurrence.exit, ev.place.as_ref()) {
                 if e.overlaps_column(ctx, place) { alternatives.entry(exit).or_default().insert((place.projection.clone(), *how)); }
             }
         }
@@ -284,7 +284,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
                         }
                     }
                 }
-                Fact::Init { maybe_had: true, .. } if ev.place_local.is_some_and(|l| ctx.place.locals.contains(&l)) =>
+                Fact::Init { maybe_had: true, .. } if ev.changed_local().is_some_and(|l| ctx.place.locals.contains(&l)) =>
                     mark.forbidden.push(req("DROP.F5", kind, "unguarded_old_drop", &[])),
                 _ => {}
             }
@@ -727,7 +727,7 @@ impl Evidence {
             if !matches!(ev.fact, Fact::Init { reassign: false, .. }) { continue; }
             let at = ev.occurrence.at;
             let data = &body[at.block];
-            let local = ev.place_local.or_else(|| match data.statements.get(at.statement_index) {
+            let local = ev.changed_local().or_else(|| match data.statements.get(at.statement_index) {
                 Some(st) => match &st.kind {
                     rustc_middle::mir::StatementKind::Assign(a) => a.0.as_local(),
                     _ => None,

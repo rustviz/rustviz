@@ -57,7 +57,7 @@ impl DropFacts {
         let mut moves: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for row in &facts.rows {
             for ev in &row.facts {
-                if let (Some(local), Fact::Move { path, to, .. }) = (ev.place_local, &ev.fact) {
+                if let (Some(local), Fact::Move { path, to, .. }) = (ev.changed_local(), &ev.fact) {
                     let sites = moves.entry((local, path.clone())).or_default();
                     let site = (ev.occurrence.at, row.line, to.clone());
                     if !sites.contains(&site) { sites.push(site); }
@@ -109,7 +109,7 @@ impl DropFacts {
                     // it that this path runs.)
                     let staged = staged_into.filter(|&(_, call)| !dominators.dominates(call, at.block)).map(|(temp, call)| Staged {
                         dropped: facts.rows.iter().find_map(|r| r.facts.iter().any(|ev| ev.drop_route != DropRoute::Unwind
-                            && ev.place_local == Some(temp) && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. })
+                            && ev.changed_local() == Some(temp) && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. })
                             && dominates(*moved_at, ev.occurrence.at) && !dominators.dominates(call, ev.occurrence.at.block)
                             && (dominators.dominates(ev.occurrence.at.block, at.block) || dominators.dominates(at.block, ev.occurrence.at.block)))
                             .then_some(r.line)),
@@ -164,7 +164,7 @@ impl DropFacts {
             }).collect();
         let mut residuals = Vec::new();
         for ev in facts.rows.iter().flat_map(|r| &r.facts) {
-            let (Some(source), Fact::Move { path, .. }) = (ev.place_local, &ev.fact) else { continue };
+            let (Some(source), Fact::Move { path, .. }) = (ev.changed_local(), &ev.fact) else { continue };
             let at = ev.occurrence.at;
             let Some(rustc_middle::mir::StatementKind::Assign(assign)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { continue };
             let Some(first) = Some(assign.0.local).filter(|l| temps.contains(l)) else { continue };
@@ -315,7 +315,7 @@ impl DropFacts {
         let local = local?;
         let at = boundary.at?;
         let how: BTreeSet<_> = self.facts.iter().filter_map(|(_, ev)| {
-            if ev.place_local != Some(local) || ![Some(ev.occurrence.at), ev.occurrence.exit, ev.occurrence.successor].contains(&Some(at)) { return None; }
+            if ev.changed_local() != Some(local) || ![Some(ev.occurrence.at), ev.occurrence.exit, ev.occurrence.successor].contains(&Some(at)) { return None; }
             match &ev.fact { Fact::Drop { path, how, .. } if path == name => Some(*how), _ => None }
         }).collect();
         how.first().copied().filter(|_| how.len() == 1)

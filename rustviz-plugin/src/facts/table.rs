@@ -1738,7 +1738,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             let mut add = |col: &str, w: Why| rc.why.entry(col.to_owned()).or_default().push((arm, w));
             match &ev.fact {
                 Fact::Move { path, to, .. } => {
-                    if let Some(local) = ev.place_local { moved_places.entry(local).or_default().insert(path.clone()); }
+                    if let Some(local) = ev.changed_local() { moved_places.entry(local).or_default().insert(path.clone()); }
                     add(path, Why::Moved { to: to.clone() });
                     for c in containing(path) {
                         add(&c, Why::FieldMoved { field: path.clone(), to: to.clone() });
@@ -1746,7 +1746,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                 }
                 Fact::Init { path, reassign, maybe_had, from } => add(path, Why::Assigned { reassign: *reassign, maybe_had: *maybe_had, none: from == "Option::None" }),
                 Fact::Drop { path, how, early_exit, at_reassign, .. } if ev.drop_route != DropRoute::Unwind => add(path, Why::Dropped {
-                    local: ev.place_local, how, early_exit: *early_exit, at_reassign: *at_reassign, route: ev.drop_route, flag: b.drop_flags.contains(&ev.location) || b.drop_part_flags.contains(&(ev.location, path.clone())),
+                    local: ev.changed_local(), how, early_exit: *early_exit, at_reassign: *at_reassign, route: ev.drop_route, flag: b.drop_flags.contains(&ev.location) || b.drop_part_flags.contains(&(ev.location, path.clone())),
                     whole_flag: b.drop_flags.contains(&ev.location),
                 }),
                 Fact::Borrow { loan, .. } => {
@@ -1917,7 +1917,7 @@ mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, drop_place: None, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: None, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 
@@ -2092,7 +2092,7 @@ mod tests {
         let mut boundary = row(4, &[], &[], vec![(Some(0), Fact::Drop {
             path: "s".into(), how: "drops", at_reassign: false, early_exit: None, also_on_exits: Vec::new(),
         })]);
-        boundary.facts[0].place_local = Some(local);
+        boundary.facts[0].place = Some(PlaceId::local(local));
         let mut before = state(&[("s", "maybe")], &[]);
         before.cause.insert("s".into(), "unassigned");
         before.locals.insert("s".into(), Some(local));

@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `LoanInfo.made_through`, `direct_holders`, `via_call`, `implicit`; the
 /// `HoldEnd` fact. 4: `State.holds` (the loans each variable's value
 /// keeps borrowed after the row, as the borrow checker counts them).
-pub const VERSION: u32 = 4;
+/// 5: `Ev.place` identifies every move/copy operand, initialization and
+/// storage/drop endpoint; it replaces the drop-only `drop_place`.
+pub const VERSION: u32 = 5;
 
 /// Bound the space used to enumerate individual elements of an array
 /// pattern. Larger arrays still have their partial-move state.
@@ -2161,15 +2163,13 @@ pub struct Ev {
     /// for an unwind drop it is the initiating call.
     #[serde(skip)]
     pub location: rustc_middle::mir::Location,
-    /// Root MIR local for initialization, move, drop, and scope-end events.
-    #[serde(skip)]
-    pub place_local: Option<rustc_middle::mir::Local>,
     /// An unwind drop is displayed at the call that can enter its cleanup.
     #[serde(skip_serializing_if = "DropRoute::is_normal")]
     pub drop_route: DropRoute,
-    /// Exact place of this drop, including a field elaborated from a parent drop.
+    /// Exact compiler place acted on by this fact. For transfers this is
+    /// the particular operand, including at multi-operand instructions.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub drop_place: Option<PlaceId>,
+    pub place: Option<PlaceId>,
     /// Actual instruction, including the exit or successor that distinguishes this occurrence.
     pub occurrence: Occurrence,
     /// MIR location used by the row model to display an early exit.
@@ -2242,10 +2242,18 @@ pub struct Ev {
 }
 
 impl Ev {
+    /// Local whose initialization or storage this event changes. Reads and
+    /// borrows have an operand place too, but do not change its value state.
+    pub(crate) fn changed_local(&self) -> Option<Local> {
+        matches!(self.fact, Fact::Init { .. } | Fact::Move { .. } | Fact::Drop { .. }
+            | Fact::ScopeEnd { .. } | Fact::TempDrop { .. })
+            .then(|| self.place.as_ref().map(|p| p.local)).flatten()
+    }
+
     /// Display coordinates can coincide for two different MIR edges.
     pub(super) fn same_occurrence(&self, other: &Self) -> bool {
         self.fact == other.fact && self.occurrence == other.occurrence && self.drop_route == other.drop_route
-            && self.place_local == other.place_local && self.drop_place == other.drop_place
+            && self.place == other.place
     }
 }
 
@@ -2268,7 +2276,7 @@ mod tests {
     #[test]
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
-            location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, drop_place: None, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
+            location: Location::START, display_location: Location::START, drop_route: DropRoute::Normal, place: None, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
             end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },

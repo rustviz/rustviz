@@ -503,7 +503,7 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                 use crate::facts::draw_model::{EffectId, EffectSlot, EffectKind};
                 use crate::facts::schema::TempValue;
                 let (label, how, slot) = match &ev.fact {
-                    Fact::Drop { path, how, .. } => (crate::expr_visitor_utils::display_text(path), *how, ev.drop_place.clone()),
+                    Fact::Drop { path, how, .. } => (crate::expr_visitor_utils::display_text(path), *how, ev.place.clone()),
                     Fact::TempDrop { place, what, remainder, .. } => (format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), match remainder.value {
                         TempValue::Whole => "drops", TempValue::Remaining => "drops_rest",
                         TempValue::Conditional => "drops_if_init", TempValue::Empty => "nothing_to_drop",

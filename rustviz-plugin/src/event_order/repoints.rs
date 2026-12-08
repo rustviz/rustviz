@@ -385,7 +385,7 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
             let local = ro.owner_local().or_else(|| ro.ref_local()).map(|l| l.index())
                 .or_else(|| Some(self.references.slots.get(ro.hash())?.as_ref()?.local))?;
             let ends = self.facts.rows.iter().flat_map(super::normal_facts)
-                .filter(|f| f.place_local.is_some_and(|l| l.index() == local));
+                .filter(|f| f.changed_local().is_some_and(|l| l.index() == local));
             let mut drops = ends.clone().filter(|f| matches!(f.fact, Fact::Drop { at_reassign: false, .. }));
             if let Some(drop) = drops.next() {
                 return drops.next().is_none().then(|| fact_point(drop));

@@ -11466,7 +11466,7 @@ pub fn match_rhs(&mut self, lhs: ResourceTy, rhs:&'tcx Expr, evt: Evt){
         b.vars.iter().any(|v| v.local == local.index() && v.local > self.mir_body.arg_count && v.capture.is_none()).then_some((b, rap, local))
       }) {
         let mut inits = b.rows.iter().flat_map(|r| &r.facts)
-          .filter(|e| e.place_local == Some(local) && matches!(&e.fact, crate::facts::Fact::Init { .. })).peekable();
+          .filter(|e| e.changed_local() == Some(local) && matches!(&e.fact, crate::facts::Fact::Init { .. })).peekable();
         if inits.peek().is_some() && inits.all(|e| b.skipped_closure_returns.contains_key(&e.location.block)) {
           self.approx_notes.push(ApproxNote::UnreachedValue { hash: *rap.hash() });
         }

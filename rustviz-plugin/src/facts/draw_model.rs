@@ -752,24 +752,40 @@ fn capture_call(body: &Body<'_>, facts: &BodyFacts, at: rustc_middle::mir::Locat
     calls.next().is_none().then(|| format!("{call:?}"))
 }
 
-/// Select a fact's operand at a multi-operand instruction. Exact labels
-/// identify a published fact path; no path is parsed to infer a place.
-fn fact_transfer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, ev: &Ev) -> Option<(Place<'tcx>, &'static str)> {
+/// The fact producer records the particular MIR operand, including at a
+/// multi-operand instruction. Select the original MIR place by that identity:
+/// reconstructing its field types can erase the inference regions needed by
+/// the value-flow graph. Labels never select a capture or call argument.
+fn fact_transfer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev) -> Option<(Place<'tcx>, &'static str)> {
+    use rustc_middle::mir::{BorrowKind, MutBorrowKind, Operand};
+    let wanted = ev.place.as_ref()?;
+    let selected = |place: Place<'tcx>| PlaceId::new(tcx, place) == *wanted;
+    let operand = |op: &Operand<'tcx>| match op {
+        Operand::Move(p) if selected(*p) => Some((*p, "move")),
+        Operand::Copy(p) if selected(*p) => Some((*p, "copy")),
+        _ => None,
+    };
     let at = ev.occurrence.at;
     let data = &body[at.block];
-    if let Some(StatementKind::Assign(a)) = data.statements.get(at.statement_index).map(|s| &s.kind) {
-        if let Rvalue::Aggregate(kind, operands) = &a.1 {
-            if matches!(**kind, rustc_middle::mir::AggregateKind::Closure(..)) {
-                let path = match &ev.fact { Fact::Move { path, .. } | Fact::Copy { path, .. } => path, _ => return None };
-                let mut selected = operands.iter().filter_map(|op| op.place()).filter(|p|
-                    ev.place_local.is_none_or(|local| p.local == local)
-                    && resolved_place_label(tcx, body, facts, *p).map(|(l, _)| l).as_ref() == Some(path));
-                let p = selected.next()?;
-                return selected.next().is_none().then_some((p, "capture"));
-            }
-        }
+    if let Some(stmt) = data.statements.get(at.statement_index) {
+        let StatementKind::Assign(a) = &stmt.kind else { return None };
+        return match &a.1 {
+            Rvalue::Aggregate(kind, operands) if matches!(**kind, rustc_middle::mir::AggregateKind::Closure(..)) =>
+                operands.iter().find_map(operand).map(|(place, _)| (place, "capture")),
+            Rvalue::Use(op) => operand(op),
+            Rvalue::Ref(_, kind, place) if selected(*place) => Some((*place, match kind {
+                BorrowKind::Shared => "shared",
+                BorrowKind::Mut { kind: MutBorrowKind::ClosureCapture } => "unique",
+                BorrowKind::Mut { .. } => "mut",
+                BorrowKind::Fake(_) => return None,
+            })),
+            _ => None,
+        };
     }
-    transfer_at(body, at)
+    match &data.terminator().kind {
+        TerminatorKind::Call { args, .. } => args.iter().find_map(|arg| operand(&arg.node)),
+        _ => None,
+    }
 }
 
 /// The place a MIR location transfers, and how: an assignment's operand or
@@ -1302,9 +1318,7 @@ pub(crate) enum Lender {
 pub(crate) fn release_holder(facts: &BodyFacts, place: &EndPlace) -> Option<Local> {
     let holder = Local::from_usize(place.local);
     if !place.projection.is_empty() {
-        let slot = PlaceId { local: holder, projection: place.projection.clone() };
-        return facts.projected_columns.get(&(holder, place.name.clone()))
-            .is_some_and(|places| places.contains(&slot)).then_some(holder);
+        return facts.columns.iter().any(|column| column.place == place.id()).then_some(holder);
     }
     facts.bindings.locals.get(&holder)?;
     Some(holder)
@@ -5947,10 +5961,10 @@ fn effect_places<'tcx>(
     // `(*self).other` / `(*r).items` attach to their base column.
     match &ev.fact {
         Fact::Move { .. } | Fact::Copy { .. } => {
-            if let Some((place, _)) = fact_transfer(tcx, body, facts, ev) {
+            if let Some((place, _)) = fact_transfer(tcx, body, ev) {
                 if let Some(col) = column_of_place(tcx, facts, place) { out.push(col); }
             }
-            if let Some(local) = ev.place_local {
+            if let Some(local) = ev.changed_local() {
                 if let Some(name) = facts.bindings.locals.get(&local) {
                     if !out.iter().any(|c| c == name || c.starts_with(&format!("{name}."))) {
                         out.push(name.clone());
@@ -5978,7 +5992,7 @@ fn effect_places<'tcx>(
         }
         Fact::Init { .. } | Fact::Drop { .. } | Fact::ScopeEnd { .. } => {
             if out.is_empty() {
-                if let Some(local) = ev.place_local {
+                if let Some(local) = ev.changed_local() {
                     if let Some(name) = facts.bindings.locals.get(&local) { out.push(name.clone()); }
                 }
             }
@@ -6858,29 +6872,12 @@ pub(super) fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_
     !id.is_local() && matches!(tcx.crate_name(id.krate).as_str(), "std" | "core" | "alloc")
 }
 
-/// The one place of `ev`'s local an operator at `ev`'s statement reads
-/// (`AddWithOverflow(copy (*_1), const 1)` for `*r += 1`), which
-/// `transfer_at` doesn't read: an operator's operands are no transfer.
-fn operator_operand<'tcx>(body: &Body<'tcx>, ev: &Ev) -> Option<Place<'tcx>> {
-    let at = ev.occurrence.at;
-    let Some(StatementKind::Assign(assign)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return None };
-    let operands: Vec<&rustc_middle::mir::Operand<'tcx>> = match &assign.1 {
-        Rvalue::BinaryOp(_, ops) => vec![&ops.0, &ops.1],
-        Rvalue::UnaryOp(_, op) | Rvalue::Cast(_, op, _) => vec![op],
-        _ => return None,
-    };
-    let mut places: Vec<Place<'tcx>> = operands.into_iter().filter_map(|op| op.place())
-        .filter(|p| ev.place_local.is_none_or(|local| p.local == local)).collect();
-    places.dedup();
-    match places.as_slice() { [one] => Some(*one), _ => None }
-}
-
 /// The typed place or loan a fact acts on (M0 item 1's slot).
-fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, ev: &Ev, body_name: &str) -> EffectSlot {
+fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, ev: &Ev, body_name: &str) -> EffectSlot {
     if matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. }) {
         let at = ev.occurrence.at;
         if at.statement_index == body[at.block].statements.len() {
-            if let (TerminatorKind::Call { args, .. }, Some((place, _))) = (&body[at.block].terminator().kind, fact_transfer(tcx, body, facts, ev)) {
+            if let (TerminatorKind::Call { args, .. }, Some((place, _))) = (&body[at.block].terminator().kind, fact_transfer(tcx, body, ev)) {
                 let slots: Vec<_> = args.iter().enumerate().filter(|(_, arg)| arg.node.place() == Some(place)).map(|(i, _)| i).collect();
                 if let [slot] = slots.as_slice() { return EffectSlot::Operand(*slot); }
             }
@@ -6890,35 +6887,10 @@ fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowc
         let origin = if facts.loans.iter().any(|info| info.loan == loan && info.source == "caller") { "caller" } else { "borrowck" };
         EffectSlot::Loan(LoanId { body: body_name.to_owned(), loan, origin })
     };
-    let at = ev.occurrence.at;
-    let data = &body.basic_blocks[at.block];
-    let stored = || match data.statements.get(at.statement_index).map(|st| &st.kind) {
-        Some(StatementKind::Assign(a)) => Some(a.0),
-        Some(_) => None,
-        None => match &data.terminator().kind {
-            TerminatorKind::Call { destination, .. } => Some(*destination),
-            _ => None,
-        },
-    };
-    let dropped = || match &data.terminator().kind {
-        TerminatorKind::Drop { place, .. } if at.statement_index == data.statements.len() => Some(*place),
-        _ => None,
-    };
-    let place = match &ev.fact {
-        Fact::Borrow { loan: l, .. } | Fact::BorrowEnd { loan: l, .. } | Fact::HoldEnd { loan: l, .. } => return loan(*l),
-        Fact::Move { .. } | Fact::Copy { .. } => fact_transfer(tcx, body, facts, ev).map(|(p, _)| p).or_else(|| operator_operand(body, ev)),
-        Fact::Init { .. } => stored(),
-        Fact::Drop { .. } => {
-            if let Some(place) = &ev.drop_place { return EffectSlot::Place(place.clone()); }
-            dropped()
-        },
-        Fact::TempDrop { place, .. } => return EffectSlot::Place(place.clone()),
-        Fact::Repoint { .. } | Fact::ScopeEnd { .. } => None,
-    };
-    let _ = bwf;
-    match place.map(|p| PlaceId::new(tcx, p)).or_else(|| ev.place_local.map(|local| PlaceId { local, projection: Vec::new() })) {
-        Some(place) => EffectSlot::Place(place),
-        None => EffectSlot::Structural("fact"),
+    match &ev.fact {
+        Fact::Borrow { loan: l, .. } | Fact::BorrowEnd { loan: l, .. } | Fact::HoldEnd { loan: l, .. } => loan(*l),
+        Fact::TempDrop { place, .. } => EffectSlot::Place(place.clone()),
+        _ => ev.place.as_ref().map_or(EffectSlot::Structural("fact"), |place| EffectSlot::Place(place.clone())),
     }
 }
 
@@ -7087,7 +7059,7 @@ impl BodyModel {
             let mut inits: BTreeMap<Local, Vec<(usize, bool)>> = BTreeMap::new();
             for row in &facts.rows {
                 for ev in row.facts.iter().filter(|ev| matches!(ev.fact, Fact::Init { .. }) && ev.drop_route != DropRoute::Unwind) {
-                    let Some(local) = ev.place_local.filter(|l| facts.bindings.locals.contains_key(l)) else { continue };
+                    let Some(local) = ev.changed_local().filter(|l| facts.bindings.locals.contains_key(l)) else { continue };
                     inits.entry(local).or_default().push((row.line, never_returning.cuts(ev.occurrence, true)));
                 }
             }
@@ -7447,7 +7419,7 @@ impl BodyModel {
                 };
                 let kind = if caller_end { EffectKind::HoldEnd } else { EffectKind::of(&ev.fact) };
                 let fact_effect = EffectId { body: body_name.clone(), occurrence: ev.occurrence,
-                    slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: kind };
+                    slot: effect_slot(tcx, body, facts, ev, &body_name), role: kind };
                 if census {
                     eprintln!("RV3_EFFECT\t{body_name}\t{}\t{}\t{:?}", row.line, sites::effect_token(&fact_effect), ev.drop_route);
                 }
@@ -7554,7 +7526,7 @@ impl BodyModel {
                 let path_column = match &ev.fact {
                     Fact::Init { path, .. } | Fact::Move { path, .. } | Fact::Copy { path, .. }
                     | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => column_of(facts, path.trim_start_matches('*'))
-                        .or_else(|| ev.place_local.and_then(|l| facts.bindings.locals.get(&l).cloned())),
+                        .or_else(|| ev.changed_local().and_then(|l| facts.bindings.locals.get(&l).cloned())),
                     _ => None,
                 };
                 // A struct's drop ends its field columns too: a field that
@@ -7566,7 +7538,7 @@ impl BodyModel {
                     // takes `r.0` and `r.1` along.)
                     (Fact::Move { path, .. }, Some(parent)) if path.trim_start_matches('*') == parent => {
                         let prefix = format!("{parent}.");
-                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
+                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.changed_local())
                             .map(|c| (c.name.clone(), EffectKind::Move)).collect()
                     }
                     // (A new whole value gives its fields new values: the
@@ -7575,7 +7547,7 @@ impl BodyModel {
                     // them.)
                     (Fact::Init { path, .. }, Some(parent)) if path.trim_start_matches('*') == parent => {
                         let prefix = format!("{parent}.");
-                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
+                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.changed_local())
                             .map(|c| (c.name.clone(), EffectKind::Init)).collect()
                     }
                     // (A replacement's drop of the old value, `*b = (…)`,
@@ -7583,7 +7555,7 @@ impl BodyModel {
                     // overwritten, and the new value's init gives it its own.)
                     (Fact::Drop { at_reassign, .. }, Some(parent)) => {
                         let prefix = format!("{parent}.");
-                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
+                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.changed_local())
                             .filter(|c| !*at_reassign || c.needs_drop)
                             .map(|c| (c.name.clone(), if c.needs_drop { EffectKind::Drop } else { EffectKind::StorageDead })).collect()
                     }
@@ -7628,31 +7600,31 @@ impl BodyModel {
                     }
                     if let Fact::Drop { how, at_reassign, .. } = &ev.fact {
                         for place in &places {
-                            ctx.drops.entry(index).or_default().push((place.clone(), ev.place_local,
+                            ctx.drops.entry(index).or_default().push((place.clone(), ev.changed_local(),
                                 DropEffect { how, at_reassign: *at_reassign,
                                     flag: facts.drop_flags.contains(&ev.location)
                                         || facts.drop_part_flags.contains(&(ev.location, place.clone())),
-                                    occurrence: ev.occurrence, place: ev.drop_place.clone(), route: ev.drop_route }));
+                                    occurrence: ev.occurrence, place: ev.place.clone(), route: ev.drop_route }));
                         }
                     }
                     for place in &places {
-                        let local = ev.place_local.filter(|_| path_column.as_ref() == Some(place));
+                        let local = ev.changed_local().filter(|_| path_column.as_ref() == Some(place));
                         by_sample.entry(index).or_default().push((place.clone(), kind, local));
                         ctx.sample_ids.entry(index).or_default().push((place.clone(), local, id));
                     }
                     for (field, end) in &field_ends {
                         if *end == EffectKind::Drop {
                             if let Fact::Drop { how, at_reassign, .. } = &ev.fact {
-                                ctx.drops.entry(index).or_default().push((field.clone(), ev.place_local,
+                                ctx.drops.entry(index).or_default().push((field.clone(), ev.changed_local(),
                                     DropEffect { how, at_reassign: *at_reassign,
                                         flag: facts.drop_flags.contains(&ev.location)
                                             || facts.drop_part_flags.contains(&(ev.location, field.clone())),
-                                        occurrence: ev.occurrence, place: ev.drop_place.clone(), route: ev.drop_route }));
+                                        occurrence: ev.occurrence, place: ev.place.clone(), route: ev.drop_route }));
                             }
                         }
-                        by_sample.entry(index).or_default().push((field.clone(), *end, ev.place_local));
+                        by_sample.entry(index).or_default().push((field.clone(), *end, ev.changed_local()));
                         // (The field's end is its parent's effect: one identity.)
-                        ctx.sample_ids.entry(index).or_default().push((field.clone(), ev.place_local, id));
+                        ctx.sample_ids.entry(index).or_default().push((field.clone(), ev.changed_local(), id));
                         inherited_ends.insert((index, field.clone()));
                         if *end == EffectKind::Init { reinit_fields.insert((index, field.clone())); }
                     }
@@ -7774,9 +7746,9 @@ impl BodyModel {
                     // to their base column using exact MIR `Place` lookup; the
                     // `ArrowRecord` keeps `place_label` and `projected = true`.
                     let resolved_source = match &ev.fact {
-                        Fact::Move { .. } | Fact::Copy { .. } => fact_transfer(tcx, body, facts, ev)
+                        Fact::Move { .. } | Fact::Copy { .. } => fact_transfer(tcx, body, ev)
                             .and_then(|(p, _)| column_of_place(tcx, facts, p))
-                            .or_else(|| ev.place_local.and_then(|l| facts.bindings.locals.get(&l).cloned())),
+                            .or_else(|| ev.changed_local().and_then(|l| facts.bindings.locals.get(&l).cloned())),
                         Fact::Borrow { loan, lender, .. } => facts.loans.iter().find(|info| info.loan == *loan)
                             .and_then(|info| borrowed_place(tcx, body, bwf, info)
                                 .and_then(|p| column_of_place(tcx, facts, p))
@@ -7837,7 +7809,7 @@ impl BodyModel {
                         rec.release_remaining = end_occurrences[end].remaining.iter().flatten().map(|l| l.loan).collect();
                     }
                     rec.effect = Some(ctx.ids[id].0.clone());
-                    if let Some((place, transfer)) = fact_transfer(tcx, body, facts, ev)
+                    if let Some((place, transfer)) = fact_transfer(tcx, body, ev)
                         .filter(|_| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. })) {
                         let resolved = resolved_place_label(tcx, body, facts, place);
                         rec.place = Some(format!("{place:?}"));
@@ -11199,7 +11171,7 @@ impl BodyModel {
                 let consumer = (how != "end").then(|| transfer_census::consumer(tcx, body, &statics, ev.occurrence.at)).flatten();
                 Some(InventoryTransfer { row: row.line, from, to, how, loan_kind, id: EffectId {
                     body: body_name.clone(), occurrence: ev.occurrence,
-                    slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: EffectKind::of(&ev.fact),
+                    slot: effect_slot(tcx, body, facts, ev, &body_name), role: EffectKind::of(&ev.fact),
                 }, runs: runs.contains(&ev.occurrence.at.block) && !body[ev.occurrence.at.block].is_cleanup
                     && !never_returning.cuts(ev.occurrence, false), consumer })
             })).collect();
@@ -11209,7 +11181,7 @@ impl BodyModel {
                 let Fact::Init { path, .. } = &ev.fact else { continue };
                 if !param_arrivals.iter().any(|a| a.at == ev.occurrence.at) { continue; }
                 transfer_inventory.push(InventoryTransfer { row: row.line, from: "the caller".to_owned(), to: path.clone(), how: "param", loan_kind: None,
-                    id: EffectId { body: body_name.clone(), occurrence: ev.occurrence, slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: EffectKind::Init },
+                    id: EffectId { body: body_name.clone(), occurrence: ev.occurrence, slot: effect_slot(tcx, body, facts, ev, &body_name), role: EffectKind::Init },
                     runs: true, consumer: None });
             }
         }

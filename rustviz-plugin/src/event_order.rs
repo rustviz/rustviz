@@ -327,7 +327,7 @@ impl<'tcx> Order<'_, 'tcx> {
             (E::Move { from, .. }, Fact::Move { .. }) => from.extract_rap(),
             _ => None,
         };
-        if owner.and_then(ResourceAccessPoint::owner_local).zip(f.place_local).is_some_and(|(a, b)| a != b) { return false; }
+        if owner.and_then(ResourceAccessPoint::owner_local).zip(f.changed_local()).is_some_and(|(a, b)| a != b) { return false; }
         match (ev, &f.fact) {
             (
                 E::StaticDie { from, to, .. } | E::MutableDie { from, to, .. } | E::RefDie { from, to, .. },
@@ -822,7 +822,7 @@ impl<'tcx> Order<'_, 'tcx> {
         // The call produces the replacement before the old value drops.
         // The binding acquires it at the store that consumes the result.
         let mut stores = normal_facts(row).filter(|e| {
-            if e.place_local != Some(local) || !matches!(e.fact, Fact::Init { reassign: true, .. }) {
+            if e.changed_local() != Some(local) || !matches!(e.fact, Fact::Init { reassign: true, .. }) {
                 return false;
             }
             let at = e.occurrence.at;
@@ -1481,7 +1481,7 @@ impl<'tcx> Order<'_, 'tcx> {
         if !field.is_member() || field.get_owner() != *parent.hash() { return None; }
         let ids = self.ends.get(&end.get_id())?;
         normal_facts(row).find(|m| matches!(&m.fact, Fact::Move { path, .. } if path == parent.name())
-            && m.place_local == Some(local) && Some(fact_point(m)) == point
+            && m.changed_local() == Some(local) && Some(fact_point(m)) == point
             && normal_facts(row).any(|e| matches!(e.fact, Fact::HoldEnd { loan, .. } if ids.contains(&loan))
                 && e.occurrence.at == m.occurrence.at && e.end_places.iter().any(|p|
                     p.local == local.index() && !p.projection.is_empty() && &p.name == field.name()))).map(|e| e.location)
@@ -1695,7 +1695,7 @@ impl<'tcx> Order<'_, 'tcx> {
                         && matches!(self.body[at.block].terminator().kind, TerminatorKind::Call { target: Some(_), .. });
                     let pattern_store = matched.is_some_and(|span|
                         span.contains(self.body.source_info(at).span.source_callsite()));
-                    (fact.place_local == Some(local) && matches!(fact.fact, Fact::Init { .. })
+                    (fact.changed_local() == Some(local) && matches!(fact.fact, Fact::Init { .. })
                         && (call_result || pattern_store))
                         .then_some(at)
                 });
@@ -1743,7 +1743,7 @@ impl<'tcx> Order<'_, 'tcx> {
             let Fact::Move { path, .. } = &fact.fact else { return None };
             let at = fact.occurrence.at;
             let statement = self.body[at.block].statements.get(at.statement_index)?;
-            (fact.place_local == Some(local) && path == from.name() && statement.source_info.span == span
+            (fact.changed_local() == Some(local) && path == from.name() && statement.source_info.span == span
                 && matches!(&statement.kind, rustc_middle::mir::StatementKind::Assign(assign)
                     if matches!(assign.1, rustc_middle::mir::Rvalue::Aggregate(..))))
                 .then_some((SegmentPoint::After(at), row.line))
@@ -2242,7 +2242,7 @@ impl<'tcx> Order<'_, 'tcx> {
             if let E::GoOutOfScope { ro, early: None, .. } = e {
                 if let Some(local) = ro.ref_local() {
                     if self.facts.rows.iter().any(|r| r.line == *line && normal_facts(r).any(|e|
-                        e.place_local == Some(local) && matches!(e.fact, Fact::ScopeEnd { .. }))) {
+                        e.changed_local() == Some(local) && matches!(e.fact, Fact::ScopeEnd { .. }))) {
                         layout.scope_end_ids.insert(e.get_id());
                     }
                 }
@@ -2538,7 +2538,7 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
     let mut effect_rows = BTreeMap::<_, BTreeSet<_>>::new();
     let body = visitor.mir_body;
     for (row, fact) in facts.rows.iter().flat_map(|row| normal_facts(row).map(move |fact| (row.line, fact))) {
-        let Some(local) = fact.place_local else { continue };
+        let Some(local) = fact.changed_local() else { continue };
         let at = fact.occurrence.at;
         if matches!(fact.fact, Fact::Move { .. }) {
             moves.entry(local).or_default().insert(at);
@@ -3302,8 +3302,7 @@ mod tests {
                 collection_shared_holder: None,
                 fieldless_operand: None,
                 drop_route: DropRoute::Unwind,
-                drop_place: None,
-                place_local: None,
+                place: None,
                 occurrence: crate::facts::Occurrence::at(Location::START),
                 col: 1,
                 arm: None,

@@ -372,7 +372,7 @@ impl<C> LegMap<C> {
         }
         for event in rows.iter().flat_map(|row| &row.facts) {
             let (kind, visible, point) = match &event.fact {
-                Fact::Move { .. } => ("Move", event.place_local.is_some_and(&has_column), SegmentPoint::After(event.occurrence.at)),
+                Fact::Move { .. } => ("Move", event.changed_local().is_some_and(&has_column), SegmentPoint::After(event.occurrence.at)),
                 Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => {
                     let borrow_end = matches!(event.fact, Fact::BorrowEnd { .. });
                     let has_holder = event.end_places.iter().chain(&event.wording_end_places)

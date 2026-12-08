@@ -780,7 +780,9 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
     let (bodies, spike) = match v {
         Value::Array(a) => (a.clone(), true),
         Value::Object(o) => match (version, o.get("bodies")) {
-            (Some(1..=4), Some(Value::Array(b))) => {
+            // v5 replaces Ev.drop_place with the more general Ev.place.
+            // This harness reads the unchanged state, loan and fact payloads.
+            (Some(1..=5), Some(Value::Array(b))) => {
                 // A body the producer failed on has no facts: that's a
                 // failure to read, never an expected (xfail) result.
                 let errs = o.get("errors").map(strs).unwrap_or_default();
@@ -864,9 +866,9 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
         }).collect();
         // A spike row says `mut` for a closure's unique capture: its `lent`
         // entries take the kind from the loan's record. RustViz 3 rows
-        // (v2 to v4: shared | mut | unique | reserved) are kept as they are, so a
+        // (v2 to v5: shared | mut | unique | reserved) are kept as they are, so a
         // row that contradicts its record is caught.
-        if !matches!(version, Some(2..=4)) {
+        if !matches!(version, Some(2..=5)) {
             for r in rows.values_mut() {
                 for ls in r.lent.values_mut() {
                     for lt in ls.iter_mut() {
@@ -1114,7 +1116,7 @@ impl<'a> RowFacts<'a> {
 }
 
 fn row_facts(b: &BodyF, row: u32) -> RowFacts<'_> {
-    let mut out = RowFacts { resolved: matches!(b.version, Some(3 | 4)), ..Default::default() };
+    let mut out = RowFacts { resolved: matches!(b.version, Some(3..=5)), ..Default::default() };
     for (l, r) in &b.rows {
         for f in &r.facts {
             let exit = f["early_exit"].as_u64().map(|e| e as u32);
@@ -1683,7 +1685,7 @@ fn rv3_harness_catches_wrong_facts() {
     assert!(f.iter().any(|w| w == "after row 7: x is own"), "{f:?}");
 }
 
-/// `[[holds]]` (1675's pins) against synthetic v4 dumps: the right one
+/// `[[holds]]` (1675's pins) against synthetic v4/v5 dumps: the right one
 /// passes; a dangling loan id, a dump without `holds`, the old loan kept
 /// after the re-point, or a loan left after the last use fails.
 #[test]
@@ -1692,29 +1694,31 @@ fn rv3_harness_holds_checks() {
     let case: Case = toml::from_str(&text).unwrap();
     let holds: Vec<Assertion> = assertions(&case).into_iter().filter(|a| matches!(a.check, Check::Holds { .. })).collect();
     assert_eq!(holds.len(), 4);
-    // `h4`, `h6`, `h9`: c's `holds` after rows 4, 6 and 9 (None: no `holds` map).
-    let dump = |h4: Option<&str>, h6: &str, h9: &str| -> Vec<BodyF> {
-        let st = r#"{"x": "own", "y": "own", "c": "own"}"#;
-        let h = |ids: &str| if ids.is_empty() { "{}".to_owned() } else { format!(r#"{{"c": [{ids}]}}"#) };
-        let h4 = h4.map(|ids| format!(r#", "holds": {}"#, h(ids))).unwrap_or_default();
-        let v: Value = serde_json::from_str(&format!(r#"{{"version": 4, "errors": [], "bodies": [{{"func": "main",
-            "loans": [{{"loan": 0, "line": 4, "lender": "x", "kind": "shared", "holders": ["c"]}},
-                      {{"loan": 2, "line": 6, "lender": "y", "kind": "shared", "holders": ["c"]}}],
-            "rows": [
-              {{"line": 4, "state": {st}, "lent": {{}}, "facts": []{h4}}},
-              {{"line": 6, "state": {st}, "lent": {{}}, "facts": [], "holds": {}}},
-              {{"line": 9, "state": {st}, "lent": {{}}, "facts": [], "holds": {}}}
-            ]}}]}}"#, h(h6), h(h9))).unwrap();
-        load_facts(&v).unwrap()
-    };
-    let failing = |f: &[BodyF]| holds.iter().filter(|a| check(a, f).is_err()).map(|a| a.what.clone()).collect::<Vec<_>>();
-    assert!(failing(&dump(Some("0"), "2", "")).is_empty(), "right facts fail: {:?}", failing(&dump(Some("0"), "2", "")));
-    let f = failing(&dump(None, "2", ""));
-    assert_eq!(f, ["after row 4: c holds a loan of x"], "no `holds` map must fail, not pass");
-    let f = failing(&dump(Some("0"), "2", "999"));
-    assert_eq!(f, ["after row 9: c no longer holds a loan of _"], "a dangling id must fail");
-    let f = failing(&dump(Some("0"), "0, 2", "2"));
-    assert_eq!(f, ["after row 6: c no longer holds a loan of x", "after row 9: c no longer holds a loan of _"]);
+    for version in [4, 5] {
+        // `h4`, `h6`, `h9`: c's `holds` after rows 4, 6 and 9 (None: no `holds` map).
+        let dump = |h4: Option<&str>, h6: &str, h9: &str| -> Vec<BodyF> {
+            let st = r#"{"x": "own", "y": "own", "c": "own"}"#;
+            let h = |ids: &str| if ids.is_empty() { "{}".to_owned() } else { format!(r#"{{"c": [{ids}]}}"#) };
+            let h4 = h4.map(|ids| format!(r#", "holds": {}"#, h(ids))).unwrap_or_default();
+            let v: Value = serde_json::from_str(&format!(r#"{{"version": {version}, "errors": [], "bodies": [{{"func": "main",
+                "loans": [{{"loan": 0, "line": 4, "lender": "x", "kind": "shared", "holders": ["c"]}},
+                          {{"loan": 2, "line": 6, "lender": "y", "kind": "shared", "holders": ["c"]}}],
+                "rows": [
+                  {{"line": 4, "state": {st}, "lent": {{}}, "facts": []{h4}}},
+                  {{"line": 6, "state": {st}, "lent": {{}}, "facts": [], "holds": {}}},
+                  {{"line": 9, "state": {st}, "lent": {{}}, "facts": [], "holds": {}}}
+                ]}}]}}"#, h(h6), h(h9))).unwrap();
+            load_facts(&v).unwrap()
+        };
+        let failing = |f: &[BodyF]| holds.iter().filter(|a| check(a, f).is_err()).map(|a| a.what.clone()).collect::<Vec<_>>();
+        assert!(failing(&dump(Some("0"), "2", "")).is_empty(), "right facts fail: {:?}", failing(&dump(Some("0"), "2", "")));
+        let f = failing(&dump(None, "2", ""));
+        assert_eq!(f, ["after row 4: c holds a loan of x"], "no `holds` map must fail, not pass");
+        let f = failing(&dump(Some("0"), "2", "999"));
+        assert_eq!(f, ["after row 9: c no longer holds a loan of _"], "a dangling id must fail");
+        let f = failing(&dump(Some("0"), "0, 2", "2"));
+        assert_eq!(f, ["after row 6: c no longer holds a loan of x", "after row 9: c no longer holds a loan of _"]);
+    }
 }
 
 /// `[[loan]]` is about rustc's borrow set: a v3 dump's loans borrowck
