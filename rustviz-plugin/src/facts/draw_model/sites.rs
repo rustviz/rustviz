@@ -27,6 +27,7 @@
 //! JSON on stderr, so a checker binds a mark to its exact sites, effects
 //! and loans. See `rustviz-plugin/docs/element-ids.md`.
 
+use crate::facts::draw_model::{BranchId, Leg};
 use super::{ArmId, CellRef, EffectId, EffectSlot};
 use crate::facts::flow::DefKind;
 use crate::facts::{SegmentPoint, PlaceId};
@@ -122,7 +123,7 @@ pub(crate) enum SiteOrigin {
     /// where paths merge: the branch (`branch_key`), the boundary's
     /// structure, and the MIR point it is read at, when it has one.
     Control {
-        branch: Option<String>,
+        branch: Option<BranchId>,
         role: &'static str,
         #[serde(serialize_with = "ser_opt_point")]
         point: Option<SegmentPoint>,
@@ -191,7 +192,7 @@ pub(crate) struct FlowEdge {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Route {
     pub raw: Vec<ArmId>,
-    pub drawn: String,
+    pub drawn: Leg,
 }
 
 /// The body's arena.
@@ -227,7 +228,7 @@ impl SiteArena {
         ix
     }
 
-    pub(crate) fn route(&mut self, raw: Vec<ArmId>, drawn: &str) -> RouteId {
+    pub(crate) fn route(&mut self, raw: Vec<ArmId>, drawn: &Leg) -> RouteId {
         let route = Route { raw, drawn: drawn.to_owned() };
         if let Some(&id) = self.route_index.get(&route) { return id; }
         let id = RouteId(self.routes.len() as u32);
@@ -393,7 +394,7 @@ mod tests {
         field.typed[0].projection.push(crate::facts::EndProjection::Field(0));
         let q = arena.place(field);
         assert_ne!(p, q);
-        let route = arena.route(Vec::new(), "");
+        let route = arena.route(Vec::new(), &Leg::default());
         let at = SegmentPoint::After(Location::START);
         let origin = SiteOrigin::Mir { sample: 0, point: at, phase: Phase::Output };
         let a = arena.site(p, origin.clone(), route, 3, None, None, Vec::new());

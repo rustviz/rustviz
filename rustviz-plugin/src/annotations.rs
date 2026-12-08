@@ -160,10 +160,12 @@ impl AnnotationStore {
         }
     }
 
+    #[cfg(test)]
     pub fn get(&self, key: &AnnotationKey) -> &[Annotation] {
         self.by_key.get(&key.order()).map(Vec::as_slice).unwrap_or_default()
     }
 
+    #[cfg(test)]
     /// The annotations for a fact effect. Kinds match up to the
     /// mutability a fact may not know (`EffectKind::same_effect`).
     pub fn lookup<'s>(&'s self, place: &'s str, hir: HirId, kind: EffectKind) -> impl Iterator<Item = &'s Annotation> + 's {
@@ -171,6 +173,7 @@ impl AnnotationStore {
             .filter(move |a| a.key.place == place && a.key.hir == hir && a.key.kind.same_effect(kind))
     }
 
+    #[cfg(test)]
     /// The annotations for a fact effect, looked up from the effect's own
     /// expression outward. A fact's HIR id is the MIR location's scope,
     /// often a sub-expression (the receiver `s` of `s.as_bytes()`, an
@@ -190,12 +193,9 @@ impl AnnotationStore {
         vec![]
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.by_key.values().map(Vec::len).sum()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.by_key.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Annotation> {

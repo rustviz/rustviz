@@ -755,55 +755,6 @@ fn iterator_exhaustion_preserves_the_hidden_storage_input_1884() {
     }
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-fn check_shared_window(
-    windows: &[(usize, usize, crate::svg_generator::data::State)],
-    history: &[(usize, crate::svg_generator::data::Event)],
-) {
-    use crate::svg_generator::data::Event;
-    check_reference_window(windows, history, |event| matches!(event, Event::StaticBorrow { .. }));
-}
-
-fn check_reference_window(
-    windows: &[(usize, usize, crate::svg_generator::data::State)],
-    history: &[(usize, crate::svg_generator::data::Event)],
-    receives: impl Fn(&crate::svg_generator::data::Event) -> bool,
-) {
-    use crate::svg_generator::data::Event;
-
-    let received = history.iter().find_map(|(row, event)| receives(event).then_some(*row)).unwrap();
-    let ended = history.iter().find_map(|(row, event)| matches!(event, Event::StaticDie { .. }).then_some(*row)).unwrap();
-    check_live_reference_span(windows, received, ended);
-}
-
-fn check_live_reference_span(windows: &[(usize, usize, crate::svg_generator::data::State)], received: usize, ended: usize) {
-    use crate::svg_generator::data::{LineState, State};
-
-    // Compiler loan liveness can span additional events (e.g., taking
-    // another shared reference to the slot). The live pieces must meet.
-    let live: Vec<_> = windows.iter().filter_map(|(start, end, state)|
-        matches!(state, State::PartialPrivilege { s: LineState::Full }).then_some((*start, *end))).collect();
-    assert!(received < ended && live.first().is_some_and(|span| span.0 == received)
-        && live.last().is_some_and(|span| span.1 == ended)
-        && live.windows(2).all(|pair| pair[0].1 == pair[1].0), "{received}..{ended}: {windows:?}");
-}
-
 #[test]
 fn lifetime_extended_scope_mark_matches_its_temporary_drop() {
     with_fixture_visitor("extended_temporary", "main", |v| {
@@ -1241,5 +1192,33 @@ fn a_store_through_a_reference_changes_its_compiler_lenders() {
             assert_eq!(draw_model::lender_columns(facts, std::iter::once(&referent)), expected);
         }
         assert!(draw_model::lender_columns(facts, std::iter::once(&PlaceId::local(rustc_middle::mir::RETURN_PLACE))).is_empty());
+    });
+}
+
+#[test]
+fn typed_routes_keep_the_compilers_nested_branch_and_arm_ids() {
+    use super::draw_model::{arm_id, branch_key, leg_label, BranchId, Leg};
+    // Existing fixture: the inner if executes on one arm of the outer if.
+    // The compiler gives these distinct branch ids and nested sampled routes.
+    // No line, label, or formatted HIR id is a key.
+    with_fixture_body("nested_if_move_join", "main", |_, facts| {
+        let branches: BTreeMap<_, _> = facts.switches.iter().filter_map(|s| s.branch).map(|b| (b.local_id.as_u32(), b)).collect();
+        assert!(branches.len() >= 2);
+        for branch in branches.into_values() {
+            let typed: BranchId = branch_key(branch);
+            assert_eq!(typed.0, branch.local_id.as_u32());
+        }
+        let mut nested = false;
+        for sample in &facts.legs.samples {
+            let path: Leg = leg_label(&sample.leg);
+            let expected: Vec<_> = sample.leg.iter().map(|a| (a.branch.local_id.as_u32(), a.index)).collect();
+            assert_eq!(path.0.iter().map(|(b, i)| (b.0, *i)).collect::<Vec<_>>(), expected);
+            for (source, &(branch, index)) in sample.leg.iter().zip(&path.0) {
+                let arm = arm_id(source);
+                assert_eq!((arm.branch, arm.index), (branch, index));
+            }
+            nested |= path.len() >= 2;
+        }
+        assert!(nested, "the fixture must exercise a nested compiler route");
     });
 }

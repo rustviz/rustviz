@@ -3369,24 +3369,6 @@ pub enum InitBy {
     FirstPass,
 }
 
-/// What a conditional's join leaves in a `let x;` local that only some
-/// of the branches reaching it assigned (#244; the Branch event's
-/// `maybe_init`), the others leaving it with no value.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum InitJoin {
-    /// Some branches leave x holding a value. Rust tracks whether it
-    /// does with a drop flag, and x can't be read after the join until
-    /// it's assigned again. `moved`: some other branch assigned x and
-    /// then moved its value away.
-    Maybe { moved: bool },
-    /// Every branch that assigned x moved its value away: x holds
-    /// nothing after the join on any path.
-    AllMoved,
-    /// Not a conditional's join: a loop above assigns x but may have
-    /// ended before doing so (`ExternalEvent::LoopMaybeInit`, #786).
-    Loop,
-}
-
 /// A whole-place call's member dots show the fields initialized at the
 /// call. The issuing loan supplies the affected projections and its normal
 /// release supplies the "ends here" clause.
@@ -3651,8 +3633,6 @@ pub struct VisualizationData {
     //line_info
     pub event_line_map: BTreeMap<usize, Vec<ExternalEvent>>,
 
-    pub num_valid_raps: usize,
-
     /// rap.hash() → line of the fn signature where the RAP was
     /// registered. Used by the renderer to group columns and place
     /// labels per-fn instead of in one shared row at the top of
@@ -3720,8 +3700,6 @@ pub struct VisualizationData {
     /// (`crate::facts::table`). Struct columns' line text is drawn from it.
     pub state_table: crate::facts::table::StateTable,
 
-    /// The source, by line (1-based line `l` is `source_lines[l - 1]`).
-    pub source_lines: Vec<String>,
 }
 
 impl VisualizationData {

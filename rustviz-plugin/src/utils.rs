@@ -248,7 +248,6 @@ impl RV1Helper {
     mut line_map: BTreeMap<usize, Vec<ExternalEvent>>,
     p_events: Vec<(usize, ExternalEvent)>,
     a_map: & mut BTreeMap<usize, Vec<String>>,
-    num_raps: usize,
     fn_start_lines: HashMap<u64, crate::facts::table::FunctionStart>,
     shadow_notes: HashMap<u64, ShadowNote>,
     binding_columns: Vec<(u64, u64)>,
@@ -274,7 +273,7 @@ impl RV1Helper {
 
 
     // send stuff to RV1
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, num_raps, fn_start_lines, shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, state_table, row_layout)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, fn_start_lines, shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, state_table, row_layout)?;
     // RV3_CONTRACT: the coverage check's records, beside the facts.
     let mut facts = facts;
     if let (Some(contract), Some(serde_json::Value::Object(f))) =

@@ -3345,17 +3345,6 @@ pub fn state_holder_starts_empty(my_name: &String, value: bool) -> String {
     )
 }
 
-/// What the value of a holder (`it` in `let it = v.iter();`) borrows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum HolderLender {
-    /// The data a reference points to (`v: &Vec<i32>`; #393).
-    Pointee,
-    /// A field reached through a reference (`self.items`; #1080).
-    FieldThroughRef,
-    /// A variable's own resource or value.
-    Own,
-}
-
 /// A shared reference can keep several input loans live, including an
 /// exclusive loan that the stored reference itself cannot write through.
 pub(crate) fn stored_loan_message(detail: crate::event_order::StoredLoan, holder: &ResourceTy, lender: &ResourceTy,
@@ -5700,9 +5689,6 @@ pub fn ref_line_holds_immutable_reference(styled_name: &str) -> String {
     format!("{} holds an immutable reference", styled_name)
 }
 
-/// What `n` in `let n = r?;` holds, by the kind of column `n` is (#652).
-pub enum TryHolds { MutRef, Ref, CopyOwner, Plain, Resource }
-
 #[cfg(test)]
 mod escape_tooltip_attrs_tests {
     use super::escape_tooltip_attrs;
@@ -5934,15 +5920,6 @@ pub fn approx_note_async_fn(fn_name: &str) -> String {
 /// Whether `name` is a temporary's column label (`temporary_label`).
 pub fn is_temporary_name(name: &str) -> bool {
     name == "(temporary)" || (name.starts_with("(temporary ") && name.ends_with(')'))
-}
-
-#[cfg(test)]
-mod still_borrowed_with_lend_tests {
-    use super::*;
-
-    fn n(s: &str) -> String { s.to_owned() }
-
-
 }
 
 /// Present an exact call-result place. Names and offsets come from typed MIR

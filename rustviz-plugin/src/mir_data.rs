@@ -866,17 +866,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           res
     }
 
-
-    /// rustc's loans issued for the borrow expression at `span` (`&s`):
-    /// indices into its borrow set.
-    pub fn loans_issued_in(&self, span: Span) -> Vec<usize> {
-        let bwf = self.bwf;
-        bwf.borrow_set.location_map().iter().enumerate()
-            .filter(|(_, (loc, _))| span.contains(self.location_to_span(**loc, bwf)))
-            .map(|(i, _)| i)
-            .collect()
-    }
-
     /// The loan issued at this expression's MIR source span. Coercions
     /// can add a second loan through the first loan's argument temporary.
     pub(crate) fn argument_loan(&self, span: Span) -> Option<&crate::facts::schema::LoanInfo> {

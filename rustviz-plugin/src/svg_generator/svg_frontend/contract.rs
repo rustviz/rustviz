@@ -18,6 +18,8 @@
 //! model doesn't have (an aggregate's destination, per-leg definite
 //! occupancy) is no requirement: the record says so in `info`.
 
+use crate::facts::draw_model::{BranchId, Leg};
+use rustc_middle::mir::Location;
 use crate::row_space::RowOf;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -177,7 +179,7 @@ pub(crate) struct Mark {
     #[serde(skip)]
     pub ident: String,
     pub hash: Option<u64>,
-    pub leg: Option<String>,
+    pub leg: Option<Leg>,
     pub fn_line: usize,
     pub kinds: Vec<&'static str>,
     pub required: Vec<Req>,
@@ -229,7 +231,8 @@ pub(crate) struct Census {
     /// For a transport (`CENSUS.STORE`): the MIR call that produced the
     /// value, which the call-result census (`CENSUS.RESULT`) folds into.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub producer: Option<String>,
+    #[serde(serialize_with = "crate::facts::draw_model::serialize_optional_location")]
+    pub producer: Option<Location>,
     /// D46: the mark the statement went to when it isn't the item's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<Home>,
@@ -512,7 +515,7 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                 };
                 let no_op = how == "nothing_to_drop";
                 let route = if ev.drop_route == crate::facts::schema::DropRoute::Unwind { "unwind" } else { "normal" };
-                let effect = EffectId { body: ix.body_name.clone(), occurrence: ev.occurrence,
+                let effect = EffectId { body: crate::facts::draw_model::BodyId::new(ix.def_id, ix.body_name.clone()), occurrence: ev.occurrence,
                     slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role: if matches!(ev.fact, Fact::TempDrop { .. }) { EffectKind::TempDrop } else { EffectKind::Drop } };
                 if out.census.iter().any(|c| c.rule == "CENSUS.DROP" && c.effect.as_ref() == Some(&effect)) { continue; }
                 // (D41, D46.3: a closure body's unwind-only drop is an
@@ -719,7 +722,7 @@ pub(crate) fn endpoint(name: &str) -> Option<String> {
 fn named_endpoint(body: &SingleBody, name: &str, occurrence: crate::facts::Occurrence) -> Result<String, &'static str> {
     // (D19: an overloaded operator's call is named by its expression as
     // written, `s1 + &s2`, never by its method `add()`.)
-    if name.ends_with("()") { if let Some(expression) = operator_endpoint(body, Some(&format!("{:?}", occurrence.at))) { return Ok(expression); } }
+    if name.ends_with("()") { if let Some(expression) = operator_endpoint(body, Some(&occurrence.at)) { return Ok(expression); } }
     let shown = endpoint(name).ok_or("unnamed")?;
     if name.ends_with("()") {
         if let Some((_, why)) = body.model.transfer_exemptions.iter().find(|(at, _)| *at == occurrence) { return Err(why); }
@@ -733,7 +736,7 @@ fn named_endpoint(body: &SingleBody, name: &str, occurrence: crate::facts::Occur
 /// D19: the expression of the overloaded operator's call at `at` (a MIR
 /// location's `{:?}`), or of the one a move at `at` goes into
 /// (`SingleBody::operator_moves`), as the text names it.
-fn operator_endpoint(body: &SingleBody, at: Option<&str>) -> Option<String> {
+fn operator_endpoint(body: &SingleBody, at: Option<&Location>) -> Option<String> {
     let at = at?;
     body.operator_moves.get(at).cloned()
         .or_else(|| body.model.written_calls.get(at).and_then(|w| crate::facts::draw_model::operator_written(w)).map(str::to_owned))
@@ -749,7 +752,7 @@ fn operator_destination(body: &SingleBody, rec: Option<&ArrowRecord>, to: &str) 
     // release sentences, cx-rv3-intR4.)
     if !to.trim_end_matches("()").chars().all(|c| c.is_alphanumeric() || c == '_') { return None; }
     let rec = rec?;
-    rec.at.iter().cloned().chain(rec.effect.as_ref().map(|e| format!("{:?}", e.occurrence.at)))
+    rec.at.iter().cloned().chain(rec.effect.as_ref().map(|e| e.occurrence.at))
         .find_map(|at| body.operator_borrows_at.get(&(at, to.to_owned())))
         .and_then(|(_, expression)| expression.clone())
 }
@@ -881,7 +884,7 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
-fn reference_lender_words(ctx: &Ctx<'_>, leg: &str, row: usize) -> BTreeSet<String> {
+fn reference_lender_words(ctx: &Ctx<'_>, leg: &Leg, row: usize) -> BTreeSet<String> {
     super::reference_contents_at(ctx.place, leg, row).flatten().into_iter().flatten().map(|target|
         if target.caller { "<caller>".to_owned() } else { target.place.name.clone() }).collect()
 }
@@ -904,7 +907,7 @@ fn usable(p: &Permission) -> &'static str {
 /// in the drawn state `state`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stroke(
-    ctx: &Ctx<'_>, elem: &'static str, leg: &str, row: usize, source_end: usize, state: Option<&Permission>, shown: &State,
+    ctx: &Ctx<'_>, elem: &'static str, leg: &Leg, row: usize, source_end: usize, state: Option<&Permission>, shown: &State,
     lines: (usize, usize), hash: u64, inactive_label: Option<&str>,
 ) {
     let name = ctx.rap.name().clone();
@@ -1258,7 +1261,7 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
 /// contract's dot kinds (a dot can be several: a move and a scope end).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dot(
-    ctx: &Ctx<'_>, leg: &str, row: usize, line: usize, hash: u64, events: &[&'static str],
+    ctx: &Ctx<'_>, leg: &Leg, row: usize, line: usize, hash: u64, events: &[&'static str],
     locations: &BTreeSet<rustc_middle::mir::Location>, members: &[&ModelBoundary],
 ) {
     let name = ctx.rap.name().clone();
@@ -1403,7 +1406,7 @@ pub(super) fn dot(
                 // (answer 3, folded by D13).
                 // (D19/D52: a copy into an operator's or a protocol's call,
                 // `i` into the `Range` of `s[0..i]`, goes into its construct.)
-                let into_construct = to.ends_with("()").then(|| ctx.body.operator_borrows_at.get(&(format!("{:?}", occurrence.at), to.clone())))
+                let into_construct = to.ends_with("()").then(|| ctx.body.operator_borrows_at.get(&(occurrence.at, to.clone())))
                     .flatten().and_then(|(_, e)| e.clone());
                 let Ok(dest) = into_construct.ok_or("unnamed").or_else(|_| named_endpoint(ctx.body, to, *occurrence)) else {
                     if !m.kinds.contains(&"dot:copy_folded") { m.kinds.push("dot:copy_folded"); }
@@ -1438,7 +1441,7 @@ pub(super) fn dot(
                     // (D19: an operator's call is the expression written, `v[i]`, or the
                     // operation it is, never the trait's method.)
                     // (A tooltip names it by the expression, or by the operator itself.)
-                    let operator: Option<Vec<String>> = ctx.body.operator_borrows_at.get(&(format!("{:?}", occurrence.at), holder.clone()))
+                    let operator: Option<Vec<String>> = ctx.body.operator_borrows_at.get(&(occurrence.at, holder.clone()))
                         .map(|(method, expression)| {
                             let mut names = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
                             names.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
@@ -1732,11 +1735,11 @@ pub(super) fn dot(
         // (The joined branches: the ones the dot's join boundaries name,
         // else those joining on the row, the deferred value's join. Each
         // read as the place's own join cell, `PlaceBranch::join_cell`.)
-        let mut joined: Vec<&String> = members.iter().filter(|b| b.structure == "join").filter_map(|b| b.branch.as_ref()).collect();
+        let mut joined: Vec<&BranchId> = members.iter().filter(|b| b.structure == "join").filter_map(|b| b.branch.as_ref()).collect();
         if joined.is_empty() {
             joined = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row)).map(|(key, _)| key).collect();
         }
-        let joined_rows = |key: &String| ctx.body.branches.get(key).copied();
+        let joined_rows = |key: &BranchId| ctx.body.branches.get(key).copied();
         let state = joined.iter().find_map(|key| ctx.place.plan.branches.get(*key).and_then(|b| b.join_cell.as_ref()));
         if let Some(p) = state.filter(|p| p.has_value()) {
             let u = usable(p);
@@ -2168,7 +2171,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 destinations.push((*construct).to_owned());
             }
             // (D19: an operator's borrow, named by the expression written.)
-            if let Some((method, expression)) = loan_kind.and_then(|_| body.operator_borrows_at.get(&(format!("{:?}", id.occurrence.at), if to.ends_with("()") { to.clone() } else { format!("{to}()") }))) {
+            if let Some((method, expression)) = loan_kind.and_then(|_| body.operator_borrows_at.get(&(id.occurrence.at, if to.ends_with("()") { to.clone() } else { format!("{to}()") }))) {
                 destinations = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
                 destinations.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
             }
@@ -2291,7 +2294,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         let t = endpoint(&to);
         let macro_name = |n: &str| n.trim_end_matches("()").ends_with('!') || n.starts_with("$crate");
         // (D46.2: the result of a call that never returns is never stored.)
-        let never = r.at.as_deref().is_some_and(|at| body.model.never_returning.calls.iter().any(|c| format!("{c:?}") == at));
+        let never = r.at.as_ref().is_some_and(|at| body.model.never_returning.calls.iter().any(|c| c == at));
         let status = if drawn.contains(&r.arrow) { "drawn".to_owned() }
             else if never { "exempt:not_runtime".to_owned() }
             else if r.callable.is_some() { "folded:closure-call".to_owned() }
@@ -2317,7 +2320,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 // (Its bind: at the store, which a multiline literal puts on
                 // another row than the call.)
                 let store_row = r.result_store.as_ref().and_then(|at| body.model.destination_model(r)
-                    .and_then(|p| p.boundaries.iter().find(|b| b.at.is_some_and(|l| format!("{l:?}") == *at)))).map(|b| b.row)
+                    .and_then(|p| p.boundaries.iter().find(|b| b.at.is_some_and(|l| l == *at)))).map(|b| b.row)
                     .filter(|r| *r != row).and_then(panel);
                 targets.push(FoldTarget { var: target_var(&to, t), line: store_row, mark: None, home: None, facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
@@ -2326,13 +2329,13 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             }
             // (Or the flow service's receipt of this call's result, on the
             // exact mark it is attached to, a staged producer's note included.)
-            let at = r.call_result.as_ref().map(|o| o.at.as_str());
-            targets.extend(transports(|c| c.producer.as_deref() == at));
+            let at = r.call_result.as_ref().map(|o| &o.at);
+            targets.extend(transports(|c| c.producer.as_ref() == at));
         }
         // (D58.4: or the receipt it folds into is left out, implied by the
         // caller's mark for the call: so is it, by that mark.)
         let implied: Option<(String, Home)> = r.call_result.as_ref().and_then(|o| OUT.with(|cell| cell.borrow().census.iter()
-            .find(|c| c.rule == "CENSUS.STORE" && c.producer.as_deref() == Some(o.at.as_str())
+            .find(|c| c.rule == "CENSUS.STORE" && c.producer.as_ref() == Some(&o.at)
                 && c.disposition.as_deref().is_some_and(|d| d.starts_with("omitted:implied_by")))
             .and_then(|c| Some((c.disposition.clone()?, c.home.clone()?)))));
         let home = result_homes.get(&r.arrow).map(|h| (*h).clone());
@@ -2361,11 +2364,11 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         // arm); its dot must be on the result's row (`fold_dest`, judged by
         // the test checker).
         let fold_target = matches!(status.as_str(), "folded:index" | "folded:deref").then(|| {
-            let block = r.call_result.as_ref().and_then(|o| o.at.split('[').next().map(str::to_owned));
+            let block = r.call_result.as_ref().map(|o| o.at.block);
             let row_lines: Vec<usize> = r.call_result.as_ref().and_then(|o| panel(o.row)).into_iter().collect();
             let rows: Vec<Vec<usize>> = OUT.with(|cell| cell.borrow().census.iter()
                 .filter(|c| c.rule == "CENSUS.TRANSFER" && c.fn_line == body.fn_line && c.status.as_deref().is_some_and(|s| s.starts_with("borrow"))
-                    && c.effect.as_ref().is_some_and(|e| block.as_deref() == Some(format!("{:?}", e.occurrence.at.block).as_str())))
+                    && c.effect.as_ref().is_some_and(|e| block == Some(e.occurrence.at.block)))
                 .map(|c| c.lines.clone()).collect());
             // (A deref's result goes to the call it autoderefs for, `v.first()`:
             // its destination is that call, not a binding with a dot.)
@@ -2381,7 +2384,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             home, token: None,
             // (D46.4: or the receipt it folds into has none.)
             limitation: OUT.with(|cell| { let out = cell.borrow(); out.no_home_results.contains(&(body.fn_line, r.arrow.clone()))
-                || r.call_result.as_ref().is_some_and(|o| out.census.iter().any(|c| c.rule == "CENSUS.STORE" && c.limitation == Some("no_home") && c.producer.as_deref() == Some(o.at.as_str()))) })
+                || r.call_result.as_ref().is_some_and(|o| out.census.iter().any(|c| c.rule == "CENSUS.STORE" && c.limitation == Some("no_home") && c.producer.as_ref() == Some(&o.at))) })
                 .then_some("no_home"), fold_dest, roles: Vec::new(),
             });
     }

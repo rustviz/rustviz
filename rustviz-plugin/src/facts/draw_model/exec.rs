@@ -10,6 +10,7 @@
 //! checks this and otherwise falls back to reverse postorder
 //! (`ExecOrder::acyclic`, counted by `RV3_ROUTE_DUMP`).
 
+use crate::facts::draw_model::Leg;
 use super::super::schema::SegmentPoint;
 use rustc_middle::mir::{BasicBlock, Body, Location, TerminatorKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,7 +189,7 @@ pub(crate) struct RowInput {
     pub key: ObservationKey,
     pub point: SegmentPoint,
     pub preferred: usize,
-    pub route: String,
+    pub route: Leg,
     /// An exit tail's row (D47), whatever the floor.
     pub pinned: Option<usize>,
     pub capture: bool,
@@ -202,7 +203,7 @@ pub(crate) struct DrawnRows {
     rows: BTreeMap<ObservationKey, usize>,
     /// The observations, per route, in execution order whose drawn rows
     /// went up and then down (A1's census, `RV3_ROW_ORDER`).
-    pub inversions: Vec<(String, ObservationKey, usize, ObservationKey, usize)>,
+    pub inversions: Vec<(Leg, ObservationKey, usize, ObservationKey, usize)>,
 }
 
 impl DrawnRows {
@@ -219,7 +220,7 @@ impl DrawnRows {
         // (An edge's observation, an arm's entry, raises the floor of the
         // path it starts only, not its source block's other ways out.)
         let mut edge_floor: BTreeMap<(BasicBlock, BasicBlock), usize> = BTreeMap::new();
-        let mut last_row: BTreeMap<String, (ObservationKey, usize)> = BTreeMap::new();
+        let mut last_row: BTreeMap<Leg, (ObservationKey, usize)> = BTreeMap::new();
         let mut rows: BTreeMap<ObservationKey, usize> = BTreeMap::new();
         let mut inversions = Vec::new();
         let mut by_block: BTreeMap<BasicBlock, Vec<RowInput>> = BTreeMap::new();
@@ -227,7 +228,7 @@ impl DrawnRows {
             let at = match i.point { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from };
             by_block.entry(at.block).or_default().push(i);
         }
-        let mut seen_route_rows: BTreeMap<String, (ObservationKey, usize)> = BTreeMap::new();
+        let mut seen_route_rows: BTreeMap<Leg, (ObservationKey, usize)> = BTreeMap::new();
         for block in order.blocks() {
             let mut floor = order.preds(block).iter()
                 .map(|p| floor_out.get(p).copied().unwrap_or(0).max(edge_floor.get(&(*p, block)).copied().unwrap_or(0))).max().unwrap_or(0);
