@@ -224,6 +224,28 @@ pub(super) fn collect<'tcx>(
         intravisit::Visitor::visit_expr(&mut expressions, hir.value);
     }
     let env = rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id());
+    let for_results: BTreeSet<_> = body.basic_blocks.iter().filter_map(|block| {
+        let term = block.terminator();
+        if term.source_info.span.desugaring_kind() != Some(rustc_span::DesugaringKind::ForLoop) { return None; }
+        let TerminatorKind::Call { func, destination, .. } = &term.kind else { return None };
+        let (def, _) = func.const_fn_def()?;
+        tcx.is_lang_item(def, rustc_hir::LangItem::IteratorNext).then(|| destination.as_local()).flatten()
+    }).collect();
+    // The format macro's outer expression is the call that returns its
+    // String (currently through hint::must_use). Identify that expression
+    // by expansion identity and its MIR call, not the helper's spelling.
+    let format_outputs: BTreeSet<_> = body.basic_blocks.iter().filter_map(|block| {
+        let term = block.terminator();
+        let TerminatorKind::Call { destination, .. } = term.kind else { return None };
+        let span = term.source_info.span.with_parent(None);
+        let expansion = span.ctxt().outer_expn();
+        if !expansion.expn_data().macro_def_id.is_some_and(|id|
+            tcx.is_diagnostic_item(rustc_span::Symbol::intern("format_macro"), id)) { return None; }
+        let outer = expressions.at.get(&span).into_iter().flatten().any(|expr|
+            !tcx.hir_parent_iter(expr.hir_id).any(|(_, node)| matches!(node, Node::Expr(parent)
+                if parent.span.ctxt().outer_expn() == expansion)));
+        outer.then(|| destination.as_local()).flatten()
+    }).collect();
     // More than one staging local can have precisely the same span and
     // type. Such locals still have effects, but neither identifies a column.
     let mut declarations = std::collections::HashMap::<_, Vec<Local>>::new();
@@ -231,7 +253,7 @@ pub(super) fn collect<'tcx>(
         let span = decl.source_info.span;
         let vec_result = cx.vec_results.get(&span.ctxt().outer_expn()).is_some_and(|(_, place)| place.as_local() == Some(local));
         if local.index() > body.arg_count && !cx.is_user(Place::from(local))
-            && (for_iter(local) || (!span.from_expansion() || vec_result) && !decl.is_user_variable())
+            && (for_iter(local) || for_results.contains(&local) || (!span.from_expansion() || vec_result || format_outputs.contains(&local)) && !decl.is_user_variable())
             && !tcx.type_is_copy_modulo_regions(env, tcx.erase_and_anonymize_regions(decl.ty))
         {
             let ty = tcx.erase_and_anonymize_regions(decl.ty);
@@ -543,11 +565,12 @@ pub(super) fn drop_event<'tcx>(
         temp.root_ends.entry(site).or_default().insert(occurrence, remainder.value);
     }
     if remainder.value == TempValue::Empty { return None; }
+    let iterator_rest = iterator_remainder(cx, rt, temp, place, sites, after);
     temp.has_root_drop |= place.projection.is_empty() && route != DropRoute::Unwind;
     let (mut row, mut ev) = cx.place_ev(exit.map_or(loc, |(_, at, _)| at), place.local, Fact::TempDrop {
         what: temp.what.clone(), created_line: temp.created_line, extended: temp.extended,
         early_exit: exit.filter(|_| route != DropRoute::Unwind).map(|(site, _, _)| cx.r.line_lo(site)),
-        place: TransientPlace::new(cx.tcx, place), remainder, flag,
+        place: TransientPlace::new(cx.tcx, place), remainder, flag, iterator_rest,
     });
     ev.occurrence = occurrence;
     ev.order = cx.rows.order(loc);
@@ -564,6 +587,51 @@ pub(super) fn drop_event<'tcx>(
     }
     if route != DropRoute::Unwind { temp.drop_lines.push(row); }
     Some((row, ev))
+}
+
+/// The still initialized, drop-bearing fields of the active Some payload
+/// returned by a lowered for-loop's next call. Inspect the runtime move
+/// paths at this destructor, not the pattern's spelling.
+fn iterator_remainder<'tcx>(cx: &Cx<'_, 'tcx>, rt: &mut Flow<'_, '_, 'tcx>,
+    temp: &TempInfo, place: Place<'tcx>, sites: &[Location], after: bool,
+) -> Option<Vec<String>> {
+    if !place.projection.is_empty() || temp.created_at.is_empty() { return None; }
+    if !temp.created_at.iter().all(|at| {
+        let term = cx.body[at.block].terminator();
+        term.source_info.span.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop)
+            && matches!(&term.kind, TerminatorKind::Call { func, destination, .. }
+                if *destination == place && func.const_fn_def().is_some_and(|(id, _)|
+                    cx.tcx.is_lang_item(id, rustc_hir::LangItem::IteratorNext)))
+    }) { return None; }
+    let tcx = cx.tcx;
+    let TyKind::Adt(option, args) = *place.ty(cx.body, tcx).ty.kind() else { return None };
+    if !tcx.is_lang_item(option.did(), rustc_hir::LangItem::Option) { return None; }
+    let (index, variant) = option.variants().iter_enumerated()
+        .find(|(_, v)| tcx.is_lang_item(v.def_id, rustc_hir::LangItem::OptionSome))?;
+    let ty = variant.fields[rustc_abi::FieldIdx::from_usize(0)].ty(tcx, args);
+    let payload = tcx.mk_place_field(tcx.mk_place_downcast(place, option, index), 0usize.into(), ty);
+    let fields: Vec<_> = match *ty.kind() {
+        TyKind::Tuple(fields) => fields.iter().enumerate().map(|(i, ty)| (i.to_string(), ty)).collect(),
+        TyKind::Adt(def, args) if def.is_struct() && !def.has_dtor(tcx)
+            && !crate::expr_visitor_utils::ty_is_special_owner(&ty) =>
+            def.non_enum_variant().fields.iter().map(|f| (f.name.to_string(), f.ty(tcx, args))).collect(),
+        _ => return None,
+    };
+    let mut left = Vec::new();
+    for (i, (name, ty)) in fields.into_iter().enumerate() {
+        if !ty.needs_drop(tcx, rt.body.typing_env(tcx)) { continue; }
+        let field = tcx.mk_place_field(payload, i.into(), ty);
+        let (path, exact) = match rt.md.rev_lookup.find(field.as_ref()) {
+            LookupResult::Exact(path) => (path, true),
+            LookupResult::Parent(Some(path)) => (path, false),
+            _ => return None,
+        };
+        let state = rt.state(sites, after, path);
+        if !state.may_init { continue; }
+        if state.may_uninit || exact && (!state.sub_moved.is_empty() || !state.sub_maybe.is_empty()) { return None; }
+        left.push(format!(".{name}"));
+    }
+    (!left.is_empty()).then_some(left)
 }
 
 /// F3 (cn2): one part of an operand moved into a temporary aggregate

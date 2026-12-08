@@ -2978,6 +2978,7 @@ pub(crate) struct DropRecord {
     /// temporary's own reference (`assert_eq!(v2, vec![2, 3, 4])` builds
     /// `(&v2, &temp)`): the drawing's marks for that hand-off.
     pub lent_with: Vec<String>,
+    pub iterator_rest: Option<Vec<String>>,
 }
 
 fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
@@ -3035,8 +3036,12 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
         });
     if scope.as_ref().is_some_and(|end| !end.effect.runs()) { how = "nothing_to_drop"; }
     let lent_with = if temporary && column.is_none() { lent_beside(tcx, body, facts, typed.local) } else { Vec::new() };
+    let iterator_rest = match &ev.fact {
+        Fact::TempDrop { iterator_rest, .. } => iterator_rest.clone(),
+        _ => None,
+    };
     Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
-        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope, lent_with })
+        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope, lent_with, iterator_rest })
 }
 
 /// The columns whose references are operands of the same aggregate or call
@@ -10554,6 +10559,24 @@ impl BodyModel {
                 }
             }
             model.contents = contents;
+        }
+        // Registration can share one column across successive loop bindings
+        // with the same spelling. Select the MIR local from each cell before
+        // resolving its value; a display name cannot select the reference.
+        for model in places.values_mut().chain(places_by_locals.values_mut()).filter(|m| m.locals.len() > 1) {
+            for (key, cref) in &model.cell_after {
+                let CellRef::Point(point) = *cref else { continue };
+                let column = RowPlanColumn { name: &model.name, local: None, locals: Some(&model.locals), synthetic: None };
+                let Some(local) = table.row_plan_cell(function, column, point).and_then(|c| c.cell.ok()).and_then(|c| c.local) else { continue };
+                let Some(&column) = column_places.get(&(local, model.name.as_str())) else { continue };
+                if !column.ty(body, tcx).ty.is_ref() { continue; }
+                let Some(at) = observed_at(&model.cell_after, key, *cref) else { continue };
+                let targets = flow.at(at).reference_targets(column, at, &facts.call_relationships);
+                let contents = (targets.unknown.is_empty() && targets.constants.is_empty() && !targets.targets.is_empty())
+                    .then(|| targets.targets.iter().map(|target| reference_target(tcx, body, facts, &flow, target,
+                        column.ty(body, tcx).ty.builtin_deref(true))).collect::<Option<Vec<_>>>()).flatten();
+                model.contents.insert(key.clone(), contents);
+            }
         }
         let synthetic = facts.temporary_places();
         let mut temporaries: BTreeMap<usize, TempPlaceModel> = BTreeMap::new();

@@ -193,6 +193,8 @@ pub(crate) struct SingleBody {
     pub stored_projection_notes: Vec<(rustc_middle::mir::Location, crate::facts::schema::EndPlace, String)>,
     /// Two-phase loans activated while assembling an aggregate, rather than by a call.
     pub aggregate_reservations: BTreeSet<usize>,
+    /// Loans issued while constructing a returned aggregate's operands.
+    pub returned_operand_loans: BTreeSet<usize>,
     /// The rows of joins only the borrow checker reaches with no region
     /// that never runs beside them, with why.
     pub checked_joins: Vec<(usize, crate::facts::notes::DeadCause)>,
@@ -1944,6 +1946,7 @@ pub(crate) fn single_body<'tcx>(
             matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind),
                 Some(rustc_middle::mir::StatementKind::Assign(a)) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..))).then_some(loan)
         }).collect(),
+        returned_operand_loans: facts.returned_operand_loans.clone(),
         loan_kinds: loan_kinds(facts),
         writes: reference_writes(tcx, body, facts),
         component_dests: crate::facts::component_dests(tcx, body, facts),
@@ -1977,7 +1980,14 @@ pub(crate) fn single_body<'tcx>(
                     format!("After {}, the borrow checker keeps the {kind} borrow of {place} live while {h} is in use", styled_name_html(&via))
                 };
                 Some((call.location, recv.place.clone(), text))
-            }).collect::<Vec<_>>()
+            }).chain(recv.operands.iter().filter_map(|operand| {
+                let info = facts.loans.iter().find(|l| l.loan == operand.loan)?;
+                let place = stored_lender_words(info);
+                let holder = styled_name_html(&recv.place.name);
+                let kind = if info.kind == "mut" { "mutable" } else { "shared" };
+                let condition = if operand.conditional { "If this operand is selected, " } else { "" };
+                Some((call.location, recv.place.clone(), format!("{condition}the borrow checker keeps the {kind} borrow of {place} live while {holder} is in use")))
+            })).collect::<Vec<_>>()
         }).collect(),
         checked_joins: facts.checked_joins.iter().filter_map(|&(hir, cause)| Some((table.join_row(def_id.to_def_id(), hir)?, cause)))
             .filter(|(row, _)| !facts.dead_regions.iter().any(|r| r.rows.0 <= row + 1 && *row <= r.rows.1 + 1)).collect(),
@@ -5341,6 +5351,19 @@ fn model_arrow_events(
                         None => format!("{kind} to {target}, reborrowed through {through}, is returned to the caller; the data it points to is not copied"),
                     }
                     };
+                    let title = if !body.model.return_is_ref && return_reborrow && copied_return.is_none() {
+                        // The issue precedes evaluation of the other operands,
+                        // which may return early (`Some((r, gate?))`). A loan
+                        // sent through Deref need not point at its original
+                        // place in the returned value (`(&mut String,)` coerced
+                        // to `(&str,)`); only a direct operand proves that.
+                        let direct = recs.iter().filter_map(|r| r.loan)
+                            .any(|loan| body.returned_operand_loans.contains(&loan));
+                        if direct || via.is_some() { format!("If this operand reaches the returned value, {}", lower_first(&title)) }
+                        else { format!("{}. The reference is derived through {through}.",
+                            crate::svg_generator::hover_messages::aggregate_reference_return(None,
+                                rec.is_some_and(|r| r.transfer_kind() == TransferKind::Borrow(LoanKind::Mutable)))) }
+                    } else { title };
                     let title = if body.model.return_is_ref {
                         format!("{title}. The caller receives a reference, so the borrow continues.")
                     } else { title };
@@ -8893,6 +8916,9 @@ impl<'a> Ctx<'a> {
         if d.generic { text.push_str(" if its concrete type needs drop"); }
         if d.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
         if d.extended { text.push_str(". A let binding extended its lifetime beyond its statement"); }
+        if let Some(rest) = scope::iterator_remainder_text(d) {
+            return format!("{rest} {}", upper_first(&text));
+        }
         match exit.filter(|_| !qualified) {
             Some(exit) => format!("{exit}, {text}"),
             None => upper_first(&text),
@@ -11456,6 +11482,10 @@ impl<'a> Ctx<'a> {
                             if lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind) && staged_branch_result(a).is_some())
                         {
                             lines.push(hm::event_dot_lend_typed(name, &self.holder_text(&holder, &lend_loans).unwrap_or_else(|| holder.clone()), kind, target, value_type, true, lend_part(&holder, kind).as_deref(), self.rap.is_ref()));
+                            if mutable && self.rap.is_ref() && !lend_loans.is_empty()
+                                && lend_loans.iter().all(|l| self.body.aggregate_reservations.contains(l)) {
+                                lines.push(hm::aggregate_reservation(name, &holder));
+                            }
                             continue;
                         }
                         if kind == LoanKind::Unique {

@@ -2297,6 +2297,8 @@ pub enum Fact {
         extended: bool,
         early_exit: Option<usize>,
         remainder: TempRemainder,
+        /// Initialized fields left in a for-loop's yielded Some payload.
+        iterator_rest: Option<Vec<String>>,
         /// The elaborated destructor actually tests a drop flag. An exit
         /// supplying one known value can still pass through that test.
         flag: bool,
