@@ -755,55 +755,6 @@ fn iterator_exhaustion_preserves_the_hidden_storage_input_1884() {
     }
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-fn check_shared_window(
-    windows: &[(usize, usize, crate::svg_generator::data::State)],
-    history: &[(usize, crate::svg_generator::data::Event)],
-) {
-    use crate::svg_generator::data::Event;
-    check_reference_window(windows, history, |event| matches!(event, Event::StaticBorrow { .. }));
-}
-
-fn check_reference_window(
-    windows: &[(usize, usize, crate::svg_generator::data::State)],
-    history: &[(usize, crate::svg_generator::data::Event)],
-    receives: impl Fn(&crate::svg_generator::data::Event) -> bool,
-) {
-    use crate::svg_generator::data::Event;
-
-    let received = history.iter().find_map(|(row, event)| receives(event).then_some(*row)).unwrap();
-    let ended = history.iter().find_map(|(row, event)| matches!(event, Event::StaticDie { .. }).then_some(*row)).unwrap();
-    check_live_reference_span(windows, received, ended);
-}
-
-fn check_live_reference_span(windows: &[(usize, usize, crate::svg_generator::data::State)], received: usize, ended: usize) {
-    use crate::svg_generator::data::{LineState, State};
-
-    // Compiler loan liveness can span additional events (e.g., taking
-    // another shared reference to the slot). The live pieces must meet.
-    let live: Vec<_> = windows.iter().filter_map(|(start, end, state)|
-        matches!(state, State::PartialPrivilege { s: LineState::Full }).then_some((*start, *end))).collect();
-    assert!(received < ended && live.first().is_some_and(|span| span.0 == received)
-        && live.last().is_some_and(|span| span.1 == ended)
-        && live.windows(2).all(|pair| pair[0].1 == pair[1].0), "{received}..{ended}: {windows:?}");
-}
-
 #[test]
 fn lifetime_extended_scope_mark_matches_its_temporary_drop() {
     with_fixture_visitor("extended_temporary", "main", |v| {

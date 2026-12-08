@@ -718,7 +718,6 @@ pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::svg_generator::svg_frontend::row_plan::boundary_y;
 
     fn leaves(n: usize) -> Vec<BranchTree> {
         vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect() }]
@@ -736,12 +735,6 @@ mod tests {
         assert_eq!(extent(&leaves(3)), (2, 2));
         assert_eq!(extent(&leaves(5)), (4, 4));
     }
-
-    fn fork(split: usize, merge: usize, binds_at_split: bool, lead: Option<ForkInput>) -> ForkInput {
-        ForkInput { split, merge, fork_above: false, binds_at_split, lead: lead.map(Box::new) }
-    }
-
-
 
     #[test]
     fn middle_arm_with_nested_branch_pushes_neighbours_out() {

@@ -6173,7 +6173,6 @@ impl ColumnIndex for BodyColumns<'_> {
     fn column_for_place(&self, body: rustc_hir::def_id::DefId, place: &PlaceId) -> Option<&ResourceAccessPoint> {
         self.columns.get(&(body, place.clone())).copied()
     }
-    fn mir_type_words(&self) -> bool { true }
     fn unique_temp_root(&self, body: rustc_hir::def_id::DefId, local: rustc_middle::mir::Local) -> Option<&ResourceAccessPoint> {
         self.temporary_roots.get(&(body, local)).copied().flatten()
     }
@@ -14466,7 +14465,7 @@ fn render_with(
         let bound = body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash));
         if std::env::var_os("RV3_PLAN_CENSUS").is_some() {
             // (The column's binding, and what its plan leaves open.)
-            let cause = match (vd.row_layout.synthetic_places.get(&hash), vd.row_layout.column_locals.get(&hash)) {
+            let cause = match (vd.row_layout.synthetic_places.get(&hash), vd.row_layout.column_places.get(&hash)) {
                 (Some(_), _) => "a temporary the model doesn't track",
                 (None, Some(_)) => "locals the facts give no column of this name",
                 (None, None) => "no compiler local (a parameter or temporary label, a static the facts don't name)",

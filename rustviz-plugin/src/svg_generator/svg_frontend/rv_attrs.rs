@@ -14,7 +14,7 @@
 //! (`code_line_attrs`).
 
 use crate::expr_visitor_utils::display_text;
-use crate::svg_generator::data::{AltRuntime, BreakAlt, Event, ExternalEvent, LineState, MaybeMovedAt, ResourceAccessPoint, ResourceTy, State, VisualizationData};
+use crate::svg_generator::data::{AltRuntime, Event, ExternalEvent, LineState, MaybeMovedAt, ResourceAccessPoint, ResourceTy, State, VisualizationData};
 use crate::row_space::{PanelLine, SvgRow, SvgRows};
 use std::collections::{BTreeMap, HashMap};
 
@@ -261,61 +261,6 @@ pub(super) fn escape(s: &str) -> String {
         }
     }
     out
-}
-
-/// `data-rv-event` of an event dot: the `Event` variant, in snake_case.
-/// Exhaustive on purpose: a new variant needs a name here (and in
-/// `docs/element-ids.md`).
-pub fn event_name(e: &Event) -> &'static str {
-    match e {
-        Event::Move { break_alt: Some(BreakAlt { runtime: AltRuntime::Skipped, .. }), .. }
-        | Event::Duplicate { break_alt: Some(BreakAlt { runtime: AltRuntime::Skipped, .. }), .. } => SKIPPED_EXIT,
-        Event::Acquire { .. } => "acquire",
-        Event::Duplicate { .. } => "duplicate",
-        Event::Copy { .. } => "copy",
-        Event::Move { .. } => MOVE,
-        Event::Branch { .. } => "branch",
-        Event::MutableLend { .. } => "mutable_lend",
-        Event::MutableBorrow { .. } => "mutable_borrow",
-        Event::MutableDie { .. } => "mutable_die",
-        Event::MutableReacquire { .. } => "mutable_reacquire",
-        Event::StaticLend { .. } => "static_lend",
-        Event::StaticBorrow { .. } => "static_borrow",
-        Event::StaticDie { .. } => "static_die",
-        Event::StaticReacquire { .. } => "static_reacquire",
-        Event::RefDie { .. } => "ref_die",
-        Event::OwnerGoOutOfScope { .. } => "owner_go_out_of_scope",
-        Event::RefGoOutOfScope { .. } => "ref_go_out_of_scope",
-        Event::OwnerDropAtReassign { skipped: true, .. } => "skipped_assignment",
-        Event::OwnerDropAtReassign { parts: Some(parts), .. } if parts.empty && parts.drops_nothing() => "reassign_empty",
-        Event::OwnerDropAtReassign { parts: Some(parts), .. } if parts.drops_nothing() => "reassign_no_drop",
-        Event::OwnerDropAtReassign { .. } => "owner_drop_at_reassign",
-        Event::ManuallyDropByHand => "manually_drop_by_hand",
-        Event::TemporaryDrop { .. } => "temporary_drop",
-        Event::LoopIteratorDrop { .. } => "loop_iterator_drop",
-        Event::LoopMaybeInit { .. } => "loop_maybe_init",
-        Event::LoopExitKept { .. } => "loop_exit_kept",
-        Event::LoopExitMove { at: MaybeMovedAt::LoopPartial, .. } => "loop_partial_move",
-        Event::LoopExitMove { .. } => "loop_exit_move",
-        Event::OwnerDropIfTryReturns { .. } => "owner_drop_if_try_returns",
-        Event::OwnerDropUnlessReturned { is_break: true } => "owner_drop_unless_break_value",
-        Event::OwnerDropUnlessReturned { .. } => "owner_drop_unless_returned",
-        Event::TupleTempDrop { .. } => "tuple_temp_drop",
-        Event::OrAltMove { .. } => "or_alt_move",
-        Event::OrAltLend { .. } => "or_alt_lend",
-        Event::OrAltBorrow { .. } => "or_alt_borrow",
-        Event::ChainFailAssign { .. } => "chain_fail_assign",
-        Event::ChainFailUse { .. } => "chain_fail_use",
-        Event::TiedParamNote { .. } => "tied_param_note",
-        Event::ReslicedInPlace { .. } => "resliced_in_place",
-        Event::AssignmentJoin { .. } => BRANCH_JOIN,
-        Event::DeadElseNote => "dead_else_note",
-        Event::PassRestDrop { .. } => "pass_rest_drop",
-        Event::LentWithParent { .. } => "lent_with_parent",
-        Event::DeadLoanNote { .. } => "dead_loan_note",
-        Event::InitRefParam { .. } => "init_ref_param",
-        Event::ClosureCall { .. } => "closure_call",
-    }
 }
 
 /// The join dot of a conditional (`Event::Branch`'s merge point); its

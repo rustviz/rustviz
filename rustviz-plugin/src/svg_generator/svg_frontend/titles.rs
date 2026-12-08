@@ -1,11 +1,4 @@
-//! Shared stroke-title, cell-title and approximation-note rendering.
-//!
-//! Both the default renderer (`timeline_panel.rs`) and the single-source
-//! renderer (`single.rs`) call these functions. Every walk-derived input
-//! is passed explicitly in [`SideFacts`] so the default renderer stays
-//! byte-identical while the single-source renderer supplies facts from
-//! `DrawModel`, `StateTable` and annotations without reading `row_layout`,
-//! `event_order`, `vd.timelines` history or walk `external_events`.
+//! Stroke and cell titles from the drawing model and MIR state table.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +8,7 @@ use rustc_middle::mir::Local;
 use crate::facts::schema::{DropLoanHolder, HolderType, Lent};
 use crate::facts::table::{Cell, FunctionStart, Init, RowCell, StateTable};
 use crate::svg_generator::data::{
-    ApproxNote, BreakAlt, LineState, MutRef, NoteEvent, ResourceAccessPoint, ResourceTy, State,
+    ApproxNote, LineState, MutRef, NoteEvent, ResourceAccessPoint, ResourceTy, State,
     StaticRef, Struct,
 };
 use crate::svg_generator::hover_messages::{self, styled_name_html};
@@ -31,33 +24,14 @@ pub(crate) fn unreachable_title(checked: bool, title: &str) -> String {
 
 /// Column metadata lookup within a compiler body (no timeline history).
 pub(crate) trait ColumnIndex {
-    /// The single renderer has already supplied MIR type wording flags.
-    fn mir_type_words(&self) -> bool { false }
     fn places(&self, body: DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId>;
     fn column_for_place(&self, body: DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint>;
     fn unique_temp_root(&self, body: DefId, local: Local) -> Option<&ResourceAccessPoint>;
 }
 
-/// Explicit side-table inputs for stroke and cell titles.
-///
-/// The default renderer fills the optional walk-derived fields from
-/// `vd.row_layout` / `vd.external_events` / `timeline_segment_title`; the
-/// single-source renderer leaves walk side tables empty and supplies a
-/// model-driven fallback.
+/// Model inputs for stroke and cell titles.
 pub(crate) struct SideFacts<'a> {
-    pub model_occupancy: bool,
     pub unreached_value: bool,
-    pub closure_result_holder: bool,
-    pub enum_reference_holder: Option<bool>,
-    pub uncertain_projected_stores: Option<&'a BTreeSet<(u64, usize)>>,
-    pub holder_constraint_loans: Option<&'a BTreeSet<(u64, usize)>>,
-    pub indexed_copy_holders: Option<&'a BTreeMap<u64, BTreeSet<usize>>>,
-    /// Legacy `or_alt_lend_at` title when `same_kind && !imaginary && !frozen`.
-    pub or_alt_lend_title: Option<&'a dyn Fn(&State) -> Option<String>>,
-    /// Legacy `loop_iterator_title` when `!frozen && !exclusive`.
-    pub loop_iterator_title: Option<&'a dyn Fn(&State) -> Option<String>>,
-    /// Legacy `reference_break_alt` lookup by loan id.
-    pub reference_break_alt: Option<&'a dyn Fn(usize) -> Option<(&'a BreakAlt, Option<&'a ResourceAccessPoint>)>>,
     /// Fallback owner/closure title for a given `State` and whether to use the row.
     pub fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
     /// RV3: the calls the compiler's desugaring makes in the body (`index`,
@@ -77,16 +51,7 @@ impl<'a> SideFacts<'a> {
         fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
     ) -> Self {
         Self {
-            model_occupancy: true,
             unreached_value,
-            closure_result_holder: false,
-            enum_reference_holder: None,
-            uncertain_projected_stores: None,
-            holder_constraint_loans: None,
-            indexed_copy_holders: None,
-            or_alt_lend_title: None,
-            loop_iterator_title: None,
-            reference_break_alt: None,
             fallback_owner_title,
             protocol_calls: None,
             call_result_holder: None,
@@ -208,7 +173,7 @@ pub(crate) fn planned_segment<'a>(
             Some((state, hover_messages::state_maybe_init(rap.name(), cell)))
         }
         Ok(cell) if rap.is_ref() => {
-            Some(reference_segment(&state, rap, table, function, Some(cell), columns, side))
+            Some(reference_segment(&state, rap, table, function, Some(cell), columns))
         }
         // A closure moved on some paths only (an FnOnce call in one branch):
         // say so, and what it owns on the paths that keep it.
@@ -395,20 +360,13 @@ pub(crate) fn owner_value_title(
             styled_name_html(name)
         );
     }
-    let holds_value = || {
-        if columns.mir_type_words() { return rap.holds_value(); }
-        table
-            .column_needs_drop(fn_line, &cell.place)
-            .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop)
-    };
-    if side.model_occupancy && cell.holder_type != Some(HolderType::Primitive)
+    // `typed_rap` supplies the MIR value type before titles are rendered.
+    let holds_value = || rap.holds_value();
+    if cell.holder_type != Some(HolderType::Primitive)
         && (rap.holds_borrow() || cell.option_ref_copy().is_some()) {
         return model_holder_title(rap, table, fn_line, cell, columns);
     }
-    if let Some(copy) = cell
-        .option_ref_copy()
-        .or_else(|| side.closure_result_holder.then_some(rap.is_copy_owner()))
-    {
+    if let Some(copy) = cell.option_ref_copy() {
         let mut lenders = BTreeSet::new();
         let mut temporary = false;
         for loan in cell
@@ -443,45 +401,7 @@ pub(crate) fn owner_value_title(
         let from = display_loan_sources(table, fn_line, name, &cell.borrowed_from, columns);
         // (Only constants' "static" loans: no place it borrows from.)
         if from.is_empty() { return hover_messages::state_holder_starts_empty(name, holds_value); }
-        if side.uncertain_projected_stores.is_some_and(|set| {
-            cell.holds.iter().any(|&id| set.contains(&(*rap.hash(), id)))
-        }) {
-            let mut title = hover_messages::state_holder_starts_empty(name, holds_value);
-            title.push_str(&hover_messages::state_holder_tracks(name, &from));
-            return title;
-        }
-        let constraints: BTreeSet<_> = side
-            .holder_constraint_loans
-            .into_iter()
-            .flat_map(|set| set.range((*rap.hash(), 0)..=(*rap.hash(), usize::MAX)))
-            .filter(|(_, id)| cell.holds.is_empty() || cell.holds.contains(id))
-            .map(|&(_, id)| id)
-            .filter(|id| cell.borrowed_from.contains(id))
-            .collect();
-        if !constraints.is_empty() {
-            let actual = display_loan_sources(
-                table,
-                fn_line,
-                name,
-                &cell.borrowed_from.difference(&constraints).copied().collect(),
-                columns,
-            );
-            let mut title = if actual.is_empty() && side.enum_reference_holder == Some(true) {
-                hover_messages::state_holder_full_privilege(name, holds_value)
-            } else if actual.is_empty() {
-                hover_messages::state_holder_starts_empty(name, holds_value)
-            } else {
-                hover_messages::state_holder_borrows_from(name, &actual, holds_value)
-            };
-            title.push_str(&hover_messages::state_holder_tracks(
-                name,
-                &display_loan_sources(table, fn_line, name, &constraints, columns),
-            ));
-            return title;
-        }
         return hover_messages::state_holder_borrows_from(name, &from, holds_value);
-    } else if side.enum_reference_holder == Some(false) {
-        return hover_messages::state_holder_starts_empty(name, holds_value());
     }
     (side.fallback_owner_title)(&State::FullPrivilege { s: LineState::Full }, with_row)
 }
@@ -709,7 +629,7 @@ pub(crate) fn owner_loan_title(
     // RV3: several shared loans live at once, each carried by one variable
     // (`r1` and `r2`, both `&s`): name them all. Whether every one is the
     // loan's proven holder decides the wording, as for one holder.
-    let several_holders: Option<(Vec<String>, bool)> = (side.model_occupancy && !exclusive && !iterator
+    let several_holders: Option<(Vec<String>, bool)> = (!exclusive && !iterator
         && holder.is_none() && !cell.may_lend && table.shared_drop_holder(fn_line, cell).is_none() && loans.len() > 1)
         .then(|| loans.iter().map(|l| {
             let p = l.current_places.first().filter(|_| l.current_places.len() == 1)?;
@@ -722,7 +642,7 @@ pub(crate) fn owner_loan_title(
     // RV3: a loan held by the call it was passed to (`list.sort_by_key(..)`,
     // the autoref of `list`), or by a closure literal passed to a call (its
     // capture), while that call runs: no variable holds it.
-    let call_holder: Option<String> = (side.model_occupancy && !iterator && exact_holder.is_none() && !loans.is_empty())
+    let call_holder: Option<String> = (!iterator && exact_holder.is_none() && !loans.is_empty())
         .then(|| loans.first().map(|l| l.holder.clone()))
         .flatten()
         .filter(|h| loans.iter().all(|l| l.current.is_empty() && l.holder == *h))
@@ -787,12 +707,6 @@ pub(crate) fn owner_loan_title(
     let imaginary = loans
         .iter()
         .all(|l| table.loan(fn_line, l.loan).is_some_and(|i| !i.runs));
-    let same_kind = std::mem::discriminant(layout) == std::mem::discriminant(&state);
-    if same_kind && !imaginary && !frozen && !matches!(layout, State::ResourceMoved { .. }) {
-        if let Some(legacy) = side.or_alt_lend_title.and_then(|f| f(layout)) {
-            return (layout.clone(), legacy, true, false);
-        }
-    }
     let parts: BTreeSet<String> = borrowed
         .iter()
         .filter_map(|p| display_place(fn_line, p, None, columns))
@@ -869,12 +783,7 @@ pub(crate) fn owner_loan_title(
             format!("The borrow checker keeps {me} shared during iteration.")
         }
     } else if iterator {
-        (!frozen && !exclusive)
-            .then(|| side.loop_iterator_title.and_then(|f| f(&state)))
-            .flatten()
-            .unwrap_or_else(|| {
-                hover_messages::state_borrowed_by_loop_iterator_holder(name, rap.holds_value(), exclusive)
-            })
+        hover_messages::state_borrowed_by_loop_iterator_holder(name, rap.holds_value(), exclusive)
     } else if let Some(h) = kept_by.filter(|h| {
         exclusive
             && whole
@@ -929,21 +838,7 @@ pub(crate) fn owner_loan_title(
                 let holder = styled_name_html(h);
                 format!(". The borrow checker keeps {name} borrowed while {holder} is in use because {holder} could refer to more than one place")
             } else {
-                let mut text = hover_messages::state_kept_borrowed_by(name, h);
-                if !exclusive
-                    && read_only
-                    && holder_rap(h).is_some_and(|holder| {
-                        side.indexed_copy_holders
-                            .and_then(|m| m.get(holder.hash()))
-                            .is_some_and(|ids| loans.iter().any(|loan| ids.contains(&loan.loan)))
-                    })
-                {
-                    text.push_str(&format!(
-                        ". {} is read-only while the borrow is live",
-                        styled_name_html(name)
-                    ));
-                }
-                text
+                hover_messages::state_kept_borrowed_by(name, h)
             }
         });
     if let Some(duration) = &duration {
@@ -983,7 +878,7 @@ pub(crate) fn owner_loan_title(
     // already established Init::Own (or the separate partial-value text),
     // so retain its typed value clause as well. Loan liveness never proves
     // that a value moved, nor does a borrow transfer its ownership.
-    let keep_ownership = side.model_occupancy && (imaginary || reserved || unique
+    let keep_ownership = (imaginary || reserved || unique
             || subject.is_some_and(|p| p != name && rap.is_member())
             || cell.may_lend && exclusive || drop_holder.is_some_and(|h| h.some_paths)
             || iterator && loans.iter().any(|l| table.iterator_restricts(fn_line, l)))
@@ -1162,7 +1057,6 @@ pub(crate) fn reference_segment(
     function: Option<FunctionStart>,
     cell: Option<&Cell>,
     columns: &impl ColumnIndex,
-    side: &SideFacts<'_>,
 ) -> (State, String) {
     use crate::facts::schema::{Lent, ReferenceTarget::*};
     use hover_messages::{LentPlace, LentTo};
@@ -1199,8 +1093,7 @@ pub(crate) fn reference_segment(
         }
     };
     let readable = || {
-        let value = if columns.mir_type_words() { rap.points_to_copy() }
-            else { kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop) };
+        let value = rap.points_to_copy();
         if mutable {
             hover_messages::state_mut_ref_full_privilege(name, value)
         } else {
@@ -1223,7 +1116,7 @@ pub(crate) fn reference_segment(
         return fallback();
     }
     let Some((function, cell)) = facts else { return fallback() };
-    let Some(kind) = kind else { return fallback() };
+    if kind.is_none() { return fallback(); }
     if !matches!(cell.init, Init::Own | Init::Partly) {
         return (
             layout.clone(),
@@ -1317,11 +1210,6 @@ pub(crate) fn reference_segment(
         let same_target = exclusive.iter().all(|(_, target)| (*target == Binding) == is_binding);
         let named = holder(first).filter(|h| exclusive.iter().all(|(l, _)| holder(l) == Some(*h)));
         let direct_holder = named.filter(|h| exclusive.iter().all(|(l, _)| direct(l, h)));
-        let alt = exclusive
-            .iter()
-            .all(|(l, _)| l.loan == first.loan && !cell.maybe_replaced_references.contains(&l.loan))
-            .then(|| side.reference_break_alt.and_then(|f| f(first.loan)))
-            .flatten();
         let collection_handoff = (mutable && !may_lend && !is_binding && direct_holder.is_none())
             .then(|| {
                 let mut storage = exclusive.iter().map(|(l, _)| table.collection_handoff(function, l));
@@ -1329,21 +1217,20 @@ pub(crate) fn reference_segment(
                 storage.all(|other| other == Some(first)).then_some(first.1)
             })
             .flatten();
-        let to = match (direct_holder, alt) {
-            (_, Some((_, Some(h)))) => LentTo::Var(h.name()),
-            (Some(h), _) if h.is_closure() => LentTo::Closure(h.name()),
-            (Some(h), _) if h.is_mutref() && first.kind != "unique" => LentTo::Var(h.name()),
+        let to = match direct_holder {
+            Some(h) if h.is_closure() => LentTo::Closure(h.name()),
+            Some(h) if h.is_mutref() && first.kind != "unique" => LentTo::Var(h.name()),
             _ if collection_handoff.is_some() => LentTo::Unknown,
             _ if exclusive.iter().all(|(l, _)| l.iterator.is_some()) => LentTo::LoopIterator,
             _ => LentTo::Unknown,
         };
-        let names_borrower = !matches!(to, LentTo::Unknown) && (!may_lend || alt.is_some());
+        let names_borrower = !matches!(to, LentTo::Unknown) && !may_lend;
         let extra_binding = binding_shared || exclusive.iter().any(|(_, target)| *target == Coerced);
         let place = if is_binding {
             LentPlace::RefBinding
         } else {
             LentPlace::ThroughRef {
-                pointee_copy: if columns.mir_type_words() { rap.points_to_copy() } else { !kind.referent_needs_drop },
+                pointee_copy: rap.points_to_copy(),
                 binding_borrowed: extra_binding,
             }
         };
@@ -1351,7 +1238,7 @@ pub(crate) fn reference_segment(
             hover_messages::state_unique_lent(name, to)
         } else if !same_target {
             format!("{held}. A live mutable borrow restricts access to the binding or through it")
-        } else if may_lend && alt.is_none() && !names_borrower {
+        } else if may_lend && !names_borrower {
             if is_binding {
                 format!("{held}. The binding may be mutably borrowed, so the borrow checker restricts its use")
             } else {
@@ -1363,7 +1250,7 @@ pub(crate) fn reference_segment(
                 _ => hover_messages::state_lent_out(name, to, place, None),
             }
         } else {
-            hover_messages::state_lent_out(name, to, place, alt.map(|(a, _)| a))
+            hover_messages::state_lent_out(name, to, place, None)
         };
         let original = table
             .loan(function, first.loan)
@@ -1461,7 +1348,7 @@ pub(crate) fn reference_segment(
         let title = if may_lend {
             format!("{held}. The borrow checker allows only shared access through {styled} while the borrow may be live")
         } else {
-            hover_messages::state_mut_ref_partial_privilege(name, if columns.mir_type_words() { rap.points_to_copy() } else { !kind.referent_needs_drop })
+            hover_messages::state_mut_ref_partial_privilege(name, rap.points_to_copy())
         };
         return (partial, title);
     }

@@ -391,13 +391,12 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // temporary is made, but before it is dropped (#469).
   pre_events.sort_by_key(|k| (k.0, matches!(k.1, ExternalEvent::TemporaryDrop { .. })));
 
-  let num_raps = columns.functions.len() + columns.start_lines.len() + 1;
   let facts = crate::facts::dump(&crate_facts);
 
   // Pass information to svg-generator
   crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
   crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
-  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout) {
+  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout) {
     Ok(_) => {}
     Err(e) => {
       eprintln!("{}", e);

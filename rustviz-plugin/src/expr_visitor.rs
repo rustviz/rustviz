@@ -1796,7 +1796,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   pub fn rc_kind(&self, ty: Ty<'tcx>) -> Option<RcKind> { crate::ty_notes::rc_kind(self.tcx, ty) }
   pub fn rc_fields_kind(&self, ty: Ty<'tcx>) -> Option<RcKind> { crate::ty_notes::rc_fields_kind(self.tcx, ty) }
   pub fn rc_inside_kind(&self, ty: Ty<'tcx>) -> Option<RcDrop> { crate::ty_notes::rc_inside_kind(self.tcx, ty) }
-  pub fn short_ty_name(&self, ty: Ty<'tcx>) -> String { crate::ty_notes::short_ty_name(self.tcx, ty) }
   pub fn holds_phrase(&self, ty: Ty<'tcx>) -> Option<String> { crate::ty_notes::holds_phrase(self.tcx, ty) }
 
   // Marks the owner (or struct field) just registered as `name` from
@@ -5651,84 +5650,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let ExprKind::Field(..) = p.kind else { return None };
     let ResourceTy::DerefField(rap, _, w, holds) = self.field_through_ref(p)? else { return None };
     Some(ResourceTy::DerefField(rap, text()?, w, holds))
-  }
-
-  /// The value `e`, returned (or passed to a call by value, #1170), is
-  /// part of a variable or static that has a column, not all of it: `v[0]` / `g[1][0]` / `ORIGIN.x` (a Copy
-  /// element or field copied out, #1052), or `&PRIMES` / `&PRIMES[0]`
-  /// (a reference to (part of) a static, #1053), or a field of an
-  /// element (`pts[0].x`, #1065). Returns
-  /// `Index(<holder>, <place>)`, drawn on the holder's column; for a
-  /// reference the place starts with `&` / `&mut `.
-  pub fn returned_part(&mut self, e: &'tcx Expr<'tcx>) -> Option<ResourceTy> {
-    if e.span.from_expansion() {
-      return None;
-    }
-    let typeck = self.tcx.typeck(e.hir_id.owner);
-    let ty = typeck.node_type(e.hir_id);
-    let line_num = expr_to_line(e, &self.tcx);
-    if let ExprKind::AddrOf(_, mutbl, place) = e.kind {
-      let mut base = place;
-      while let ExprKind::Index(b, _, _) | ExprKind::Field(b, _) = base.kind {
-        base = b;
-      }
-      let ExprKind::Path(QPath::Resolved(_, p)) = base.kind else { return None };
-      static_of_path(p)?;
-      let rap = self.raps.path(p, &self.tcx).map(|rd| rd.rap.to_owned())?;
-      self.update_rap(&rap, line_num);
-      let amp = if mutbl == Mutability::Mut { "&mut " } else { "&" };
-      let label = self.place_label(place, rap.name());
-      return Some(ResourceTy::Index(rap, format!("{amp}{label}"), Default::default()));
-    }
-    if ty.is_ref() {
-      return None;
-    }
-    let rap = match e.kind {
-      ExprKind::Index(recv, _, _) => expr_to_rap_name(recv, &self.tcx)
-        .and_then(|n| self.raps.get(&n))
-        .map(|rd| rd.rap.to_owned())
-        .filter(|r| !r.is_fn())?,
-      // `pts[0].x` / `PTS[1].y`: a field of an element (#1065).
-      ExprKind::Field(..) => self.element_field_holder(e).or_else(|| self.static_field_holder(e))?,
-      _ => return None,
-    };
-    self.update_rap(&rap, line_num);
-    let place = self.place_label(e, rap.name());
-    Some(ResourceTy::Index(rap, place, Default::default()))
-  }
-
-  /// `expr` is `*r` (or `**r`, ...) with `r` a reference RAP: the value
-  /// read is the one `r` points to, never `r` itself (#670). Returns
-  /// `DerefField(r, "*r")`, drawn on r's column like `p.x` above.
-  /// The value read is Copy (moving out from behind a reference is
-  /// E0507), so a return copies it.
-  pub fn deref_of_ref(&self, expr: &'tcx Expr<'tcx>) -> Option<ResourceTy> {
-    let typeck = self.tcx.typeck(expr.hir_id.owner);
-    let ExprKind::Unary(UnOp::Deref, mut inner) = expr.kind else { return None };
-    // Every operand of a `*` here must be a reference; `*b` with b a
-    // Box or an `Rc` is not a read through a borrow.
-    let mut depth = 1;
-    loop {
-      if !typeck.node_type(inner.hir_id).is_ref() {
-        return None;
-      }
-      match inner.kind {
-        ExprKind::Unary(UnOp::Deref, i) => { inner = i; depth += 1; }
-        _ => break,
-      }
-    }
-    if !matches!(inner.kind, ExprKind::Path(_) | ExprKind::Field(..)) {
-      return None;
-    }
-    let ref_name = expr_to_rap_name(inner, &self.tcx)?;
-    let rap = self.raps.get(&ref_name).map(|rd| rd.rap.to_owned())?;
-    if !rap.is_ref() {
-      return None;
-    }
-    let place = self.plain_source_text(expr)
-      .filter(|p| p.starts_with('*'))
-      .unwrap_or_else(|| format!("{}{}", "*".repeat(depth), ref_name));
-    Some(ResourceTy::DerefField(rap, place, PlaceWrite::Update, self.field_holds(typeck.node_type(expr.hir_id), expr.hir_id.owner)))
   }
 
   /// The `e?` whose operand is `e` (see `try_operand`), if any.

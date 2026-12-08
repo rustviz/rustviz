@@ -6553,30 +6553,6 @@ mod tests {
         assert_eq!(merged_dot_title(&[(None, checked_acquire), (None, checked_reassign.clone())]), checked_reassign);
     }
 
-    fn arm(e_data: Vec<(usize, Event)>) -> BranchData {
-        BranchData {
-            source: None,
-            source_span: None,
-            imaginary: None,
-            t_data: TimelineColumnData {
-                name: String::new(),
-                x_val: 0,
-                title: String::new(),
-                is_ref: false,
-                is_struct_group: false,
-                is_member: false,
-                owner: 0,
-            },
-            e_data,
-            exit_state: None,
-            diverges: false,
-            exits: Vec::new(),
-            entry_state: None,
-        }
-    }
-
-
-
     /// The obstructions a repair weighs in a drawing (`route_hits`).
     fn hits(drawn: &[Drawn], dots: &DotLayer) -> BTreeSet<RouteHit> {
         route_hits(drawn, dots, &arrow_findings(drawn, dots))
