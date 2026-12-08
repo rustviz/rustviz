@@ -961,6 +961,40 @@ fn record_place_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
     place_wording::spell(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
 
+/// A field accessed after a trait dereference is spelled on its receiver,
+/// using the returned pointee's type for the remaining MIR projections.
+/// This supplies words only: a guard's pointee is not a field of its own
+/// MIR local, and must not be invented as such for ownership identity.
+fn deref_projection_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
+    flow: &ModelFlow<'_, 'tcx>, place: Place<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
+    let traced = flow.flow.place_of(place, at, flow.stop());
+    let super::flow::Origin::CallResult { call, projection } = &traced.definite()?.origin else { return None };
+    let [ProjectionElem::Deref, ProjectionElem::Field(..), ..] = projection.as_slice() else { return None };
+    let TerminatorKind::Call { func, args, destination, .. } = &body[call.block].terminator().kind else { return None };
+    if call_protocol(tcx, func) != Some("deref") { return None; }
+    // Do not use the containing-place fallback for indexing here: the
+    // container is not the guard whose field the final method receives.
+    let receiver = flow.flow.place_of(tcx.mk_place_deref(args.first()?.node.place()?), *call, flow.stop());
+    let super::flow::Origin::Place(mut receiver) = receiver.definite()?.origin else { return None };
+    // A field access auto-dereferences references/Boxes to the guard too.
+    // Keep raw-pointer dereferences explicit and parenthesized.
+    while receiver.projection.last() == Some(&ProjectionElem::Deref) {
+        let prefix = Place::from(receiver.local).project_deeper(&receiver.projection[..receiver.projection.len() - 1], tcx);
+        let ty = prefix.ty(body, tcx).ty;
+        if !ty.is_ref() && !ty.is_box() { break; }
+        receiver = prefix;
+    }
+    let label = record_place_words(tcx, body, facts, receiver)?;
+    let root = if receiver.projection.iter().any(|p| matches!(p,
+        ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. })) {
+        Root::words(label)
+    } else if receiver.projection.last() == Some(&ProjectionElem::Deref) {
+        Root::code(format!("({label})"))
+    } else { Root::code(label) };
+    let pointee = destination.ty(body, tcx).ty.builtin_deref(true)?;
+    place_wording::spell(tcx, root, pointee, &projection[1..], Style::Words)
+}
+
 /// A literal is a real destination even when MIR stages it in an unnamed
 /// local. Keep the aggregate's type and the caller destination when known.
 fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
@@ -8239,6 +8273,17 @@ impl BodyModel {
                     rec.copy_value = Some(is_copy);
                     rec.value_type = Some(value_type);
                     rec.call_result = Some(traced.origin);
+                    // Preserve a method's adjusted receiver after a trait
+                    // deref. The deref's borrow is drawn on the guard, but
+                    // the final method receives this projected pointee.
+                    if operand == 0 && arg.node.ty(body, tcx).is_ref()
+                        && func.const_fn_def().is_some_and(|(def, _)|
+                            matches!(tcx.def_kind(def), rustc_hir::def::DefKind::AssocFn)
+                                && tcx.associated_item(def).is_method())
+                    {
+                        rec.place_words = arg.node.place().and_then(|p|
+                            deref_projection_words(tcx, body, facts, &flow, tcx.mk_place_deref(p), at));
+                    }
                     arrow_records.push(rec);
                     record_locs.push(Some(at));
                     arrows.push(arrow);
@@ -10336,7 +10381,11 @@ impl BodyModel {
                     for (component, targets) in flow.at(at).reference_components(column, at, &facts.call_relationships) {
                         if !targets.unknown.is_empty() || targets.targets.is_empty() { continue; }
                         let Some(label) = reference_place_label(tcx, body, facts, component) else { continue };
-                        let optional = targets.absent;
+                        // A callee summary describes a variant's reference
+                        // conditional on that variant existing. Enumerating
+                        // both Result payloads does not prove both are stored.
+                        let optional = targets.absent || component.projection.iter()
+                            .any(|p| matches!(p, ProjectionElem::Downcast(..)));
                         let pointee = component.ty(body, tcx).ty.builtin_deref(true);
                         let targets: Option<Vec<_>> = targets.targets.iter().map(|target|
                             reference_target(tcx, body, facts, &flow, target, pointee)).collect();
@@ -11751,6 +11800,17 @@ impl BodyModel {
             let unbound = point_locations(*point).first().is_some_and(|&at| pending(at));
             if let Some(cell) = table.row_plan_cell(function, column, *point) {
                 let at = point_locations(*point).first().copied();
+                // A panic ends its execution path, not the lexical
+                // scope of an already-moved binding or the storage of a
+                // temporary that ended earlier. Their remaining state cells
+                // carry borrowck history, not a value for this call to drop.
+                // Pending bindings still need their diverging-initializer
+                // path, and non-panic exits keep their own teaching notes.
+                if !unbound && !Drawn::of(cell.cell).has_value()
+                    && at.is_some_and(|at| routes.diverging.iter().any(|d| d.2 == at && d.3))
+                {
+                    continue;
+                }
                 let mut leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)
                     && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
                 // (The samples' canonical order.)

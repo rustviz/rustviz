@@ -227,7 +227,9 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
         PatKind::Binding(mode, hir_id, ident, sub) => {
           // Desugaring / macro locals (`iter` of a `for` loop, `val`
           // of `?`, `args` of `println!`) never get a column.
-          if !ident.span.from_expansion() {
+          // Lowered loop bindings can have a dummy identifier span while
+          // the binding pattern carries rustc's desugaring provenance.
+          if !ident.span.from_expansion() && !p.span.from_expansion() {
             // A binding of a shape `binding_scope` doesn't know is
             // taken to stay in scope to the end of the fn.
             let scope = binding_scope(self.tcx, hir_id, self.body_span)

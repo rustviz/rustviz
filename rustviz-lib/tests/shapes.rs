@@ -255,6 +255,46 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         must_contain: &["self isn't used in this function; the caller's borrow continues at least until the call returns."],
         must_not_contain: &[],
     },
+    // cxrt1 F1: MIR constructs the closure at the literal, then moves the
+    // same closure type out of task.run (w07_original / same_closure_type).
+    ShapeExpect {
+        name: "cxrt1_p07_generic_closure_field",
+        must_contain: &["Move from task.run to callback", "output (by mutable reference)"],
+        must_not_contain: &["Closure callback captures: task.run", "Closure capture (move) from task.run to callback"],
+    },
+    // cxrt1 F2: rustc E0425 before the user's let; the other MIR `iter`
+    // belongs to ForLoop desugaring, not another source declaration.
+    ShapeExpect {
+        name: "cxrt1_p22_iter_by_ref",
+        must_contain: &["iter, mutable"],
+        must_not_contain: &["A different variable from the iter declared", "Shadows the iter"],
+    },
+    // cxrt1 F4: MIR passes &mut ((*deref_result).0) to String::push.
+    // String::push(&mut writable, '!') is rejected with E0308.
+    ShapeExpect {
+        name: "cxrt1_p28_ref_map",
+        must_contain: &["A mutable reference to writable.0 is passed to push (as self)"],
+        must_not_contain: &["writable is passed to push by mutable reference"],
+    },
+    // cxrt1 imprecise-note review: Result cannot contain Ok and Err
+    // references simultaneously; rustc's typed downcast is conditional.
+    ShapeExpect {
+        name: "cxrt1_p19_result_as_deref",
+        must_contain: &["When present, the reference stored in the Err payload of viewed", "When present, the reference stored in the Ok payload of viewed"],
+        must_not_contain: &["The reference stored in the Err payload of viewed", "The reference stored in the Ok payload of viewed"],
+    },
+    ShapeExpect {
+        name: "cxrt1_f4_guard_reference",
+        must_contain: &["writable.0 is passed to push", "(as self, implicitly borrowed)", "mutable reborrow — writable can't be used until push returns"],
+        must_not_contain: &["reference to *writable.0", "writable is passed to push by mutable reference"],
+    },
+    // Preserve the true diverging-initializer clause: this binding never
+    // exists on the panic arm, unlike an earlier binding whose value moved.
+    ShapeExpect {
+        name: "cxrt1_f3_unbound_panic",
+        must_contain: &["this arm never reaches the end of the conditional", "each arm that reaches the end of the conditional produces a value"],
+        must_not_contain: &["each arm produces a value"],
+    },
 ];
 
 /// False text the plugin still prints on a shapes program, each with the
@@ -490,6 +530,59 @@ fn shapes_expected_tooltips() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n  "));
+}
+
+// cxrt1 F3: each rustc witness borrows the moved name after the operation
+// and gets E0382, not E0425. The binding still exists until its closing
+// brace. Check the row as well as the sentence: the true final-scope
+// explanation must stay, while the duplicate panic-path mark must go.
+#[test]
+fn shapes_cxrt1_scope_end_rows() {
+    let cases = [
+        ("cxrt1_p21_scan_state", "prefix", 11, 13),
+        ("cxrt1_p21_scan_state", "counts", 11, 13),
+        ("cxrt1_p23_vec_splice", "replacement", 11, 13),
+        ("cxrt1_p23_vec_splice", "removed", 11, 13),
+        ("cxrt1_p23_vec_splice", "old", 11, 13),
+        ("cxrt1_p30_weak_try_unwrap", "strong", 9, 13),
+        ("cxrt1_p42_option_insert_ref", "fresh", 9, 13),
+        ("cxrt1_p43_get_or_insert_capture", "fallback", 9, 13),
+        ("cxrt1_p43_get_or_insert_capture", "builder", 9, 13),
+        ("cxrt1_f3_assert", "moved", 6, 8),
+        ("cxrt1_f3_assert_eq", "moved", 6, 8),
+        ("cxrt1_f3_debug_assert", "moved", 6, 8),
+        ("cxrt1_f3_panic", "moved", 6, 8),
+        ("cxrt1_f3_unwrap", "moved", 6, 8),
+        ("cxrt1_f3_expect", "moved", 6, 8),
+        ("cxrt1_f3_index", "moved", 6, 8),
+    ];
+    let mut failures = Vec::new();
+    for (name, var, panic_row, end_row) in cases {
+        let rv = render(name).unwrap();
+        let marks = common::contract::svg_marks(&rv.timeline_panel_string());
+        let must_not_contain = format!("{var} goes out of scope");
+        if marks.iter().any(|m| m.line == panic_row && m.text.contains(&must_not_contain)) {
+            failures.push(format!("{name}:{panic_row}: premature {must_not_contain}"));
+        }
+        if !marks.iter().any(|m| m.line == end_row && m.text.contains(&must_not_contain)
+            && m.text.contains("No resource is dropped")) {
+            failures.push(format!("{name}:{end_row}: missing true moved-binding scope end for {var}"));
+        }
+    }
+    // w25_original MIR and w25_temporary_drop's trace both end these
+    // insert-result temporaries at their own statements, before the assert.
+    let rv = render("cxrt1_p25_btree_split_append").unwrap();
+    let marks = common::contract::svg_marks(&rv.timeline_panel_string());
+    for (statement, expr) in [(6, "left.insert(1,"), (7, "left.insert(2,")] {
+        let must_not_contain = format!("The temporary created by {expr}");
+        if marks.iter().any(|m| m.line == 12 && m.text.contains(&must_not_contain) && m.text.contains("ends here")) {
+            failures.push(format!("p25: temporary ends again at assertion: {expr}"));
+        }
+        if !marks.iter().any(|m| m.line == statement && m.text.contains(expr) && m.text.contains("is dropped at the end of this statement")) {
+            failures.push(format!("p25: missing actual statement-end for {expr}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

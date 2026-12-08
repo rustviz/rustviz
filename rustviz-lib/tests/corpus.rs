@@ -64000,7 +64000,9 @@ fn single_v2_typed_reference_contents() {
         ("view@L36:dot:", "reference to data within values", "reference to values"),
         ("captured@L39:dot:", "captured is a shared reference to b", "reference to closure"),
         ("here@L46:dot:", "here is a shared reference to x", "the caller"),
-        ("result@L17:dot:", "The reference stored in the Some payload of result refers to a", "refers to b"),
+        // Keep the referent pin when a typed enum downcast qualifies the
+        // payload's presence; wrapped's rustc/runtime witness still names a.
+        ("result@L17:dot:", "reference stored in the Some payload of result refers to a", "refers to b"),
         ("closure@L38:dot:", "The reference stored in a capture of closure refers to b", "refers to a"),
     ] {
         let marks = rv_elements(&svg, prefix);
@@ -66800,12 +66802,17 @@ fn single_fx4_question_mark_success_qualifier() {
 #[test]
 fn single_intt_temporary_end_dot_names_its_creator() {
     for (fixture, id, must) in [
-        ("rv3_review_copy_try", "(temporary)@L35:dot:owner_go_out_of_scope", "The temporary created by extract(CopyPending(true)).unwrap() ends here"),
         ("breakless_loop_return_1041", "(temporary)@L84:dot:owner_go_out_of_scope", "The temporary created by the for loop over v ends here"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         check_review_tip(&svg, id, &[must], &["a temporary value, ends here", "goes out of scope"]);
     }
+    // cxrt1 F3: rustc drops this String at L34's statement end, before
+    // the next assertion. The old L35 pin required a second, false end.
+    let svg = run_with_local_backend("rv3_review_copy_try").timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L34:dot:",
+        &["the temporary created by extract(CopyPending(true)).unwrap(), is dropped at the end of this statement"], &[]);
+    assert!(rv_elements(&svg, "(temporary)@L35:dot:owner_go_out_of_scope").is_empty(), "temporary ends twice");
     for fixture in ["rv3_review_copy_try", "breakless_loop_return_1041", "known_bugs/1699_try_projected_place", "rv3_1954_inline_calls"] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("a temporary value, ends here"), "{fixture}: {id}: {tip}"); }
@@ -69312,6 +69319,28 @@ fn mf8_book_d42_elements_restored() {
     assert!(tips.iter().any(|(_, tip)| tip.contains("nothing is left in self to drop")), "{tips:?}");
 }
 
+/// cxrt1 F3 preservation: these real MIR call-result arguments must not
+/// disappear when an unrelated, already-ended temporary loses its false
+/// scope-end dot at an assertion. rustc MIR confirms each call chain.
+#[test]
+fn cxrt1_call_result_clauses_survive_empty_panic_ends() {
+    for (fixture, clauses) in [
+        ("known_bugs/1699_try_projected_place", vec!["shared reference to the Option returned by copy_payloads is passed to assert_eq!"]),
+        ("rv3_closure_review", vec!["shared reference to the value returned by read_pair is passed to assert_eq!"]),
+        ("rv3_wrapped_call_resources", vec![
+            "shared reference to the value returned by unknown_payload is passed to assert_eq!",
+            "Result returned by into_inner is passed to unwrap",
+            "Option returned by synchronization_resource is passed to unwrap",
+            "Mutex returned by unwrap is passed to into_inner",
+        ]),
+    ] {
+        let tips = mf8_tips(fixture, "");
+        for clause in clauses {
+            assert!(tips.iter().any(|(_, tip)| tip.contains(clause)), "{fixture}: lost true clause {clause:?}");
+        }
+    }
+}
+
 /// cx-rv3-mf8 (D22): a `for` loop's own call (`IntoIterator::into_iter`) is
 /// never named where the program doesn't write it: what goes into it goes
 /// into the loop's iterator. `for i in 0..n` copies n into the range the
@@ -69355,7 +69384,18 @@ fn mf8_unwind_notes_are_optional_and_add_no_marks() {
         assert!(!tip.contains("If a panic unwinds before the assignment"), "{id}: {tip}");
     }
     let ids = |svg: &str| rv_elements_by_id(svg, "").into_iter().map(|(id, ..)| id).collect::<Vec<_>>();
-    for fixture in ["exit_maybe_moved_1194", "match_arm_let_owned_move", "reborrow_through_local_mut_ref_1152"] {
+    for fixture in ["exit_maybe_moved_1194", "match_arm_let_owned_move", "reborrow_through_local_mut_ref_1152",
+        // cxrt1 F3: cleanup notes never add ordinary scope-end dots.
+        "shapes/cxrt1_p21_scan_state",
+        "shapes/cxrt1_p25_btree_split_append",
+        "shapes/cxrt1_f3_assert",
+        "shapes/cxrt1_f3_assert_eq",
+        "shapes/cxrt1_f3_debug_assert",
+        "shapes/cxrt1_f3_panic",
+        "shapes/cxrt1_f3_unwrap",
+        "shapes/cxrt1_f3_expect",
+        "shapes/cxrt1_f3_index",
+    ] {
         let plain = run_with_local_backend(fixture).timeline_panel_string();
         let json = render_with_env(fixture, &[("RV_UNWIND_NOTES", "1")]);
         let with = json["timeline_panel"].as_str().unwrap();
