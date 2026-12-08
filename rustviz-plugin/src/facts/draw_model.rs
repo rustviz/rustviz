@@ -8269,12 +8269,13 @@ impl BodyModel {
                         // by its expression rather than its synthetic column.
                         // Its MIR occurrence and source place still identify
                         // the same operand; keep that record as the sole source.
-                        let dest_id = PlaceId::new(tcx, dest);
+                        // (The same destination column, by its compiler place.)
+                        let dest_column = facts.column(&PlaceId::new(tcx, dest)).map(|c| &c.place);
                         if outgoing && arrow_records.iter().any(|r|
                             r.effect.as_ref().is_some_and(|e| e.occurrence.at == at)
                             && r.source_place.as_ref() == Some(&source_place(source, at))
                             && matches!(&r.arrow, Arrow::Move { .. } | Arrow::Copy { .. })
-                            && r.to_places.iter().any(|p| p.contains(&dest_id))) {
+                            && r.to_places.iter().any(|p| Some(p) == dest_column)) {
                             continue;
                         }
                         let arrow = if copy { Arrow::Copy { from, to, row } } else { Arrow::Move { from, to, row } };

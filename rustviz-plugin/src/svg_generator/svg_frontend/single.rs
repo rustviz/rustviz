@@ -12084,8 +12084,12 @@ impl<'a> Ctx<'a> {
                                 // what it keeps: the arrow's record, `stored_shared`.)
                                 // (agg5, #1570: or a shared reborrow it stores
                                 // that carries a mutable loan made before.)
-                                for (via, kept) in self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, .. } if holder == name))
+                                // (The row's borrow records into this column, by
+                                // the records' typed destination places.)
+                                let into_column = || self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { .. }))
                                     .flat_map(|a| self.body.model.records_of(a))
+                                    .filter(|r| r.to_places.iter().any(|p| self.column_key().places.contains(p)));
+                                for (via, kept) in into_column()
                                     .filter_map(|r| r.stored_keeps.clone())
                                     .collect::<BTreeSet<_>>() {
                                     let places: Vec<Option<String>> = kept.iter().map(|l| self.table.loan(self.body.function, *l).map(stored_lender_words)).collect();
@@ -12098,8 +12102,7 @@ impl<'a> Ctx<'a> {
                                     // the call's stored reference keeps, said in
                                     // one sentence per call.)
                                     let mut kept: BTreeMap<String, BTreeSet<(bool, String, bool)>> = BTreeMap::new();
-                                    for r in self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, .. } if holder == name))
-                                        .flat_map(|a| self.body.model.records_of(a)) {
+                                    for r in into_column() {
                                         if let (Arrow::Borrow { lender, kind: k, .. }, Some(via), Some(binding)) = (&r.arrow, r.via.clone(), r.stored_shared) {
                                             kept.entry(via).or_default().insert((!LoanKind::from_fact(k).exclusive(), r.loan.and_then(|l| self.table.loan(self.body.function, l)).map(stored_lender_words).unwrap_or_else(|| styled_name_html(lender)), binding));
                                         }
@@ -12118,8 +12121,7 @@ impl<'a> Ctx<'a> {
                                         if !lines.contains(&text) { lines.push(text); }
                                     }
                                 }
-                                for r in self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, .. } if holder == name))
-                                    .flat_map(|a| self.body.model.records_of(a)) {
+                                for r in into_column() {
                                     if let Some(text) = projected_store_title(self.body, self.table, r, self.column_key().places, name) {
                                         if !lines.contains(&text) { lines.push(text); }
                                     }

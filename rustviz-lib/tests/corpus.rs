@@ -72494,7 +72494,8 @@ fn never_returning_call_ends_a_copy_place_without_a_scope_end_1682() {
 #[test]
 fn aggregate_temporary_operand_transfers_agg6() {
     let svg = run_with_local_backend("let_literal_call_temp_1376").timeline_panel_string();
-    let elements = common::svg::rv_elements(&svg);
+    // (S2: endpoints by their display labels; ids are per-column.)
+    let elements = common::svg::labelled_elements(&svg);
     for row in ["15", "22", "27"] {
         assert!(elements.iter().any(|e| e.kind == "arrow" && e.line.as_deref() == Some(row)
             && e.var.as_deref() == Some("mk") && e.to.as_deref() == Some("(temporary)")), "mk at L{row}");
@@ -72536,7 +72537,7 @@ fn projected_receiver_store_titles_agg6() {
 #[test]
 fn struct_update_temporary_transfer_agg6() {
     let svg = run_with_local_backend("temporary_let_else_update_matched_field").timeline_panel_string();
-    let arrows = common::svg::rv_elements(&svg);
+    let arrows = common::svg::labelled_elements(&svg);
     assert!(arrows.iter().any(|e| e.kind == "arrow" && e.line.as_deref() == Some("74")
         && e.var.as_deref() == Some("(temporary 4)") && e.to.as_deref() == Some("q.tag")));
     assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("Move of field tag of the value returned by make_p to q.tag")));
