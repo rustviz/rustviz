@@ -10423,8 +10423,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "A temporary holds the value of P { name: String::new(), n: 1 }",
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from P { .. } to (temporary 3)"
             "A temporary holds the value of P { name: make(), n: 2 }",
-            // D39/D57: R-required (left failing; agg1 class B, cluster TEMP-MACRO-RESULT)
-            "Move from format! to (temporary 4)",
+            // agg7: the compiler-identified expansion result has a receipt and a statement-end drop (D17/D21).
+            "A temporary holds the value that format! returns",
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from (..) to (temporary 5)"
             "A temporary holds the value of (make(), 3)",
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from [..] to (temporary 6)"
@@ -12851,6 +12851,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary [String; 3] is dropped at the end of this statement, and with it whatever the pattern didn't move out of it"
         ],
         must_not_contain: &[
+            // intR19: MIR constructs q from String::from's whole result and
+            // make_p's tag. The temporary arrow must name its own operand.
+            "=Move from the value returned by String::from to q",
             // Nothing is left in make_r()'s temporary that needs dropping.
             "Move from make_r to (temporary",
             // `let [f, g, h] = trio();` takes all of it.
@@ -26812,8 +26815,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If pairs holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "pairs holds a resource that mutably borrows f's resource (pairs isn't a reference itself)"
             "Immutable borrow from g to shared",
-            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-LITERAL-REF)
-            "On each pass, r holds a shared reference to either e or g.",
+            // agg7: MIR array operands and the standard IntoIter mapping prove the referents.
+            "r can refer to e or g",
             "Immutable borrow from g to r",
             // The iterator still holds the references after r's last use.
             // rustc rejects overwriting e here (E0506), but accepts the
@@ -26839,13 +26842,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // (`for (c, _) in &cp` borrows the elements and `(n, _)` over
         // `(i32, i32)` leaves nothing that needs drop: no note.)
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-PATTERN-REST-DROP)
-            "At the end of each pass, the `.1` of that pass's element is dropped: the pattern doesn't move it out",
+            // agg7: the runtime move paths name the initialized remainder on this destructor path.
+            "On this path, at the end of each pass, the `.1` of that pass's element is dropped: the pattern doesn't move it out",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "At the end of each pass, the element that pass took is dropped: the pattern `_` doesn't bind it"
-            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-PATTERN-REST-DROP)
-            "At the end of each pass, the `.0` and `.2` of that pass's element are dropped: the pattern doesn't move them out",
-            // D39/D57: R-required (left failing; agg1 class B, cluster FOR-PATTERN-REST-DROP)
-            "At the end of each pass, the `.tag` of that pass's element is dropped: the pattern doesn't move it out",
+            // agg7: the runtime move paths name the initialized remainder on this destructor path.
+            "On this path, at the end of each pass, the `.0` and `.2` of that pass's element are dropped: the pattern doesn't move them out",
+            // agg7: the runtime move paths name the initialized remainder on this destructor path.
+            "On this path, at the end of each pass, the `.tag` of that pass's element is dropped: the pattern doesn't move it out",
         ],
         must_not_contain: &["`.n` of that pass's element"],
     },
@@ -29688,33 +29691,34 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "aggregate_operand_loans_1657",
         must_contain: &[
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "the value p points to is immutably borrowed by h through p",
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "A mutable reborrow through p is reserved for h. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            "The value behind p is immutably borrowed by this branch's value, which is stored in the S payload of h after the branches join; the borrowed data can only be read through p while the borrow is live",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            "A mutable reborrow through p is reserved for the M payload of h. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value through points to is immutably borrowed by raw_pair through through"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from r to refs"
             // D39/D57: retired; covered by the contract census (HOLD.R1,R2): "Immutable reborrow from ptr to fields.1"
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "If this operand is selected, either holds a shared borrow of a. The borrow checker keeps the borrowed place restricted while either is in use",
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "If this operand is selected, either holds a shared borrow of b. The borrow checker keeps the borrowed place restricted while either is in use",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            // S2 qualifies the enum payload's existence; the alternatives stay exact.
+            "When present, the reference stored in field 0 of the Some payload of either can refer to a or b",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            "The borrow checker keeps a and b and c borrowed while either is in use",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If saved holds the borrow of a, that borrow ends here"
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "If this operand is selected, saved holds a mutable borrow of a. The borrow checker keeps the borrowed place restricted while saved is in use",
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "If this operand is selected, saved holds a shared borrow of b. The borrow checker keeps the borrowed place restricted while saved is in use",
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "saved holds a shared borrow of c. The borrow checker keeps the borrowed place restricted while saved is in use",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            "If this operand is selected, the borrow checker keeps the mutable borrow of a live while saved is in use",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            "If this operand is selected, the borrow checker keeps the shared borrow of b live while saved is in use",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            "The borrow checker keeps the shared borrow of c live while saved is in use",
             "r holds a mutable reference. Access through r is reserved for a mutable borrow. Until activation, shared reads through r are allowed. The reservation blocks moving the reference or taking another mutable borrow of the reserved place",
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
             // D57: MIR identifies the actual destination payload field.
             "A mutable reborrow through r is reserved for field 0 of the Values payload of pair. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
             "If this operand reaches the returned value, the caller receives a reference, not the resource it points to. The data it points to is not copied",
-            // D39/D57: R-required (left failing; agg1 class B, cluster AGGREGATE-OPERANDS)
-            "If this operand reaches the returned value, the caller receives a mutable reference to *r, reborrowed through r, not the resource it points to. The data it points to is not copied",
+            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            "If this operand reaches the returned value, a mutable reference to *r, reborrowed through r, is returned to the caller; the data it points to is not copied",
         ],
         must_not_contain: &[
             "Mutable reborrow from p to h: Choice::S",
@@ -29727,8 +29731,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Mutable reborrow from r to pair:",
             "Access through r is reserved for a mutable borrow by a call",
             "the value r points to is mutably borrowed by pair through r; r can't be used while the borrow is live",
-            "a reference to *s, reborrowed through s, is returned",
-            "a mutable reference to *r, reborrowed through r, is returned",
+            "^A reference to *s, reborrowed through s, is returned",
+            "^A mutable reference to *r, reborrowed through r, is returned",
             "Copy from &mut *q to Some",
             "saved's mutable borrow of a ends",
             "Mutable borrow from b to saved",
@@ -72626,4 +72630,79 @@ fn pol1_definite_arm_transfers_have_no_path_hedge() {
     for row in [44, 46] {
         check_review_tip(&rv.timeline_panel_string(), &format!("s2@L{row}:dot:"), &["Move from"], &["Depending on the path"]);
     }
+}
+
+/// agg7: the outer format expansion returns the String that len borrows;
+/// rustc's MIR drops that same temporary after len, before the next statement.
+#[test]
+fn format_macro_output_identity_agg7() {
+    let svg = run_with_local_backend("temporary_drop_macros_literals").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join("\n");
+    assert!(text.contains("A temporary holds the value that format! returns"), "{text}");
+    assert!(text.contains("(temporary 4), the temporary created by format!(\"{}-{}\", n, 1), is dropped at the end of this statement"), "{text}");
+    assert!(!text.contains("must_use"), "compiler helper leaked: {text}");
+    assert!(!text.contains("(temporary 7)"), "macro internals got extra columns: {text}");
+}
+
+/// agg7: array IntoIter moves its stored references. Pointer-equality
+/// assertions in the compiler witness establish the alternatives; loans
+/// alone would not establish them. The two r bindings share a drawn name.
+#[test]
+fn owned_array_iterator_referents_agg7() {
+    let svg = run_with_local_backend("literal_holds_refs_1433").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join("\n");
+    assert!(text.contains("r can refer to e or g"), "{text}");
+    assert!(text.contains("m is a mutable reference to f"), "{text}");
+    assert!(!text.contains("r's shared borrow of e ends"), "the iterator still keeps the loan: {text}");
+    let svg = run_with_local_backend("aggregate_iterator_controls_agg7").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join("\n");
+    assert!(text.contains("r can refer to second or third"), "{text}");
+    assert!(text.contains("r is a shared reference to first"), "{text}");
+    assert!(text.contains("The borrow checker keeps second shared while the loop's iterator is in use"), "{text}");
+    assert!(!text.contains("unrelated is a shared reference to second"), "a custom iterator manufactures its item: {text}");
+    assert!(!text.contains("unrelated can refer to second"), "{text}");
+    assert!(!text.contains("`.1` of that pass's element is dropped"), "generic drop must stay conditional: {text}");
+}
+
+/// agg7: a Drop-printing rustc witness observes body, bound field, then
+/// the unbound remainder, on each pass. Borrowed elements do not drop.
+#[test]
+fn for_pattern_remainder_fields_agg7() {
+    let svg = run_with_local_backend("for_pattern_rest_drop_1434").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join("\n");
+    for part in ["`.1`", "`.0` and `.2`", "`.tag`"] {
+        assert!(text.contains(&format!("the {part} of that pass's element")), "{text}");
+    }
+    assert!(!text.contains("`.n` of that pass's element"), "Copy field: {text}");
+    assert!(!text.contains("`.vec` of that pass's element"), "private String representation: {text}");
+    assert!(text.contains("The initialized parts remaining in the temporary created by for (f, _) in firsts"), "drop identity retained: {text}");
+}
+
+/// agg7: the reborrow is made before gate?, whose None path returns no
+/// reference. The shared reference stored in saved retains a's mutable
+/// loan, but is not itself a mutable reference.
+#[test]
+fn conditional_aggregate_operands_agg7() {
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join("\n");
+    assert!(text.contains("If this operand reaches the returned value, a mutable reference to *r"), "{text}");
+    assert!(text.contains("If this operand is selected, the borrow checker keeps the mutable borrow of a live while saved is in use"), "{text}");
+    assert!(text.contains("A mutable reborrow through p is reserved"), "{text}");
+    assert!(!text.contains("saved holds a mutable reference to a"), "{text}");
+    assert!(text.contains("The reference is derived through s"), "coercion source retained: {text}");
+}
+
+/// The MIR aggregate has two different sources at the same store:
+/// `q = P { name: move string_result, tag: move (make_p_result.1) }`.
+#[test]
+fn struct_update_arrow_source_identity_intr19() {
+    let svg = run_with_local_backend("temporary_let_else_update_matched_field").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("Move of field tag of the value returned by make_p to q.tag")));
+    let forbidden = EXPECTED_TOOLTIPS.iter().filter(|e| e.name == "temporary_let_else_update_matched_field")
+        .flat_map(|e| e.must_not_contain).find(|s| **s == "=Move from the value returned by String::from to q").unwrap();
+    assert!(!forbidden_present(forbidden, &tips), "{tips:#?}");
+    let arrows = common::svg::labelled_elements(&svg);
+    assert!(arrows.iter().any(|e| e.kind == "arrow"
+        && e.var.as_deref() == Some("(temporary 4)") && e.to.as_deref() == Some("q.tag")));
 }

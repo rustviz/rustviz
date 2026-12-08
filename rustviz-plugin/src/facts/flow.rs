@@ -1160,6 +1160,27 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             return out;
         }
         if path.is_empty() && standard && tcx.is_lang_item(def, rustc_hir::LangItem::IntoIterIntoIter) {
+            // An owned array's IntoIter yields its stored elements. Read
+            // every reference element at the consuming call; region
+            // membership alone cannot establish these referents.
+            if let Some(receiver) = receiver {
+                if let TyKind::Array(element, size) = receiver.ty(body, tcx).ty.kind() {
+                    if element.is_ref() {
+                        if let Some(n) = size.try_to_target_usize(tcx)
+                            .filter(|n| *n <= super::schema::MAX_NAMED_ARRAY_LEN as u64) {
+                            let mut out = ReferenceTargets::default();
+                            for offset in 0..n {
+                                let part = receiver.project_deeper(&[ProjectionElem::ConstantIndex {
+                                    offset, min_length: n, from_end: false,
+                                }], tcx);
+                                out.add(self.reference_targets_inner(part, call, calls, walk));
+                            }
+                            out.iterator = true;
+                            return out;
+                        }
+                    }
+                }
+            }
             if receiver.is_some_and(|p| tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)
                 == tcx.erase_and_anonymize_regions(result_ty)) || slice || vec {
                 let mut out = receiver_targets(walk);

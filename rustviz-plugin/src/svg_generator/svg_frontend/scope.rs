@@ -423,6 +423,17 @@ pub(super) fn same_occurrence_at(end: &ScopeEnd, occurrence: &crate::facts::Occu
     })
 }
 
+pub(super) fn iterator_remainder_text(drop: &crate::facts::draw_model::DropRecord) -> Option<String> {
+    if drop.generic || drop.route == DropRoute::Unwind || drop.id.occurrence.exit.is_some() { return None; }
+    let fields = drop.iterator_rest.as_ref()?;
+    let names: Vec<_> = fields.iter().map(|f| format!("`{f}`")).collect();
+    let (last, rest) = names.split_last()?;
+    let names_joined = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
+    let (verb, object) = if names.len() == 1 { ("is", "it") } else { ("are", "them") };
+    Some(format!("At the end of each pass, the {} of that pass's element {verb} dropped: the pattern doesn't move {object} out.",
+        names_joined))
+}
+
 /// Wording for one model drop; its type and route belong to the projected
 /// value, never to the column that carries the explanation.
 pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
@@ -445,6 +456,8 @@ pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
         let mut chars = text.chars();
         let text = chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect());
         format!("If this operation unwinds and cleanup completes, {text} Execution does not continue along the normal path.")
+    } else if let Some(rest) = iterator_remainder_text(drop) {
+        format!("{rest} {text}")
     } else { text }
 }
 

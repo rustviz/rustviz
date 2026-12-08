@@ -866,7 +866,7 @@ pub(crate) fn owner_loan_title(
                 hover_messages::state_borrowed_by_loop_iterator_holder(name, rap.holds_value(), true)
             }
         } else {
-            format!("The borrow checker keeps {me} shared during iteration.")
+            format!("The borrow checker keeps {me} shared while the loop's iterator is in use.")
         }
     } else if iterator {
         (!frozen && !exclusive)

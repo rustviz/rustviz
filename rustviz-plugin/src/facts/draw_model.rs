@@ -3044,6 +3044,7 @@ pub(crate) struct DropRecord {
     /// temporary's own reference (`assert_eq!(v2, vec![2, 3, 4])` builds
     /// `(&v2, &temp)`): the drawing's marks for that hand-off.
     pub lent_with: Vec<String>,
+    pub iterator_rest: Option<Vec<String>>,
 }
 
 fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
@@ -3103,8 +3104,12 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
         });
     if scope.as_ref().is_some_and(|end| !end.effect.runs()) { how = "nothing_to_drop"; }
     let lent_with = if temporary && column.is_none() { lent_beside(tcx, body, facts, typed.local) } else { Vec::new() };
+    let iterator_rest = match &ev.fact {
+        Fact::TempDrop { iterator_rest, .. } => iterator_rest.clone(),
+        _ => None,
+    };
     Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
-        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope, lent_with })
+        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope, lent_with, iterator_rest })
 }
 
 /// The columns whose references are operands of the same aggregate or call
@@ -10718,6 +10723,25 @@ impl BodyModel {
             }
             model.contents = contents;
         }
+        // Registration can share one column across successive loop bindings
+        // with the same spelling. Select the MIR local from each cell before
+        // resolving its value; a display name cannot select the reference.
+        for model in places.values_mut().chain(places_by_locals.values_mut()).filter(|m| m.locals.len() > 1) {
+            for (key, cref) in &model.cell_after {
+                let CellRef::Point(point) = *cref else { continue };
+                let ids = &arena.places[model.place_ix.0 as usize].typed;
+                let column = RowPlanColumn { places: ids, synthetic: None };
+                let Some(local) = table.row_plan_cell(function, column, point).and_then(|c| c.cell.ok()).and_then(|c| c.local) else { continue };
+                let Some(&column) = ids.iter().find(|p| p.local == local).and_then(|p| column_places.get(p)) else { continue };
+                if !column.ty(body, tcx).ty.is_ref() { continue; }
+                let Some(at) = observed_at(&model.cell_after, key, *cref) else { continue };
+                let targets = flow.at(at).reference_targets(column, at, &facts.call_relationships);
+                let contents = (targets.unknown.is_empty() && targets.constants.is_empty() && !targets.targets.is_empty())
+                    .then(|| targets.targets.iter().map(|target| reference_target(tcx, body, facts, &flow, target,
+                        column.ty(body, tcx).ty.builtin_deref(true))).collect::<Option<Vec<_>>>()).flatten();
+                model.contents.insert(key.clone(), contents);
+            }
+        }
         let synthetic = facts.temporary_places();
         let mut temporaries: BTreeMap<usize, TempPlaceModel> = BTreeMap::new();
         for temp in &facts.temps {
@@ -11235,7 +11259,17 @@ impl BodyModel {
             let index = arrow_records[i].from_protocol == Some("index") || from == "[]";
             if !index && (arrow_records[i].from_call.is_some() || arrow_records[i].call.is_some()) { continue; }
             let Some(at) = arrow_records[i].at.clone() else { continue };
-            let Some(t) = transfers.iter().find(|t| format!("{:?}", t.at) == at && t.column == to && t.how == if copy { "copy" } else { "move" }) else { continue };
+            // A single aggregate store can receive several call results.
+            // Match the transported MIR place as well as its destination;
+            // the first transfer into the same column may be another operand.
+            let rec = &arrow_records[i];
+            let Some(source) = rec.source_place.as_ref() else { continue };
+            let Some(t) = transfers.iter().find(|t| format!("{:?}", t.at) == at
+                && t.proof.source.as_ref().and_then(|p| mir_place(tcx, body, p))
+                    .map(|p| source_place(p, t.at)).as_ref() == Some(source)
+                && t.proof.store.as_ref().is_some_and(|p|
+                    rec.destination_place.as_ref() == Some(p) || rec.to_places.contains(p))
+                && t.how == if copy { "copy" } else { "move" }) else { continue };
             let (new_from, from_call, edge) = if index {
                 // Follow the MIR read through the standard Index result to
                 // its receiver. A custom Index implementation proves no
@@ -11275,7 +11309,12 @@ impl BodyModel {
             rec.from_call = from_call;
             // (No call's result is transferred from an indexed column: the
             // element is read in place, `*index(&v, 0)`.)
-            if index { rec.call_result = None; }
+            rec.call_result = if index { None } else {
+                rec.source_place.as_ref().and_then(|p| mir_place(tcx, body, p))
+                    .and_then(|p| traced_call(tcx, body, facts, &flow, p, t.at, None))
+                    .filter(|c| t.producer.as_deref() == Some(format!("{:?}", c.at).as_str()))
+                    .map(|c| c.origin)
+            };
             rec.edge = edge;
         }
         let displayed = |name: &str| name.ends_with("()") || is_return(name) || name == "caller"
