@@ -1272,7 +1272,7 @@ pub(super) fn dot(
         locations: locations.clone(), ..Default::default()
     };
     let facts = row_facts(ctx, row, members);
-    let before = ctx.cell_before_at(leg, row).and_then(|o| o.cell.ok());
+    let before = ctx.cell_before_at(leg, row, members.iter().find_map(|b| ctx.body.model.boundary_pos(b))).and_then(|o| o.cell.ok());
     let after = ctx.cell_after_at(leg, row).and_then(|o| o.cell.ok());
     let structures: BTreeSet<&str> = members.iter().map(|b| b.structure).collect();
     let dead = with_index(ctx.body.function.body, |ix| ix.dead_lines.contains(&row)).unwrap_or(false);
@@ -1745,9 +1745,18 @@ pub(super) fn dot(
             let u = usable(p);
             m.required.push(req("JOIN.R1", kind, if u == "full" { if k.reference { "reference_any" } else if k.resource { "resource" } else { "value" } } else { "usable" }, &[u]));
         }
-        let moved_in_branch = joined.iter().filter_map(|key| joined_rows(key))
-            .any(|(fork, _)| fork.is_some_and(|f| with_index(ctx.body.function.body, |ix| ix.facts.range(f..row).flat_map(|(_, fs)| fs)
-                .any(|(fact, _, _)| matches!(fact, Fact::Move { path, .. } if *path == name || is_part_of(path, &name)))).unwrap_or(false)));
+        let moved_in_branch = joined.iter().any(|key| {
+            let fork_at = ctx.body.model.branch_forks.get(*key).copied();
+            let join_at = ctx.body.model.branch_joins.get(*key).copied();
+            match (fork_at, join_at) {
+                (Some(f), Some(j)) => with_index(ctx.body.function.body, |ix| ix.facts.values().flatten()
+                    .any(|(fact, occ, _)| matches!(fact, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))
+                        && ctx.body.model.exec_order.can_reach(f, occ.at)
+                        && ctx.body.model.exec_order.strictly_acyclic_reaches(occ.at, j))).unwrap_or(false),
+                _ => joined_rows(key).and_then(|(fork, _)| fork).is_some_and(|f| with_index(ctx.body.function.body, |ix| ix.facts.range(f..row).flat_map(|(_, fs)| fs)
+                    .any(|(fact, _, _)| matches!(fact, Fact::Move { path, .. } if *path == name || is_part_of(path, &name)))).unwrap_or(false)),
+            }
+        });
         // The incoming paths differ: the edges' states, or a move in a
         // branch that the join's state doesn't show (its branch left).
         let differ = joined.iter().filter_map(|key| ctx.body.branch_hirs.get(*key))
@@ -1817,12 +1826,22 @@ pub(super) fn dot(
     // (A loop's exit mark explains the state it has there by the
     // assignment that runs earlier in each pass, before every `break`
     // (F004/F026): an assignment in that loop runs, if not on this row.)
-    let loop_assigned = structures.contains("loop_exit") && with_index(ctx.body.function.body, |ix| ix.loops.iter()
-        .filter(|(first, last)| *first <= row && row <= *last)
-        .any(|(first, last)| ix.facts.range(*first..=*last).flat_map(|(_, fs)| fs)
-            // (An assignment to the whole, `p = P {..}`, gives its fields
-            // `p.name` and `p.n` new values too, F011/F016.)
-            .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name || is_part_of(&name, path))))).unwrap_or(false);
+    let loop_assigned = structures.contains("loop_exit") && {
+        let heads: Vec<_> = members.iter().filter_map(|b| b.looped.and_then(|lp| lp.head_at)).collect();
+        with_index(ctx.body.function.body, |ix| {
+            if !heads.is_empty() {
+                ix.facts.values().flatten().any(|(f, occ, _)|
+                    matches!(f, Fact::Init { path, .. } if *path == name || is_part_of(&name, path))
+                        && heads.iter().any(|&head| ctx.body.model.exec_order.in_loop(head.block, occ.at)))
+            } else {
+                ix.loops.iter().filter(|(first, last)| *first <= row && row <= *last)
+                    .any(|(first, last)| ix.facts.range(*first..=*last).flat_map(|(_, fs)| fs)
+                        // (An assignment to the whole, `p = P {..}`, gives its fields
+                        // `p.name` and `p.n` new values too, F011/F016.)
+                        .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name || is_part_of(&name, path))))
+            }
+        }).unwrap_or(false)
+    };
     // (A store into a whole the column is an owned field of, `*bp = P {..}`
     // for `bp.b`, assigns the field too: the model's `reassigned_value`,
     // from the MIR destination's place prefix, F019.)
@@ -1833,12 +1852,25 @@ pub(super) fn dot(
     // D5: "only if no branch above moved it" is false where nothing moved
     // it before, or an assignment after a move can refill it (the drop
     // flag is set again).
+    let member_pos: Vec<_> = members.iter().filter_map(|b| ctx.body.model.boundary_pos(b)).collect();
     let (first_move, refill) = with_index(ctx.body.function.body, |ix| {
-        let first = ix.facts.range(..=row).find(|(_, fs)| fs.iter().any(|(f, _, _)| matches!(f, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))))
-            .map(|(r, _)| *r);
-        let refill = first.is_some_and(|f| ix.facts.range(f..=row).flat_map(|(_, fs)| fs)
-            .any(|(fact, _, _)| matches!(fact, Fact::Init { path, .. } if *path == name)));
-        (first, refill)
+        if !member_pos.is_empty() {
+            let moves: Vec<_> = ix.facts.values().flatten()
+                .filter(|(f, occ, _)| matches!(f, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))
+                    && member_pos.iter().any(|&mp| ctx.body.model.exec_order.can_reach(occ.at, mp)))
+                .map(|(_, occ, _)| occ.at).collect();
+            let first = moves.iter().copied().min_by_key(|&at| ctx.body.model.exec_order.key(at));
+            let refill = first.is_some_and(|m_at| ix.facts.values().flatten()
+                .any(|(fact, occ, _)| matches!(fact, Fact::Init { path, .. } if *path == name)
+                    && member_pos.iter().any(|&mp| ctx.body.model.exec_order.between(m_at, occ.at, mp))));
+            (first.map(|_| row), refill)
+        } else {
+            let first = ix.facts.range(..=row).find(|(_, fs)| fs.iter().any(|(f, _, _)| matches!(f, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))))
+                .map(|(r, _)| *r);
+            let refill = first.is_some_and(|f| ix.facts.range(f..=row).flat_map(|(_, fs)| fs)
+                .any(|(fact, _, _)| matches!(fact, Fact::Init { path, .. } if *path == name)));
+            (first, refill)
+        }
     }).unwrap_or((None, false));
     if first_move.is_none() || refill { m.forbidden.push(req("REASSIGN.F3", kind, "nothing_above", &[])); }
     if !k.needs_drop || k.reference { m.forbidden.push(req("DROP.F1", kind, "drop_word", &[&var])); }
@@ -1850,9 +1882,22 @@ pub(super) fn dot(
         || structures.contains("fn_exit") || structures.contains("cleanup") || structures.contains("never_returns")
         || members.iter().any(|b| b.at.is_some_and(|at| ctx.body.diverging.contains_key(&at)));
     if !ends_here { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[&var])); }
-    let had_value = with_index(ctx.body.function.body, |ix| ix.facts.range(..row).flat_map(|(_, fs)| fs)
-        .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name))).unwrap_or(false)
-        || ctx.place.boundaries.iter().any(|b| b.row < row && b.structure == "fn_entry");
+    let had_value = with_index(ctx.body.function.body, |ix| {
+        if !member_pos.is_empty() {
+            ix.facts.iter().flat_map(|(&r, fs)| fs.iter().map(move |item| (r, item)))
+                .any(|(r, (f, occ, _))| matches!(f, Fact::Init { path, .. } if *path == name)
+                    && r != row
+                    && member_pos.iter().any(|&mp| ctx.body.model.exec_order.strictly_can_reach(occ.at, mp)))
+        } else {
+            ix.facts.range(..row).flat_map(|(_, fs)| fs)
+                .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name))
+        }
+    }).unwrap_or(false)
+        || ctx.place.boundaries.iter().any(|b| b.structure == "fn_entry"
+            && if !member_pos.is_empty() {
+                ctx.body.model.boundary_pos(b).is_some_and(|bp| b.row != row
+                    && member_pos.iter().any(|&mp| ctx.body.model.exec_order.strictly_acyclic_reaches(bp, mp)))
+            } else { b.row < row });
     if had_value { m.forbidden.push(req("DROP.F3", kind, "never_assigned", &[])); }
     if !k.resource && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }

@@ -295,6 +295,51 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         must_contain: &["this arm never reaches the end of the conditional", "each arm that reaches the end of the conditional produces a value"],
         must_not_contain: &["each arm produces a value"],
     },
+    // str8 (CR50): "later" means CFG execution order, not source row order.
+    // Loop repoints on an earlier row remain reachable via the back-edge, and
+    // a reborrow made at the loop's bottom stays live into the next pass's top.
+    ShapeExpect {
+        name: "str8_loop_repoint_bottom_read_top",
+        must_contain: &[
+            "r is given another reference",
+            "The resource r points to is mutably borrowed by first through r; the reference r holds can't be used while the borrow is live, but r itself can be given a new reference",
+            "The resource r points to is mutably borrowed by s through r; the reference r holds can't be used while the borrow is live, but r itself can be given a new reference",
+            "A mutable reference through r is passed to first. first may read or write through it (mutable reborrow — r can't be used while the reborrow is live)",
+        ],
+        must_not_contain: &[
+            "The resource r points to is mutably borrowed by first through r; r can't be used while the borrow is live",
+            "The resource r points to is mutably borrowed by s through r; r can't be used while the borrow is live",
+            "r can't be used until first returns",
+        ],
+    },
+    // str8 (CR50): a sibling match arm on a larger row never executes after an
+    // earlier arm, so a call reborrow in the first arm ends when push returns.
+    ShapeExpect {
+        name: "str8_match_arm_after_continuation",
+        must_contain: &[
+            "A mutable reference through r is passed to push (as self). push may read or write through it (mutable reborrow — r can't be used until push returns)",
+            "A mutable reference to a is made here for touch's argument. touch is called at L36 and may read or write through it",
+            "A mutable reference to b is made here for touch's argument. touch is called at L36 and may read or write through it",
+            "This borrow ends when touch returns",
+        ],
+        must_not_contain: &[
+            "r can't be used while the reborrow is live",
+        ],
+    },
+    // str8 (CR50): closures defined above their calls capture at definition
+    // and release their borrows when the call finishes.
+    ShapeExpect {
+        name: "str8_closure_defined_above_call",
+        must_contain: &[
+            "Closure len captures a shared reference to s",
+            "len's immutable borrow ends; this is the borrow of s",
+            "Closure append captures a mutable reference to s",
+            "This borrow ends when append returns",
+        ],
+        must_not_contain: &[
+            "s can't be used while the reborrow is live",
+        ],
+    },
 ];
 
 /// False text the plugin still prints on a shapes program, each with the

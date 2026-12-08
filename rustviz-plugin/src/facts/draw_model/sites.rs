@@ -309,6 +309,22 @@ impl SiteArena {
             _ => None,
         }
     }
+
+    /// Resolve a site (including `Control` and `Derived` chains) to its
+    /// underlying MIR `SegmentPoint`, if any.
+    pub(crate) fn resolved_point(&self, mut id: SiteId) -> Option<SegmentPoint> {
+        for _ in 0..8 {
+            match &self.get(id).origin {
+                SiteOrigin::Mir { point, .. }
+                | SiteOrigin::Terminal { point, .. }
+                | SiteOrigin::Point { point, .. } => return Some(*point),
+                SiteOrigin::Control { point: Some(point), .. } => return Some(*point),
+                SiteOrigin::Derived { of: Some(of), .. } => id = *of,
+                _ => return None,
+            }
+        }
+        None
+    }
 }
 
 /// An `EffectId` as an attribute token, without its body (the mark's

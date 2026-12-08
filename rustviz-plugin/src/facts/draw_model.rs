@@ -539,6 +539,10 @@ pub(crate) struct ArrowRecord {
     /// call, never that it is passed here.
     #[serde(skip)]
     pub receiver_call_row: Option<usize>,
+    /// Execution-order counterpart of `receiver_call_row`: the call terminator's
+    /// MIR location.
+    #[serde(skip)]
+    pub receiver_call_at: Option<Location>,
     /// The same place in source terms (`*list[_]`, `pair.0`, `*b`): the
     /// identity the model compares (S2 keys it by MIR local).
     pub place_label: Option<String>,
@@ -2878,7 +2882,7 @@ pub(crate) struct AttachCtx {
 /// can use ends there ("slot's mutable borrow ends" would be false).
 #[expect(clippy::too_many_arguments, reason = "the kill's MIR context")]
 fn reborrow_kill<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, ev: &Ev,
-    loan: usize, row: usize, live: &mut super::liveness::Liveness<'_, 'tcx>) -> bool {
+    loan: usize, exec_order: &exec::ExecOrder, live: &mut super::liveness::Liveness<'_, 'tcx>) -> bool {
     let Some(info) = facts.loans.iter().find(|l| l.loan == loan) else { return false };
     if base_dies_holder_keeps(tcx, body, bwf, facts, ev, info, live) { return true; }
     let Some(reference) = info.lender.strip_prefix('*') else { return false };
@@ -2892,19 +2896,19 @@ fn reborrow_kill<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorro
         .is_some_and(|st| matches!(st.kind, StatementKind::StorageDead(l) if facts.bindings.locals.get(&l).is_some_and(|n| n == reference)));
     if !storage_dead { return false; }
     // (And the base loan's own ends (not a holder's stop, `HoldEnd`), all
-    // after `row`, are the reborrow's holders': v's last use ends the `&mut
-    // a` it keeps. A reborrow whose
-    // holder stops at `row`, `let r3 = &m[..]; *m = String::from(r3);`, ends
-    // there: m's loan goes on for m, not for r3.)
-    let base_ends = |base: usize| facts.rows.iter().flat_map(|r| r.facts.iter().map(move |e| (r.line, e)))
-        .filter_map(move |(line, e)| match &e.fact {
-            Fact::BorrowEnd { loan, holder, .. } if *loan == base => Some((line, holder, &e.end_places)),
+    // after `at` in execution order, are the reborrow's holders': v's last
+    // use ends the `&mut a` it keeps. A reborrow whose holder stops at `at`,
+    // `let r3 = &m[..]; *m = String::from(r3);`, ends there: m's loan goes on
+    // for m, not for r3.)
+    let base_ends = |base: usize| facts.rows.iter().flat_map(|r| r.facts.iter())
+        .filter_map(move |e| match &e.fact {
+            Fact::BorrowEnd { loan, .. } if *loan == base => Some((e.occurrence.at, &e.end_places)),
             _ => None,
         });
     info.made_through.iter().all(|base| facts.loans.iter().find(|l| l.loan == *base).is_some_and(|b|
-        info.holders.iter().all(|h| b.holders.contains(h)) && !b.end_lines.is_empty() && b.end_lines.iter().all(|&l| l > row))
+        info.holders.iter().all(|h| b.holders.contains(h)) && !b.end_lines.is_empty())
         && base_ends(*base).next().is_some()
-        && base_ends(*base).all(|(line, _, places)| line > row
+        && base_ends(*base).all(|(end_at, places)| exec_order.strictly_can_reach(at, end_at)
             && places.iter().any(|p| info.holders.contains(&p.id()))))
 }
 
@@ -3338,7 +3342,13 @@ pub(crate) struct BindingCompletion {
 /// destructuring pattern, the value is the pattern's: its bindings get
 /// their values from it there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct StagedBinding { pub row: usize, pub init: LetInit, pub pattern: Option<LetPattern> }
+pub(crate) struct StagedBinding {
+    pub row: usize,
+    #[serde(skip)]
+    pub at: Option<rustc_middle::mir::Location>,
+    pub init: LetInit,
+    pub pattern: Option<LetPattern>,
+}
 
 /// A destructuring `let` pattern (`let (a, b) = …`, `let P { x, y } = …`),
 /// by its index in `LetBindings::patterns` (`BodyModel::let_patterns`).
@@ -3381,7 +3391,7 @@ impl LetBindings {
         let binding = self.slots.get(&local).copied().unwrap_or(local);
         let done = self.completions.get(&binding)?;
         (row < done.row && !self.exists(binding, at) && !done.whole.contains(&at))
-            .then_some(StagedBinding { row: done.row, init: done.init, pattern: done.pattern })
+            .then_some(StagedBinding { row: done.row, at: done.reads.first().copied(), init: done.init, pattern: done.pattern })
     }
 }
 
@@ -5786,10 +5796,14 @@ pub(crate) struct BodyModel {
     pub places_by_locals: PlaceModels,
     /// The `for` loops' heads (`for_loop_heads`).
     pub loop_heads: BTreeMap<BranchId, (usize, usize)>,
-    /// Each MIR block's position in reverse postorder, by block index: the
-    /// order the effects of one row run in (`exec_key`).
+    /// S8 (CR50): execution order and CFG dominance/reachability for this body.
     #[serde(skip)]
-    pub block_order: Vec<usize>,
+    pub exec_order: exec::ExecOrder,
+    /// MIR locations of each branch's fork switch and join, keyed by `BranchId`.
+    #[serde(skip)]
+    pub branch_forks: BTreeMap<BranchId, rustc_middle::mir::Location>,
+    #[serde(skip)]
+    pub branch_joins: BTreeMap<BranchId, rustc_middle::mir::Location>,
     /// M0: the identity census.
     pub identity: IdentityCensus,
     /// Each destructuring `let` pattern's bindings, in pattern order
@@ -7278,7 +7292,61 @@ impl BodyModel {
     /// reverse-postorder position, then its statement. Effects on one row
     /// sort by this into the order they execute in.
     pub(crate) fn exec_key(&self, at: rustc_middle::mir::Location) -> (usize, usize) {
-        (self.block_order.get(at.block.index()).copied().unwrap_or(usize::MAX), at.statement_index)
+        self.exec_order.rpo_key(at)
+    }
+
+    /// Resolve a `ModelBoundary` to its MIR execution position, when it has one
+    /// (from its `point`, `at`, `sites`, or structural role such as `fn_entry` /
+    /// branch `fork` or `join`).
+    pub(crate) fn boundary_pos(&self, b: &ModelBoundary) -> Option<exec::ExecPos> {
+        if let Some(pt) = b.point { return Some(exec::ExecPos::from(pt)); }
+        if let Some(at) = b.at { return Some(exec::ExecPos::from(at)); }
+        if let Some(pt) = b.sites.iter().find_map(|&s| self.sites.resolved_point(s)) {
+            return Some(exec::ExecPos::from(pt));
+        }
+        if b.structure == "fn_entry" {
+            return Some(exec::ExecPos::entry());
+        }
+        if let Some(branch) = b.branch.as_ref() {
+            if b.structure == "join" {
+                if let Some(&loc) = self.branch_joins.get(branch) {
+                    return Some(exec::ExecPos::from(SegmentPoint::Before(loc)));
+                }
+            } else if b.structure == "fork" {
+                if let Some(&loc) = self.branch_forks.get(branch) {
+                    return Some(exec::ExecPos::from(SegmentPoint::Before(loc)));
+                }
+            }
+        }
+        if let Some(lp) = b.looped.as_ref() {
+            if let Some(head) = lp.head_at {
+                return Some(exec::ExecPos::from(SegmentPoint::Before(head)));
+            }
+        }
+        None
+    }
+
+    /// Resolve an `Observation` to its MIR execution position (preferring the
+    /// site's `SegmentPoint` so `Before`/`After`/`Edge` phase is preserved).
+    pub(crate) fn observation_pos(&self, o: &Observation) -> Option<exec::ExecPos> {
+        self.sites.resolved_point(o.site).map(exec::ExecPos::from)
+            .or_else(|| o.at.map(exec::ExecPos::from))
+    }
+
+    /// Resolve a `CellRef` to its MIR execution position.
+    pub(crate) fn cell_ref_pos(&self, c: CellRef) -> Option<exec::ExecPos> {
+        match c {
+            CellRef::Point(pt) => Some(exec::ExecPos::from(pt)),
+            CellRef::Join(hir) => self.branch_joins.get(&branch_key(hir)).copied()
+                .map(|loc| exec::ExecPos::from(SegmentPoint::Before(loc))),
+        }
+    }
+
+    /// Resolve an `ArrowRecord` to its MIR execution position.
+    pub(crate) fn record_pos(&self, r: &ArrowRecord) -> Option<exec::ExecPos> {
+        r.at.or(r.result_store)
+            .or_else(|| r.effect.as_ref().map(|e| e.occurrence.at))
+            .map(exec::ExecPos::from)
     }
 
     /// Is this operand a strict part of the displayed column? Compare MIR
@@ -7338,6 +7406,7 @@ impl BodyModel {
         // (Nor the state after such a call: it never completes, so its
         // result is never written and the borrows it was passed never end.)
         let never_returning = NeverReturning::of(tcx, body);
+        let body_exec = exec::ExecOrder::build_from_body(body);
         let reachable: BTreeSet<_> = reachable_blocks(body).into_iter().filter(|b| !never_returning.after.contains(b)).collect();
         let one_arm = |b: rustc_hir::HirId| matches!(tcx.hir_node(b), rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, [_], _), .. }));
         let decided: Vec<rustc_hir::HirId> = facts.switches.iter().filter_map(|s| s.branch)
@@ -7652,7 +7721,7 @@ impl BodyModel {
                 arrow: arrow.clone(), ends: Vec::new(), body: body_id.clone(), at,
                 place: moved.map(|(p, _)| format!("{p:?}")),
                 source_place: moved.zip(at).map(|((p, _), at)| source_place(p, at)),
-                coercion_input: false, copied_reference: None, macro_alias: None, receiver_call_row: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+                coercion_input: false, copied_reference: None, macro_alias: None, receiver_call_row: None, receiver_call_at: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
                 place_words: moved.and_then(|(p, _)| record_place_words(tcx, body, facts, p)),
                 // A call may have several operands. Its individual argument
                 // records below supply the operand; the first argument alone
@@ -7751,7 +7820,7 @@ impl BodyModel {
                 // holder doesn't stop using anything. The base loan's own
                 // end, at the holder's last use, states the release.)
                 if let Fact::BorrowEnd { loan, .. } = &ev.fact {
-                    if reborrow_kill(tcx, body, bwf, facts, ev, *loan, row.line, &mut end_liveness) {
+                    if reborrow_kill(tcx, body, bwf, facts, ev, *loan, &body_exec, &mut end_liveness) {
                         coverage.not_drawn += 1;
                         reborrow_kills.insert(fact_effect.clone());
                         ctx.ids.push((fact_effect, EdgeKind::CheckedOnly, ev.order));
@@ -8802,7 +8871,10 @@ impl BodyModel {
                     // (lfS, D72.4: the issue row's ƒ then names the row the
                     // call runs on, this terminator's.)
                     if let (true, Arrow::Borrow { row: call_row, .. }) = (call_runs && !macro_made, &arrow) {
-                        for i in issued { arrow_records[i].receiver_call_row = Some(*call_row); }
+                        for i in issued {
+                            arrow_records[i].receiver_call_row = Some(*call_row);
+                            arrow_records[i].receiver_call_at = Some(at);
+                        }
                     }
                     // (D13: a call a macro makes internally, `format_args!`'s
                     // `Argument::new_display`, is not one the student wrote.)
@@ -11723,7 +11795,15 @@ impl BodyModel {
             tied_only,
             places_by_locals, loop_heads,
             let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
-            block_order: rpo,
+            branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))
+                .fold(BTreeMap::new(), |mut acc, (k, loc)| {
+                    acc.entry(k).and_modify(|cur| {
+                        if exec_order.before(loc, *cur) { *cur = loc; }
+                    }).or_insert(loc);
+                    acc
+                }),
+            branch_joins: fork_rows.iter().filter_map(|(b, _)| Some((branch_key(*b), facts.legs.join(*b)?))).collect(),
+            exec_order,
         }
     }
 
@@ -13406,7 +13486,7 @@ impl BodyModel {
         // branch's) joins the arms' values, not yet the binding's.
         let mut staged_branches = BTreeMap::new();
         if let Some(done) = completion.filter(|_| boundaries.iter().any(|b| b.staged.is_some())) {
-            let staging = StagedBinding { row: done.row, init: done.init, pattern: done.pattern };
+            let staging = StagedBinding { row: done.row, at: done.reads.first().copied(), init: done.init, pattern: done.pattern };
             for b in boundaries.iter_mut().filter(|b| b.structure == "join" && b.row < done.row) {
                 let at = b.point.and_then(|p| point_locations(p).first().copied());
                 if b.branch.as_ref().is_some_and(|key| done.inner.contains(key)) || at.is_some_and(|at| staged(at, b.row).is_some()) {
