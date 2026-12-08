@@ -297,7 +297,7 @@ pub(crate) fn owner_segment_of<'a>(
                     (side.fallback_owner_title)(&full, true),
                     hover_messages::state_maybe(name, cell.cause)
                 )
-            } else if cell.always_assigned && cell.cause == Some("unassigned") {
+            } else if (cell.always_assigned || cell.assigned_on_running_paths) && cell.cause == Some("unassigned") {
                 hover_messages::state_imaginary_unassigned(name)
             } else if cell.borrowck_maybe && cell.cause != Some("unassigned") {
                 // (OWN.C3, mf7: every path that runs moved it; only borrow

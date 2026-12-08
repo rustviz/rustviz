@@ -25654,8 +25654,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The borrow checker keeps (temporary) borrowed while r is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2): "Mutable borrow from (temporary).age to m: Some's signature gives the value it returns the same lifetime as its argument; m isn't a reference, but its value holds one"
             // The Some edge moves the reference out of m into x.
-            // D39/D57: R-required (left failing; agg1 class B, cluster HOLDER-PASSED-ON)
-            "m stops using the value carrying this borrow. x still keeps the borrow live.",
+            // D57 (agg5): migrated; the fact is stated in current words (the
+            // hand-off now names the `let`-extended temporary it keeps
+            // borrowed, and x, which keeps it); was "m stops using the value
+            // carrying this borrow. x still keeps the borrow live."
+            "A reference here is no longer used, but the borrow goes on through another reference: (temporary) stays borrowed while x is in use",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If x holds a borrow affecting (temporary).age, that borrow ends here. It no longer restricts access to (temporary).age"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Immutable borrow from (temporary) to x: x is a reference copied out of m"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2; REF.R1,R2): "Mutable borrow from (temporary) to x: x is a reference moved out of m"
@@ -29765,10 +29768,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // returns keeps this borrow; push stores it in out", which is false. Was "store stores a shared reference in v
             // (v isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of k live".
             "store stores the new reference in v",
-            // D39/D57: R-required (left failing): needs the explanation: not stated, and no census record checks it
-            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p live",
-            // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
-            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of the binding q live",
+            // D57 (agg5): migrated; both facts are stated in one sentence on nested's mark (one per storing call):
+            // `pick`'s `&&String` result, stored by push, can point to the binding p (`&mut p`) or to q (`&q`), and
+            // nested keeps both loans live. Were "push stores a shared reference in nested (nested isn't a reference
+            // itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p
+            // live" and "… keeps the shared borrow of the binding q live" (q's was R-required).
+            "push stores a shared reference in nested (nested isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the binding p and the shared borrow of the binding q live",
         ],
         must_not_contain: &[
             "pick's signature lets it store this reference in p",

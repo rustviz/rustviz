@@ -7730,13 +7730,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let imaginary = moved && rt_mpi.is_some() && !runtime_move();
                 // Borrow checking may see an empty place, although every
                 // path that actually runs holds a value here.
+                if rt_here.as_ref().is_some_and(|r| r.word() == "own") {
+                    st.always_assigned.insert(name.clone());
+                }
                 // (agg5, #995: or every path that runs gave it a value, so
                 // only borrow checking's path that never runs, an
                 // irrefutable `if let`'s else edge, leaves it unassigned,
-                // though it has since been dropped or moved out on them.)
-                if rt_here.as_ref().is_some_and(|r| r.word() == "own")
-                    || !moved && rt_here.as_ref().is_some_and(|r| r.ever_init) && !rt_may(&rt_unassigned_entry, true) {
-                    st.always_assigned.insert(name.clone());
+                // though it may since have been dropped or moved out.)
+                if !moved && rt_here.as_ref().is_some_and(|r| r.ever_init) && !rt_may(&rt_unassigned_entry, true) {
+                    st.assigned_on_running_paths.insert(name.clone());
                 }
                 if rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.word() == "partly")
                     && rest_how(&mut rt, &rt_exits, after, rm) == "nothing_to_drop") {

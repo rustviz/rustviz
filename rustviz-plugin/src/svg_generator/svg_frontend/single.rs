@@ -5313,7 +5313,15 @@ fn model_arrow_events(
                         // (lfQ, 1888: the receiver keeps the mutable loan
                         // through the shared reference the call stores.)
                         let place = if binding { format!("the binding {source}") } else { source.clone() };
-                        let keeper = crate::svg_generator::hover_messages::stored_shared_reference(Some(v), &styled_name_html(&to_name), "mutable", &place);
+                        let kept = if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) { "mutable" } else { "shared" };
+                        let keeper = crate::svg_generator::hover_messages::stored_shared_reference(Some(v), &styled_name_html(&to_name), kept, &place);
+                        format!("{what} from {source} to {}: {keeper}", styled_name_html(&to_name))
+                    } else if let Some((storer, kept)) = rec.and_then(|r| r.stored_keeps.as_ref()) {
+                        // (agg5, #1570: the shared reborrow the call stores
+                        // carries a mutable loan made before it.)
+                        let places: Vec<Option<String>> = kept.iter().map(|l| Some(styled_name_html(l))).collect();
+                        let keeper = crate::svg_generator::hover_messages::stored_shared_reference(Some(storer), &styled_name_html(&to_name), "mutable",
+                            &crate::svg_generator::hover_messages::place_list(&places, "and"));
                         format!("{what} from {source} to {}: {keeper}", styled_name_html(&to_name))
                     } else if rec.is_some_and(|r| !r.provenance_known) {
                         let kind = if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) { "mutable" } else { "shared" };
@@ -10660,19 +10668,25 @@ impl<'a> Ctx<'a> {
                 }
                 Fx::Init => {
                     events.push("acquire");
-                    // agg5 (#1253): a staged transfer into a place that still
-                    // holds its own value, `(x, n) = 'blk: { … (t, 2) }`: the
+                    // agg5 (#1253): a staged transfer into a place that held a
+                    // value before the row, `(x, n) = 'blk: { … (t, 2) }`: the
                     // value being prepared takes it here; the place itself
-                    // is assigned only where its statement finishes (its
-                    // own later store), and keeps its old value until then.
+                    // is assigned only where its statement finishes, its own
+                    // later store (never "x acquires ownership" here).
                     let staged_from = self.body.model.transfers.iter()
                         .find(|t| t.staged && t.row == b.row && t.destination == *name && matches!(t.how, "move" | "copy"))
                         .filter(|_| before.is_some_and(has_value));
-                    let assigned_at = self.place.boundaries.iter().filter(|o| o.row > b.row && o.effects.contains(&Fx::Init) && o.staged.is_none())
-                        .map(|o| o.row).min();
-                    if let (Some(t), Some(at)) = (staged_from, assigned_at) {
-                        lines.push(format!("The value being prepared for {n} takes {}'s {}; {n} keeps its old value until it is assigned at L{at}",
-                            styled_name_html(&auto_deref_written(&t.source)), if t.how == "copy" { "value" } else { "resource" }));
+                    // (The place's next own store, where the statement
+                    // finishes; none of this where that is on this row.)
+                    let assigned_at = self.place.boundaries.iter().filter(|o| o.row >= b.row && o.effects.contains(&Fx::Init) && o.staged.is_none())
+                        .map(|o| o.row).min().filter(|&at| at > b.row);
+                    if let (Some(t), Some(_)) = (staged_from, assigned_at) {
+                        // (A described source, "field 0 of the value returned
+                        // by pair", is named as is; a place by its value.)
+                        let source = auto_deref_written(&t.source);
+                        let what = if source.contains(' ') { styled_name_html(&source) }
+                            else { format!("{}'s {}", styled_name_html(&source), if t.how == "copy" { "value" } else { "resource" }) };
+                        lines.push(format!("The value being prepared for {n} takes {what}; {n} is assigned it when the assignment finishes"));
                         continue;
                     }
                     lines.push(constructed.clone().unwrap_or_else(|| match self.parent_receipt(b) {
@@ -11890,15 +11904,36 @@ impl<'a> Ctx<'a> {
                                 // (lfQ, 1888: a container a call stores a shared
                                 // reference in, made from a mutable loan, says
                                 // what it keeps: the arrow's record, `stored_shared`.)
-                                if mutable {
-                                    for (lender, via, binding) in self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, kind: k, .. }
-                                            if holder == name && LoanKind::from_fact(k).exclusive()))
-                                        .flat_map(|a| self.body.model.records_of(a))
-                                        .filter_map(|r| match &r.arrow { Arrow::Borrow { lender, .. } => Some((lender.clone(), r.via.clone()?, r.stored_shared?)), _ => None })
-                                        .collect::<BTreeSet<_>>() {
-                                        let l = styled_name_html(&lender);
-                                        let place = if binding { format!("the binding {l}") } else { l };
-                                        let text = hm::stored_shared_reference(Some(&via), &n, "mutable", &place);
+                                // (agg5, #1570: or a shared reborrow it stores
+                                // that carries a mutable loan made before.)
+                                for (via, kept) in self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, .. } if holder == name))
+                                    .flat_map(|a| self.body.model.records_of(a))
+                                    .filter_map(|r| r.stored_keeps.clone())
+                                    .collect::<BTreeSet<_>>() {
+                                    let places: Vec<Option<String>> = kept.iter().map(|l| Some(styled_name_html(l))).collect();
+                                    let text = hm::stored_shared_reference(Some(&via), &n, "mutable", &hm::place_list(&places, "and"));
+                                    if !lines.contains(&text) { lines.push(text); }
+                                }
+                                {
+                                    // (agg5, 1732: and a shared borrow of a
+                                    // reference binding it stores too, each loan
+                                    // the call's stored reference keeps, said in
+                                    // one sentence per call.)
+                                    let mut kept: BTreeMap<String, BTreeSet<(bool, String, bool)>> = BTreeMap::new();
+                                    for r in self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, .. } if holder == name))
+                                        .flat_map(|a| self.body.model.records_of(a)) {
+                                        if let (Arrow::Borrow { lender, kind: k, .. }, Some(via), Some(binding)) = (&r.arrow, r.via.clone(), r.stored_shared) {
+                                            kept.entry(via).or_default().insert((!LoanKind::from_fact(k).exclusive(), lender.clone(), binding));
+                                        }
+                                    }
+                                    for (via, loans) in kept {
+                                        let items: Vec<Option<String>> = loans.iter().map(|(shared, lender, binding)| {
+                                            let l = styled_name_html(lender);
+                                            let place = if *binding { format!("the binding {l}") } else { l };
+                                            Some(format!("the {} borrow of {place}", if *shared { "shared" } else { "mutable" }))
+                                        }).collect();
+                                        let text = format!("{} stores a shared reference in {n} ({n} isn't a reference itself). While that reference is in use, the borrow checker keeps {} live",
+                                            styled_name_html(&via), hm::place_list(&items, "and"));
                                         if !lines.contains(&text) { lines.push(text); }
                                     }
                                 }
@@ -12036,6 +12071,9 @@ impl<'a> Ctx<'a> {
                         let lender = info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &end.lender {
                             Some(Lender::Column(l)) => Some(styled_name_html(l)),
                             Some(Lender::Deref(l)) => Some(format!("the data behind {}", styled_name_html(l))),
+                            // (agg5, #1357: a `let`-extended temporary's column.)
+                            Some(Lender::Temporary(local)) => self.cols.unique_temp_root(self.body.function.body, rustc_middle::mir::Local::from_usize(*local))
+                                .map(|r| styled_name_html(r.name())),
                             _ => None,
                         })?;
                         let holders: Vec<String> = end.continuing.iter().filter_map(|p| shown(&p.name)).map(|p| styled_name_html(&p)).collect();
@@ -14671,23 +14709,11 @@ fn render_with(
                     }
                 }
             }
-            // agg5 (1682): a place with nothing to drop whose arm's path
-            // ends at a `-> !` call that doesn't start a panic (`quit()`),
-            // its line ending there: no scope ends at the call, so its mark
-            // is the call's never-returns mark, as for the places rgap2's
-            // `never_departures` gives the call, never "c goes out of scope".
-            let never_patched = (b.never_returns.is_none() && b.structure == "fn_exit" && !b.leg.is_empty() && !continues_on_drawing
-                && (rap.is_ref() || rap.drops_nothing())
-                && b.route.as_ref().is_some_and(|r| r.kind.is_none() && r.written.is_none()))
-                .then(|| segment_location(b.point)).flatten()
-                .and_then(|at| body.diverging.get(&at).filter(|(call, panics, _)| !*panics && !call.is_empty())
-                    .map(|(call, ..)| ModelBoundary { call: Some(call.clone()), never_returns: Some((at, false)), ..b.clone() }));
-            let dot_b = never_patched.as_ref().unwrap_or(b);
             ctx.stated_effects.borrow_mut().clear();
             ctx.identity_ends.borrow_mut().clear();
             ctx.stated_ends.borrow_mut().clear();
             ctx.bare_exits.borrow_mut().clear();
-            let (events, mut lines, draw_drop, mut keys) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing,
+            let (events, mut lines, draw_drop, mut keys) = ctx.dot(b, starts, before, continues, continues_on_drawing,
                 reassigned, leaves_undivided);
             // (D82.3: a mark where a test's false path goes on says why,
             // keyed as the mark's last clause.)

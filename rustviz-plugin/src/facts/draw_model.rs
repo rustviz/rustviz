@@ -583,6 +583,14 @@ pub(crate) struct ArrowRecord {
     /// `Some(binding)`: `binding` when the lender is a reference binding
     /// borrowed itself (`&mut p`, `p: &String`), not its referent.
     pub stored_shared: Option<bool>,
+    /// agg5 (#1570): a shared reborrow a call stores in its receiver
+    /// (`vr.push(r)`, `vs.push(r1.as_str())` with `r: &String` made from
+    /// `&mut s`): the storing call (the one whose receiver is the holder)
+    /// and the mutable loans the reborrowed reference held where it was
+    /// taken (borrowck's `made_through`), which the holder holds after the
+    /// row, by their lenders' columns. The borrow checker keeps each live
+    /// while the holder is in use.
+    pub stored_keeps: Option<(String, Vec<String>)>,
     /// Borrowck loan id for `Borrow` and `Release` arrows.
     pub loan: Option<usize>,
     /// Whether the transferred MIR value's type is `Copy` (from MIR types,
@@ -1762,6 +1770,9 @@ pub(crate) struct Routes {
     /// row it shares with a path that goes on (`never_on_shared_row`), the
     /// one-row arm's mark says so.
     pub never_departures: BTreeSet<(rustc_middle::mir::Location, Local)>,
+    /// agg5 (1682): the locals whose type has no drop glue (`bool`, a
+    /// reference): a path of theirs that a `-> !` call ends ends there too.
+    pub no_drop_locals: BTreeSet<Local>,
     pub never_on_shared_row: BTreeSet<rustc_middle::mir::Location>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
@@ -7366,7 +7377,7 @@ impl BodyModel {
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
                 call_result: None, provenance_known: true, tied_lenders: Vec::new(),
-                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, stored_shared: None, loan, copy_value,
+                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, stored_shared: None, stored_keeps: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
                 effect: None, condition: None, wrapped_in: None, alternative: None,
@@ -8800,7 +8811,12 @@ impl BodyModel {
                             // (lfQ, 1888: a mutable loan the receiver keeps
                             // through a shared reference: every non-receiver
                             // argument that carries it is a `&T`.)
-                            if info.kind == "mut" {
+                            // (agg5, 1732: also a shared borrow of a reference
+                            // binding itself, `&q` with `q: &String`, that the
+                            // call's result keeps in the receiver,
+                            // `nested.push(pick(&mut p, &q, f))`.)
+                            let binding_lender = lender_place.is_some_and(|p| p.projection.is_empty() && p.ty(body, tcx).ty.is_ref());
+                            if info.kind == "mut" || binding_lender {
                                 // (By value flow; where it can't follow the loan,
                                 // through another call's result, every argument
                                 // that can hold a reference.)
@@ -8942,6 +8958,27 @@ impl BodyModel {
                         || is_argument_storage(call.location, &holder_col)
                         || call.holders.as_ref().and_then(|h| h.receiver.as_ref()).is_some_and(|recv|
                             recv.place.name == holder_col && recv.loans.iter().any(|rl| rl.loan == info.loan && rl.newly_held)));
+                    // (agg5, #1570: a shared reborrow through a reference,
+                    // `vr.push(r)` with `r: &String` made from `&mut s`,
+                    // stored by the call: the mutable loans the reference
+                    // held where it was taken (`made_through`, borrowck's
+                    // reborrow chain), which the holder holds after the row.)
+                    let storer = row_calls.iter().find(|(c, _, _)| c.holders.as_ref().and_then(|h| h.receiver.as_ref())
+                        .is_some_and(|recv| recv.place.name == holder_col && !recv.unchanged)).map(|(_, name, _)| name.clone());
+                    if let (true, Some(storer)) = (info.kind != "mut", storer) {
+                        let mut kept: Vec<String> = Vec::new();
+                        for &through in &info.made_through {
+                            let Some(made) = facts.loans.iter().find(|i| i.loan == through && i.runs && i.kind == "mut"
+                                && matches!(i.source, "borrow" | "untracked")) else { continue };
+                            let held = row_data.is_some_and(|r| r.after.holds.get(holder_name).is_some_and(|ls| ls.contains(&through))
+                                || r.after.holds.get(&holder_col).is_some_and(|ls| ls.contains(&through)));
+                            if !held { continue; }
+                            if let (Some(col), _) = loan_lender(made) {
+                                if col != holder_col && !kept.contains(&col) { kept.push(col); }
+                            }
+                        }
+                        if !kept.is_empty() { rec.stored_keeps = Some((storer, kept)); }
+                    }
                     rec.loan = Some(info.loan);
                     rec.place = lender_place.map(|p| format!("{p:?}"));
                     rec.source_place = lender_place.zip(info.issue).map(|(p, at)| source_place(p, at));
@@ -9592,6 +9629,8 @@ impl BodyModel {
                 && d.how != "nothing_to_drop" && !d.temporary).map(move |d| (at, d.place.local))
                 .chain(facts.never_return_drops.iter().filter(move |(l, _)| *l == at).copied()))
             .collect();
+        routes.no_drop_locals = body.local_decls.indices()
+            .filter(|&l| !tcx.erase_and_anonymize_regions(body.local_decls[l].ty).needs_drop(tcx, body.typing_env(tcx))).collect();
         routes.never_on_shared_row = routes.diverging.iter()
             .filter(|(_, _, at, panics)| !*panics && panic_decided_on_its_row(tcx, body, at.block).is_some()).map(|d| d.2).collect();
         routes.panic_departures = routes.diverging.iter()
@@ -11806,8 +11845,13 @@ impl BodyModel {
                 // (rgap2, D29: so does a `-> !` call's path the place departs
                 // by, `Routes::never_departures`: its mark says what happens
                 // to the place there, not that its scope ends.)
+                // (agg5, 1682: likewise a place with nothing to drop whose
+                // arm's path ends at such a call, `c: bool` at `quit()`: no
+                // scope ends there either, never "c goes out of scope".)
+                let drops_nothing = !locals.is_empty() && locals.iter().all(|l| routes.no_drop_locals.contains(l));
                 let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (routes.never_returning_calls.contains(&at)
-                        || !leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
+                        || !leg.is_empty() && Drawn::of(cell.cell).has_value() && (locals.iter().any(|&l| routes.never_departures.contains(&(at, l)))
+                            || drops_nothing && !d.3 && !d.1.is_empty() && !routes.never_on_shared_row.contains(&at)))))
                     .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
                 boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, call, never_returns,
                     sites: vec![site], ..Default::default() });

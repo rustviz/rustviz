@@ -120,6 +120,8 @@ pub struct Cell {
     pub manually_taken: Option<Extraction>,
     pub option_holds: Vec<usize>,
     pub always_assigned: bool,
+    /// agg5 (#995): `State::assigned_on_running_paths`.
+    pub assigned_on_running_paths: bool,
     /// Moved on every path that runs, yet borrow checking sees "maybe".
     pub borrowck_maybe: bool,
     pub partial_without_drop: bool,
@@ -1054,6 +1056,7 @@ impl StateTable {
                         own.cause = n.cause;
                         own.mixed_init = n.mixed_init;
                         own.always_assigned = n.always_assigned;
+                        own.assigned_on_running_paths = n.assigned_on_running_paths;
                         own.borrowck_maybe = n.borrowck_maybe;
                         own.partial_without_drop = n.partial_without_drop;
                         own.reassigned = n.reassigned;
@@ -1662,6 +1665,7 @@ fn cells_of(st: &State) -> Cells {
                 cause: st.cause.get(col).copied(),
                 mixed_init: st.mixed_init.get(col).copied(),
                 always_assigned: st.always_assigned.contains(col),
+                assigned_on_running_paths: st.assigned_on_running_paths.contains(col),
                 borrowck_maybe: st.borrowck_maybe.contains(col),
                 partial_without_drop: st.partial_without_drop.contains(col),
                 reassigned: st.reassigned.get(col).copied(),

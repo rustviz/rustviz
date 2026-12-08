@@ -1549,6 +1549,13 @@ pub struct State {
     /// path reaches this boundary with the place initialized.
     #[serde(skip)]
     pub always_assigned: BTreeSet<String>,
+    /// agg5 (#995): borrow checking sees the place maybe unassigned, but no
+    /// path that runs leaves it unassigned (it was given a value on each,
+    /// though it may since have been moved out or dropped): only a path
+    /// that never runs, an irrefutable `if let`'s else edge, skips the
+    /// assignment. Unlike `always_assigned`, not that it holds a value here.
+    #[serde(skip)]
+    pub assigned_on_running_paths: BTreeSet<String>,
     /// The runtime paths all moved the place, but borrow checking still
     /// counts a path that holds a value (a write only a dead path reaches).
     #[serde(skip)]
