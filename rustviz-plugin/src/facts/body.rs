@@ -3890,30 +3890,18 @@ pub fn body_facts<'tcx>(
         borrowed_slots: rustc_mir_dataflow::impls::borrowed_locals(body).iter().collect(),
         writable_slots: addressed.iter().map(|p| p.local).collect(),
     };
-    let mut stores = {
+    let stores = {
         let mut preds: BTreeMap<Location, Vec<Location>> = BTreeMap::new();
         for &loc in cx.rows.row.keys().filter(|l| executes_at(l.block)) {
             for next in executed_successors(loc) { preds.entry(next).or_default().push(loc); }
         }
-        super::repoints::IncomingStores { tcx, body, preds, addressed, swaps: BTreeMap::new(), moves: &move_data, memo: Default::default() }
+        // (fubatch1 item 1: a swap's slots, like every store through a
+        // reference that definitely points to one slot, come from
+        // `slot_writes`, the rule the value flow uses too.)
+        let writes = super::slot_writes::slot_writes(tcx, body);
+        let address_reach = super::repoints::address_reach(tcx, body);
+        super::repoints::IncomingStores { tcx, body, preds, addressed, address_reach, writes, moves: &move_data, memo: Default::default() }
     };
-    for &block in &runs {
-        let at = body.terminator_loc(block);
-        let TerminatorKind::Call { func, args, target: Some(_), .. } = &body[block].terminator().kind else { continue };
-        if !func.const_fn_def().is_some_and(|(def, _)| tcx.is_diagnostic_item(rustc_span::sym::mem_swap, def)) {
-            continue;
-        }
-        let [left, right] = &args[..] else { continue };
-        let slot = |arg: &Operand<'tcx>| {
-            super::call_stores::swap_slot(&stores, &source_slots, at, tcx.mk_place_deref(arg.place()?))
-        };
-        if let (Some(left), Some(right)) = (slot(&left.node), slot(&right.node)) {
-            if !rustc_borrowck::consumers::places_conflict(tcx, body, left, right,
-                rustc_borrowck::consumers::PlaceConflictBias::Overlap) {
-                stores.add_swap(at, [left, right]);
-            }
-        }
-    }
     let mut direct = DirectHolders { stores: &stores, paths: &source_slots, tracked: base, issues: BTreeMap::new() };
     for l in &loans {
         let place = if l.loan < base {
@@ -3952,10 +3940,32 @@ pub fn body_facts<'tcx>(
             }
         }
     }
-    for (&at, slots) in &stores.swaps {
+    for (&at, writes) in &stores.writes.at {
+        // (A store through a reference into a slot, `*p = value`, installs
+        // what the value carries there, as an assignment to the slot does.)
+        if at.statement_index < body[at.block].statements.len() {
+            if !runs.contains(&at.block) { continue; }
+            for write in writes.iter().filter(|w| cx.is_user(w.slot)) {
+                let mut slots = Vec::new();
+                direct_holders::reference_slots(tcx, body, write.slot, &array_offsets, &mut slots);
+                for place in slots {
+                    let origins = direct.installed(at, place);
+                    installations.push(Installation {
+                        place, occurrence: Occurrence { at, exit: None, successor: None },
+                        complete: !origins.unknown && !origins.unpictured && origins.calls.is_empty(),
+                        retained: origins.retained, loans: origins.loans,
+                    });
+                }
+            }
+            continue;
+        }
         let TerminatorKind::Call { target: Some(target), .. } = body[at.block].terminator().kind else { continue };
+        if !runs.contains(&at.block) { continue; }
         let occurrence = Occurrence { at, exit: None, successor: Some(target.start_location()) };
-        for &slot in slots.iter().filter(|&&slot| cx.is_user(slot)) {
+        // (A swap's two slots; a replace's slot keeps its via-call holder,
+        // `Immutable borrow from b to r (via std::mem::replace)`.)
+        if stores.swap_at(at).is_none() { continue; }
+        for slot in writes.iter().map(|w| w.slot).filter(|&slot| cx.is_user(slot)) {
             let mut fields = Vec::new();
             direct_holders::reference_slots(tcx, body, slot, &array_offsets, &mut fields);
             for place in fields {
@@ -4072,8 +4082,8 @@ pub fn body_facts<'tcx>(
         let mut callees = std::collections::HashMap::new();
         let mut no_indirect_writes = std::collections::HashMap::new();
         let mut write_sources = Vec::new();
-        let mut strong_stores: BTreeMap<_, _> = stores.swaps.iter()
-            .map(|(&at, &[left, right])| (at, vec![(left, right), (right, left)]))
+        let mut strong_stores: BTreeMap<_, _> = stores.writes.swaps().into_iter()
+            .map(|(at, [left, right])| (at, vec![(left, right), (right, left)]))
             .collect();
         let writable_addresses = super::call_stores::writable_addresses(body);
         for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -4089,7 +4099,7 @@ pub fn body_facts<'tcx>(
                 for write in writes.iter() {
                     let operand = |index: usize| args.get(index).and_then(|a| a.node.place());
                     let (Some(dst), Some(source)) = (operand(write.destination), operand(write.source)) else { continue };
-                    let swap = stores.swaps.get(&loc);
+                    let swap = stores.swap_at(loc);
                     let source = if let Some(slots) = swap {
                         slots[write.source]
                     } else if let Some(path) = &write.through_source {
@@ -4276,8 +4286,8 @@ pub fn body_facts<'tcx>(
             let after = t.start_index(successor);
             let dest_ty = decl_place_ty(tcx, body, *destination);
             if dest_ty.is_ref() && func.const_fn_def().is_some_and(|(def, _)| tcx.is_diagnostic_item(rustc_span::Symbol::intern("mem_replace"), def)) {
-                let prior = args.first().and_then(|arg| arg.node.place())
-                    .and_then(|arg| super::call_stores::swap_slot(&stores, &source_slots, loc, tcx.mk_place_deref(arg)))
+                let prior = stores.writes.at(loc).iter()
+                    .find(|w| matches!(w.from, super::slot_writes::WriteFrom::Argument(_))).map(|w| w.slot)
                     .and_then(|slot| direct.before(loc, slot).definite_loan())
                     .and_then(|loan| bwf.borrow_set.location_map().get_index(loan))
                     .map(|(_, borrow)| borrow.borrowed_place());
@@ -4779,7 +4789,11 @@ pub fn body_facts<'tcx>(
                         _ => None,
                     };
                     statements.chain(call)
-                }).collect::<Vec<_>>();
+                // (fubatch1 item 1: a store through a reference that
+                // definitely points into the variable, `*r2 = &mut b` with
+                // `r2 = &mut r1`, or a swap's or a replace's, gives it
+                // another value as an assignment does.)
+                }).chain(stores.writes.writing_whole(local)).collect::<Vec<_>>();
                 let repointed_after_holding = |local: Local| {
                     let slot = Place::from(local);
                     assigned_at(local).into_iter().filter(|a| *a != loc && a.dominates(loc, dominators)).any(|a|
@@ -7813,9 +7827,40 @@ pub fn body_facts<'tcx>(
             }
             let first = loan_holder(l);
             let primary = primary_holder(l);
-            let use_primary = now.is_empty() || primary.as_ref().is_some_and(|h| now.contains(h));
-            let holder_place = if use_primary { primary } else { now.first().cloned() };
-            let holder = if use_primary { first } else { holder_label(&now[0]).unwrap_or_default() };
+            // (fubatch1 item 1: the borrow checker's holders after a store
+            // through a reference into a holder, `mem::swap(&mut r1, &mut
+            // r2)`, `*r2 = &mut b`: both lifetimes keep both loans, but the
+            // holder whose reference is this loan's, by the slot's value
+            // after the row (`DirectHolders`), is the one that holds it.)
+            let contains = |h: &PlaceId| -> Option<bool> {
+                let slot = super::draw_model::mir_place(tcx, body, h).filter(|p| decl_place_ty(tcx, body, *p).is_ref())?;
+                if stores.writes.writing(slot.local).is_empty() && primary.as_ref() != Some(h) { return None; }
+                let mut all = None;
+                for e in exits {
+                    let next = if !after { *e } else if e.statement_index < body[e.block].statements.len() { e.successor_within_block() } else {
+                        match body[e.block].terminator().kind { TerminatorKind::Call { target: Some(bb), .. } => bb.start_location(), _ => return None }
+                    };
+                    let value = direct.before(next, slot);
+                    if value.unknown || value.unpictured || !value.calls.is_empty() || value.loans.is_empty() { return None; }
+                    let here = value.loans.contains(&l.loan) || value.retained.contains_key(&l.loan);
+                    if all.is_some_and(|a| a != here) { return None; }
+                    all = Some(here);
+                }
+                all
+            };
+            let rewritten = primary.as_ref().filter(|h| now.contains(h))
+                .and_then(|h| super::draw_model::mir_place(tcx, body, h))
+                .is_some_and(|slot| !stores.writes.writing(slot.local).is_empty())
+                && primary.as_ref().and_then(contains) == Some(false);
+            // (Where no holder's value has it, one the borrow checker keeps it
+            // for other than the rewritten one, `z` for `*z = &c` into y.)
+            let holding = if rewritten {
+                now.iter().find(|h| contains(h) == Some(true)).or_else(|| now.iter().find(|h| Some(*h) != primary.as_ref())).cloned()
+            } else { None };
+            let use_primary = holding.is_none() && (now.is_empty() || primary.as_ref().is_some_and(|h| now.contains(h)));
+            let shown = holding.or_else(|| now.first().cloned());
+            let holder_place = if use_primary { primary } else { shown.clone() };
+            let holder = if use_primary { first } else { shown.as_ref().and_then(|h| holder_label(h)).unwrap_or_default() };
             let mut current = BTreeSet::new();
             let mut current_places = BTreeSet::new();
             let iterator = table.and_then(|t| {

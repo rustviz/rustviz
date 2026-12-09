@@ -2416,7 +2416,8 @@ pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Ope
 /// D19: an overloaded operator's call (`s1 + &s2`, `a == b`) is named by
 /// its expression as written, in backticks (`operator_expression_at`); a
 /// clause says "the result of `s1 + &s2`" for it (`result_words`).
-pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
+pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location,
+    names: &BTreeMap<Local, String>) -> Option<String> {
     if let Some(expression) = operator_expression_at(tcx, body, at) { return Some(format!("`{expression}`")); }
     let terminator = body.basic_blocks.get(at.block)?.terminator.as_ref()?;
     let TerminatorKind::Call { func, fn_span, .. } = &terminator.kind else { return None };
@@ -2454,12 +2455,44 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     // chain, which no clause quotes as a name: `join`, not
     // `thread::spawn(move || …).join`.)
     if written_chain(receiver) { return Some(head); }
-    // (rtfix1 F14: a receiver written as a name two bindings of this body
-    // share, `let label = label.len();` after `let label = …` twice: the
-    // bare name doesn't say which binding the call reads (the drawing
-    // numbers them, `label₃`), so the call is named by its method alone.)
-    if body.var_debug_info.iter().filter(|v| v.name.as_str() == receiver).count() > 1 { return Some(head); }
+    // (fubatch1 item 2, rtfix1 F14: a receiver written as a name two
+    // bindings of this body share, `let label = label.len();` after `let
+    // label = …` twice: the call reads one MIR local, named as its column
+    // is (`label₃.len`). Where the local isn't found, the bare name doesn't
+    // say which binding it is, so the call is named by its method alone.)
+    if body.var_debug_info.iter().filter(|v| v.name.as_str() == receiver).count() > 1 {
+        return Some(match receiver_local(body, at).and_then(|l| names.get(&l))
+            .filter(|label| crate::expr_visitor_utils::written_name(label) == receiver) {
+            Some(label) => format!("{label}.{head}"),
+            None => head,
+        });
+    }
     (!receiver.is_empty()).then(|| format!("{}.{head}", without_generic_args(receiver)))
+}
+
+/// fubatch1 item 2: the user binding a method call at `at` takes as its
+/// receiver (its first argument): the argument's own local, or the place
+/// an autoref, reborrow, copy or move into the argument's temporary reads,
+/// through a dereference of a reference binding (`&(*r)`).
+fn receiver_local<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<Local> {
+    let TerminatorKind::Call { args, .. } = &body.basic_blocks.get(at.block)?.terminator().kind else { return None };
+    let mut place = args.first()?.node.place()?;
+    for _ in 0..4 {
+        if place.projection.iter().all(|p| matches!(p, rustc_middle::mir::ProjectionElem::Deref)) && body.local_decls[place.local].is_user_variable() {
+            return Some(place.local);
+        }
+        if !place.projection.is_empty() { return None; }
+        // (The temporary's store, in the call's block before it.)
+        let source = body[at.block].statements.iter().rev().find_map(|st| match &st.kind {
+            rustc_middle::mir::StatementKind::Assign(a) if a.0 == place => Some(match &a.1 {
+                Rvalue::Ref(_, _, p) | Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p)) | Rvalue::CopyForDeref(p) => Some(*p),
+                _ => None,
+            }),
+            _ => None,
+        })??;
+        place = source;
+    }
+    None
 }
 
 /// lfN (D22): whether the call at `at` is a method call whose receiver,
@@ -5951,6 +5984,10 @@ pub(crate) struct BodyModel {
     pub places_by_locals: PlaceModels,
     /// The `for` loops' heads (`for_loop_heads`).
     pub loop_heads: BTreeMap<BranchId, (usize, usize)>,
+    /// fubatch1 item 3: the closing-brace rows of the loops control can
+    /// leave (`LoopSpan::ends`: every `while` and `for`, a `loop` with a
+    /// `break`).
+    pub loop_ends: BTreeSet<usize>,
     /// S8 (CR50): execution order and CFG dominance/reachability for this body.
     #[serde(skip)]
     pub exec_order: exec::ExecOrder,
@@ -7912,7 +7949,7 @@ impl BodyModel {
         for (block, data) in body.basic_blocks.iter_enumerated() {
             if let TerminatorKind::Call { func, args, fn_span, destination, .. } = &data.terminator().kind {
                 let at = body.terminator_loc(block);
-                if let Some(name) = written_callee_at(tcx, body, at) {
+                if let Some(name) = written_callee_at(tcx, body, at, &facts.bindings.locals) {
                     if chained_method_at(tcx, body, at) { chained_methods.insert(at); }
                     written_calls.insert(at, name);
                 }
@@ -12282,7 +12319,7 @@ impl BodyModel {
                     Fact::BorrowEnd { loan, lender, holder, .. } => (lender.clone(), holder.clone(), "end", loan_kind_of(*loan)),
                     _ => return None,
                 };
-                let consumer = (how != "end").then(|| transfer_census::consumer(tcx, body, &statics, ev.occurrence.at)).flatten();
+                let consumer = (how != "end").then(|| transfer_census::consumer(tcx, body, &statics, &facts.bindings.locals, ev.occurrence.at)).flatten();
                 Some(InventoryTransfer { row: row.line, from, to, how, loan_kind, id: EffectId {
                     body: body_id.clone(), occurrence: ev.occurrence,
                     slot: effect_slot(tcx, body, facts, ev, &body_id), role: EffectKind::of(&ev.fact),
@@ -12389,6 +12426,7 @@ impl BodyModel {
             stored_through,
             tied_only,
             places_by_locals, loop_heads,
+            loop_ends: routes.loops.iter().filter(|lp| lp.ends).map(|lp| lp.end).collect(),
             let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
             branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))
                 .fold(BTreeMap::new(), |mut acc, (k, loc)| {

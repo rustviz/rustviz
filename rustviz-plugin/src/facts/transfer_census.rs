@@ -37,18 +37,18 @@ pub(crate) enum Consumer {
 /// else the first use of the temporary it stores into, following plain
 /// copies and moves of it (a few steps, in order, through `goto`s and
 /// call returns). `None`: the MIR doesn't say in these terms.
-pub(crate) fn consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, rustc_hir::def_id::DefId>, at: Location) -> Option<Consumer> {
+pub(crate) fn consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, rustc_hir::def_id::DefId>, names: &BTreeMap<Local, String>, at: Location) -> Option<Consumer> {
     let data = body.basic_blocks.get(at.block)?;
     match data.statements.get(at.statement_index).map(|s| &s.kind) {
         Some(StatementKind::Assign(assign)) => match &assign.1 {
             Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) => Some(Consumer::Operand("operator")),
             Rvalue::Discriminant(..) => Some(Consumer::Operand("condition")),
             Rvalue::Aggregate(..) => aggregate(tcx, body, at),
-            Rvalue::Use(_) | Rvalue::Cast(..) | Rvalue::Ref(..) | Rvalue::RawPtr(..) | Rvalue::CopyForDeref(_) => stored(tcx, body, statics, assign.0, at, 0),
+            Rvalue::Use(_) | Rvalue::Cast(..) | Rvalue::Ref(..) | Rvalue::RawPtr(..) | Rvalue::CopyForDeref(_) => stored(tcx, body, statics, names, assign.0, at, 0),
             _ => None,
         },
         Some(_) => None,
-        None => call_consumer(tcx, body, at, None),
+        None => call_consumer(tcx, body, names, at, None),
     }
 }
 
@@ -65,7 +65,7 @@ fn aggregate<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option
 }
 
 /// Where a value stored into `place` at `at` goes.
-fn stored<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, rustc_hir::def_id::DefId>, place: Place<'tcx>, at: Location, depth: usize) -> Option<Consumer> {
+fn stored<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, rustc_hir::def_id::DefId>, names: &BTreeMap<Local, String>, place: Place<'tcx>, at: Location, depth: usize) -> Option<Consumer> {
     if let Some(&def) = statics.get(&place.local).filter(|_| !place.projection.is_empty()) { return Some(Consumer::Static { def, name: tcx.def_path_str(def) }); }
     if place.local == rustc_middle::mir::RETURN_PLACE { return Some(Consumer::Caller); }
     // (Only a compiler temporary's single slot is followed: a binding the
@@ -102,7 +102,7 @@ fn stored<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, 
                 Rvalue::Aggregate(..) => aggregate(tcx, body, here),
                 // (A reborrow of it, or a borrow of the temporary, passes the
                 // value on: where that reference goes.)
-                Rvalue::Use(_) | Rvalue::Cast(..) | Rvalue::Ref(..) | Rvalue::CopyForDeref(_) => stored(tcx, body, statics, assign.0, here, depth + 1),
+                Rvalue::Use(_) | Rvalue::Cast(..) | Rvalue::Ref(..) | Rvalue::CopyForDeref(_) => stored(tcx, body, statics, names, assign.0, here, depth + 1),
                 _ => None,
             };
         }
@@ -111,7 +111,7 @@ fn stored<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, 
         match &terminator.kind {
             TerminatorKind::SwitchInt { discr, .. } if reads(discr) => return Some(Consumer::Operand("condition")),
             TerminatorKind::Assert { cond, .. } if reads(cond) => return Some(Consumer::Operand("condition")),
-            TerminatorKind::Call { func, args, .. } if reads(func) || args.iter().any(|a| reads(&a.node)) => return call_consumer(tcx, body, here, Some(local)),
+            TerminatorKind::Call { func, args, .. } if reads(func) || args.iter().any(|a| reads(&a.node)) => return call_consumer(tcx, body, names, here, Some(local)),
             TerminatorKind::Goto { target } => location = Location { block: *target, statement_index: 0 },
             TerminatorKind::Call { target: Some(target), .. } | TerminatorKind::Drop { target, .. } | TerminatorKind::Assert { target, .. } =>
                 location = Location { block: *target, statement_index: 0 },
@@ -123,7 +123,7 @@ fn stored<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, statics: &BTreeMap<Local, 
 
 /// The call at `at` a value is passed to (`local`'s, or the transfer's
 /// own operand there).
-fn call_consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, local: Option<Local>) -> Option<Consumer> {
+fn call_consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, names: &BTreeMap<Local, String>, at: Location, local: Option<Local>) -> Option<Consumer> {
     let TerminatorKind::Call { func, call_source, .. } = &body.basic_blocks.get(at.block)?.terminator().kind else {
         return match &body[at.block].terminator().kind {
             TerminatorKind::SwitchInt { .. } | TerminatorKind::Assert { .. } => Some(Consumer::Operand("condition")),
@@ -139,7 +139,7 @@ fn call_consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, local
     if let Some(tag) = call_protocol(tcx, func) {
         return Some(if tag == "try" { Consumer::Operand("try") } else { Consumer::Protocol(tag) });
     }
-    written_callee_at(tcx, body, at).map(|name| Consumer::Call(name.trim_matches('`').to_owned()))
+    written_callee_at(tcx, body, at, names).map(|name| Consumer::Call(name.trim_matches('`').to_owned()))
 }
 
 #[derive(Clone, Debug)]

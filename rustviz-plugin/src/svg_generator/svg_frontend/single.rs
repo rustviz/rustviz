@@ -5695,6 +5695,15 @@ fn model_arrow_events(
                     if let Some(c) = &construct { f.operator_phrase = Some(c.clone()); }
                     construct
                 }
+                // (fubatch1 item 9, D19: into an operator the logo names by
+                // its symbol, "The + operator", the arrow names the
+                // expression as written, `s + "!"`, never a call "+".)
+                (Arrow::Move { .. } | Arrow::Copy { .. }, ResourceTy::Value(ResourceAccessPoint::Function(_))) => recs.iter()
+                    .find_map(|r| r.at.iter().chain(r.consumer.iter())
+                        .find_map(|at| body.model.written_calls.get(at).map(|w| (r.consumer.as_ref().is_none_or(|c| c == at), w))))
+                    .filter(|&(consumed_here, _)| consumed_here)
+                    .and_then(|(_, w)| crate::facts::draw_model::operator_written(w))
+                    .map(|e| format!("the expression `{e}`")),
                 _ => None,
             };
             if let ResourceTy::Value(ResourceAccessPoint::Function(f)) = &mut from_base {
@@ -6550,7 +6559,11 @@ fn model_arrow_events(
                             // h.r holds …" hedge, which doubts a known loan.)
                             let region = ends.iter().find_map(|end| end.why.iter().find_map(|w| match w {
                                 crate::facts::draw_model::EndWhy::Region(r) => Some(r.clone()), _ => None }));
-                            let region_title = region.filter(|_| region_only && !definite).map(|region| {
+                            // (fubatch1: the region holder is the arrow's own
+                            // holder; another's lifetime, `outer` for `other`'s
+                            // arrow, would mix two holders in one sentence.)
+                            let region_title = region.filter(|r| region_only && !definite
+                                && from_name.split(['.', '[']).next() == Some(r.as_str())).map(|region| {
                                 let (r, f, l) = (styled_name_html(&region), styled_name_html(&from_name), styled_name_html(&to.name()));
                                 format!("The borrow checker kept {l} borrowed until {r}'s last use, because {r}'s single lifetime also covered the reference {f} held before. That borrow ends here; it no longer restricts access to {l}")
                             });
@@ -8143,10 +8156,13 @@ fn stroke_cell<'a>(
     if moved_inside.is_some() { return moved_inside; }
     // (rtfix1 F3: a loop's closing brace leaves only by the back edge to
     // the loop's head; the line below it is the paths that leave the loop,
-    // `break` and the `for` loop's `None`, which come into the next row:
+    // `break`, the `for` loop's `None`, the `while` loop's false test,
+    // which come into the next row:
     // their state, never the one going round, `target` still `None` there
     // though the `break` path stored `Some(w)`.)
-    if body.loop_heads.values().any(|(end, _)| *end == row) {
+    // (fubatch1 item 3: every loop control can leave, a `while`'s false
+    // test and a `loop`'s `break` as a `for`'s `None`.)
+    if body.model.loop_ends.contains(&row) {
         let after_loop = place.cell_before.range((leg.to_owned(), row + 1)..).next()
             .filter(|((l, _), _)| l == leg)
             .and_then(|(_, &point)| table.row_plan_cell(body.function, col, point)).filter(|&o| matches_state(o));
@@ -12862,9 +12878,16 @@ impl<'a> Ctx<'a> {
                         let dest = if *passed { format!("the closure passed to {dest}") }
                             else if raw_dest.starts_with('(') { format!("the closure {dest}") }
                             else { format!("closure {dest}") };
+                        // (fubatch1 item 6: every drop stated. A capture the
+                        // closure's body never takes out, `move || v.push(1)`,
+                        // is dropped with the closure, wherever the callee
+                        // drops it, `teaching::capture_kept` by MIR.)
+                        let kept = *passed && self.body.teaching.dropped_with_closure.contains(&(name.clone(), b.row));
                         lines.push(if self.rap.is_ref() {
                             let how = if self.rap.is_mutref() { "mutable" } else { "shared" };
                             format!("{n}'s {how} reference is moved into {dest}; the data it points to is not moved")
+                        } else if kept {
+                            format!("{n}'s {res} is moved into {dest}. The closure owns it now, so it is dropped when the closure is dropped")
                         } else { format!("{n}'s {res} is moved into {dest}") });
                     } else if let Some((fates, timing)) = self.body.teaching.calls.get(&(name.clone(), b.row)) {
                         lines.push(hm::event_dot_closure_call_once(name, Some(fates), *timing));
@@ -13617,6 +13640,11 @@ impl<'a> Ctx<'a> {
                                 format!("{borrowed} is {how} borrowed by {what}; the reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference")
                             } else if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
                                 else if self.interior_or_generic() { format!("{borrowed} is {how} borrowed by {what}; {}", hm::shared_borrow_interior_clause(&n)) }
+                                // (fubatch1 item 5: a shared reborrow of the data
+                                // behind a shared reference, `&v[0]` with `v: &[T]`,
+                                // restricts that data, not the reference: `v` can
+                                // still be read and given another reference.)
+                                else if self.rap.is_ref() && !self.rap.is_mutref() && through { format!("{borrowed} is {how} borrowed by {what}") }
                                 else { format!("{borrowed} is {how} borrowed by {what}; {n} is read-only while the borrow is live") };
                             let sk = match p {
                                 Protocol::Call => StmtKind::LendTo { place: name.clone(), call: Some(name.clone()), through: self.rap.is_ref() && through },
@@ -15239,7 +15267,7 @@ impl<'a> Ctx<'a> {
                         // was given another reference since, `old = &*r; r = &mut
                         // y;`: what ends is the borrow through r's previous
                         // reference, not one of what r holds now.)
-                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| h.live || h.proven) {
+                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| (h.live || h.proven) && !h.rewritten) {
                             if let Some((r, info)) = info.and_then(|i| Some((i.lender.strip_prefix('*')?, i)))
                                 .filter(|(r, _)| !r.contains(['.', '[', '*', '(']))
                             {
@@ -15297,7 +15325,7 @@ impl<'a> Ctx<'a> {
                                 }
                             }
                         }
-                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| h.live || h.proven) {
+                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| (h.live || h.proven) && !h.rewritten) {
                             if let Some(lender) = info.map(|info| info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                 Some(Lender::Column(l @ Endpoint::Place(_))) => styled_name_html(self.body.model.endpoint_wording(l)),
                                 Some(Lender::Deref(l @ Endpoint::Place(_))) => crate::facts::place_wording::data_behind(&styled_name_html(self.body.model.endpoint_wording(l))),
@@ -17895,6 +17923,16 @@ fn render_with(
                         || (all_chain && (line.starts_with("If ") || meta.qualifiers.iter().any(|q| matches!(q, PathQualifier::Phrase { plain_key, .. } if plain_key.starts_with("If ")))))
                     { continue; }
                     if let Some(q) = &unbound_scope_qual {
+                        // (fubatch1 item 7: every drop stated. The binding was
+                        // bound under the condition the qualifier names, and
+                        // MIR drops it on this path, `Drop(x)` on the edge
+                        // where a later part fails: its resource is dropped.)
+                        let bare = rendered_line(line, meta);
+                        if bare.trim_end_matches('.').ends_with("goes out of scope")
+                            && b.drops.iter().any(|d| !d.at_reassign && d.how == crate::facts::DropHow::Drops)
+                        {
+                            meta.flatten_into(line, format!("{}. Its resource is dropped.", bare.trim_end_matches('.')));
+                        }
                         if meta.qualifiers.is_empty() {
                             meta.qualifiers.push(q.clone());
                             meta.suffix_qualifier = false;
@@ -20510,6 +20548,10 @@ fn render_with(
         // else in the margin.
         for &(row, cause) in &body.checked_joins {
             let Some((display_row, _)) = y_of(row) else { continue };
+            // (fubatch1 item 10: a row whose partly-dead note already says
+            // its code never runs for the same reason, and that the borrow
+            // checker still checks it: one sentence, not two that overlap.)
+            if body.partly_dead.iter().any(|region| region.rows.0 == row && region.cause == cause) { continue; }
             let note = crate::svg_generator::hover_messages::note_checked_join(dead_why(cause, &source_to_panel));
             let mut columns: BTreeMap<u64, usize> = BTreeMap::new();
             for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index && d.row == display_row) {

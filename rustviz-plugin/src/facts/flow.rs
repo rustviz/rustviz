@@ -45,6 +45,12 @@ pub(crate) enum DefKind {
     Clobber,
     /// `SetDiscriminant` or inline assembly output: an unknown store.
     Opaque,
+    /// fubatch1 item 1: a store through a mutable reference that
+    /// definitely points to the place (`slot_writes`): `*p = value` (its
+    /// statement's right-hand side), or on a call's return edge
+    /// `mem::swap`'s other slot's old value or `mem::replace`'s argument
+    /// (`Def::from`).
+    Through,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +58,8 @@ struct Def<'tcx> {
     place: Place<'tcx>,
     at: Location,
     kind: DefKind,
+    /// A `Through` store's source.
+    from: super::slot_writes::WriteFrom<'tcx>,
 }
 
 /// A reaching definition and the later stores into parts of its place
@@ -507,7 +515,14 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let mut defs = Vec::new();
         let mut made: BTreeMap<Location, Vec<usize>> = BTreeMap::new();
         let mut returns = BTreeMap::new();
-        let push = |defs: &mut Vec<Def<'tcx>>, place: Place<'tcx>, at, kind| { defs.push(Def { place, at, kind }); defs.len() - 1 };
+        let push = |defs: &mut Vec<Def<'tcx>>, place: Place<'tcx>, at, kind| {
+            defs.push(Def { place, at, kind, from: super::slot_writes::WriteFrom::Rvalue }); defs.len() - 1
+        };
+        // (fubatch1 item 1: a write through a reference that definitely
+        // points to one slot stores into that slot; it doesn't clobber it.)
+        let slot_writes = super::slot_writes::slot_writes(tcx, body);
+        let precise = |at: Location, clobbered: &Place<'tcx>| slot_writes.at(at).iter()
+            .any(|w| w.reference && encloses(clobbered, &w.slot));
         // The blocks that run, by the same edges as the fixed point.
         let mut runs = BTreeSet::new();
         let successors = |block: BasicBlock| -> Vec<BasicBlock> {
@@ -545,15 +560,29 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     }
                     _ => {}
                 }
-                for &p in writes.and_then(|w| w.get(&at)).into_iter().flatten() {
+                for &p in writes.and_then(|w| w.get(&at)).into_iter().flatten().filter(|p| !precise(at, p)) {
                     here.push(push(&mut defs, p, at, DefKind::Clobber));
+                }
+                if writes.is_some() {
+                    for w in slot_writes.at(at).iter().filter(|w| w.reference) {
+                        here.push(push(&mut defs, w.slot, at, DefKind::Through));
+                    }
                 }
                 if !here.is_empty() { made.insert(at, here); }
             }
             let at = body.terminator_loc(block);
-            for &p in writes.and_then(|w| w.get(&at)).into_iter().flatten() {
+            for &p in writes.and_then(|w| w.get(&at)).into_iter().flatten().filter(|p| !precise(at, p)) {
                 let def = push(&mut defs, p, at, DefKind::Clobber);
                 made.entry(at).or_default().push(def);
+            }
+            // (A swap's or a replace's slots are stored on the call's
+            // return edge, the only one that runs: from the values before
+            // the call.)
+            if writes.is_some() {
+                for w in slot_writes.at(at).iter().filter(|w| w.reference) {
+                    defs.push(Def { place: w.slot, at, kind: DefKind::Through, from: w.from });
+                    made.entry(at).or_default().push(defs.len() - 1);
+                }
             }
             match &data.terminator().kind {
                 TerminatorKind::Call { destination, target: Some(_), .. } if reference_deref(tcx, body, *destination).is_none() => {
@@ -835,6 +864,21 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             DefKind::Opaque => return Provenance::unknown(Unknown::Opaque(at)),
             DefKind::CallReturn => return traced(Origin::CallResult { call: at, projection: rest.to_vec() }),
             DefKind::Assign => {}
+            DefKind::Through => match def.from {
+                super::slot_writes::WriteFrom::Rvalue => {}
+                // (The other slot's value before the call: `at` is the call.)
+                super::slot_writes::WriteFrom::Slot(other) => return self.value(other.project_deeper(rest, self.tcx), at, stop),
+                super::slot_writes::WriteFrom::Argument(i) => {
+                    let TerminatorKind::Call { args, .. } = &self.body.basic_blocks[at.block].terminator().kind
+                        else { return Provenance::unknown(Unknown::Opaque(at)) };
+                    return match args.get(i).map(|a| &a.node) {
+                        Some(Operand::Copy(p)) => self.value(p.project_deeper(rest, self.tcx), at, stop).map(|t| t.copied = true),
+                        Some(Operand::Move(p)) => self.value(p.project_deeper(rest, self.tcx), at, stop),
+                        Some(Operand::Constant(_)) if rest.is_empty() => traced(Origin::Constant { at }),
+                        _ => Provenance::unknown(Unknown::Projection(at)),
+                    };
+                }
+            },
         }
         let Some(StatementKind::Assign(assign)) = self.body.basic_blocks[at.block].statements.get(at.statement_index).map(|s| &s.kind)
             else { return Provenance::unknown(Unknown::Opaque(at)) };

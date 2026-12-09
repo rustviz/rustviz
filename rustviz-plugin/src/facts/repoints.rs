@@ -27,6 +27,28 @@ pub(super) fn addressed_slots<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec
         .collect()
 }
 
+/// fubatch1 item 1: where each slot's address is taken (`addressed_slots`),
+/// with the blocks a path from there can reach: before its address is
+/// taken, nothing but the slot's own name can write it.
+pub(super) fn address_reach<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<(Place<'tcx>, Location, BTreeSet<rustc_middle::mir::BasicBlock>)> {
+    use rustc_middle::mir::{BorrowKind, Rvalue};
+    let mut out = Vec::new();
+    for (block, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
+        for (statement_index, statement) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(write) = &statement.kind else { continue };
+            let (Rvalue::Ref(_, BorrowKind::Mut { .. }, place) | Rvalue::RawPtr(_, place)) = write.1 else { continue };
+            if place.is_indirect() { continue; }
+            let mut reach = BTreeSet::new();
+            let mut work: Vec<_> = data.terminator().successors().collect();
+            while let Some(next) = work.pop() {
+                if reach.insert(next) { work.extend(body.basic_blocks[next].terminator().successors()); }
+            }
+            out.push((tcx.erase_and_anonymize_regions(place), Location { block, statement_index }, reach));
+        }
+    }
+    out
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Incoming {
     pub sites: BTreeSet<Occurrence>,
@@ -48,12 +70,16 @@ pub(super) struct IncomingStores<'a, 'tcx> {
     pub body: &'a Body<'tcx>,
     pub preds: BTreeMap<Location, Vec<Location>>,
     pub addressed: Vec<Place<'tcx>>,
-    pub swaps: BTreeMap<Location, [Place<'tcx>; 2]>,
+    /// `address_reach`.
+    pub address_reach: Vec<(Place<'tcx>, Location, BTreeSet<rustc_middle::mir::BasicBlock>)>,
+    /// fubatch1 item 1: the stores through a mutable reference that
+    /// definitely points to one slot (`slot_writes`): `*p = value`, and a
+    /// `mem::swap`'s or `mem::replace`'s slots on the call's return edge.
+    pub writes: super::slot_writes::SlotWrites<'tcx>,
     pub moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
     /// `definitions` of each (normalized) slot, at every location with
     /// predecessors: a pure function of the fields above, asked for once
-    /// per row and column (`DirectHolders::occupancy`). `add_swap` clears
-    /// it, as `swaps` is the one field that changes once it is built.
+    /// per row and column (`DirectHolders::occupancy`).
     /// (Only `get`/`insert`: never iterated, so its order can't reach the
     /// output.)
     pub memo: std::cell::RefCell<std::collections::HashMap<Place<'tcx>, std::rc::Rc<HashMap<Location, Incoming>>>>,
@@ -76,24 +102,36 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                 preds.entry(next.start_location()).or_default().push(terminator);
             }
         }
-        Self { tcx, body, preds, addressed: addressed_slots(tcx, body), swaps: BTreeMap::new(), moves, memo: Default::default() }
+        let writes = super::slot_writes::slot_writes(tcx, body);
+        Self { tcx, body, preds, addressed: addressed_slots(tcx, body), address_reach: address_reach(tcx, body), writes, moves, memo: Default::default() }
     }
 
-    /// Record a `mem::swap` call's two slots. What reaches a slot changes
-    /// with it, so the memoized `definitions` are dropped.
-    pub(super) fn add_swap(&mut self, at: Location, slots: [Place<'tcx>; 2]) {
-        self.swaps.insert(at, slots);
-        self.memo.get_mut().clear();
+    /// The two slots of the `mem::swap` call at `at`.
+    pub(super) fn swap_at(&self, at: Location) -> Option<[Place<'tcx>; 2]> {
+        self.writes.swaps().into_iter().find(|(here, _)| *here == at).map(|(_, slots)| slots)
     }
 
-    /// A normal swap return defines the destination from the *pre-call*
-    /// value in the other slot, including a subplace of an aggregate.
-    pub(super) fn swap_source(&self, at: Location, slot: Place<'tcx>) -> Option<Place<'tcx>> {
-        let &[left, right] = self.swaps.get(&at)?;
-        [(left, right), (right, left)].into_iter().find_map(|(dst, src)| {
-            super::places::place_under(slot, dst)
-                .then(|| src.project_deeper(&slot.projection[dst.projection.len()..], self.tcx))
-        })
+    /// The slot write at `at` that stores (all of) `slot`.
+    pub(super) fn write_of(&self, at: Location, slot: Place<'tcx>) -> Option<&super::slot_writes::SlotWrite<'tcx>> {
+        self.writes.at(at).iter().find(|w| super::places::place_under(slot, w.slot))
+    }
+
+    /// A call's slot write on its normal return edge defines `slot` from
+    /// the *pre-call* value in the other slot (a swap, including a subplace
+    /// of an aggregate) or from the call's argument (a replace): that
+    /// place, or `Some(None)` where the argument is a constant.
+    pub(super) fn write_source(&self, at: Location, slot: Place<'tcx>) -> Option<Option<Place<'tcx>>> {
+        use super::slot_writes::WriteFrom;
+        let write = self.write_of(at, slot)?;
+        let rest = &slot.projection[write.slot.projection.len()..];
+        match write.from {
+            WriteFrom::Slot(other) => Some(Some(other.project_deeper(rest, self.tcx))),
+            WriteFrom::Argument(i) => {
+                let TerminatorKind::Call { args, .. } = &self.body[at.block].terminator().kind else { return Some(None) };
+                Some(args.get(i).and_then(|a| a.node.place()).map(|p| p.project_deeper(rest, self.tcx)))
+            }
+            WriteFrom::Rvalue => None,
+        }
     }
 
     /// Normalize fixed array coordinates, including indices whose reaching
@@ -213,7 +251,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
 
     /// What one incoming edge `at -> next` contributes to `slot`'s definitions.
     fn edge(&self, slot: Place<'tcx>, at: Location, next: Location) -> Edge {
-        let Self { tcx, body, addressed, moves, swaps, .. } = self;
+        let Self { tcx, body, address_reach, moves, writes, .. } = self;
         let tcx = *tcx;
         let under = super::places::place_under;
         let defines = |at, dst: Place<'tcx>| dst.local == slot.local
@@ -222,10 +260,25 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
             place.local == slot.local && !place.is_indirect()
                 && rustc_borrowck::consumers::places_conflict(tcx, body, place, slot, rustc_borrowck::consumers::PlaceConflictBias::Overlap)
         };
-        let exposed = addressed.iter().copied().any(overlaps);
+        // (Only where a path from the address being taken reaches this
+        // edge: a call before it can't write the slot.)
+        let exposed = address_reach.iter().any(|(place, taken, reach)| overlaps(*place)
+            && (reach.contains(&at.block) || taken.block == at.block && taken.statement_index < at.statement_index));
                 let data = &body[at.block];
                 let def = if let Some(st) = data.statements.get(at.statement_index) {
                     match &st.kind {
+                        // (fubatch1 item 1: a store through a reference that
+                        // definitely points to this slot defines it; one
+                        // into another slot doesn't touch it.)
+                        StatementKind::Assign(_) if !self.writes.at(at).is_empty() => {
+                            if self.write_of(at, slot).is_some() {
+                                Some(None)
+                            } else if self.writes.at(at).iter().any(|w| overlaps(w.slot)) {
+                                return Edge::Unknown;
+                            } else {
+                                None
+                            }
+                        }
                         StatementKind::Assign(write) if defines(at, write.0) => Some(None),
                         StatementKind::Assign(write) if overlaps(write.0)
                             && self.slot_before(at, write.0).is_none() => {
@@ -252,10 +305,10 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                         TerminatorKind::Call { destination, target: Some(target), .. }
                             if target.start_location() == next && defines(at, destination) => Some(Some(next)),
                         TerminatorKind::Call { target: Some(target), .. }
-                            if target.start_location() == next && swaps.contains_key(&at) => {
-                            if self.swap_source(at, slot).is_some() {
+                            if target.start_location() == next && !writes.at(at).is_empty() => {
+                            if self.write_of(at, slot).is_some() {
                                 Some(Some(next))
-                            } else if swaps[&at].iter().copied().any(overlaps) {
+                            } else if writes.at(at).iter().any(|w| overlaps(w.slot)) {
                                 return Edge::Unknown;
                             } else {
                                 None

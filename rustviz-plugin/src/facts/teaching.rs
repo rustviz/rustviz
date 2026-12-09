@@ -15,6 +15,12 @@ use crate::svg_generator::data::CapturedFate;
 #[derive(Default)]
 pub(crate) struct TeachingEffects {
     pub captures: BTreeMap<(String, usize), (String, bool)>,
+    /// fubatch1 item 6: the by-value captures (by source name and row) of
+    /// a closure passed to a call whose resource the closure keeps until
+    /// it is dropped: its type needs drop, and the closure's body never
+    /// moves it out, writes it, or hands a `&mut` of it to a call that can
+    /// take it out (`mem::take`, `Option::take`, a function of this crate).
+    pub dropped_with_closure: BTreeSet<(String, usize)>,
     /// The same for a Copy value a `move` closure captures (a copy).
     pub copy_captures: BTreeMap<(String, usize), (String, bool)>,
     /// A closure called by value: each by-value capture's fate in the
@@ -135,6 +141,84 @@ fn is_refmut(tcx: TyCtxt<'_>, ty: rustc_middle::ty::Ty<'_>) -> bool {
     ty.ty_adt_def().is_some_and(|def| tcx.is_diagnostic_item(Symbol::intern("RefCellRefMut"), def.did()))
 }
 
+/// fubatch1 item 6: whether a closure body keeps its by-value capture
+/// `alias` (an environment field) until the closure is dropped: its type
+/// needs drop, and every use of it in the body only reads it (a copy, a
+/// shared borrow of a type without interior mutability) or lends it
+/// mutably to a call of another crate that can't take it out: one whose
+/// result can't hold the borrowed type (`Vec::push`, `String::push_str`;
+/// not `mem::take`, `mem::replace`, `Option::take`) and that gets no other
+/// `&mut` of it (`mem::swap`). Anything else, a move, a write, a drop in
+/// the body, a call of this crate's own function, says nothing.
+fn capture_kept<'tcx>(tcx: TyCtxt<'tcx>, child: &Body<'tcx>, alias: Place<'tcx>) -> bool {
+    use rustc_middle::mir::BorrowKind;
+    let env = child.typing_env(tcx);
+    let erase = |ty| tcx.erase_and_anonymize_regions(ty);
+    if !erase(alias.ty(child, tcx).ty).needs_drop(tcx, env) { return false; }
+    let under = |p: Place<'tcx>| super::places::place_under(p, alias)
+        && !p.projection[alias.projection.len()..].contains(&ProjectionElem::Deref);
+    // The temporaries holding a `&mut` of the capture, and each one's pointee type.
+    let mut lent: BTreeMap<rustc_middle::mir::Local, rustc_middle::ty::Ty<'tcx>> = BTreeMap::new();
+    let blocks: Vec<_> = child.basic_blocks.iter().filter(|b| !b.is_cleanup).collect();
+    // (Reborrows of a lent temporary, `&mut (*_t)`, are lent too: to a fixed point.)
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for data in &blocks {
+            for stmt in &data.statements {
+                let StatementKind::Assign(a) = &stmt.kind else { continue };
+                let Rvalue::Ref(_, BorrowKind::Mut { .. }, p) = a.1 else { continue };
+                let through_lent = p.projection.first() == Some(&ProjectionElem::Deref) && lent.contains_key(&p.local);
+                if (under(p) || through_lent) && a.0.projection.is_empty() && !lent.contains_key(&a.0.local) {
+                    lent.insert(a.0.local, erase(p.ty(child, tcx).ty));
+                    changed = true;
+                }
+            }
+        }
+    }
+    let mentions = |op: &Operand<'tcx>| op.place().is_some_and(|p| under(p) || lent.contains_key(&p.local));
+    for data in &blocks {
+        for stmt in &data.statements {
+            match &stmt.kind {
+                StatementKind::Assign(a) => {
+                    if under(a.0) { return false; }
+                    if lent.contains_key(&a.0.local) && a.0.projection.is_empty() { continue; }
+                    match &a.1 {
+                        Rvalue::Use(Operand::Move(p)) if under(*p) => return false,
+                        Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) if lent.contains_key(&p.local) => return false,
+                        Rvalue::Ref(_, BorrowKind::Shared, p) if under(*p)
+                            && !erase(p.ty(child, tcx).ty).is_freeze(tcx, env) => return false,
+                        Rvalue::Ref(_, BorrowKind::Mut { .. }, p) if under(*p) => return false,
+                        Rvalue::Aggregate(_, ops) if ops.iter().any(|op| matches!(op, Operand::Move(p) if under(*p)) || mentions(op) && op.place().is_some_and(|p| lent.contains_key(&p.local))) => return false,
+                        Rvalue::RawPtr(_, p) if under(*p) => return false,
+                        _ => {}
+                    }
+                }
+                StatementKind::SetDiscriminant { place, .. } if under(**place) => return false,
+                _ => {}
+            }
+        }
+        match &data.terminator().kind {
+            TerminatorKind::Drop { place, .. } if under(*place) || super::places::place_under(alias, *place) => return false,
+            TerminatorKind::Call { func, args, destination, .. } => {
+                if under(*destination) { return false; }
+                if args.iter().any(|a| matches!(&a.node, Operand::Move(p) if under(*p))) { return false; }
+                let pointees: Vec<_> = args.iter().filter_map(|a| a.node.place()).filter_map(|p| lent.get(&p.local)).collect();
+                if pointees.is_empty() { continue; }
+                let Some((def, generic)) = func.const_fn_def() else { return false };
+                if def.is_local() { return false; }
+                let sig = tcx.instantiate_bound_regions_with_erased(tcx.fn_sig(def).instantiate(tcx, generic));
+                let output = erase(sig.output());
+                let mutable_inputs = sig.inputs().iter().filter(|t| t.is_mutable_ptr()).count();
+                if mutable_inputs > 1 || pointees.iter().any(|&&ty| output.walk().any(|g| g.as_type() == Some(ty))) { return false; }
+            }
+            TerminatorKind::InlineAsm { .. } => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bindings: &crate::expr_visitor_utils::BindingNameCache) -> TeachingEffects {
     let mut out = TeachingEffects::default();
     let names = super::places::Names::new(tcx, body, bindings);
@@ -168,6 +252,7 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                 Some((crate::facts::draw_model::callee_name(tcx, func, *fn_span)?, true))
             })
         });
+        let passed = target.as_ref().is_some_and(|(_, passed)| *passed);
         if let Some(target) = target {
             match cap.transfer {
                 super::call_relationships::CaptureTransfer::Move => { out.captures.insert((source.clone(), cap.row), target); }
@@ -178,6 +263,12 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         let Some(id) = cap.closure.as_local() else { continue };
         let child = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
         let child_names = super::places::Names::new(tcx, child, bindings);
+        if cap.transfer == super::call_relationships::CaptureTransfer::Move && passed {
+            let keeps = child_names.aliases.iter().find(|(alias, _, kind)| *kind == super::places::Capture::ByValue
+                && alias.projection.iter().find_map(|p| match p { ProjectionElem::Field(f, _) => Some(f.index()), _ => None }) == Some(cap.field))
+                .is_some_and(|(alias, _, _)| capture_kept(tcx, child, *alias));
+            if keeps { out.dropped_with_closure.insert((source.clone(), cap.row)); }
+        }
         for (alias, _, kind) in &child_names.aliases {
             // The environment field is the upvar index, not a source name.
             if !alias.projection.iter().find_map(|p| match p {

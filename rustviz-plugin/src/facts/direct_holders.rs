@@ -329,9 +329,14 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                 continue;
             };
             if let Some(next) = site.successor {
-                if let Some(source) = self.stores.swap_source(at, slot) {
+                if let Some(source) = self.stores.write_source(at, slot) {
+                    // (A swap's or a replace's store: the other slot's value
+                    // before the call, or the argument.)
                     out.through_swap = true;
-                    work.push((at, source, None, path));
+                    match source {
+                        Some(source) => work.push((at, source, None, path)),
+                        None => out.unknown |= value_path,
+                    }
                     continue;
                 }
                 if !value_path {
@@ -358,7 +363,10 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
             }
             let StatementKind::Assign(pair) = &body[at.block].statements[at.statement_index].kind else { continue };
             let (dst, value) = &**pair;
-            let suffix = &slot.projection[dst.projection.len()..];
+            // (A store through a reference into this slot, `*p = value`:
+            // the slot it definitely points to is the one written.)
+            let written = self.stores.write_of(at, slot).map_or(dst.projection.len(), |w| w.slot.projection.len());
+            let suffix = &slot.projection[written..];
             let reborrow = match value {
                 Rvalue::Ref(_, _, borrowed) if suffix.is_empty() => {
                     borrowed.projection.iter().position(|p| p == ProjectionElem::Deref).and_then(|n| {
