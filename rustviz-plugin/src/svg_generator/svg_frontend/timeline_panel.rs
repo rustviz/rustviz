@@ -2150,6 +2150,7 @@ impl ArrowLanes {
             }
         }
 
+        self.assign_row_tracks(&mut items, dots);
         self.rows_back(&mut items, dots);
 
         // #1299: results to the caller on one row, one below the other.
@@ -2290,6 +2291,171 @@ impl ArrowLanes {
         placed.into_iter().map(|it| (it.key, it.y)).collect()
     }
 
+    /// Whether `items[i]`, an arrow whose two dots are on the row at `y`,
+    /// may be drawn along that row (`rows_back`'s test): nothing of the
+    /// row lies along its stretch (`level(j)` says whether item `j` is
+    /// on the row), no other arrow meets one of its dots, no dot lies
+    /// between its ends, it grazes no dot, and no arrow of its line runs
+    /// on a path exclusive of its own.
+    fn may_take_row(&self, items: &[LaneItem], i: usize, y: i64, dots: &DotPositions, level: &dyn Fn(usize) -> bool) -> bool {
+        let it = &items[i];
+        let Some((_, to, from)) = it.ends else { return false };
+        let own_dot = |x: f64| (x - to).abs() < 0.5 || (x - from).abs() < 0.5;
+        let in_way = items.iter().enumerate().any(|(j, o)| j != i && (
+            // (Along its stretch on the row, its dots' clearance included.)
+            level(j) && o.lo < it.hi + DOT_CLEARANCE && o.hi > it.lo - DOT_CLEARANCE
+            // (Or at one of its dots, wherever it runs.)
+            || o.ends.is_some_and(|(dot_y, oto, ofrom)| dot_y == y && (own_dot(oto) || own_dot(ofrom)))));
+        let hops = dots.iter().any(|&(dx, dy)| dy == y && (dx as f64) > it.lo + 0.5 && (dx as f64) < it.hi - 0.5 && !own_dot(dx as f64));
+        let other_arm = items.iter().any(|o| o.key != it.key && o.key.1 == it.key.1 && exclusive_paths(it.key.0, o.key.0));
+        !(in_way || hops || other_arm || grazes_dot(it, y, dots))
+    }
+
+    /// pol2: the tracks of a line's arrows whose two dots are on its event
+    /// row (nrfix5's follow-up 3: which of them stays on the row is a
+    /// track assignment, not an order; arrows with a dot on a fork's port,
+    /// off the row, keep nrfix5's `row_order`). Of the arrows of a line
+    /// that run in one body (`ArrowInstance::exec`), each order is tried: its
+    /// first takes the row if the line's first track is theirs, each later
+    /// one too where it may (`may_take_row`, as `rows_back` would bring it
+    /// back), and the others the line's whole-row dips, shallowest first,
+    /// the lowest left empty. The cheapest is kept, by:
+    /// 1. the arrow that runs first on the row (nrfix5) drawn level, where
+    ///    it passes no dot there (where it would, a hop, or a fold back
+    ///    over the other end of an arrow sharing its dot, this counts for
+    ///    nothing);
+    /// 2. the dots its arrows pass (D56: an arrow hops only dots, so a
+    ///    dot under a shaft is a hop), and the crossings, where an arrow
+    ///    dipping deeper leaves a dot under a shallower one's track, each
+    ///    as two hops (a hop still reads as one arrow; two shafts
+    ///    crossing, as two arrows that may have swapped), a fold back (an
+    ///    arrow on the row over the other dot of one that leaves one of
+    ///    its dots below it: the Book's fan into one dot keeps the
+    ///    narrowest on the row, D81.1) as two more, and two heads coming
+    ///    up into one dot from below, as one;
+    /// 3. the fewest arrows dipping, then the least depth;
+    /// 4. the tracks as the line's order gave them.
+    ///
+    /// The fan into one dot keeps the narrowest on the row (the Book's
+    /// convention, c4_06): a wider one would pass its dot. Lines with
+    /// arrows on paths exclusive of each other keep a row each (design
+    /// Q1), and bundles (D50) are placed as blocks, so neither is here.
+    fn assign_row_tracks(&mut self, items: &mut [LaneItem], dots: &DotPositions) {
+        let mut lines: BTreeMap<(i64, usize), Vec<usize>> = BTreeMap::new();
+        for (i, it) in items.iter().enumerate() {
+            let line_y = match it.kind {
+                LaneKind::WholeRows { line_y, dip } if dip > 0 && it.y == line_y + dip => line_y,
+                LaneKind::Movable { base, .. } if base == it.y => base,
+                _ => continue,
+            };
+            let on_row = self.ends.get(&it.key).is_some_and(|&((_, head_y), (_, tail_y), row)| {
+                row == line_y && head_y == line_y && tail_y == line_y
+            });
+            if on_row && it.ends.is_some_and(|(dot_y, to, from)| dot_y == line_y && (to - from).abs() > 0.5)
+                && bundle_of(it.key.0).is_none() {
+                lines.entry((line_y, it.key.1)).or_default().push(i);
+            }
+        }
+        let exec = |id: usize| ARROW_EXEC.with(|t| t.borrow().get(&id).and_then(|k| Some((k.body, k.exec?))));
+        for ((line_y, _), group) in lines {
+            if group.len() < 2 || group.len() > 6 {
+                continue;
+            }
+            let execs: Vec<_> = group.iter().map(|&i| exec(items[i].key.0)).collect();
+            let Some(Some((body, _))) = execs.first().copied() else { continue };
+            if execs.iter().any(|e| e.is_none_or(|(b, _)| b != body))
+                || group.iter().any(|&a| group.iter().any(|&b| a != b && exclusive_paths(items[a].key.0, items[b].key.0))) {
+                continue;
+            }
+            let first = (0..group.len()).min_by_key(|&k| execs[k].map(|(_, e)| e)).unwrap_or(0);
+            let dip_of = |it: &LaneItem| it.y - line_y;
+            let now: Vec<i64> = group.iter().map(|&i| dip_of(&items[i])).collect();
+            let slot = now.contains(&0);
+            let mut deeper: Vec<i64> = now.iter().copied().filter(|&d| d > 0).collect();
+            deeper.sort();
+            let in_group = |j: usize| group.iter().position(|&g| g == j);
+            // The dots a track passes: those on it between its ends (its
+            // own two left out on the row), and those it grazes.
+            let passed = |k: usize, dip: i64| {
+                let it = &items[group[k]];
+                let y = line_y + dip;
+                let own = |dx: i64| dip == 0 && it.ends.is_some_and(|(_, to, from)| (dx as f64 - to).abs() < 0.5 || (dx as f64 - from).abs() < 0.5);
+                dots.iter().filter(|&&(dx, dy)| dy == y && (dx as f64) > it.lo + 0.5 && (dx as f64) < it.hi - 0.5 && !own(dx)).count()
+                    + usize::from(grazes_dot(it, y, dots))
+            };
+            let mut best: Option<((usize, usize, usize, i64, usize), Vec<i64>)> = None;
+            let mut order: Vec<usize> = (0..group.len()).collect();
+            let mut perms = Vec::new();
+            permutations(&mut order, 0, &mut perms);
+            for perm in perms {
+                let mut dips = vec![-1i64; group.len()];
+                let mut rest = Vec::new();
+                for (n, &k) in perm.iter().enumerate() {
+                    let level = |j: usize| match in_group(j) {
+                        Some(g) => dips[g] == 0,
+                        None => (items[j].y - line_y).abs() < DOT_SHAFT_CLEARANCE.ceil() as i64,
+                    };
+                    if (slot && n == 0) || self.may_take_row(items, group[k], line_y, dots, &level) {
+                        dips[k] = 0;
+                    } else {
+                        rest.push(k);
+                    }
+                }
+                if rest.len() > deeper.len() {
+                    continue;
+                }
+                for (&k, &d) in rest.iter().zip(&deeper) {
+                    dips[k] = d;
+                }
+                let mut cost = (0..group.len()).map(|k| passed(k, dips[k])).sum::<usize>();
+                for a in 0..group.len() {
+                    for b in 0..group.len() {
+                        let (ia, ib) = (&items[group[a]], &items[group[b]]);
+                        let (Some((_, to, from)), Some((_, ato, afrom))) = (ib.ends, ia.ends) else { continue };
+                        if dips[a] > 0 && dips[a] < dips[b] {
+                            cost += 2 * [to, from].iter().filter(|&&x| x > ia.lo + 0.5 && x < ia.hi - 0.5).count();
+                        }
+                        // (A fold back: `b` on the row over the other dot of
+                        // `a`, which leaves one of `b`'s dots, dipping.)
+                        let shared = |x: f64| (x - to).abs() < 0.5 || (x - from).abs() < 0.5;
+                        if dips[b] == 0 && dips[a] > 0 && (shared(ato) || shared(afrom))
+                            && [ato, afrom].iter().any(|&x| !shared(x) && x > ib.lo + 0.5 && x < ib.hi - 0.5) {
+                            cost += 2;
+                        }
+                        // (Two heads coming up into one dot from below.)
+                        if a < b && dips[a] > 0 && dips[b] > 0 && (ato - to).abs() < 0.5 {
+                            cost += 1;
+                        }
+                    }
+                }
+                let key = (
+                    usize::from(dips[first] != 0 && passed(first, 0) == 0),
+                    cost,
+                    rest.len(),
+                    dips.iter().sum::<i64>(),
+                    (0..group.len()).filter(|&k| dips[k] != now[k]).count(),
+                );
+                if best.as_ref().is_none_or(|(b, _)| key < *b) {
+                    best = Some((key, dips));
+                }
+            }
+            let Some((_, dips)) = best else { continue };
+            for (k, &dip) in dips.iter().enumerate() {
+                let i = group[k];
+                if dip == now[k] {
+                    continue;
+                }
+                self.dip.insert(items[i].key, dip);
+                items[i].y = line_y + dip;
+                items[i].kind = if dip == 0 {
+                    LaneKind::Movable { base: line_y, die: false }
+                } else {
+                    LaneKind::WholeRows { line_y, dip }
+                };
+            }
+        }
+    }
+
     /// R9 (lfU): the lane of each arrow that the line's order stacked whole
     /// rows below its event row (`WholeRows`, `arrow_order_of`), keyed to
     /// that row: an arrow whose two dots are on the row takes the row back
@@ -2326,22 +2492,12 @@ impl ArrowLanes {
         for i in order {
             let LaneKind::WholeRows { line_y, .. } = items[i].kind else { continue };
             let target_y = self.ends.get(&items[i].key).map_or(line_y, |&((_, head_y), ..)| head_y);
-            let it = &items[i];
-            let Some((_, to, from)) = it.ends else { continue };
-            let own_dot = |x: f64| (x - to).abs() < 0.5 || (x - from).abs() < 0.5;
-            let in_way = items.iter().enumerate().any(|(j, o)| j != i && (
-                // (Along its stretch on the row, its dots' clearance included.)
-                (o.y - target_y).abs() < DOT_SHAFT_CLEARANCE.ceil() as i64
-                    && o.lo < it.hi + DOT_CLEARANCE && o.hi > it.lo - DOT_CLEARANCE
-                // (Or at one of its dots, wherever it runs.)
-                || o.ends.is_some_and(|(dot_y, oto, ofrom)| dot_y == target_y && (own_dot(oto) || own_dot(ofrom)))));
-            let hops = dots.iter().any(|&(dx, dy)| dy == target_y && (dx as f64) > it.lo + 0.5 && (dx as f64) < it.hi - 0.5 && !own_dot(dx as f64));
             // (Nor where another arrow of its line runs on a path exclusive
             // of its own, the other arm of a one-line conditional, `if c { a
             // = f } else { b = h }`: design Q1 gives each arm a row of its
-            // own, and the dip is that row.)
-            let other_arm = items.iter().any(|o| o.key != it.key && o.key.1 == it.key.1 && exclusive_paths(it.key.0, o.key.0));
-            if in_way || hops || other_arm || grazes_dot(it, target_y, dots) {
+            // own, and the dip is that row: `may_take_row`.)
+            let level = |j: usize| (items[j].y - target_y).abs() < DOT_SHAFT_CLEARANCE.ceil() as i64;
+            if !self.may_take_row(items, i, target_y, dots, &level) {
                 continue;
             }
             self.dip.insert(items[i].key, 0);
@@ -2428,6 +2584,19 @@ impl ArrowLanes {
                 }
             }
         }
+    }
+}
+
+/// pol2: every order of `order[k..]` after `order[..k]`, into `out`.
+fn permutations(order: &mut Vec<usize>, k: usize, out: &mut Vec<Vec<usize>>) {
+    if k + 1 >= order.len() {
+        out.push(order.clone());
+        return;
+    }
+    for i in k..order.len() {
+        order.swap(k, i);
+        permutations(order, k + 1, out);
+        order.swap(k, i);
     }
 }
 
