@@ -8861,7 +8861,15 @@ fn stroke_loan_lines(
             // `target` after `if let Some(found) = target` moved its
             // reference to `found`: the borrow checker keeps the loan for
             // the holders whose origins still contain it, `current`.)
-            if !place.is_empty() && !lent.current.is_empty() && !lent.current.iter().any(|c| hm::same_or_part(c, &place)) { continue }
+            // (D2 still names a holder used later, whose single lifetime
+            // keeps the loan though its value moved on, `rb` in
+            // `borrow_end_nll`: only one never used again is left out.)
+            let used = |p: &crate::facts::draw_model::PlaceModel| p.boundaries.iter()
+                .any(|o| o.row >= end && (!o.last_uses.is_empty() || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd))));
+            let used_later = |holder: &PlaceId| body.model.place_at(holder).is_some_and(|p| used(p))
+                || table.fields_of(body.function, holder).iter().filter_map(|f| body.model.place_at(f)).any(used);
+            if !place.is_empty() && !lent.current.is_empty() && !lent.current.iter().any(|c| hm::same_or_part(c, &place))
+                && lent.holder_place.as_ref().is_some_and(|h| body.model.place_at(h).is_some() && !used_later(h)) { continue }
             // (K2, lfH, D23: a holder whose loan ends when its value is
             // dropped, a `Drop` type's old value, `h = …` after `H(&b)`,
             // keeps it until that drop, not while the place is in use: its
@@ -8890,7 +8898,13 @@ fn stroke_loan_lines(
         // (rtfix1 F16: not a loan the borrow checker now keeps for other
         // holders only, where the lender's own cell names them, `found`
         // after `if let Some(found) = target` moved target's reference.)
-        let held_elsewhere = |info: &&crate::facts::LoanInfo| info.columns.iter()
+        // (A use of one of its fields, `o2.n` after `o2.inner` moved out, is
+        // a use of the value whose single lifetime keeps the loan, D2.)
+        let used_later = std::iter::once(place).chain(column.places.iter()
+            .flat_map(|p| table.fields_of(body.function, p)).filter_map(|f| body.model.place_at(&f)))
+            .any(|p| p.boundaries.iter().any(|o| o.row >= end && (!o.last_uses.is_empty()
+                || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd)))));
+        let held_elsewhere = |info: &&crate::facts::LoanInfo| !used_later && info.columns.iter()
             .filter_map(|c| table.cell(body.function, c, *row, *row))
             .any(|c| c.lent.iter().any(|l| l.loan == info.loan && !l.current.is_empty() && !l.current.iter().any(|h| hm::same_or_part(h, me))));
         let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();

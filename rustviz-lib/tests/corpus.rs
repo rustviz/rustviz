@@ -32424,6 +32424,38 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[],
     },
+    // rtfix1 F4 (red team rt23): after `mem::swap(&mut r1, &mut r2)` r2
+    // points to a (runs as `r1=beta r2=alpha`); borrowck keeps b borrowed to
+    // L10 only because the swap ties r1's and r2's lifetimes. "r2 uses this
+    // borrow for the last time here" credited r2 with b's reference. Still
+    // left (not fixed): a's and b's lines from L6/L7 to L10 name the
+    // pre-swap holders.
+    TooltipExpect {
+        name: "rtfix1_rt23_mem_swap_references",
+        must_contain: &[
+            "This borrow ends when println! returns. The borrow checker kept it borrowed until r2's last use, because r2's single lifetime also covered the reference r2 held before.",
+        ],
+        must_not_contain: &["r2 uses this borrow for the last time here"],
+    },
+    // rtfix1 F8 (red team rt37): `*r2 = &mut b` with `r2 = &mut r1` gives
+    // r1 b's reference (prints `beta!`); a stays borrowed to L8 by the
+    // invariance of `&mut &mut String`, not because r1 uses a's borrow.
+    TooltipExpect {
+        name: "rtfix1_rt37_mut_mut_repoint_inner",
+        must_contain: &[
+            "This borrow ends when println! returns. The borrow checker kept it borrowed until r1's last use, because r1's single lifetime also covered the reference r1 held before.",
+        ],
+        must_not_contain: &["r1 uses this borrow for the last time here"],
+    },
+    // rtfix1 F9 (red team rt38): `*mut_of_shared = &b` repoints r_shared to
+    // b; a stays borrowed to L12 by `&mut &String` invariance.
+    TooltipExpect {
+        name: "rtfix1_rt38_shared_of_mut_vs_mut_of_shared",
+        must_contain: &[
+            "This borrow ends when println! returns. The borrow checker kept it borrowed until r_shared's last use, because r_shared's single lifetime also covered the reference r_shared held before.",
+        ],
+        must_not_contain: &["r_shared uses this borrow for the last time here"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -54498,7 +54530,11 @@ fn p4_sibling_result_lenders() {
 fn p4_sibling_result_keeps_mutable_loan() {
     let tips = timeline_tooltips(&run_with_local_backend("p4_result_loans").timeline_panel_string());
     for lender in ["a", "b"] {
-        assert!(tips.iter().any(|t| t.starts_with(&format!("Mutable borrow from {lender} to r{}", " (via view)"))));
+        // (rtfix1 F10: `view(&mut a) -> &str` mutably borrows all of a; r is
+        // a `&str`, no mutable reference: "Mutable borrow from a to r" read
+        // as r holding a mutable borrow.)
+        assert!(tips.iter().any(|t| t.starts_with(&format!("Mutable borrow of {lender} (via view): r gets a shared reference into {lender}"))));
+        assert!(!tips.iter().any(|t| t.starts_with(&format!("Mutable borrow from {lender} to r"))));
         assert!(tips.iter().any(|t| t.contains(&format!("{lender}'s resource is mutably borrowed"))
             && t.contains(&format!("{lender} stays borrowed while r is in use"))));
         assert!(!tips.iter().any(|t| t.starts_with(&format!("Immutable borrow from {lender} to r:"))));
@@ -61385,7 +61421,8 @@ fn missing_transfers_m2_t1_to_t4() {
     let svg = run_with_local_backend("book/c8_16_as_str").timeline_panel_string();
     assert_eq!(tip(&svg, "s>t@L3:arrow:static_borrow").as_deref(), Some("Immutable borrow from s to t (via as_str)"));
     let svg = run_with_local_backend("downgrade_through_call_1510").timeline_panel_string();
-    assert_eq!(tip(&svg, "s>r@L38:arrow:mutable_borrow").as_deref(), Some("Mutable borrow from s to r (via downgrade)"));
+    // (rtfix1 F10: `downgrade(&mut s) -> &String`: r is a shared reference.)
+    assert_eq!(tip(&svg, "s>r@L38:arrow:mutable_borrow").as_deref(), Some("Mutable borrow of s (via downgrade): r gets a shared reference into s, and s stays mutably borrowed while r is in use"));
     let svg = run_with_local_backend("element_box_field_borrow_1176").timeline_panel_string();
     assert!(tip(&svg, "people>first@L8:arrow:static_borrow").is_some());
     let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
@@ -73082,7 +73119,9 @@ fn conditional_aggregate_operands_agg7() {
     let text = timeline_tooltips(&svg).join("\n");
     assert!(text.contains("If this operand reaches the returned value, a mutable reference to *r"), "{text}");
     assert!(text.contains("If this operand is selected, the borrow checker keeps the mutable borrow of a live while saved is in use"), "{text}");
-    assert!(text.contains("A mutable reborrow through p is reserved"), "{text}");
+    // (rtfix1 F2: `Choice::M(p)` reborrows and builds the value at once;
+    // no operand runs in between, so nothing is only reserved.)
+    assert!(!text.contains("A mutable reborrow through p is reserved"), "{text}");
     assert!(!text.contains("saved holds a mutable reference to a"), "{text}");
     assert!(text.contains("The reference is derived through s"), "coercion source retained: {text}");
 }
