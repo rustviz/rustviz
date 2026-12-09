@@ -16682,7 +16682,11 @@ impl<'a> Ctx<'a> {
             && self.boundary_locals(b).iter().any(|l| self.body.model.pass_locals.contains(l))
             && self.ends_pass(b)
         {
-            let head = format!("{n} goes out of scope");
+            // (bkfix3: a field column's, with the binding it is part of.)
+            let head = match self.binding_of_field() {
+                Some(parent) => format!("{n} goes out of scope with {}", styled_name_html(&parent)),
+                None => format!("{n} goes out of scope"),
+            };
             // (D33: a pass that skips its declaration, past a `continue` or
             // `break` guard, never creates it.)
             let pass = if self.boundary_locals(b).iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
@@ -16693,11 +16697,11 @@ impl<'a> Ctx<'a> {
             if let Some(i) = lines.iter().position(|l| l.strip_prefix(head.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))) {
                 let rest = &lines[i][head.len()..];
                 let rest = if rest.is_empty() && nothing { "; nothing is dropped" } else { rest };
-                let updated = format!("{n} goes out of scope at the end of {pass}{rest}");
+                let updated = format!("{head} at the end of {pass}{rest}");
                 if let Some(first) = metas[i].clauses.first_mut() {
                     if let Some(tail) = first.text.strip_prefix(head.as_str()) {
                         let tail = if tail.is_empty() && nothing { "; nothing is dropped" } else { tail };
-                        first.text = format!("{n} goes out of scope at the end of {pass}{tail}");
+                        first.text = format!("{head} at the end of {pass}{tail}");
                     }
                 }
                 lines[i] = updated;

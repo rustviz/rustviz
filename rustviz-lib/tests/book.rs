@@ -1111,6 +1111,8 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/MOVE.R1/MOVE.R3): "Move from r to unwrap_or_else"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "n receives the value unwrap_or_else() returns"
             "r goes out of scope. No resource is dropped.",
+            // (bkfix3: where e's String comes from)
+            "n holds a copyable value. At L3: when unwrap_or_else calls the closure, its parameter e takes ownership of the Err payload of r. If the closure runs, e is dropped before the closure returns",
         ],
         // #768: `Err` is a constructor, never an actor.
         must_not_contain: &["r goes out of scope. Its resource is dropped.", "Move from Err to r", "to Err"],
@@ -1328,6 +1330,8 @@ const BOOK: &[Snippet] = &[
             "Move from list into the closure passed to thread::spawn",
             // D39/D57: retired (Book pass list); covered by the contract census (DROP.R1/DROP.R2/MOVE.R3): "list's resource is moved into a closure passed to thread::spawn; it's dropped when that closure is dropped"
             "list goes out of scope. No resource is dropped.",
+            // (bkfix3: every drop is stated: list's is the spawned thread's)
+            "list's resource is moved into the closure passed to thread::spawn. The closure owns it now: thread::spawn runs the closure on a new thread, where list's resource is dropped when the closure finishes",
         ],
         must_not_contain: &["list goes out of scope. Its resource is dropped.", "Move from list to thread::spawn"],
         ..E
@@ -1535,7 +1539,8 @@ const BOOK: &[Snippet] = &[
         status: Missing,
         note: "the `.push(2)` write through the borrow_mut guard has no event of its own, and RefCell's runtime &mut borrow isn't drawn (#685)",
         must_contain: &[
-            "borrow borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
+            // (bkfix3: `borrow` returns a read-only Ref; it can't change c's contents)
+            "borrow borrows c immutably (a shared borrow) and returns a Ref that can only read its contents; a borrow_mut of c while that Ref is live would panic (checked at runtime)",
             "borrow_mut borrows c immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "c goes out of scope. Its resource is dropped.",
         ],
@@ -1544,6 +1549,8 @@ const BOOK: &[Snippet] = &[
             "borrow_mut may read it",
             // D39/D57: narrowed (Book pass list); "c is passed to borrow by shared reference" is true: RefCell::borrow_mut and RefCell::borrow take &self (witness: probes/fh/sigs.rs); the read-only "may read it" stays forbidden
             "borrow may read it",
+            // (bkfix3: false for `borrow`, whose Ref only reads)
+            "borrow borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
         ],
         ..E
     },
@@ -1553,7 +1560,8 @@ const BOOK: &[Snippet] = &[
         note: "was a crash at c2037dd. The `+= 10` write through the borrow_mut guard has no event of its own (#685)",
         must_contain: &[
             "Move from Rc::new to value",
-            "Rc::clone borrows value immutably (a shared borrow); value has interior mutability, so its contents can change even through a shared borrow",
+            // (bkfix3: Rc::clone only reads value; it never touches the RefCell's contents)
+            "value is passed to Rc::clone by shared reference. Rc::clone may read it",
             "borrow_mut borrows value immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "Rc::clone makes another Rc to the same value (nothing is copied), now owned by a",
             "println! borrows a for formatting through an implicit shared reference, so a isn't moved",
@@ -1561,6 +1569,8 @@ const BOOK: &[Snippet] = &[
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
         ],
         must_not_contain: &[
+            // (bkfix3: misleading; Rc::clone doesn't change the RefCell's contents)
+            "Rc::clone borrows value immutably (a shared borrow); value has interior mutability",
             // D39/D57: narrowed (Book pass list); "value is passed to borrow_mut by shared reference" is true: RefCell::borrow_mut takes &self (witness: probes/fh/sigs.rs)
             "borrow_mut may read it",
             "value is passed to Rc::clone by shared reference",
@@ -1605,8 +1615,12 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER): "L3 spaces's borrow of the string literal ends (string literals live for the whole program)"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "L3 spaces₂ is initialized with the value len() returns"
             "L5 spaces₂ goes out of scope",
+            // (bkfix3: the literal's three spaces, as `&nbsp;` so the page keeps them)
+            "spaces is a shared reference to \"   \"",
         ],
         must_not_contain: &[
+            // (bkfix3: FALSE; the page collapsed the three spaces to one)
+            "a shared reference to \" \"",
             "spaces is the owner of the resource",
             "spaces acquires ownership of a resource",
             "spaces's shared borrow of *spaces ends",
@@ -1780,9 +1794,10 @@ const BOOK: &[Snippet] = &[
             "self holds a mutable reference; it can read and write the borrowed resource",
             "s is passed to push by mutable reference (as self, implicitly borrowed). push may read or write it",
             "s.items is passed to len by shared reference (as self, implicitly borrowed). len may read it",
-            "s.items goes out of scope. Its resource is dropped.",
+            // (bkfix3: one drop, s's, not a second one)
+            "s.items goes out of scope with s. Its resource is dropped as part of s.",
         ],
-        must_not_contain: &["self is the owner of the resource"],
+        must_not_contain: &["self is the owner of the resource", "s.items goes out of scope. Its resource is dropped."],
         ..E
     },
     Snippet {
@@ -2155,7 +2170,10 @@ fn clean_tooltip(raw: &str) -> String {
             _ => {}
         }
     }
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    // (As the browser shows it: runs of whitespace collapse, but a
+    // `&nbsp;`, which the plugin writes for a string literal's spaces,
+    // doesn't; bkfix3.)
+    text.split_ascii_whitespace().collect::<Vec<_>>().join(" ").replace("&nbsp;", " ")
 }
 
 /// Every tooltip in the timeline as (line label, text). The label is the

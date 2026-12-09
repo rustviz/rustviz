@@ -38007,6 +38007,7 @@ fn tooltip_lines(timeline_svg: &str) -> Vec<Vec<String>> {
                     .replace("&lt;", "<")
                     .replace("&gt;", ">")
                     .replace("&quot;", "\"")
+                    .replace("&nbsp;", " ")
                     .replace("&amp;", "&");
                 clean.strip_prefix("• ").map(str::to_owned).unwrap_or(clean)
             })
@@ -74093,4 +74094,107 @@ fn pol2_row_tracks_first_level_then_fewest_hops_and_crossings() {
     let code = rv.code_panel_string();
     assert_eq!(code_row_y(&code, "}") - code_row_y(&code, "println!(\"{} {} {} {}\", x, y, z, r);"), 90.0,
         "two lane rows under L13, not three");
+}
+
+/// bkfix3 item 1 (Book m_01): a string literal's run of spaces is its value
+/// (`"   "` is three spaces), but the tooltip is HTML, which collapses a
+/// run of spaces to one: each space of the run is a `&nbsp;`. So is the
+/// literal in a branch condition, whose label used to squeeze it.
+#[test]
+fn bkfix3_item1_literal_spaces_survive_html() {
+    let svg = run_with_local_backend("bkfix3_review").timeline_panel_string();
+    let raw: Vec<&str> = svg.split("data-tooltip-text=\"").skip(1).map(|c| &c[..c.find('"').unwrap()]).collect();
+    let nb3 = "&amp;quot;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;quot;";
+    assert!(raw.iter().any(|t| t.contains(&format!("is a shared reference to &lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;{nb3}"))),
+        "missing the literal's three spaces as &nbsp;");
+    // (As written, three plain spaces, the browser shows `" "`.)
+    assert!(!raw.iter().any(|t| t.contains("&amp;quot;   &amp;quot;")), "a literal's spaces left to collapse");
+    assert!(raw.iter().any(|t| t.contains("If s == &amp;quot;a&amp;nbsp;&amp;nbsp;b&amp;quot; is false")), "missing the condition's literal as written");
+    assert!(!raw.iter().any(|t| t.contains("If s == &amp;quot;a b&amp;quot; is false")), "the condition's literal squeezed to one space");
+}
+
+/// bkfix3 items 2-3 (Book c15_07, c15_08): the interior-mutability clause
+/// ("its contents can change even through a shared borrow") is only for a
+/// callee that can change them. `Cell::get`, `Vec::len` on a
+/// `Vec<Cell<_>>` and `Rc::clone` only read; `RefCell::borrow` returns a
+/// read-only `Ref`, checked at run time against `borrow_mut`. `Cell::set`,
+/// `RefCell::borrow_mut` and `Mutex::lock` keep it.
+#[test]
+fn bkfix3_items2_3_interior_clause_only_for_callees_that_change() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "c is passed to get by shared reference (as self, implicitly borrowed). get may read it",
+        "cells is passed to len by shared reference (as self, implicitly borrowed). len may read it",
+        "shared is passed to Rc::clone by shared reference. Rc::clone may read it",
+        "borrow borrows r immutably (a shared borrow) and returns a Ref that can only read its contents; a borrow_mut of r while that Ref is live would panic (checked at runtime)",
+        "borrow borrows shared immutably (a shared borrow) and returns a Ref that can only read its contents; a borrow_mut of shared while that Ref is live would panic (checked at runtime)",
+        "borrow takes a shared borrow through r. It returns a Ref that can only read the contents; a borrow_mut while that Ref is live would panic",
+        "set borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
+        "lock borrows m immutably (a shared borrow); m has interior mutability, so its contents can change even through a shared borrow",
+        "borrow_mut borrows r immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
+    ] {
+        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+    }
+    for wrong in [
+        "get borrows c immutably (a shared borrow); c has interior mutability",
+        "len borrows cells immutably (a shared borrow); cells has interior mutability",
+        "Rc::clone borrows shared immutably (a shared borrow); shared has interior mutability",
+        "borrow borrows r immutably (a shared borrow); r has interior mutability",
+        "borrow borrows shared immutably (a shared borrow); shared has interior mutability",
+        "borrow takes a shared borrow through r. The borrowed value has interior mutability, so its contents can change",
+    ] {
+        assert!(!tips.iter().any(|t| t.contains(wrong)), "false change claim {wrong:?}: {tips:#?}");
+    }
+}
+
+/// bkfix3 item 5 (Book c9_08): `res.unwrap_or_else(|e| ..)`: by
+/// unwrap_or_else's signature (`F: FnOnce(E) -> T`, `self: Result<T, E>`,
+/// `E` unbounded), the only `E` it has is res's `Err` payload: the
+/// closure's parameter owns it. `opt.map(|s| ..)` likewise gets the `Some`
+/// payload.
+#[test]
+fn bkfix3_item5_closure_parameter_owns_the_receiver_payload() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "when unwrap_or_else calls the closure, its parameter e takes ownership of the Err payload of res. If the closure runs, e is dropped before the closure returns",
+        "when map calls the closure, its parameter s takes ownership of the Some payload of opt. If the closure runs, s is dropped before the closure returns",
+    ] {
+        assert!(tips.iter().any(|t| t.contains(want)), "missing {want:?}: {tips:#?}");
+    }
+    assert!(!tips.iter().any(|t| t.contains("At L42: if the closure runs, e is dropped")), "e's drop without where e's value comes from: {tips:#?}");
+}
+
+/// bkfix3 item 5 (Book c13_04): every drop is stated. A value moved into a
+/// closure passed to a call belongs to the closure and is dropped with it;
+/// `thread::spawn` runs the closure on a new thread, which drops it when the
+/// closure finishes. Not for a closure whose body moves it out (`move ||
+/// kept` returns it through `join`).
+#[test]
+fn bkfix3_item5_captured_value_dropped_with_its_closure() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "list's resource is moved into the closure passed to thread::spawn. The closure owns it now: thread::spawn runs the closure on a new thread, where list's resource is dropped when the closure finishes.",
+        "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped",
+        "kept's resource is moved into the closure passed to thread::spawn",
+    ] {
+        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+    }
+    assert!(!tips.iter().any(|t| t.starts_with("kept's resource is moved into the closure passed to thread::spawn. The closure owns it")),
+        "kept is returned by the closure, not dropped with it: {tips:#?}");
+}
+
+/// bkfix3 item 6 (Book m_15): a field column ends with the binding it is
+/// part of: `s.items` is dropped as part of `s`, one drop, not a second
+/// one after s's.
+#[test]
+fn bkfix3_item6_field_column_ends_with_its_binding() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "s.items goes out of scope with s. Its resource is dropped as part of s.",
+        "s.label goes out of scope with s. Its resource is dropped as part of s.",
+        "t.items goes out of scope with t. Its resource is dropped as part of t.",
+    ] {
+        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+    }
+    assert!(!tips.iter().any(|t| t == "s.items goes out of scope. Its resource is dropped."), "field column reads as a second drop: {tips:#?}");
 }
