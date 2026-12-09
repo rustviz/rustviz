@@ -17922,7 +17922,8 @@ fn render_with(
                         if bare.trim_end_matches('.').ends_with("goes out of scope")
                             && b.drops.iter().any(|d| !d.at_reassign && d.how == crate::facts::DropHow::Drops)
                         {
-                            meta.flatten_into(line, format!("{}. Its resource is dropped.", bare.trim_end_matches('.')));
+                            let what = if rap.holds_value() { "value" } else { "resource" };
+                            meta.flatten_into(line, format!("{}. Its {what} is dropped.", bare.trim_end_matches('.')));
                         }
                         if meta.qualifiers.is_empty() {
                             meta.qualifiers.push(q.clone());
