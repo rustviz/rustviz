@@ -74055,3 +74055,42 @@ fn txfix2_class6_guard_temporary_dropped_on_either_path() {
         "drop of the guard's temporary stated only for the guard-true path: {tips:#?}"
     );
 }
+
+/// cx-rv3-pol2: which of a line's arrows stays on its event row is a track
+/// assignment (`ArrowLanes::assign_row_tracks`), not an order. The arrow
+/// that runs first is drawn level where it passes no dot; otherwise the
+/// assignment with the fewest hops and crossings wins, and a fan into one
+/// dot keeps its narrowest arrow on the row (D81.1).
+/// - p4_replay_review L6 `r = &mut y; let new = &mut *r;`: MIR borrows `y`
+///   into `r` before it reborrows `*r` into `new`, and y→r passes no dot,
+///   so it is level and r→new dips. The base drew r→new level, hopping
+///   `old`'s dot, and dipped y→r.
+/// - loop_back_edge_move_992 L58 `for flag in flags`: flags→iterator
+///   would hop `r`'s dot, so the element's arrow takes the row and
+///   flags→iterator dips under `r` without a hop (the base hopped).
+/// - intj_d36_reference_copy L13: of the two ends into `y`, the narrow
+///   x→y is level and the wide z→y, which would pass x's dot, is off the
+///   row; the line's dips then need two lane rows under L13, not three.
+#[test]
+fn pol2_row_tracks_first_level_then_fewest_hops_and_crossings() {
+    // (A level arrow spans its head's 12 px; one off its row, more.)
+    let span = |svg: &str, from: &str, line: &str| {
+        let found: Vec<_> = rv_elements(svg, from).into_iter().filter(|(id, ..)| id.contains(&format!("@{line}:arrow"))).collect();
+        assert_eq!(found.len(), 1, "{from} {line}: {found:?}");
+        let (_, _, _, ys) = &found[0];
+        ys.1 - ys.0
+    };
+    let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
+    assert!(span(&svg, "y>r", "L6") < 13.0, "y is borrowed into r first: level: {}", span(&svg, "y>r", "L6"));
+    assert!(span(&svg, "r", "L6") > 20.0, "the reborrow into new dips below: {}", span(&svg, "r", "L6"));
+    let svg = run_with_local_backend("loop_back_edge_move_992").timeline_panel_string();
+    assert!(span(&svg, "(temporary)>flag", "L58") < 13.0, "the element's arrow is level");
+    assert!(span(&svg, "flags>(temporary)", "L58") > 20.0, "flags into the iterator dips under r's dot");
+    let rv = run_with_local_backend("intj_d36_reference_copy");
+    let svg = rv.timeline_panel_string();
+    assert!(span(&svg, "x>y", "L13") < 13.0, "the narrowest end into y is level");
+    assert!(span(&svg, "z>y", "L13") > 13.0, "the wide end into y is off the row");
+    let code = rv.code_panel_string();
+    assert_eq!(code_row_y(&code, "}") - code_row_y(&code, "println!(\"{} {} {} {}\", x, y, z, r);"), 90.0,
+        "two lane rows under L13, not three");
+}
