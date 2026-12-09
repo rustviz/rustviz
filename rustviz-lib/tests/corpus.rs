@@ -72837,3 +72837,173 @@ fn cr62_typed_endpoints_eliminate_string_identity_bugs() {
         .expect("len>len@L16:arrow:copy arrow");
     assert_eq!(arrow.attribute("data-rv-from-site"), None, "callee Vec::len must not inherit local len's site");
 }
+
+/// s6fix1 Class 1: never attach a signature-tie or "what the reference returned
+/// points to" clause to functions that return owned values (bound via `ref` into
+/// a temporary) or `'static` references with no tied input arguments.
+#[test]
+fn s6fix1_class1_no_signature_tie_without_ref_return() {
+    let tips = timeline_tooltips(&run_with_local_backend("let_ref_temporary_value").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("signature gives the reference it returns")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Immutable borrow from (temporary) to t"), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Mutable borrow from (temporary 2) to m"), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Partial immutable borrow from (temporary 3) to name"), "{tips:#?}");
+
+    for (fixture, forbidden, expected) in [
+        (
+            "nested_sibling_exit_1876",
+            "points into what the reference make returned points to",
+            "Partial immutable borrow from (temporary) to r",
+        ),
+        (
+            "rv3_facts_review_1854",
+            "points into what the reference make_res returned points to",
+            "Partial immutable borrow from (temporary) to s",
+        ),
+        (
+            "rv3_issues/1792_while_let_failed_pattern_temp",
+            "points into what the reference make returned points to",
+            "Partial immutable borrow from (temporary) to g",
+        ),
+        (
+            "scrutinee_temp_split_1386",
+            "points into what the reference make_res returned points to",
+            "Partial immutable borrow from (temporary) to s",
+        ),
+        (
+            "joined_call_histories_1884",
+            "promoted's signature gives the reference it returns",
+            "Immutable borrow from a to ra",
+        ),
+        (
+            "let_ref_binding_borrows",
+            "String::from's signature gives the reference it returns",
+            "Immutable borrow from (temporary) to t",
+        ),
+        (
+            "rv3_temporary_places",
+            "pair's signature gives the reference it returns",
+            "Partial immutable borrow from (temporary) to first",
+        ),
+    ] {
+        let tips = timeline_tooltips(&run_with_local_backend(fixture).timeline_panel_string());
+        assert!(!tips.iter().any(|t| t.contains(forbidden)), "{fixture}: still contains `{forbidden}`: {tips:#?}");
+        assert!(tips.iter().any(|t| t == expected), "{fixture}: missing `{expected}`: {tips:#?}");
+    }
+}
+
+/// s6fix1 Class 2: when an `if`/`else` joins a call arm and a direct-borrow arm,
+/// state the call's signature tie on the call arm only — never on the direct
+/// borrow arm and never claiming "both stay borrowed" for a single-input call.
+#[test]
+fn s6fix1_class2_signature_tie_call_arm_only() {
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_part_loan_arms").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("Mutable borrow from p.b to r: first's signature")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("both stay borrowed")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Mutable borrow from p.b to r"), "{tips:#?}");
+
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("Immutable borrow from a to incomplete: opaque's signature")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("both stay borrowed")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Immutable borrow from a to incomplete"), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("The shared borrow of b stays live while incomplete is in use because of opaque's lifetime constraint")), "{tips:#?}");
+
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_facts_review_1833").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("Mutable borrow from y to r: slot's signature")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Mutable borrow from y to r"), "{tips:#?}");
+
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_m0_value_identity").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("Immutable borrow from a to r2: next's signature")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Immutable borrow from a to r2"), "{tips:#?}");
+}
+
+/// s6fix1 Class 3: let-chain failure notes must name pattern bindings that held
+/// call-returned loans (from MIR `facts.loans`), including "`<binding>` goes out
+/// of scope".
+#[test]
+fn s6fix1_class3_let_chain_fail_keeps_pattern_bindings() {
+    let tips = timeline_tooltips(&run_with_local_backend("edition2024/if_let_chain_call_borrow_else").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("x may have been mutably borrowed: when the condition lends x to a and then turns out false, a goes out of scope, and the else branch runs.")), "{tips:#?}");
+
+    let tips = timeline_tooltips(&run_with_local_backend("edition2024/progen_1906_1127_53_oracle_usable").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("v may have been immutably borrowed: when the condition lends v to x3 and last and then turns out false, x3 goes out of scope, and the body is skipped.")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("when the condition lends v to last and then turns out false")), "{tips:#?}");
+
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_issues/1686_e_nested_let_chains_body").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("when the condition lends v to x, len and last and then turns out false, x goes out of scope")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("when the condition lends v to x2, len and last and then turns out false, x2 goes out of scope")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("when the condition lends v to len and last and then turns out false")), "{tips:#?}");
+}
+
+/// s6fix1 Class 5: formatting borrows of fields on `for` bindings (`p.0`) and
+/// multi-field `println!` arguments (`item.name`, `item.price`) preserve the
+/// per-field formatting explanation.
+#[test]
+fn s6fix1_class5_formatting_borrows_name_field() {
+    let tips = timeline_tooltips(&run_with_local_backend("for_copy_arrow").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("println! borrows p.0 for formatting through an implicit shared reference, so p.0 isn't moved")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("p is passed to println! by shared reference")), "{tips:#?}");
+
+    let tips = timeline_tooltips(&run_with_local_backend("shapes/v13_s39_big150").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("println! borrows item.name for formatting through an implicit shared reference, so item.name isn't moved")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("println! borrows item.price for formatting through an implicit shared reference, so item.price isn't moved")), "{tips:#?}");
+}
+
+/// s6fix1 Class 6: individual regressions verified against MIR / rustc.
+#[test]
+fn s6fix1_class6_individual_regressions() {
+    // 1. `p4_declarations`: macro-expanded `twice!(value)` bindings are not given
+    //    false "value receives the value returned by twice!." columns.
+    let tips = timeline_tooltips(&run_with_local_backend("p4_declarations").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("value receives the value returned by twice!")), "{tips:#?}");
+
+    // 2. `rv3_call_holder_review`: `matches!(..., Always::Right(r) if ...)` does not
+    //    emit a false reassigned `r` column.
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_call_holder_review").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("The earlier reference in r can refer to a or b")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t == "r, immutable"), "{tips:#?}");
+
+    // 3. `temporary_drop_if_while_for`: `while let Some(_) = Some(make())` drops
+    //    its temporary whole on every exit (never "Part of ... may have been moved out").
+    let tips = timeline_tooltips(&run_with_local_backend("temporary_drop_if_while_for").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("may have been moved out on a path that reaches this point")), "{tips:#?}");
+
+    // 4. `param_ref_binding_own`: `fn grow(ref mut v: Vec<i32>)` parameter place is mutable.
+    let tips = timeline_tooltips(&run_with_local_backend("param_ref_binding_own").timeline_panel_string());
+    assert!(tips.iter().any(|t| t == "(parameter 1), mutable"), "{tips:#?}");
+
+    // 5. `repoint_review`: raw pointer `*p = &c` keeps "p itself still points to
+    //    the same place", is not called a borrow-holding owner, and `r = &c` does
+    //    not inherit `pick`'s signature tie.
+    let tips = timeline_tooltips(&run_with_local_backend("repoint_review").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("The value p points to is assigned a new value; p itself still points to the same place.")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("p owns a value that can hold references")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("Immutable borrow from c to r: pick's signature")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("all of them stay borrowed")), "{tips:#?}");
+
+    // 6. `p4_reference_segments` & `rv3_write_targets`: plain `Pair` and `&mut i32`
+    //    pointees are "value", not "resource".
+    let tips = timeline_tooltips(&run_with_local_backend("p4_reference_segments").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("r points into the value last or next points to")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("r points into the resource last or next points to")), "{tips:#?}");
+
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_write_targets").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("kept points into the value next or slot points to")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("or the resource slot points to")), "{tips:#?}");
+
+    // 7. `ctor_scrutinee_807`: `match (Some(b), n)` does not invent a bogus
+    //    `(temporary)` column for constructor `Some(b)` wrapping user local `b`.
+    let tips = timeline_tooltips(&run_with_local_backend("ctor_scrutinee_807").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("is moved into a tuple. At L69")), "{tips:#?}");
+
+    // 8. `borrow_nodrop_referent`: `let m = &mut Appy { a: 1 };` (no Drop) does not
+    //    emit a spurious `(temporary)` with "nothing is left in it to drop".
+    let tips = timeline_tooltips(&run_with_local_backend("borrow_nodrop_referent").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("Appy { a: 1 } goes out of scope here; nothing is left in it to drop")), "{tips:#?}");
+
+    // 9. `shapes/cr_n11_ctor_call`: `r2.0` has type `&String` (a reference field of
+    //    returned tuple-struct `R`), never "r2.0 isn't a reference".
+    let tips = timeline_tooltips(&run_with_local_backend("shapes/cr_n11_ctor_call").timeline_panel_string());
+    assert!(tips.iter().any(|t| t == "Immutable borrow from w.0 to r2.0: g's signature gives the struct it returns the same lifetime as its argument"), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("r2.0 isn't a reference, but its value holds one")), "{tips:#?}");
+}

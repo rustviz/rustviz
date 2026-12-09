@@ -259,6 +259,8 @@ struct Collector<'a, 'tcx> {
     line_override: Option<usize>,
     /// Already emitted dead-loan notes `(local, location)`.
     dead_loan_checked: BTreeSet<(Local, Location)>,
+    /// Outermost macro-expansion expression currently being descended.
+    expansion_root: Option<HirId>,
     out: Vec<BodyAnnotation>,
 }
 
@@ -271,10 +273,18 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         facts: &'a BodyFacts,
         model: &'a BodyModel,
     ) -> Self {
+        let for_binding_locals: BTreeSet<Local> = facts
+            .iterators
+            .iter()
+            .flat_map(|it| it.bindings.iter().map(|b| b.local))
+            .collect();
         let known_columns: BTreeSet<String> = facts
             .columns
             .iter()
-            .filter(|c| !c.name.starts_with('*'))
+            .filter(|c| {
+                !c.name.starts_with('*')
+                    && !(c.name.contains('.') && for_binding_locals.contains(&c.local))
+            })
             .map(|c| c.name.clone())
             .chain(facts.bindings.locals.values().cloned())
             .collect();
@@ -289,6 +299,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             break_alt: None,
             line_override: None,
             dead_loan_checked: BTreeSet::new(),
+            expansion_root: None,
             out: Vec::new(),
         }
     }
@@ -960,9 +971,10 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         if let Some(d) = deep {
             ings.push(SyntaxIngredient::Deep(Box::new(d)));
         }
+        let emit_hir = self.expansion_root.unwrap_or(expr.hir_id);
         self.emit(
             place_col.clone(),
-            expr.hir_id,
+            emit_hir,
             SyntaxEffectKind::Lend { mutable: false },
             line,
             ings.clone(),
@@ -975,7 +987,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     if self.tcx.typeck(base.hir_id.owner).expr_ty(base).is_box() {
                         self.emit(
                             root.clone(),
-                            expr.hir_id,
+                            emit_hir,
                             SyntaxEffectKind::Lend { mutable: false },
                             line,
                             ings,
@@ -1667,15 +1679,19 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     if !holds_borrow {
                         return;
                     }
-                    let by_ref = matches!(
-                        self.tcx.hir_node(hir_id),
-                        hir::Node::Pat(p) if matches!(p.kind, PatKind::Binding(hir::BindingMode(hir::ByRef::Yes(..), _), ..))
-                    );
+                    let by_ref = self
+                        .tcx
+                        .typeck(hir_id.owner)
+                        .pat_binding_modes()
+                        .get(hir_id)
+                        .is_some_and(|m| !matches!(m.0, hir::ByRef::No));
                     let field_of = self.binding_part_path(hir_id).is_some();
                     self.record_call_result_via(
                         call,
                         local,
                         &dst_name,
+                        None,
+                        dst_ty,
                         dst_is_ref,
                         dst_is_mutref,
                         call_line,
@@ -1695,6 +1711,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         call: &'tcx Expr<'tcx>,
         dst_local: Local,
         dst_name: &str,
+        target_col_filter: Option<&str>,
+        dst_ty: Ty<'tcx>,
         dst_is_ref: bool,
         dst_is_mutref: bool,
         line: usize,
@@ -1706,19 +1724,87 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         if self.is_struct_ctor_call(call) {
             return;
         }
-        // Find all loans held by `dst_local` via a call on this row.
+        // `let ref t = call(...)` binds `t` by borrowing the temporary holding
+        // `call`'s result, never by receiving a reference returned by `call`.
+        if !from_pattern && by_ref {
+            return;
+        }
+        let typeck = self.tcx.typeck(call.hir_id.owner);
+        // `if let Some(ref r) = make(c)` where `make` returns an owned `Option<String>`
+        // borrows the temporary holding the owned result, not a returned reference.
+        if from_pattern && by_ref && !typeck.expr_ty(call).is_ref() {
+            return;
+        }
+        let Some(base_func) = self.callee_name_for_call(call) else {
+            return;
+        };
+        let (borrower, mut passed_on, narrowed_target) = self.borrowing_call_chain(call);
+        let call_tie = self.call_arg_tie(call);
+        let borrower_tie = if borrower.hir_id == call.hir_id {
+            call_tie.clone()
+        } else {
+            self.call_arg_tie(borrower)
+        };
+        let copied_out = self.copied_out_of_call(call, narrowed_target);
+        // Fire the signature-tie only when the call's signature actually ties
+        // a non-'static lifetime / reference-carrying type parameter in its
+        // return type to at least one input argument.
+        if call_tie.tied.is_empty() && borrower_tie.tied.is_empty() && copied_out.is_none() {
+            return;
+        }
+        // Restrict to MIR loans actually carried through THIS call (never
+        // direct borrows from sibling arms or other statements on the row).
+        let call_rel = self.call_relationship(call);
+        let call_loans: Option<BTreeSet<usize>> = if let Some(rel) = call_rel {
+            let Some(res) = rel.holders.as_ref().and_then(|h| h.result.as_ref()) else {
+                return;
+            };
+            let mut ids = res.argument_loans.clone();
+            for slot in &res.slots {
+                ids.extend(slot.loans.iter().copied());
+            }
+            if ids.is_empty() {
+                return;
+            }
+            Some(ids)
+        } else {
+            None
+        };
+        let call_span = call.span.source_callsite();
+
+        // Find all loans held by `dst_local` via THIS call on this row.
         let mut lenders: Vec<(String, bool)> = Vec::new();
         let mut holder_cols: BTreeSet<String> = BTreeSet::new();
         for loan in &self.facts.loans {
             if !loan.runs {
                 continue;
             }
+            if let Some(ref ids) = call_loans {
+                if !ids.contains(&loan.loan) {
+                    continue;
+                }
+            } else {
+                // Non-MIR-call constructor (`Some(&a)`): require either `via_call`
+                // or a borrow issued inside this call expression's span.
+                let from_this_expr = loan.via_call.iter().any(|p| p.local == dst_local)
+                    || loan.issue.is_some_and(|loc| {
+                        call_span.contains(self.mir_body.source_info(loc).span.source_callsite())
+                    });
+                if !from_this_expr {
+                    continue;
+                }
+            }
             let matching_places: Vec<&crate::facts::PlaceId> = loan
                 .via_call
                 .iter()
                 .chain(&loan.holders)
                 .chain(&loan.direct_holders)
-                .filter(|p| p.local == dst_local)
+                .filter(|p| {
+                    p.local == dst_local
+                        && target_col_filter.is_none_or(|want| {
+                            self.facts.column(p).is_some_and(|c| c.name == want)
+                        })
+                })
                 .collect();
             if matching_places.is_empty() {
                 continue;
@@ -1754,10 +1840,6 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         if lenders.is_empty() {
             return;
         }
-        let Some(base_func) = self.callee_name_for_call(call) else {
-            return;
-        };
-        let (borrower, mut passed_on, narrowed_target) = self.borrowing_call_chain(call);
         let func = match borrower.kind {
             ExprKind::MethodCall(seg, ..) if !passed_on.is_empty() => seg.ident.as_str().to_owned(),
             _ => base_func,
@@ -1766,7 +1848,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             passed_on.push(crate::svg_generator::hover_messages::TRY_PASSES_ON.to_owned());
         }
         let lender_names: Vec<String> = lenders.iter().map(|(n, _)| n.clone()).collect();
-        let via = if let Some(inner) = self.copied_out_of_call(call, narrowed_target) {
+        let base_via = if let Some(inner) = copied_out {
             if dst_is_ref {
                 let inner_fn = match inner.kind {
                     ExprKind::MethodCall(seg, ..) => seg.ident.as_str().to_owned(),
@@ -1813,16 +1895,30 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             )
         };
         if holder_cols.is_empty() {
-            holder_cols.insert(dst_name.to_owned());
+            holder_cols.insert(target_col_filter.unwrap_or(dst_name).to_owned());
         }
+        let field_carrier = if matches!(dst_ty.kind(), TyKind::Tuple(_)) {
+            ViaCarrier::TupleField
+        } else {
+            ViaCarrier::StructField
+        };
         for (_, mutable) in lenders {
             for target_col in &holder_cols {
+                let mut via = base_via.clone();
+                if !from_pattern
+                    && !dst_is_ref
+                    && target_col_filter.is_none()
+                    && target_col != dst_name
+                    && via.carrier == ViaCarrier::Value
+                {
+                    via.carrier = field_carrier;
+                }
                 self.emit(
                     target_col.clone(),
                     call.hir_id,
                     SyntaxEffectKind::Borrow { mutable },
                     line,
-                    vec![SyntaxIngredient::Via(Box::new(via.clone()))],
+                    vec![SyntaxIngredient::Via(Box::new(via))],
                 );
             }
         }
@@ -3269,6 +3365,16 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         for (part_idx, part) in parts.iter().enumerate() {
             let is_first = part_idx == 0 && !is_guard;
             let part_is_check = is_check(part);
+            let mut part_bindings: BTreeSet<String> = BTreeSet::new();
+            if let ExprKind::Let(let_expr) = part.kind {
+                let_expr.pat.each_binding(|_, hir_id, _, _| {
+                    if let Some(local) = self.mir_local_of_hir(hir_id) {
+                        if let Some(name) = self.local_name(local) {
+                            part_bindings.insert(name);
+                        }
+                    }
+                });
+            }
             let mut scan_expr_effects = |expr_span: Span,
                                          expr_node: &'tcx Expr<'tcx>,
                                          allow_bindings: bool,
@@ -3346,66 +3452,101 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                                 }
                                 let mutable = matches!(*kind, "mut" | "unique");
                                 let holder_clean = display_text(holder);
-                                let to_name = holder_clean.trim_end_matches("()").to_owned();
-                                let holder_is_binding = chain_declared.contains(&to_name);
-                                if holder_is_binding && !allow_bindings {
-                                    continue;
-                                }
-                                if !holder_is_binding && !allow_non_bindings {
-                                    continue;
-                                }
-                                // If this loan was transferred to a reassigned reference (`r = &s`,
-                                // `r = first(&v)`, `p = &w[0]`): skip when still live on the fail
-                                // path, else attribute the ended borrow to `r`.
-                                let (effective_to, effective_binding, effective_definite) =
-                                    if let Some((rname, live_on_fail)) =
-                                        ref_reassigned_loan_target(*loan, &ref_reassigned)
-                                    {
-                                        if live_on_fail {
-                                            continue;
+                                let direct_to = holder_clean.trim_end_matches("()").to_owned();
+                                let direct_is_binding = chain_declared.contains(&direct_to);
+                                // Collect `(to_name, is_binding)` targets:
+                                // - when `allow_bindings` is true, also inspect MIR's
+                                //   `facts.loans` for pattern bindings declared in this
+                                //   `let` part that hold `*loan` (e.g. `if let Some(x) = v.first()`
+                                //   where `Fact::Borrow.holder` is `"first()"` while MIR
+                                //   records `x` in `via_call` / `holders`).
+                                let mut targets: Vec<(String, bool)> = Vec::new();
+                                if allow_bindings {
+                                    if direct_is_binding {
+                                        targets.push((direct_to.clone(), true));
+                                    }
+                                    if !part_bindings.is_empty() {
+                                        if let Some(li) =
+                                            self.facts.loans.iter().find(|l| l.loan == *loan)
+                                        {
+                                            for p in li
+                                                .via_call
+                                                .iter()
+                                                .chain(&li.direct_holders)
+                                                .chain(&li.holders)
+                                            {
+                                                if let Some(bname) = self.local_name(p.local) {
+                                                    if part_bindings.contains(&bname)
+                                                        && !targets.iter().any(|(n, b)| *b && n == &bname)
+                                                    {
+                                                        targets.push((bname, true));
+                                                    }
+                                                }
+                                            }
                                         }
-                                        (rname, false, false)
-                                    } else if ref_reassigned.contains(&to_name) {
-                                        continue;
-                                    } else {
-                                        let def = holder_is_binding && cur_checks == 0 && !is_guard;
-                                        (to_name, holder_is_binding, def)
+                                    }
+                                }
+                                if allow_non_bindings && !direct_is_binding {
+                                    targets.push((direct_to, false));
+                                }
+                                for (to_name, holder_is_binding) in targets {
+                                    // If this loan was transferred to a reassigned reference (`r = &s`,
+                                    // `r = first(&v)`, `p = &w[0]`): skip when still live on the fail
+                                    // path, else attribute the ended borrow to `r`.
+                                    let (effective_to, effective_binding, effective_definite) =
+                                        if let Some((rname, live_on_fail)) =
+                                            ref_reassigned_loan_target(*loan, &ref_reassigned)
+                                        {
+                                            if live_on_fail {
+                                                continue;
+                                            }
+                                            (rname, false, false)
+                                        } else if ref_reassigned.contains(&to_name) {
+                                            continue;
+                                        } else {
+                                            let def =
+                                                holder_is_binding && cur_checks == 0 && !is_guard;
+                                            (to_name, holder_is_binding, def)
+                                        };
+                                    let call_receiver = !effective_binding && effective_to == col;
+                                    let local = self
+                                        .facts
+                                        .columns
+                                        .iter()
+                                        .find(|c| c.name == col)
+                                        .map(|c| c.local);
+                                    let is_ref = local
+                                        .is_some_and(|l| self.mir_body.local_decls[l].ty.is_ref());
+                                    let points_to_copy = local.is_some_and(|l| {
+                                        self.mir_body.local_decls[l]
+                                            .ty
+                                            .builtin_deref(true)
+                                            .is_some_and(|t| {
+                                                ty_is_copy(self.tcx, t, cond.hir_id.owner)
+                                            })
+                                    });
+                                    let changes = mutable
+                                        && !call_receiver
+                                        && (!effective_binding
+                                            || written_through_bindings.contains(&effective_to));
+                                    let use_ = ChainUse {
+                                        to: effective_to,
+                                        mutable,
+                                        binding: effective_binding,
+                                        changes,
+                                        call_receiver,
+                                        definite: effective_definite,
                                     };
-                                let call_receiver = !effective_binding && effective_to == col;
-                                let local = self
-                                    .facts
-                                    .columns
-                                    .iter()
-                                    .find(|c| c.name == col)
-                                    .map(|c| c.local);
-                                let is_ref = local
-                                    .is_some_and(|l| self.mir_body.local_decls[l].ty.is_ref());
-                                let points_to_copy = local.is_some_and(|l| {
-                                    self.mir_body.local_decls[l]
-                                        .ty
-                                        .builtin_deref(true)
-                                        .is_some_and(|t| {
-                                            ty_is_copy(self.tcx, t, cond.hir_id.owner)
-                                        })
-                                });
-                                let changes = mutable
-                                    && !call_receiver
-                                    && (!effective_binding
-                                        || written_through_bindings.contains(&effective_to));
-                                let use_ = ChainUse {
-                                    to: effective_to,
-                                    mutable,
-                                    binding: effective_binding,
-                                    changes,
-                                    call_receiver,
-                                    definite: effective_definite,
-                                };
-                                let entry = uses
-                                    .entry(col)
-                                    .or_insert((Vec::new(), false, is_ref, points_to_copy));
-                                entry.1 |= effective_definite;
-                                if !entry.0.contains(&use_) {
-                                    entry.0.push(use_);
+                                    let entry = uses.entry(col.clone()).or_insert((
+                                        Vec::new(),
+                                        false,
+                                        is_ref,
+                                        points_to_copy,
+                                    ));
+                                    entry.1 |= effective_definite;
+                                    if !entry.0.contains(&use_) {
+                                        entry.0.push(use_);
+                                    }
                                 }
                             }
                             _ => {}
@@ -3518,7 +3659,9 @@ impl<'a, 'tcx> Visitor<'tcx> for Collector<'a, 'tcx> {
             return;
         }
         if expr.span.from_expansion() {
+            let prev = self.expansion_root.replace(expr.hir_id);
             self.descend_expansion(expr);
+            self.expansion_root = prev;
             return;
         }
         match expr.kind {
@@ -3601,39 +3744,53 @@ impl<'a, 'tcx> Visitor<'tcx> for Collector<'a, 'tcx> {
                 let mut dsts = Vec::new();
                 collect_lhs_places(self, lhs, &mut dsts);
                 self.record_break_alternatives(rhs, &dsts);
-                // Also handle `r = call(...)` (including inside if/match arms) for `Via`
+                // Also handle `r = call(...)` and `h.r = call(...)` (including inside if/match arms) for `Via`
                 let mut leaves = Vec::new();
                 collect_value_leaves(rhs, &mut leaves);
                 for leaf in leaves {
                     let rhs_unwrapped = peel_try_expr(leaf);
                     if !rhs_unwrapped.span.from_expansion() && matches!(rhs_unwrapped.kind, ExprKind::Call(..) | ExprKind::MethodCall(..)) {
-                        if let Some(lhs_hid) = self.hir_local_of_path(lhs) {
-                            if let Some(local) = self.mir_local_of_hir(lhs_hid) {
-                                if let Some(dst_name) = self.local_name(local) {
+                        let lhs_target: Option<(Local, String, Option<String>, Ty<'tcx>)> =
+                            if let Some(lhs_hid) = self.hir_local_of_path(lhs) {
+                                self.mir_local_of_hir(lhs_hid).and_then(|local| {
+                                    let dst_name = self.local_name(local)?;
                                     let dst_ty = self.mir_body.local_decls[local].ty;
-                                    let dst_is_ref = dst_ty.is_ref();
-                                    let dst_is_mutref =
-                                        matches!(dst_ty.kind(), TyKind::Ref(_, _, Mutability::Mut));
-                                    let holds_borrow = dst_is_ref
-                                        || dst_ty
-                                            .walk()
-                                            .any(|g| matches!(g.kind(), GenericArgKind::Lifetime(_)));
-                                    if holds_borrow {
-                                        let line = span_to_line(&rhs_unwrapped.span, &self.tcx);
-                                        self.record_call_result_via(
-                                            rhs_unwrapped,
-                                            local,
-                                            &dst_name,
-                                            dst_is_ref,
-                                            dst_is_mutref,
-                                            line,
-                                            false,
-                                            false,
-                                            false,
-                                            rhs_unwrapped.hir_id != leaf.hir_id,
-                                        );
-                                    }
-                                }
+                                    Some((local, dst_name, None, dst_ty))
+                                })
+                            } else if matches!(lhs.kind, ExprKind::Field(..)) {
+                                self.exact_place_path(lhs).and_then(|(path, local)| {
+                                    let local = local?;
+                                    let dst_name = self.local_name(local)?;
+                                    let field_ty = self.tcx.typeck(lhs.hir_id.owner).expr_ty(lhs);
+                                    Some((local, dst_name, Some(path), field_ty))
+                                })
+                            } else {
+                                None
+                            };
+                        if let Some((local, dst_name, col_filter, dst_ty)) = lhs_target {
+                            let dst_is_ref = dst_ty.is_ref();
+                            let dst_is_mutref =
+                                matches!(dst_ty.kind(), TyKind::Ref(_, _, Mutability::Mut));
+                            let holds_borrow = dst_is_ref
+                                || dst_ty
+                                    .walk()
+                                    .any(|g| matches!(g.kind(), GenericArgKind::Lifetime(_)));
+                            if holds_borrow {
+                                let line = span_to_line(&rhs_unwrapped.span, &self.tcx);
+                                self.record_call_result_via(
+                                    rhs_unwrapped,
+                                    local,
+                                    &dst_name,
+                                    col_filter.as_deref(),
+                                    dst_ty,
+                                    dst_is_ref,
+                                    dst_is_mutref,
+                                    line,
+                                    false,
+                                    false,
+                                    false,
+                                    rhs_unwrapped.hir_id != leaf.hir_id,
+                                );
                             }
                         }
                     }

@@ -322,6 +322,9 @@ impl<'tcx> DeclOrderCollector<'_, 'tcx> {
 
 impl<'tcx> Visitor<'tcx> for DeclOrderCollector<'_, 'tcx> {
     fn visit_local(&mut self, local: &'tcx LetStmt<'tcx>) {
+        if local.span.from_expansion() {
+            return;
+        }
         if matches!(local.source, hir::LocalSource::AssignDesugar) {
             if let Some(init) = local.init {
                 self.visit_expr(init);
@@ -384,6 +387,25 @@ impl<'tcx> Visitor<'tcx> for DeclOrderCollector<'_, 'tcx> {
         if let ExprKind::Match(scrut, _, hir::MatchSource::TryDesugar(_)) = expr.kind {
             self.visit_expr(scrut);
             return;
+        }
+        // Macro-expanded `match` / `if` (e.g. `matches!(x, Pat(r) if ...)`,
+        // `assert_eq!`, `dbg!`): do not register pattern bindings introduced
+        // inside a macro's generated control flow; still visit the scrutinee
+        // / condition so user expressions inside macro arguments are walked.
+        // Compiler desugarings (`for`, `while`, `while let`) have a
+        // `DesugaringKind` and keep walking their arms.
+        if expr.span.from_expansion() && expr.span.desugaring_kind().is_none() {
+            match expr.kind {
+                ExprKind::Match(scrut, _, _) => {
+                    self.visit_expr(scrut);
+                    return;
+                }
+                ExprKind::If(cond, _, _) => {
+                    self.visit_expr(cond);
+                    return;
+                }
+                _ => {}
+            }
         }
         if let ExprKind::Assign(lhs, rhs, _) = expr.kind {
             self.visit_expr(rhs);
@@ -641,8 +663,22 @@ pub fn register_body<'tcx>(
                 .unwrap_or_else(|| parameter_label(param_idx + 1));
             if facts.columns.iter().any(|c| c.local == arg_local && c.name == param_name) {
                 // Unnamed ABI parameters (`_: &String`, `_: String`) are marked
-                // `Mut` internally in MIR, but are immutable as written.
-                let is_mut = false;
+                // `Mut` internally in MIR, but are immutable as written. A
+                // `ref mut` parameter pattern (`fn grow(ref mut v: Vec<i32>)`)
+                // mutably borrows the parameter place, so it is mutable.
+                let mut pat_has_ref_mut = false;
+                param.pat.each_binding(|bm, _, _, _| {
+                    if matches!(bm.0, rustc_hir::ByRef::Yes(_, Mutability::Mut)) {
+                        pat_has_ref_mut = true;
+                    }
+                });
+                let is_mut = pat_has_ref_mut
+                    || facts.loans.iter().any(|l| {
+                        l.source == "borrow"
+                            && l.lender_local == Some(arg_local)
+                            && l.through.is_none()
+                            && matches!(l.kind, "mut" | "unique")
+                    });
                 register_local_column(
                     tcx,
                     mir_body,
@@ -904,8 +940,8 @@ fn register_local_column<'tcx>(
         return hash;
     }
 
-    let rap = if let TyKind::Ref(_, inner, m) = ty.kind() {
-        let pointee_copy = ty_is_copy(tcx, *inner, owner_id);
+    let rap = if let TyKind::Ref(_, _, m) = ty.kind() {
+        let pointee_copy = crate::expr_visitor_utils::ref_pointee_is_copy(tcx, ty, owner_id);
         let slice_item = mir_body.local_decls[local].mutability.is_not()
             && facts.iterators.iter().any(|it| {
                 it.slice_iter
@@ -1002,6 +1038,7 @@ fn register_local_column<'tcx>(
             })
         };
         let holds_borrow = !is_closure
+            && !matches!(ty.kind(), TyKind::RawPtr(..))
             && (receives_method_receiver
                 || facts.loans.iter().any(|l| {
                     l.runs
@@ -1152,8 +1189,9 @@ fn register_member_columns<'tcx>(
             continue;
         }
 
-        let rap = if let TyKind::Ref(_, inner, m) = field_ty.kind() {
-            let pointee_copy = ty_is_copy(tcx, *inner, owner_id);
+        let rap = if let TyKind::Ref(_, _, m) = field_ty.kind() {
+            let pointee_copy =
+                crate::expr_visitor_utils::ref_pointee_is_copy(tcx, field_ty, owner_id);
             let binding = RefBinding {
                 scope_owner: Some(root_local),
                 local: None,
@@ -1203,6 +1241,7 @@ fn register_member_columns<'tcx>(
                 })
             };
             let holds_borrow = !has_sub
+                && !matches!(field_ty.kind(), TyKind::RawPtr(..))
                 && (receives_method_receiver
                     || column_place.as_ref().is_some_and(|cp| {
                         facts.loans.iter().any(|l| {
@@ -1286,8 +1325,9 @@ fn register_temp_member_columns<'tcx>(
         let hash = *rap_hash_num as u64;
         *rap_hash_num += 1;
         idx.struct_or_member.insert(hash);
-        let rap = if let TyKind::Ref(_, inner, m) = field_ty.kind() {
-            let pointee_copy = ty_is_copy(tcx, *inner, owner_id);
+        let rap = if let TyKind::Ref(_, _, m) = field_ty.kind() {
+            let pointee_copy =
+                crate::expr_visitor_utils::ref_pointee_is_copy(tcx, field_ty, owner_id);
             let binding = RefBinding {
                 scope_owner: Some(parent_place.local),
                 local: None,
@@ -1579,6 +1619,7 @@ pub(crate) fn finish_body<'tcx>(
                 // an extended literal temporary borrowed by `ref` still gets a
                 // `(temporary)` column (not a no-drop call like `let p = &make();`).
                 let plain_extended_literal = extended
+                    && ti.extension.as_ref().is_none_or(|e| e.borrow.is_none())
                     && ty_is_plain(tcx, mir_body.local_decls[place.local].ty, owner_id)
                     && ti.expression.is_some_and(|h| {
                         matches!(
@@ -2322,12 +2363,23 @@ fn expr_is_drawn_temp<'tcx>(
     // A call/struct/array/macro element nested inside a drawn tuple scrutinee
     // (`pair()` in `match (z, ((pair(), 0), 0))`) DOES get a `(temporary)` column
     // (its remainder is dropped with the enclosing tuple), while a moved user
-    // variable (`z`, `ExprKind::Path`) does NOT.
-    if (expr.span.from_expansion()
-        || matches!(
-            expr.kind,
-            ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::Struct(..) | ExprKind::Array(..)
-        ))
+    // variable (`z`, `ExprKind::Path`) or a constructor wrapping moved user
+    // variable(s) (`Some(b)` in `match (Some(b), n)`) does NOT.
+    let is_ctor_wrapping_moved_var = matches!(
+        expr.kind,
+        ExprKind::Call(callee, _)
+            if matches!(
+                callee.kind,
+                ExprKind::Path(QPath::Resolved(_, p))
+                    if matches!(p.res, Res::Def(DefKind::Ctor(..), _))
+            )
+    ) && tuple_contains_moved_var(tcx, expr);
+    if !is_ctor_wrapping_moved_var
+        && (expr.span.from_expansion()
+            || matches!(
+                expr.kind,
+                ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::Struct(..) | ExprKind::Array(..)
+            ))
         && inside_drawn_tuple_scrutinee(tcx, expr)
     {
         return true;

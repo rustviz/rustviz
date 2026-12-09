@@ -5338,8 +5338,26 @@ fn model_arrow_events(
                         let target = arrow_borrow_facts(body, &vd.state_table, arrow,
                             &from.extract_rap().map(|r| registered_places(vd, body.function.body, r)).unwrap_or_default()).0;
                         let is_reborrow = from.is_ref() && matches!(target, BorrowTarget::Referent | BorrowTarget::Projected);
+                        let arrow_loans: Vec<usize> = recs.iter().filter_map(|r| r.loan).collect();
+                        let any_via_call = arrow_loans.is_empty() || arrow_loans.iter().any(|&l| {
+                            vd.state_table.loan(body.function, l).is_some_and(|info| !info.via_call.is_empty())
+                        });
                         let via = anns.iter().chain(&dst_anns).flat_map(|a| &a.ingredients).find_map(|i| match i {
-                            Ingredient::Via(v) => Some((**v).clone()),
+                            Ingredient::Via(v) => {
+                                let lender_ok = v.lenders.is_empty()
+                                    || src_place.as_deref().is_some_and(|s| {
+                                        v.lenders.iter().any(|l| l == s || l.strip_prefix(s).is_some_and(|rest| rest.starts_with('.')))
+                                    });
+                                let is_call_result = !matches!(
+                                    v.carrier,
+                                    crate::svg_generator::data::ViaCarrier::Part
+                                        | crate::svg_generator::data::ViaCarrier::StoredBy
+                                        | crate::svg_generator::data::ViaCarrier::StoredThrough
+                                        | crate::svg_generator::data::ViaCarrier::ReturnedClosure { .. }
+                                        | crate::svg_generator::data::ViaCarrier::PatternBinding { from_call: false, .. }
+                                );
+                                (lender_ok && (!is_call_result || v.tie.constructs_variant || any_via_call)).then(|| (**v).clone())
+                            }
                             _ => None,
                         });
                         GivenArrow::MutableBorrow {
@@ -5354,8 +5372,26 @@ fn model_arrow_events(
                         let target = arrow_borrow_facts(body, &vd.state_table, arrow,
                             &from.extract_rap().map(|r| registered_places(vd, body.function.body, r)).unwrap_or_default()).0;
                         let is_reborrow = from.is_ref() && matches!(target, BorrowTarget::Referent | BorrowTarget::Projected);
+                        let arrow_loans: Vec<usize> = recs.iter().filter_map(|r| r.loan).collect();
+                        let any_via_call = arrow_loans.is_empty() || arrow_loans.iter().any(|&l| {
+                            vd.state_table.loan(body.function, l).is_some_and(|info| !info.via_call.is_empty())
+                        });
                         let via = anns.iter().chain(&dst_anns).flat_map(|a| &a.ingredients).find_map(|i| match i {
-                            Ingredient::Via(v) => Some((**v).clone()),
+                            Ingredient::Via(v) => {
+                                let lender_ok = v.lenders.is_empty()
+                                    || src_place.as_deref().is_some_and(|s| {
+                                        v.lenders.iter().any(|l| l == s || l.strip_prefix(s).is_some_and(|rest| rest.starts_with('.')))
+                                    });
+                                let is_call_result = !matches!(
+                                    v.carrier,
+                                    crate::svg_generator::data::ViaCarrier::Part
+                                        | crate::svg_generator::data::ViaCarrier::StoredBy
+                                        | crate::svg_generator::data::ViaCarrier::StoredThrough
+                                        | crate::svg_generator::data::ViaCarrier::ReturnedClosure { .. }
+                                        | crate::svg_generator::data::ViaCarrier::PatternBinding { from_call: false, .. }
+                                );
+                                (lender_ok && (!is_call_result || v.tie.constructs_variant || any_via_call)).then(|| (**v).clone())
+                            }
                             _ => None,
                         });
                         GivenArrow::StaticBorrow {
@@ -10520,6 +10556,7 @@ impl<'a> Ctx<'a> {
                     if m.mutable { "mutably" } else { "immutably" }),
                 ("own", false) => format!("On every path that reaches this point, {n} holds its {res}"),
                 ("moved", _) => format!("{n}'s value was moved out on every path that reaches this point"),
+                ("unassigned", _) => format!("The borrow checker considers {n} unassigned here; it cannot be used here"),
                 _ => format!("Part of {n} may have been moved out on a path that reaches this point, so {n} can't be used as a whole"),
             },
             // (Nothing goes on from it: no state to state, and no reason.)

@@ -861,6 +861,7 @@ pub(crate) fn pat_is_irrefutable(pat: &Pat, typeck: &rustc_middle::ty::TypeckRes
 /// value needing no drop.
 pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
   use rustc_middle::ty::TyKind;
+  let ref_ty = tcx.erase_and_anonymize_regions(ref_ty);
   let is_copy = |ty: Ty<'tcx>| tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty);
   match ref_ty.kind() {
     TyKind::Ref(_, inner, _) => match inner.kind() {
@@ -876,6 +877,7 @@ pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rus
 /// Whether `ty` is a non-`Copy` owner with nothing to drop (worded as "value",
 /// not "resource").
 pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
+  let ty = tcx.erase_and_anonymize_regions(ty);
   !tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty)
     && !needs_drop(tcx, ty, owner)
     && !ty.is_union()
