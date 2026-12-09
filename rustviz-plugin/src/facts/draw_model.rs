@@ -8067,7 +8067,7 @@ impl BodyModel {
         let line_of = |span: rustc_span::Span| tcx.row_of(span.source_callsite()).0;
         let label_of = |location: rustc_middle::mir::Location| {
             let hir = body.location_to_hir_id(location);
-            (hir_label(hir), crate::annotations::effect_ancestors(tcx, hir).into_iter().map(hir_label).collect::<Vec<_>>())
+            (hir_label(hir), crate::facts::syntax_notes::effect_ancestors(tcx, hir).into_iter().map(hir_label).collect::<Vec<_>>())
         };
         let mut sample_of: BTreeMap<SegmentPoint, Vec<usize>> = BTreeMap::new();
         for (index, sample) in samples.iter().enumerate() {

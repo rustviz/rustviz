@@ -103,12 +103,6 @@ fn has_hollow_segment_for(timeline: &str, hash: u64) -> bool {
         .any(|seg| seg.contains(&needle) && seg.contains("class=\"hollow"))
 }
 
-/// Hash of the n-th declared variable; the plugin assigns hashes sequentially
-/// in declaration order. The function RAP for `String::from` lands at hash 1
-/// in every snippet that uses it, so the first user-declared variable is
-/// usually hash 2. Adjust per-test if needed.
-const FIRST_VAR_HASH: u64 = 2;
-
 /// Look up the timeline hash assigned to a label (e.g. "r" or "r.w") so
 /// tests don't have to hard-code declaration order. Returns `None` if no
 /// matching `<text … class="label" … data-hash=N>label</text>` is found.
@@ -186,8 +180,9 @@ fn f(s: &String) {
     // x is `let x` (immutable), so its timeline renders Hollow
     // throughout — the loan is visualized on s's side via the
     // dashed trapezoid, not by varying the lender's stroke style.
+    let x_hash = label_hash(&timeline, "x").expect("x header missing");
     assert!(
-        has_hollow_segment_for(&timeline, FIRST_VAR_HASH),
+        has_hollow_segment_for(&timeline, x_hash),
         "x's hollow timeline segment missing"
     );
 }
@@ -218,7 +213,8 @@ fn main() {
         lines[0]
     );
 
-    assert!(has_hollow_segment_for(&timeline, FIRST_VAR_HASH));
+    let x_hash = label_hash(&timeline, "x").expect("x header missing");
+    assert!(has_hollow_segment_for(&timeline, x_hash));
 }
 
 #[test]

@@ -1,11 +1,9 @@
 use super::*;
-use crate::expr_visitor::ExprVisitor;
-use crate::expr_visitor_utils::collect_pat_bindings;
-use crate::svg_generator::data::{ApproxNote, ExternalEvent, ResourceAccessPoint, ResourceTy};
-use rustc_hir::intravisit::Visitor;
+use crate::body_columns::{BodyColumnIndex, DrawingColumns};
+use crate::svg_generator::data::{ApproxNote, ResourceAccessPoint};
 use rustc_interface::interface::Compiler;
-use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use rustc_middle::mir::{Location, TerminatorKind};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 // These occurrences need not have a separate SVG dot. Inspect the same
 // borrowck query and visitor as the installed plugin, before layout.
@@ -72,7 +70,7 @@ fn identity_same_spelled_calls_keep_each_store_result() {
         let table = table::StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[], Vec::new());
+            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[]);
         assert_eq!(single.arg_store_results.len(), expected.len(), "a same-spelled call lost a stored result");
         let slots: Vec<_> = facts.columns.iter().filter(|c| c.kind == ColumnKind::Var && c.name == "slot").collect();
         assert_eq!(slots.len(), 2);
@@ -90,7 +88,7 @@ fn identity_coerced_operand_reaches_its_consuming_call() {
         let table = table::StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[], Vec::new());
+            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[]);
         assert!(!single.arg_stores.is_empty());
         for &(loan, call) in single.arg_stores.keys() {
             assert!(single.model.arrow_records.iter().any(|record| record.loan == Some(loan) && record.consumer_id == Some(call)),
@@ -128,7 +126,7 @@ fn typed_table_columns_do_not_read_a_same_named_sibling() {
         eprintln!("S2 table pin: {wrong_legacy_reads} same-label reads rejected by MIR identity");
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            facts.first_line, &[], Vec::new());
+            facts.first_line, &[]);
         let first = single.model.place_at(a).unwrap();
         let second = single.model.place_at(b).unwrap();
         assert_ne!(first.place_ix, second.place_ix);
@@ -347,244 +345,58 @@ fn scope_review_merged_effect_is_independent_of_operand_order() {
     });
 }
 
-fn with_visitor(name: &str, check: impl Fn(&ExprVisitor<'_, '_>) + Send) {
-    with_fixture_visitor("scope_drop_review", name, move |visitor| check(visitor));
-}
-
-fn with_fixture_visitor(fixture: &str, name: &str, check: impl Fn(&mut ExprVisitor<'_, '_>) + Send) {
+fn with_fixture_columns(
+    fixture: &str,
+    name: &str,
+    check: impl for<'tcx, 'a> Fn(TyCtxt<'tcx>, &'a rustc_middle::mir::Body<'tcx>, &'a BodyFacts, &'a DrawingColumns, &'a BodyColumnIndex) + Send,
+) {
     with_fixture_body(fixture, name, move |tcx, facts| {
-        let local = facts.def_id.expect_local();
-        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local);
-        let hir = tcx.hir_body_owned_by(local);
-        let src = std::fs::read_to_string(format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let lines: BTreeMap<_, _> = src.lines().enumerate().map(|(i, line)| (i + 1, line.to_owned())).collect();
-        let mut annotations = lines.iter().map(|(&i, s)| (i, vec![s.clone()])).collect();
-        let mut line_events = lines.keys().map(|&i| (i, Vec::new())).collect();
-        let (mut events, mut ids, mut next, skip) = (Vec::new(), Default::default(), 0, HashSet::new());
-        let mut visitor = ExprVisitor::new(tcx, &bwf.body, hir, bwf, Some(facts), facts.first_line,
-            &mut line_events, &mut events, 1, &lines, &mut annotations, &mut ids, &mut next, false, &skip);
-        visitor.facts = Some(facts);
-        visitor.visit_body(hir);
-        check(&mut visitor);
-    });
-}
-
-fn check_straight_owner_end(fixture: &str, name: &str, column: &'static str,
-    effect: ScopeDrop, explicit: bool, ordinary: bool, initialized: bool,
-) {
-    with_fixture_visitor(fixture, name, move |v| {
-        let rap = v.raps.get(column).unwrap().rap.clone();
-        let (_, ExternalEvent::GoOutOfScope { id, exit_site, early: None, .. }) =
-            v.scope_event(rap, v.facts.unwrap().last_line, None).unwrap() else { panic!("expected a scope mark") };
-        let end = &v.row_layout.scope_ends[&id];
-        assert_eq!(exit_site.is_some(), explicit);
-        assert_eq!(end.effect, effect);
-        // Each counterexample satisfies the old initialization guard.
-        assert!(end.has_value);
-        assert!(!end.payload_moved && !end.payload_maybe);
-        assert_eq!(end.normal_effect().is_some(), ordinary);
-        assert_eq!(end.definitely_initialized, initialized);
-        assert_eq!(end.is_exact_initialized_normal(), ordinary && initialized);
-    });
-}
-
-#[test]
-fn straight_owner_end_excludes_an_explicit_return() {
-    check_straight_owner_end("p4_scope_and_private_field", "explicit_exit", "x", ScopeDrop::Storage, true, false, true);
-}
-
-#[test]
-fn straight_owner_end_excludes_a_closing_brace_summary() {
-    check_straight_owner_end("inner_block_before_all_exit_1139", "panics", "c", ScopeDrop::ExitStorage, false, false, true);
-}
-
-#[test]
-fn straight_owner_end_requires_initialization_on_every_path() {
-    check_straight_owner_end("p4_scope_and_private_field", "conditional_value", "resource", ScopeDrop::Conditional, false, true, false);
-    check_straight_owner_end("p4_scope_and_private_field", "normal_end", "x", ScopeDrop::Storage, false, true, true);
-}
-
-#[test]
-fn straight_display_move_uses_the_call_operand() {
-    with_fixture_visitor("straight_display_windows_1966", "owner_window", |v| {
-        crate::event_order::order_body(v, v.facts.unwrap());
-        let local = v.raps["text"].rap.scope_local().unwrap();
-        let receipt = v.preprocessed_events.iter().find_map(|(_, event)| match event {
-            ExternalEvent::Bind { to: ResourceTy::Value(to), id, .. }
-            | ExternalEvent::Move { to: ResourceTy::Value(to), id, .. } if to.scope_local() == Some(local) => Some(id),
-            _ => None,
-        }).unwrap();
-        let point = v.row_layout.direct_receipts[receipt];
-        let SegmentPoint::After(at) = point else { panic!("ownership starts after the receipt") };
-        assert_eq!(at, v.mir_body.terminator_loc(at.block));
-        assert!(matches!(v.mir_body[at.block].terminator().kind,
-            TerminatorKind::Call { destination, target: Some(_), .. } if destination.as_local() == Some(local)));
-        assert_eq!(v.facts.unwrap().segment_points[&point].state["text"], "own");
-        let id = v.preprocessed_events.iter().find_map(|(_, event)| match event {
-            ExternalEvent::Move { from: ResourceTy::Value(from), id, .. } if from.scope_local() == Some(local) => Some(id),
-            _ => None,
-        }).unwrap();
-        let &(source, point) = v.row_layout.direct_moves.get(id).expect("the move mark identifies its operand");
-        assert_eq!(source, local);
-        let SegmentPoint::After(at) = point else { panic!("the window ends at the move") };
-        use rustc_middle::mir::{Operand, Rvalue, StatementKind};
-        let block = &v.mir_body[at.block];
-        let StatementKind::Assign(write) = &block.statements[at.statement_index].kind else {
-            panic!("the call operand is staged by moving the binding");
-        };
-        assert!(matches!(write.1, Rvalue::Use(Operand::Move(place)) if place.as_local() == Some(local)));
-        assert!(matches!(&block.terminator().kind, TerminatorKind::Call { args, .. }
-            if matches!(args[0].node, Operand::Move(place) if place == write.0)));
-        assert_eq!(v.facts.unwrap().segment_points[&point].state["text"], "moved");
-    });
-}
-
-#[test]
-fn straight_display_reference_end_names_the_definition() {
-    with_fixture_visitor("straight_display_windows_1966", "reference_window", |v| {
-        v.emit_borrow_ends();
-        crate::event_order::order_body(v, v.facts.unwrap());
-        let local = v.raps["r"].rap.ref_local().unwrap();
-        let events = v.preprocessed_events.iter().map(|(_, event)| event);
-        let receipt = events.clone().find_map(|event| match event {
-            ExternalEvent::StaticBorrow { to: ResourceTy::Value(to), id, .. } if to.ref_local() == Some(local) => Some(id),
-            _ => None,
-        }).unwrap();
-        let end = events.clone().find_map(|event| match event {
-            ExternalEvent::StaticDie { from: ResourceTy::Value(from), id, .. } if from.ref_local() == Some(local) => Some(id),
-            _ => None,
-        }).unwrap();
-        let boundary = v.row_layout.direct_reference_ends.get(end).expect("the release identifies its generation");
-        assert_eq!(boundary.slot.local, local);
-        assert!(boundary.slot.projection.is_empty());
-        assert_eq!(boundary.definitions.len(), 1);
-        let at = boundary.definitions.first().unwrap().at;
-        assert_eq!(v.row_layout.direct_receipts[receipt], SegmentPoint::After(at));
-        assert!(matches!(&v.mir_body[at.block].statements[at.statement_index].kind,
-            rustc_middle::mir::StatementKind::Assign(write)
-                if write.0.as_local() == Some(local) && matches!(write.1, rustc_middle::mir::Rvalue::Ref(..))));
-        assert!(v.facts.unwrap().rows.iter().flat_map(|row| &row.facts).any(|fact|
-            matches!(fact.fact, crate::facts::Fact::BorrowEnd { .. }) && fact.occurrence == boundary.end));
-    });
-}
-
-fn release_events(events: &[(usize, ExternalEvent)], row: usize, out: &mut Vec<ExternalEvent>) {
-    for (line, event) in events {
-        match event {
-            ExternalEvent::Branch { branches, .. } => {
-                for arm in branches {
-                    release_events(&arm.e_data, row, out);
-                }
-            }
-            ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. } | ExternalEvent::RefDie { .. }
-                if *line == row => out.push(event.clone()),
-            _ => {}
-        }
-    }
-}
-
-#[test]
-fn sibling_release_marks_follow_their_own_call_returns() {
-    with_fixture_visitor("labeled_block_move_in_arm_1531", "local", |v| {
-        v.emit_borrow_ends();
-        let m = v.raps["m"].rap.ref_local().unwrap();
-        let s = v.raps["s"].rap.owner_local().unwrap();
-        let body = v.mir_body;
-        let store = Location { block: BasicBlock::from_usize(1), statement_index: 2 };
-        for (row, block) in [(8, 4), (11, 6)] {
-            let mut ends = Vec::new();
-            release_events(v.preprocessed_events, row, &mut ends);
-            let lender = ends.iter().find_map(|event| match event {
-                ExternalEvent::MutableDie { from: ResourceTy::Value(from), to: ResourceTy::Value(to), id, .. }
-                    if from.ref_local() == Some(m) && to.owner_local() == Some(s) => Some(*id),
-                _ => None,
-            }).expect("the lender has a mark on the return row");
-            let occurrence = v.row_layout.arm_end_occurrences.get(&lender).expect("the return has its own MIR edge");
-            assert_eq!(occurrence.at, body.terminator_loc(BasicBlock::from_usize(block)));
-            assert!(matches!(body[occurrence.at.block].terminator().kind, TerminatorKind::Call { target: Some(to), .. }
-                if occurrence.successor == Some(to.start_location())));
-            let holder = ends.iter().find_map(|event| match event {
-                ExternalEvent::RefDie { from: ResourceTy::Value(from), id, .. } if from.ref_local() == Some(m) =>
-                    v.row_layout.direct_reference_ends.get(id),
-                _ => None,
-            }).expect("the holder has a separate mark");
-            assert_eq!(holder.end, *occurrence);
-            assert_eq!(holder.definitions.iter().map(|definition| definition.at).collect::<Vec<_>>(), [store]);
-        }
-    });
-}
-
-#[test]
-fn alternative_reaching_definitions_share_one_holder_mark() {
-    with_fixture_visitor("repoint_ref_cond_call_loan_1557", "in_if", |v| {
-        v.emit_borrow_ends();
-        let local = v.raps["r2"].rap.ref_local().unwrap();
-        let mut events = Vec::new();
-        release_events(v.preprocessed_events, 30, &mut events);
-        let mut holders = events.iter().filter_map(|event| match event {
-            ExternalEvent::RefDie { from: ResourceTy::Value(from), to: ResourceTy::Anonymous, id, .. }
-                if from.ref_local() == Some(local) => v.row_layout.direct_reference_ends.get(id),
-            _ => None,
+        let def_id = facts.def_id.expect_local();
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def_id);
+        let hir = tcx.hir_body_owned_by(def_id);
+        let mut rap_hash_num = 1usize;
+        let mut drawing = DrawingColumns::default();
+        let skip_lines = HashSet::new();
+        let mut idx = crate::body_columns::register_body(
+            tcx, &bwf.body, hir, facts, def_id, facts.first_line,
+            &skip_lines, &mut rap_hash_num, &mut drawing,
+        );
+        let shared = idx.shared_columns(&drawing.column_places);
+        let table = super::table::StateTable::from_facts(&CrateFacts {
+            version: VERSION, bodies: vec![body::body_facts(tcx, bwf, name.into())], errors: Vec::new(),
         });
-        let holder = holders.next().expect("the selected switch edge ends the old value");
-        assert!(holders.next().is_none());
-        assert_eq!(holder.slot.local, local);
-        assert!(holder.slot.projection.is_empty());
-        let body = v.mir_body;
-        assert_eq!(holder.end.at, body.terminator_loc(BasicBlock::from_usize(9)));
-        assert_eq!(holder.end.successor, Some(BasicBlock::from_usize(10).start_location()));
-        assert_eq!(holder.definitions.iter().map(|definition| (definition.at.block.index(), definition.at.statement_index))
-            .collect::<Vec<_>>(), [(5, 2), (7, 0)]);
+        let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
+            tcx, &bwf.body, bwf, facts, &table, def_id, facts.first_line, &shared,
+        );
+        let mut annotated = BTreeMap::new();
+        let mut owner_to_hash = HashMap::new();
+        let empty_src = BTreeMap::new();
+        crate::body_columns::finish_body(
+            tcx, &bwf.body, hir, facts, &single, &mut idx, def_id, facts.first_line,
+            &mut rap_hash_num, &empty_src, &mut annotated, &mut owner_to_hash, &mut drawing,
+        );
+        check(tcx, &bwf.body, facts, &drawing, &idx);
     });
 }
-
-fn with_fixture_layout(
-    fixture: &str, name: &str, column: &str,
-    check: impl Fn(crate::svg_generator::data::VisualizationData, u64) + Send,
-) {
-    use crate::facts::table::{FunctionStart, StateTable};
-    use crate::svg_generator::{data::VisualizationData, svg_frontend::svg_generation::render_svg};
-
-    let src = std::fs::read_to_string(format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
-    with_fixture_visitor(fixture, name, move |v| {
-        v.emit_borrow_ends();
-        v.mark_temp_moves(0);
-        let facts = v.facts.unwrap();
-        v.raps.record_places(facts, &mut v.row_layout);
-        let start = FunctionStart { body: facts.def_id, line: facts.first_line };
-        #[expect(clippy::disallowed_methods, reason = "the fixture only uses these column hashes as map keys")]
-        let columns: Vec<_> = v.raps.values().map(|data| *data.rap.hash()).collect();
-        let hash = *v.raps[column].rap.hash();
-        let table = StateTable::from_facts(&CrateFacts {
-            version: VERSION, bodies: vec![body::body_facts(v.tcx, v.bwf, name.into())], errors: Vec::new(),
-        });
-        let mut row_layout = std::mem::take(&mut v.row_layout);
-        v.record_assignment_order(&mut row_layout.assignment_order);
-        let mut vd = VisualizationData {
-            fn_start_lines: columns.iter().map(|&h| (h, start.line)).collect(),
-            fn_source_lines: columns.into_iter().map(|h| (h, start)).collect(),
-            state_table: table,
-            row_layout,
-            preprocess_external_events: std::mem::take(v.preprocessed_events),
-            event_line_map: std::mem::take(v.event_line_map),
-            ..Default::default()
-        };
-        render_svg(&src, &src, &mut vd, &HashSet::new());
-        check(vd, hash);
-    });
-}
-
 
 #[test]
 fn issue_1966_synthetic_parameter_has_its_abi_projection() {
-    use super::table::Init;
+    use super::table::{FunctionStart, Init, StateTable};
     use rustc_middle::mir::Location;
-    with_fixture_layout("straight_display_windows_1966", "projected_parameter_window", "(parameter)", |vd, hash| {
-        let place = &vd.row_layout.synthetic_places[&hash];
+    with_fixture_columns("straight_display_windows_1966", "projected_parameter_window", |tcx, _, facts, drawing, _| {
+        let (&hash, _) = drawing.timelines.iter()
+            .find(|(_, tl)| tl.resource_access_point.name() == "(parameter)")
+            .expect("registered (parameter) column");
+        let place = &drawing.synthetic_places[&hash];
         assert_eq!(place.local.index(), 1, "the caller's tuple is the first MIR argument");
         assert_eq!(place.projection, [EndProjection::Field(0)]);
-        let cell = vd.state_table.synthetic_point_cell(vd.fn_source_lines[&hash], place,
-            SegmentPoint::Before(Location::START)).expect("the parameter field is initialized on entry");
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let table = StateTable::from_facts(&CrateFacts {
+            version: VERSION, bodies: vec![body::body_facts(tcx, bwf, "projected_parameter_window".into())], errors: Vec::new(),
+        });
+        let start = FunctionStart { body: facts.def_id, line: facts.first_line };
+        let cell = table.synthetic_point_cell(start, place, SegmentPoint::Before(Location::START))
+            .expect("the parameter field is initialized on entry");
         assert_eq!(cell.init, Init::Own);
     });
 }
@@ -592,8 +404,9 @@ fn issue_1966_synthetic_parameter_has_its_abi_projection() {
 #[test]
 fn issue_1966_synthetic_extended_field_has_its_own_loan() {
     use super::table::Init;
-    with_fixture_layout("straight_display_windows_1966", "projected_extended_window", "(temporary).1", |vd, hash| {
-        let place = &vd.row_layout.synthetic_places[&hash];
+    with_fixture_columns("straight_display_windows_1966", "projected_extended_window", |_, _, _, drawing, idx| {
+        let hash = idx.by_name["(temporary).1"];
+        let place = &drawing.synthetic_places[&hash];
         assert_eq!(place.projection, [EndProjection::Field(1)]);
     });
     with_fixture_body("straight_display_windows_1966", "projected_extended_window", |_, facts| {
@@ -673,14 +486,16 @@ fn issue_1966_synthetic_cleanup_keeps_each_incoming_edge() {
 }
 
 fn check_owner_arm_join(name: &str, arm: usize, expected: crate::facts::table::Init) {
-    use crate::svg_generator::data::ExternalEvent;
-
-    with_fixture_layout("arm_join_boundaries_1966", name, "value", move |vd, hash| {
-        let ExternalEvent::Branch { branches, .. } = vd.preprocess_external_events.iter().map(|(_, ev)| ev)
-            .find(|ev| matches!(ev, ExternalEvent::Branch { .. })).expect("a fork on the owner's column")
-        else { unreachable!() };
-        let cell = vd.state_table.executable_arm_join_cell(vd.fn_source_lines[&hash],
-            branches[arm].source.unwrap(), &vd.row_layout.column_places[&hash][0]).unwrap();
+    use super::table::{FunctionStart, StateTable};
+    with_fixture_body("arm_join_boundaries_1966", name, move |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let table = StateTable::from_facts(&CrateFacts {
+            version: VERSION, bodies: vec![body::body_facts(tcx, bwf, name.into())], errors: Vec::new(),
+        });
+        let start = FunctionStart { body: facts.def_id, line: facts.first_line };
+        let branch = facts.switches.iter().find_map(|s| s.branch).expect("a conditional branch");
+        let local = facts.bindings.locals_named("value")[0];
+        let cell = table.executable_arm_join_cell(start, SourceArm { branch, index: arm }, &PlaceId::local(local)).unwrap();
         assert_eq!(cell.init, expected);
         assert!(cell.lent.is_empty());
     });
@@ -752,165 +567,6 @@ fn iterator_exhaustion_preserves_the_hidden_storage_input_1884() {
             assert!(!release.after.holds.contains(&release.loan));
         });
     }
-}
-
-#[test]
-fn lifetime_extended_scope_mark_matches_its_temporary_drop() {
-    with_fixture_visitor("extended_temporary", "main", |v| {
-        v.emit_borrow_ends();
-        v.mark_temp_moves(0);
-        let rap = &v.raps.get("(temporary)").unwrap().rap;
-        let local = rap.owner_local().unwrap();
-        let temporary = v.facts.unwrap().temporary(local).unwrap();
-        let (end, value) = temporary.root_ends[&None].first_key_value().unwrap();
-        assert!(end.exit.is_none());
-        assert!(matches!(v.mir_body[end.at.block].terminator().kind,
-            TerminatorKind::Drop { place, .. } if place.as_local() == Some(local)));
-        let id = v.preprocessed_events.iter().find_map(|(_, event)| match event {
-            ExternalEvent::GoOutOfScope { ro, id, .. } if ro == rap => Some(id),
-            _ => None,
-        }).unwrap();
-        assert_eq!(*value, TempValue::Whole);
-        assert_eq!(v.row_layout.temp_scope_ends.get(id), Some(&TempValue::Whole));
-    });
-}
-
-#[test]
-fn lifetime_extended_field_scope_marks_use_the_whole_temporary_drop() {
-    with_fixture_visitor("extended_temp_projection_1165", "main", |v| {
-        v.emit_borrow_ends();
-        v.mark_temp_moves(0);
-        let mut fields = 0;
-        for (_, event) in v.preprocessed_events.iter() {
-            let ExternalEvent::GoOutOfScope { ro, id, .. } = event else { continue };
-            if !ro.is_member() || ro.never_drops() { continue; }
-            let root = v.raps.values().find(|rd| *rd.rap.hash() == ro.get_owner()).unwrap();
-            let Some(temp) = root.rap.owner_local().and_then(|local| v.facts.unwrap().temporary(local)) else {
-                continue;
-            };
-            let mut ends = temp.root_ends[&None].iter();
-            let (end, value) = ends.next().unwrap();
-            assert!(ends.next().is_none());
-            assert!(end.exit.is_none());
-            assert!(matches!(v.mir_body[end.at.block].terminator().kind,
-                TerminatorKind::Drop { place, .. } if place.as_local() == Some(temp.local)));
-            assert_eq!(*value, TempValue::Whole);
-            assert_eq!(v.row_layout.temp_scope_ends.get(id), Some(&TempValue::Whole), "{}", ro.name());
-            fields += 1;
-        }
-        assert_eq!(fields, 3);
-    });
-}
-
-#[test]
-fn lifetime_extended_let_else_scope_mark_uses_agreeing_drops() {
-    with_fixture_visitor("let_else_temp_fork_1481", "ref_binding", |v| {
-        v.emit_borrow_ends();
-        v.mark_temp_moves(0);
-        let mut ends_proved = 0;
-        for (_, event) in v.preprocessed_events.iter() {
-            let ExternalEvent::GoOutOfScope { ro, id, early: None, exit_site: None } = event else { continue };
-            let Some(temp) = ro.owner_local().filter(|_| ro.is_temporary())
-                .and_then(|local| v.facts.unwrap().temporary(local)) else { continue };
-            let drops = &temp.root_ends[&None];
-            assert_eq!(drops.len(), 2);
-            for (end, value) in drops {
-                assert!(matches!(v.mir_body[end.at.block].terminator().kind,
-                    TerminatorKind::Drop { place, .. } if place.as_local() == Some(temp.local)));
-                assert_eq!(*value, TempValue::Whole);
-            }
-            assert_eq!(v.row_layout.temp_scope_ends.get(id), Some(&TempValue::Whole));
-            ends_proved += 1;
-        }
-        assert_eq!(ends_proved, 1);
-    });
-}
-
-#[test]
-fn projected_shared_holder_end_uses_its_mir_slot() {
-    with_fixture_visitor("copied_ref_field_end_1568", "param_in_loop", |v| {
-        v.emit_borrow_ends();
-        crate::event_order::order_body(v, v.facts.unwrap());
-        let (local, point) = v.preprocessed_events.iter().find_map(|(_, event)| {
-            let ExternalEvent::StaticDie { from, id, .. } = event else { return None };
-            (from.extract_rap()?.name() == "k.r").then(|| v.row_layout.projected_reference_ends.get(id)).flatten()
-        }).copied().expect("the compiler carries and releases k.r's installed shared reference");
-        let state = &v.facts.unwrap().segment_points[&point];
-        assert_eq!(state.locals["k.r"], Some(local));
-        assert_eq!(state.state["k.r"], "own");
-        assert!(state.lent.get("k.r").is_none_or(Vec::is_empty));
-    });
-}
-
-#[test]
-fn a_breakless_loop_scope_mark_reads_the_backedge() {
-    with_fixture_visitor("loop_runs_on_1057", "onlybr", |v| {
-        v.emit_borrow_ends();
-        let id = v.preprocessed_events.iter().find_map(|(_, event)| match event {
-            ExternalEvent::GoOutOfScope { ro, id, early: Some(early), .. }
-                if ro.name() == "g" && early.runs_on.is_some() => Some(id),
-            _ => None,
-        }).unwrap();
-        assert!(v.row_layout.loop_scope_owns.contains(id));
-    });
-}
-
-#[test]
-fn a_process_exit_mark_reads_the_terminal_call_input() {
-    use super::schema::SegmentPoint;
-    with_fixture_visitor("process_exit_no_drops_1172", "body_level", |v| {
-        let (id, local) = v.preprocessed_events.iter().find_map(|(_, event)| match event {
-            ExternalEvent::GoOutOfScope { ro, id, early: Some(early), .. }
-                if ro.name() == "u" && early.process_exit.is_some() => Some((id, ro.owner_local()?)),
-            _ => None,
-        }).unwrap();
-        let SegmentPoint::Before(at) = v.row_layout.terminal_scope_points[id] else { panic!("expected the call input") };
-        assert_eq!(v.mir_body.terminator_loc(at.block), at);
-        assert!(matches!(v.mir_body[at.block].terminator().kind, TerminatorKind::Call { target: None, .. }));
-        let state = &v.facts.unwrap().segment_points[&SegmentPoint::Before(at)];
-        assert_eq!(state.locals["u"], Some(local));
-        assert_eq!(state.state["u"], "own");
-    });
-}
-
-#[test]
-fn scope_review_each_box_binding_declares_only_its_own_fields() {
-    with_visitor("siblings", |v| {
-        let mut seen = Vec::new();
-        for local in &v.raps.bindings.locals_named("p") {
-            let id = v.raps.bindings.declarations.iter().find(|(_, l)| *l == local).unwrap().0;
-            let rustc_hir::Node::Pat(pat) = v.tcx.hir_node(*id) else { panic!("expected binding") };
-            let mut declared = HashSet::new();
-            collect_pat_bindings(pat, &v.tcx, &v.raps, &mut declared);
-            assert!(declared.iter().all(|r| r.scope_local() == Some(*local)), "{declared:?}");
-            assert!(declared.iter().any(|r| r.name() == "p.take"));
-            seen.extend(declared.iter().filter(|r| r.name() == "p.first" || r.name() == "p.second").map(|r| r.name().clone()));
-        }
-        seen.sort();
-        assert_eq!(seen, ["p.first", "p.second"]);
-    });
-}
-
-#[test]
-fn scope_review_return_orders_fields_by_declaration() {
-    fn ends(events: &[(usize, ExternalEvent)], ordered: &mut Vec<(usize, String)>) {
-        for (_, e) in events {
-            match e {
-                ExternalEvent::GoOutOfScope { ro, exit_site: Some(_), id, .. } if ro.name() == "p.z" || ro.name() == "p.a" =>
-                    ordered.push((*id, ro.name().clone())),
-                ExternalEvent::Branch { branches, .. } => {
-                    for b in branches { ends(&b.e_data, ordered); }
-                }
-                _ => {}
-            }
-        }
-    }
-    with_visitor("early", |v| {
-        let mut ordered = Vec::new();
-        ends(v.preprocessed_events, &mut ordered);
-        ordered.sort();
-        assert_eq!(ordered.into_iter().map(|(_, n)| n).collect::<Vec<_>>(), ["p.z", "p.a"]);
-    });
 }
 
 // This rustc version duplicates the identical destruction suffix after a
@@ -1005,58 +661,51 @@ fn note_review_match_ergonomics_inserts_a_field_borrow() {
 
 #[test]
 fn note_review_nested_for_uses_its_own_iterator_binding() {
-    with_fixture_visitor("p4_note_review", "nested_iter", |visitor| {
-        let hir = visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local());
-        let cols = visitor.raps.column_lookup(&visitor.row_layout);
-        let notes = crate::approx_notes::collect_loop_notes(visitor.tcx, visitor.mir_body, hir, visitor.body_facts.unwrap(), &cols);
+    with_fixture_columns("p4_note_review", "nested_iter", |tcx, mir_body, facts, drawing, idx| {
+        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
+        let cols = idx.column_lookup(drawing);
+        let notes = crate::approx_notes::collect_loop_notes(tcx, mir_body, hir, facts, &cols);
         let heads: Vec<_> = notes.iter().filter_map(|note| {
             let ApproxNote::Loop { head_cols, .. } = note else { return None };
             Some(head_cols.as_slice())
         }).collect();
-        let group = *visitor.raps.get("group").unwrap().rap.hash();
-        let item = *visitor.raps.get("item").unwrap().rap.hash();
-        // The successful next of outer binds group, the successful
-        // next of group binds item. Layout can mask a mixed head list.
+        let group = idx.by_name["group"];
+        let item = idx.by_name["item"];
         assert_eq!(heads, [&[group][..], &[item][..]]);
     });
 }
 
 #[test]
 fn note_review_guard_ignores_a_deref_event_with_the_same_receiver_span() {
-    with_fixture_visitor("p4_note_review", "guarded", |visitor| {
-        let hir = visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local());
-        let cols = visitor.raps.column_lookup(&visitor.row_layout);
-        let notes = crate::approx_notes::collect(visitor.tcx, visitor.mir_body, hir, visitor.body_facts.unwrap(), &cols);
+    with_fixture_columns("p4_note_review", "guarded", |tcx, mir_body, facts, drawing, idx| {
+        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
+        let cols = idx.column_lookup(drawing);
+        let notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols);
         let ops: Vec<_> = notes.iter().filter_map(|note| {
             let ApproxNote::Operation { at, .. } = note else { return None };
             *at
         }).collect();
-        // Only the resolved RefCell::borrow_mut receiver borrow gets a runtime
-        // lock note; the compiler-inserted Deref call with the same span does not.
         assert_eq!(ops.len(), 1, "expected 1 runtime lock operation note, got {ops:?}");
     });
 }
 
 fn check_extended_temporary_fallback(body: &str, temporary: &'static str) {
-    with_fixture_visitor("p4_note_review", body, move |visitor| {
-        let hir = visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local());
-        let facts = visitor.body_facts.unwrap();
-        // Exercise the fallback with compiler facts intact and
-        // without the mapping to the pictured temporary.
-        let mut cols = visitor.raps.column_lookup(&visitor.row_layout);
+    with_fixture_columns("p4_note_review", body, move |tcx, mir_body, facts, drawing, idx| {
+        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
+        let mut cols = idx.column_lookup(drawing);
         for t in &facts.temps {
             if t.conditional {
                 cols.by_local.remove(&t.local);
             }
         }
-        let approx_notes = crate::approx_notes::collect(visitor.tcx, visitor.mir_body, hir, facts, &cols);
+        let approx_notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols);
         let notes: Vec<_> = approx_notes.iter().filter_map(|note| {
             let ApproxNote::SourceRow { hash, event: crate::svg_generator::data::NoteEvent::ScopeEnd, text, .. } = note else {
                 return None;
             };
             Some((*hash, text))
         }).collect();
-        let holder = *visitor.raps.get("r").unwrap().rap.hash();
+        let holder = idx.by_name["r"];
         assert_eq!(notes.len(), 1, "{body}: {notes:?}");
         let (hash, text) = notes[0];
         assert_eq!(hash, holder);
@@ -1127,22 +776,22 @@ fn reference_liveness_follows_rustc_liveness() {
 
 #[test]
 fn registered_static_columns_use_the_compilers_items() {
-    with_fixture_visitor("identity_static_columns", "main", |v| {
+    with_fixture_columns("identity_static_columns", "main", |tcx, mir_body, _, drawing, idx| {
         let mut definitions = HashSet::new();
-        for block in v.mir_body.basic_blocks.iter() {
+        for block in mir_body.basic_blocks.iter() {
             for statement in &block.statements {
                 let rustc_middle::mir::StatementKind::Assign(assignment) = &statement.kind else { continue };
                 if let rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Constant(value)) = &assignment.1 {
-                    definitions.extend(value.check_static_ptr(v.tcx));
+                    definitions.extend(value.check_static_ptr(tcx));
                 }
             }
         }
         assert_eq!(definitions.len(), 2, "rustc has two independent static allocations");
-        assert_eq!(v.raps.statics.len(), definitions.len());
+        assert_eq!(idx.by_static.len(), definitions.len());
         let mut hashes = BTreeSet::new();
         for def in definitions {
-            let key = &v.raps.statics[&def];
-            let rap = &v.raps.columns[key].rap;
+            let hash = idx.by_static[&def].0;
+            let rap = &drawing.timelines[&hash].resource_access_point;
             let ResourceAccessPoint::Owner(owner) = rap else { panic!("a static is an owner column") };
             assert_eq!(owner.static_def, Some(def));
             hashes.insert(*rap.hash());
@@ -1153,16 +802,13 @@ fn registered_static_columns_use_the_compilers_items() {
 
 #[test]
 fn registered_projected_columns_retain_their_exact_places() {
-    with_fixture_visitor("typed_table_columns", "sibling_columns", |v| {
-        let facts = v.facts.unwrap();
-        v.raps.record_places(facts, &mut v.row_layout);
-        for (hash, places) in &v.row_layout.column_places {
+    with_fixture_columns("typed_table_columns", "sibling_columns", |_, _, facts, drawing, _| {
+        for places in drawing.column_places.values() {
             for place in places {
                 let column = facts.columns.iter().find(|c| c.place == *place).expect("registered MIR column");
                 if !place.projection.is_empty() {
                     assert_eq!(facts.projected_columns.get(place), Some(&column.name));
                 }
-                assert!(v.row_layout.column_locals[hash].contains(&place.local));
             }
         }
         let fields: Vec<_> = facts.projected_columns.iter().filter(|(_, name)| *name == "value.0").map(|(p, _)| p).collect();

@@ -265,7 +265,7 @@ pub(crate) fn loop_notes<'tcx>(
         // (An irrefutable `while let` has no pattern-failure path on which
         // to skip the body.)
         let always_matches = block.expr.is_some_and(|e| matches!(e.kind, ExprKind::If(cond, ..)
-            if matches!(cond.kind, ExprKind::Let(binding) if crate::visitor::pat_is_irrefutable(binding.pat, tcx.typeck(binding.pat.hir_id.owner))
+            if matches!(cond.kind, ExprKind::Let(binding) if crate::expr_visitor_utils::pat_is_irrefutable(binding.pat, tcx.typeck(binding.pat.hir_id.owner))
                 || super::loop_enters_pattern(tcx, body, facts, l.span, binding.pat.span))));
         // A pass's rows: the body's, not its first line where a `for`
         // loop's iterator is made or a `loop`'s value is bound, nor its

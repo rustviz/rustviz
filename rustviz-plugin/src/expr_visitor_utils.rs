@@ -1,14 +1,12 @@
 
 use crate::row_space::RowOf;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 use rustc_hir::Mutability;
-use crate::svg_generator::data::{ShadowNote, ExternalEvent, RcCall, RcKind, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, MutRef, StaticRef};
+use crate::svg_generator::data::{ShadowNote, RcCall, RcKind};
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
 use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, AutoBorrowMutability, DerefAdjustKind};
 use rustc_span::Span;
-use rustc_hir::{Expr, ExprKind, Path, def::Res, Pat, PatKind, QPath, HirId, StmtKind, Stmt, Block, UnOp};
-
-use crate::expr_visitor::{BodyRaps, RapData, RefData};
+use rustc_hir::{Expr, ExprKind, Path, def::{CtorOf, DefKind, Res}, Pat, PatKind, QPath, HirId, UnOp};
 
 /// True iff the path `raw` ends in the whole function `String::from`, not in
 /// a longer name that merely starts with it (`String::from_utf8_lossy`,
@@ -459,7 +457,7 @@ impl ColumnKind {
   fn of<'tcx>(tcx: TyCtxt<'tcx>, owner: rustc_hir::OwnerId, ty: Ty<'tcx>) -> ColumnKind {
     use rustc_middle::ty::TyKind;
     if let Some(m) = ty.ref_mutability() {
-      return ColumnKind::Ref(m, crate::expr_visitor::ref_pointee_is_copy(tcx, ty, owner));
+      return ColumnKind::Ref(m, ref_pointee_is_copy(tcx, ty, owner));
     }
     let fields = match ty.kind() {
       TyKind::Adt(adt, _) => adt.is_struct() && !ty_is_special_owner(&ty) && adt.all_fields().next().is_some(),
@@ -470,7 +468,7 @@ impl ColumnKind {
       ColumnKind::Fields(without_closure_paths(tcx, ty, ty.to_string()))
     } else if tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty) {
       ColumnKind::Copy
-    } else if crate::expr_visitor::ty_is_plain(tcx, ty, owner) {
+    } else if ty_is_plain(tcx, ty, owner) {
       ColumnKind::Plain
     } else {
       ColumnKind::Owner
@@ -852,287 +850,54 @@ pub fn num_derefs(expr: &Expr) -> usize{
 
 /// Walk every `PatKind::Binding` reachable inside `pat` and accumulate
 /// the corresponding RAPs into `out`. Mirror of `bind_walk` in
-/// visitor.rs — used by `get_decl_of_stmt` so that destructuring let
-/// patterns inside a conditional body register every binding they
-/// introduce, not just simple `let x = …;` shapes. Skips bindings
-/// that haven't been registered yet (e.g. names skipped by
-/// `visit_local`'s from_expansion guard).
-pub fn collect_pat_bindings(
-  pat: &Pat,
-  tcx: &TyCtxt,
-  raps: &BodyRaps,
-  out: &mut HashSet<ResourceAccessPoint>,
-) {
+/// Whether `pat` is irrefutable (matches every value of its type).
+pub(crate) fn pat_is_irrefutable(pat: &Pat, typeck: &rustc_middle::ty::TypeckResults) -> bool {
+  let is_struct = |qpath: &QPath| matches!(typeck.qpath_res(qpath, pat.hir_id),
+    Res::Def(DefKind::Struct | DefKind::Ctor(CtorOf::Struct, _), _));
   match pat.kind {
-    PatKind::Binding(_, hir_id, _, sub_pat) => {
-      if let Some(rd) = raps.binding(hir_id) {
-        out.insert(rd.rap.to_owned());
-        // A struct's field columns (`p.x`) are declared with it and go
-        // out of scope with it (#730).
-        // So are its reference fields (`h.r`, #1421).
-        if let ResourceAccessPoint::Struct(st) = &rd.rap {
-          if !st.is_member {
-            // Shared field columns belong to the declaration on this arm.
-            let field = |f: &RapData| match st.local {
-              Some(local) => raps.place(local, f.rap.name()).map(|rd| rd.rap.clone()),
-              None => Some(f.rap.clone()),
-            };
-            let mut group: HashSet<u64> = HashSet::from([st.hash]);
-            #[expect(clippy::iter_over_hash_type, clippy::disallowed_methods, reason = "collected into a set")]
-            for f in raps.values() {
-              if matches!(&f.rap, ResourceAccessPoint::Struct(m) if m.is_member && m.owner == st.hash) {
-                if let Some(member) = field(f) {
-                  group.insert(*member.hash());
-                  out.insert(member);
-                }
-              }
-            }
-            #[expect(clippy::iter_over_hash_type, clippy::disallowed_methods, reason = "collected into a set")]
-            for f in raps.values() {
-              if matches!(&f.rap, ResourceAccessPoint::MutRef(MutRef { member_of: Some(m), .. })
-                | ResourceAccessPoint::StaticRef(StaticRef { member_of: Some(m), .. }) if group.contains(m)) {
-                out.extend(field(f));
-              }
-            }
-          }
-        }
-        // The temporary a `let r = &…;` keeps alive is declared with r.
-        for t in rd.extended_temp.iter().filter_map(|t| raps.get(t)) {
-          out.insert(t.rap.to_owned());
-        }
-      }
-      if let Some(sp) = sub_pat {
-        collect_pat_bindings(sp, tcx, raps, out);
-      }
-    }
-    PatKind::Tuple(pats, _) | PatKind::TupleStruct(_, pats, _) => {
-      for p in pats { collect_pat_bindings(p, tcx, raps, out); }
-    }
-    PatKind::Struct(_, fields, _) => {
-      for f in fields { collect_pat_bindings(f.pat, tcx, raps, out); }
-    }
-    PatKind::Or(pats) => {
-      // Or-pattern alts bind the same names; walking one alt is enough.
-      if let Some(first) = pats.first() {
-        collect_pat_bindings(first, tcx, raps, out);
-      }
-    }
-    PatKind::Ref(inner, _, _)
-    | PatKind::Box(inner)
-    | PatKind::Deref(inner)
-    | PatKind::Guard(inner, _) => {
-      collect_pat_bindings(inner, tcx, raps, out);
-    }
-    PatKind::Slice(before, mid, after) => {
-      for p in before { collect_pat_bindings(p, tcx, raps, out); }
-      if let Some(p) = mid { collect_pat_bindings(p, tcx, raps, out); }
-      for p in after { collect_pat_bindings(p, tcx, raps, out); }
-    }
-    // No bindings inside these.
-    PatKind::Wild
-    | PatKind::Never
-    | PatKind::Missing
-    | PatKind::Err(_)
-    | PatKind::Expr(_)
-    | PatKind::Range(..) => {}
+    PatKind::Wild => true,
+    PatKind::Binding(_, _, _, sub) => sub.is_none_or(|p| pat_is_irrefutable(p, typeck)),
+    PatKind::Tuple(pats, _) => pats.iter().all(|p| pat_is_irrefutable(p, typeck)),
+    PatKind::Box(p) | PatKind::Deref(p) | PatKind::Ref(p, ..) => pat_is_irrefutable(p, typeck),
+    PatKind::Struct(ref qpath, fields, _) =>
+      is_struct(qpath) && fields.iter().all(|f| pat_is_irrefutable(f.pat, typeck)),
+    PatKind::TupleStruct(ref qpath, pats, _) =>
+      is_struct(qpath) && pats.iter().all(|p| pat_is_irrefutable(p, typeck)),
+    _ => false,
   }
 }
 
-/// The unbound temporaries (#457) whose scope is `owner` (a block, or a
-/// match arm's body expression). They're declared there like a `let`
-/// binding, but dropped by their own TemporaryDrop event, not by a
-/// GoOutOfScope at the end of the branch (see `needs_scope_end`).
-pub fn unbound_temps_of(owner: rustc_hir::HirId, raps: &BodyRaps) -> HashSet<ResourceAccessPoint> {
-  #[expect(clippy::disallowed_methods, reason = "collected into a set; order is lost")]
-  raps.values().filter(|rd| rd.temp_owner == Some(owner)).map(|rd| rd.rap.to_owned()).collect()
-}
-
-/// False for a RAP that is dropped by an event of its own: an unbound
-/// temporary has no end-of-block GoOutOfScope.
-pub fn needs_scope_end(r: &ResourceAccessPoint) -> bool {
-  !r.is_unbound_temporary()
-}
-
-/// Every variable bound inside `expr`, at any depth: its `let`s and
-/// patterns, also those of nested blocks, loops, `if let`s and `match`
-/// arms (a closure's body, a different function, isn't walked). A
-/// binding that reuses the name of an earlier variable that's out of
-/// scope by then shares that variable's column (sibling blocks, #308),
-/// so its RAP was registered before `expr` and `raps_declared_since`
-/// can't see it as declared in it (`else if let` bindings, #501; a
-/// branch's `let`s, #927).
-pub fn bindings_within<'v>(expr: &'v Expr<'v>, tcx: &TyCtxt, raps: &BodyRaps) -> HashSet<ResourceAccessPoint> {
-  use rustc_hir::intravisit::{self, Visitor};
-  struct Find<'a, 't> { tcx: &'a TyCtxt<'t>, raps: &'a BodyRaps, out: HashSet<ResourceAccessPoint> }
-  impl<'v> Visitor<'v> for Find<'_, '_> {
-    fn visit_pat(&mut self, p: &'v Pat<'v>) {
-      // A desugaring's own bindings (`for`'s `iter`, `?`'s
-      // `residual`) aren't variables of the program.
-      if p.span.from_expansion() {
-        intravisit::walk_pat(self, p);
-      } else {
-        collect_pat_bindings(p, self.tcx, self.raps, &mut self.out);
-      }
-    }
-  }
-  let mut f = Find { tcx, raps, out: HashSet::new() };
-  f.visit_expr(expr);
-  f.out
-}
-
-pub fn get_decl_of_block(block: &Block, tcx: &TyCtxt, raps: &BodyRaps) -> HashSet<ResourceAccessPoint>{
-  let mut res:HashSet<ResourceAccessPoint> = unbound_temps_of(block.hir_id, raps);
-  for stmt in block.stmts.iter() {
-    res.extend(get_decl_of_stmt(&stmt, tcx, raps));
-  }
-  res
-}
-// we only care about fetching the declarations in the current block, which is why these functions are not mutually recursive
-pub fn get_decl_of_expr(expr: &Expr, tcx: &TyCtxt, raps: &BodyRaps) -> HashSet<ResourceAccessPoint> {
-  match expr.kind {
-    ExprKind::Block(b, _) => get_decl_of_block(b, tcx, raps),
-    _ => unbound_temps_of(expr.hir_id, raps) // maybe should handle match expressions as well? 
+/// Whether what a reference of type `ref_ty` points to is `Copy` or a plain
+/// value needing no drop.
+pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
+  use rustc_middle::ty::TyKind;
+  let ref_ty = tcx.erase_and_anonymize_regions(ref_ty);
+  let is_copy = |ty: Ty<'tcx>| tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty);
+  match ref_ty.kind() {
+    TyKind::Ref(_, inner, _) => match inner.kind() {
+      TyKind::Str => true,
+      TyKind::Ref(..) => true,
+      TyKind::Slice(elem) => is_copy(*elem) || ty_is_plain(tcx, *elem, owner),
+      _ => is_copy(*inner) || (inner.is_adt() && ty_is_plain(tcx, *inner, owner)),
+    },
+    _ => false,
   }
 }
 
-pub fn get_decl_of_stmt(stmt: &Stmt, tcx: &TyCtxt, raps: &BodyRaps) -> HashSet<ResourceAccessPoint> {
-  let mut res = HashSet::new();
-  // Synthetic stmts from macro/desugar expansion (the `let args = …`
-  // emitted by `println!`, the inner Match arms of `?`, etc.) aren't
-  // registered as RAPs by visit_local, so a name lookup here would
-  // unwrap None. Mirror visit_local's skip on the read side.
-  if stmt.span.from_expansion() { return res; }
-  match stmt.kind {
-    StmtKind::Let(ref local) => {
-      collect_pat_bindings(&local.pat, tcx, raps, &mut res);
-    }
-    _ => {}
-  }
-  res
-}
-
-/// Walk a per-branch event list and accumulate the resource-owning
-/// variables it touches. Used to build a Branch event's `live_vars`
-/// from the events that actually landed inside the branches —
-/// rather than from `get_live_of_expr`, which over-includes variables
-/// only read by the conditional's guard expression and produces a
-/// branched (and visually noisy) timeline for them. Function RAPs
-/// are filtered out: they're call sites, not per-branch lifecycles.
-/// Nested Branch events propagate their inner live_vars upward —
-/// anything live in an inner branch is also live in the outer.
-pub fn collect_event_live_vars(
-    events: &[(usize, ExternalEvent)],
-    out: &mut HashSet<ResourceAccessPoint>,
-) {
-    for (_, ev) in events {
-        match ev {
-            ExternalEvent::Branch { live_vars, .. } => {
-                #[expect(clippy::disallowed_methods, reason = "inserted into a set; order is lost")]
-                out.extend(live_vars.iter().cloned());
-            }
-            // Synthesized cleanup events (added after filtering) and
-            // param-init events don't introduce live vars on their
-            // own; the param case is handled at fn-entry, not in a
-            // conditional's liveness set.
-            ExternalEvent::GoOutOfScope { .. }
-            | ExternalEvent::InitRefParam { .. } => {}
-            ExternalEvent::LoopExitMove { ro, .. } | ExternalEvent::TupleTempDrop { ro, .. } | ExternalEvent::OrAltMove { ro, .. }
-            | ExternalEvent::OrAltBorrow { ro, .. } | ExternalEvent::ChainFailAssign { ro, .. } | ExternalEvent::ChainFailUse { ro, .. } | ExternalEvent::TiedParamNote { ro, .. }
-            | ExternalEvent::ReslicedInPlace { ro, .. }
-            | ExternalEvent::AssignmentJoin { ro, .. } | ExternalEvent::DeadElseNote { ro, .. } | ExternalEvent::DeadLoanNote { ro, .. }
-            | ExternalEvent::PassRestDrop { ro, .. } => {
-                out.insert(ro.clone());
-            }
-            // The drop of the iterator `ro` was moved into, at a
-            // `return` from inside its `for` loop (#482): drawn on ro's
-            // column in the branch.
-            ExternalEvent::LoopIteratorDrop { ro, .. } | ExternalEvent::LoopMaybeInit { ro, .. }
-            | ExternalEvent::LoopExitKept { ro, .. } => {
-                out.insert(ro.clone());
-            }
-            // A reassignment in a branch drops the old value of `ro`:
-            // for `*r = …` that's r's lender, which no other event in
-            // the branch may mention (#267).
-            ExternalEvent::OwnerDropAtReassign { ro, .. } => {
-                if !ro.is_fn() {
-                    out.insert(ro.clone());
-                }
-            }
-            // A call of a closure inside the branch moves the closure.
-            ExternalEvent::ClosureCall { closure: ResourceTy::Value(rap), .. } => {
-                out.insert(rap.clone());
-            }
-            // The owner whose drop the `?` may cause is live there.
-            ExternalEvent::OwnerDropIfTryReturns { ro, .. } | ExternalEvent::OwnerDropUnlessReturned { ro, .. } => {
-                out.insert(ro.clone());
-            }
-            _ => {
-                let (from, to) = ResourceAccessPoint_extract(ev);
-                for rty in [from, to] {
-                    // A write through `*r` / `r.f` is drawn on r's
-                    // column, so r is live in the branch too.
-                    match rty {
-                        ResourceTy::Value(rap) | ResourceTy::Deref(rap)
-                        | ResourceTy::DerefField(rap, _, _, _) => {
-                            if !rap.is_fn() && (!rap.is_unbound_temporary() || rap.is_split_scrutinee_temporary()) {
-                                out.insert(rap.clone());
-                            }
-                        }
-                        // A write through an element place (`v[i] += 1`,
-                        // `v[i] = x`) is drawn on the holder's column
-                        // (`v`, #860), and one through a reference to a
-                        // struct's field (`r.n = 2`) on the field's own
-                        // column (`s.n`, #854), so the holder is live.
-                        ResourceTy::Index(rap, ..) => {
-                            if !rap.is_fn() && !rap.is_unbound_temporary() {
-                                out.insert(rap.clone());
-                            }
-                        }
-                        ResourceTy::Anonymous | ResourceTy::Caller
-                        | ResourceTy::Temporary { .. } => {}
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// True when some event in `events` (including inside nested
-/// conditionals) moves a value out of a variable that isn't declared
-/// in `decls`, i.e. one that outlives the conditional these events
-/// belong to. An `if` without `else` whose body does this leaves the
-/// variable maybe-moved afterwards (#257).
-pub fn events_move_out_of_outer(
-    events: &[(usize, ExternalEvent)],
-    decls: &HashSet<ResourceAccessPoint>,
-) -> bool {
-    events.iter().any(|(_, ev)| match ev {
-        ExternalEvent::Move { from: ResourceTy::Value(rap), .. }
-        // An `FnOnce` call moves the closure (#271).
-        | ExternalEvent::ClosureCall { closure: ResourceTy::Value(rap), .. } =>
-            !rap.is_fn() && !decls.contains(rap),
-        // A move out of `*b` can only take a Box's contents (a
-        // reference's referent can't be moved out of): `b` keeps its
-        // allocation, but no longer owns the contents (#905).
-        ExternalEvent::Move { from: ResourceTy::Deref(rap), .. } => !decls.contains(rap),
-        // An element a slice pattern moves out of an array that keeps
-        // the rest (`if let [Some(a), _] = arr`, #1285).
-        ExternalEvent::Move { from: ResourceTy::Index(rap, place, _), .. } if !place.starts_with('*') && rap.elems_left().is_some() =>
-            !decls.contains(rap),
-        // Moved into a name an or-pattern binds if its alternative
-        // matched (#533): `if let (x, _) | (_, x) = t` (#597).
-        ExternalEvent::OrAltMove { ro, .. } => !decls.contains(ro),
-        ExternalEvent::Branch { branches, .. } => branches.iter().any(|b| {
-            let inner: HashSet<ResourceAccessPoint> = decls | &b.decl_vars;
-            events_move_out_of_outer(&b.e_data, &inner)
-        }),
-        _ => false,
-    })
+/// Whether `ty` is a non-`Copy` owner with nothing to drop (worded as "value",
+/// not "resource").
+pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
+  let ty = tcx.erase_and_anonymize_regions(ty);
+  !tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty)
+    && !needs_drop(tcx, ty, owner)
+    && !ty.is_union()
+    && !ty.is_closure()
+    && !ty.ty_adt_def().map_or(false, |d| d.is_manually_drop())
+    && !ty.is_ref()
 }
 
 /// The span of `expr` if it is a borrow expression (`&x`, `&mut x`),
-/// also through a `DropTemps` wrapper. Used to tie a reference to the
-/// MIR loan issued at that expression (#233).
+/// also through a `DropTemps` wrapper.
 pub fn borrow_span_of(expr: &Expr) -> Option<rustc_span::Span> {
   match expr.kind {
     ExprKind::AddrOf(..) => Some(expr.span),
@@ -1141,31 +906,13 @@ pub fn borrow_span_of(expr: &Expr) -> Option<rustc_span::Span> {
   }
 }
 
-/// `line` when `expr` is a call (`id(&p)`, `v.first()`): a reference it
-/// returns holds the loan issued for its lender on that line, which
-/// `emit_borrow_ends` finds by (line, lender) (`RefData::loan_line`).
+/// `line` when `expr` is a call (`id(&p)`, `v.first()`).
 pub fn call_loan_line(expr: &Expr, line: usize) -> Option<usize> {
   match expr.kind {
     ExprKind::Call(..) | ExprKind::MethodCall(..) => Some(line),
     ExprKind::DropTemps(inner) => call_loan_line(inner, line),
     _ => None,
   }
-}
-
-/// Variables whose scope already ends inside a branch's events: a
-/// `for` / `while` / `loop` body's `let`s, a `for` loop's pattern
-/// bindings and a `while let` binding all get their GoOutOfScope at the
-/// loop body's closing brace (`emit_scope_end`, `register_iflet_let_bindings`).
-/// A conditional containing such a loop treats them as declared in that
-/// branch: they're not live across it, and they need no second
-/// GoOutOfScope at the branch's end. The drops a `return` makes (#363,
-/// `exit_drops`, by event id) are excluded: they end variables of the
-/// enclosing scope too, which stay live in the branch.
-pub fn scoped_in_events(events: &[(usize, ExternalEvent)], exit_drops: &HashSet<usize>) -> HashSet<ResourceAccessPoint> {
-  events.iter()
-    .filter(|(_, ev)| !exit_drops.contains(&ev.get_id()))
-    .filter_map(|(_, ev)| ev.is_gos_ev().cloned())
-    .collect()
 }
 
 // REBORROW HELPERS
@@ -1486,61 +1233,6 @@ pub fn fetch_mutability(expr: & Expr) -> Option<Mutability> {
 }
 
 
-// BORROWING LOGIC HELPERS
-
-
-// get the non anonymous lenders and their respective 'active' borrowers
-pub fn get_non_anon_lenders(b_map: &HashMap<String, RefData>) -> HashMap<String, HashSet<String>> {
-  let mut res: HashMap<String, HashSet<String>> = HashMap::new();
-  #[expect(clippy::disallowed_methods, clippy::iter_over_hash_type, reason = "builds a map of sets; order is lost")]
-  for (k, v) in b_map.iter() {
-    // co_lenders: a reference returned by `longest(&a, &b)` is an
-    // active borrower of both `a` and `b` (#171).
-    for l in v.all_lenders() {
-      match l {
-        ResourceTy::Anonymous | ResourceTy::Temporary { .. } => {},
-        _ => {
-          let lender = l.real_name();
-          res.entry(lender.clone())
-            .and_modify(|lendees| { lendees.insert(k.to_owned()); })
-            .or_insert(HashSet::from([k.to_owned()]));
-        }
-      }
-    }
-  }
-  res
-}
-
-// get borrowers associated with a single lender
-pub fn get_borrowers(borrower: &String, borrow_map: &HashMap<String, RefData>) -> HashSet<String> {
-  let lender = borrow_map.get(borrower).unwrap().lender.clone();
-  match lender {
-    ResourceTy::Anonymous | ResourceTy::Caller | ResourceTy::Temporary { .. } => HashSet::from([borrower.to_owned()]),
-    _ => {
-      let mut res:HashSet<String> = HashSet::new();
-      #[expect(clippy::disallowed_methods, clippy::iter_over_hash_type, reason = "builds a set; order is lost")]
-      for (k, v) in borrow_map.iter() {
-        if v.lender == lender {
-          res.insert(k.to_string());
-        }
-      } 
-      res
-    }
-  }
-}
-
-pub fn get_aliasing_data(r: &ResourceTy, borrow_map: &HashMap<String, RefData>) -> VecDeque<String> {
-  match r {
-    ResourceTy::Anonymous | ResourceTy::Caller | ResourceTy::DerefField(..) | ResourceTy::Temporary { .. } => VecDeque::new(),
-    ResourceTy::Value(x) | ResourceTy::Deref(x) | ResourceTy::Index(x, _, _) => {
-      match borrow_map.get(x.name()) {
-        Some(r_data) => r_data.aliasing.to_owned(),
-        None => VecDeque::new()
-      }
-    }
-  }
-}
-
 // FETCHING RAP HELPERS
 // Gonna be honest these functions are poorly named and are all very similar but subtly different
 
@@ -1610,67 +1302,6 @@ pub fn is_auto_borrowed(e: &Expr, typeck: &TypeckResults) -> bool {
   typeck.expr_adjustments(e).iter().any(|a| matches!(a.kind, Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not))))
 }
 
-/// `a <op> b` where `<op>` is a built-in arithmetic / bitwise /
-/// comparison operator on primitives (`x + y`, `a.x * 2`, `n % 2`,
-/// `t < lim` with i32 operands), i.e. not a method call. Every
-/// primitive is `Copy`, so each operand is read by copying it (#241,
-/// #497; the comparison's trait method takes `&`, but a built-in one
-/// never borrows anything). The operator is not an actor (#908): the
-/// copy is drawn on the operand's column only. Returns the operator's text plus
-/// the operands that name a column (a local, a struct field, or `*r`),
-/// in source order; literals, calls, nested operators and indexing
-/// (`v[i]` copies an element, not `v`) are left out. The
-/// short-circuiting `&&` / `||` return `None`.
-pub fn builtin_binop_copied_operands<'tcx>(
-  expr: &'tcx Expr<'tcx>,
-  tcx: &TyCtxt<'tcx>,
-  raps: &BodyRaps,
-) -> Option<(&'static str, Vec<&'tcx Expr<'tcx>>)> {
-  let ExprKind::Binary(op, lhs, rhs) = expr.kind else { return None };
-  if op.node.is_lazy() || tcx.typeck(expr.hir_id.owner).is_method_call(expr) {
-    return None;
-  }
-  let operands: Vec<&'tcx Expr<'tcx>> = [lhs, rhs].into_iter()
-    .filter(|e| operand_names_column(e, tcx, raps))
-    .collect();
-  if operands.is_empty() { None } else { Some((op.node.as_str(), operands)) }
-}
-
-/// An operand of a built-in operator that is drawn as copied: one
-/// that names a column (a local, a struct field, or `*r`). Literals,
-/// calls, nested operators and indexing (`v[i]` copies an element, not
-/// `v`) have no column of their own.
-pub fn operand_names_column(e: &Expr, tcx: &TyCtxt, raps: &BodyRaps) -> bool {
-  !e.span.from_expansion()
-    && match e.kind {
-      ExprKind::Path(_) | ExprKind::Field(..) => true,
-      ExprKind::Unary(UnOp::Deref, inner) => matches!(inner.kind, ExprKind::Path(_) | ExprKind::Field(..)),
-      _ => false,
-    }
-    && !matches!(get_rap(e, tcx, raps), ResourceTy::Anonymous)
-}
-
-/// `-x` / `!b`. Like its trait method (`Neg::neg(self)`,
-/// `Not::not(self)`), a negation takes its operand by value. Returns
-/// the operator's text and the operand when there's something to draw:
-/// - an overloaded operator is a method call, and its operand is an
-///   argument like any other (moved, copied, or borrowed for `-&x`);
-/// - a built-in one on a primitive copies its operand, which is drawn
-///   (on the operand's column only, #908) when the operand names a
-///   column (see `operand_names_column`).
-pub fn unary_op_operand<'tcx>(
-  expr: &'tcx Expr<'tcx>,
-  tcx: &TyCtxt<'tcx>,
-  raps: &BodyRaps,
-) -> Option<(&'static str, &'tcx Expr<'tcx>)> {
-  let ExprKind::Unary(op @ (UnOp::Neg | UnOp::Not), operand) = expr.kind else { return None };
-  if tcx.typeck(expr.hir_id.owner).is_method_call(expr) || operand_names_column(operand, tcx, raps) {
-    Some((op.as_str(), operand))
-  } else {
-    None
-  }
-}
-
 /// Which `Rc` / `Arc` / `Weak` kind `ty` is, by std diagnostic item.
 fn rc_kind_of_ty(tcx: &TyCtxt, ty: rustc_middle::ty::Ty) -> Option<RcKind> {
   use rustc_span::sym;
@@ -1720,166 +1351,6 @@ pub fn rc_call_of_def<'tcx>(tcx: &TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId
   None
 }
 
-/// The function RAP for `call`'s result, with `Rc` clone / downgrade
-/// calls marked as such.
-pub fn fn_result_rap(call: &Expr, rap: ResourceAccessPoint, tcx: &TyCtxt, raps: &BodyRaps) -> ResourceAccessPoint {
-  let mut rap = rap;
-  if let ResourceAccessPoint::Function(f) = &mut rap {
-    let typeck = tcx.typeck(call.hir_id.owner);
-    f.callable_result = crate::facts::call_relationships::kind(*tcx, typeck.type_dependent_def_id(call.hir_id)).is_callable();
-    if f.callable_result {
-      if let ExprKind::Call(callee, _) = call.kind {
-        if let ExprKind::Path(qpath) = callee.kind {
-          if let rustc_hir::def::Res::Local(id) = typeck.qpath_res(&qpath, callee.hir_id) {
-            // The result begins at a function icon, but the callee is
-            // still this particular closure binding (including shadows).
-            if let Some(binding) = raps.binding(id) {
-              f.name.clone_from(binding.rap.name());
-            }
-          }
-        }
-      }
-    }
-  }
-  let rap = match rc_call_of_expr(call, tcx) {
-    Some(rc_call) => rap.with_rc_call(rc_call),
-    None => rap,
-  };
-  // `Some(m) = f()`, `match f() { Ok(x) => .. }`, `f()?`: the variable
-  // gets the value inside what `f()` returns (#733).
-  let typeck = tcx.typeck(call.hir_id.owner);
-  let wrapper_of = || match typeck.expr_ty_opt(call).and_then(|t| t.ty_adt_def()).map(|d| tcx.item_name(d.did()).to_string()) {
-    Some(n) if n == "Option" => ("Option", "Some"),
-    Some(n) if n == "Result" => ("Result", "Ok"),
-    _ => ("", ""),
-  };
-  let is_binding = |p: &rustc_hir::Pat| matches!(p.kind, rustc_hir::PatKind::Binding(_, _, _, None));
-  let mut destructured = false;
-  let mut via_try = false;
-  match tcx.parent_hir_node(call.hir_id) {
-    rustc_hir::Node::Expr(parent) => match parent.kind {
-      ExprKind::Let(l) if l.init.hir_id == call.hir_id => destructured = !is_binding(l.pat),
-      ExprKind::Match(s, arms, _) if s.hir_id == call.hir_id => {
-        destructured = arms.first().map_or(false, |a| !is_binding(a.pat));
-      }
-      ExprKind::Call(_, [arg]) if arg.hir_id == call.hir_id => {
-        if let rustc_hir::Node::Expr(gp) = tcx.parent_hir_node(parent.hir_id) {
-          if let ExprKind::Match(_, _, rustc_hir::MatchSource::TryDesugar(_)) = gp.kind {
-            via_try = true;
-          }
-        }
-      }
-      _ => {}
-    },
-    rustc_hir::Node::LetStmt(l) if l.init.map_or(false, |i| i.hir_id == call.hir_id) => {
-      destructured = !is_binding(l.pat);
-    }
-    _ => {}
-  }
-  if via_try {
-    return rap.with_inside(wrapper_of().1.to_string());
-  }
-  if destructured {
-    return rap.with_inside(wrapper_of().0.to_string());
-  }
-  // `v.len() as i32`: the variable gets the result, converted (#733).
-  if let rustc_hir::Node::Expr(parent) = tcx.parent_hir_node(call.hir_id) {
-    if let ExprKind::Cast(inner, _) = parent.kind {
-      if inner.hir_id == call.hir_id && typeck.expr_ty_opt(call) != typeck.expr_ty_opt(parent) {
-        if let Some(ty) = typeck.expr_ty_opt(parent) {
-          return rap.with_cast_to(ty.to_string());
-        }
-      }
-    }
-  }
-  rap
-}
-
-pub fn get_rap(expr: &Expr, tcx: &TyCtxt, raps: &BodyRaps) -> ResourceTy {
-  match expr.kind {
-    ExprKind::Path(QPath::Resolved(_,p)) => {
-      // Fall back to Anonymous when the path resolves to a name we
-      // didn't register as a RAP. The most common cause is a path
-      // expression inside a macro expansion that references a
-      // synthetic local (e.g. modern `println!` expands to refs to
-      // an `args` binding that visit_local declines to register).
-      // Anonymous is the existing return for "unknown resource";
-      // downstream code already handles it.
-      match raps.path(p, tcx) {
-        Some(rd) => ResourceTy::Value(rd.rap.to_owned()),
-        None => ResourceTy::Anonymous,
-      }
-    }
-    // In a deref expression 
-    ExprKind::Unary(UnOp::Deref, expr) => {
-      let rhs_rap = fetch_rap(&expr, tcx, raps);
-      match rhs_rap {
-        Some(x) => {
-          ResourceTy::Deref(x)
-        }
-        None => ResourceTy::Anonymous
-      }
-    }
-    ExprKind::AddrOf(_, _, expr) | ExprKind::Unary(_, expr) => get_rap(expr, tcx, raps),
-    // `v[..]` / `s[i]`: the resource is the receiver. See `expr_to_rap_name`.
-    ExprKind::Index(recv, _, _) => get_rap(recv, tcx, raps),
-    // For Call / MethodCall, we want the fn's RAP — but desugarings
-    // produce Calls whose fn_expr is a `QPath::LangItem` (e.g. the
-    // `Try::branch(…)` scrutinee of `?`) that hirid_to_var_name can't
-    // name, and macro expansions produce calls whose fn_name was
-    // never registered via add_fn (visit_expr returns early on
-    // from_expansion). Both situations should fall back to Anonymous
-    // rather than crash, mirroring the Path / Field arms above.
-    ExprKind::Call(fn_expr, _) => {
-      // A call through a local (`f(1)` with `f` a closure or fn
-      // pointer) yields the call's result, not `f`'s own value: name
-      // the call's Function RAP, never the variable (#254, #299).
-      let key = hirid_to_var_name(fn_expr.hir_id, tcx).or_else(|| inline_closure_key(fn_expr)).map(|n| fn_key(&n));
-      key.and_then(|n| raps.get(&n).map(|rd| fn_result_rap(expr, rd.rap.to_owned(), tcx, raps)))
-        .map_or(ResourceTy::Anonymous, ResourceTy::Value)
-    }
-    ExprKind::MethodCall(name_and_generic_args, ..) => {
-      hirid_to_var_name(name_and_generic_args.hir_id, &tcx)
-        .and_then(|n| raps.get(&fn_key(&n)).map(|rd| fn_result_rap(expr, rd.rap.to_owned(), tcx, raps)))
-        .map_or(ResourceTy::Anonymous, ResourceTy::Value)
-    }
-    ExprKind::Block(b, _) => {
-      match b.expr {
-        Some(expr) => { get_rap(expr, tcx, raps) }
-        // Empty block — no value, no RAP. Used to panic; Anonymous
-        // is the right neutral fallback here too.
-        None => ResourceTy::Anonymous,
-      }
-    }
-    ExprKind::Field(inner, ident) => {
-      // Walk the receiver to a qualified name, then look it up. Any
-      // shape we can't name (call result, block, etc.) — or a name
-      // we don't have a RAP for — falls back to Anonymous so the
-      // surrounding event still records.
-      if let Some(rap) = field_rap(inner, ident.as_str(), tcx, raps) {
-        return ResourceTy::Value(rap);
-      }
-      ResourceTy::Anonymous
-    }
-    _ => ResourceTy::Anonymous
-  }
-}
-
-/// RAP for the field projection `inner.field`, if we have one. Struct
-/// fields have their own `base.field` RAP. Union fields don't: a union
-/// is rendered as one opaque owner column (#131), so reading or
-/// borrowing `u._a` is attributed to `u` itself.
-pub fn field_rap(inner: &Expr, field: &str, tcx: &TyCtxt, raps: &BodyRaps) -> Option<ResourceAccessPoint> {
-  let base = raps.place_name(inner, tcx)?;
-  if let Some(rd) = raps.get(&format!("{}.{}", base, field)) {
-    return Some(rd.rap.to_owned());
-  }
-  if tcx.typeck(inner.hir_id.owner).node_type(inner.hir_id).is_union() {
-    return raps.get(&base).map(|rd| rd.rap.to_owned());
-  }
-  None
-}
-
 /// `make_p().name`, `v.pop().unwrap().0.name`: the call or method call
 /// whose result a field projection reads from, if that's what it is.
 pub fn field_call_root<'a, 'tcx>(expr: &'a Expr<'tcx>) -> Option<&'a Expr<'tcx>> {
@@ -1888,161 +1359,6 @@ pub fn field_call_root<'a, 'tcx>(expr: &'a Expr<'tcx>) -> Option<&'a Expr<'tcx>>
     e = base;
   }
   matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..)).then_some(e)
-}
-
-// Almost the same as get_rap but we don't care about any anonymous owners
-// which is why we return a RAP instead of a ResourceTy
-pub fn fetch_rap(expr: &Expr, tcx: &TyCtxt, raps: &BodyRaps) -> Option<ResourceAccessPoint> {
-  match expr.kind {
-    ExprKind::Call(..) | ExprKind::Binary(..) | ExprKind::Lit(_) | ExprKind::MethodCall(..) => None,
-    ExprKind::Path(QPath::Resolved(_,p)) => {
-      // Path expression that resolves to a name we never registered —
-      // most commonly a synthetic local from a macro expansion, or a
-      // LangItem qualifier reached via desugaring. Return None rather
-      // than crash; callers map None to "skip this event".
-      raps.path(p, tcx).map(|rd| rd.rap.to_owned())
-    }
-    ExprKind::AddrOf(_, _, expr) | ExprKind::Unary(_, expr) => fetch_rap(expr, tcx, raps),
-    // `v[..]` / `s[i]`: the resource is the receiver. See `expr_to_rap_name`.
-    ExprKind::Index(recv, _, _) => fetch_rap(recv, tcx, raps),
-    ExprKind::Block(b, _) => {
-      match b.expr {
-        Some(expr) => { fetch_rap(expr, tcx, raps) }
-        // Empty block — no value to fetch.
-        None => None,
-      }
-    }
-    ExprKind::Field(inner, ident) => {
-      // Same logic as get_rap's Field arm, but return None instead
-      // of Anonymous since fetch_rap callers don't carry a separate
-      // "anonymous" sentinel.
-      field_rap(inner, ident.as_str(), tcx, raps)
-    }
-    _ => None
-  }
-}
-
-
-// used to find the lender from the rhs of a let expr
-// ex: let a = &y; (y is the lender)
-// it gets a little interesting when rhs involves a * operator
-pub fn find_lender(rhs: &Expr, tcx: &TyCtxt, raps: &BodyRaps, borrow_map: &HashMap<String, RefData>) -> ResourceTy {
-  match rhs.kind {
-    ExprKind::Path(QPath::Resolved(_,p)) => {
-      // A `static` has a column (#690): `&COUNT` borrows it. A static
-      // of reference type is treated like a reference variable whose
-      // lender has no column: `let s = GREETING;` (and `&GREETING`, as
-      // for a reference variable) borrows what it points to, which is
-      // data living for the whole program.
-      if let Some(def_id) = static_of_path(p) {
-        if tcx.type_of(def_id).instantiate_identity().skip_normalization().is_ref() {
-          return ResourceTy::Anonymous;
-        }
-        return raps.path(p, tcx).map_or(ResourceTy::Anonymous, |rd| ResourceTy::Value(rd.rap.to_owned()));
-      }
-      // const items aren't registered as RAPs — they're compile-time
-      // values baked into the binary. Treating them as `Anonymous`
-      // (the "external" source we already use for literals and
-      // fn-return values) gives `let s = NAME;` a clean shape: s
-      // borrows from an external source rather than from a
-      // function-local lender.
-      if matches!(
-        p.res,
-        rustc_hir::def::Res::Def(
-          rustc_hir::def::DefKind::Const { .. }
-            | rustc_hir::def::DefKind::AssocConst { .. },
-          _
-        )
-      ) {
-        return ResourceTy::Anonymous;
-      }
-      let Some(rd) = raps.path(p, tcx) else { return ResourceTy::Anonymous };
-      if let Some(loan) = raps.path_loan(rd, borrow_map) {
-        loan.lender.clone()
-      } else {
-        ResourceTy::Value(rd.rap.clone())
-      }
-    }
-    // For method-call chains that return a reference, the lender is
-    // the chain's *base* receiver, not the outer call. Walk down
-    // through `.method().method()` to the leftmost receiver and try
-    // resolving that as the lender (it's commonly a Path or Field).
-    // If we can't resolve it (e.g. the chain bottoms out in a
-    // literal or another call), fall back to Anonymous as before.
-    ExprKind::MethodCall(_, recv, _, _) => {
-      find_lender(recv, tcx, raps, borrow_map)
-    }
-    ExprKind::Call(..) | ExprKind::Lit(_) => {
-      ResourceTy::Anonymous
-    }
-    ExprKind::AddrOf(_, _, expr) => {
-      // `&GREETING` borrows the static itself, whatever its type.
-      if let ExprKind::Path(QPath::Resolved(_, p)) = expr.kind {
-        if static_of_path(p).is_some() {
-          if let Some(rd) = raps.path(p, tcx) {
-            return ResourceTy::Value(rd.rap.to_owned());
-          }
-        }
-      }
-      find_lender(expr, tcx, raps, borrow_map)
-    }
-    // `&v[..]` / `&s[i..j]`: the lender is the receiver, the same way
-    // `&r.field` resolves through the Field arm.
-    ExprKind::Index(recv, _, _) => {
-      find_lender(recv, tcx, raps, borrow_map)
-    }
-    ExprKind::Block(b, _) => {
-      match b.expr {
-        Some(expr) => find_lender(expr, tcx, raps, borrow_map),
-        // Borrow of an empty block — `let r = &{};` borrows unit.
-        // No lender to attribute to; same `&{}` shape as #146's
-        // fetch_mutability fix.
-        None => ResourceTy::Anonymous,
-      }
-    }
-    ExprKind::Unary(op, expr) => { 
-      match op {
-        rustc_hir::UnOp::Deref => {
-          match find_lender(expr, tcx, raps, borrow_map) {
-            ResourceTy::Deref(r) | ResourceTy::Value(r) => {
-              // `*rr` where rr is a borrower: what rr's target
-              // borrows. When rr isn't a borrower (`*rr[0]` with
-              // rr: `Vec<&&i32>`: the inner reference is stored in
-              // a collection, so which variable it points to isn't
-              // known statically; #453) there is no lender to name.
-              match borrow_map.get(r.name()) {
-                Some(data) => data.lender.to_owned(),
-                None => ResourceTy::Anonymous,
-              }
-            }
-            _ => { ResourceTy::Anonymous }
-          }
-        },
-        _ => {
-          find_lender(expr, tcx, raps, borrow_map)
-        }
-      }
-    }
-    ExprKind::Field(inner, ident) => {
-      // Walk to a qualified name; check borrow_map first (the field
-      // might itself be a registered borrower with a known lender),
-      // then fall back to raps. Unknown names return Anonymous so
-      // the surrounding `let p = &r.unknown.field;` still records a
-      // borrow site, just without a recorded lender.
-      if let Some(base) = expr_to_rap_name(inner, tcx) {
-        let name = format!("{}.{}", base, ident.as_str());
-        if let Some(rd) = borrow_map.get(&name) {
-          return rd.to_owned().lender;
-        }
-      }
-      // `base.field`'s own RAP, or the union itself for `&u._a`.
-      if let Some(rap) = field_rap(inner, ident.as_str(), tcx, raps) {
-        return ResourceTy::Value(rap);
-      }
-      ResourceTy::Anonymous
-    }
-  _ => ResourceTy::Anonymous,
-  }
 }
 /// For an expression expanded from `vec![…]`, the elements the user
 /// wrote: `vec![s, t]` (an array literal inside the expansion) gives

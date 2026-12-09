@@ -2,14 +2,13 @@ use crate::row_space::RowOf;
 use anyhow::{Result, anyhow};
 use log::info;
 use rustc_middle::ty::TyCtxt;
-use crate::svg_generator::data::{ApproxNote, ExternalEvent, ShadowNote};
+use crate::svg_generator::data::ApproxNote;
 use std::collections::{HashMap, BTreeMap, HashSet};
 use std::{path::PathBuf, fs};
 use std::env::current_dir;
 use crate::rustviz_library::rv::Rustviz;
 use std::fs::File;
 
-use crate::expr_visitor::RapData;
 
 /// Two flavours of marker we recognise on a `//` line comment.
 /// `Skip` keeps the source visible but stops tracing the marked item;
@@ -106,7 +105,7 @@ pub fn annotate_struct_field (
 pub fn annotate_toplevel_fn (
   func_ident: rustc_span::symbol::Ident, 
   line_str: &str, 
-  raps: & HashMap<String, RapData>,
+  fn_hashes: &HashMap<String, u64>,
   a_map: & mut BTreeMap<usize, Vec<String>>,
   hashes: & mut usize,
   m: &TyCtxt)  {
@@ -114,8 +113,8 @@ pub fn annotate_toplevel_fn (
   
   let line: usize = m.sess.source_map().row_of(func_ident.span).0;
   let Some((left, right)) = span_line_bytes(m.sess.source_map(), func_ident.span, line_str) else { return };
-  let hash = match raps.get(&crate::expr_visitor_utils::fn_key(&func_name)) {
-    Some(r) => { *r.rap.hash() }
+  let hash = match fn_hashes.get(&crate::expr_visitor_utils::fn_key(&func_name)) {
+    Some(&h) => h,
     None => {
       // Count up, never wrap (see `annotate_struct_field`): a wrapped
       // value would reuse a variable's hash, and hovering that
@@ -140,14 +139,13 @@ pub fn annotate_enum_variant(
   ctor_name: &str, 
   parent_name: &str,
   variant: & rustc_hir::Variant,
-  rap_map: & HashMap<String, RapData>,
+  fn_hashes: &HashMap<String, u64>,
   a_map: & mut BTreeMap<usize, Vec<String>>,
   m: & TyCtxt
 ) {
   let rap_name = crate::expr_visitor_utils::fn_key(&format!("{}::{}", parent_name, ctor_name));
-  if rap_map.contains_key(&rap_name) {
+  if let Some(&hash) = fn_hashes.get(&rap_name) {
     let span = variant.ident.span;
-    let hash = rap_map.get(&rap_name).unwrap().rap.hash();
     let line: usize = m.sess.source_map().row_of(span).0;
     let line_str = &a_map[&line][0];
     let Some((left, right)) = span_line_bytes(m.sess.source_map(), span, line_str) else { return };
@@ -244,37 +242,19 @@ impl RV1Helper {
     return Ok(line_map);
   }
 
+  #[allow(clippy::too_many_arguments)]
   pub(crate) fn generate_vis(& mut self,
-    mut line_map: BTreeMap<usize, Vec<ExternalEvent>>,
-    p_events: Vec<(usize, ExternalEvent)>,
     a_map: & mut BTreeMap<usize, Vec<String>>,
-    fn_start_lines: HashMap<u64, crate::facts::table::FunctionStart>,
-    shadow_notes: HashMap<u64, ShadowNote>,
-    binding_columns: Vec<(u64, u64)>,
+    drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
     write_to_cwd: bool,
     facts: Option<serde_json::Value>,
     state_table: crate::facts::table::StateTable,
-    row_layout: crate::event_order::RowLayout,
   ) -> Result<()> {
-    let mut keys_to_remove: Vec<usize> = Vec::new();
-    for (k, v) in line_map.iter() {
-      if v.is_empty() {
-        keys_to_remove.push(*k);
-      }
-    }
-
-    for k in keys_to_remove.iter() {
-      line_map.remove(k);
-    }
-
     let annotated_source_str: String = generate_annotated_src(a_map);
-    //println!("ANNOTATED : \n{}", annotated_source_str);
 
-
-    // send stuff to RV1
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, fn_start_lines, shadow_notes, binding_columns, hidden_source_lines, approx_notes, state_table, row_layout)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, approx_notes, state_table)?;
     // RV3_CONTRACT: the coverage check's records, beside the facts.
     let mut facts = facts;
     if let (Some(contract), Some(serde_json::Value::Object(f))) =
