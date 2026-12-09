@@ -29709,8 +29709,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
             "The value behind p is immutably borrowed by this branch's value, which is stored in the S payload of h after the branches join; the borrowed data can only be read through p while the borrow is live",
-            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
-            "A mutable reborrow through p is reserved for the M payload of h. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value through points to is immutably borrowed by raw_pair through through"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from r to refs"
@@ -29737,6 +29735,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If this operand reaches the returned value, a mutable reference to *r, reborrowed through r, is returned to the caller; the data it points to is not copied",
         ],
         must_not_contain: &[
+            // rtfix1 F2: `Choice::M(p)` reborrows `*p` and builds the value at
+            // once (no other operand runs in between), so nothing can read
+            // during a reservation. agg7 had pinned this false sentence.
+            "A mutable reborrow through p is reserved for the M payload of h",
             "Mutable reborrow from p to h: Choice::S",
             "Mutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q",
             "reborrow from source to raw_pair",
@@ -32246,6 +32248,189 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q may have been assigned a new reference: when the condition assigns t to q and then turns out false, the body is skipped but the assignment has happened, so after the if q points to *t or to *s",
         ],
         must_not_contain: &["q points to the caller's value (initially *t) or to the caller's value (initially *s)"],
+    },
+    // rtfix1 F1 (red team rt16): `self.item.as_mut()` reserves the mutable
+    // borrow of `self.item` at the reborrow and activates it at the call
+    // (MIR `_2 = &mut (*_1).0; _0 = Option::as_mut(move _2)`), both on L7.
+    // Below L7 the borrow is active: a shared read of `self.item` there is
+    // E0502. The line said it was still only reserved.
+    TooltipExpect {
+        name: "rtfix1_rt16_method_option_mut_chain",
+        must_contain: &[
+            "self holds a mutable reference. The borrow checker treats self.item as exclusively borrowed here, so self.item can't be used directly while the borrow is live. self is a mutable reference to the caller's value (initially *self)",
+        ],
+        must_not_contain: &[
+            "A mutable borrow of self.item is reserved",
+            "Shared reads of self.item are allowed until the mutable borrow activates",
+        ],
+    },
+    // rtfix1 F2 (red team rt18): `target = Some(w)` reborrows `*w` and
+    // builds the `Some` at once (MIR `_29 = &mut (*_22); _28 =
+    // Option::Some(move _29)`): no other operand is evaluated in between,
+    // so nothing can read `*w` while the reborrow is only reserved.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &[
+            "The resource w points to is mutably borrowed by the Some payload of target through w; w can't be used while the borrow is live.",
+        ],
+        must_not_contain: &[
+            "Shared reads are allowed while the remaining operands are evaluated",
+            "is reserved for the Some payload of target",
+        ],
+    },
+    // rtfix1 F11 (red team rt03): `|| r.push_str("!")` with `r: &mut String`
+    // captures `*r` (MIR `_4 = &mut (*_2)`, a unique borrow): the closure
+    // writes through it, so it is no immutable reference to `*r`. rustc's
+    // unique immutable borrow is of the binding `r` (E0501 names r), which
+    // the capture arrow states.
+    TooltipExpect {
+        name: "rtfix1_rt03_closure_unique_immutable_capture",
+        must_contain: &[
+            "Closure add_bang captures a mutable reference to *r.",
+            "add_bang's mutable borrow of the data behind r ends. This borrow no longer restricts access to the data behind r. Ending the borrow doesn't move the resource",
+            "add_bang captures r by unique immutable borrow. The closure can write through r, and other code cannot use r while the capture is live",
+        ],
+        must_not_contain: &[
+            "captures a unique immutable reference to *r",
+            "unique immutable borrow of the data behind r",
+        ],
+    },
+    // rtfix1 F12 (red team rt26, rt28, rt12): after `*boxed_str` moves the
+    // String out (MIR `move (*_x)`), scope end runs only the Box's shallow
+    // drop: nothing inside is left to drop. With `..*boxed` taking `name`,
+    // only Copy fields remain. The dot also said "the initialized parts
+    // remaining in boxed_str are dropped here".
+    TooltipExpect {
+        name: "rtfix1_rt26_box_deref_move_and_partial",
+        must_contain: &[
+            "boxed_str goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
+        ],
+        must_not_contain: &[
+            "the initialized parts remaining in boxed_str are dropped here",
+            "any Box allocation still owned by boxed_str is freed here",
+        ],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt28_box_move_vs_copy_deref",
+        must_contain: &[
+            "b_text goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
+        ],
+        must_not_contain: &["the initialized parts remaining in b_text are dropped here"],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt12_struct_update_from_box",
+        must_contain: &[
+            "boxed goes out of scope. boxed.name was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
+        ],
+        must_not_contain: &["the initialized parts remaining in boxed are dropped here"],
+    },
+    // rtfix1 F13 (red team rt16, rt34): `Some(String::from("hi"))` stores the
+    // String in the Some payload of holder.item (MIR `Option::Some(move
+    // _3)`); `Ok(buf.as_str())` returns an Ok value (MIR `_0 =
+    // Result::Ok(move _32)`, `_32 = &(*_33)`), not the &str itself.
+    TooltipExpect {
+        name: "rtfix1_rt16_method_option_mut_chain",
+        must_contain: &["The Some payload of holder.item receives the value returned by String::from."],
+        must_not_contain: &["=holder.item receives the value returned by String::from."],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt34_try_result_reborrow_param",
+        must_contain: &["The caller receives an Ok value holding the value returned by buf.as_str"],
+        must_not_contain: &["=The caller receives the value returned by buf.as_str"],
+    },
+    // rtfix1 F13 (red team rt05): `item` holds `Some(Entry { .. })`; the two
+    // String::from results go into its fields, not into `item` itself.
+    TooltipExpect {
+        name: "rtfix1_rt05_match_at_ref_and_guard",
+        must_contain: &["Move from the value returned by String::from to field key of the Some payload of item."],
+        must_not_contain: &["=item receives the value returned by String::from."],
+    },
+    // rtfix1 F10 (red team rt13, rt34): `fn get_and_count(&mut self) -> &str`
+    // mutably borrows all of `cache` (a read of `cache.hits` while v is live
+    // is E0502) and v is a `&str`; `r` is a `Result<&str, &str>`, no mutable
+    // reference either.
+    TooltipExpect {
+        name: "rtfix1_rt13_mut_self_returning_shared_ref",
+        must_contain: &[
+            "Mutable borrow of cache (via get_and_count): v gets a shared reference into cache.value, and cache stays mutably borrowed while v is in use",
+        ],
+        must_not_contain: &["Mutable borrow from cache.value to v"],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt34_try_result_reborrow_param",
+        must_contain: &[
+            "Mutable borrow of s (via pick_prefix): r can refer to fb or s. pick_prefix's signature ties the reference it returns to fb and s, so both stay borrowed while r is in use",
+        ],
+        must_not_contain: &["Mutable borrow from s to r"],
+    },
+    // rtfix1 F5 (red team rt06): `Ok(ref mut s) | Err(ref mut s) if …`
+    // borrows the Ok payload or the Err payload (MIR has both `&mut (_ as
+    // Ok).0` and `&mut (_ as Err).0`); code is Ok("ok") at run time.
+    TooltipExpect {
+        name: "rtfix1_rt06_match_or_pattern_move_and_ref",
+        must_contain: &["s can refer to the Err payload of code or the Ok payload of code."],
+        must_not_contain: &["s is a mutable reference to the Err payload of code"],
+    },
+    // rtfix1 F7 (red team rt33): `owner_ref` is used on L11 when the `if`
+    // is taken (`return format!("{}: {}", owner_ref, title)`); its liveness
+    // ends at L10 only on the false edge.
+    TooltipExpect {
+        name: "rtfix1_rt33_early_return_inside_loop_partial_move",
+        must_contain: &["If abort_early && step == 0 is false, the reference owner_ref holds is not used after this point."],
+        must_not_contain: &["^The reference owner_ref holds is not used after this point"],
+    },
+    // rtfix1 F14 (red team rt29): `let label = label.len();` calls len on
+    // label₃ while the first `label` (a different binding, its own column)
+    // is still live: the unsubscripted name named the wrong binding.
+    TooltipExpect {
+        name: "rtfix1_rt29_shadow_while_borrowed",
+        must_contain: &["label₄ receives the value returned by len"],
+        must_not_contain: &["returned by label.len"],
+    },
+    // rtfix1 F16 (red team rt18): `if let Some(found) = target` moves the
+    // reference out of target into found (MIR `move ((_7 as Some).0)`);
+    // on the if-let arm found, not target, keeps words borrowed.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &[
+            "words's resource is mutably borrowed; words can't be used until the borrow ends. words stays borrowed while found is in use",
+        ],
+        must_not_contain: &[
+            "words stays borrowed while found is in use. words stays borrowed while target is in use",
+        ],
+    },
+    // rtfix1 F3 (red team rt18): after the `for` loop, target holds
+    // `Some(&mut words[1])` on the `break` path (MIR stores `_7 = move
+    // _28` before jumping past the loop); the line below the loop's `}`
+    // said "It holds no reference here", the state of the path going round.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &[
+            "target owns a value that can hold references (target isn't a reference itself). The borrow checker tracks borrowed data from words through target. The borrow checker keeps words borrowed while target is in use. When present, the reference stored in the Some payload of target refers to an element of words (reborrowed through *w)",
+        ],
+        must_not_contain: &[
+            "It holds no reference here. When present, the reference stored in the Some payload of target",
+        ],
+    },
+    // rtfix1 F16 (red team rt18): target's own line on the if-let arm,
+    // after its reference moved to found.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &["Part of target was moved out, so target can't be used as a whole"],
+        must_not_contain: &["Part of target was moved out, so target can't be used as a whole. The borrow checker keeps words borrowed while target is in use"],
+    },
+    // rtfix1 F6 (red team rt40): `Some(tup.1)` moves tup.1 in the `if` arm
+    // only (MIR `move (_1.1)`); tup's undivided line through the
+    // conditional stands for both paths, so tup.1 may have been moved. The
+    // false text ("tup still owns tup.1 and tup.2") is still true on L3-L5,
+    // before the move, so this entry can't forbid it; the pin that fails on
+    // intR27 is `rtfix1_lines_through_a_branch_and_past_a_loop_state_every_path`.
+    TooltipExpect {
+        name: "rtfix1_rt40_tuple_partial_move_branch_drop",
+        must_contain: &[
+            "tup is partially moved: tup.0 was moved out and tup.1 may have been moved out, so tup can't be used as a whole.",
+        ],
+        must_not_contain: &[],
     },
 ];
 
@@ -54343,7 +54528,11 @@ fn p4_sibling_result_lenders() {
 fn p4_sibling_result_keeps_mutable_loan() {
     let tips = timeline_tooltips(&run_with_local_backend("p4_result_loans").timeline_panel_string());
     for lender in ["a", "b"] {
-        assert!(tips.iter().any(|t| t.starts_with(&format!("Mutable borrow from {lender} to r{}", " (via view)"))));
+        // (rtfix1 F10: `view(&mut a) -> &str` mutably borrows all of a; r is
+        // a `&str`, no mutable reference: "Mutable borrow from a to r" read
+        // as r holding a mutable borrow.)
+        assert!(tips.iter().any(|t| t.starts_with(&format!("Mutable borrow of {lender} (via view): r gets a shared reference into {lender}"))));
+        assert!(!tips.iter().any(|t| t.starts_with(&format!("Mutable borrow from {lender} to r"))));
         assert!(tips.iter().any(|t| t.contains(&format!("{lender}'s resource is mutably borrowed"))
             && t.contains(&format!("{lender} stays borrowed while r is in use"))));
         assert!(!tips.iter().any(|t| t.starts_with(&format!("Immutable borrow from {lender} to r:"))));
@@ -61230,7 +61419,8 @@ fn missing_transfers_m2_t1_to_t4() {
     let svg = run_with_local_backend("book/c8_16_as_str").timeline_panel_string();
     assert_eq!(tip(&svg, "s>t@L3:arrow:static_borrow").as_deref(), Some("Immutable borrow from s to t (via as_str)"));
     let svg = run_with_local_backend("downgrade_through_call_1510").timeline_panel_string();
-    assert_eq!(tip(&svg, "s>r@L38:arrow:mutable_borrow").as_deref(), Some("Mutable borrow from s to r (via downgrade)"));
+    // (rtfix1 F10: `downgrade(&mut s) -> &String`: r is a shared reference.)
+    assert_eq!(tip(&svg, "s>r@L38:arrow:mutable_borrow").as_deref(), Some("Mutable borrow of s (via downgrade): r gets a shared reference into s, and s stays mutably borrowed while r is in use"));
     let svg = run_with_local_backend("element_box_field_borrow_1176").timeline_panel_string();
     assert!(tip(&svg, "people>first@L8:arrow:static_borrow").is_some());
     let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
@@ -73076,7 +73266,9 @@ fn conditional_aggregate_operands_agg7() {
     let text = timeline_tooltips(&svg).join("\n");
     assert!(text.contains("If this operand reaches the returned value, a mutable reference to *r"), "{text}");
     assert!(text.contains("If this operand is selected, the borrow checker keeps the mutable borrow of a live while saved is in use"), "{text}");
-    assert!(text.contains("A mutable reborrow through p is reserved"), "{text}");
+    // (rtfix1 F2: `Choice::M(p)` reborrows and builds the value at once;
+    // no operand runs in between, so nothing is only reserved.)
+    assert!(!text.contains("A mutable reborrow through p is reserved"), "{text}");
     assert!(!text.contains("saved holds a mutable reference to a"), "{text}");
     assert!(text.contains("The reference is derived through s"), "coercion source retained: {text}");
 }
@@ -74393,4 +74585,24 @@ fn bkfix3_judge_capture_taken_through_mut_is_not_dropped_with_closure() {
     }
     assert!(tips.iter().any(|t| t == "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped"),
         "a read-only capture still drops with its closure: {tips:#?}");
+}
+
+/// rtfix1 F6, F3 (red team rt40, rt18): a line that stands for several
+/// paths states what is true on all of them.
+/// - rt40 L5-L8: `Some(tup.1)` moves tup.1 in the `if` arm only, and tup
+///   is drawn undivided through the conditional: below the move its line
+///   says tup.1 may have been moved, never "tup still owns tup.1".
+/// - rt18 L13-L14: below the `for` loop's `}` come the paths that leave the
+///   loop; the `break` one stored `Some(w)` in target, so the line must not
+///   say "It holds no reference here" (the state of the path going round).
+#[test]
+fn rtfix1_lines_through_a_branch_and_past_a_loop_state_every_path() {
+    let svg = run_with_local_backend("rtfix1_rt40_tuple_partial_move_branch_drop").timeline_panel_string();
+    for id in ["tup@L5-6:line", "tup@L6-8:line"] {
+        check_review_tip(&svg, id, &["tup.1 may have been moved out"], &["tup still owns tup.1", "its other fields still can"]);
+    }
+    let svg = run_with_local_backend("rtfix1_rt18_iter_mut_break_keep_ref").timeline_panel_string();
+    check_review_tip(&svg, "target@L13-14:line",
+        &["When present, the reference stored in the Some payload of target refers to an element of words"],
+        &["It holds no reference here"]);
 }

@@ -2564,10 +2564,23 @@ pub(crate) fn single_body<'tcx>(
             }
             out.into_iter().filter_map(|(l, d)| Some((l, d?))).collect()
         },
-        aggregate_reservations: bwf.borrow_set.location_map().iter().enumerate().filter_map(|(loan, (_, borrow))| {
+        aggregate_reservations: bwf.borrow_set.location_map().iter().enumerate().filter_map(|(loan, (&issue, borrow))| {
+            use rustc_middle::mir::{Location, StatementKind, TerminatorKind};
             let rustc_borrowck::consumers::TwoPhaseActivation::ActivatedAt(at) = borrow.activation_location() else { return None };
-            matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind),
-                Some(rustc_middle::mir::StatementKind::Assign(a)) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..))).then_some(loan)
+            let aggregate = matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind),
+                Some(StatementKind::Assign(a)) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)));
+            // (rtfix1 F2: only a reservation that something runs inside, the
+            // remaining operands, `Pair::Values(r, *r)`. `Some(w)` reborrows
+            // `*w` and builds the value at once: nothing can read in between.)
+            let doms = body.basic_blocks.dominators();
+            let runs_between = body.basic_blocks.iter_enumerated().any(|(block, data)| (0..=data.statements.len()).any(|statement_index| {
+                let loc = Location { block, statement_index };
+                loc != issue && issue.dominates(loc, doms) && !at.dominates(loc, doms) && match data.statements.get(statement_index) {
+                    Some(st) => matches!(st.kind, StatementKind::Assign(_)),
+                    None => matches!(data.terminator().kind, TerminatorKind::Call { .. }),
+                }
+            }));
+            (aggregate && runs_between).then_some(loan)
         }).collect(),
         returned_operand_loans: facts.returned_operand_loans.clone(),
         loan_kinds: loan_kinds(facts),
@@ -6151,11 +6164,20 @@ fn model_arrow_events(
                     Arrow::Move { .. } | Arrow::Return { .. } if copied => {
                         let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
                         let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
+                        // (rtfix1 F13: a call's result the function returns
+                        // inside a one-field variant, `Ok(buf.as_str())`: the
+                        // caller receives the `Ok` value, by the MIR value
+                        // flow from the call to the return place.)
+                        let returned_in = to_ep.is_caller().then(|| recs.iter().find_map(|r| r.producer_at()
+                            .and_then(|at| body.returned_paths.get(at)).and_then(|(path, _)| match path.as_slice() {
+                                [crate::facts::value_flow::ReturnPart::Variant(variant, _, 1)] => Some(variant.clone()),
+                                _ => None,
+                            }))).flatten();
                         GivenArrow::Copy {
                             from, to, is_partial,
                             into_closure: to_fn && rec.is_some_and(|r| r.transfer == "capture"),
                             closure_value: rec.is_some_and(|r| r.transfer != "capture"),
-                            into_ctor: into_ctor_of(&anns).or_else(|| into_ctor_of(&dst_anns)),
+                            into_ctor: into_ctor_of(&anns).or_else(|| into_ctor_of(&dst_anns)).or(returned_in),
                             id,
                             break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
                         }
@@ -7027,12 +7049,30 @@ fn model_arrow_events(
                     let source = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
                     let to_name = to_place.clone().unwrap_or_else(|| to_ty.name());
                     let tied = rec.map(|r| r.tied_lenders.as_slice()).filter(|t| t.len() > 1).zip(tied_targets.as_ref());
+                    // (rtfix1 F10: a mutable borrow whose result the holder
+                    // keeps as a Copy value, `&str` from `fn f(&mut self) ->
+                    // &str`, a `Result<&str, _>`: it holds no mutable
+                    // reference, and the borrow is of the whole place the
+                    // call took, `cache`, not only the part its result
+                    // points into.)
+                    let to_rap = to_ty.extract_rap();
+                    let shared_ref_holder = to_rap.is_some_and(|r| matches!(r, ResourceAccessPoint::StaticRef(_)));
+                    let mut_kept_shared = what == "Mutable borrow" && (shared_ref_holder || to_rap.is_some_and(|r| r.is_copy_owner()));
+                    let lender = styled_name_html(&from_ty.name());
                     let title = if let Some((tied, can)) = tied {
                         let holder = styled_name_html(&to_name);
                         let lenders: Vec<Option<String>> = tied.iter().map(|l| Some(styled_name_html(l))).collect();
                         let all = if tied.len() == 2 { "both" } else { "all of them" };
-                        format!("{what} from {source} to {holder}: {holder} can refer to {can}. {}'s signature ties the reference it returns to {}, so {all} stay borrowed while {holder} is in use",
+                        let head = if mut_kept_shared { format!("Mutable borrow of {lender} (via {})", styled_name_html(v)) } else { format!("{what} from {source} to {holder}") };
+                        format!("{head}: {holder} can refer to {can}. {}'s signature ties the reference it returns to {}, so {all} stay borrowed while {holder} is in use",
                             styled_name_html(v), crate::svg_generator::hover_messages::place_list(&lenders, "and"))
+                    } else if mut_kept_shared && rec.is_some_and(|r| r.provenance_known && r.stored_shared.is_none() && r.stored_keeps.is_none()) {
+                        let holder = styled_name_html(&to_name);
+                        if shared_ref_holder {
+                            format!("Mutable borrow of {lender} (via {}): {holder} gets a shared reference into {source}, and {lender} stays mutably borrowed while {holder} is in use", styled_name_html(v))
+                        } else {
+                            format!("Mutable borrow of {lender} (via {}): {lender} stays mutably borrowed while {holder} is in use", styled_name_html(v))
+                        }
                     } else if let Some(binding) = rec.and_then(|r| r.stored_shared) {
                         let place = rec.and_then(|r| r.loan).and_then(|l| vd.state_table.loan(body.function, l))
                             .map(stored_lender_words).unwrap_or_else(|| if binding { format!("the binding {source}") } else { source.clone() });
@@ -8206,6 +8246,40 @@ fn stroke_cell<'a>(
     let joined = body.branches.iter().filter(|(key, (_, join))| *join == Some(row) && !leg_arms(leg).iter().any(|(b, _)| b == *key))
         .filter_map(|(key, _)| body.branch_hirs.get(key))
         .find_map(|&branch| table.row_plan_join(body.function, col, branch).filter(|&o| matches_state(o)));
+    // (rtfix1 F6: a place drawn undivided through a conditional one of
+    // whose arms moves part of it, `Some(tup.1)` in the `if` arm: its line
+    // below that move stands for every path through the conditional, so
+    // it says what the branches' join says, "tup.1 may have been moved
+    // out", never one path's "tup still owns tup.1".)
+    // (The move is the part's: the place's own fields' columns, by the
+    // table's field places, carry it.)
+    let parts: Vec<&crate::facts::draw_model::PlaceModel> = std::iter::once(place).chain(col.places.iter()
+        .flat_map(|p| table.fields_of(body.function, p)).filter_map(|f| body.model.place_at(&f))).collect();
+    let moved_inside = body.branches.iter().filter(|(key, (fork, join))| {
+        let (Some(fork), Some(join)) = (*fork, *join) else { return false };
+        fork <= row && row < join && !leg_arms(leg).iter().any(|(b, _)| b == *key)
+            && parts.iter().any(|p| p.boundaries.iter().any(|o| o.row > fork && o.row < join && o.row <= row && o.effects.contains(&Fx::Move)
+                // (A move in a conditional nested in this one is that one's:
+                // this join would add the outer paths' states to it.)
+                && !body.branches.values().any(|(f2, j2)| f2.zip(*j2).is_some_and(|(f2, j2)| f2 > fork && j2 <= join && f2 <= o.row && o.row < j2))))
+            // (Not where an arm still moves a part further down: the join
+            // would state that move before it runs.)
+            && !parts.iter().any(|p| p.boundaries.iter().any(|o| o.row > row && o.row < join && o.effects.contains(&Fx::Move)))
+    })
+        .filter_map(|(key, _)| body.branch_hirs.get(key))
+        .find_map(|&branch| table.row_plan_join(body.function, col, branch).filter(|&o| matches_state(o)));
+    if moved_inside.is_some() { return moved_inside; }
+    // (rtfix1 F3: a loop's closing brace leaves only by the back edge to
+    // the loop's head; the line below it is the paths that leave the loop,
+    // `break` and the `for` loop's `None`, which come into the next row:
+    // their state, never the one going round, `target` still `None` there
+    // though the `break` path stored `Some(w)`.)
+    if body.loop_heads.values().any(|(end, _)| *end == row) {
+        let after_loop = place.cell_before.range((leg.to_owned(), row + 1)..).next()
+            .filter(|((l, _), _)| l == leg)
+            .and_then(|(_, &point)| table.row_plan_cell(body.function, col, point)).filter(|&o| matches_state(o));
+        if after_loop.is_some() { return after_loop; }
+    }
     if let Some(source) = source {
         let own = place.cell_after.iter().filter(|((l, r), _)| l == source && *r <= row).max_by_key(|((_, r), _)| *r)
             .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o));
@@ -8917,6 +8991,19 @@ fn stroke_loan_lines(
                 None => continue,
             };
             if hm::same_or_part(&place, me) { continue }
+            // (rtfix1 F16: a holder the loan isn't in where the row leaves,
+            // `target` after `if let Some(found) = target` moved its
+            // reference to `found`: the borrow checker keeps the loan for
+            // the holders whose origins still contain it, `current`.)
+            // (D2 still names a holder used later, whose single lifetime
+            // keeps the loan though its value moved on, `rb` in
+            // `borrow_end_nll`: only one never used again is left out.)
+            let used = |p: &crate::facts::draw_model::PlaceModel| p.boundaries.iter()
+                .any(|o| o.row >= end && (!o.last_uses.is_empty() || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd))));
+            let used_later = |holder: &PlaceId| body.model.place_at(holder).is_some_and(|p| used(p))
+                || table.fields_of(body.function, holder).iter().filter_map(|f| body.model.place_at(f)).any(used);
+            if !place.is_empty() && !lent.current.is_empty() && !lent.current.iter().any(|c| hm::same_or_part(c, &place))
+                && lent.holder_place.as_ref().is_some_and(|h| body.model.place_at(h).is_some() && !used_later(h)) { continue }
             // (K2, lfH, D23: a holder whose loan ends when its value is
             // dropped, a `Drop` type's old value, `h = …` after `H(&b)`,
             // keeps it until that drop, not while the place is in use: its
@@ -8941,8 +9028,20 @@ fn stroke_loan_lines(
         if let Some(clause) = with.strip_prefix(title).and_then(|c| c.strip_prefix(". ")).filter(|c| !c.is_empty()) { lines.push(clause.to_owned()); }
     }
     let (mut lenders, mut named) = (Vec::new(), false);
-    for (_, cell) in &cells {
-        let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).collect();
+    for (row, cell) in &cells {
+        // (rtfix1 F16: not a loan the borrow checker now keeps for other
+        // holders only, where the lender's own cell names them, `found`
+        // after `if let Some(found) = target` moved target's reference.)
+        // (A use of one of its fields, `o2.n` after `o2.inner` moved out, is
+        // a use of the value whose single lifetime keeps the loan, D2.)
+        let used_later = std::iter::once(place).chain(column.places.iter()
+            .flat_map(|p| table.fields_of(body.function, p)).filter_map(|f| body.model.place_at(&f)))
+            .any(|p| p.boundaries.iter().any(|o| o.row >= end && (!o.last_uses.is_empty()
+                || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd)))));
+        let held_elsewhere = |info: &&crate::facts::LoanInfo| !used_later && info.columns.iter()
+            .filter_map(|c| table.cell(body.function, c, *row, *row))
+            .any(|c| c.lent.iter().any(|l| l.loan == info.loan && !l.current.is_empty() && !l.current.iter().any(|h| hm::same_or_part(h, me))));
+        let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
         // (A reborrow's chain is said through its own lender, as
         // `staged_holds` says it.)
         let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
@@ -11169,6 +11268,20 @@ impl<'a> Ctx<'a> {
     /// `condition`) says which: "When t.0 is true: ...".
     /// (By the move's MIR location when the mark has one: one statement
     /// runs on one alternative.)
+    /// rtfix1 F12: a Box's scope-end mark that states all of what its drop
+    /// does there (what is left of its contents, if anything, and its
+    /// allocation) states the place's normal scope end on that row: its
+    /// scope note ("the initialized parts remaining in b are dropped
+    /// here") isn't added again.
+    fn state_box_scope_end(&self, b: &ModelBoundary, name: &str, row_end: Option<&crate::facts::ScopeEnd>) {
+        let mut stated = self.stated_ends.borrow_mut();
+        let ends = self.place.locals.iter().flat_map(|&l| self.body.scope_ends.for_place(l, name))
+            .filter(|e| e.row == b.row && e.site.is_none()).chain(row_end);
+        for end in ends {
+            if !stated.contains(end) { stated.push(end.clone()); }
+        }
+    }
+
     fn with_move_condition(&self, b: &ModelBoundary, from: &str, line: String) -> String {
         let at = b.at;
         let matches_from = |f: &Endpoint| {
@@ -14390,7 +14503,15 @@ impl<'a> Ctx<'a> {
                                     }
                                     _ => None,
                                 }).collect();
-                                let how = match kind { LoanKind::Mutable => "mutable", LoanKind::Unique => "unique immutable", _ => "shared" };
+                                // (rtfix1 F11: a unique capture of `*r` is a mutable
+                                // reborrow through `r`; only a capture of the
+                                // binding `r` itself is rustc's unique immutable borrow.)
+                                let how = match kind {
+                                    LoanKind::Mutable => "mutable",
+                                    LoanKind::Unique if !lenders.is_empty() && lenders.iter().all(|l| l.starts_with('*')) => "mutable",
+                                    LoanKind::Unique => "unique immutable",
+                                    _ => "shared",
+                                };
                                 let from = lenders.iter().map(|l| styled_name_html(l)).collect::<Vec<_>>().join(", ");
                                 lines.push(if from.is_empty() { format!("Closure {n} captures a {how} reference") }
                                 else { format!("Closure {n} captures a {how} reference to {from}") });
@@ -15973,6 +16094,11 @@ impl<'a> Ctx<'a> {
                 // the Box itself wasn't moved, and its allocation is freed
                 // here, F024.)
                 lines.push(hm::event_dot_box_contents_moved_go_out_of_scope(&base, true));
+                // (rtfix1 F12: this states the Box's scope end, all of it:
+                // nothing of its contents is left to drop. Its scope note,
+                // "the initialized parts remaining in b are dropped here",
+                // would say parts remain.)
+                self.state_box_scope_end(b, name, row_end.as_ref());
                 // (lfJ, K15/D42: its allocation is freed here, a drop of the
                 // partly moved Box, so its mark shows it, as below.)
                 if dropped_fact && (can_draw_drop || before.is_some_and(|p| p.init == "partly")) { draw_drop = true; }
@@ -16028,6 +16154,12 @@ impl<'a> Ctx<'a> {
                     let clauses = hm::event_dot_partial_scope_drop_clauses(name, &base, ClauseTag::Normal, split, self.rap.drops_nothing(), self.boxed_allocation());
                     let text = render_clauses(&clauses);
                     push_meta(&mut lines, &mut metas, text, LineMeta { clauses, ..Default::default() });
+                    // (rtfix1 F12: a Box with nothing left to drop states its
+                    // scope end here, its allocation included: not again as
+                    // "the initialized parts remaining in b are dropped".)
+                    if self.boxed_allocation().is_some() {
+                        self.state_box_scope_end(b, name, row_end.as_ref());
+                    }
                 } else if !restated {
                     let tag = if reason.is_empty() { ClauseTag::NoResourceDropped } else { ClauseTag::Normal };
                     let clauses = vec![
@@ -16080,6 +16212,15 @@ impl<'a> Ctx<'a> {
                 );
                 let text = render_clauses(&clauses);
                 push_meta(&mut lines, &mut metas, text, LineMeta { clauses, ..Default::default() });
+                // (rtfix1 F12: a Box whose moved-out parts were the only
+                // ones that need drop, `..*boxed` taking `name` and leaving
+                // Copy fields: this states its scope end, "no field is
+                // dropped", and its allocation; the scope note's "the
+                // initialized parts remaining in boxed are dropped here"
+                // would say otherwise.)
+                if self.boxed_allocation().is_some() && !split.drops_resource {
+                    self.state_box_scope_end(b, name, row_end.as_ref());
+                }
                 // (D42: a partly moved place whose remaining parts are
                 // dropped here, `user1` after `..user1` took `username`: the
                 // split proves a resource is dropped, so its mark shows it,
@@ -16274,7 +16415,16 @@ impl<'a> Ctx<'a> {
                     // (S2: stored before the binding's `let` finishes, the
                     // result is the initializer's value, not yet the binding's,
                     // as the transport's own `staged` says.)
-                    let receiver = if r.staged_binding.is_some() { format!("the value being prepared for {n}") } else { n.clone() };
+                    // (rtfix1 F13: a result stored in a part of the column's
+                    // value, `Some(String::from("hi"))`, is that part's: the
+                    // column holds the `Some`, not the String. Not again where
+                    // a line already moves it there.)
+                    let receiver = if r.staged_binding.is_some() { format!("the value being prepared for {n}") }
+                        else if let Some(part) = &r.destination_part {
+                            let moved_there = format!(" to {}", part.to_plain());
+                            if lines.iter().any(|l| strip_html_spans(l).trim_end_matches('.').ends_with(&moved_there)) { continue; }
+                            part.to_html()
+                        } else { n.clone() };
                     let call = r.producer_at().and_then(|at| self.body.model.written_calls.get(at)).unwrap_or(call);
                     lines.push(format!("{receiver} receives {}", crate::facts::draw_model::result_words(call, &|n: &str| styled_name_html(n))));
                 }
@@ -16694,7 +16844,27 @@ impl<'a> Ctx<'a> {
             && self.rap.is_ref() && !continues_on_drawing
         {
             events.push("ref_last_use");
-            lines.push(format!("The reference {n} holds is not used after this point"));
+            // (rtfix1 F7: a liveness end sampled at a fork's row shares the
+            // fork's mark with the arms below, on some of which the reference
+            // is still used, `if c { return format!("{r}") }`: it is said for
+            // the arm that doesn't use it, or hedged to "some paths".)
+            let line = format!("The reference {n} holds is not used after this point");
+            let used_on: Vec<(BranchId, BTreeSet<usize>)> = self.body.branches.iter()
+                .filter(|(_, (fork, _))| *fork == Some(b.row))
+                .map(|(branch, (_, join))| (*branch, self.place.boundaries.iter()
+                    .filter(|o| o.row > b.row && join.is_none_or(|j| o.row <= j) && !o.effects.is_empty())
+                    .flat_map(|o| o.arms.iter().filter(|a| a.branch == *branch).map(|a| a.index)).collect::<BTreeSet<usize>>()))
+                .filter(|(_, used)| !used.is_empty()).collect();
+            let unused_arm = match used_on.as_slice() {
+                [(branch, used)] => self.body.arm_labels.get(branch).filter(|labels| labels.len() == 2 && used.len() == 1)
+                    .and_then(|labels| labels.get(1 - used.first().copied().unwrap_or(0).min(1))),
+                _ => None,
+            };
+            lines.push(match unused_arm {
+                Some(label) => format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(label, styled_name_html), lower_first(&line)),
+                None if !used_on.is_empty() => format!("On some paths from here, the reference {n} holds is not used again"),
+                None => line,
+            });
         }
         // (Task A: a scope-end clause's records, for its mark's identity.)
         if events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_scope_end" | "exit_path_drop" | "exit_path_move")) {
@@ -20059,6 +20229,20 @@ fn render_with(
             let column = |d: &&SingleDot| d.body == body.function.body.index && d.locals.contains(local) && d.var == *name;
             let dot = pending_dots.iter().position(|d| column(&d) && end.effect_locations.iter().any(|l| d.at.contains(l)))
                 .or_else(|| pending_dots.iter().position(|d| column(&d) && d.row == display_row));
+            // (rtfix1 F12: a Box's own mark on the end's row that already
+            // says what its scope end does to it after a move out of it,
+            // "… so no field is dropped. The Box's heap allocation is
+            // freed.", states this normal scope end: not again as "the
+            // initialized parts remaining in b are dropped here".)
+            let box_stated = end.site.is_none() && end.box_contents_need_drop.is_some()
+                && pending_dots.iter().filter(column).any(|d| d.row == display_row && d.lines.iter()
+                    .any(|l| l.contains("The Box's heap allocation") || l.contains("only its heap allocation")));
+            if box_stated {
+                if let Some(d) = pending_dots.iter().filter(column).find(|d| d.row == display_row) {
+                    scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(d.row)).0, None));
+                }
+                continue;
+            }
             // The existing triangle already states a whole-value drop, and
             // an exit dot states its own scope end, also when a shared
             // cleanup anchors it on another row.
@@ -20250,8 +20434,14 @@ fn render_with(
             if let Some(index) = dot.filter(|_| normal) {
                 // (bkfix 5: not where the dot, this drop's own, already says
                 // the column's Box allocation is freed here, definitely.)
+                // (rtfix1 F12: nor where its scope end already says what
+                // this Box's drop does after a move out of it, "Its contents
+                // were moved out earlier, so the Box doesn't drop them; only
+                // its heap allocation is freed", "… so no field is dropped.
+                // The Box's heap allocation is freed.")
                 let stated_free = pending_dots[index].var == drop.label && pending_dots[index].lines.iter()
-                    .any(|l| l.starts_with("The Box's heap allocation") && l.ends_with(" is freed here"));
+                    .any(|l| l.starts_with("The Box's heap allocation") && l.ends_with(" is freed here")
+                        || l.contains("only its heap allocation") || l.contains("The Box's heap allocation"));
                 if drop.frees_box && !stated_free {
                     let text = format!("On this path, any Box allocation still owned by {} is freed here", styled_name_html(&drop.label));
                     let meta = LineMeta::trailing();

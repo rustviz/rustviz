@@ -185,8 +185,43 @@
 # returns is copied into the indexing as its index; that Move (index -> Index::index) is folded as a protocol transfer and stated
 # nowhere, as on the base build (the same skip; an omission, not false text). Follow-up: say it as "Copy from the value returned by
 # index into the indexing", as `v[i]` says for a variable.
-aggregate_hold_end_1941	CENSUS.TRANSFER	2	0
-aggregate_operand_loans_1657	CENSUS.TRANSFER	4	0
+# vfix3 (cx-rv3-vfix3, #2023): rows for the new cursor_*_2023 fixtures (five crashed on intR11). Their REL.H1 / REL.F2 / REL.F4 rows
+# and "end folded:statement" census rows are NC3's false "cur's mutable borrow ends" at the end of a pass (vfix2 fixes it);
+# cursor_cons_ref_2023's are #2025 (the `cur = next` coercion) and #2026 ("A borrow of cur ends here").
+# (vfix4: cursor_cons_ref_2023's #2025/#2026 text is fixed; its rows stay: the census finds no drawn endpoint for next's loan
+# or for the `cur = next` coercion, and the loop-exit release names no holder of next's loan.)
+# vfix4 (cx-rv3-vfix4, #2024-#2026): cons_walks_2026 is new; vfix3 draws it the same. Its CENSUS.TRANSFER rows are the cons
+# walk's undrawn borrows (as cursor_cons_ref_2023's) and NC3's "end folded" rows; REL.H1 is NC3's "cur's mutable borrow ends"
+# (L13), the loop-exit release naming no holder of next's loan (L22, as cursor_cons_ref_2023's), and v's release (L11).
+# lfG2 (D18): the `_ => return` arm's lane of right (L20) is drawn in its entry edge's state, where no loan
+# right holds stays live (right is never used on that path); its leading segment no longer names b. +1 OWN.C4.
+# nh2 (cx-rv3-nh2, D58.4): a loop that draws nothing (no dot on its rows, no code that never runs in it) is exempt from NOTE.LOOP
+# (`exempt:draws_nothing`): 7 rows go (inline_exit_nested_body, loop_runs_on_1057, nested_sibling_exit_1876, never_fn_call_1553,
+# rv3_temporary_review, unreachable_loop_1935, vec_closure_cleanup_1779). Missing 474 -> 467, forbidden 9 -> 9 (Book 0 / 0). Statements the
+# caller's mark for the call implies are `omitted:implied_by <mark>`, checked against that drawn mark; no other row moves.
+# crfix3 (cx-rv3-crfix3): new fixture crfix3_guard_arm_label (CR18) carries one pre-existing gap, the same on intR9: the arm
+# value arrow of `s + "!"` names its call "+", not the expression (ARROW.R2 +1). Missing 238 -> 238 otherwise; CENSUS.FOLD 139 / 0 (Book 4 / 0).
+# nrfix3 (#2020): new control fixture iter_loop_break_2020 adds CENSUS.TRANSFER 1 and REL.R2 2 (also missing on crfix1's plugin) and
+# OWN.C1 1; p4_owner_segments_review OWN.C1 +1 (items@L19-21). Both OWN.C1 rows are head-row strokes now split at the loop's end row;
+# their text is unchanged from crfix1 and true, but the cell holds the item's reborrow so the title doesn't name the iterator. Needs a decision.
+# bkfix2 (D78): rv3_call_holder_review G3 2 -> 4. gamma@L75 and gamma@L110 owe "On the If path" for the end of the `&gamma`
+# borrow inside `if set { &gamma } else { &alpha }`. Neither dot says it on base either; base was credited only because the
+# hedged release arrow on that dot began "If right holds ..." (the word "If" matched the label "If"). D78 makes that release
+# definite ("right's shared borrow of gamma ends. The borrow checker kept gamma borrowed because right could refer to it"),
+# which removes the false credit. The dots' missing path is a pre-existing gap, filed as a follow-up in the bkfix2 report.
+# vfix5 (cx-rv3-vfix5): rv3_mf2_staging_occurrences CENSUS.TRANSFER 1 -> 0 (t's end in the `&&` part is now stated with its
+# condition). New fixture vfix5_chain_operand_conditions carries pre-existing gaps, the same shapes on intR12: OWN.C3 x3, the
+# maybe-moved stroke after a conditional move (L27, L32, L37) says the borrow checker can't prove s/t holds a value without the
+# 'moved' reason; CENSUS.TRANSFER x2, the match guard's RefForGuard borrow of o (L54) and its end. Counted debt, not text it adds.
+# vfix8 (cx-rv3-vfix8): vfix7's 4 counted NOTE.LOOP misses (vfix7_constant_dead_code_checked 1, vfix7_unreachable_in_dead_region 3)
+# are gone: a loop whose body lies wholly in code that never runs is exempt (`exempt:never_runs`, as D58.4's loops that draw nothing).
+# The same exemption takes p4_loop_review NOTE.LOOP 1 -> 0 (`constant_condition`'s `while false` at L91).
+# intR29 (cx-rv3-intR29, merge rtfix1 onto intR28/str5e): regenerated from intR29 actuals (253 rows, missing 382, forbidden 7, Book 0/0).
+#   Actual movement vs intR28 (364/7 -> 382/7, +18 missing, 0 forbidden, 0 fell): 6 rows raised, all rtfix1 F16
+#   (assign_block_reborrow_1486 OWN.C1 0->2 / OWN.C4 1->2, assign_branch_reborrow_holder_1482 OWN.C1 0->8 / OWN.C4 1->4,
+#   rtfix1_rt18_iter_mut_break_keep_ref OWN.C1 0->2 / OWN.C4 0->2): after `if let Some(x) = y` moves y's reference into x,
+#   y is never used again so strokes omit y, while the contract check still requires y from the facts. (rtfix1_rt06
+#   CENSUS.TRANSFER is 0 here under str5e's SVG-derived homes.) 89 stale rows from pre-intR28 ceilings tightened to intR28 actuals.
 aggregate_operand_loans_1657	G3	1	0
 approx_async_135	CENSUS.DROP	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
@@ -198,10 +233,11 @@ arm_ref_binding_passed_on_1327	G3	1	0
 arm_ref_handoff_1333	OWN.C4	1	0
 array_elem_mut_ref_1319	REL.H1	1	0
 assign_block_reborrow_1486	CENSUS.TRANSFER	1	0
-assign_block_reborrow_1486	OWN.C4	1	0
+assign_block_reborrow_1486	OWN.C1	2	0
+assign_block_reborrow_1486	OWN.C4	2	0
 assign_block_reborrow_1486	REL.R2	1	0
-assign_branch_reborrow_holder_1482	LEND.R1	2	0
-assign_branch_reborrow_holder_1482	OWN.C4	1	0
+assign_branch_reborrow_holder_1482	OWN.C1	8	0
+assign_branch_reborrow_holder_1482	OWN.C4	4	0
 basic_alias	CENSUS.TRANSFER	1	0
 basic_if12	JOIN.R1	1	0
 basic_if7	JOIN.R1	1	0
@@ -211,7 +247,6 @@ borrow_call_result_no_drop_1155	CENSUS.TRANSFER	1	0
 borrow_call_result_no_drop_1155	HOLD.R2	1	0
 borrow_end_join_one_branch	JOIN.R1	1	0
 borrow_end_other_path	JOIN.R1	1	0
-borrow_into_element	CENSUS.TRANSFER	2	0
 borrow_stored_by_call	CENSUS.TRANSFER	1	0
 borrow_through_aggregate_1340	CENSUS.TRANSFER	2	0
 borrow_through_aggregate_1340	G3	1	0
@@ -225,60 +260,38 @@ branch_destructure_lenders_1405	OWN.C1	1	0
 branch_extended_temp_1397	CENSUS.TRANSFER	1	0
 branch_holder_1435	G6.F1	0	1
 breakless_loop_return_1041	CENSUS.TRANSFER	1	0
-breakless_loop_return_1041	OWN.C1	1	0
 breakless_loop_return_1041	REL.R2	1	0
 closure_field_call	INIT.R2	2	0
 closure_field_call_once	INIT.R2	1	0
 code_panel_colours_1189_1190	CENSUS.TRANSFER	1	0
-coerced_reborrow_end_1369	CENSUS.TRANSFER	3	0
 coerced_reborrow_end_1369	REL.H1	1	0
 cond_with_closure	CENSUS.DROP	1	0
 cond_with_for_loop	CENSUS.DROP	1	0
 cond_with_move_closure	CENSUS.DROP	1	0
-copy_field_assign	REASSIGN.F1	0	1
-crfix3_guard_arm_label	ARROW.R2	1	0
-# vfix3 (cx-rv3-vfix3, #2023): rows for the new cursor_*_2023 fixtures (five crashed on intR11). Their REL.H1 / REL.F2 / REL.F4 rows
-# and "end folded:statement" census rows are NC3's false "cur's mutable borrow ends" at the end of a pass (vfix2 fixes it);
-# cursor_cons_ref_2023's are #2025 (the `cur = next` coercion) and #2026 ("A borrow of cur ends here").
-# (vfix4: cursor_cons_ref_2023's #2025/#2026 text is fixed; its rows stay: the census finds no drawn endpoint for next's loan
-# or for the `cur = next` coercion, and the loop-exit release names no holder of next's loan.)
-# vfix4 (cx-rv3-vfix4, #2024-#2026): cons_walks_2026 is new; vfix3 draws it the same. Its CENSUS.TRANSFER rows are the cons
-# walk's undrawn borrows (as cursor_cons_ref_2023's) and NC3's "end folded" rows; REL.H1 is NC3's "cur's mutable borrow ends"
-# (L13), the loop-exit release naming no holder of next's loan (L22, as cursor_cons_ref_2023's), and v's release (L11).
 cons_walks_2026	CENSUS.TRANSFER	4	0
-cons_walks_2026	REL.H1	3	0
-cursor_as_deref_mut_2023	CENSUS.TRANSFER	1	0
-cursor_as_deref_mut_2023	REL.H1	1	0
-cursor_as_mut_2023	CENSUS.TRANSFER	1	0
-cursor_as_mut_2023	REL.F2	0	1
-cursor_as_mut_2023	REL.F4	0	1
-cursor_as_mut_main_2023	CENSUS.TRANSFER	1	0
-cursor_as_mut_main_2023	REL.H1	1	0
+cons_walks_2026	REL.H1	2	0
+copy_field_assign	REASSIGN.F1	0	1
 cursor_cons_ref_2023	CENSUS.TRANSFER	3	0
 cursor_cons_ref_2023	REL.H1	1	0
-cursor_loop_match_2023	CENSUS.TRANSFER	1	0
-cursor_loop_match_2023	REL.H1	1	0
-cursor_nested_option_box_2023	CENSUS.TRANSFER	3	0
-cursor_nested_option_box_2023	REL.H1	2	0
+cursor_nested_option_box_2023	CENSUS.TRANSFER	2	0
+cursor_nested_option_box_2023	REL.H1	1	0
 deep_nested_if	CENSUS.DROP	1	0
-drop_exit_sites_1904	DROP.R2	1	0
 drop_exit_sites_1904	PART.R2	1	0
 drop_flag_payload_1904	CENSUS.TRANSFER	2	0
-drop_paths_1904	DROP.R2	1	0
 edition2024/assignment_review_p4	CENSUS.TRANSFER	1	0
 edition2024/box_contents_moved_by_chain_940	OWN.C2	4	0
 edition2024/box_write_in_condition_1391	CENSUS.TRANSFER	1	0
 edition2024/chain_block_if_1287	OWN.C3	8	0
-edition2024/chain_last_use_borrow_end_1279	CENSUS.TRANSFER	1	0
+edition2024/chain_multiline_split_1291	CENSUS.DROP	1	0
 edition2024/chain_multiline_split_1291	CENSUS.TRANSFER	1	0
 edition2024/dead_else_review_1873	CENSUS.TRANSFER	1	0
 edition2024/fork_edge_places_1884	CENSUS.TRANSFER	1	0
 edition2024/if_let_chain_box_move	OWN.C2	5	0
-edition2024/if_let_chain_elem_write	CENSUS.TRANSFER	1	0
 edition2024/if_let_chain_else_try	DROP.R1	1	0
 edition2024/if_let_chain_else_try	DROP.R2	1	0
 edition2024/if_let_chain_nested_effects	OWN.C3	2	0
 edition2024/loop_always_breaks_1467	OWN.C3	2	0
+edition2024/match_if_let_guard_moves_247	CENSUS.DROP	1	0
 edition2024/progen_1906_1127_01_copied_parameter	REF.R2	5	0
 edition2024/progen_1906_1127_45_event_on_dead_column	REL.R2	1	0
 edition2024/progen_1906_1127_47_invalid_state	REL.R2	1	0
@@ -289,25 +302,20 @@ edition2024/progen_1906_review_iterator_break	REL.R2	1	0
 edition2024/progen_1906_review_iterator_reborrow	REL.H1	1	0
 edition2024/rv3_1954_short_circuit	OWN.C5	2	0
 edition2024/rv3_1955_08	REL.C3	1	0
+edition2024/scrutinee_temp_split_chain_1386	CENSUS.DROP	1	0
 edition2024/two_ends_one_line_still_borrowed_1440	CENSUS.TRANSFER	1	0
 edition2024/while_cond_move_968	OWN.C3	3	0
 element_box_field_borrow_1176	CENSUS.TRANSFER	1	0
 exit_if_let_scrutinee_move_return	MOVEIN.R2	1	0
 exit_maybe_moved_1194	REASSIGN.R1	1	0
-ext_temp_in_some_or_array_1357	REL.C2	3	0
 extended_temporary	CENSUS.TRANSFER	1	0
-field_borrow_through_ref_1073	OWN.C1	1	0
-field_lenders_1354	CENSUS.TRANSFER	2	0
 field_moves_with_struct_1283	CENSUS.TRANSFER	1	0
-fn_ret_ref_arg_lists	CENSUS.TRANSFER	6	0
 fnonce_call_value_tail_1526	INIT.R2	1	0
 for_break_borrow_end	REL.R2	1	0
 for_element_move_forms	CENSUS.TRANSFER	1	0
 for_element_move_forms	REL.R2	1	0
 for_head_moved_1129_1164	PART.R2	1	0
-for_iter_method_borrow_1347	OWN.C1	1	0
 for_tuple_pattern_borrow	HOLD.R2	2	0
-fx1_intu10_followups	LEND.R2	1	0
 fx5_try_in_heads	ARROW.R1	1	0
 geometry_1907/rv3_1907_1127_19_arrow_along_leg	REL.R2	3	0
 guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0
@@ -315,14 +323,14 @@ hide_marker_fn	CENSUS.DROP	1	0
 holder_return_clear_of_leg_1476	OWN.C4	1	0
 holder_scrutinee_1447	OWN.C4	1	0
 holder_tuple_literal_1459	OWN.C4	1	0
-holds_all_literal_arg	CENSUS.TRANSFER	2	0
 if_else_move_both	CENSUS.DROP	1	0
 if_inside_for	CENSUS.DROP	1	0
 if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
 if_let_scrutinee_move	MOVEIN.R2	1	0
-inherent_method_receivers	CENSUS.TRANSFER	2	0
 issue_1909_review_drop	PART.R2	3	0
+iter_loop_break_2020	CENSUS.TRANSFER	1	0
+iter_loop_break_2020	REL.R2	2	0
 iter_mut_holder_1399	MOVEIN.R2	1	0
 known_bugs/1152_iter_mut_through_ref	REL.R2	1	0
 known_bugs/1578_match_scrutinee_ref_repointed	CENSUS.TRANSFER	1	0
@@ -331,28 +339,25 @@ known_bugs/1666_struct_last_move_in_arms	OWN.C2	1	0
 known_bugs/1686_move_after_loop	REL.R2	1	0
 known_bugs/1689_kept_field_loans	CENSUS.TRANSFER	1	0
 known_bugs/1694_nested_overlapping_loans	REL.R2	3	0
+known_bugs/1711_struct_inner_move_chain	CENSUS.DROP	1	0
 known_bugs/1711_struct_inner_moves	REASSIGN.R2	1	0
+known_bugs/1724_try_and_or_pattern_let_chains	CENSUS.DROP	1	0
 known_bugs/1732_stored_loan_kinds	CENSUS.TRANSFER	4	0
 known_bugs/1732_stored_loan_kinds	LEND.R2	2	0
 known_bugs/1736_try_call_arguments	CENSUS.TRANSFER	1	0
 known_bugs/1750_mixed_arm_holder	OWN.C4	1	0
 known_bugs/1761_try_field_and_whole_assignment	CENSUS.TRANSFER	2	0
-known_bugs/1823_shared_ref_of_mut_hedge	CENSUS.TRANSFER	2	0
+known_bugs/1823_shared_ref_of_mut_hedge	CENSUS.TRANSFER	1	0
 known_bugs/1823_shared_ref_of_mut_hedge	LEND.R2	2	0
-known_bugs/1823_shared_ref_of_mut_kinds	CENSUS.TRANSFER	2	0
-known_bugs/1823_shared_ref_of_mut_siblings	CENSUS.TRANSFER	3	0
+known_bugs/1823_shared_ref_of_mut_kinds	CENSUS.TRANSFER	1	0
+known_bugs/1823_shared_ref_of_mut_siblings	CENSUS.TRANSFER	1	0
 known_bugs/1823_shared_ref_of_mut_siblings	LEND.R2	1	0
-known_bugs/call_slot_transfers_1898	CENSUS.TRANSFER	7	0
 known_bugs/call_slot_transfers_1898	OWN.C4	1	0
-known_bugs/projected_receiver_loans_1898	CENSUS.TRANSFER	3	0
 lender_via_trait_or_ref_1089	CENSUS.TRANSFER	2	0
 let_else_borrow_ends_in_else_1573	JOIN.R1	1	0
-let_else_exit_drops_906	DROP.F2	0	2
-let_else_holder_1446	DROP.F2	0	1
 let_else_holder_1446	JOIN.R1	1	0
 let_else_holder_1446	OWN.C4	1	0
 let_else_holder_return_1458	OWN.C4	2	0
-let_else_nested_part_899	DROP.R2	1	0
 let_else_repoint_unused_1579	REL.R2	4	0
 let_else_temp_fork_1481	JOIN.R1	1	0
 lifetime_inside_arg_1084	CENSUS.TRANSFER	5	0
@@ -363,7 +368,6 @@ loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	MOVE.R3	1	0
 loop_break_value_local	DROP.R2	1	0
 loop_exhaustion_paths_1864	G3	1	0
-macro_dbg	CENSUS.TRANSFER	2	0
 manually_drop_maybe_moved_1147	DROP.R2	2	0
 match_arm_call_no_blank_row	INIT.R2	1	0
 match_as_let_rhs	INIT.R2	1	0
@@ -372,7 +376,6 @@ match_guard_lends_mut_248	CENSUS.TRANSFER	1	0
 match_if_let_guard	CENSUS.TRANSFER	1	0
 match_scrutinee_move	MOVEIN.R2	2	0
 match_three_arms	CENSUS.DROP	1	0
-move_evaluation_review	CENSUS.TRANSFER	1	0
 mut_ref_moved_into_result_1128	OWN.C4	1	0
 mut_ref_param_into_holder_1289	OWN.C4	1	0
 mut_ref_param_into_holder_1289	REL.H1	1	0
@@ -381,29 +384,23 @@ nrfix4_index_fn_in_index	CENSUS.RESULT	1	0
 one_line_arm_join_leg_1321	OWN.C4	3	0
 one_line_join_below_1392	CENSUS.TRANSFER	1	0
 one_line_join_below_1392	OWN.C4	8	0
-or_pattern_arms	CENSUS.TRANSFER	4	0
+or_pattern_arms	CENSUS.TRANSFER	2	0
 or_pattern_if_let_guard_ref_different_places	CENSUS.TRANSFER	1	0
 or_pattern_join_review	MOVE.R3	2	0
 or_pattern_join_review	PART.F1	0	2
 or_pattern_join_review	PART.R2	2	0
 or_pattern_tuple_scrutinee_nested	MOVE.R3	1	0
 p4_arm_identity	CENSUS.TRANSFER	1	0
-p4_arm_review	CENSUS.TRANSFER	3	0
+p4_arm_review	CENSUS.TRANSFER	1	0
 p4_direct_holders	CENSUS.TRANSFER	2	0
 p4_indexed_holders	INIT.R2	1	0
-p4_iterator_review	HOLD.R2	1	0
-p4_iterator_review	LEND.R2	1	0
-p4_iterator_review	OWN.C1	3	0
 p4_iterator_review	REL.H1	1	0
-p4_iterator_storage	OWN.C1	1	0
 p4_loop_review	CENSUS.TRANSFER	1	0
 p4_owner_segments_review	REL.R2	1	0
-p4_replay_review	REL.H1	1	0
 pattern_fixes_1169_1181_1177	CENSUS.TRANSFER	1	0
 pattern_let_else_struct_ref	OWN.C4	1	0
 pattern_ref_several_lenders	REL.R2	1	0
 pattern_struct_ref_field	REL.R2	1	0
-rc_inside	CENSUS.TRANSFER	1	0
 reborrow_outlives_repoint_1182	REL.H1	5	0
 reborrow_through_local_mut_ref_1152	REL.R2	1	0
 ref_borrow_end_in_arm_1292	REL.H1	2	0
@@ -412,62 +409,29 @@ ref_column_styles_1860	REL.H1	1	0
 ref_copy_outlives_scope_913	REL.R2	1	0
 ref_into_adapter_1076	REL.C2	2	0
 ref_static_lender_const	CENSUS.TRANSFER	2	0
-ref_subpattern_copy_874	ARROW.R2	3	0
 ref_swap_keeps_borrow	REL.H1	1	0
-reference_arm_privileges_1962	CENSUS.TRANSFER	1	0
 reference_arm_privileges_1962	REF.R2	1	0
 reference_arm_privileges_1962	REL.C2	1	0
-reference_loan_holders_1862	ARROW.F1	0	1
-repoint_review	CENSUS.TRANSFER	1	0
 return_call_reborrow	CENSUS.TRANSFER	1	0
-return_reborrow_tail_784	CENSUS.TRANSFER	8	0
-rv3_1935_46	DROP.R2	1	0
+rtfix1_rt18_iter_mut_break_keep_ref	OWN.C1	2	0
+rtfix1_rt18_iter_mut_break_keep_ref	OWN.C4	2	0
 rv3_1935_field_alternatives	REL.C2	1	0
-rv3_1954_inline_calls	CENSUS.RESULT	4	0
 rv3_1954_inline_calls	CENSUS.TRANSFER	1	0
 rv3_1954_inline_calls	INIT.R2	1	0
-rv3_1957_shared_payload_swap	CENSUS.TRANSFER	13	0
+rv3_1957_shared_payload_swap	CENSUS.TRANSFER	4	0
 rv3_1957_shared_payload_swap	HOLD.R2	3	0
-# lfG2 (D18): the `_ => return` arm's lane of right (L20) is drawn in its entry edge's state, where no loan
-# right holds stays live (right is never used on that path); its leading segment no longer names b. +1 OWN.C4.
-# nh2 (cx-rv3-nh2, D58.4): a loop that draws nothing (no dot on its rows, no code that never runs in it) is exempt from NOTE.LOOP
-# (`exempt:draws_nothing`): 7 rows go (inline_exit_nested_body, loop_runs_on_1057, nested_sibling_exit_1876, never_fn_call_1553,
-# rv3_temporary_review, unreachable_loop_1935, vec_closure_cleanup_1779). Missing 474 -> 467, forbidden 9 -> 9 (Book 0 / 0). Statements the
-# caller's mark for the call implies are `omitted:implied_by <mark>`, checked against that drawn mark; no other row moves.
-# crfix3 (cx-rv3-crfix3): new fixture crfix3_guard_arm_label (CR18) carries one pre-existing gap, the same on intR9: the arm
-# value arrow of `s + "!"` names its call "+", not the expression (ARROW.R2 +1). Missing 238 -> 238 otherwise; CENSUS.FOLD 139 / 0 (Book 4 / 0).
-# nrfix3 (#2020): new control fixture iter_loop_break_2020 adds CENSUS.TRANSFER 1 and REL.R2 2 (also missing on crfix1's plugin) and
-# OWN.C1 1; p4_owner_segments_review OWN.C1 +1 (items@L19-21). Both OWN.C1 rows are head-row strokes now split at the loop's end row;
-# their text is unchanged from crfix1 and true, but the cell holds the item's reborrow so the title doesn't name the iterator. Needs a decision.
-iter_loop_break_2020	CENSUS.TRANSFER	1	0
-iter_loop_break_2020	OWN.C1	1	0
-iter_loop_break_2020	REL.R2	2	0
-p4_owner_segments_review	OWN.C1	1	0
 rv3_1957_shared_payload_swap	OWN.C4	1	0
 rv3_1957_shared_payload_swap	REL.C2	5	0
 rv3_1957_shared_payload_swap	REL.H1	3	0
 rv3_1969_review	REL.C2	4	0
-rv3_arrow_operand_provenance	CENSUS.TRANSFER	3	0
-rv3_arrow_operand_provenance	LEND.R1	1	0
-rv3_arrow_operand_provenance	LEND.R2	1	0
-rv3_call_holder_review	CENSUS.TRANSFER	13	0
-# bkfix2 (D78): rv3_call_holder_review G3 2 -> 4. gamma@L75 and gamma@L110 owe "On the If path" for the end of the `&gamma`
-# borrow inside `if set { &gamma } else { &alpha }`. Neither dot says it on base either; base was credited only because the
-# hedged release arrow on that dot began "If right holds ..." (the word "If" matched the label "If"). D78 makes that release
-# definite ("right's shared borrow of gamma ends. The borrow checker kept gamma borrowed because right could refer to it"),
-# which removes the false credit. The dots' missing path is a pre-existing gap, filed as a follow-up in the bkfix2 report.
-rv3_call_holder_review	G3	4	0
-rv3_call_holders	CENSUS.TRANSFER	7	0
+rv3_call_holder_review	CENSUS.TRANSFER	1	0
 rv3_call_relationships	OWN.C5	1	0
-rv3_call_result_projections	CENSUS.TRANSFER	1	0
-rv3_closure_call_results	ARROW.R1	1	0
-rv3_closure_review	CENSUS.TRANSFER	4	0
+rv3_closure_review	CENSUS.TRANSFER	2	0
 rv3_facts_review_1833	CENSUS.RESULT	1	0
 rv3_facts_review_1854	REL.C2	1	0
 rv3_issues/1574_iflet_nested_if	REL.R2	1	0
 rv3_issues/1650_lender_in_outer_arm	REL.R2	1	0
 rv3_issues/1662_arms_mixed_kinds_one_lender	OWN.C1	1	0
-rv3_issues/1692_for_collect_two_fields_self	REL.C3	1	0
 rv3_issues/1694_nested_iflet_other_ref_still_borrows	REL.R2	1	0
 rv3_issues/1705_copy_assign_twice	REASSIGN.R1	1	0
 rv3_issues/1730_fnonce_field_partly_moved	INIT.R2	1	0
@@ -483,25 +447,15 @@ rv3_issues/1771_labeled_break_value_skips_assign	REASSIGN.R1	1	0
 rv3_issues/1794_break_value_if_drops	MOVE.R3	2	0
 rv3_issues/1798_try_after_extended_cow_temp	LANE.R1	1	0
 rv3_issues/1823_choose_mixed_kinds	LEND.R2	1	0
-rv3_issues/1823_explicit_reborrow_of_mut	CENSUS.TRANSFER	1	0
-rv3_iterator_item_1972	OWN.C1	2	0
 rv3_iterator_item_1972	REL.R2	1	0
 rv3_part_loan_titles	LEND.R2	1	0
-rv3_return_provenance	CENSUS.TRANSFER	3	0
 rv3_review_value_arguments	CENSUS.TRANSFER	1	0
 rv3_review_value_arguments	G3	1	0
 rv3_review_value_results	CENSUS.RESULT	1	0
-rv3_review_value_results	CENSUS.TRANSFER	1	0
 rv3_v2_iterator_contents	CENSUS.TRANSFER	1	0
 rv3_v2_iterator_contents	MOVE.C1	1	0
-rv3_v2_reference_contents	CENSUS.TRANSFER	9	0
-rv3_write_targets	CENSUS.TRANSFER	1	0
-same_dot_reborrow_1888	ARROW.F1	0	1
 shadow_match_arm	CENSUS.TRANSFER	1	0
 skip_field_move_fresh_loop_1869	REASSIGN.R1	1	0
-skip_marker_let	CENSUS.RESULT	1	0
-skipped_var_uncoloured_1313	CENSUS.RESULT	1	0
-static_mut_ref_assign_1162	NOTE.LOOP	1	0
 stored_borrow_end_in_arms_997	CENSUS.TRANSFER	1	0
 stored_borrow_holder_moved_990	CENSUS.TRANSFER	1	0
 stored_inputs_1888	CENSUS.TRANSFER	3	0
@@ -511,34 +465,13 @@ stored_ref_var_push_973	CENSUS.TRANSFER	1	0
 straight_display_windows_1966	CENSUS.TRANSFER	3	0
 struct_field_holder_1088	CENSUS.TRANSFER	1	0
 struct_parts_follow_moves_1154_1168	CENSUS.TRANSFER	1	0
-struct_refilled_partial_drop_1577	CENSUS.TRANSFER	1	0
 struct_refilled_partial_drop_1577	G3	1	0
-struct_update_unbound	CENSUS.TRANSFER	1	0
 temporary_drop_early_exit	LANE.R1	1	0
 temporary_drop_if_while_for	JOIN.R1	1	0
-try_after_fnonce_call_1136	ARROW.R1	1	0
 try_block_drops_1656	INIT.R2	1	0
-try_in_loop_two_on_a_line	CENSUS.TRANSFER	1	0
 try_no_drop_glue_1137	CENSUS.TRANSFER	1	0
-try_partial_move_1184	DROP.R2	1	0
 try_reassign_1151	REASSIGN.R1	3	0
 tuple_scrutinee_nested	MOVE.R3	1	0
 two_field_borrow_through_ref_1080	REL.H1	1	0
-value_if_arm_reads_then_yields_1410	CENSUS.RESULT	1	0
-# vfix5 (cx-rv3-vfix5): rv3_mf2_staging_occurrences CENSUS.TRANSFER 1 -> 0 (t's end in the `&&` part is now stated with its
-# condition). New fixture vfix5_chain_operand_conditions carries pre-existing gaps, the same shapes on intR12: OWN.C3 x3, the
-# maybe-moved stroke after a conditional move (L27, L32, L37) says the borrow checker can't prove s/t holds a value without the
-# 'moved' reason; CENSUS.TRANSFER x2, the match guard's RefForGuard borrow of o (L54) and its end. Counted debt, not text it adds.
-vfix5_chain_operand_conditions	CENSUS.TRANSFER	2	0
+vfix5_chain_operand_conditions	CENSUS.TRANSFER	1	0
 vfix5_chain_operand_conditions	OWN.C3	3	0
-# vfix8 (cx-rv3-vfix8): vfix7's 4 counted NOTE.LOOP misses (vfix7_constant_dead_code_checked 1, vfix7_unreachable_in_dead_region 3)
-# are gone: a loop whose body lies wholly in code that never runs is exempt (`exempt:never_runs`, as D58.4's loops that draw nothing).
-# The same exemption takes p4_loop_review NOTE.LOOP 1 -> 0 (`constant_condition`'s `while false` at L91).
-edition2024/chain_multiline_split_1291	CENSUS.DROP	1	0
-edition2024/match_if_let_guard_moves_247	CENSUS.DROP	1	0
-edition2024/progen_1906_review_payload_entry	CENSUS.DROP	1	0
-edition2024/scrutinee_temp_split_chain_1386	CENSUS.DROP	1	0
-known_bugs/1711_struct_inner_move_chain	CENSUS.DROP	1	0
-known_bugs/1724_try_and_or_pattern_let_chains	CENSUS.DROP	1	0
-rv3_issues/1743_return_if_rebox	CENSUS.DROP	1	0
-rv3_issues/1787_box_emptied_return_if	CENSUS.DROP	1	0

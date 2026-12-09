@@ -4156,6 +4156,10 @@ pub fn field_carried_with(field: &str, into: &str, parent: &str, dest: &str) -> 
 pub fn loan_kind_word(loan: &crate::facts::LoanInfo) -> Option<&'static str> {
     use crate::facts::semantics::LoanKind;
     match LoanKind::from(loan.kind) {
+        // (rtfix1 F11: a unique borrow of `*r`, a closure's capture through
+        // an immutable `&mut` binding, is a mutable reborrow of what r points
+        // to; rustc's unique immutable borrow is of the binding r.)
+        LoanKind::Unique if loan.lender.starts_with('*') => Some("mutable"),
         LoanKind::Mutable => Some("mutable"), LoanKind::Shared => Some("shared"), LoanKind::Unique => Some("unique immutable"), _ => None,
     }
 }
@@ -4604,7 +4608,11 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
             if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
                 vec![Clause::new(format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}{tail_suffix}"))]
             } else if let ImplicitRef::Capture { place, unique, interior_mut } = implicit {
-                let how = if *unique { "unique immutable reference" } else if mutable { "mutable reference" } else { "reference" };
+                // (rtfix1 F11: a unique capture of `*r` is the closure's
+                // mutable reborrow through `r`, MIR `&mut (*r)`: the closure
+                // writes through it. The unique immutable borrow is of `r`,
+                // the binding, which the capture's arrow states.)
+                let how = if *unique && !place.starts_with('*') { "unique immutable reference" } else if mutable || *unique { "mutable reference" } else { "reference" };
                 let access = if *interior_mut && !mutable && !unique { ". Its contents can change even through a shared borrow" } else { "" };
                 vec![Clause::new(format!("{fn_subject} captures {} by {how}{alt_suffix}{access}{tail_suffix}", styled_name_html(place)))]
             } else if let ImplicitRef::MacroArg { place, written } | ImplicitRef::FormatArg { place, written } = implicit {
