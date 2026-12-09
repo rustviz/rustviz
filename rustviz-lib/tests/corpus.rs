@@ -42980,20 +42980,44 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
 
 /// What an or-pattern arm that binds a name from different places
 /// still can't draw (#565) is refused with a message that says which
-/// case it is, rather than drawn as taken from the first place: a
-/// binding through different references, a `&mut` moved out of one of
-/// the places, and a struct moved into the tuple being matched.
+/// case it is, rather than drawn as taken from the first place: a `&mut`
+/// moved out of one of the places. (A binding through different
+/// reference variables is drawn since #2027:
+/// `or_pattern_through_reference_variables_is_drawn`.)
 #[test]
 fn or_pattern_binding_from_different_places_refusals() {
     for (src, what) in [
-        ("fn main() {\n    let a = Some(String::from(\"a\"));\n    let b = Some(String::from(\"b\"));\n    let (r1, r2) = (&a, &b);\n    match (r1, r2) {\n        (Some(x), _) | (_, Some(x)) => println!(\"{}\", x),\n        _ => {}\n    }\n}\n",
-         "or-patterns that bind `x` through different references being matched"),
         ("fn main() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let t = (Some(&mut a), Some(&mut b));\n    match t {\n        (Some(x), _) | (_, Some(x)) => x.push('!'),\n        _ => {}\n    }\n}\n",
          "or-patterns that bind the mutable reference `x` from different places in the value being matched"),
     ] {
         let err = render_source(src).expect_err("an or-pattern binding of this kind must not render");
         let msg = err.to_string();
         assert!(msg.contains(what), "expected the or-pattern refusal {:?}, got:\n{}", what, msg);
+    }
+}
+
+/// #2027: an or-pattern that binds x through different reference
+/// variables, `match (r1, r2) { (Some(x), _) | (_, Some(x)) => … }`, was
+/// refused. MIR binds x to `&((*r1) as Some).0` on one alternative and to
+/// `&((*r2) as Some).0` on the other, so x's loans keep a and b borrowed
+/// (rustc's region facts), as for `match (&a, &b)`
+/// (`or_pattern_ref_through_refs`). Drawn with D78's "could refer to".
+#[test]
+fn or_pattern_through_reference_variables_is_drawn() {
+    let src = "fn main() {\n    let a = Some(String::from(\"a\"));\n    let b = Some(String::from(\"b\"));\n    let (r1, r2) = (&a, &b);\n    match (r1, r2) {\n        (Some(x), _) | (_, Some(x)) => println!(\"{}\", x),\n        _ => {}\n    }\n}\n";
+    let rv = render_source(src).unwrap_or_else(|e| panic!("#2027 is refused again: {e}"));
+    let lines: Vec<String> = tooltip_lines(&rv.timeline_panel_string()).into_iter().flatten().collect();
+    for want in [
+        "x can refer to the Some payload of a or the Some payload of b.",
+        "x's shared borrow of a ends. The borrow checker kept a borrowed because x could refer to it. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource",
+        "x's shared borrow of b ends. The borrow checker kept b borrowed because x could refer to it. This borrow no longer restricts access to b. Ending the borrow doesn't move the resource",
+    ] {
+        assert!(lines.iter().any(|l| l == want), "missing {want:?} in {lines:#?}");
+    }
+    // x is never said to borrow from one alternative's place alone.
+    for bad in ["x is a shared reference to the Some payload of a", "x is a shared reference to the Some payload of b",
+        "Immutable borrow from a to x", "Immutable borrow from b to x"] {
+        assert!(!lines.iter().any(|l| l.contains(bad)), "{bad:?} in {lines:#?}");
     }
 }
 

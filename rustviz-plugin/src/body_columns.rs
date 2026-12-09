@@ -2448,7 +2448,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
     }
 
     /// Check `PatKind::Or` bindings in a `match` / `if let` arm.
-    fn check_or_arm<'tcx>(tcx: TyCtxt<'tcx>, pat: &'tcx Pat<'tcx>, scrut: &'tcx Expr<'tcx>) {
+    fn check_or_arm<'tcx>(tcx: TyCtxt<'tcx>, pat: &'tcx Pat<'tcx>) {
         if let PatKind::Or(alts) = pat.kind {
             let typeck = tcx.typeck(pat.hir_id.owner);
             // Collect `(binding_name, hir_id, tuple_index_path)` for each alternative.
@@ -2493,23 +2493,9 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                         continue;
                     }
                     let ty = typeck.node_type(*id);
-                    // Tuple of reference variables scrutinee:
-                    // `let (r1, r2) = (&a, &b); match (r1, r2) { (Some(x), _) | (_, Some(x)) => ... }`
-                    // (NOT `match (&a, &b)`, which is supported in `or_pattern_ref_through_refs`).
-                    let tuple_of_ref_vars = matches!(
-                        scrut.kind,
-                        ExprKind::Tup(es)
-                            if es.iter().any(|e| {
-                                matches!(
-                                    e.kind,
-                                    ExprKind::Path(QPath::Resolved(_, p))
-                                        if matches!(p.res, Res::Local(_))
-                                ) && typeck.expr_ty(e).is_ref()
-                            })
-                    );
-                    if tuple_of_ref_vars {
-                        crate::refuse(format!("or-patterns that bind `{name}` through different references being matched aren't supported yet"));
-                    }
+                    // (#2027: a tuple of reference variables, `match (a, b)
+                    // { (Some(x), None) | (None, Some(x)) => … }`, is drawn:
+                    // x's loans come from MIR, as for `match (&a, &b)`.)
                     // Moving a `&mut` reference out of different places:
                     let by_val = matches!(
                         typeck.pat_binding_modes().get(*id).map(|m| m.0),
@@ -2689,9 +2675,9 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                     self.loop_depth -= 1;
                     return;
                 }
-                ExprKind::Match(scrut, arms, hir::MatchSource::Normal) if !expr.span.from_expansion() => {
+                ExprKind::Match(_, arms, hir::MatchSource::Normal) if !expr.span.from_expansion() => {
                     for arm in arms {
-                        check_or_arm(self.tcx, arm.pat, scrut);
+                        check_or_arm(self.tcx, arm.pat);
                         if let Some(g) = arm.guard {
                             self.check_cond_ref_assigns(g, "match guards", "guard");
                         }
