@@ -24668,7 +24668,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If r5 holds a shared borrow affecting s5, that borrow ends here. It no longer restricts access to s5"
             "Copy from y6 to r6",
             "r6's shared borrow of a6 ends. The borrow checker kept a6 borrowed because r6 could refer to it. This borrow no longer restricts access to a6" /* bkfix2 2, D78 */,
-            /* fubatch1 item 1: after `mem::replace(&mut r6, &b6)` r6 holds b6's reference (MIR value flow through the replace's slot), so its end is definite; a is kept by r6's lifetime alone */ "r6's shared borrow of b6 ends. This borrow no longer restricts access to b6",
+            "r6's shared borrow of b6 ends. The borrow checker kept b6 borrowed because r6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
             // D39/D57: retired; covered by the contract census (INIT.R1): "The assignment to h7.r takes place after the branches join. Immutable reborrow from x7 to h7.r"
             // (A field holds one reference: one return names both, #1354.)
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in h7.r no longer keeps t7 or s7 borrowed. The borrow checker can still restrict both through other references"
@@ -32507,7 +32507,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // drops x on that edge (`Drop(_4)`): its resource is dropped there too.
     TooltipExpect {
         name: "edition2024/chain_multiline_split_1291",
-        must_contain: &["the path where o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped."],
+        must_contain: &["the path where o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped"],
         must_not_contain: &["If o matches Some(x) and a later part of the condition is false: x goes out of scope."],
     },
     // fubatch1 item 10: one note for L8's code that never runs, not a
@@ -59417,7 +59417,11 @@ fn issue_1957_swaps_through_aliases_update_both_reference_slots() {
         // D45: after the swap the borrow checker keeps both lenders borrowed
         // through the holder (invariance merges the regions; E0502 on each,
         // gd1's probe p1.rs), so the stale lender's release is true too.
-        check_review_tip(&svg, &format!("{holder}>{stale}@L{row}:arrow:static_die"), &["shared borrow", "ends"], &[]);
+        // (fubatch1 item 1: the holder's value after the swap is the other
+        // reference, by MIR, so the stale lender's end says the lifetime
+        // kept it, D2.)
+        check_review_tip(&svg, &format!("{holder}>{stale}@L{row}:arrow:static_die"),
+            &[&format!("kept {stale} borrowed until {holder}'s last use"), "ends"], &["shared borrow of b"]);
     }
     check_review_tip(&svg, "via>left@L58:arrow:mutable_die",
         // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
@@ -74411,6 +74415,10 @@ fn rtfix1_lines_through_a_branch_and_past_a_loop_state_every_path() {
 #[test]
 fn fubatch1_line_below_a_loop_states_its_exit_paths() {
     let svg = run_with_local_backend("fubatch1_loop_exit_lines").timeline_panel_string();
-    check_review_tip(&svg, "target@b4_p1@L28-29:line:",
-        &["The borrow checker keeps *words borrowed while target is in use"], &["It holds no reference here"]);
+    let below: Vec<_> = rv_elements(&svg, "target@").into_iter().filter(|(id, ..)| id.contains("@L28-29:line")).collect();
+    assert!(!below.is_empty(), "no line below the loop");
+    for (id, tip, ..) in &below {
+        assert!(tip.contains("The borrow checker keeps *words borrowed while target is in use"), "{id}: {tip}");
+        assert!(!tip.contains("It holds no reference here"), "{id}: {tip}");
+    }
 }
