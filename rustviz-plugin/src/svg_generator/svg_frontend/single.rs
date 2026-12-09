@@ -42,7 +42,7 @@ use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable
 use crate::facts::{SegmentPoint, PlaceId};
 use crate::facts::call_relationships::CallId;
 use super::titles::{self, ColumnIndex, SideFacts};
-use super::super::statement::{Clause, ClauseTag, NoElseKind, PathQualifier, Statement, StmtKind, render_clauses, render_qualifiers_head, serialize_tooltip, strip_html_spans};
+use super::super::statement::{Clause, ClauseTag, NoElseKind, PathQualifier, Statement, StmtKind, render_clauses, render_qualifiers_head, strip_html_spans};
 use crate::facts::place_wording::PlacePhrase;
 use crate::facts::semantics::{BorrowTarget, LoanKind, TransferKind};
 use crate::facts::draw_model::sites::{effect_token, sites_token, EffectIx, FlowRole, PlaceIx, SiteId, SiteOrigin};
@@ -2071,7 +2071,7 @@ fn stroke_across(strokes: &[PendingStroke], hash: u64, row: usize) -> Option<(i6
 /// `hash`'s pending stroke across `row`. D46.1: a stroke that spans more
 /// rows than `row` names the line, "At L<n>: …", unless the statement names
 /// it already.
-fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: usize, text: &str, clauses: &[Clause]) -> bool {
+fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: usize, text: &str, clauses: &[Clause], tokens: &[String]) -> bool {
     let Some((owner_key, is_member, _, target)) = best_stroke_across(strokes, hash, row) else { return false };
     let (kind, state_key, rows, sites) = match target {
         StrokeTarget::Line(idx) => {
@@ -2120,11 +2120,13 @@ fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: u
             PendingStroke::Line(l) if l.owner_key == owner_key && l.is_member == is_member && l.hash == hash
                 && l.kind == kind && l.display_rows == rows && l.sites == sites && rv_attrs::state_name(&l.state) == state_key => {
                 append(&mut l.line.title);
+                rv_attrs::add_stmt_tokens(&mut l.line.rv, tokens);
             }
             PendingStroke::Arm(a) if a.owner_key == owner_key && a.is_member == is_member && a.hash == hash && kind == rv_attrs::BRANCH_LINE => {
                 for ps in &mut a.segments {
                     if ps.seg.rows == rows && ps.sites == sites && rv_attrs::state_name(&ps.seg.state) == state_key {
                         append(&mut ps.seg.title);
+                        rv_attrs::add_stmt_tokens(&mut ps.seg.provenance, tokens);
                     }
                 }
             }
@@ -2991,8 +2993,11 @@ struct LineMeta {
     kind: StmtKind,
     clauses: Vec<Clause>,
     /// Additional `LineKey`s from identical deduplicated lines (e.g. duplicated
-    /// or-pattern guard copies) so `contract::statement` credits every copy's effects.
+    /// or-pattern guard copies) so the line's tokens credit every copy's effects.
     extra_keys: Vec<LineKey>,
+    /// S5 (`RV3_CONTRACT=1`): what the line states (`statement::StmtTokens`),
+    /// carried to its serialized line's `data-rv-stmt` entry.
+    tokens: Vec<String>,
 }
 
 impl LineMeta {
@@ -3014,7 +3019,8 @@ fn line_to_statement(text: &str, meta: &LineMeta, bullet: bool) -> Statement {
     let clauses = if !meta.clauses.is_empty() { meta.clauses.clone() } else { vec![Clause::new(text)] };
     let mut kind = meta.kind.clone();
     kind.normalize_display();
-    Statement { bullet, panic_leg: meta.panic_leg, qualifiers: meta.qualifiers.clone(), suffix_qualifier: meta.suffix_qualifier, depending_on_path: meta.depending_on_path, kind, clauses }
+    Statement { bullet, panic_leg: meta.panic_leg, qualifiers: meta.qualifiers.clone(), suffix_qualifier: meta.suffix_qualifier, depending_on_path: meta.depending_on_path, kind, clauses,
+        tokens: crate::svg_generator::svg_frontend::statement::StmtTokens(meta.tokens.clone()) }
 }
 
 fn rendered_line(text: &str, meta: &LineMeta) -> String {
@@ -3452,27 +3458,56 @@ fn exit_scope_subsumed(lines: Vec<(String, LineMeta)>) -> Vec<(String, LineMeta)
     let full_routes: BTreeSet<(String, String)> = lines.iter()
         .filter(|(_, m)| m.scope_detail == scope::ScopeDetail::WithSemicolon)
         .filter_map(|(_, m)| m.exit_route.clone()).collect();
-    lines.into_iter().filter(|(_, m)| !(m.scope_detail == scope::ScopeDetail::Bare
-        && m.exit_route.as_ref().is_some_and(|r| full_routes.contains(r)))).collect()
+    let subsumed = |m: &LineMeta| m.scope_detail == scope::ScopeDetail::Bare && m.exit_route.as_ref().is_some_and(|r| full_routes.contains(r));
+    // (S5: the full line states what the bare one did.)
+    let gone: Vec<(Option<(String, String)>, Vec<String>)> = lines.iter().filter(|(_, m)| subsumed(m)).map(|(_, m)| (m.exit_route.clone(), m.tokens.clone())).collect();
+    let mut kept: Vec<(String, LineMeta)> = lines.into_iter().filter(|(_, m)| !subsumed(m)).collect();
+    for (route, tokens) in gone {
+        if let Some((_, m)) = kept.iter_mut().find(|(_, m)| m.scope_detail == scope::ScopeDetail::WithSemicolon && m.exit_route == route) {
+            absorb_tokens(&mut m.tokens, &tokens);
+        }
+    }
+    kept
+}
+
+/// S5: adds `from`'s statement tokens to `into` (a line merged into it).
+fn absorb_tokens(into: &mut Vec<String>, from: &[String]) {
+    for t in from { if !into.contains(t) { into.push(t.clone()); } }
 }
 
 /// S4: merge a single dot's ordered, structured lines via `statement::serialize_tooltip`.
-fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNote], dead: bool) -> String {
+fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNote], note_tokens: &[String], dead: bool) -> (String, Vec<Vec<String>>) {
     let mut items: Vec<(String, LineMeta)> = Vec::new();
     for (text, meta) in lines {
         let rendered = rendered_line(&text, &meta);
-        if !rendered.is_empty() && !items.last().is_some_and(|(p, pm)| rendered_line(p, pm) == rendered) {
-            items.push((text, meta));
+        if rendered.is_empty() { continue; }
+        match items.last_mut() {
+            // (S5: a repeated line states the same; its tokens are the kept one's too.)
+            Some((p, pm)) if rendered_line(p, pm) == rendered => absorb_tokens(&mut pm.tokens, &meta.tokens),
+            _ => items.push((text, meta)),
         }
     }
-    if items.iter().any(|(_, m)| m.temp_dropped_by_creator) { items.retain(|(_, m)| !m.bare_temp_scope); }
+    if let Some(by) = items.iter().position(|(_, m)| m.temp_dropped_by_creator) {
+        let gone: Vec<String> = items.iter().filter(|(_, m)| m.bare_temp_scope).flat_map(|(_, m)| m.tokens.clone()).collect();
+        absorb_tokens(&mut items[by].1.tokens, &gone);
+        items.retain(|(_, m)| !m.bare_temp_scope);
+    }
     let reassigns: Vec<(AcquireKind, String)> = items.iter().filter_map(|(_, m)| {
         let k = m.acquire_kind.as_ref().filter(|k| matches!(k, AcquireKind::Reassign { .. }))?.clone();
         Some((k, line_to_statement("", m, false).qualifier_key()))
     }).collect();
     if !reassigns.is_empty() {
-        items.retain(|(_, m)| m.acquire_kind.as_ref().filter(|k| matches!(k, AcquireKind::Plain { .. }))
-            .is_none_or(|a| { let qk = line_to_statement("", m, false).qualifier_key(); !reassigns.iter().any(|(r, rqk)| *rqk == qk && r.subsumes(a)) }));
+        let subsumed_by = |m: &LineMeta| m.acquire_kind.as_ref().filter(|k| matches!(k, AcquireKind::Plain { .. })).and_then(|a| {
+            let qk = line_to_statement("", m, false).qualifier_key();
+            reassigns.iter().find(|(r, rqk)| *rqk == qk && r.subsumes(a)).map(|(r, rqk)| (r.clone(), rqk.clone()))
+        });
+        let gone: Vec<((AcquireKind, String), Vec<String>)> = items.iter().filter_map(|(_, m)| subsumed_by(m).map(|by| (by, m.tokens.clone()))).collect();
+        items.retain(|(_, m)| subsumed_by(m).is_none());
+        for ((r, rqk), tokens) in gone {
+            if let Some((_, m)) = items.iter_mut().find(|(_, m)| m.acquire_kind.as_ref() == Some(&r) && line_to_statement("", m, false).qualifier_key() == rqk) {
+                absorb_tokens(&mut m.tokens, &tokens);
+            }
+        }
     }
     if let Some(i) = items.iter().position(|(_, m)| m.trailing_note) {
         let (note, nmeta) = items.remove(i);
@@ -3480,6 +3515,7 @@ fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNo
             [(only, ometa)] => {
                 if ometa.clauses.is_empty() { ometa.clauses = vec![Clause::new(only.trim_end().trim_end_matches('.'))]; }
                 ometa.clauses.push(Clause::new(rendered_line(&note, &nmeta)));
+                absorb_tokens(&mut ometa.tokens, &nmeta.tokens);
             }
             _ => items.push((note, nmeta)),
         }
@@ -3490,13 +3526,17 @@ fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNo
     let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::UnreachedScopeExit | titles::DotNote::LetElseSuccess);
     let push_notes = |stmts: &mut Vec<Statement>, filter: bool| {
         for note in notes.iter().filter(|n| qualifies(n) == filter) {
-            for line in note.text().split("&lt;br&gt;").filter(|l| !l.trim().is_empty()) { stmts.push(Statement::plain(line)); }
+            // (S5: a note of the dot's own, `DotNote::Other`, states the dot's effects.)
+            let tokens = if matches!(note, titles::DotNote::Other(_)) { note_tokens.to_vec() } else { Vec::new() };
+            for line in note.text().split("&lt;br&gt;").filter(|l| !l.trim().is_empty()) {
+                stmts.push(Statement { tokens: crate::svg_generator::svg_frontend::statement::StmtTokens(tokens.clone()), ..Statement::plain(line) });
+            }
         }
     };
     push_notes(&mut stmts, true);
     stmts.extend(items.into_iter().map(|(text, meta)| line_to_statement(&text, &meta, multi)));
     push_notes(&mut stmts, false);
-    serialize_tooltip(&stmts)
+    crate::svg_generator::svg_frontend::statement::serialize_tooltip_tagged(&stmts)
 }
 
 fn has_value(p: &Permission) -> bool {
@@ -3959,26 +3999,22 @@ struct Unplaced<'b> {
     on_this_path_body: Option<String>,
     transfer: Option<usize>,
     stated: Stated,
+    /// S5: a `_` parameter's `wild:<position>` token, wherever it goes.
+    tokens: Vec<String>,
 }
 
-/// D46: the censuses' record of a statement homed at `homed`: the sentence
-/// where it went, tagged with its effects (a dot's own lines are tagged
-/// with the dot, D58.1: but not a statement about another row), and each
-/// transfer, drop, loan end, call result and note it states.
-fn record_home(body: &SingleBody, stated: &Stated, transfer: Option<&crate::facts::draw_model::transfers::Transfer>, text: &str, effects: &[EffectId],
+/// D46: the censuses' record of a statement homed at `homed`: each
+/// transfer, drop, loan end, call result and note it states. (S5: the
+/// sentence itself carries its effects in the SVG, `data-rv-stmt`, where it
+/// went; the contract check reads them there.)
+fn record_home(body: &SingleBody, stated: &Stated, transfer: Option<&crate::facts::draw_model::transfers::Transfer>,
     homed: &contract::Home, result_homes: &mut BTreeMap<(rustc_hir::def_id::DefIndex, Arrow), contract::Home>) {
     let on_row = homed.at.is_none();
-    if contract::enabled() && (homed.elem != "dot" || !on_row) {
-        contract::statement(body.fn_line, homed.elem, &homed.var, homed.line, effects.iter().map(effect_token).collect(), text);
-    }
-    if let Some((position, _)) = stated.wild {
-        contract::statement(body.fn_line, homed.elem, &homed.var, homed.line, vec![format!("wild:{position}")], text);
-    }
     if !contract::enabled() { return; }
     for transfer in transfer.into_iter().chain(&stated.tries) {
         match homed.elem {
-            "dot" | "line" if on_row => contract::transport_homed(body, transfer, &homed.var, homed.line),
-            _ => contract::transport_at(body, transfer, homed.clone()),
+            "dot" | "line" if on_row => contract::transport_placed(body, transfer, contract::Placement::Homed { var: homed.var.clone(), line: homed.line }),
+            _ => contract::transport_placed(body, transfer, contract::Placement::At(homed.clone())),
         }
     }
     for id in &stated.drops {
@@ -3999,8 +4035,7 @@ fn record_home(body: &SingleBody, stated: &Stated, transfer: Option<&crate::fact
 fn record_no_home(body: &SingleBody, stated: &Stated, transfer: Option<&crate::facts::draw_model::transfers::Transfer>, line: usize, text: &str, why: &'static str) {
     if !contract::enabled() { return; }
     for transfer in transfer.into_iter().chain(&stated.tries) {
-        contract::transport(body, transfer, None);
-        contract::transport_has_no_home();
+        contract::transport_placed(body, transfer, contract::Placement::NoHome);
     }
     contract::no_home(body.fn_line, line, stated.kind, text, why);
     for id in &stated.drops { contract::drop_has_no_home(id); }
@@ -4017,8 +4052,7 @@ fn record_implied(body: &SingleBody, stated: &Stated, transfer: Option<&crate::f
     class: &'static str, by: &contract::Home) {
     if !contract::enabled() { return; }
     for transfer in transfer.into_iter().chain(&stated.tries) {
-        contract::transport(body, transfer, None);
-        contract::transport_implied(by.clone());
+        contract::transport_placed(body, transfer, contract::Placement::Implied(by.clone()));
     }
     contract::implied(body.fn_line, line, stated.kind, class, text, stated.wild.map(|(position, _)| format!("wild:{position}")), by.clone());
     for id in &stated.drops { contract::drop_has_no_home(id); }
@@ -20508,6 +20542,15 @@ fn render_with(
                     let text = &clause.text;
                     let rendered = rendered_line(text, &clause.meta);
                     let transfer = &clause.transfer;
+                    // (S5: what the statement states, wherever it goes: its
+                    // effects and a `_` parameter's `wild:<position>`. A dot
+                    // it is appended to tags it with that dot's effects.)
+                    let wild_tokens: Vec<String> = if contract::enabled() { clause.wild.iter().map(|(p, _)| format!("{}#wild:{p}", body.fn_line)).collect() } else { Vec::new() };
+                    let home_tokens: Vec<String> = if contract::enabled() {
+                        identity.effects.iter().map(|e| format!("{}#{}", body.fn_line, effect_token(e))).chain(wild_tokens.iter().cloned()).collect()
+                    } else { Vec::new() };
+                    let mut clause = clause.clone();
+                    absorb_tokens(&mut clause.meta.tokens, &wild_tokens);
                     // (Likewise a transport past a call that never returns.)
                     let dead_row = dead_row || transfer.is_some_and(|t| body.model.never_returning.cuts_transfer(&body.model.transfers[t]));
                     if clause.meta.unwind_note && !unwind_notes() { continue; }
@@ -20549,7 +20592,6 @@ fn render_with(
                             _ => None,
                         }
                     }) };
-                    let said: &String = named_text.as_ref().unwrap_or(&rendered);
                     // (A column as the drawing names it, `data-rv-var`.)
                     let at_home = |elem: &'static str, var: &str| contract::Home { elem, var: crate::expr_visitor_utils::display_text(var), line, at: None, inside: None };
                     let mut no_home = false;
@@ -20733,7 +20775,7 @@ fn render_with(
                             // names its row, as any statement there, D46.1.)
                             None => {
                                 let cs: &[Clause] = if clause.meta.qualifiers.is_empty() { &clause.meta.clauses } else { &[] };
-                                add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs);
+                                add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens);
                             }
                         }
                         break 'place Some(at_home("line", &column));
@@ -20761,7 +20803,7 @@ fn render_with(
                     }
                     if drop_note {
                         let cs: &[Clause] = if clause.meta.qualifiers.is_empty() { &clause.meta.clauses } else { &[] };
-                        if let Some((hash, column)) = any_stroke(&pending_strokes) { add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs); break 'place Some(at_home("line", &column)); }
+                        if let Some((hash, column)) = any_stroke(&pending_strokes) { add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens); break 'place Some(at_home("line", &column)); }
                     }
                     // (D27: a temporary's mark states the temporary's own
                     // facts; another place's statement goes on a named
@@ -20818,7 +20860,7 @@ fn render_with(
                     // (A stroke of any column across the row.)
                     if let Some((hash, column)) = any_stroke(&pending_strokes).filter(|_| own_logo.is_none()) {
                         let cs: &[Clause] = if clause.meta.qualifiers.is_empty() { &clause.meta.clauses } else { &[] };
-                        add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs);
+                        add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens);
                         break 'place Some(at_home("line", &column));
                     }
                     let found = own_logo.or(row_logo).or_else(producing).or_else(|| mark_of(&receivers));
@@ -20830,8 +20872,9 @@ fn render_with(
                             let (text, at) = if logo_row == row { (upper_first(&rendered), None) }
                                 else if rendered.starts_with(&at_line) { (rendered.clone(), Some(line)) }
                                 else { (format!("{at_line} {}", lower_first(&rendered)), Some(line)) };
-                            if !notes.iter().any(|n| n.text == text) {
-                                notes.push(crate::svg_generator::svg_frontend::statement::LogoNote { text, off_row: at.is_some() });
+                            match notes.iter_mut().find(|n| n.text == text) {
+                                Some(n) => absorb_tokens(&mut n.tokens, &home_tokens),
+                                None => notes.push(crate::svg_generator::svg_frontend::statement::LogoNote { text, off_row: at.is_some(), tokens: home_tokens.clone() }),
                             }
                             break 'place Some(contract::Home { elem: "fn", var: String::new(), line: logo_line, at, inside: None });
                         }
@@ -20867,14 +20910,14 @@ fn render_with(
                                 text: rendered,
                                 clauses: u_clauses,
                                 on_this_path_body: clause.on_this_path_body.clone(),
-                                transfer: *transfer, stated,
+                                transfer: *transfer, stated, tokens: wild_tokens.clone(),
                             });
                             continue;
                         }
                         if contract::enabled() { if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { contract::transport(body, transfer, None); } }
                         continue;
                     };
-                    record_home(body, &stated, transfer.map(|t| &body.model.transfers[t]), said, &identity.effects, &homed, &mut result_homes);
+                    record_home(body, &stated, transfer.map(|t| &body.model.transfers[t]), &homed, &mut result_homes);
                 }
             }
         }
@@ -20989,8 +21032,8 @@ fn render_with(
             let c0 = cs[0].text.trim_end_matches('.');
             let c0 = c0.strip_suffix(" here").unwrap_or(c0);
             cs[0].text = if c0.starts_with(&at_line) { c0.to_owned() } else { format!("{at_line} {}", lower_first(c0)) };
-            LineMeta { clauses: cs, ..Default::default() }
-        } else { LineMeta::default() };
+            LineMeta { clauses: cs, tokens: u.tokens.clone(), ..Default::default() }
+        } else { LineMeta { tokens: u.tokens.clone(), ..Default::default() } };
         let homed = match near.first().map(|(_, n)| n) {
             Some(&Near::Dot(i)) => {
                 append_drop_note_meta(&mut pending_dots, i, &at_text, &MarkIdentity::default(), None, at_meta.clone());
@@ -20998,13 +21041,16 @@ fn render_with(
             }
             Some(&Near::Logo(r, id)) => {
                 let notes = logo_notes.entry(id).or_default();
-                if !notes.iter().any(|n| n.text == at_text) { notes.push(crate::svg_generator::svg_frontend::statement::LogoNote::off_row(at_text.clone())); }
+                match notes.iter_mut().find(|n| n.text == at_text) {
+                    Some(n) => absorb_tokens(&mut n.tokens, &u.tokens),
+                    None => notes.push(crate::svg_generator::svg_frontend::statement::LogoNote { tokens: u.tokens.clone(), ..crate::svg_generator::svg_frontend::statement::LogoNote::off_row(at_text.clone()) }),
+                }
                 Some(contract::Home { elem: "fn", var: String::new(), line: y_of(r).map_or(r, |(d, _)| line_of_row(d)), at: Some(u.line), inside: None })
             }
             None => None,
         };
         if let Some(homed) = homed {
-            record_home(u.body, &u.stated, transfer, &at_text, &[], &homed, &mut result_homes);
+            record_home(u.body, &u.stated, transfer, &homed, &mut result_homes);
             continue;
         }
         if operands.is_some() {
@@ -21019,14 +21065,17 @@ fn render_with(
             match *mark {
                 CallMark::Logo(id) => {
                     let notes = logo_notes.entry(id).or_default();
-                    if !notes.iter().any(|n| n.text == inside_text) { notes.push(crate::svg_generator::svg_frontend::statement::LogoNote::off_row(inside_text.clone())); }
+                    match notes.iter_mut().find(|n| n.text == inside_text) {
+                        Some(n) => absorb_tokens(&mut n.tokens, &u.tokens),
+                        None => notes.push(crate::svg_generator::svg_frontend::statement::LogoNote { tokens: u.tokens.clone(), ..crate::svg_generator::svg_frontend::statement::LogoNote::off_row(inside_text.clone()) }),
+                    }
                 }
-                CallMark::Dot(i) => append_drop_note(&mut pending_dots, i, &inside_text, &MarkIdentity::default(), None),
+                CallMark::Dot(i) => append_drop_note_meta(&mut pending_dots, i, &inside_text, &MarkIdentity::default(), None, LineMeta { tokens: u.tokens.clone(), ..Default::default() }),
             }
             homes.push(contract::Home { at: Some(u.line), inside: Some(name.clone()), ..home.clone() });
         }
         if let Some(homed) = homes.first() {
-            record_home(u.body, &u.stated, transfer, &inside_text, &[], homed, &mut result_homes);
+            record_home(u.body, &u.stated, transfer, homed, &mut result_homes);
             continue;
         }
         // (lfM, D62: code that never runs in a function that draws nothing
@@ -21057,7 +21106,7 @@ fn render_with(
                     if !entry.contains(&text) { entry.push(text); }
                 });
                 let homed = contract::Home { elem: "header", var: crate::expr_visitor_utils::display_text(first), line: 0, at: Some(u.line), inside: None };
-                record_home(u.body, &u.stated, transfer, &note, &[], &homed, &mut result_homes);
+                record_home(u.body, &u.stated, transfer, &homed, &mut result_homes);
                 continue;
             }
         }
@@ -21361,9 +21410,11 @@ fn render_with(
             }
         }
     }
-    // tr2: each sentence a dot states, tagged with the effects it states:
-    // a line keyed to an effect's MIR occurrence (`LineKey`) with that
-    // dot's effects there, any other with the dot's effects.
+    // tr2, S5: each sentence a dot states, tagged with the effects it
+    // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
+    // that dot's effects there, any other with the dot's effects. The tags
+    // go through serialization with their lines (`StmtTokens`) to the
+    // dot's `data-rv-stmt`, where the contract check reads them.
     let effect_keys: BTreeMap<rustc_hir::def_id::DefIndex, BTreeMap<EffectId, ((usize, usize), bool)>> = if contract::enabled() {
         bodies.iter().map(|b| (b.function.body.index, b.model.effect_ids.iter().map(|(id, _)| (id.clone(),
             (b.model.exec_key(id.occurrence.at), matches!(id.role, Fx::BorrowEnd | Fx::HoldEnd)))).collect())).collect()
@@ -21378,12 +21429,14 @@ fn render_with(
         {
             continue;
         }
+        let mut dot = dot;
+        let mut note_tokens: Vec<String> = Vec::new();
         if let (true, Some(body), Some(keys)) = (contract::enabled() && !dot.never_initialized, bodies.iter().find(|b| b.function.body.index == dot.body), effect_keys.get(&dot.body)) {
-            let line = svg_rows.panel_line(SvgRow(dot.row)).0;
             // (A parameter's entry dot: its arrival from the caller, which
             // has no fact effect, `param:<name>`.)
             let arrival = dot.identity.origins.contains(&"argument").then(|| format!("param:{}", crate::expr_visitor_utils::display_text(&dot.var)));
-            for (i, text) in dot.lines.iter().enumerate() {
+            let tag = |t: String| format!("{}#{t}", body.fn_line);
+            for i in 0..dot.lines.len() {
                 let mut tokens = line_tokens(&dot.identity.effects, dot.keys.get(i).copied().flatten(), keys);
                 if let Some(meta) = dot.metas.get(i) {
                     for &ek in &meta.extra_keys {
@@ -21393,18 +21446,17 @@ fn render_with(
                     }
                 }
                 tokens.extend(arrival.clone());
-                let rendered = rendered_line(text, dot.metas.get(i).unwrap_or(&LineMeta::default()));
-                contract::statement(body.fn_line, "dot", &dot.var, line, tokens, &rendered);
+                if dot.metas.len() <= i { dot.metas.resize(i + 1, LineMeta::default()); }
+                let tokens: Vec<String> = tokens.into_iter().map(tag).collect();
+                absorb_tokens(&mut dot.metas[i].tokens, &tokens);
             }
-            for note in &dot.notes {
-                if let titles::DotNote::Other(text) = note { contract::statement(body.fn_line, "dot", &dot.var, line, dot.identity.effect_tokens(), text); }
-            }
+            note_tokens = dot.identity.effect_tokens().into_iter().map(tag).collect();
         }
-        let title = if dot.never_initialized {
+        let (title, stmt_lines) = if dot.never_initialized {
             let name = styled_name_html(&dot.var);
             let raw = format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop");
             let raw = if dot.dead { titles::unreachable_title(true, &raw) } else { raw };
-            super::super::statement::serialize_plain(&raw)
+            (super::super::statement::serialize_plain(&raw), Vec::new())
         } else {
             let mut raw: Vec<(String, Option<LineKey>, LineMeta)> = dot.lines.into_iter().enumerate()
                 .map(|(i, l)| (l, dot.keys.get(i).copied().flatten(), dot.metas.get(i).cloned().unwrap_or_default()))
@@ -21415,10 +21467,10 @@ fn render_with(
             let (raw_lines, (raw_keys, raw_metas)): (Vec<String>, (Vec<Option<LineKey>>, Vec<LineMeta>)) =
                 raw.into_iter().map(|(l, k, m)| (l, (k, m))).unzip();
             let lines = exit_scope_subsumed(ordered_lines(raw_lines, &raw_keys, raw_metas));
-            merge_single_dot_lines(lines, &dot.notes, dot.dead)
+            merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
         };
         let rv = Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var).row(dot.row).drop(dot.drop)
-            .identity(&dot.identity.attrs(dot.body.as_u32())).attrs();
+            .identity(&dot.identity.attrs(dot.body.as_u32())).stmts(&stmt_lines).attrs();
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);

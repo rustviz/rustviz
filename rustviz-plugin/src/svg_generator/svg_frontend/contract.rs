@@ -12,7 +12,9 @@
 //! nothing it draws. The records go to the plugin's fact dump as
 //! `facts["contract"]`; `rustviz-lib/tests/common/contract.rs` reads the
 //! SVG's tooltips against them (phrase families, one per fact key) and
-//! reports per mark kind.
+//! reports per mark kind. S5: what each tooltip line states is no record
+//! here: the line carries its effects in the SVG (`data-rv-stmt`, contract
+//! mode only), and the check judges the census's roles there.
 //!
 //! Each requirement is named after its contract rule (`RULES`). A fact the
 //! model doesn't have (an aggregate's destination, per-leg definite
@@ -259,32 +261,17 @@ pub(crate) struct Census {
 }
 
 /// tr2: one role of a transfer's effect (`source`, `destination`,
-/// `lender`, `holder`, `callee`) and the names that stand for it, and the
-/// sentences that named it (resolved when the records are taken).
+/// `lender`, `holder`, `callee`) and the names that stand for it. S5: which
+/// sentences name it is decided by the checker on the final SVG: a line
+/// whose `data-rv-stmt` entry carries the effect's token and whose text
+/// names one of `names`. `stated` lists only the effect's own drawn arrow
+/// (`arrow`, its line and the name its end gives), which the checker
+/// verifies against the SVG's arrows.
 #[derive(Debug, Serialize, Clone)]
 pub(crate) struct RoleReq {
     pub role: &'static str,
     pub names: Vec<String>,
-    /// The sentences tagged with the effect that name the role: the mark
-    /// (`elem`, `var`, `line`) and the name it gives. An `arrow` is the
-    /// drawn arrow of the effect itself.
     pub stated: Vec<(String, String, usize, String)>,
-}
-
-/// tr2: a sentence a producer emitted on a mark, tagged with the effects it
-/// states (their `data-rv-effect` tokens); internal metadata, never text
-/// the student sees. Its roles are each effect's roles the sentence names
-/// (`RoleReq::names`), tagged when the census resolves them.
-#[derive(Debug, Serialize, Clone)]
-pub(crate) struct Statement {
-    pub fn_line: usize,
-    pub elem: &'static str,
-    pub var: String,
-    pub line: usize,
-    pub tokens: Vec<String>,
-    pub text: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub roles: Vec<(String, &'static str)>,
 }
 
 /// D46: where a statement with no mark of its own on its row went: a
@@ -349,8 +336,6 @@ pub(crate) struct Output {
     pub marks: Vec<Mark>,
     pub census: Vec<Census>,
     pub identity: Vec<Identity>,
-    /// tr2: every tagged sentence (`Statement`).
-    pub statements: Vec<Statement>,
     #[serde(skip)]
     pub drop_targets: BTreeMap<crate::facts::draw_model::EffectId, (String, usize, Option<Home>)>,
     /// D53: where a transfer's statement went when a producer homed it.
@@ -560,39 +545,8 @@ pub(crate) fn take() -> Option<serde_json::Value> {
             }
         }
     });
-    // tr2: each census item's roles, by the sentences tagged with its
-    // effect: a sentence names a role when it names one of the role's
-    // names; the sentence is tagged with that role of that effect.
-    {
-        let Output { census, statements, .. } = &mut out;
-        let mut by_token: BTreeMap<(usize, &str), Vec<usize>> = BTreeMap::new();
-        for (i, st) in statements.iter().enumerate() {
-            for t in &st.tokens { by_token.entry((st.fn_line, t.as_str())).or_default().push(i); }
-        }
-        let mut tags: Vec<(usize, String, &'static str)> = Vec::new();
-        for c in census.iter_mut() {
-            let Some(token) = c.token.as_deref() else { continue };
-            // (A loan's end and its holder's end at the same occurrence are
-            // one end: `BorrowEnd` and `HoldEnd` of one loan, the holder's
-            // marks carry the latter.)
-            let hold = token.strip_prefix("BorrowEnd@").map(|rest| format!("HoldEnd@{rest}"));
-            for r in c.roles.iter_mut() {
-                for &i in by_token.get(&(c.fn_line, token)).into_iter().flatten().chain(hold.as_deref().and_then(|h| by_token.get(&(c.fn_line, h))).into_iter().flatten()) {
-                    let st = &statements[i];
-                    // (A dot's own column is the subject of its sentences:
-                    // "This borrow ends here" on m's dot is m's.)
-                    if let Some(n) = r.names.iter().find(|n| names_place(&st.text, n) || (st.elem == "dot" && st.var == **n)) {
-                        let at = (st.elem.to_owned(), st.var.clone(), st.line, n.clone());
-                        if !r.stated.contains(&at) { r.stated.push(at); }
-                        tags.push((i, token.to_owned(), r.role));
-                    }
-                }
-            }
-        }
-        for (i, token, role) in tags {
-            if !statements[i].roles.contains(&(token.clone(), role)) { statements[i].roles.push((token, role)); }
-        }
-    }
+    // (S5: a census item's roles are judged on the final SVG, by the
+    // `data-rv-stmt` entries of its lines, `rustviz-lib/tests/common/contract.rs`.)
     serde_json::to_value(out).ok()
 }
 
@@ -623,17 +577,6 @@ fn push_mark(mark: Mark) {
     OUT.with(|cell| cell.borrow_mut().marks.push(mark));
 }
 
-/// tr2: a sentence a producer put on a mark (`elem`, `var`, its panel
-/// `line`), tagged with the effects it states (`effect_token`s). Its roles
-/// are tagged when the census resolves its effects' roles (`take`).
-pub(super) fn statement(fn_line: usize, elem: &'static str, var: &str, line: usize, tokens: Vec<String>, html: &str) {
-    if !enabled() || tokens.is_empty() { return; }
-    let text = plain_text(html);
-    if text.is_empty() { return; }
-    OUT.with(|cell| cell.borrow_mut().statements.push(Statement {
-        fn_line, elem, var: crate::expr_visitor_utils::display_text(var), line, tokens, text, roles: Vec::new() }));
-}
-
 /// A tooltip sentence as the student reads it: no markup, entities
 /// decoded, whitespace collapsed.
 fn plain_text(html: &str) -> String {
@@ -646,32 +589,6 @@ fn plain_text(html: &str) -> String {
     }
     let out = out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// tr2: whether a sentence names a place (or a call, a construct) as a
-/// whole name: not inside another name, not a field of another place
-/// (`p.r` doesn't name `r`). A phrase that starts a sentence is
-/// capitalized.
-pub(crate) fn names_place(text: &str, name: &str) -> bool {
-    // (Code spans lose their backticks in the text: compare without them.)
-    let text = text.replace('`', "");
-    let text = text.as_str();
-    let name = name.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() { return false; }
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let hit = |n: &str| text.match_indices(n).any(|(i, _)| {
-        let before = text[..i].chars().next_back();
-        let after = text[i + n.len()..].chars().next();
-        let inside_before = before.is_some_and(|c| word(c) || c == '.' || c == ':') && n.chars().next().is_some_and(word);
-        let inside_after = after.is_some_and(word) && n.chars().next_back().is_some_and(word);
-        !inside_before && !inside_after
-    });
-    if hit(&name) { return true; }
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(c) if name.contains(' ') && c.is_ascii_lowercase() => hit(&(c.to_ascii_uppercase().to_string() + chars.as_str())),
-        _ => false,
-    }
 }
 
 /// tr2: a role requirement, with what a drawn arrow of the effect itself
@@ -2907,24 +2824,52 @@ pub(super) fn transport(body: &SingleBody, transfer: &crate::facts::draw_model::
     transport_in(body, transfer, target, None);
 }
 
-/// D44: `transport`, stated on whichever mark of `var` on `line` its
-/// statement went to (a dot, a call's icon or a stroke across the row):
-/// the census checks the marks of that column there, not one exact mark.
-pub(super) fn transport_homed(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, var: &str, line: usize) {
-    transport_in(body, transfer, Some((var, line, None, &[])), None);
-    OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() { c.target = None; });
+/// Where a transport's statement went when it isn't attached to one exact
+/// carrying mark (`transport`). Decided by the renderer before the census
+/// item is recorded (CR67: no hook edits the census's last item after).
+pub(crate) enum Placement {
+    /// D44: on whichever mark of `var` on `line` (a dot, a call's icon or a
+    /// stroke across the row): the census checks that column's marks there.
+    Homed { var: String, line: usize },
+    /// D46: on `home`, a call's mark (D46.4: on its row, else its producing
+    /// call's, "At L<n>: …").
+    At(Home),
+    /// D46.4: no home.
+    NoHome,
+    /// D58.4: left out, implied by the caller's mark `by` for the call.
+    Implied(Home),
 }
 
-/// D46: `transport`, stated on `home`: a call's mark (D46.4: on its row,
-/// else its producing call's, "At L<n>: …").
-pub(super) fn transport_at(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, home: Home) {
-    transport_in(body, transfer, Some((&home.var, home.line, None, &[])), None);
-    OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() { c.target = None; c.home = Some(home); });
+/// `transport`, placed as `placement` says.
+pub(super) fn transport_placed(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, placement: Placement) {
+    if !enabled() { return; }
+    let mut c = match &placement {
+        Placement::Homed { var, line } => transport_census(body, transfer, Some((var, *line, None, &[])), None),
+        Placement::At(home) => transport_census(body, transfer, Some((&home.var, home.line, None, &[])), None),
+        Placement::NoHome | Placement::Implied(_) => transport_census(body, transfer, None, None),
+    };
+    match placement {
+        Placement::Homed { .. } => c.target = None,
+        Placement::At(home) => { c.target = None; c.home = Some(home); }
+        Placement::NoHome => c.limitation = Some("no_home"),
+        Placement::Implied(by) => {
+            if c.disposition.as_deref() != Some("exempt:not_runtime") { c.disposition = Some(by.implied_by()); }
+            c.home = Some(by);
+        }
+    }
+    push_census(c);
 }
 
 /// `transport`, on the margin note whose `detail` (`statement_note`) is given.
 pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
     target: Option<(&str, usize, Option<u64>, &[&'static str])>, note_detail: Option<&str>) {
+    push_census(transport_census(body, transfer, target, note_detail));
+}
+
+/// The census item of a transport (`transport_in`), and its requirement
+/// added to its exact carrying mark when it has one.
+fn transport_census(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
+    target: Option<(&str, usize, Option<u64>, &[&'static str])>, note_detail: Option<&str>) -> Census {
     let rule = "CENSUS.STORE";
     // The MIR identity retains shadowed locals. The carrying SVG and its
     // teaching words use the renderer's display spelling of those locals.
@@ -2952,7 +2897,7 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
             }
         });
     }
-    push_census(Census { rule, fn_line: body.fn_line,
+    Census { rule, fn_line: body.fn_line,
         var: crate::expr_visitor_utils::display_text(target.map_or(transfer.column.as_str(), |(var, _, _, _)| var)),
         lines: target.map(|(_, line, _, _)| line).into_iter().collect(), required: Some(required),
         from: Some(source), to: Some(destination),
@@ -2961,7 +2906,7 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
         why: None, targets: Vec::new(),
         target: target.map(|(_, _, hash, events)| (if hash.is_some() { "dot" } else { "note" }, hash, events.join(" "))),
         producer: transfer.producer.clone(), home: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(),
-        });
+        }
 }
 
 /// D46.4: a statement that has no home (`no_home`).
@@ -2974,14 +2919,6 @@ pub(super) fn implied(fn_line: usize, line: usize, kind: &'static str, class: &'
     if enabled() { OUT.with(|cell| cell.borrow_mut().implied.push(Implied { fn_line, line, kind, class, text: plain_text(html), token, by })); }
 }
 
-/// D58.4: the transport just recorded (`transport`) is implied by `by`.
-pub(super) fn transport_implied(by: Home) {
-    OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() {
-        if c.disposition.as_deref() != Some("exempt:not_runtime") { c.disposition = Some(by.implied_by()); }
-        c.home = Some(by);
-    });
-}
-
 /// D58.4: a loop that draws nothing, by its head line.
 pub(super) fn loop_draws_nothing(fn_line: usize, head: usize) {
     if enabled() { OUT.with(|cell| { cell.borrow_mut().silent_loops.insert((fn_line, head)); }); }
@@ -2990,11 +2927,6 @@ pub(super) fn loop_draws_nothing(fn_line: usize, head: usize) {
 /// D58.4: the mark that implies the body's statement with census `token`.
 fn implied_by(fn_line: usize, token: &str) -> Option<Home> {
     OUT.with(|cell| cell.borrow().implied.iter().find(|n| n.fn_line == fn_line && n.token.as_deref() == Some(token)).map(|n| n.by.clone()))
-}
-
-/// D46.4: the transport just recorded (`transport`) has no home.
-pub(super) fn transport_has_no_home() {
-    OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() { c.limitation = Some("no_home"); });
 }
 
 /// D46.4: a drop whose statement has no home.

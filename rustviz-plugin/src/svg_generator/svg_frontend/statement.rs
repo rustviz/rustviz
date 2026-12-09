@@ -16,11 +16,16 @@ const BULLET: &str = "• ";
 /// D43/D46/D58.1: a note attached to a call's `ƒ` logo (`off_row`: describes
 /// another row `"At L<n>: …"` or a silent callee `"Inside `f`: …"`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LogoNote { pub(crate) text: String, pub(crate) off_row: bool }
+pub(crate) struct LogoNote {
+    pub(crate) text: String,
+    pub(crate) off_row: bool,
+    /// S5: what the note states (`StmtTokens`), for the logo's `data-rv-stmt`.
+    pub(crate) tokens: Vec<String>,
+}
 
 impl LogoNote {
-    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false } }
-    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true } }
+    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false, tokens: Vec::new() } }
+    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true, tokens: Vec::new() } }
 }
 
 /// D71.3: an implicit-else path ("the condition is false", "the pattern doesn't
@@ -203,6 +208,26 @@ impl StmtKind {
     }
 }
 
+/// S5: the effects a statement states, as `{fn_line}#{effect token}` (and
+/// `param:`/`wild:` census tokens), for the teaching-contract checker
+/// (`RV3_CONTRACT=1` only: the SVG's `data-rv-stmt`, one entry per
+/// serialized tooltip line). Metadata, never text: it takes no part in
+/// comparing statements, so it can't change what is drawn.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StmtTokens(pub(crate) Vec<String>);
+
+impl PartialEq for StmtTokens {
+    fn eq(&self, _: &Self) -> bool { true }
+}
+impl Eq for StmtTokens {}
+
+impl StmtTokens {
+    /// Adds `other`'s tokens (a statement merged into or subsumed by this one).
+    pub(crate) fn absorb(&mut self, other: &StmtTokens) {
+        for t in &other.0 { if !self.0.contains(t) { self.0.push(t.clone()); } }
+    }
+}
+
 /// One structured tooltip statement.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Statement {
@@ -213,6 +238,8 @@ pub(crate) struct Statement {
     pub(crate) depending_on_path: bool,
     pub(crate) kind: StmtKind,
     pub(crate) clauses: Vec<Clause>,
+    /// S5: what it states, for the contract checker (`StmtTokens`).
+    pub(crate) tokens: StmtTokens,
 }
 
 impl Statement {
@@ -361,11 +388,39 @@ pub(crate) fn filter_panic_legs<T>(items: Vec<T>, has_other_notes: bool, is_pani
 /// merges/subsumes structurally via `tooltip_merge::consolidate`, formats each
 /// line, and XML-escapes bare `<` / `&` in one pass.
 pub(crate) fn serialize_tooltip(statements: &[Statement]) -> String {
+    serialize_tooltip_tagged(statements).0
+}
+
+/// `serialize_tooltip`, with what each serialized line states (S5: one
+/// token list per `<br>`-separated line of the result, for `data-rv-stmt`).
+pub(crate) fn serialize_tooltip_tagged(statements: &[Statement]) -> (String, Vec<Vec<String>>) {
     let kept = filter_panic_legs(statements.to_vec(), false, |s| s.panic_leg);
     let single_after_filter = kept.len() < statements.len() && kept.len() == 1;
     let mut kept: Vec<Statement> = kept.into_iter().filter(|s| s.clauses.iter().any(|c| !c.text.trim().is_empty())).collect();
     if single_after_filter { if let Some(first) = kept.first_mut() { first.bullet = false; } }
-    serialize_formatted_lines(&super::tooltip_merge::consolidate(kept))
+    let tagged = super::tooltip_merge::consolidate_tagged(kept);
+    let lines: Vec<String> = tagged.iter().map(|(l, _)| l.clone()).collect();
+    let text = serialize_formatted_lines(&lines);
+    // (A statement whose text holds a `<br>` is several lines, each its own.)
+    let tokens = tagged.into_iter().flat_map(|(l, t)| {
+        let n = l.split(BR).count();
+        std::iter::repeat_n(t, n)
+    }).collect();
+    (text, tokens)
+}
+
+/// S5: a `data-rv-stmt` value: one entry per tooltip line, `|`-separated,
+/// each its tokens space-separated (`fn_line#token`). Empty when no line
+/// states anything.
+pub(crate) fn stmt_attr(lines: &[Vec<String>]) -> String {
+    if lines.iter().all(Vec::is_empty) { return String::new(); }
+    lines.iter().map(|t| t.iter().map(|t| stmt_token(t)).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("|")
+}
+
+/// S5: a token as `data-rv-stmt` spells it: a space (`param:(parameter 1)`)
+/// or `|` would split it, so each is written `%20` / `%7C`.
+pub(crate) fn stmt_token(token: &str) -> String {
+    token.replace(' ', "%20").replace('|', "%7C")
 }
 
 /// Single serializer for plain tooltips (column headers, simple arrows,

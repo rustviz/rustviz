@@ -5,11 +5,16 @@
 //! it to state and the claims it forbids, from the drawing model
 //! (`rustviz-plugin/src/svg_generator/svg_frontend/contract.rs`, in
 //! `facts["contract"]`). This module reads the SVG's tooltips against
-//! those lists. What a tooltip states is read through phrase families,
-//! one per fact key (`states`, `claims`): the renderer doesn't tag its
-//! sentences yet, so this is the one place that reads English. A fact on
-//! a dot also counts when an arrow at the dot, the call icon there or the
-//! stroke that starts there states it (G4).
+//! those lists. What a mark's tooltip states is read through phrase
+//! families, one per fact key (`states`, `claims`). A fact on a dot also
+//! counts when an arrow at the dot, the call icon there or the stroke that
+//! starts there states it (G4).
+//!
+//! S5 (CR67): the transfer census's roles are judged on the final SVG, not
+//! on the plugin's records: each serialized tooltip line carries the
+//! effects it states (`data-rv-stmt`, written in contract mode only, after
+//! every merge), and a role is named only by a line tagged with its
+//! effect (`svg_statements`, `names_role`).
 //!
 //! `check` gives one `Judged` per mark and per census item; `Tally` sums
 //! them per mark kind (Book figures apart) and per fixture and rule for the
@@ -130,6 +135,83 @@ pub fn svg_homes(svg: &str) -> Vec<String> {
     let Ok(doc) = roxmltree::Document::parse(svg) else { return Vec::new() };
     doc.descendants().filter(|n| matches!(n.attribute("data-rv-kind"), Some("fn" | "call")))
         .filter_map(|n| n.attribute("data-tooltip-text").map(clean)).collect()
+}
+
+/// S5: one serialized tooltip line and what it states: the effect tokens
+/// its `data-rv-stmt` entry gives it (`fn_line#token`), read from the final
+/// SVG after every merge, never from the plugin's own records.
+#[derive(Clone, Debug)]
+pub struct StmtLine {
+    pub elem: String,
+    pub var: String,
+    pub line: usize,
+    pub text: String,
+    pub tokens: Vec<String>,
+}
+
+/// S5: every tagged tooltip line in the SVG (any element: dots, strokes,
+/// calls' logos and icons, notes). A dot's entries are one per `<br>` line;
+/// an element whose notes form one line (a stroke, a logo) has one entry
+/// for its whole text. A lead-in line ("On the If path:") qualifies the
+/// bullets after it and is read with each.
+pub fn svg_statements(svg: &str) -> Vec<StmtLine> {
+    let Ok(doc) = roxmltree::Document::parse(svg) else { return Vec::new() };
+    let mut out = Vec::new();
+    for n in doc.descendants() {
+        let (Some(raw), Some(stmt)) = (n.attribute("data-tooltip-text"), n.attribute("data-rv-stmt")) else { continue };
+        let entries: Vec<Vec<String>> = stmt.split('|').map(|e| e.split(' ').filter(|t| !t.is_empty()).map(str::to_owned).collect()).collect();
+        let lines: Vec<&str> = raw.split("<br>").collect();
+        let elem = n.attribute("data-rv-kind").unwrap_or("-").to_owned();
+        let var = n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or("").to_owned();
+        let line = n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0);
+        let mut push = |text: String, tokens: Vec<String>| if !tokens.is_empty() {
+            out.push(StmtLine { elem: elem.clone(), var: var.clone(), line, text, tokens });
+        };
+        if entries.len() == lines.len() {
+            let lead = (lines.len() > 1 && entries[0].is_empty() && clean(lines[0]).ends_with(':')).then(|| clean(lines[0]));
+            for (l, tokens) in lines.iter().zip(entries) {
+                let text = clean(l);
+                push(match &lead { Some(h) if *h != text => format!("{h} {text}"), _ => text }, tokens);
+            }
+        } else {
+            // (One entry for the element's whole text; any other count is
+            // read the same way, every entry's tokens on the whole text.)
+            push(clean(raw), entries.into_iter().flatten().collect());
+        }
+    }
+    out
+}
+
+/// tr2, S5: whether a tagged line names a role's place (or call, or
+/// construct) as a whole name: not inside another name, and not a field or
+/// a method of another place (`p.r` doesn't name `r`, `k.r.len` doesn't
+/// name `len`, `h's` doesn't name `s`). A phrase that starts a sentence is
+/// capitalized. (The role
+/// census's own reading, moved here from the plugin's `names_place` with
+/// the census itself.)
+pub fn names_role(text: &str, name: &str) -> bool {
+    // (Code spans lose their backticks in the text: compare without them.)
+    let text = text.replace('`', "");
+    let text = text.as_str();
+    let name = name.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() { return false; }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let hit = |n: &str| text.match_indices(n).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + n.len()..].chars().next();
+        let inside_before = before.is_some_and(|c| word(c) || c == '.' || c == ':') && n.chars().next().is_some_and(word);
+        let inside_after = after.is_some_and(word) && n.chars().next_back().is_some_and(word);
+        // (Nor the `s` of a possessive, "h's", or the `t` of "can't": an
+        // apostrophe after a letter is inside a word, as `names` reads it.)
+        let possessive = before == Some('\'') && text[..i - 1].chars().next_back().is_some_and(word);
+        !inside_before && !inside_after && !possessive
+    });
+    if hit(&name) { return true; }
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if name.contains(' ') && c.is_ascii_lowercase() => hit(&(c.to_ascii_uppercase().to_string() + chars.as_str())),
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -762,19 +844,11 @@ fn key(elem: &str, var: &str, to: &str, line: usize, end: Option<usize>, detail:
     }
 }
 
-/// D58.1: the "Inside <f>: …" sentences of a tooltip, each up to the
-/// next sentence of that kind, an "At L<n>: …" one, or the next line.
-fn inside_sentences(text: &str) -> String {
-    text.match_indices("Inside ").map(|(i, m)| {
-        let rest = &text[i + m.len()..];
-        &text[i..i + m.len() + [". At L", ". Inside ", " | "].iter().filter_map(|n| rest.find(n)).min().unwrap_or(rest.len())]
-    }).collect::<Vec<_>>().join(" | ")
-}
-
 /// Judges one figure: its timeline SVG against the plugin's contract
 /// records.
 pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judged> {
     let marks = svg_marks(svg);
+    let stmt_lines = svg_statements(svg);
     // (D43: the calls' own marks, logos and icons, by line: where a call's
     // result passed straight into another call is stated.)
     let call_marks: Vec<(usize, String)> = roxmltree::Document::parse(svg).ok().map(|doc| doc.descendants()
@@ -994,34 +1068,34 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                     }
                 }
             }
-            // tr2: a transfer typed by effect identity and role: each role
-            // its census item lists (`roles`) is named by a sentence tagged
-            // with its effect, on a mark the SVG draws in its body with that
-            // name in its text (or by the effect's own drawn arrow). This
-            // replaces crediting a phrase on any nearby mark.
+            // tr2, S5: a transfer typed by effect identity and role: each
+            // role its census item lists (`roles`) is named by a line of the
+            // final SVG whose `data-rv-stmt` entry carries the effect's token
+            // in its body (`fn_line#token`; a loan's end also as its holder's
+            // end, `HoldEnd`), with that name in the line's text, or, on a
+            // dot, the dot's own column ("This borrow ends here" on m's dot
+            // is m's); or by the effect's own drawn arrow.
             let roles: Vec<&serde_json::Value> = c["roles"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
             let mut missing_roles: Vec<String> = Vec::new();
             if !roles.is_empty() {
+                // (`data-rv-stmt` writes a token's spaces and bars `%20`, `%7C`.)
+                let spelt = |t: &str| t.replace(' ', "%20").replace('|', "%7C");
+                let tagged: Vec<String> = c["token"].as_str().map(|t| {
+                    let mut v = vec![format!("{fn_line}#{}", spelt(t))];
+                    v.extend(t.strip_prefix("BorrowEnd@").map(|rest| format!("{fn_line}#HoldEnd@{}", spelt(rest))));
+                    v
+                }).unwrap_or_default();
+                let lines: Vec<&StmtLine> = stmt_lines.iter().filter(|l| l.tokens.iter().any(|t| tagged.contains(t))).collect();
                 let mut by: Vec<String> = Vec::new();
                 for r in &roles {
                     let role_name = r["role"].as_str().unwrap_or("");
+                    let names_of: Vec<&str> = r["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect();
                     let verified = r["stated"].as_array().into_iter().flatten().find_map(|st| {
                         let (elem, var, at, name) = (st[0].as_str()?, st[1].as_str()?, st[2].as_u64()? as usize, st[3].as_str()?);
-                        let ok = match elem {
-                            "arrow" => drawn,
-                            // (A place by its written form, lfH: `names` reads
-                            // both as places, backticks and MIR spellings aside.)
-                            // (D58.1: a caller's dot states a function's that draws
-                            // nothing as "Inside <f>: …": only those sentences.)
-                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).any(|m| if in_body(&m) {
-                                place_written(&m.var) == place_written(name) || names(&m.text, name)
-                            } else {
-                                names(&inside_sentences(&m.text), name)
-                            }),
-                            _ => home_text(&serde_json::json!({"elem": elem, "var": var, "line": at})).is_some_and(|t| names(&t, name)),
-                        };
-                        ok.then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))
-                    });
+                        (elem == "arrow" && drawn).then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))
+                    }).or_else(|| lines.iter().find_map(|l| names_of.iter().find(|n|
+                        names_role(&l.text, n) || l.elem == "dot" && l.var == **n)
+                        .map(|n| format!("{role_name} named by {} {}@L{} ({n})", l.elem, l.var, l.line))));
                     match verified {
                         Some(v) => by.push(v),
                         None => missing_roles.push(format!("{role_name} ({})", r["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect::<Vec<_>>().join(" | "))),
@@ -1309,6 +1383,23 @@ pub fn json_line(j: &Judged) -> String {
         "text": j.text, "required": reqs(&j.required), "missing": reqs(&j.missing),
         "forbidden": j.forbidden.iter().map(|(r, k, f, e)| serde_json::json!([r, k, f, e])).collect::<Vec<_>>(), "info": j.info,
     }).to_string()
+}
+
+/// S5: the role census reads whole names on the final SVG's tagged lines,
+/// a dot's entry per `<br>` line, a lead-in read with each bullet.
+#[test]
+fn s5_role_names_and_tagged_lines() {
+    assert!(names_role("h's resource is no longer mutably borrowed", "h"));
+    assert!(!names_role("h's resource is no longer mutably borrowed", "s"));
+    assert!(!names_role("The value returned by k.r.len is returned", "len"));
+    assert!(names_role("This borrow ends when `inspect` returns", "inspect"));
+    let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="m" data-rv-line="3" data-tooltip-text="On the If path:&lt;br&gt;• m's borrow of s ends&lt;br&gt;• m is moved" data-rv-stmt="|1#BorrowEnd@bb1[0]/loan0|1#Move@bb1[1]/_2 1#param:(parameter%201)"/><line data-rv-kind="line" data-rv-var="s" data-rv-line="2" data-tooltip-text="s is the owner. At L3: x" data-rv-stmt="1#Drop@bb2[0]/_1"/></svg>"#;
+    let lines = svg_statements(svg);
+    assert_eq!(lines.len(), 3, "{lines:#?}");
+    assert_eq!(lines[0].text, "On the If path: • m's borrow of s ends");
+    assert_eq!(lines[0].tokens, ["1#BorrowEnd@bb1[0]/loan0"]);
+    assert_eq!(lines[1].tokens, ["1#Move@bb1[1]/_2", "1#param:(parameter%201)"]);
+    assert_eq!((lines[2].elem.as_str(), lines[2].text.as_str()), ("line", "s is the owner. At L3: x"));
 }
 
 #[test]

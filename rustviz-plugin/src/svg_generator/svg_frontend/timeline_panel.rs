@@ -1185,6 +1185,16 @@ pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<super::statement::
 /// row's statements that have no mark of their function there. (D46.4: a
 /// statement about another row, "At L<n>: …", is a sentence of its own;
 /// D58.1: so is one about a function that draws nothing, "Inside `f`: …".)
+/// S5: what a call's logo's notes state (`LogoNote::tokens`), as one
+/// `data-rv-stmt` entry: the logo's title is one line.
+fn logo_stmts(id: usize) -> Vec<Vec<String>> {
+    let mut tokens: Vec<String> = Vec::new();
+    ARROW_LOGO_NOTES.with(|t| for n in t.borrow().get(&id).into_iter().flatten() {
+        for tok in &n.tokens { if !tokens.contains(tok) { tokens.push(tok.clone()); } }
+    });
+    vec![tokens]
+}
+
 fn with_logo_notes(title: String, id: usize) -> String {
     match ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned()) {
         Some(notes) if notes.first().is_some_and(|n| n.off_row) => {
@@ -3482,7 +3492,7 @@ fn render_generic_arrow(
                 title: logo,
                 rv: Rv::new(rv_attrs::FN).event(event_name)
                     .var(&from_function.name).to_party(to_variable).row(*line_number)
-                    .identity(&arrow_identity(id)).attrs(),
+                    .identity(&arrow_identity(id)).stmts(&logo_stmts(id)).attrs(),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), event: event_name, var: from_function.name.clone(),
@@ -3600,7 +3610,7 @@ fn render_generic_arrow(
                 title: super::statement::serialize_plain(&with_logo_notes(styled_fn_name, id)),
                 rv: Rv::new(rv_attrs::FN).event(event_name)
                     .var_party(from_variable).to(&to_function.name).row(*line_number)
-                    .identity(&arrow_identity(id)).attrs(),
+                    .identity(&arrow_identity(id)).stmts(&logo_stmts(id)).attrs(),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), event: event_name, var: rv_attrs::party_name(from_variable).to_string(),
@@ -3793,7 +3803,7 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             hash: f.hash as u64,
             title: super::statement::serialize_plain(&with_logo_notes(hover_messages::function_logo_title(f), id)),
             rv: Rv::new(rv_attrs::FN).event(ev).var(&f.name).to("caller").row(*line_number)
-                .identity(&arrow_identity(id)).attrs(),
+                .identity(&arrow_identity(id)).stmts(&logo_stmts(id)).attrs(),
         };
         dots.lanes.capture(Drawn {
             key, tip: title.clone(), effect: String::new(), event: ev, var: f.name.clone(), to: "caller".into(),

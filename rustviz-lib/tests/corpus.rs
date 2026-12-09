@@ -64255,6 +64255,138 @@ fn tr1_producer_through_slot_has_receipt() {
 fn tr1_loop_tuple_component_has_source() {
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "field 1 of each element of values"]);
 }
+/// S5 (CR67): the contract checker judges the final SVG, so it fails when
+/// the renderer drops or garbles a statement it owes. For every loan end the
+/// check credits by a dot's tagged line (`data-rv-stmt`), three mutations of
+/// the SVG must each turn that census item missing: (A) the end's tagged
+/// lines deleted from the tooltips (text and tag together, as a renderer
+/// that lost the sentence would leave them); (B) its token corrupted (the
+/// statement's role, `BorrowEnd`, read as another effect's, `Borrow`); (C) a
+/// role's name garbled in those lines, for a role no tagged dot's own
+/// column stands for. Before S5 the census was credited from statements
+/// recorded before serialization, so (A) and (B) went unseen.
+#[test]
+fn contract_checker_catches_dropped_and_garbled_statements_s5() {
+    const KEY: &str = " data-rv-stmt=\"";
+    const TIP: &str = " data-tooltip-text=\"";
+    const BR: &str = "&lt;br&gt;";
+    // Each element's (start, end) of its tag, its stmt entries and tooltip lines.
+    fn tagged_elements(svg: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut from = 0;
+        while let Some(i) = svg[from..].find(KEY).map(|i| from + i) {
+            let start = svg[..i].rfind('<').unwrap();
+            let end = i + svg[i..].find('>').unwrap();
+            out.push((start, end));
+            from = end;
+        }
+        out
+    }
+    fn attr<'a>(tag: &'a str, key: &str) -> Option<(usize, &'a str)> {
+        let i = tag.find(key)? + key.len();
+        let j = tag[i..].find('"')?;
+        Some((i, &tag[i..i + j]))
+    }
+    fn set_attr(tag: &str, key: &str, value: &str) -> String {
+        let Some((i, old)) = attr(tag, key) else { return tag.to_owned() };
+        format!("{}{value}{}", &tag[..i], &tag[i + old.len()..])
+    }
+    // Applies `edit(stmt entries, tooltip lines)` to every tagged element.
+    fn mutate(svg: &str, edit: &dyn Fn(&mut Vec<String>, &mut Vec<String>)) -> String {
+        let mut out = String::new();
+        let mut last = 0;
+        for (start, end) in tagged_elements(svg) {
+            let tag = &svg[start..end];
+            let (_, stmt) = attr(tag, KEY).unwrap();
+            let (_, tip) = attr(tag, TIP).unwrap_or((0, ""));
+            let mut entries: Vec<String> = stmt.split('|').map(str::to_owned).collect();
+            let mut lines: Vec<String> = tip.split(BR).map(str::to_owned).collect();
+            edit(&mut entries, &mut lines);
+            out.push_str(&svg[last..start]);
+            out.push_str(&set_attr(&set_attr(tag, KEY, &entries.join("|")), TIP, &lines.join(BR)));
+            last = end;
+        }
+        out.push_str(&svg[last..]);
+        out
+    }
+    fn garble(text: &str, name: &str) -> String {
+        let ident = |c: char| c.is_alphanumeric() || c == '_';
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(i) = rest.find(name) {
+            let before = rest[..i].chars().next_back();
+            let after = rest[i + name.len()..].chars().next();
+            out.push_str(&rest[..i]);
+            out.push_str(if before.is_some_and(ident) || after.is_some_and(ident) { name } else { "Zzq" });
+            rest = &rest[i + name.len()..];
+        }
+        out.push_str(rest);
+        out
+    }
+    let mut counts = [(0usize, 0usize); 3];
+    for fixture in ["reference_loan_holders_1862", "p4_direct_holders", "rv3_v2_reference_contents", "borrow_wording_1909", "rv3_call_holders"] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let contract = rv.facts().unwrap()["contract"].clone();
+        for c in contract["census"].as_array().unwrap() {
+            let Some(token) = c["token"].as_str().filter(|t| t.starts_with("BorrowEnd@")) else { continue };
+            // (Not one of D53's listed limitations: unstated, it is reported
+            // as that limitation, not as missing.)
+            if c["status"] != "end folded:statement" || c["roles"].as_array().is_none_or(|r| r.is_empty()) || !c["limitation"].is_null() { continue; }
+            let one = serde_json::json!({"marks": contract["marks"], "census": [c]});
+            let judge = |svg: &str| common::contract::check(fixture, svg, &one).pop().unwrap();
+            let base = judge(&svg);
+            // (Only an end the check credits by a dot's tagged line.)
+            if !base.missing.is_empty() || !base.info.iter().any(|i| i.contains(" named by dot ")) { continue; }
+            let fn_line = c["fn_line"].as_u64().unwrap();
+            let spelt = |t: &str| format!("{fn_line}#{}", t.replace(' ', "%20"));
+            let tags = [spelt(token), spelt(&token.replacen("BorrowEnd@", "HoldEnd@", 1))];
+            let carries = |entry: &str| entry.split(' ').any(|t| tags.contains(&t.to_owned()));
+            // (A) The statement deleted: its tagged lines go, with their tags;
+            // an element whose notes are one line loses the tag.
+            let deleted = mutate(&svg, &|entries, lines| {
+                if entries.len() == lines.len() {
+                    let keep: Vec<bool> = entries.iter().map(|e| !carries(e)).collect();
+                    let mut k = keep.iter();
+                    entries.retain(|_| *k.next().unwrap());
+                    let mut k = keep.iter();
+                    lines.retain(|_| *k.next().unwrap());
+                } else {
+                    for e in entries.iter_mut() { *e = e.split(' ').filter(|t| !tags.contains(&(*t).to_owned())).collect::<Vec<_>>().join(" "); }
+                }
+            });
+            counts[0].0 += 1;
+            if !judge(&deleted).missing.is_empty() { counts[0].1 += 1; } else { panic!("{fixture}: deleting {token}'s statement went unseen: {base:#?}"); }
+            // (B) The role token corrupted: the end read as a borrow's start.
+            let corrupted = mutate(&svg, &|entries, _| for e in entries.iter_mut() {
+                *e = e.split(' ').map(|t| if tags.contains(&t.to_owned()) { t.replacen("BorrowEnd@", "Borrow@", 1).replacen("HoldEnd@", "Borrow@", 1) } else { t.to_owned() }).collect::<Vec<_>>().join(" ");
+            });
+            counts[1].0 += 1;
+            if !judge(&corrupted).missing.is_empty() { counts[1].1 += 1; } else { panic!("{fixture}: corrupting {token} went unseen"); }
+            // (C) A role's names garbled in the tagged lines, for a role no
+            // tagged dot's own column stands for.
+            let tagged_dots: Vec<String> = common::contract::svg_statements(&svg).into_iter()
+                .filter(|l| l.elem == "dot" && l.tokens.iter().any(|t| tags.contains(t))).map(|l| common::contract::place_written(&l.var)).collect();
+            let role = c["roles"].as_array().unwrap().iter().find(|r| r["names"].as_array().unwrap().iter()
+                .all(|n| !tagged_dots.contains(&common::contract::place_written(n.as_str().unwrap()))));
+            if let Some(role) = role {
+                let names: Vec<String> = role["names"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_owned()).collect();
+                let garbled = mutate(&svg, &|entries, lines| if entries.len() == lines.len() {
+                    for (e, l) in entries.iter().zip(lines.iter_mut()) {
+                        if carries(e) { for n in &names { *l = garble(l, n); } }
+                    }
+                } else if entries.iter().any(|e| carries(e)) {
+                    for l in lines.iter_mut() { for n in &names { *l = garble(l, n); } }
+                });
+                counts[2].0 += 1;
+                if !judge(&garbled).missing.is_empty() { counts[2].1 += 1; } else { panic!("{fixture}: garbling {token}'s {} names {names:?} went unseen", role["role"]); }
+            }
+        }
+    }
+    eprintln!("S5 mutations (tried, caught): delete {:?}, corrupt token {:?}, garble role name {:?}", counts[0], counts[1], counts[2]);
+    assert!(counts.iter().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
+}
+
 #[test]
 fn tr1_indirect_call_has_receipt() {
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["result receives the value returned by f"]);
