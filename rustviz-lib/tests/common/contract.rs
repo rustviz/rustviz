@@ -92,7 +92,9 @@ pub fn clean(t: &str) -> String {
         }
     }
     out.push_str(&rest);
-    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+    // (`&nbsp;`: a string literal's spaces, which the page keeps; the
+    // contract reads text with its whitespace collapsed, as before bkfix3.)
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
         .split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

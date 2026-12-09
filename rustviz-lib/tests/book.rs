@@ -342,8 +342,8 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Move from String::from to user1.username",
             "Move from String::from to user1.email",
-            "user1.username goes out of scope. Its resource is dropped.",
-            "user1.email goes out of scope. Its resource is dropped.",
+            "user1.username goes out of scope. Its resource is dropped as part of user1.",
+            "user1.email goes out of scope. Its resource is dropped as part of user1.",
         ],
         ..E
     },
@@ -351,8 +351,8 @@ const BOOK: &[Snippet] = &[
         id: "c5_02_struct_field_assign",
         must_contain: &[
             "user1.email acquires ownership of a new resource; its previous resource is dropped",
-            "user1.username goes out of scope. Its resource is dropped.",
-            "user1.email goes out of scope. Its resource is dropped.",
+            "user1.username goes out of scope. Its resource is dropped as part of user1.",
+            "user1.email goes out of scope. Its resource is dropped as part of user1.",
         ],
         ..E
     },
@@ -365,8 +365,8 @@ const BOOK: &[Snippet] = &[
             "email goes out of scope. No resource is dropped.",
             "username goes out of scope. No resource is dropped.",
             "Move from build_user to u",
-            "u.username goes out of scope. Its resource is dropped.",
-            "u.email goes out of scope. Its resource is dropped.",
+            "u.username goes out of scope. Its resource is dropped as part of u.",
+            "u.email goes out of scope. Its resource is dropped as part of u.",
         ],
         must_not_contain: &[
             // (bkfix 4)
@@ -385,9 +385,9 @@ const BOOK: &[Snippet] = &[
             "Move from String::from to user2.email",
             "Move from user1.username to user2.username",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R1/DROP.R2): "user1.username goes out of scope. No resource is dropped."
-            "user2.username goes out of scope. Its resource is dropped.",
-            "user1.email goes out of scope. Its resource is dropped.",
-            "user2.email goes out of scope. Its resource is dropped.",
+            "user2.username goes out of scope. Its resource is dropped as part of user2.",
+            "user1.email goes out of scope. Its resource is dropped as part of user1.",
+            "user2.email goes out of scope. Its resource is dropped as part of user2.",
             "user1 goes out of scope. user1.username was moved out earlier, so only user1.email is dropped.",
         ],
         must_not_contain: &[
@@ -1183,7 +1183,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "self is an immutable borrow from the caller",
             "t is passed to summarize by shared reference (as self, implicitly borrowed). summarize may read it",
-            "t.username goes out of scope. Its resource is dropped.",
+            "t.username goes out of scope. Its resource is dropped as part of t.",
         ],
         ..E
     },
@@ -1192,7 +1192,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "a is passed to summarize by shared reference (as self, implicitly borrowed). summarize may read it",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "Move from summarize to s"
-            "a.title goes out of scope. Its resource is dropped.",
+            "a.title goes out of scope. Its resource is dropped as part of a.",
         ],
         ..E
     },
@@ -1505,7 +1505,7 @@ const BOOK: &[Snippet] = &[
             "self is an immutable borrow from the caller",
             "name is an immutable borrow from the caller",
             "m is passed to hello by shared reference. hello may read it",
-            "m.0 goes out of scope. Its resource is dropped.",
+            "m.0 goes out of scope. Its resource is dropped as part of m.",
         ],
         ..E
     },
@@ -1573,7 +1573,8 @@ const BOOK: &[Snippet] = &[
             "Rc::clone borrows value immutably (a shared borrow); value has interior mutability",
             // D39/D57: narrowed (Book pass list); "value is passed to borrow_mut by shared reference" is true: RefCell::borrow_mut takes &self (witness: probes/fh/sigs.rs)
             "borrow_mut may read it",
-            "value is passed to Rc::clone by shared reference",
+            // (bkfix3: narrowed; "value is passed to Rc::clone by shared reference" is true, `Rc::clone(&value)`:
+            // the forbidden claim was the one about value's contents, above)
             "Move from Rc::clone to a",
             "a goes out of scope. Its resource is dropped.",
             "value goes out of scope. Its resource is dropped.",
@@ -1616,11 +1617,11 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "L3 spaces₂ is initialized with the value len() returns"
             "L5 spaces₂ goes out of scope",
             // (bkfix3: the literal's three spaces, as `&nbsp;` so the page keeps them)
-            "spaces is a shared reference to \"   \"",
+            "spaces is a shared reference to &quot;   &quot;",
         ],
         must_not_contain: &[
             // (bkfix3: FALSE; the page collapsed the three spaces to one)
-            "a shared reference to \" \"",
+            "a shared reference to &quot; &quot;",
             "spaces is the owner of the resource",
             "spaces acquires ownership of a resource",
             "spaces's shared borrow of *spaces ends",

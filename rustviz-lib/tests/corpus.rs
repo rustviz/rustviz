@@ -722,7 +722,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "p.name.first acquires ownership of a new resource; its previous resource is dropped",
             "s's resource is moved",
             "s goes out of scope. No resource is dropped.",
-            "p.name.first goes out of scope. Its resource is dropped.",
+            "p.name.first goes out of scope. Its resource is dropped as part of p.",
         ],
         must_not_contain: &[
             "s goes out of scope. Its resource is dropped.",
@@ -36663,7 +36663,7 @@ fn each_variable_sharing_a_column_goes_out_of_scope() {
             // lfR (R9, D29): each p keeps its own part columns' records, so
             // the first p's fields get their scope-end dots too (they were a
             // geometry gap under corpus_trunk_row_plan_geometry_1966).
-            ("p.name goes out of scope. Its resource is dropped.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
+            ("p.name goes out of scope. Its resource is dropped as part of p.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
             ("p.n goes out of scope", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
         ][..]),
         ("shared_column_match_arm", &[
@@ -51642,7 +51642,7 @@ fn or_pattern_irrefutable_first_move_and_remaining_drop() {
     assert!(!tips.iter().any(|t| t.contains("bound from t.0 or t.1")));
     assert_eq!(line_state_at(&svg, "t.1", 4).as_deref(), Some("full_privilege_uninit"));
     assert!(tips.iter().any(|t| t.contains("t.1 still holds its value at runtime") && t.contains("can't be used")));
-    assert!(tips.iter().any(|t| t == "t.1 goes out of scope. Its resource is dropped."));
+    assert!(tips.iter().any(|t| t == "t.1 goes out of scope. Its resource is dropped as part of t."));
 }
 
 #[test]
@@ -59221,7 +59221,7 @@ fn issue_1969_flags_follow_the_exit() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00009").timeline_panel_string();
     // The only move is on the false edge of the constant-true switch.
     check_review_tip(&svg, "p.a@L18:dot:owner_go_out_of_scope",
-        &["p.a goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag."], &["only if"]);
+        &["p.a goes out of scope. Its resource is dropped as part of p. Rust tracks this with a runtime drop flag."], &["only if"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00108").timeline_panel_string();
     // This return is reached exclusively from the None discriminator edge.
     // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
@@ -70054,7 +70054,7 @@ fn cn2_a_call_results_keeper_is_named_on_its_path() {
 // never runs). Never for an `async` block, which is no closure.
 #[test]
 fn cn2_a_closure_bodys_drops_are_stated_if_it_runs() {
-    cn2_pin("book/c9_08_unwrap_or_else", "", &["if the closure runs, e is dropped before the closure returns"], &[]);
+    cn2_pin("book/c9_08_unwrap_or_else", "", &["If the closure runs, e is dropped before the closure returns"], &[]);
     cn2_pin("closure_mutex_795", "", &["if the closure runs, the temporary created by m.lock().unwrap() is dropped before the closure returns"], &[]);
     cn2_pin("approx_async_135", "", &[], &["if the closure runs", "If the closure runs"]);
 }
