@@ -18,25 +18,6 @@ use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, Res
 use crate::row_space::{SvgRow, SvgRows};
 use std::collections::{BTreeMap, HashMap};
 
-thread_local! {
-    static COLUMN_IDS: std::cell::RefCell<BTreeMap<u64, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-}
-
-/// Figure-local serialization aliases for distinct columns with the same
-/// displayed label. The caller supplies identities from the MIR place arena.
-pub(super) struct ColumnIdSession;
-
-impl ColumnIdSession {
-    pub(super) fn begin(ids: BTreeMap<u64, String>) -> Self {
-        COLUMN_IDS.with(|cell| *cell.borrow_mut() = ids);
-        Self
-    }
-}
-
-impl Drop for ColumnIdSession {
-    fn drop(&mut self) { COLUMN_IDS.with(|cell| cell.borrow_mut().clear()); }
-}
-
 /// Element kinds (`data-rv-kind`).
 pub const HEADER: &str = "header";
 pub const DOT: &str = "dot";
@@ -145,17 +126,17 @@ impl Rv {
         self
     }
 
-    pub fn var_for(mut self, hash: u64, name: &str) -> Self {
+    pub fn var_for(mut self, hash: u64, name: &str, column_ids: &BTreeMap<u64, String>) -> Self {
         self = self.var(name);
-        if let Some(id) = COLUMN_IDS.with(|cell| cell.borrow().get(&hash).cloned()) {
+        if let Some(id) = column_ids.get(&hash).cloned() {
             self.label = self.var.replace(id);
         }
         self
     }
 
-    pub fn var_party(self, party: &ResourceTy) -> Self {
+    pub fn var_party(self, party: &ResourceTy, column_ids: &BTreeMap<u64, String>) -> Self {
         match party.extract_rap() {
-            Some(rap) => self.var_for(*rap.hash(), &party_name(party)),
+            Some(rap) => self.var_for(*rap.hash(), &party_name(party), column_ids),
             None => self.var(&party_name(party)),
         }
     }
@@ -166,17 +147,17 @@ impl Rv {
         self
     }
 
-    pub fn to_for(mut self, hash: u64, name: &str) -> Self {
+    pub fn to_for(mut self, hash: u64, name: &str, column_ids: &BTreeMap<u64, String>) -> Self {
         self = self.to(name);
-        if let Some(id) = COLUMN_IDS.with(|cell| cell.borrow().get(&hash).cloned()) {
+        if let Some(id) = column_ids.get(&hash).cloned() {
             self.to_label = self.to.replace(id);
         }
         self
     }
 
-    pub fn to_party(self, party: &ResourceTy) -> Self {
+    pub fn to_party(self, party: &ResourceTy, column_ids: &BTreeMap<u64, String>) -> Self {
         match party.extract_rap() {
-            Some(rap) => self.to_for(*rap.hash(), &party_name(party)),
+            Some(rap) => self.to_for(*rap.hash(), &party_name(party), column_ids),
             None => self.to(&party_name(party)),
         }
     }

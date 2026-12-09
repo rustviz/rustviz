@@ -12,9 +12,9 @@ fn a_caller_reference_is_a_reaching_definition_at_the_join() {
         fn after_analysis<'tcx>(
             &mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>,
         ) -> rustc_driver::Compilation {
-            let facts = crate::facts::collect_crate(tcx, &|_| true);
+            let facts = crate::facts::collect_crate(tcx, &|_| true, &crate::expr_visitor_utils::BindingNameCache::new());
             let facts = facts.bodies.iter().find(|b| b.func == "caller_reaches_join").unwrap();
-            let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+            let bwf = crate::portable::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
             let body = &bwf.body;
             let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(body, tcx, |_| true);
             let doms = body.basic_blocks.dominators();

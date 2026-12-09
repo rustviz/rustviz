@@ -6,7 +6,7 @@
 //! variant's field), `r.f` (a field behind a reference). Variables keep
 //! the 2.x column names (`s`, `s₂`) from `binding_names`.
 
-use crate::expr_visitor_utils::{body_binding_names, binding_name};
+use crate::expr_visitor_utils::BindingNameCache;
 use super::schema::BodyBindings;
 use rustc_middle::mir::{BasicBlock, Body, Local, Location, Place, PlaceElem, ProjectionElem, StatementKind, VarDebugInfoContents};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
@@ -37,9 +37,9 @@ impl std::ops::Deref for Names<'_> {
 }
 
 impl<'tcx> Names<'tcx> {
-    pub fn new(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Self {
+    pub fn new(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, binding_cache: &BindingNameCache) -> Self {
         let owner = body.source.def_id().expect_local();
-        let names = body_binding_names(&tcx, owner);
+        let names = binding_cache.body_binding_names(&tcx, owner);
         let mut bindings = BodyBindings::default();
         let mut aliases = Vec::new();
         for vdi in body.var_debug_info.iter() {
@@ -56,7 +56,7 @@ impl<'tcx> Names<'tcx> {
                     // Projected captures have their own debug label. For a whole
                     // variable keep the outer binding's shadow suffix.
                     let label = if cap.place.projections.is_empty() {
-                        binding_name(&tcx, cap.get_root_variable())
+                        binding_cache.binding_name(&tcx, cap.get_root_variable())
                     } else { vdi.name.to_string() };
                     aliases.push((place, label, capture_kind(cap.info.capture_kind)));
                 }

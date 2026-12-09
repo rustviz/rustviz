@@ -1,0 +1,42 @@
+//! Explicit per-render context passed through analysis and SVG generation,
+//! replacing all former thread-local channels and per-render `Box::leak`s.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use crate::expr_visitor_utils::BindingNameCache;
+use super::timeline_panel::{
+    single::{contract::ContractState, SingleBody},
+    ArrowPass,
+};
+
+#[derive(Default)]
+pub(crate) struct RenderCtx {
+    /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).
+    pub(crate) bindings: BindingNameCache,
+    /// Single-source body models for the crate (replaces `single::BODIES`).
+    pub(crate) bodies: Rc<Vec<SingleBody>>,
+    /// Notes for column headers produced by `single::render` (replaces `single::HEADER_NOTES`).
+    pub(crate) header_notes: BTreeMap<u64, Vec<String>>,
+    /// Figure-local column serialization aliases (replaces `rv_attrs::COLUMN_IDS`).
+    pub(crate) column_ids: BTreeMap<u64, String>,
+    /// Coverage contract state (replaces `contract::{INDEX, OUT, SUPPRESSED}`).
+    pub(crate) contract: ContractState,
+    /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).
+    pub(crate) arrows: ArrowPass,
+}
+
+impl RenderCtx {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Runs `f` with contract recording suppressed (for row-layout pre-passes
+    /// that plan arrows without emitting final SVG marks).
+    pub(crate) fn without_contract_recording<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = self.contract.replace_suppressed(true);
+        let res = f(self);
+        self.contract.replace_suppressed(prev);
+        res
+    }
+}

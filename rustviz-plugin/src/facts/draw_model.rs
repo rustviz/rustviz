@@ -1605,8 +1605,13 @@ pub(crate) fn borrowed_place<'tcx>(
 /// Repeated MIR lowerings of one compiler binding use distinct locals.
 /// Registration keeps the local selected by the binding's HirId. Retain that
 /// bridge for endpoint lookup, without making the display label an identity.
-fn endpoint_columns(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<PlaceId, PlaceId> {
-    let bindings = crate::expr_visitor_utils::body_binding_names(&tcx, body.source.def_id().expect_local());
+fn endpoint_columns(
+    tcx: TyCtxt<'_>,
+    body: &Body<'_>,
+    facts: &BodyFacts,
+    binding_cache: &crate::expr_visitor_utils::BindingNameCache,
+) -> BTreeMap<PlaceId, PlaceId> {
+    let bindings = binding_cache.body_binding_names(&tcx, body.source.def_id().expect_local());
     facts.columns.iter().filter_map(|column| {
         let (declaration, _) = bindings.local(tcx, body, column.place.local)?;
         let local = *facts.bindings.declarations.get(&declaration)?;
@@ -7585,9 +7590,11 @@ impl BodyModel {
         self.places.get(places).or_else(|| self.places_by_locals.get(places)).map(|p| (p, Binding::Locals))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build<'tcx>(
         tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts,
         table: &StateTable, function: FunctionStart, shared: &[(String, Vec<PlaceId>)],
+        binding_cache: &crate::expr_visitor_utils::BindingNameCache,
     ) -> Self {
         // The samples the model reads, with the branches MIR decides.
         // (a) Only samples in blocks the start reaches: an unreachable
@@ -12281,7 +12288,7 @@ impl BodyModel {
         let static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String> = statics.values()
             .map(|&def| (def, tcx.def_path_str(def))).collect();
         Self {
-            endpoint_columns: endpoint_columns(tcx, body, facts),
+            endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
             place_words,
             place_phrases,
             static_words,
@@ -14062,14 +14069,15 @@ mod tests {
                 config.override_queries = Some(crate::portable::override_queries);
             }
             fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
-                let mut krate = crate::facts::collect_crate(tcx, &|_| true);
+                let binding_cache = crate::expr_visitor_utils::BindingNameCache::new();
+                let mut krate = crate::facts::collect_crate(tcx, &|_| true, &binding_cache);
                 assert!(krate.errors.is_empty(), "{:?}", krate.errors);
                 let mut projected = false;
                 let mut through_slot = false;
                 let mut checked = 0;
                 let mut aliases = 0;
                 for facts in &mut krate.bodies {
-                    let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+                    let bwf = crate::portable::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
                     let endpoints = |facts: &BodyFacts| facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
                         let Fact::BorrowEnd { loan, .. } = ev.fact else { return None };
                         let info = facts.loans.iter().find(|i| i.loan == loan)?;
@@ -14077,7 +14085,7 @@ mod tests {
                         Some((loan, ev.occurrence, lender))
                     }).collect::<Vec<_>>();
                     let before = endpoints(facts);
-                    let columns = endpoint_columns(tcx, &bwf.body, facts);
+                    let columns = endpoint_columns(tcx, &bwf.body, facts, &binding_cache);
                     aliases += columns.len();
                     for (_, _, lender) in &before {
                         match lender {
@@ -14095,7 +14103,7 @@ mod tests {
                             locals: facts.bindings.locals.keys().map(|&local| (local, label.to_owned())).collect(),
                             declarations: facts.bindings.declarations.clone(), columns: facts.bindings.columns.clone(),
                         });
-                        assert_eq!(endpoint_columns(tcx, &bwf.body, facts), columns);
+                        assert_eq!(endpoint_columns(tcx, &bwf.body, facts, &binding_cache), columns);
                         assert_eq!(endpoints(facts), before, "release endpoints changed with wording in {}", facts.func);
                     }
                     checked += before.len();

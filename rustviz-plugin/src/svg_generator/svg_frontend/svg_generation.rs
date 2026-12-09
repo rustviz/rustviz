@@ -99,6 +99,7 @@ fn insert_blank_rows(
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
     visible_lines: &[usize],
+    bodies: &[timeline_panel::single::SingleBody],
 ) -> (String, String, HashSet<usize>) {
     let a_lines_orig: Vec<&str> = annotated_src_str.lines().collect();
     let s_lines_orig: Vec<&str> = source_rs_str.lines().collect();
@@ -126,7 +127,7 @@ fn insert_blank_rows(
 
     // A conditional whose branches share lines gets a blank row above its first
     // line and below its last, unless there already is one (#117).
-    let collapsed: Vec<(usize, usize)> = timeline_panel::single::collapsed_branches(visualization_data)
+    let collapsed: Vec<(usize, usize)> = timeline_panel::single::collapsed_branches(visualization_data, bodies)
         .into_iter()
         .filter_map(|(split, merge)| {
             let s = visible_lines.binary_search(&split).ok()? + 1;
@@ -227,6 +228,7 @@ fn compute_line_insertions(
     visualization_data: &mut VisualizationData,
     visible_lines: &[usize],
     synthetic_blank_rows: &HashSet<usize>,
+    ctx: &mut super::RenderCtx,
 ) -> HashMap<usize, usize> {
     let lines: Vec<&str> = source_rs_str.lines().collect();
 
@@ -249,7 +251,7 @@ fn compute_line_insertions(
         };
         real_idx += 1;
         provisional_row_lines.push(Some(real_idx));
-        let arm_gap = timeline_panel::single::line_arm_gap_rows(visualization_data, src_line);
+        let arm_gap = timeline_panel::single::line_arm_gap_rows(visualization_data, src_line, &ctx.bodies);
         if arm_gap > 0 {
             arm_gap_by_src.insert(src_line, arm_gap);
             provisional_extras.push((iter_idx, arm_gap));
@@ -279,7 +281,7 @@ fn compute_line_insertions(
             })
             .collect(),
     );
-    let stack_rows_by_src = timeline_panel::plan_arrow_stack_rows(visualization_data);
+    let stack_rows_by_src = timeline_panel::plan_arrow_stack_rows(visualization_data, ctx);
     visualization_data.rows = None;
     visualization_data.fn_start_lines = orig_fn_start_lines;
 
@@ -337,11 +339,12 @@ fn compute_line_insertions(
     line_insertion_map
 }
 
-pub fn render_svg(
+pub(crate) fn render_svg(
     annotated_src_str: &str,
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
     hide_lines: &HashSet<usize>,
+    ctx: &mut super::RenderCtx,
 ) -> (String, String, i32) {
     let visible_lines: Vec<_> = (1..=source_rs_str.lines().count())
         .filter(|line| !hide_lines.contains(line))
@@ -353,12 +356,14 @@ pub fn render_svg(
         post_hide_s.as_str(),
         visualization_data,
         &visible_lines,
+        &ctx.bodies,
     );
     let line_insertion_map = compute_line_insertions(
         new_s_str.as_str(),
         visualization_data,
         &visible_lines,
         &synthetic_blank_rows,
+        ctx,
     );
 
     let a_lines = new_a_str.lines();
@@ -391,7 +396,7 @@ pub fn render_svg(
             .collect(),
     );
     let (timeline_panel_string, max_width, min_height) = if visualization_data.rows.is_some() {
-        timeline_panel::render_timeline_panel(visualization_data)
+        timeline_panel::render_timeline_panel(visualization_data, ctx)
     } else {
         (String::new(), 0, 0)
     };

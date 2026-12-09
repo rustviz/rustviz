@@ -35,10 +35,10 @@ use rustc_span::{
 };
 
 use crate::expr_visitor_utils::{
-    array_elem_ref_deref_depth, binding_name, borrowed_deref_depth, boxed_ref_deref_depth,
+    array_elem_ref_deref_depth, borrowed_deref_depth, boxed_ref_deref_depth,
     display_text, hirid_to_var_name, is_method_autoref, overloaded_by_value_binop,
-    overloaded_comparison, path_name, ref_var_receiver_borrow, span_end_line, span_to_line,
-    static_of_path, ty_is_special_owner, typing_env, vec_macro_elems,
+    overloaded_comparison, ref_var_receiver_borrow, span_end_line, span_to_line,
+    static_of_path, ty_is_special_owner, typing_env, vec_macro_elems, BindingNameCache,
 };
 use rustc_utils::BodyExt;
 use crate::facts::call_relationships::{CallKind as RelCallKind, ReturnSource};
@@ -225,6 +225,7 @@ fn needs_drop_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> 
 }
 
 /// Collect all walk-free syntax annotations and body notes for one body.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect<'tcx>(
     tcx: TyCtxt<'tcx>,
     mir_body: &MirBody<'tcx>,
@@ -233,8 +234,9 @@ pub(crate) fn collect<'tcx>(
     facts: &BodyFacts,
     model: &BodyModel,
     _def_id: LocalDefId,
+    bindings: &BindingNameCache,
 ) -> Vec<BodyAnnotation> {
-    let mut cx = Collector::new(tcx, mir_body, hir_body, bwf, facts, model);
+    let mut cx = Collector::new(tcx, mir_body, hir_body, bwf, facts, model, bindings);
     cx.visit_expr(hir_body.value);
     cx.collect_carried_with();
     cx.collect_loop_notes();
@@ -251,6 +253,7 @@ struct Collector<'a, 'tcx> {
     bwf: &'a BodyWithBorrowckFacts<'tcx>,
     facts: &'a BodyFacts,
     model: &'a BodyModel,
+    bindings: &'a BindingNameCache,
     /// Known column names in this body (variables, fields, statics).
     known_columns: BTreeSet<String>,
     /// Active `BreakAlt` while visiting break alternative expressions.
@@ -272,6 +275,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         bwf: &'a BodyWithBorrowckFacts<'tcx>,
         facts: &'a BodyFacts,
         model: &'a BodyModel,
+        bindings: &'a BindingNameCache,
     ) -> Self {
         let for_binding_locals: BTreeSet<Local> = facts
             .iterators
@@ -295,6 +299,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             bwf,
             facts,
             model,
+            bindings,
             known_columns,
             break_alt: None,
             line_override: None,
@@ -354,8 +359,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 Res::Local(id) => self
                     .mir_local_of_hir(id)
                     .and_then(|l| self.local_name(l))
-                    .or_else(|| Some(binding_name(&self.tcx, id))),
-                _ if static_of_path(p).is_some() => Some(path_name(p, &self.tcx)),
+                    .or_else(|| Some(self.bindings.binding_name(&self.tcx, id))),
+                _ if static_of_path(p).is_some() => Some(self.bindings.path_name(p, &self.tcx)),
                 _ => None,
             },
             ExprKind::Field(base, ident) => {
@@ -385,10 +390,10 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     let local = self.mir_local_of_hir(id);
                     let name = local
                         .and_then(|l| self.local_name(l))
-                        .unwrap_or_else(|| binding_name(&self.tcx, id));
+                        .unwrap_or_else(|| self.bindings.binding_name(&self.tcx, id));
                     Some((name, local))
                 }
-                _ if static_of_path(p).is_some() => Some((path_name(p, &self.tcx), None)),
+                _ if static_of_path(p).is_some() => Some((self.bindings.path_name(p, &self.tcx), None)),
                 _ => None,
             },
             ExprKind::Field(base, ident) => {
@@ -522,7 +527,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             return None;
         }
         match qpath {
-            QPath::Resolved(_, p) => Some(path_name(p, &self.tcx)),
+            QPath::Resolved(_, p) => Some(self.bindings.path_name(p, &self.tcx)),
             QPath::TypeRelative(_, seg) => Some(seg.ident.as_str().to_owned()),
         }
     }
@@ -1513,7 +1518,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     .hir_local_of_path(root)
                     .is_some_and(|l| expr.span.contains(self.tcx.hir_span(l)))
                     || self.hir_local_of_path(root).is_some_and(|l| {
-                        self.moved_on_other_ways_out(expr, value, &binding_name(&self.tcx, l))
+                        self.moved_on_other_ways_out(expr, value, &self.bindings.binding_name(&self.tcx, l))
                     });
                 let alt = BreakAlt {
                     brk: brk.clone(),
@@ -1630,7 +1635,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                             let to_name = self
                                 .mir_local_of_hir(hir_id)
                                 .and_then(|l| self.local_name(l))
-                                .unwrap_or_else(|| binding_name(&self.tcx, hir_id));
+                                .unwrap_or_else(|| self.bindings.binding_name(&self.tcx, hir_id));
                             let via = BorrowVia {
                                 func: part,
                                 lenders: vec![whole.clone()],
@@ -3644,7 +3649,7 @@ impl<'a, 'tcx> Visitor<'tcx> for Collector<'a, 'tcx> {
                     let name = self
                         .mir_local_of_hir(id)
                         .and_then(|l| self.local_name(l))
-                        .unwrap_or_else(|| binding_name(&self.tcx, id));
+                        .unwrap_or_else(|| self.bindings.binding_name(&self.tcx, id));
                     dst_names.push(name);
                 });
                 self.record_break_alternatives(init, &dst_names);

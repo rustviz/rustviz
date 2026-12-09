@@ -26,13 +26,146 @@
 //! the same answer. The plugin never generates code, so the override
 //! can't change what a program does.
 
-use rustc_hir::def_id::DefId;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::pin::Pin;
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, ConsumerOptions};
+use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::util::Providers;
+
+/// The single compiler-session bridge required by rustc's bare-`fn` query/hook
+/// providers (`mir_borrowck` and `build_mir_inner_impl`), which cannot capture
+/// user state. Cleared at the start of every compilation (`override_queries`)
+/// and dropped by `SessionGuard` at the end of `after_analysis`, so no
+/// compiler ids, spans, or borrowck bodies outlive a compilation.
+#[derive(Default)]
+struct CompilerSession {
+  borrowck_facts: BTreeMap<u32, Pin<Box<BodyWithBorrowckFacts<'static>>>>,
+  unreachable_built: BTreeMap<u32, Vec<rustc_span::Span>>,
+}
+
+thread_local! {
+  static SESSION: RefCell<CompilerSession> = const { RefCell::new(CompilerSession {
+    borrowck_facts: BTreeMap::new(),
+    unreachable_built: BTreeMap::new(),
+  }) };
+}
+
+/// Drops all compiler-session bridge state when the compilation finishes
+/// (including on unwind), while `tcx` is still live.
+pub(crate) struct SessionGuard;
+
+impl Drop for SessionGuard {
+  fn drop(&mut self) {
+    clear_session();
+  }
+}
+
+pub(crate) fn clear_session() {
+  SESSION.with(|s| {
+    let mut s = s.borrow_mut();
+    s.borrowck_facts.clear();
+    s.unreachable_built.clear();
+  });
+}
+
+#[cfg(test)]
+pub(crate) fn session_counts() -> (usize, usize) {
+  SESSION.with(|s| {
+    let s = s.borrow();
+    (s.borrowck_facts.len(), s.unreachable_built.len())
+  })
+}
+
+pub(crate) fn record_unreachable_built(def: LocalDefId, spans: Vec<rustc_span::Span>) {
+  SESSION.with(|s| {
+    s.borrow_mut().unreachable_built.insert(def.local_def_index.as_u32(), spans);
+  });
+}
+
+pub(crate) fn unreachable_built_spans(def: LocalDefId) -> Vec<rustc_span::Span> {
+  SESSION.with(|s| {
+    s.borrow()
+      .unreachable_built
+      .get(&def.local_def_index.as_u32())
+      .cloned()
+      .unwrap_or_default()
+  })
+}
+
+fn mir_borrowck(
+  tcx: TyCtxt<'_>,
+  def_id: LocalDefId,
+) -> rustc_middle::queries::mir_borrowck::ProvidedValue<'_> {
+  let bodies_with_facts = rustc_borrowck::consumers::get_bodies_with_borrowck_facts(
+    tcx,
+    def_id,
+    ConsumerOptions::PoloniusInputFacts,
+  );
+  #[expect(clippy::iter_over_hash_type, reason = "inserting each distinct LocalDefId into a BTreeMap; order does not matter")]
+  for (def_id, body_with_facts) in bodies_with_facts {
+    // SAFETY: `get_body_with_borrowck_facts` casts `'static` back to `'tcx`
+    // within the same compiler session, and `SESSION` is cleared when the
+    // session ends (and before any subsequent compilation starts).
+    let body_with_facts: BodyWithBorrowckFacts<'static> =
+      unsafe { std::mem::transmute(body_with_facts) };
+    SESSION.with(|s| {
+      s.borrow_mut()
+        .borrowck_facts
+        .entry(def_id.local_def_index.as_u32())
+        .or_insert_with(|| Box::pin(body_with_facts));
+    });
+  }
+  let mut providers = Providers::default();
+  rustc_borrowck::provide(&mut providers.queries);
+  (providers.queries.mir_borrowck)(tcx, def_id)
+}
+
+/// Gets the MIR body and Polonius borrowck facts captured by `override_queries`
+/// for `def_id` within the current compiler session.
+pub(crate) fn get_body_with_borrowck_facts<'tcx>(
+  tcx: TyCtxt<'tcx>,
+  def_id: LocalDefId,
+) -> &'tcx BodyWithBorrowckFacts<'tcx> {
+  let key = def_id.local_def_index.as_u32();
+  let present = SESSION.with(|s| s.borrow().borrowck_facts.contains_key(&key));
+  if !present {
+    let checkable_def_id = if tcx.is_typeck_child(def_id.to_def_id()) {
+      tcx.local_parent(def_id)
+    } else {
+      def_id
+    };
+    let _ = tcx.mir_borrowck(checkable_def_id);
+  }
+  SESSION.with(|s| {
+    let borrow = s.borrow();
+    let entry = borrow.borrowck_facts.get(&key).unwrap_or_else(|| {
+      panic!(
+        "mir_borrowck override should have stored body for item: {def_id:?}. \
+         Are you sure you registered portable::override_queries?"
+      )
+    });
+    let ptr: *const BodyWithBorrowckFacts<'static> = &**entry;
+    // SAFETY: `entry` is heap-allocated behind `Pin<Box<_>>`, never removed
+    // or overwritten during this compiler session, and `SESSION` outlives
+    // all `'tcx` borrows in `after_analysis` (cleared only when `SessionGuard`
+    // drops or when the next compilation's `override_queries` runs).
+    unsafe {
+      std::mem::transmute::<
+        &'_ BodyWithBorrowckFacts<'static>,
+        &'tcx BodyWithBorrowckFacts<'tcx>,
+      >(&*ptr)
+    }
+  })
+}
 
 /// The `override_queries` every driver in the plugin installs:
-/// `rustc_utils`' borrowck-facts capture plus the portable drop glue.
-pub fn override_queries(session: &rustc_session::Session, providers: &mut rustc_middle::util::Providers) {
-  rustc_utils::mir::borrowck_facts::override_queries(session, providers);
+/// session-scoped borrowck-facts capture, unreachable-built MIR spans,
+/// plus the portable drop glue.
+pub fn override_queries(_session: &rustc_session::Session, providers: &mut Providers) {
+  clear_session();
+  providers.queries.mir_borrowck = mir_borrowck;
   // (The code no edge reaches, from MIR as built: `mir_built`'s
   // `SimplifyCfg` removes it before the borrow checker sees the body,
   // `facts::notes::record_built`.)

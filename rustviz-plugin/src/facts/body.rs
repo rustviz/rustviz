@@ -725,8 +725,9 @@ fn skipped_macro_residual_keeps_its_expansion_identity() {
 
         fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
             let id = tcx.hir_body_owners().find(|id| tcx.def_path_str(*id) == "expanded_residuals").unwrap();
-            let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
-            let facts = body_facts(tcx, bwf, "expanded_residuals".into());
+            let bwf = crate::portable::get_body_with_borrowck_facts(tcx, id);
+            let bindings = crate::expr_visitor_utils::BindingNameCache::new();
+            let facts = body_facts(tcx, bwf, "expanded_residuals".into(), &bindings);
             let mut sites = bwf.body.basic_blocks.iter().filter_map(|data| {
                 let term = data.terminator();
                 let TerminatorKind::Call { func, .. } = &term.kind else { return None };
@@ -777,7 +778,7 @@ fn called_closure<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<&'tcx
     }
     let TyKind::Closure(id, _) = args.type_at(0).kind() else { return None };
     let local = id.as_local()?;
-    Some(&rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body)
+    Some(&crate::portable::get_body_with_borrowck_facts(tcx, local).body)
 }
 
 /// agg4 (NEVER-FN): how a call that never returns leaves, read from the
@@ -815,7 +816,7 @@ fn divergence_of<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>, depth: usize) ->
         None => {
             let local = def_id.as_local()?;
             if !matches!(tcx.def_kind(def_id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn) { return None; }
-            &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body
+            &crate::portable::get_body_with_borrowck_facts(tcx, local).body
         }
     };
     let mut kinds = BTreeSet::new();
@@ -985,7 +986,7 @@ pub(crate) fn reference_argument_source<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tc
     }
     let (callee, _) = func.const_fn_def()?;
     let either_input = callee.as_local().filter(|id| tcx.hir_maybe_body_owned_by(*id).is_some()).is_some_and(|id| {
-        let inner = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id).body;
+        let inner = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
         inner.arg_count == 2 && inner.args_iter().all(|l| inner.local_decls[l].ty.is_ref())
             && super::call_relationships::return_arguments(tcx, inner, None)
                 .is_some_and(|origins| origins == inner.args_iter().map(Some).collect())
@@ -1014,7 +1015,7 @@ fn scope_call_can_unwind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, loc: Locati
     let Some(inner) = closure.or_else(|| {
         let local = id.as_local()?;
         tcx.hir_maybe_body_owned_by(local)?;
-        Some(&rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body)
+        Some(&crate::portable::get_body_with_borrowck_facts(tcx, local).body)
     }) else { return false };
     let id = inner.source.def_id();
     if visiting.contains(&id) { return false; }
@@ -2319,12 +2320,17 @@ impl Flow<'_, '_, '_> {
     }
 }
 
-pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, func: String) -> BodyFacts {
+pub fn body_facts<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    bwf: &BodyWithBorrowckFacts<'tcx>,
+    func: String,
+    bindings: &crate::expr_visitor_utils::BindingNameCache,
+) -> BodyFacts {
     let body = &bwf.body;
     let def_id = body.source.def_id();
     let typing_env = rustc_middle::ty::TypingEnv::post_analysis(tcx, def_id);
     let r = Rows { tcx, body };
-    let names = Names::new(tcx, body);
+    let names = Names::new(tcx, body, bindings);
     let mut switches = super::control::switch_exits(tcx, body, &names.bindings);
     let rows = r.build(&switches);
     let constant_refs = constant_ref_locals(body);
@@ -3129,7 +3135,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let list: Vec<(String, &'static str)> = tcx.closure_captures(id.as_local()?).iter().map(|c| {
             use rustc_middle::ty::{BorrowKind, UpvarCapture};
             let place = if c.place.projections.is_empty() {
-                crate::expr_visitor_utils::binding_name(&tcx, c.get_root_variable())
+                bindings.binding_name(&tcx, c.get_root_variable())
             } else { c.to_string(tcx) };
             (place, match c.info.capture_kind {
                 UpvarCapture::ByValue | UpvarCapture::ByUse => "by value",
@@ -10619,7 +10625,8 @@ mod owner_segment_tests {
             fn after_analysis<'tcx>(
                 &mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>,
             ) -> rustc_driver::Compilation {
-                let facts = crate::facts::collect_crate(tcx, &|_| true);
+                let bindings = crate::expr_visitor_utils::BindingNameCache::new();
+                let facts = crate::facts::collect_crate(tcx, &|_| true, &bindings);
                 assert!(facts.errors.is_empty(), "{:?}", facts.errors);
                 let body = |name| facts.bodies.iter().find(|body| body.func == name).unwrap();
                 let split = body("same_row_successor");
@@ -10627,7 +10634,7 @@ mod owner_segment_tests {
                     let Fact::BorrowEnd { lender, .. } = &event.fact else { return None };
                     let from = event.occurrence.at;
                     let to = event.occurrence.successor?;
-                    let mir = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(
+                    let mir = &crate::portable::get_body_with_borrowck_facts(
                         tcx, split.def_id.expect_local()).body;
                     (from == mir.terminator_loc(from.block)
                         && matches!(mir[from.block].terminator().kind, TerminatorKind::SwitchInt { .. }))

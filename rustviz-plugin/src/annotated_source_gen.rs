@@ -16,8 +16,8 @@ use rustc_span::{BytePos, DesugaringKind, Span};
 
 use crate::body_columns::{BodyColumnIndex, DrawingColumns};
 use crate::expr_visitor_utils::{
-    binding_name, fn_key, hirid_to_var_name, overloaded_by_value_binop, overloaded_comparison,
-    path_name, span_to_line, static_of_path,
+    fn_key, hirid_to_var_name, overloaded_by_value_binop, overloaded_comparison,
+    span_to_line, static_of_path, BindingNameCache,
 };
 use crate::row_space::RowOf;
 
@@ -128,6 +128,7 @@ struct BodyAnnotator<'a, 'tcx> {
     cols: &'a BodyColumnIndex,
     drawing: &'a DrawingColumns,
     dead_code: &'a HashSet<HirId>,
+    bindings: &'a BindingNameCache,
 }
 
 /// Annotate a function body's source tokens with `<tspan data-hash="N">`
@@ -142,6 +143,7 @@ pub fn annotate_body<'tcx>(
     cols: &BodyColumnIndex,
     drawing: &DrawingColumns,
     dead_code: &HashSet<HirId>,
+    bindings: &BindingNameCache,
 ) {
     let mut annotator = BodyAnnotator {
         tcx,
@@ -151,6 +153,7 @@ pub fn annotate_body<'tcx>(
         cols,
         drawing,
         dead_code,
+        bindings,
     };
     for param in hir_body.params {
         annotator.annotate_pat(param.pat);
@@ -297,7 +300,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                         }
                         (name, true)
                     }
-                    _ => (path_name(p, &self.tcx), false),
+                    _ => (self.bindings.path_name(p, &self.tcx), false),
                 };
                 let hash = match p.res {
                     rustc_hir::def::Res::Local(id) => self.cols.binding(id).map(|(h, _)| h),
@@ -570,7 +573,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
     fn annotate_local(&mut self, loc: &'tcx LetStmt<'tcx>) {
         match loc.pat.kind {
             PatKind::Binding(_, hir_id, ident, _) => {
-                let lhs_var: String = binding_name(&self.tcx, hir_id);
+                let lhs_var: String = self.bindings.binding_name(&self.tcx, hir_id);
                 if let Some((hash, _)) = self.cols.binding(hir_id) {
                     self.annotate_src(lhs_var, ident.span, false, hash);
                 }
@@ -609,7 +612,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
     fn annotate_pat(&mut self, pat: &Pat<'_>) {
         match pat.kind {
             PatKind::Binding(_, hir_id, ident, sub) => {
-                let name = binding_name(&self.tcx, hir_id);
+                let name = self.bindings.binding_name(&self.tcx, hir_id);
                 if let Some((hash, _)) = self.cols.binding(hir_id) {
                     self.annotate_src(name, ident.span, false, hash);
                 }

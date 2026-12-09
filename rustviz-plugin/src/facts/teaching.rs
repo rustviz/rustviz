@@ -135,9 +135,9 @@ fn is_refmut(tcx: TyCtxt<'_>, ty: rustc_middle::ty::Ty<'_>) -> bool {
     ty.ty_adt_def().is_some_and(|def| tcx.is_diagnostic_item(Symbol::intern("RefCellRefMut"), def.did()))
 }
 
-pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> TeachingEffects {
+pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bindings: &crate::expr_visitor_utils::BindingNameCache) -> TeachingEffects {
     let mut out = TeachingEffects::default();
-    let names = super::places::Names::new(tcx, body);
+    let names = super::places::Names::new(tcx, body, bindings);
     let row = |at| tcx.row_of(body.source_info(at).span.source_callsite()).0;
     for cap in &facts.call_relationships.captures {
         let Some(source) = &cap.source else { continue };
@@ -176,8 +176,8 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
             }
         }
         let Some(id) = cap.closure.as_local() else { continue };
-        let child = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id).body;
-        let child_names = super::places::Names::new(tcx, child);
+        let child = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
+        let child_names = super::places::Names::new(tcx, child, bindings);
         for (alias, _, kind) in &child_names.aliases {
             // The environment field is the upvar index, not a source name.
             if !alias.projection.iter().find_map(|p| match p {

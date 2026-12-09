@@ -11,3 +11,5 @@ pub(crate) mod titles;
 pub(crate) mod layout;
 pub(crate) mod statement;
 pub(crate) mod tooltip_merge;
+pub(crate) mod render_ctx;
+pub(crate) use render_ctx::RenderCtx;

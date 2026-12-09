@@ -308,7 +308,7 @@ fn split_centerline_runs<'a>(segs: &'a [BranchSeg]) -> Vec<Vec<&'a BranchSeg>> {
 /// (e.g. diagonal leading meeting vertical body), plus a transparent
 /// hover polygon per segment.
 fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> (String, Vec<String>) {
-    let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable } = *paint;
+    let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable, column_ids } = *paint;
     let mut svg = String::new();
 
     // Classify each segment up front so the bevel pass can
@@ -336,7 +336,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     // The `data-rv-*` attributes of a segment's nodes: its hover
     // polygon and its lines belong to one segment of this branch event.
     // Different forks on one row can have identical endpoints.
-    let seg_rv = |seg: &BranchSeg, index: usize| Rv::new(rv_attrs::BRANCH_LINE).state(&seg.state).var_for(*rap.hash(), rap.name())
+    let seg_rv = |seg: &BranchSeg, index: usize| Rv::new(rv_attrs::BRANCH_LINE).state(&seg.state).var_for(*rap.hash(), rap.name(), column_ids)
         .rows(seg.rows.0, seg.rows.1)
         .at(format!("{branch} {arm} {run_index} {index}"));
 
@@ -529,6 +529,8 @@ pub(crate) struct ArmPaint<'a> {
     pub stop_at: Option<(f64, f64)>,
     /// The arm never runs: every segment is dashed.
     pub unreachable: bool,
+    /// Figure-local column serialization aliases (`RenderCtx::column_ids`).
+    pub column_ids: &'a std::collections::BTreeMap<u64, String>,
 }
 
 /// Paint an arm's column. It is split into centerline-contiguous runs,
@@ -558,9 +560,10 @@ pub(crate) const STOP_BAR_HALF_W: f64 = 6.0;
 /// A stop bar across the column at `(x, y)`: the arm on `row` never
 /// reaches the join. Its hover polygon covers the bar's rows
 /// (`STOP_BAR_HOVER_HALF_H`).
-pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &str) -> String {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &str, column_ids: &std::collections::BTreeMap<u64, String>) -> String {
     let title = super::statement::serialize_plain(title);
-    let rv = Rv::new(rv_attrs::STOP_BAR).var_for(hash, name).row(row).at(format!("stop {x} {y}")).identity(identity);
+    let rv = Rv::new(rv_attrs::STOP_BAR).var_for(hash, name, column_ids).row(row).at(format!("stop {x} {y}")).identity(identity);
     format!(
         "            <line data-hash=\"{hash}\" class=\"tooltip-trigger\" x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"stroke-width: 3px; stroke-linecap: round;\"/>\n            <polygon data-hash=\"{hash}\" class=\"tooltip-trigger\" points=\"{},{} {},{} {},{} {},{}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
         x - STOP_BAR_HALF_W, x + STOP_BAR_HALF_W, rv.attrs(),
@@ -591,6 +594,8 @@ pub(crate) struct BracketInput<'a> {
     pub title: String,
     /// Task A: the single renderer's identity attributes (`Rv::identity`).
     pub identity: &'a str,
+    /// Figure-local column serialization aliases (`RenderCtx::column_ids`).
+    pub column_ids: &'a std::collections::BTreeMap<u64, String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -611,7 +616,7 @@ struct RefLineData {
 /// The bracket's SVG, and its two slanted ends: a head lengthened off a
 /// column (#1488) mustn't lie along one.
 pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) -> (String, [Piece; 2]) {
-    let BracketInput { hash, name, mutable, rows: (start, end), x, ys: (y1, y2), state, title, identity } = bracket;
+    let BracketInput { hash, name, mutable, rows: (start, end), x, ys: (y1, y2), state, title, identity, column_ids } = bracket;
     let dy = (y2 - y1) / 5;
     let dx = BRACKET_DX;
     let data = RefLineData {
@@ -626,7 +631,7 @@ pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) ->
         dy,
         title: super::statement::serialize_plain(&title),
         rv: format!("{} data-rv-reference-span=\"{y1}:{y2}\"",
-            Rv::new(rv_attrs::BRACKET).state(state).var_for(hash, name).rows(start, end).identity(identity).attrs()),
+            Rv::new(rv_attrs::BRACKET).state(state).var_for(hash, name, column_ids).rows(start, end).identity(identity).attrs()),
     };
     let ends = [
         ((x as f64, y1 as f64), ((x + dx) as f64, (y1 + dy) as f64)),

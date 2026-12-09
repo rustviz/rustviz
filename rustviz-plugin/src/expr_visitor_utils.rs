@@ -139,57 +139,56 @@ impl BindingNames {
   }
 }
 
-thread_local! {
-  static BINDING_NAMES: std::cell::RefCell<HashMap<rustc_hir::def_id::LocalDefId, std::rc::Rc<BindingNames>>> =
-    std::cell::RefCell::new(HashMap::new());
+/// Per-compilation cache of `BindingNames` tables keyed by body `LocalDefId`.
+/// Owned by `RenderCtx` so compiler ids never outlive a compilation.
+#[derive(Default)]
+pub struct BindingNameCache {
+  tables: std::cell::RefCell<HashMap<rustc_hir::def_id::LocalDefId, std::rc::Rc<BindingNames>>>,
 }
 
-/// Compiler ids are meaningful only within one compilation. Keep this
-/// cache's lifetime inside the visitor, including when rendering unwinds.
-pub(crate) struct BindingNameSession;
-
-impl BindingNameSession {
-  pub(crate) fn begin() -> Self {
-    BINDING_NAMES.with(|c| c.borrow_mut().clear());
-    Self
+impl BindingNameCache {
+  #[cfg(test)]
+  pub fn new() -> Self {
+    Self::default()
   }
-}
 
-impl Drop for BindingNameSession {
-  fn drop(&mut self) {
-    BINDING_NAMES.with(|c| c.borrow_mut().clear());
+  /// The (cached) binding-name table of the fn body that `owner` owns.
+  pub fn binding_names(&self, tcx: &TyCtxt, owner: rustc_hir::OwnerId) -> std::rc::Rc<BindingNames> {
+    self.body_binding_names(tcx, owner.def_id)
   }
-}
 
-#[cfg(test)]
-mod binding_session_tests {
-  use super::*;
-
-  #[test]
-  fn compiler_ids_do_not_outlive_the_compilation() {
-    let insert = || BINDING_NAMES.with(|c| c.borrow_mut().insert(
-      rustc_hir::def_id::CRATE_DEF_ID, std::rc::Rc::new(BindingNames::default())));
-    insert();
-    let session = BindingNameSession::begin();
-    BINDING_NAMES.with(|c| assert!(c.borrow().is_empty()));
-    insert();
-    drop(session);
-    BINDING_NAMES.with(|c| assert!(c.borrow().is_empty()));
+  pub(crate) fn body_binding_names(&self, tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> std::rc::Rc<BindingNames> {
+    if let Some(t) = self.tables.borrow().get(&owner).cloned() {
+      return t;
+    }
+    let t = std::rc::Rc::new(collect_binding_names(tcx, owner, self));
+    self.tables.borrow_mut().insert(owner, t.clone());
+    t
   }
-}
 
-/// The (cached) binding-name table of the fn body that `owner` owns.
-pub fn binding_names(tcx: &TyCtxt, owner: rustc_hir::OwnerId) -> std::rc::Rc<BindingNames> {
-  body_binding_names(tcx, owner.def_id)
-}
-
-pub(crate) fn body_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> std::rc::Rc<BindingNames> {
-  if let Some(t) = BINDING_NAMES.with(|c| c.borrow().get(&owner).cloned()) {
-    return t;
+  /// Name (and `raps` key) of the local variable bound by the binding
+  /// pattern `hir_id`. Falls back to the identifier for a binding outside
+  /// the table (e.g. one inside a closure body).
+  pub fn binding_name(&self, tcx: &TyCtxt, hir_id: HirId) -> String {
+    self.body_binding_names(tcx, tcx.hir_enclosing_body_owner(hir_id))
+      .by_hir
+      .get(&hir_id)
+      .cloned()
+      .unwrap_or_else(|| tcx.hir_name(hir_id).as_str().to_owned())
   }
-  let t = std::rc::Rc::new(collect_binding_names(tcx, owner));
-  BINDING_NAMES.with(|c| c.borrow_mut().insert(owner, t.clone()));
-  t
+
+  /// Name to look up for the path `p`: the variable it refers to if it
+  /// names a local, its first segment otherwise.
+  pub fn path_name(&self, p: &Path, tcx: &TyCtxt) -> String {
+    match p.res {
+      Res::Local(hir_id) => self.binding_name(tcx, hir_id),
+      // A `static`'s column is named by its path (#690): `X`, or `a::X`
+      // for one in module `a`, so two statics called X in different
+      // modules get different columns.
+      Res::Def(rustc_hir::def::DefKind::Static { .. }, def_id) => tcx.def_path_str(def_id),
+      _ => tcx.hir_name(p.segments[0].hir_id).as_str().to_owned(),
+    }
+  }
 }
 
 /// `x`, `x₂`, `x₃`, …: the display name of the `n`th (1-based) variable
@@ -259,7 +258,7 @@ fn binding_scope(tcx: &TyCtxt, pat: HirId, body_span: Span) -> Option<(u32, u32)
   None
 }
 
-fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> BindingNames {
+fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cache: &BindingNameCache) -> BindingNames {
   use rustc_hir::intravisit::{self, Visitor};
 
   struct Binding {
@@ -372,7 +371,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
   if tcx.is_closure_like(owner.to_def_id()) {
     for cap in tcx.closure_captures(owner) {
       if cap.place.projections.is_empty() {
-        let name = binding_name(tcx, cap.get_root_variable());
+        let name = cache.binding_name(tcx, cap.get_root_variable());
         let (base, depth) = split_numbered_name(&name).unwrap_or((&name, 1));
         captured.insert(base.to_owned(), depth);
       }
@@ -473,27 +472,6 @@ impl ColumnKind {
     } else {
       ColumnKind::Owner
     }
-  }
-}
-
-/// Name (and `raps` key) of the local variable bound by the binding
-/// pattern `hir_id`. Falls back to the identifier for a binding outside
-/// the table (e.g. one inside a closure body).
-pub fn binding_name(tcx: &TyCtxt, hir_id: HirId) -> String {
-  body_binding_names(tcx, tcx.hir_enclosing_body_owner(hir_id)).by_hir.get(&hir_id).cloned()
-    .unwrap_or_else(|| tcx.hir_name(hir_id).as_str().to_owned())
-}
-
-/// Name to look up for the path `p`: the variable it refers to if it
-/// names a local, its first segment otherwise.
-pub fn path_name(p: &Path, tcx: &TyCtxt) -> String {
-  match p.res {
-    Res::Local(hir_id) => binding_name(tcx, hir_id),
-    // A `static`'s column is named by its path (#690): `X`, or `a::X`
-    // for one in module `a`, so two statics called X in different
-    // modules get different columns.
-    Res::Def(rustc_hir::def::DefKind::Static { .. }, def_id) => tcx.def_path_str(def_id),
-    _ => tcx.hir_name(p.segments[0].hir_id).as_str().to_owned(),
   }
 }
 
