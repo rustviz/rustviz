@@ -43641,27 +43641,13 @@ fn outer_borrow_ends_at_exit() {
 /// The `if` counterpart of `guard_that_assigns_a_reference_in_a_loop_is_refused`
 /// (#198, #281, #603): the lasting effects of a let-chain's condition
 /// that the else branch still can't be drawn with are refused, rather
-/// than drawn in the if branch only: a new reference copied from another
-/// reference (`r = q`: s's loan is then held by q and maybe by r, and
-/// its end on the else path is the later of their last uses, #1068),
-/// and `r = &s` in a loop's body. (A call's result, `r = first(&v)`,
-/// and references with several lenders are drawn since #1068.)
+/// than drawn in the if branch only: `r = &s` in a loop's body. (A
+/// call's result, `r = first(&v)`, and references with several lenders
+/// are drawn since #1068; a new reference copied from another one,
+/// `r = q`, since fubatch2: `fubatch2_lane_past_a_failed_test_names_every_referent`.)
 #[test]
 fn if_let_chain_lasting_effects_still_refused() {
     let cases = [
-        ("fn main() {\n\
-          \x20   let s = String::from(\"a\");\n\
-          \x20   let t = String::from(\"b\");\n\
-          \x20   let y = Some(1);\n\
-          \x20   let q = &s;\n\
-          \x20   let mut r = &t;\n\
-          \x20   if let Some(_n) = y && { r = q; r.len() > 3 } {\n\
-          \x20       println!(\"{}\", r);\n\
-          \x20   } else {\n\
-          \x20       println!(\"{}\", r);\n\
-          \x20   }\n\
-          }\n",
-         "`if let` chains that assign a new reference to a variable declared outside the condition (`r`, line 7)"),
         ("fn main() {\n\
           \x20   let s = String::from(\"a\");\n\
           \x20   let t = String::from(\"b\");\n\
@@ -74420,5 +74406,34 @@ fn fubatch1_line_below_a_loop_states_its_exit_paths() {
     for (id, tip, ..) in &below {
         assert!(tip.contains("The borrow checker keeps *words borrowed while target is in use"), "{id}: {tip}");
         assert!(!tip.contains("It holds no reference here"), "{id}: {tip}");
+    }
+}
+
+// fubatch2 item 1 (#1068): the lane on the path past a test that assigned
+// `r` a new reference and then turned out false names every referent the
+// paths that meet there bring, as the `guard_fail` mark does: the `else`
+// (or the arm after a failed guard) is also reached with `r = &t` (MIR:
+// the switch's `otherwise` edge and the failed test's edge both go to the
+// arm's first block). The arm whose test succeeded keeps its own referent.
+// `r = q` forms (a reborrow `&(*q)` in MIR) were refused before.
+#[test]
+fn fubatch2_lane_past_a_failed_test_names_every_referent() {
+    let cases: &[(&str, &str, &str, &str)] = &[
+        ("fubatch2_chain_ref_else_lane", "r@L8-9:branch_line:partial_privilege", "r can refer to s or t", "r is a shared reference to s"),
+        ("fubatch2_guard_ref_arm_lanes", "r@L6-7:branch_line:partial_privilege#2", "On the _ path: r holds an immutable reference; it can read the borrowed resource. r can refer to s or t", "r is a shared reference to s"),
+        ("fubatch2_guard_ref_arm_lanes", "r@L6-7:branch_line:partial_privilege", "r is a shared reference to s", "r can refer to s or t"),
+        ("fubatch2_chain_copies_ref_1068", "r@L9-10:branch_line:partial_privilege", "r can refer to s (reborrowed through *q) or t", "r is a shared reference to s"),
+        ("fubatch2_chain_copies_ref_1068", "r@L7-8:branch_line:partial_privilege", "r is a shared reference to s (reborrowed through *q)", " or t"),
+        ("fubatch2_guard_copies_ref_1068", "r@L7-8:branch_line:partial_privilege", "On the _ path: r holds an immutable reference; it can read the borrowed resource. r can refer to s (reborrowed through *q) or t", "r is a shared reference to s"),
+        ("fubatch2_chain_moves_mut_ref_1068", "r@L7-8:branch_line:full_privilege", "r is a mutable reference to s (reborrowed through *q)", " or t"),
+    ];
+    for (fixture, id, want, not) in cases {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let tip = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(*id))
+            .and_then(|n| tooltip_lines(&svg[n.range()]).into_iter().next().map(|l| l.join(" ")))
+            .unwrap_or_else(|| panic!("{fixture}: no {id} in {:#?}", timeline_tooltips(&svg)));
+        assert!(tip.contains(want), "{fixture} {id}: {tip}");
+        assert!(!tip.contains(not), "{fixture} {id}: {tip}");
     }
 }

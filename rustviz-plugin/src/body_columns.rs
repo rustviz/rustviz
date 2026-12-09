@@ -2589,24 +2589,24 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                     if matches!(e.kind, ExprKind::Closure(..)) {
                         return;
                     }
-                    if let ExprKind::Assign(lhs, rhs, _) = e.kind {
+                    if let ExprKind::Assign(lhs, _, _) = e.kind {
                         if let ExprKind::Path(QPath::Resolved(_, p)) = lhs.kind {
                             if let Res::Local(id) = p.res {
                                 if !self.local_decls.contains(&id) {
                                     let typeck = self.tcx.typeck(e.hir_id.owner);
-                                    if typeck.expr_ty(lhs).is_ref() {
-                                        let rhs_is_ref_var = matches!(
-                                            rhs.kind,
-                                            ExprKind::Path(QPath::Resolved(_, rp)) if matches!(rp.res, Res::Local(_))
+                                    // (A new reference copied from another one, `r = q`,
+                                    // is drawn since fubatch2 (#1068): the lane on the
+                                    // path past the failed test names every referent the
+                                    // paths that meet there bring. Inside a loop, where
+                                    // the loans come back round to the test, where they
+                                    // end isn't worked out: still refused.)
+                                    if self.in_loop && typeck.expr_ty(lhs).is_ref() {
+                                        let name = self.tcx.hir_name(id).to_string();
+                                        let line = span_to_line(&e.span, &self.tcx);
+                                        panic!(
+                                            "{} that assign a new reference to a variable declared outside the {} (`{}`, line {}) aren't supported yet",
+                                            self.kind, self.scope_label, name, line
                                         );
-                                        if self.in_loop || rhs_is_ref_var {
-                                            let name = self.tcx.hir_name(id).to_string();
-                                            let line = span_to_line(&e.span, &self.tcx);
-                                            panic!(
-                                                "{} that assign a new reference to a variable declared outside the {} (`{}`, line {}) aren't supported yet",
-                                                self.kind, self.scope_label, name, line
-                                            );
-                                        }
                                     }
                                 }
                             }

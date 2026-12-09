@@ -11420,10 +11420,16 @@ impl BodyModel {
         let observed_at = |cells: &BTreeMap<(Leg, usize), CellRef>, (leg, row): &(Leg, usize), cref: CellRef| {
             let parent = leg.parent();
             let branch = leg.0.last().map(|(b, _)| b);
-            let sibling = |(l, r): &(Leg, usize)| r == row && l != leg
-                && l.parent() == parent && l.0.last().map(|(b, _)| b) == branch;
+            let join = branch.and_then(|b| branch_joins.get(b));
+            // (fubatch2 item 1: a sibling arm that leaves for the same join
+            // on this row too; not one only entered here, the arm after a
+            // guard that turned out false on this row, whose path the arm
+            // that matched doesn't carry.)
+            let sibling = |((l, r), c): (&(Leg, usize), &CellRef)| r == row && l != leg
+                && l.parent() == parent && l.0.last().map(|(b, _)| b) == branch
+                && matches!(c, CellRef::Point(SegmentPoint::Edge { to, .. }) if Some(to) == join);
             match cref {
-                CellRef::Point(SegmentPoint::Edge { from, to }) if branch.and_then(|b| branch_joins.get(b)) == Some(&to) && !cells.keys().any(sibling) =>
+                CellRef::Point(SegmentPoint::Edge { from, to }) if join == Some(&to) && !cells.iter().any(sibling) =>
                     edge_value_location(body, from, to),
                 CellRef::Point(point) => point_location(body, point),
                 CellRef::Join(branch) => joins_at(branch),
@@ -11568,6 +11574,35 @@ impl BodyModel {
                     contents.insert(key.clone(), Some(targets));
                     model.alternative_stores.insert(key);
                 }
+            }
+            // (fubatch2 item 1, #1068: an arm whose code is entered by more
+            // than one path, an `else` reached both when a let-chain's
+            // pattern fails and after its later condition assigned `r = &s`
+            // and turned out false, or the arm after a failed guard: a row
+            // observed on one of those paths only, before they meet, leaves
+            // the lane holding what every path brings to where they meet,
+            // the next row's input, which that observation doesn't dominate.
+            // What the reference can refer to over the stroke is then any
+            // of theirs, as the failed test's mark says. Not where the next
+            // input is at or past the join of a branch the lane is an arm
+            // of: there the other paths are the sibling arms', which the
+            // arm's own lane doesn't carry.)
+            let dominators = body.basic_blocks.dominators();
+            let merged: Vec<((Leg, usize), Vec<rustc_middle::mir::Location>)> = contents.keys()
+                .filter(|(leg, _)| !leg.is_empty())
+                .filter_map(|key| {
+                    let (leg, row) = key;
+                    let points = observations.get(key)?;
+                    let (_, next) = model.cell_before.range((leg.clone(), row + 1)..=(leg.clone(), usize::MAX)).next()?;
+                    let next = point_location(body, *next)?;
+                    let past_join = leg.0.iter().filter_map(|(b, _)| branch_joins.get(b)).any(|join| join.dominates(next, dominators));
+                    (!past_join && !points.is_empty() && !points.iter().all(|p| p.dominates(next, dominators)))
+                        .then(|| (key.clone(), points.iter().copied().chain([next]).collect()))
+                })
+                .collect();
+            for (key, points) in merged {
+                if !matches!(contents.get(&key), Some(Some(_))) || model.alternative_stores.contains(&key) { continue; }
+                if let (Ok(targets), _, _) = resolve(&points) { contents.insert(key, Some(targets)); }
             }
             model.contents = contents;
         }
