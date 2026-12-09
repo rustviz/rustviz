@@ -246,6 +246,11 @@ fn drop_repeated_sentences(notes: &mut Vec<Statement>) {
 }
 
 fn guard_edge(a: &Statement, b: &Statement) -> Option<String> {
+    // (txfix2: the same effect on a guarded arm's path and on its guard's
+    // false path, the guard's temporary dropped on each edge out of it.)
+    if let ([PathQualifier::Arm { plain, .. }], [q]) = (a.qualifiers.as_slice(), b.qualifiers.as_slice()) {
+        if q.guard_false_arm() == Some(plain.as_str()) && !b.suffix_qualifier { return q.guard_false_test().map(str::to_owned); }
+    }
     if !a.qualifiers.is_empty() || a.suffix_qualifier || b.suffix_qualifier || !matches!(a.kind, StmtKind::NoLongerBorrowed { .. }) { return None; }
     match b.qualifiers.as_slice() { [q] => q.guard_false_test().map(str::to_owned), _ => None }
 }
@@ -264,7 +269,8 @@ fn merge_paths(notes: &mut Vec<Statement>) {
                 prev.qualifiers.clear();
                 prev.suffix_qualifier = false;
                 let base = no_period(&render_clauses(&prev.clauses)).to_owned();
-                prev.clauses = vec![Clause::new(format!("{base} on either path out of the guard {test}."))];
+                let guard = if test.is_empty() { "the guard".to_owned() } else { format!("the guard {test}") };
+                prev.clauses = vec![Clause::new(format!("{base} on either path out of {guard}."))];
                 continue;
             }
             if prev.qualifier_key() != note.qualifier_key() && prev.suffix_qualifier {

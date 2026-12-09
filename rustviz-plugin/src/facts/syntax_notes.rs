@@ -952,17 +952,29 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 _ => None,
             }
         };
-        let place = operand
-            .and_then(|_| self.tcx.sess.source_map().span_to_snippet(arg.span).ok())
-            .map(|p| {
-                root_column
-                    .as_deref()
-                    .map_or_else(|| p.clone(), |c| crate::facts::call_wording::with_column_root(&p, c))
-            });
+        let snippet = |e: &Expr<'_>| {
+            operand
+                .and_then(|_| self.tcx.sess.source_map().span_to_snippet(e.span).ok())
+                .map(|p| {
+                    root_column
+                        .as_deref()
+                        .map_or_else(|| p.clone(), |c| crate::facts::call_wording::with_column_root(&p, c))
+                })
+        };
+        // txfix2: an operand that is itself a borrow the student wrote
+        // (`println!("{}", &s)`): the loan of `s` is that `&s`'s, and the
+        // macro is handed the reference. Its place is the place `&s`
+        // borrows; the written expression is kept to name the reference.
+        let (place, written) = match arg.kind {
+            ExprKind::AddrOf(hir::BorrowKind::Ref, m, referent) => {
+                (snippet(referent), snippet(arg).map(|w| (w, m.is_mut())))
+            }
+            _ => (snippet(arg), None),
+        };
         let implicit = if formatting {
-            ImplicitRef::FormatArg { place }
+            ImplicitRef::FormatArg { place, written }
         } else {
-            ImplicitRef::MacroArg { place }
+            ImplicitRef::MacroArg { place, written }
         };
         let mut ings = vec![
             SyntaxIngredient::Macro(macro_name),
@@ -1111,6 +1123,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                             {
                                 let implicit = ImplicitRef::MacroArg {
                                     place: self.operand_label(expr, 0, recv),
+                                    written: None,
                                 };
                                 self.emit(
                                     place,

@@ -892,10 +892,14 @@ pub enum ImplicitRef {
     /// Written (`f(&s)`, `(&s).len()`), or the argument already is a
     /// reference (`r.len()` with `r: &String`).
     No,
-    /// A shared or mutable borrow supplied by a macro expansion.
-    MacroArg { place: Option<String> },
-    /// The compiler lowered this borrow as a formatting argument.
-    FormatArg { place: Option<String> },
+    /// A shared or mutable borrow supplied by a macro expansion. `written`:
+    /// the operand the student wrote is itself a borrow expression
+    /// (`assert_eq!(&a, &b)`), its source text and whether it is `&mut`;
+    /// `place` is then the place that expression borrows.
+    MacroArg { place: Option<String>, written: Option<(String, bool)> },
+    /// The compiler lowered this borrow as a formatting argument (`written`
+    /// as for `MacroArg`: `println!("{}", &s)`).
+    FormatArg { place: Option<String>, written: Option<(String, bool)> },
     /// A closure argument captures this place by reference.
     Capture { place: String, unique: bool, interior_mut: bool },
     /// A method receiver, with or without an implicit borrow: `s.len()` is

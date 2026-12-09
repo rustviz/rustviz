@@ -4551,11 +4551,19 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                 let how = if *unique { "unique immutable reference" } else if mutable { "mutable reference" } else { "reference" };
                 let access = if *interior_mut && !mutable && !unique { ". Its contents can change even through a shared borrow" } else { "" };
                 vec![Clause::new(format!("{fn_subject} captures {} by {how}{alt_suffix}{access}{tail_suffix}", styled_name_html(place)))]
-            } else if let ImplicitRef::MacroArg { place } | ImplicitRef::FormatArg { place } = implicit {
+            } else if let ImplicitRef::MacroArg { place, written } | ImplicitRef::FormatArg { place, written } = implicit {
                 let purpose = if matches!(implicit, ImplicitRef::FormatArg { .. }) { " for formatting" } else { "" };
                 let operand = place.as_deref().map(styled_name_html).unwrap_or_else(|| "its argument".into());
                 let kept = if place.is_some() { format!("{operand} isn't moved") } else { "the borrow doesn't move the argument".into() };
-                vec![Clause::new(format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}, so {kept}{tail_suffix}"))]
+                match (written, place) {
+                    // (txfix2: the operand is a borrow the student wrote, `&s`:
+                    // the macro is handed that reference; nothing implicit.)
+                    (Some((w, m)), Some(_)) => {
+                        let how = if *m { "mutable" } else { "shared" };
+                        vec![Clause::new(format!("The {how} reference {} is passed to {styled_fn_name}{purpose}{alt_suffix}, so {kept}{tail_suffix}", styled_name_html(w)))]
+                    }
+                    _ => vec![Clause::new(format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}, so {kept}{tail_suffix}"))],
+                }
             } else if let ImplicitRef::Comparison { place } | ImplicitRef::Receiver { place, .. } = implicit {
                 if matches!(implicit, ImplicitRef::Receiver { .. }) && from_variable.is_ref()
                     && !of_ref_var && place.as_deref() == Some(&format!("*{}", from_variable.name())) {

@@ -2072,6 +2072,13 @@ pub(crate) struct Routes {
     /// without passing their `StorageLive`. They go out of scope at the end
     /// of each pass that gets that far.
     pub pass_locals_partial: BTreeSet<Local>,
+    /// txfix2: for a location and a binding, whether the binding's
+    /// `StorageDead` that the location falls through to (no branch or call
+    /// between; the location itself, or a scope end's `Drop` before it)
+    /// ends a pass: only scope ends follow it up to the loop's back edge. A
+    /// binding's other storage ends, on an edge that leaves the loop (a
+    /// `while let` chain's later part that turns out false), end no pass.
+    pub pass_deads: BTreeMap<(Location, Local), bool>,
     /// Per leaving arm (leg label) whose written exits are all `break`s or
     /// `continue`s, the spans of the loops and blocks they leave.
     pub break_targets: BTreeMap<Leg, Vec<rustc_span::Span>>,
@@ -5795,6 +5802,10 @@ pub(crate) struct BodyModel {
     /// D33: those some pass doesn't create (`Routes::pass_locals_partial`).
     #[serde(skip)]
     pub pass_locals_partial: BTreeSet<Local>,
+    /// txfix2: binding storage ends and whether each ends a pass
+    /// (`Routes::pass_deads`).
+    #[serde(skip)]
+    pub pass_deads: BTreeMap<(Location, Local), bool>,
     pub first_line: usize,
     pub last_line: usize,
     #[serde(serialize_with = "serialize_display_places")]
@@ -10670,10 +10681,11 @@ impl BodyModel {
                 Sk::Assign(b) => matches!(&b.1, Rvalue::Use(rustc_middle::mir::Operand::Constant(c)) if c.const_.ty().is_unit()),
                 _ => false,
             });
+            let mut deads: BTreeMap<Location, (Local, bool)> = BTreeMap::new();
             for (dead_bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| runs.contains(b) && !d.is_cleanup) {
                 for (at, st) in data.statements.iter().enumerate() {
                     let Sk::StorageDead(l) = st.kind else { continue };
-                    if !routes.bindings.contains(&l) || routes.pass_locals.contains(&l) { continue; }
+                    if !routes.bindings.contains(&l) { continue; }
                     let Some(live) = lives.get(&l) else { continue };
                     // (Walk to the back edge, through scope ends only.)
                     let mut ends: Vec<(BasicBlock, BasicBlock)> = Vec::new();
@@ -10694,8 +10706,12 @@ impl BodyModel {
                         else if body.basic_blocks[next].is_cleanup || !seen.insert(next) { continue; }
                         else { stack.push(next); }
                     }
-                    if ok && !ends.is_empty() && live.iter().all(|lb| ends.iter().all(|(e, _)| doms.dominates(*lb, *e))) {
-                        routes.pass_locals.insert(l);
+                    let ends_pass = ok && !ends.is_empty() && live.iter().all(|lb| ends.iter().all(|(e, _)| doms.dominates(*lb, *e)));
+                    deads.insert(Location { block: dead_bb, statement_index: at }, (l, ends_pass));
+                    if ends_pass {
+                        // (Each local's pass is judged once, at its first
+                        // pass-ending storage end.)
+                        if !routes.pass_locals.insert(l) { continue; }
                         // D33: does every pass create l? A pass ends at a back
                         // edge of the loop's head, or leaves the loop through
                         // a written exit; one that gets there without passing
@@ -10732,6 +10748,30 @@ impl BodyModel {
                             leaves_by_exit || sources.iter().any(|b| !created(*b))
                         });
                         if partial { routes.pass_locals_partial.insert(l); }
+                    }
+                }
+            }
+            // txfix2: each location that falls through (no branch, no call)
+            // to a binding's judged storage end gets that end's verdict for
+            // that binding: a scope end's `Drop` before its `StorageDead`.
+            for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| runs.contains(b) && !d.is_cleanup) {
+                for idx in 0..=data.statements.len() {
+                    let (mut block, mut from) = (bb, idx);
+                    let mut seen: BTreeSet<BasicBlock> = BTreeSet::new();
+                    loop {
+                        let blk = &body.basic_blocks[block];
+                        for at in from..blk.statements.len() {
+                            if let Some(&(l, ends)) = deads.get(&Location { block, statement_index: at }) {
+                                routes.pass_deads.entry((Location { block: bb, statement_index: idx }, l)).or_insert(ends);
+                            }
+                        }
+                        let next = match &blk.terminator().kind {
+                            TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => *target,
+                            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => *real_target,
+                            _ => break,
+                        };
+                        if body.basic_blocks[next].is_cleanup || !seen.insert(next) || seen.len() > 16 { break; }
+                        (block, from) = (next, 0);
                     }
                 }
             }
@@ -12292,7 +12332,7 @@ impl BodyModel {
                 .map(|&l| (l, crate::ty_notes::drop_note(tcx, body.local_decls[l].ty)))
                 .filter(|(_, note)| !note.is_empty())
                 .collect(),
-            drop_records, calls, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
+            drop_records, calls, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(),

@@ -73783,3 +73783,110 @@ fn s4fix1_class5_one_offs_guard_else_if_try_and_deref_receiver() {
         "false `slot is passed to len` without `**`: {deref_tips:#?}"
     );
 }
+
+/// txfix2 (class 1): a column that draws two same-name bindings (#696's
+/// reused `a`) asks whether the binding is bound on a path of the one whose
+/// scope ends there. `a` of `if let Some(a) = p && n > 0` is bound on the
+/// `else` path only when `p` matched; when `p` is `None` it never exists.
+#[test]
+fn txfix2_class1_reused_name_scope_end_only_where_bound() {
+    let tips = timeline_tooltips(&run_with_local_backend("edition2024/if_let_chain_reused_name").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "On the If path and the path where p matches Some(a) and a later part of the condition is false: a goes out of scope. Its resource is dropped."),
+        "missing bound-path scope end for the chain's `a`: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("On the Else and If paths: a goes out of scope")),
+        "false Else-path scope end (p is None there, a never bound): {tips:#?}"
+    );
+}
+
+/// txfix2 (class 2): in `while let Some(a) = v.pop() && c`, a false `c`
+/// leaves the loop: `a` goes out of scope once, as the loop ends, not "at
+/// the end of each pass". The pass's own end keeps D31's wording.
+#[test]
+fn txfix2_class2_while_chain_false_part_ends_no_pass() {
+    let tips = timeline_tooltips(&run_with_local_backend("edition2024/chain_field_write_returns_1349").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "If v.pop() matches Some(a) and a later part of the condition is false: a goes out of scope. No resource is dropped: its value was moved to r.name at L20."),
+        "missing loop-exit scope end of `a`: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("a later part of the condition is false: a goes out of scope at the end of each pass")),
+        "false per-pass scope end on the path that leaves the loop: {tips:#?}"
+    );
+    let tips = timeline_tooltips(&run_with_local_backend("edition2024/while_let_chain").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "If v.pop() matches Some(t) and a later part of the condition is false: t goes out of scope."),
+        "missing loop-exit scope end of `t`: {tips:#?}"
+    );
+    assert!(
+        tips.iter().any(|t| t == "t goes out of scope at the end of each pass; nothing is dropped."),
+        "missing per-pass scope end of `t` on the body's path: {tips:#?}"
+    );
+}
+
+/// txfix2 (class 3): an operand the student wrote as a borrow
+/// (`println!("{}", &s)`, `assert_eq!(refs[0], &b)`) is already a
+/// reference: the macro is handed it. Nothing borrows `&s` implicitly, and
+/// "`&s` isn't moved" says nothing (`&String` is `Copy`); `s` isn't moved.
+#[test]
+fn txfix2_class3_explicit_borrow_operand_of_a_macro() {
+    let tips = timeline_tooltips(&run_with_local_backend("if_borrow_in_body").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "s's resource is immutably borrowed by println!; s is read-only while the borrow is live. The shared reference &s is passed to println! for formatting, so s isn't moved."),
+        "missing explicit-reference formatting sentence on s's dot: {tips:#?}"
+    );
+    assert!(
+        tips.iter().any(|t| t == "The shared reference &s is passed to println! for formatting, so s isn't moved"),
+        "missing explicit-reference call note: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("borrows &s") || t.contains("&s isn't moved")),
+        "false implicit borrow of `&s`: {tips:#?}"
+    );
+    let tips = timeline_tooltips(&run_with_local_backend("holder_occupancy_q_occ").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "The shared reference &b is passed to assert_eq!, so b isn't moved"),
+        "missing explicit-reference assert_eq! note: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("borrows &b") || t.contains("&b isn't moved")),
+        "false implicit borrow of `&b`: {tips:#?}"
+    );
+}
+
+/// txfix2 (class 4): `Some(ref x) if x.is_empty() => take(x)`: the guard's
+/// read is x's last use only when the guard is false (then `_` runs); when
+/// it holds, `take(x)` uses x again.
+#[test]
+fn txfix2_class4_guard_last_use_on_guard_false_path() {
+    let tips = timeline_tooltips(&run_with_local_backend("p4_note_review").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "If the guard x.is_empty() is false: This is the last use of this reference in x on this path."),
+        "missing guard-false last use of x: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("This is the last use of this reference in x on this path (on the Some(ref x) if x.is_empty() path)")),
+        "false last use of x on the guard's true path (take(x) follows): {tips:#?}"
+    );
+}
+
+/// txfix2 (class 6, #1167): a guard's temporary is dropped on both edges
+/// out of the guard (MIR drops it on the true and on the false edge).
+#[test]
+fn txfix2_class6_guard_temporary_dropped_on_either_path() {
+    let tips = timeline_tooltips(&run_with_local_backend("match_guard_temporary_1167").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "(temporary), the temporary created by x.to_string(), is dropped here on either path out of the guard x.to_string().len() > 1."),
+        "missing either-path drop of the guard's temporary: {tips:#?}"
+    );
+    assert!(
+        tips.iter().any(|t| t == "(temporary), the temporary created by s.to_uppercase(), is dropped here on either path out of the guard."),
+        "missing either-path drop of the long guard's temporary: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("the temporary created by x.to_string(), is dropped here (on the Some(x) if x.to_string().len() > 1 path)")),
+        "drop of the guard's temporary stated only for the guard-true path: {tips:#?}"
+    );
+}

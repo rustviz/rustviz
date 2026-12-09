@@ -53,7 +53,10 @@ impl NoElseKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PhraseKind {
     EarlyReturn { site: String, on_path: bool },
-    GuardFalse { test: String },
+    /// `arm`: the guarded arm's label, when the qualifier is that arm's
+    /// guard turning out false (txfix2: the same effect on that arm's path
+    /// is then on either path out of the guard).
+    GuardFalse { test: String, arm: Option<String> },
     ChainTest,
     BranchOn,
     Other,
@@ -101,7 +104,12 @@ impl PathQualifier {
         PathQualifier::Phrase { plain_key: format!("early-return:{site}"), text: text.into(), comma, kind: PhraseKind::EarlyReturn { site, on_path } }
     }
     pub(crate) fn guard_false(test: String) -> Self {
-        PathQualifier::Phrase { text: format!("If the guard {test} is false"), plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test } }
+        PathQualifier::Phrase { text: format!("If the guard {test} is false"), plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test, arm: None } }
+    }
+    /// `test` empty: a guard too long to quote ("If the guard is false").
+    pub(crate) fn guard_false_of_arm(test: String, arm: Option<String>) -> Self {
+        let text = if test.is_empty() { "If the guard is false".to_owned() } else { format!("If the guard {test} is false") };
+        PathQualifier::Phrase { text, plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test, arm } }
     }
     pub(crate) fn chain_test(text: String, plain_key: String) -> Self {
         PathQualifier::Phrase { text, plain_key, comma: false, kind: PhraseKind::ChainTest }
@@ -125,7 +133,11 @@ impl PathQualifier {
         matches!(self, PathQualifier::Arm { .. } | PathQualifier::NoElse(_) | PathQualifier::Phrase { kind: PhraseKind::BranchOn | PhraseKind::EarlyReturn { on_path: true, .. }, .. })
     }
     pub(crate) fn guard_false_test(&self) -> Option<&str> {
-        match self { PathQualifier::Phrase { kind: PhraseKind::GuardFalse { test }, .. } => Some(test), _ => None }
+        match self { PathQualifier::Phrase { kind: PhraseKind::GuardFalse { test, .. }, .. } => Some(test), _ => None }
+    }
+    /// The guarded arm whose guard this qualifier says turned out false.
+    pub(crate) fn guard_false_arm(&self) -> Option<&str> {
+        match self { PathQualifier::Phrase { kind: PhraseKind::GuardFalse { arm: Some(arm), .. }, .. } => Some(arm), _ => None }
     }
     pub(crate) fn is_chain_test(&self) -> bool { matches!(self, PathQualifier::Phrase { kind: PhraseKind::ChainTest, .. }) }
 }
