@@ -11044,16 +11044,28 @@ impl<'a> Ctx<'a> {
     /// K10: Some(whether it surely owns a heap allocation) for a Box column.
     /// bkfix3 (m_15): the column of the binding a field column is part of
     /// (`s` for `s.items`), when the field is stored in that binding itself
-    /// (no `*` on the way): the field lives exactly as long as the binding,
-    /// and is dropped as part of it.
+    /// or in the heap data of a `Box` it owns (`b.tag` of a `Box<T>`), never
+    /// behind a reference: the field lives as long as the binding, and is
+    /// dropped as part of it. (A column several bindings draw needs one name
+    /// for all of them.)
     fn binding_of_field(&self) -> Option<String> {
+        use crate::facts::schema::EndProjection;
         if !self.rap.is_member() { return None; }
-        let places = self.column_key().places;
-        let first = places.first()?;
-        if places.iter().any(|p| p.local != first.local || p.projection.is_empty()
-            || p.projection.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Deref))) { return None; }
-        let parent = self.table.column_name(self.body.function, &PlaceId::local(first.local))?;
-        (parent != self.rap.name()).then(|| parent.to_owned())
+        let mut parent: Option<&str> = None;
+        for p in self.column_key().places {
+            let root = PlaceId::local(p.local);
+            let own = match p.projection.split_first() {
+                None => return None,
+                Some((EndProjection::Deref, rest)) => !rest.is_empty() && !rest.iter().any(|e| matches!(e, EndProjection::Deref))
+                    && self.table.is_box(self.body.function, std::slice::from_ref(&root)),
+                Some(_) => !p.projection.iter().any(|e| matches!(e, EndProjection::Deref)),
+            };
+            if !own { return None; }
+            let name = self.table.column_name(self.body.function, &root)?;
+            if parent.is_some_and(|n| n != name) { return None; }
+            parent = Some(name);
+        }
+        parent.filter(|n| *n != self.rap.name()).map(str::to_owned)
     }
 
     fn boxed_allocation(&self) -> Option<bool> {
@@ -15856,13 +15868,10 @@ impl<'a> Ctx<'a> {
                     matches!(i, crate::facts::ScopeInput::Normal { effect, .. } if effect.at == at)))
                     && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
                     && !o.drops.iter().any(|d| d.at_reassign) && !o.reassigned_value));
-            // (bkfix3, m_15: a field doesn't leave scope on its own: it goes
-            // with the binding it is part of, `s.items` with `s`.)
+            // (bkfix3, m_15: a field's resource is dropped as part of the
+            // binding it is in, one drop with it, not a second one after it.)
             let part_of = if is_temp || temp_creator.is_some() { None } else { self.binding_of_field() };
-            let base = match &part_of {
-                Some(parent) => format!("{} goes out of scope with {}", styled_name_html(name), styled_name_html(parent)),
-                None => hm::scope_end_lead(name, temp_creator, false),
-            };
+            let base = hm::scope_end_lead(name, temp_creator, false);
             let bare_scope_kind = if !is_temp && temp_creator.is_none() {
                 StmtKind::GoesOutOfScope { holder: name.clone() }
             } else { StmtKind::Plain };
@@ -16682,11 +16691,7 @@ impl<'a> Ctx<'a> {
             && self.boundary_locals(b).iter().any(|l| self.body.model.pass_locals.contains(l))
             && self.ends_pass(b)
         {
-            // (bkfix3: a field column's, with the binding it is part of.)
-            let head = match self.binding_of_field() {
-                Some(parent) => format!("{n} goes out of scope with {}", styled_name_html(&parent)),
-                None => format!("{n} goes out of scope"),
-            };
+            let head = format!("{n} goes out of scope");
             // (D33: a pass that skips its declaration, past a `continue` or
             // `break` guard, never creates it.)
             let pass = if self.boundary_locals(b).iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
@@ -16697,11 +16702,11 @@ impl<'a> Ctx<'a> {
             if let Some(i) = lines.iter().position(|l| l.strip_prefix(head.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))) {
                 let rest = &lines[i][head.len()..];
                 let rest = if rest.is_empty() && nothing { "; nothing is dropped" } else { rest };
-                let updated = format!("{head} at the end of {pass}{rest}");
+                let updated = format!("{n} goes out of scope at the end of {pass}{rest}");
                 if let Some(first) = metas[i].clauses.first_mut() {
                     if let Some(tail) = first.text.strip_prefix(head.as_str()) {
                         let tail = if tail.is_empty() && nothing { "; nothing is dropped" } else { tail };
-                        first.text = format!("{head} at the end of {pass}{tail}");
+                        first.text = format!("{n} goes out of scope at the end of {pass}{tail}");
                     }
                 }
                 lines[i] = updated;

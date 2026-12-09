@@ -74183,16 +74183,16 @@ fn bkfix3_item5_captured_value_dropped_with_its_closure() {
         "kept is returned by the closure, not dropped with it: {tips:#?}");
 }
 
-/// bkfix3 item 6 (Book m_15): a field column ends with the binding it is
-/// part of: `s.items` is dropped as part of `s`, one drop, not a second
-/// one after s's.
+/// bkfix3 item 6 (Book m_15): a field column's resource is dropped as part
+/// of the binding it is in: `s.items` with `s`, one drop, not a second one
+/// after s's.
 #[test]
-fn bkfix3_item6_field_column_ends_with_its_binding() {
+fn bkfix3_item6_field_dropped_as_part_of_its_binding() {
     let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
     for want in [
-        "s.items goes out of scope with s. Its resource is dropped as part of s.",
-        "s.label goes out of scope with s. Its resource is dropped as part of s.",
-        "t.items goes out of scope with t. Its resource is dropped as part of t.",
+        "s.items goes out of scope. Its resource is dropped as part of s.",
+        "s.label goes out of scope. Its resource is dropped as part of s.",
+        "t.items goes out of scope. Its resource is dropped as part of t.",
     ] {
         assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
     }

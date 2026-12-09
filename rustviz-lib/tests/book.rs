@@ -1795,7 +1795,7 @@ const BOOK: &[Snippet] = &[
             "s is passed to push by mutable reference (as self, implicitly borrowed). push may read or write it",
             "s.items is passed to len by shared reference (as self, implicitly borrowed). len may read it",
             // (bkfix3: one drop, s's, not a second one)
-            "s.items goes out of scope with s. Its resource is dropped as part of s.",
+            "s.items goes out of scope. Its resource is dropped as part of s.",
         ],
         must_not_contain: &["self is the owner of the resource", "s.items goes out of scope. Its resource is dropped."],
         ..E
