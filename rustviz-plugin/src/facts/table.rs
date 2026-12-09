@@ -1740,6 +1740,7 @@ mod tests {
                 reserved_uses: None,
                 reserved_repoint: None,
                 through_raw: false,
+                to_raw_ptr: false,
                 through: None,
                 holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
                 initial_holder: Some(PlaceId::local(Local::from_usize(2))),

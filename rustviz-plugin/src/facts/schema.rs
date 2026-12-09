@@ -1425,6 +1425,11 @@ pub struct LoanInfo {
     /// dereference (`&*p`): borrowck tracks no conflict with the pointer.
     #[serde(skip)]
     pub(crate) through_raw: bool,
+    /// The temporary reference loan is coerced to a raw pointer (`*const T` /
+    /// `*mut T`) for a call parameter (e.g. `std::ptr::eq(x, &a)`, `raw(&place)`).
+    /// The borrow ends at the coercion; the call receives a raw address, not a borrow.
+    #[serde(skip)]
+    pub(crate) to_raw_ptr: bool,
     /// The reference the place is reached through (`r` for `&mut *r`,
     /// i.e. a reborrow): the presentation says "through r".
     pub through: Option<String>,

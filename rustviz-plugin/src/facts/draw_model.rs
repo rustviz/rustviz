@@ -1177,6 +1177,7 @@ pub(crate) struct CallInfo {
     pub macro_def: Option<rustc_hir::def_id::DefId>,
     pub empty_closure_args: bool,
     pub callable_place: Option<PlaceId>,
+    pub is_cell_get: bool,
 }
 
 /// Identity of an arrow endpoint within its compiler body. Labels are kept
@@ -2301,7 +2302,19 @@ pub(crate) fn operand_names<'tcx>(
     }
     let provenance = flow.flow.value(place, at, flow.stop());
     let Some(all) = provenance.complete() else { return Vec::new() };
-    let named = |p: &Place<'tcx>| facts.bindings.locals.get(&p.local).map(|n| (Endpoint::Place(PlaceId::local(p.local)), n.clone()));
+    let named = |p: &Place<'tcx>| {
+        let pid = PlaceId::new(tcx, *p);
+        // When borrowing through a struct's own reference field (`*p.r` ->
+        // `p.r`), attach the borrow to that drawn reference column rather than
+        // stripping `.r` and blaming the parent struct `p`.
+        facts.drawn_column(&pid)
+            .filter(|col| !col.place.projection.is_empty()
+                && col.value_type.reference.is_some()
+                && !col.place.projection.contains(&super::schema::EndProjection::Deref)
+                && pid.projection.get(col.place.projection.len()) == Some(&super::schema::EndProjection::Deref))
+            .map(|col| (Endpoint::Place(col.place.clone()), col.name.clone()))
+            .or_else(|| facts.bindings.locals.get(&p.local).map(|n| (Endpoint::Place(PlaceId::local(p.local)), n.clone())))
+    };
     // (A reborrow of another kind through a temporary reference, `&mut a`
     // passed where `&` is expected, is the compiler's coercion: the written
     // borrow is its own fact.)
@@ -2515,6 +2528,7 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
 pub(crate) fn operator_phrase_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
     let TerminatorKind::Call { func, fn_span, .. } = &body.basic_blocks.get(at.block)?.terminator.as_ref()?.kind else { return None };
     let (def, _) = func.const_fn_def()?;
+    if call_protocol(tcx, func) == Some("closure-call") { return None; }
     let method = tcx.item_name(def).to_string();
     let Some(expression) = operator_expression_at(tcx, body, at) else {
         // (A string pattern, `match s { "a" => .. }`, compares with `==`'s
@@ -2569,6 +2583,7 @@ pub(crate) fn operator_borrower_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, h
     if call_at.statement_index != data.statements.len() { return None; }
     let TerminatorKind::Call { func, fn_span, .. } = &data.terminator().kind else { return None };
     let (def, _) = func.const_fn_def()?;
+    if call_protocol(tcx, func) == Some("closure-call") { return None; }
     let method = tcx.item_name(def).to_string();
     let trait_path = tcx.trait_of_assoc(def).map(|t| tcx.def_path_str(t))?;
     let operator = ["ops::", "cmp::PartialEq", "cmp::PartialOrd"].iter()
@@ -6644,7 +6659,7 @@ fn staged_operand_call<'tcx>(body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelF
 /// student wrote, `f(1)`): the column of its receiver, through the
 /// reference MIR passes to `Fn::call` / `FnMut::call_mut`.
 fn callable_column<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
-    flow: &ModelFlow<'_, 'tcx>, at: rustc_middle::mir::Location) -> Option<(String, PlaceId)> {
+    flow: &ModelFlow<'_, 'tcx>, at: rustc_middle::mir::Location) -> Option<(String, PlaceId, bool)> {
     let TerminatorKind::Call { args, .. } = &body[at.block].terminator().kind else { return None };
     let value = flow.value(args.first()?.node.place()?, at)?;
     let place = match value.origin {
@@ -6657,7 +6672,7 @@ fn callable_column<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts
     };
     let pid = PlaceId::new(tcx, place);
     let col = facts.column(&pid)?;
-    Some((col.name.clone(), col.place.clone()))
+    Some((col.name.clone(), col.place.clone(), col.place == pid))
 }
 
 /// D13/T2: the protocol a statement belongs to when the compiler wrote it
@@ -7845,7 +7860,13 @@ impl BodyModel {
                                 rustc_hir::ExprKind::MethodCall(seg, ..) => return Some(seg.ident.to_string()),
                                 rustc_hir::ExprKind::Call(callee, _) => {
                                     if let Ok(t) = sm.span_to_snippet(callee.span) {
-                                        return Some(without_generic_args(t.trim()));
+                                        let mut s = t.trim();
+                                        if !matches!(callee.kind, rustc_hir::ExprKind::Closure(_)) {
+                                            while let Some(inner) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
+                                                s = inner.trim();
+                                            }
+                                        }
+                                        return Some(without_generic_args(s));
                                     }
                                 }
                                 _ => {}
@@ -7860,11 +7881,11 @@ impl BodyModel {
                 };
                 let protocol = occurrence_protocol(tcx, body, at);
                 let callable_col = (protocol == Some("closure-call")).then(|| callable_column(tcx, body, facts, &flow, at)).flatten();
-                let callable_place = callable_col.as_ref().filter(|(_, p)| p.projection.is_empty()).map(|(_, p)| p.clone());
+                let callable_place = callable_col.as_ref().filter(|(_, _, exact)| *exact).map(|(_, p, _)| p.clone());
                 let raw_name = if protocol == Some("for-loop") {
                     callee.map(|def| tcx.item_name(def).to_string()).or_else(|| callee_name(tcx, func, *fn_span))
                 } else if protocol == Some("closure-call") {
-                    callable_col.as_ref().filter(|(_, p)| p.projection.is_empty()).map(|(n, _)| n.clone())
+                    callable_col.as_ref().filter(|(_, _, exact)| *exact).map(|(n, _, _)| n.clone())
                         .or_else(indirect_name)
                         .or_else(|| callee_name(tcx, func, *fn_span))
                 } else {
@@ -7876,6 +7897,13 @@ impl BodyModel {
                     let kind = super::semantics::CallKind::of(tcx, func);
                     let empty_closure_args = protocol == Some("closure-call") && args.get(1).is_some_and(|a| {
                         matches!(a.node.ty(body, tcx).kind(), rustc_middle::ty::TyKind::Tuple(ts) if ts.is_empty())
+                    });
+                    let is_cell_get = callee.is_some_and(|def| {
+                        tcx.opt_item_name(def).is_some_and(|n| n.as_str() == "get")
+                            && tcx.impl_of_assoc(def)
+                                .and_then(|impl_id| tcx.type_of(impl_id).skip_binder().ty_adt_def())
+                                .is_some_and(|adt| tcx.is_diagnostic_item(rustc_span::Symbol::intern("Cell"), adt.did())
+                                    || tcx.def_path_str(adt.did()) == "core::cell::Cell")
                     });
                     // Index/IndexMut and compound-assignment calls (`+=`, etc.) are named by
                     // their construct (`the indexing v[0]`, `The compound assignment total += x`)
@@ -7895,16 +7923,16 @@ impl BodyModel {
                         macro_site_at.insert(at, canonical);
                         calls.entry(canonical).or_insert(CallInfo {
                             callee: None, name: name.clone(), kind: super::semantics::CallKind::Unknown,
-                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
+                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None, is_cell_get: false,
                         });
                         if at != canonical {
                             calls.insert(at, CallInfo {
-                                callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
+                                callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place, is_cell_get,
                             });
                         }
                     } else {
                         calls.insert(at, CallInfo {
-                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
+                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place, is_cell_get,
                         });
                     }
                 }
@@ -7940,7 +7968,7 @@ impl BodyModel {
                         macro_site_at.insert(loc, canonical);
                         calls.entry(canonical).or_insert(CallInfo {
                             callee: None, name, kind: super::semantics::CallKind::Unknown,
-                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
+                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None, is_cell_get: false,
                         });
                     }
                 }
@@ -9242,7 +9270,7 @@ impl BodyModel {
                 if let Some(next_bb) = *target {
                     let edge = Some(MirEdge { from: at, to: next_bb.start_location() });
                     // (D13: a closure call's result comes from the written call `f(x)`.)
-                    let callable = (protocol == Some("closure-call")).then(|| callable_column(tcx, body, facts, &flow, at)).flatten();
+                    let callable = (protocol == Some("closure-call")).then(|| callable_column(tcx, body, facts, &flow, at)).flatten().map(|(n, p, _)| (n, p));
                     // (lfQ, R7: a closure written where it is called, `(|| 7)()`:
                     // no binding names it; its definition lies inside the call.)
                     let inline_closure = protocol == Some("closure-call") && callable.is_none() && args.first().is_some_and(|a| matches!(

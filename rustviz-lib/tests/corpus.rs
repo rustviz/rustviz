@@ -23691,14 +23691,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
              its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "set takes a shared borrow through rc. The borrowed value has interior mutability, so its contents can change",
             "add_one takes a shared borrow through rc. The borrowed value has interior mutability, so its contents can change",
-            // MIR-typed `pointee_interior_mut` restores the interior-mutability
-            // clause on `k.get()` (the earlier bullet on line 10); `tooltip_merge`
-            // keeps that shared sentence once on `get` and keeps `set`'s bullet.
-            "get takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change",
-            "set takes a shared borrow through k",
+            // Cell::get only copies out of the Cell and cannot mutate it; the
+            // interior-mutability clause belongs on `k.set(...)`, not `k.get()`.
+            "A shared reference through k is passed to get. get may read through it",
+            "set takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change",
             "The value k points to is immutably borrowed by get",
         ],
         must_not_contain: &[
+            "get takes a shared borrow through k. The borrowed value has interior mutability",
             "c is passed to set by shared reference",
             "r is passed to borrow_mut by shared reference",
             "rc is passed to set by shared reference",
@@ -72956,16 +72956,16 @@ fn str3f_c017_match_arm_move_qualifiers_restored() {
 fn str3f_c021_inner_call_arg_not_attributed_to_enclosing_macro() {
     for (fixture, expected, forbidden) in [
         ("rv3_return_provenance",
-         "input is passed to std::ptr::eq by shared reference",
+         "input's address is passed to std::ptr::eq as a raw pointer",
          "input is passed to println! by shared reference"),
         ("rv3_call_holders",
-         "a is passed to std::ptr::eq by shared reference",
+         "a's address is passed to std::ptr::eq as a raw pointer",
          "a is passed to assert! by shared reference"),
         ("rv3_closure_review",
-         "slot is passed to read_raw_slot by mutable reference",
+         "slot's address is passed to read_raw_slot as a raw pointer",
          "slot is passed to assert_eq! by mutable reference"),
         ("rv3_review_value_results",
-         "place is passed to raw by shared reference",
+         "place's address is passed to raw as a raw pointer",
          "place is passed to assert_eq! by shared reference"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -73038,4 +73038,225 @@ fn str4_no_starters_panic_bullet_or_field_stopword_corruption() {
         field_a_svg.contains("Move of field &lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;a&lt;/span&gt; of the value returned by"),
         "missing code-styled field `a`"
     );
+}
+
+/// txfix1 class 1: calling an `FnOnce` closure stored in a struct field
+/// (`(h.f)()`, `(p.f)()`) moves the field into the call and consumes it,
+/// leaving the struct partly moved — never "Move from h.f to h.f".
+#[test]
+fn txfix1_c1_fnonce_field_call_moves_into_call() {
+    for (fixture, required, forbidden) in [
+        ("closure_field_call_once",
+         &[
+             "h.f is called here. The call takes h.f by value: h.f is moved into the call and can't be used after it",
+             "Part of h's resource (h.f) is moved into the call h.f() and consumed",
+         ][..],
+         &[
+             "Move from h.f to h.f",
+             "Part of h's resource (h.f) is moved to (h.f)",
+             "Part of h's resource (h.f) is moved to h.f",
+         ][..]),
+        ("rv3_issues/1730_fnonce_field_partly_moved",
+         &[
+             "p.f is called here. The call takes p.f by value: p.f is moved into the call and can't be used after it",
+             "p.f is moved into the call p.f(): a closure called by value (`FnOnce`) is used up by the call",
+             "Part of p's resource (p.f) is moved into the call p.f() and consumed",
+         ][..],
+         &[
+             "Move from p.f to p.f",
+             "Part of p's resource (p.f) is moved to (p.f)",
+             "Part of p's resource (p.f) is moved to p.f",
+         ][..]),
+        ("rv3_issues/1704_fnonce_field_and_arg_reassign",
+         &[
+             "h.f is called here. The call takes h.f by value: h.f is moved into the call and can't be used after it",
+             "Part of h's resource (h.f) is moved into the call h.f() and consumed",
+         ][..],
+         &[
+             "Move from h.f to (h.f)",
+             "Part of h's resource (h.f) is moved to (h.f)",
+         ][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        for want in required {
+            assert!(tips.iter().any(|t| t.contains(want)), "{fixture}: missing `{want}` in {tips:#?}");
+        }
+        for bad in forbidden {
+            let hit = if bad.starts_with("Move from ") {
+                tips.iter().any(|t| t == bad)
+            } else {
+                tips.iter().any(|t| t.contains(bad))
+            };
+            assert!(!hit, "{fixture}: unexpected `{bad}` in {tips:#?}");
+        }
+    }
+}
+
+/// txfix1 class 2: references coerced to `*const T` / `*mut T` raw-pointer
+/// parameters (`std::ptr::eq`, `unsafe fn raw(p: *const i32)`,
+/// `read_raw_slot(slot: *mut &'a str, ..)`) pass an address as a raw pointer;
+/// never say the callee "may read it" or keep the place borrowed "while the
+/// borrow is live" past the coercion.
+#[test]
+fn txfix1_c2_raw_pointer_params_pass_address() {
+    for (fixture, required, forbidden) in [
+        ("rv3_call_holders",
+         &["a's address is passed to std::ptr::eq as a raw pointer", "alpha's address is passed to std::ptr::eq as a raw pointer"][..],
+         &["std::ptr::eq may read it", "immutably borrowed by the call std::ptr::eq()"][..]),
+        ("rv3_return_provenance",
+         &["input's address is passed to std::ptr::eq as a raw pointer"][..],
+         &["std::ptr::eq may read it", "immutably borrowed by the call std::ptr::eq()"][..]),
+        ("rv3_arrow_operand_provenance",
+         &["a's address is passed to std::ptr::eq as a raw pointer", "The address of *boxed is passed to std::ptr::eq as a raw pointer"][..],
+         &["std::ptr::eq may read it", "immutably borrowed by the call std::ptr::eq()"][..]),
+        ("rv3_v2_reference_contents",
+         &["a's address is passed to std::ptr::eq as a raw pointer", "x's address is passed to std::ptr::eq as a raw pointer"][..],
+         &["std::ptr::eq may read it", "immutably borrowed by the call std::ptr::eq()"][..]),
+        ("rv3_write_targets",
+         &["second's address is passed to std::ptr::eq as a raw pointer"][..],
+         &["std::ptr::eq may read it", "immutably borrowed by the call std::ptr::eq()"][..]),
+        ("rv3_review_value_results",
+         &["place's address is passed to raw as a raw pointer"][..],
+         &["place is passed to raw by shared reference", "raw may read it", "immutably borrowed by the call raw()"][..]),
+        ("rv3_closure_review",
+         &["slot's address is passed to read_raw_slot as a raw pointer"][..],
+         &["slot is passed to read_raw_slot by mutable reference", "read_raw_slot may read or write it", "mutably borrowed by the call read_raw_slot()"][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        for want in required {
+            assert!(tips.iter().any(|t| t.contains(want)), "{fixture}: missing `{want}` in {tips:#?}");
+        }
+        for bad in forbidden {
+            let hit = if bad.starts_with("Move from ") {
+                tips.iter().any(|t| t == bad)
+            } else {
+                tips.iter().any(|t| t.contains(bad))
+            };
+            assert!(!hit, "{fixture}: unexpected `{bad}` in {tips:#?}");
+        }
+    }
+}
+
+/// txfix1 class 3: `Cell::get` only copies out of a `Cell` and never mutates
+/// it; the interior-mutability clause belongs on `Cell::set`, not `Cell::get`.
+#[test]
+fn txfix1_c3_cell_get_vs_set_interior_mutability() {
+    for (fixture, required, forbidden) in [
+        ("cell_through_ref_1149",
+         &[
+             "A shared reference through k is passed to get. get may read through it",
+             "set takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change",
+         ][..],
+         &["get takes a shared borrow through k. The borrowed value has interior mutability"][..]),
+        ("interior_mut_user_borrow_mut",
+         &[
+             "self.hits is passed to get by shared reference (as self, implicitly borrowed). get may read it",
+             "set takes a shared borrow through self. The borrowed value has interior mutability, so its contents can change",
+         ][..],
+         &["get takes a shared borrow through self. The borrowed value has interior mutability"][..]),
+        ("straight_display_windows_1966",
+         &[
+             "A shared reference through self is passed to get. get may read through it",
+             "set takes a shared borrow through self. The borrowed value has interior mutability, so its contents can change",
+         ][..],
+         &["get takes a shared borrow through self. The borrowed value has interior mutability"][..]),
+        ("shared_reborrow_cell_1655",
+         &["A shared reference through shared is passed to get (as self). get may read through it"][..],
+         &["get takes a shared borrow through shared. The borrowed value has interior mutability"][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        for want in required {
+            assert!(tips.iter().any(|t| t.contains(want)), "{fixture}: missing `{want}` in {tips:#?}");
+        }
+        for bad in forbidden {
+            let hit = if bad.starts_with("Move from ") {
+                tips.iter().any(|t| t == bad)
+            } else {
+                tips.iter().any(|t| t.contains(bad))
+            };
+            assert!(!hit, "{fixture}: unexpected `{bad}` in {tips:#?}");
+        }
+    }
+}
+
+/// txfix1 class 4: zero-argument `FnMut` closure calls (`f()`, `c()`, `inc()`)
+/// state the mutable call-borrow and merge its end sentence with "This borrow
+/// ends when f returns."
+#[test]
+fn txfix1_c4_fnmut_closure_call_borrow_and_end_merged() {
+    for (fixture, required) in [
+        ("borrow_target_types_q_occ",
+         &[
+             "f's value is mutably borrowed by the call f(); f can't be used while the borrow is live",
+             "f's value is no longer mutably borrowed. This borrow ends when f returns.",
+         ][..]),
+        ("closure_in_one_line_arm_1420",
+         &[
+             "c's value is mutably borrowed by the call c(); c can't be used while the borrow is live",
+             "c's value is no longer mutably borrowed. This borrow ends when c returns.",
+         ][..]),
+        ("book/c13_03_fnmut_counter",
+         &[
+             "inc's value is mutably borrowed by the call inc(); inc can't be used while the borrow is live",
+             "inc's value is no longer mutably borrowed. This borrow ends when inc returns.",
+         ][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        for want in required {
+            assert!(tips.iter().any(|t| t.contains(want)), "{fixture}: missing `{want}` in {tips:#?}");
+        }
+    }
+}
+
+/// txfix1 class 6: wrong callee or holder:
+/// - 6A: immediately invoked inline closure `(move || drop(s))()` captures `s`
+///   into the closure itself, never "passed to (move || drop(s))" or `call_once`;
+/// - 6B: `write(&mut p.0)` (`impl FnOnce`) is a closure call (`write`), never
+///   "an operator expression" or `call_once`;
+/// - 6C: `std::mem::replace(p.r, read(&p))` reborrows `*p.r`, never passes `p`
+///   by mutable reference.
+#[test]
+fn txfix1_c6_callee_and_holder_identity() {
+    let svg = run_with_local_backend("move_evaluation_review").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("Move from s into the closure (move || drop(s))")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("s's resource is moved into the closure (move || drop(s))")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("passed to (move || drop(s))")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("passed to call_once")), "{tips:#?}");
+
+    let svg = run_with_local_backend("rv3_closure_review").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("p.0 (part of p's value) is passed to write by mutable reference, which may read or write it")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("p.0 is mutably borrowed by write (part of p's value); p.0 can't be used while the borrow is live")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("The mutable borrow of p.0 that write took ends when write returns")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("an operator expression")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("that call_once took")), "{tips:#?}");
+
+    let svg = run_with_local_backend("rv3_part_loan_titles").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("A mutable reference through p.r is passed to std::mem::replace. std::mem::replace may read or write through it")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("p is passed to std::mem::replace by mutable reference")), "{tips:#?}");
+}
+
+/// txfix1 class 7: a multi-line indexing expression (`slots[\n *slots[0]\n ]`)
+/// names the indexing construct as written, never the desugared `index` trait
+/// method or its closing `];` row.
+#[test]
+fn txfix1_c7_multiline_index_no_closing_bracket_call_row() {
+    for fixture in ["nrfix2_operator_calls", "p4_note_review"] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        assert!(
+            tips.iter().any(|t| t.contains("slots is passed to the indexing slots[*slots[0]] by shared reference. The indexing slots[*slots[0]] may read it")),
+            "{fixture}: missing indexing phrase in {tips:#?}"
+        );
+        assert!(
+            !tips.iter().any(|t| t.contains("for index's argument") || t.contains("index is called at L")),
+            "{fixture}: desugared `index` / closing-bracket row leaked in {tips:#?}"
+        );
+    }
 }

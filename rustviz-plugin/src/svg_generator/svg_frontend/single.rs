@@ -5169,10 +5169,26 @@ fn model_arrow_events(
                     let into = if part.contains("[_]") { format!("an element of {}", styled_name_html(&to.name())) } else { styled_name_html(part) };
                     titles.insert(id, format!("{what} from {} into {into}{whose}", styled_name_html(src)));
                 }
+                // Class 2: a reference coerced to a raw pointer (`*const T` / `*mut T`)
+                // for a call parameter (e.g. `std::ptr::eq(x, &a)`, `raw(&place)`,
+                // `read_raw_slot(&mut slot, ..)`): the temporary borrow ends at the
+                // coercion, and the call receives a raw address rather than a borrow.
+                let raw_ptr_call = to_fn && matches!(arrow, Arrow::Borrow { .. }) && !recs.is_empty()
+                    && recs.iter().all(|r| r.loan.and_then(|l| vd.state_table.loan(body.function, l)).is_some_and(|i| i.to_raw_ptr));
+                if let (Arrow::Borrow { holder, .. }, true) = (arrow, raw_ptr_call) {
+                    let target = named.as_deref().or(src_place.as_deref()).unwrap_or(&from_name);
+                    let callee = styled_name_html(endpoint_callee(&body.model, holder).unwrap_or(&to_name));
+                    let addr = if target.starts_with('*') || target.contains('[') {
+                        format!("The address of {}", styled_name_html(target))
+                    } else {
+                        format!("{}'s address", styled_name_html(target))
+                    };
+                    call_titles.insert(id, format!("{addr} is passed to {callee} as a raw pointer"));
+                }
                 // tr3: a part with no column of its own passed to a call
                 // (`grow(&mut b.name)` drawn on `b`): its icon names the
                 // part, never the column as if it were passed.
-                if let (Arrow::Borrow { holder, kind, .. }, true, Some(column_name)) = (arrow, to_fn, src_place.as_ref()) {
+                if let (Arrow::Borrow { holder, kind, .. }, true, Some(column_name), false) = (arrow, to_fn, src_place.as_ref(), raw_ptr_call) {
                     let source_has_own_col = rec.and_then(|r| r.source_place.as_ref()).is_some_and(|p| body_cols.column_for_place(body.function.body, p).is_some());
                     if let Some(part) = named.as_ref().filter(|l| !source_has_own_col
                         && l.strip_prefix(column_name.as_str()).is_some_and(|rest| rest.starts_with(['.', '[']))) {
@@ -5198,7 +5214,7 @@ fn model_arrow_events(
                 // K1 (lfG1): a call given a reference through a reference the
                 // column holds but isn't (`k1.push('!')`, `k1: Box<&mut
                 // String>`): its icon says so, never that the column is passed.
-                if let (Arrow::Borrow { holder, kind, .. }, true, Some(column_name)) = (arrow, to_fn, src_place.as_ref()) {
+                if let (Arrow::Borrow { holder, kind, .. }, true, Some(column_name), false) = (arrow, to_fn, src_place.as_ref(), raw_ptr_call) {
                     let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
                     let is_ref = from.extract_rap().is_some_and(|r| r.is_ref());
                     if let Some(held) = held_reference_in(&vd.state_table, body.function, is_ref, column_name, loans.iter().copied()) {
@@ -5219,9 +5235,10 @@ fn model_arrow_events(
                 // issue, and the loan reaches the call on a later row, whose
                 // own arrow says it is passed. This row's mark says the
                 // reference is made here for the call's argument.)
-                if let (Arrow::Borrow { lender, holder, kind, row: made_row }, true, Some(column_name)) = (arrow, to_fn, src_place.as_ref()) {
+                if let (Arrow::Borrow { lender, holder, kind, row: made_row }, true, Some(column_name), false) = (arrow, to_fn, src_place.as_ref(), raw_ptr_call) {
+                    let is_index_op = protocol_of_endpoint(body, holder) == Some(Protocol::Index);
                     let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
-                    let call_row = (!loans.is_empty() && recs.iter().all(|r| r.call.is_none())).then(|| body.model.arrow_records.iter()
+                    let call_row = (!is_index_op && !loans.is_empty() && recs.iter().all(|r| r.call.is_none())).then(|| body.model.arrow_records.iter()
                         .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender: l, holder: h, row: rr, .. } if l == lender && h == holder && rr != made_row)
                             && recs.iter().any(|issue| match (body.model.record_pos(issue), body.model.record_pos(r)) {
                                 (Some(a), Some(b)) => body.model.exec_order.strictly_can_reach(a, b),
@@ -5249,8 +5266,9 @@ fn model_arrow_events(
                     // (Not a shared borrow of a value with interior
                     // mutability, whose icon says what the call may do to
                     // it, `cell.borrow()`, and says nothing is passed.)
+                    let is_cell_get = holder.call_at().and_then(|at| body.model.calls.get(&at)).is_some_and(|c| c.is_cell_get);
                     let interior = !kind.exclusive() && (from.extract_rap().is_some_and(|r| r.has_interior_mut())
-                        || (matches!(&from, ResourceTy::Value(r) if r.is_ref())
+                        || (!is_cell_get && matches!(&from, ResourceTy::Value(r) if r.is_ref())
                             && source_places.iter().any(|p| p.projection.is_empty() && body.interior_mut_pointee_locals.contains(&p.local))));
                     if let Some(call_row) = call_row.filter(|_| !interior) {
                         // (A reborrow through the column's reference, `&mut *r`,
@@ -5389,9 +5407,13 @@ fn model_arrow_events(
                             Ingredient::ViaTry(t) => Some(*t),
                             _ => None,
                         });
+                        let capture_self_call = to_fn && recs.iter().any(|r| r.transfer == "capture")
+                            && matches!(to_ep, Endpoint::Call(_) | Endpoint::CallSite(_))
+                            && protocol_of_endpoint(body, &to_ep) == Some(Protocol::Call)
+                            && to_ep.call_at().and_then(|at| body.model.calls.get(&at)).is_some_and(|c| c.callable_place.is_none());
                         GivenArrow::Move {
                             carried_with, from, to, is_partial,
-                            into_closure: to_fn && rec.is_some_and(|r| r.transfer == "capture"),
+                            into_closure: to_fn && rec.is_some_and(|r| r.transfer == "capture") && !capture_self_call,
                             loop_head,
                             via_try,
                             id,
@@ -5402,9 +5424,13 @@ fn model_arrow_events(
                     Arrow::Copy { .. } => {
                         let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
                         let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
+                        let capture_self_call = to_fn && recs.iter().any(|r| r.transfer == "capture")
+                            && matches!(to_ep, Endpoint::Call(_) | Endpoint::CallSite(_))
+                            && protocol_of_endpoint(body, &to_ep) == Some(Protocol::Call)
+                            && to_ep.call_at().and_then(|at| body.model.calls.get(&at)).is_some_and(|c| c.callable_place.is_none());
                         GivenArrow::Copy {
                             from, to, is_partial,
-                            into_closure: to_fn && rec.is_some_and(|r| r.transfer == "capture"),
+                            into_closure: to_fn && rec.is_some_and(|r| r.transfer == "capture") && !capture_self_call,
                             closure_value: rec.is_some_and(|r| r.transfer != "capture"),
                             into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
                             id,
@@ -5564,7 +5590,9 @@ fn model_arrow_events(
                                     None => body.refcell_borrow_mut_calls.iter().any(|k| matches!(k, CallArgKey::Borrow(_, b2) if *b2 == b)),
                                 })
                         });
+                        let is_cell_get = to_ep.call_at().and_then(|at| body.model.calls.get(&at)).is_some_and(|c| c.is_cell_get);
                         let pointee_interior_mut = !of_ref_var
+                            && !is_cell_get
                             && matches!(&from, ResourceTy::Value(r) if r.is_ref())
                             && source_places.iter().any(|p| p.projection.is_empty() && body.interior_mut_pointee_locals.contains(&p.local));
                         let stored_in_lfl = if capture_of.is_none() && (!from.is_ref() || of_ref_var) { stored_in_of(body, &vd.state_table, &recs) } else { Default::default() };
@@ -6364,17 +6392,32 @@ fn model_arrow_events(
                         else if let Some(path) = wrapped { format!("{receiver} receives {}", crate::svg_generator::hover_messages::returned_value_containing(path, value)) }
                         else { format!("{receiver} receives {value}") });
                 }
-                // (A closure moved into its own call, `f()` of an `FnOnce`.)
+                // (An inline closure immediately invoked, `(move || drop(s))()`:
+                // `s` is captured by the closure itself, never "passed to" it.)
+                if matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. })
+                    && to_fn && recs.iter().any(|r| r.transfer == "capture")
+                    && matches!(to_ep, Endpoint::Call(_) | Endpoint::CallSite(_))
+                    && protocol_of_endpoint(body, &to_ep) == Some(Protocol::Call)
+                    && to_ep.call_at().and_then(|at| body.model.calls.get(&at)).is_some_and(|c| c.callable_place.is_none())
+                {
+                    let what = if matches!(arrow, Arrow::Move { .. }) { "Move" } else { "Copy" };
+                    titles.insert(id, format!("{what} from {} into the closure {}", styled_name_html(&from_name), styled_name_html(&to_name)));
+                }
+                // (A closure moved into its own call, `f()` or `(h.f)()` of an `FnOnce`.)
                 // (Not a call's result into a column of the same name, `let
                 // len = v.len()` or `let eq = r == &b`: the source is the call,
                 // by the record, not the column.)
+                let call_targets_from = protocol_of_endpoint(body, &to_ep) == Some(Protocol::Call)
+                    && to_ep.call_at().and_then(|at| body.model.calls.get(&at))
+                        .and_then(|c| c.callable_place.as_ref())
+                        .is_some_and(|cp| from_ep.place() == Some(cp));
                 if matches!(arrow, Arrow::Move { .. }) && !rec.is_some_and(|r| r.from_call.is_some())
-                    && bound_endpoint(&from_ep).is_some_and(|(r, _)| r.is_closure())
-                    && protocol_of_endpoint(body, &to_ep) == Some(Protocol::Call)
-                    && recs.iter().any(|r| r.callable_local.is_none_or(|l| column_local_ep(&from_ep) == Some(l)))
-                    || matches!(arrow, Arrow::Move { .. }) && !rec.is_some_and(|r| r.from_call.is_some())
-                        && bound_endpoint(&from_ep).is_some()
-                        && src_place.as_deref().is_some_and(|n| endpoint_callee(&body.model, &to_ep) == Some(n))
+                    && (call_targets_from
+                        || bound_endpoint(&from_ep).is_some_and(|(r, _)| r.is_closure())
+                            && protocol_of_endpoint(body, &to_ep) == Some(Protocol::Call)
+                            && recs.iter().any(|r| r.callable_local.is_none_or(|l| column_local_ep(&from_ep) == Some(l)))
+                        || bound_endpoint(&from_ep).is_some()
+                            && src_place.as_deref().is_some_and(|n| endpoint_callee(&body.model, &to_ep) == Some(n)))
                 {
                     let n = styled_name_html(&from_name);
                     titles.insert(id, format!("{n} is called here. The call takes {n} by value: {n} is moved into the call and can't be used after it"));
@@ -10169,11 +10212,16 @@ impl<'a> Ctx<'a> {
             // (Where it goes, as the clause says it: D19's expression for
             // an operator, D22's iterator for a `for` loop.)
             let operator = r.at.as_ref().and_then(|at| self.body.operator_moves.get(at));
+            let called_as_fn = to.is_some_and(|to| protocol_of_endpoint(self.body, to) == Some(Protocol::Call)
+                && to.call_at().and_then(|cat| self.body.model.calls.get(&cat))
+                    .and_then(|c| c.callable_place.as_ref())
+                    .is_some_and(|cp| r.source_place.as_ref() == Some(cp) || from.place() == Some(cp)));
             let to = match to {
                 None => Some("to the caller".to_owned()),
                 Some(to) if to.is_caller() => Some("to the caller".to_owned()),
                 Some(_) if operator.is_some() => operator.map(|expression| format!("into {}", with_code_spans(&format!("`{expression}`")))),
                 Some(to) if self.into_loop_endpoint(b.row, to) || into_loop(self.body, r) => Some(format!("into {}", crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER)),
+                Some(_) if called_as_fn => part.as_deref().map(|p| format!("into the call {} and consumed", styled_name_html(&format!("{p}()")))),
                 Some(to) => endpoint_destination(&self.body.model, to).map(|d| format!("to {}", styled_name_html(&d))),
             };
             let item = (part, to);
@@ -10367,10 +10415,17 @@ impl<'a> Ctx<'a> {
 
     /// Projected moves out of `name` on `row` (e.g. `*b`, `arr[0]`, `(opt as Some).0`),
     /// from `Cell::why` (`Why::FieldMoved`) and `ArrowRecord.projected`.
-    fn projected_moves_at(&self, b: &ModelBoundary, after_cell: Option<&crate::facts::table::Cell>) -> Vec<(String, Option<String>, Option<crate::facts::semantics::ValueType>)> {
+    fn projected_moves_at(&self, b: &ModelBoundary, after_cell: Option<&crate::facts::table::Cell>) -> Vec<(String, Option<String>, Option<crate::facts::semantics::ValueType>, bool)> {
         use crate::facts::table::Why;
         let row = b.row;
         let at = b.at;
+        let is_self_fn_call = |rec: &crate::facts::draw_model::ArrowRecord| {
+            matches!(&rec.arrow, Arrow::Move { from, to, .. }
+                if protocol_of_endpoint(self.body, to) == Some(Protocol::Call)
+                    && to.call_at().and_then(|cat| self.body.model.calls.get(&cat))
+                        .and_then(|c| c.callable_place.as_ref())
+                        .is_some_and(|cp| rec.source_place.as_ref() == Some(cp) || from.place() == Some(cp)))
+        };
         let mut out = Vec::new();
         if let Some(cell) = after_cell {
             for w in &cell.why {
@@ -10381,8 +10436,12 @@ impl<'a> Ctx<'a> {
                     if let Some(effect) = record.and_then(|r| r.effect.as_ref()) { self.stated_effects.borrow_mut().push(effect.clone()); }
                     let label = record.and_then(|r| payload_source(self.body, &r.arrow).or_else(|| self.exact_element(r)).or_else(|| r.place_words.clone()))
                         .unwrap_or_else(|| field.clone());
-                    if !out.iter().any(|(f, _, _)| f == &label) {
-                        out.push((label, dest, record.and_then(|r| r.value_type).or_else(|| self.table.column_value_type(self.body.function, place))));
+                    let called_as_fn = record.is_some_and(is_self_fn_call) || self.body.model.arrow_records.iter()
+                        .any(|r| arrow_row(&r.arrow) == row
+                            && (r.source_place.as_ref() == Some(place) || matches!(&r.arrow, Arrow::Move { from, .. } if from.place() == Some(place)))
+                            && is_self_fn_call(r));
+                    if !out.iter().any(|(f, _, _, _)| f == &label) {
+                        out.push((label, dest, record.and_then(|r| r.value_type).or_else(|| self.table.column_value_type(self.body.function, place)), called_as_fn));
                     }
                 }
             }
@@ -10395,10 +10454,10 @@ impl<'a> Ctx<'a> {
             // every occurrence agrees, `place_wording`'s words else.)
             let Some(display) = payload_source(self.body, &rec.arrow).or_else(|| self.exact_element(rec))
                 .or_else(|| rec.place_words.clone()) else { continue };
-            if !out.iter().any(|(f, _, _)| *f == display) {
+            if !out.iter().any(|(f, _, _, _)| *f == display) {
                 if let Some(effect) = &rec.effect { self.stated_effects.borrow_mut().push(effect.clone()); }
                 let dest = if to.is_caller() { Some("<return>".to_owned()) } else { endpoint_destination(&self.body.model, to) };
-                out.push((display, dest, rec.value_type));
+                out.push((display, dest, rec.value_type, is_self_fn_call(rec)));
             }
         }
         out
@@ -10445,9 +10504,13 @@ impl<'a> Ctx<'a> {
                 let after = self.cell_after_at(&mb.leg, mb.row).and_then(|o| o.cell.ok());
                 // (N4: one of several alternatives, an or-pattern's, moves it.)
                 let was = if self.alternative_move(mb) { "may have been" } else { "was" };
-                for (part, dest, _) in self.projected_moves_at(mb, after) {
-                    let to = dest.filter(|d| d != "<return>").map_or_else(|| "the caller".to_owned(), |d| styled_name_html(&d));
-                    moves.push(format!("{} {was} moved to {to} at L{}", styled_name_html(&part), mb.row));
+                for (part, dest, _, called_as_fn) in self.projected_moves_at(mb, after) {
+                    if called_as_fn {
+                        moves.push(format!("{} {was} moved into the call {} at L{}", styled_name_html(&part), styled_name_html(&format!("{part}()")), mb.row));
+                    } else {
+                        let to = dest.filter(|d| d != "<return>").map_or_else(|| "the caller".to_owned(), |d| styled_name_html(&d));
+                        moves.push(format!("{} {was} moved to {to} at L{}", styled_name_html(&part), mb.row));
+                    }
                 }
             }
             // (fx8: a move of this place inside the branch, before any arm is
@@ -11827,17 +11890,25 @@ impl<'a> Ctx<'a> {
                 Fx::Move if self.part.borrow().is_some() => {
                     let part = self.part.borrow().clone().unwrap_or_default();
                     let moved = self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Move { from, .. } if self.body.model.endpoint_wording(from) == part)).collect::<Vec<_>>();
-                    let Some(Arrow::Move { to, .. }) = moved.first() else { continue };
+                    let Some(Arrow::Move { from, to, .. }) = moved.first() else { continue };
                     events.push(if exit_cond.is_some() { "exit_path_move" } else { "move" });
                     let shown_part = crate::expr_visitor_utils::display_text(&part);
                     // (Its column keeps the rest: never worded as the whole moved.)
                     let what = format!("Part of {n}'s {res} ({})", styled_name_html(&shown_part));
-                    lines.push(match endpoint_destination(&self.body.model, to).as_deref() {
-                        Some("drop") | Some("std::mem::drop") => format!("{what} is moved into drop, which drops it"),
-                        // (D22: not `into_iter`, the call the loop makes.)
-                        Some(_) if self.into_loop_endpoint(b.row, to) => format!("{what} is moved into {}", hm::LOOP_ITERATOR_HOLDER),
-                        Some(t) => format!("{what} is moved to {}", styled_name_html(t)),
-                        None => format!("{what} is moved out"),
+                    let called_as_fn = protocol_of_endpoint(self.body, to) == Some(Protocol::Call)
+                        && to.call_at().and_then(|cat| self.body.model.calls.get(&cat))
+                            .and_then(|c| c.callable_place.as_ref())
+                            .is_some_and(|cp| from.place() == Some(cp));
+                    lines.push(if called_as_fn {
+                        format!("{what} is moved into the call {} and consumed", styled_name_html(&format!("{shown_part}()")))
+                    } else {
+                        match endpoint_destination(&self.body.model, to).as_deref() {
+                            Some("drop") | Some("std::mem::drop") => format!("{what} is moved into drop, which drops it"),
+                            // (D22: not `into_iter`, the call the loop makes.)
+                            Some(_) if self.into_loop_endpoint(b.row, to) => format!("{what} is moved into {}", hm::LOOP_ITERATOR_HOLDER),
+                            Some(t) => format!("{what} is moved to {}", styled_name_html(t)),
+                            None => format!("{what} is moved out"),
+                        }
                     });
                 }
                 Fx::Move => {
@@ -11848,9 +11919,11 @@ impl<'a> Ctx<'a> {
                     let moves_whole = self.arrows_at(b.row).any(|a|
                         matches!(a, Arrow::Move { from, .. } | Arrow::Return { from, .. } if self.body.model.endpoint_is(from, self.place))
                             && !is_projected_move_arrow(a));
-                    if let Some((dest, passed)) = self.body.teaching.captures.get(&(name.clone(), b.row)) {
-                        let dest = styled_name_html(dest);
-                        let dest = if *passed { format!("the closure passed to {dest}") } else { format!("closure {dest}") };
+                    if let Some((raw_dest, passed)) = self.body.teaching.captures.get(&(name.clone(), b.row)) {
+                        let dest = styled_name_html(raw_dest);
+                        let dest = if *passed { format!("the closure passed to {dest}") }
+                            else if raw_dest.starts_with('(') { format!("the closure {dest}") }
+                            else { format!("closure {dest}") };
                         lines.push(if self.rap.is_ref() {
                             let how = if self.rap.is_mutref() { "mutable" } else { "shared" };
                             format!("{n}'s {how} reference is moved into {dest}; the data it points to is not moved")
@@ -11860,7 +11933,7 @@ impl<'a> Ctx<'a> {
                     } else if self.body.teaching.never_calls.contains(&(name.clone(), b.row)) {
                         lines.push(hm::event_dot_closure_call_once(name, None, crate::svg_generator::data::CallTiming::Never));
                     } else if !proj_moves.is_empty() && !moves_whole {
-                        for (field, dest, ty) in &proj_moves {
+                        for (field, dest, ty, called_as_fn) in &proj_moves {
                             let f_html = styled_name_html(field);
                             // (The parent's noun names the whole; the moved
                             // part's own MIR type, when it has a column, says
@@ -11870,15 +11943,19 @@ impl<'a> Ctx<'a> {
                             // (G1: an element MIR names exactly, `a[0][0]`, is
                             // named as the moved value.)
                             let element = field.contains('[') && !field.contains("[_]") && !field.contains(' ');
-                            let line = match dest.as_deref() {
-                                Some(to) if element && !matches!(to, "drop" | "std::mem::drop" | "<return>") => {
-                                    let noun = if part_value { "value" } else { "resource" };
-                                    format!("{f_html}'s {noun} is moved to {} (part of {n}'s {res})", styled_name_html(to))
+                            let line = if *called_as_fn {
+                                format!("{part} is moved into the call {} and consumed", styled_name_html(&format!("{field}()")))
+                            } else {
+                                match dest.as_deref() {
+                                    Some(to) if element && !matches!(to, "drop" | "std::mem::drop" | "<return>") => {
+                                        let noun = if part_value { "value" } else { "resource" };
+                                        format!("{f_html}'s {noun} is moved to {} (part of {n}'s {res})", styled_name_html(to))
+                                    }
+                                    Some("drop") | Some("std::mem::drop") => hm::event_dot_move_to_drop(field, &"drop".to_owned(), part_value, ""),
+                                    Some("<return>") => format!("{part} is moved to the caller"),
+                                    Some(to) => format!("{part} is moved to {}", styled_name_html(to)),
+                                    _ => format!("{part} is moved out"),
                                 }
-                                Some("drop") | Some("std::mem::drop") => hm::event_dot_move_to_drop(field, &"drop".to_owned(), part_value, ""),
-                                Some("<return>") => format!("{part} is moved to the caller"),
-                                Some(to) => format!("{part} is moved to {}", styled_name_html(to)),
-                                _ => format!("{part} is moved out"),
                             };
                             lines.push(self.with_move_condition(b, field, line));
                         }
@@ -11947,7 +12024,12 @@ impl<'a> Ctx<'a> {
                         let folded_ep = exact_to_ep.or(row_to_ep);
                         let folded = folded_ep.and_then(|ep| protocol_of_endpoint(self.body, ep))
                             .filter(|p| *p != Protocol::Deref
-                                && (*p != Protocol::Call || folded_ep.is_some_and(|ep| self.body.model.endpoint_wording(ep) == name.as_str())));
+                                && (*p != Protocol::Call || folded_ep.is_some_and(|ep| {
+                                    match ep.call_at().and_then(|at| self.body.model.calls.get(&at)).and_then(|c| c.callable_place.as_ref()) {
+                                        Some(cp) => self.column_key().places.contains(cp),
+                                        None => self.body.model.endpoint_wording(ep) == name.as_str(),
+                                    }
+                                })));
                         // (T2: a payload moved out of the place, `(opt as Some).0`,
                         // and where it went.)
                         // (Or a part returned to the caller, `*b` of a Box: the
@@ -12419,6 +12501,26 @@ impl<'a> Ctx<'a> {
                         let mutable = kind.exclusive();
                         let through = target == BorrowTarget::Referent;
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
+                        // Class 2: reference coerced to a raw pointer (`*const T` / `*mut T`)
+                        // for a call parameter. Do not claim the place stays borrowed or
+                        // read-only while the call runs.
+                        if !lend_loans.is_empty() && lend_loans.iter().all(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.to_raw_ptr)) {
+                            let target = part.as_deref()
+                                .or_else(|| lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l)).find_map(|i| {
+                                    let w = i.lender_place.as_ref().and_then(|p| i.place_wording(p)).unwrap_or(&i.lender);
+                                    (w.starts_with('*') || w.contains('[')).then_some(w)
+                                }))
+                                .unwrap_or(name.as_str());
+                            let callee = styled_name_html(endpoint_callee(&self.body.model, &holder).unwrap_or(holder_word));
+                            let addr = if target.starts_with('*') || target.contains('[') {
+                                format!("The address of {}", styled_name_html(target))
+                            } else {
+                                format!("{}'s address", styled_name_html(target))
+                            };
+                            let line = format!("{addr} is passed to {callee} as a raw pointer");
+                            if !lines.contains(&line) { lines.push(line); }
+                            continue;
+                        }
                         // (tr3: a part with no column of its own is lent to
                         // its own holder, never to the row's other calls:
                         // `self.n` captured by `map`'s closure beside
@@ -13332,6 +13434,10 @@ impl<'a> Ctx<'a> {
                         let kind = end.kind;
                         let mutable = kind.exclusive();
                         let info = self.table.loan(self.body.function, end.loan);
+                        // Class 2: a temporary reference coerced immediately to a raw pointer
+                        // parameter ends at the coercion; we state the address is passed as a
+                        // raw pointer without claiming an active borrow that later ends.
+                        if info.is_some_and(|i| i.to_raw_ptr) { continue; }
                         // A reference to a constant (`let r = "hi";`, a promoted
                         // `&5`): the fact layer's "static" loan lends no place
                         // (MIR stores the constant, `_4 = const "hi"`), so no
@@ -14377,7 +14483,7 @@ impl<'a> Ctx<'a> {
                         && !b.effects.contains(&Fx::Init)
                         && !self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } if self.body.model.endpoint_is(to, self.place)))
                         && proj_moves.is_empty();
-                    let moved_star_here = proj_moves.iter().any(|(f, _, _)| f == &format!("*{name}"));
+                    let moved_star_here = proj_moves.iter().any(|(f, _, _, _)| f == &format!("*{name}"));
                     if box_deref_overwrite {
                         events.push("owner_drop_at_reassign");
                         // (lfJ, K15: only the initialized parts, where parts
@@ -14642,7 +14748,7 @@ impl<'a> Ctx<'a> {
                 lines.push(hm::event_dot_ref_go_out_of_scope(name));
             } else if self.table.is_box(self.body.function, self.column_key().places) && (projected_move
                 || before_cell.is_some_and(|c| c.parts.as_ref().is_some_and(|p| p.moved.contains(&format!("*{name}"))))
-                || proj_moves.iter().any(|(f, _, _)| f == &format!("*{name}"))
+                || proj_moves.iter().any(|(f, _, _, _)| f == &format!("*{name}"))
                 || self.body.model.arrow_records.iter().any(|r| arrow_row(&r.arrow) == b.row
                     && matches!(&r.arrow, Arrow::Move { from, .. } | Arrow::Return { from, .. } if self.body.model.endpoint_is(from, self.place) || self.body.model.endpoint_is_deref_of(from, self.place))
                     && self.body.model.source_is_part(r, self.column_key().places) == Some(true))) {

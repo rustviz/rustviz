@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustc_middle::mir::{Body, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
 use rustc_span::Symbol;
+use rustc_utils::BodyExt;
 
 use super::{BodyFacts, DropRoute, Fact, TempValue};
 use super::call_relationships::CallKind;
@@ -147,6 +148,20 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                 let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind else { return None };
                 let at = body.terminator_loc(bb);
                 if !args.iter().filter_map(|a| a.node.place()).any(|p| definition(body, at, p) == Some(cap.aggregate)) { return None; }
+                // An inline closure invoked immediately (`(move || drop(s))()`)
+                // is the receiver of `FnOnce::call_once` (`args[0]`): `s` is
+                // captured by that closure itself, never "passed to call_once".
+                let is_self_call = crate::facts::draw_model::call_protocol(tcx, func) == Some("closure-call")
+                    && args.first().and_then(|a| a.node.place()).is_some_and(|p| definition(body, at, p) == Some(cap.aggregate));
+                if is_self_call {
+                    let sm = tcx.sess.source_map();
+                    let label = if let rustc_hir::Node::Expr(e) = tcx.hir_node(body.location_to_hir_id(at)) {
+                        if let rustc_hir::ExprKind::Call(callee, _) = &e.kind {
+                            sm.span_to_snippet(callee.span).ok().map(|s| s.trim().to_owned())
+                        } else { None }
+                    } else { None };
+                    return Some((label.unwrap_or_else(|| "the closure".to_owned()), false));
+                }
                 // (nfix1: the callee as written, D17's name, never its full
                 // path, `std::collections::hash_map::Entry::<'a, K, V,
                 // A>::or_insert_with`.)

@@ -1621,7 +1621,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
     /// The flag means the value is inside a vector element. Its fields
     /// aren't fields of the column that owns the vector.
     fn destination(&self, place: Place<'tcx>, loc: Location, depth: usize) -> (String, bool, Option<Place<'tcx>>) {
-        let (name, element, dest, _, _) = self.destination_part(place, loc, depth, None, false);
+        let (name, element, dest, _, _, _) = self.destination_part(place, loc, depth, None, false);
         (name, element, dest)
     }
 
@@ -1705,15 +1705,15 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         at
     }
 
-    fn destination_part(&self, place: Place<'tcx>, loc: Location, depth: usize, part: Option<rustc_abi::FieldIdx>, holder: bool) -> (String, bool, Option<Place<'tcx>>, bool, FactDest) {
+    fn destination_part(&self, place: Place<'tcx>, loc: Location, depth: usize, part: Option<rustc_abi::FieldIdx>, holder: bool) -> (String, bool, Option<Place<'tcx>>, bool, FactDest, bool) {
         if let Some(n) = self.name(place) {
-            return (n, false, Some(place), false, FactDest::Place(PlaceId::new(self.tcx, place)));
+            return (n, false, Some(place), false, FactDest::Place(PlaceId::new(self.tcx, place)), false);
         }
         if place.local == RETURN_PLACE {
-            return ("<return>".into(), false, None, false, FactDest::Return);
+            return ("<return>".into(), false, None, false, FactDest::Return, false);
         }
         if depth > 6 || !place.projection.is_empty() {
-            return ("<temp>".into(), false, None, false, FactDest::Temporary(PlaceId::new(self.tcx, place)));
+            return ("<temp>".into(), false, None, false, FactDest::Temporary(PlaceId::new(self.tcx, place)), false);
         }
         // A MIR temporary is assigned once and used once: follow it to
         // that use (whatever the rows in between).
@@ -1728,7 +1728,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         let scrutinee = (single && part.is_some()).then(|| self.body.basic_blocks.iter().flat_map(|data| &data.statements)
             .find(|st| matches!(&st.kind, StatementKind::PlaceMention(p) if p.as_local() == Some(tmp)))
             .and_then(|st| self.scrutinee_holder(st.source_info.span))).flatten();
-        let mut best: Option<(String, bool, Option<Place<'tcx>>, FactDest)> = None;
+        let mut best: Option<(String, bool, Option<Place<'tcx>>, FactDest, bool)> = None;
         let mut took_part = false;
         for &bb in self.body.basic_blocks.reverse_postorder() {
             let data = &self.body.basic_blocks[bb];
@@ -1770,8 +1770,8 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     if let Some((f, exact)) = field_read(o) {
                         if f != part || !self.runs.contains(&bb) { continue; }
                         if exact && best.is_none() {
-                            let (d, element, dest, _, fact_dest) = self.destination_part(*lhs, here, depth + 1, None, false);
-                            best = Some((d, element, dest, fact_dest));
+                            let (d, element, dest, _, fact_dest, raw_ptr) = self.destination_part(*lhs, here, depth + 1, None, false);
+                            best = Some((d, element, dest, fact_dest, raw_ptr));
                             took_part = true;
                             continue;
                         }
@@ -1785,7 +1785,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     _ => false,
                 };
                 if operand {
-                    best = Some(("<operand>".into(), false, None, FactDest::Operand(here)));
+                    best = Some(("<operand>".into(), false, None, FactDest::Operand(here), false));
                     continue;
                 }
                 let field = match rv {
@@ -1812,7 +1812,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     .and_then(|st| self.scrutinee_holder(st.source_info.span));
                 if single && matches!(rv, Rvalue::Ref(..)) && !self.reaches_without_branch(loc, here) && self.row_of(here) != self.row_of(loc) {
                     if let Some((construct_name, kind)) = construct() {
-                        if best.is_none() { best = Some((construct_name.into(), false, None, FactDest::Scrutinee(kind))); }
+                        if best.is_none() { best = Some((construct_name.into(), false, None, FactDest::Scrutinee(kind), false)); }
                         continue;
                     }
                 }
@@ -1826,16 +1826,16 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 if matches!(rv, Rvalue::Aggregate(k, _) if matches!(**k, AggregateKind::Array(_))) {
                     if let Some(&(call, result)) = self.vec_results.get(&st.source_info.span.ctxt().outer_expn()) {
                         return if self.row_of(loc) == self.row_of(call) && !self.replaces_after_call(call) && self.reaches_without_branch(loc, here) {
-                            let (name, _, dest, _, fact_dest) = self.destination_part(result, call, depth + 1, None, false);
+                            let (name, _, dest, _, fact_dest, _) = self.destination_part(result, call, depth + 1, None, false);
                             let fact_dest = if dest.is_none() && name == "<temp>" { FactDest::Operand(call) } else { fact_dest };
-                            (name, true, dest, false, fact_dest)
+                            (name, true, dest, false, fact_dest, false)
                         } else {
-                            ("<temp>".into(), false, None, false, FactDest::Temporary(PlaceId::new(self.tcx, place)))
+                            ("<temp>".into(), false, None, false, FactDest::Temporary(PlaceId::new(self.tcx, place)), false)
                         };
                     }
                 }
                 let tuple_member = field.filter(|(k, _)| matches!(k, AggregateKind::Tuple | AggregateKind::Adt(..))).map(|(_, f)| f);
-                let (d, element, dest, inner_took, inner_fact_dest) = self.destination_part(*lhs, here, depth + 1, tuple_member, holder);
+                let (d, element, dest, inner_took, inner_fact_dest, inner_raw) = self.destination_part(*lhs, here, depth + 1, tuple_member, holder);
                 // Raw pointers aren't modelled as reference holders (#194/#1251:
                 // `let p: *mut i32 = &mut x;` draws no borrow into `p`). Only trace
                 // a raw-pointer coercion when it feeds a MIR `Call` terminator
@@ -1845,8 +1845,9 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 if matches!(rv, Rvalue::RawPtr(..)) && !matches!(inner_fact_dest, FactDest::Call(_)) {
                     continue;
                 }
+                let raw_ptr = inner_raw || matches!(rv, Rvalue::RawPtr(..));
                 if inner_took {
-                    best = Some((d, element, dest, inner_fact_dest));
+                    best = Some((d, element, dest, inner_fact_dest, raw_ptr));
                     continue;
                 }
                 let closure = matches!(rv, Rvalue::Aggregate(k, _) if matches!(**k, AggregateKind::Closure(..)));
@@ -1858,7 +1859,13 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 };
                 let fact_dest = if closure {
                     match inner_fact_dest {
-                        FactDest::Call(at) => FactDest::ClosureCall(at),
+                        FactDest::Call(at) => {
+                            let is_self_call = super::draw_model::occurrence_protocol(self.tcx, self.body, at) == Some("closure-call")
+                                && matches!(&self.body[at.block].terminator().kind,
+                                    TerminatorKind::Call { args, .. }
+                                    if args.first().and_then(|a| a.node.place()).is_some_and(|p| p.local == lhs.local));
+                            if is_self_call { FactDest::Call(at) } else { FactDest::ClosureCall(at) }
+                        }
                         FactDest::Place(p) => FactDest::ClosurePlace(p),
                         other => other,
                     }
@@ -1898,40 +1905,43 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     }
                     _ => d,
                 };
-                best = Some((name, element, dest, fact_dest));
+                best = Some((name, element, dest, fact_dest, raw_ptr));
             }
             if let TerminatorKind::Call { args, fn_span, func, destination, .. } = &data.terminator().kind {
-                if best.is_none() && args.iter().any(|a| matches!(&a.node, Operand::Move(p) | Operand::Copy(p) if p.local == tmp)) {
-                    let at = Location { block: bb, statement_index: data.statements.len() };
-                    let expansion = data.terminator().source_info.span.ctxt().outer_expn();
-                    best = Some(if self.vec_results.get(&expansion).is_some_and(|(call, _)| *call == at)
-                        && args.first().is_some_and(|a| a.node.place().is_some_and(|p| p.as_local() == Some(tmp))) {
-                        // from_elem takes the staged first argument even when
-                        // it returns an empty vector; count evaluation can exit.
-                        let repeat = func.const_fn_def().is_some_and(|(d, _)| self.tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_from_elem"), d));
-                        let count = args.get(1).and_then(|a| a.node.constant()).and_then(|c|
-                            c.const_.try_eval_target_usize(self.tcx, self.body.typing_env(self.tcx)));
-                        if repeat && (count.is_none_or(|n| n == 0) || self.row_of(loc) != self.row_of(at) || self.replaces_after_call(at) || !self.reaches_without_branch(loc, at)) {
-                            ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place)))
+                if best.is_none() {
+                    if let Some(matched_arg) = args.iter().find(|a| matches!(&a.node, Operand::Move(p) | Operand::Copy(p) if p.local == tmp)) {
+                        let at = Location { block: bb, statement_index: data.statements.len() };
+                        let expansion = data.terminator().source_info.span.ctxt().outer_expn();
+                        let arg_is_raw = matched_arg.node.ty(self.body, self.tcx).is_raw_ptr();
+                        best = Some(if self.vec_results.get(&expansion).is_some_and(|(call, _)| *call == at)
+                            && args.first().is_some_and(|a| a.node.place().is_some_and(|p| p.as_local() == Some(tmp))) {
+                            // from_elem takes the staged first argument even when
+                            // it returns an empty vector; count evaluation can exit.
+                            let repeat = func.const_fn_def().is_some_and(|(d, _)| self.tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_from_elem"), d));
+                            let count = args.get(1).and_then(|a| a.node.constant()).and_then(|c|
+                                c.const_.try_eval_target_usize(self.tcx, self.body.typing_env(self.tcx)));
+                            if repeat && (count.is_none_or(|n| n == 0) || self.row_of(loc) != self.row_of(at) || self.replaces_after_call(at) || !self.reaches_without_branch(loc, at)) {
+                                ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place)), false)
+                            } else {
+                                let (name, _, dest, _, fact_dest, _) = self.destination_part(*destination, at, depth + 1, None, false);
+                                let fact_dest = if dest.is_none() && name == "<temp>" { FactDest::Operand(at) } else { fact_dest };
+                                (name, true, dest, fact_dest, false)
+                            }
                         } else {
-                            let (name, _, dest, _, fact_dest) = self.destination_part(*destination, at, depth + 1, None, false);
-                            let fact_dest = if dest.is_none() && name == "<temp>" { FactDest::Operand(at) } else { fact_dest };
-                            (name, true, dest, fact_dest)
-                        }
-                    } else {
-                        let call_at = self.resolve_autoderef_call(at, func, *destination);
-                        (format!("{}()", self.call_name(*fn_span, func, at)), false, None, FactDest::Call(call_at))
-                    });
+                            let call_at = self.resolve_autoderef_call(at, func, *destination);
+                            (format!("{}()", self.call_name(*fn_span, func, at)), false, None, FactDest::Call(call_at), arg_is_raw)
+                        });
+                    }
                 }
             }
         }
         // (A part of a `match`'s scrutinee no one binding takes as it is:
         // the match holds it, whatever one arm binds.)
         if let Some((construct_name, kind)) = scrutinee.filter(|_| !took_part) {
-            return (construct_name.into(), false, None, false, FactDest::Scrutinee(kind));
+            return (construct_name.into(), false, None, false, FactDest::Scrutinee(kind), false);
         }
-        let (name, element, dest, fact_dest) = best.unwrap_or_else(|| ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place))));
-        (name, element, dest, took_part, fact_dest)
+        let (name, element, dest, fact_dest, raw_ptr) = best.unwrap_or_else(|| ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place)), false));
+        (name, element, dest, took_part, fact_dest, raw_ptr)
     }
 
     /// The written construct whose scrutinee an expression is, as a holder
@@ -2015,7 +2025,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 if matches!(a.1, Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..)) {
                     event.1.dest = Some(FactDest::Operand(l));
                 } else {
-                    let (_, _, dest_place, _, fact_dest) = self.destination_part(a.0, l, 0, None, false);
+                    let (_, _, dest_place, _, fact_dest, _) = self.destination_part(a.0, l, 0, None, false);
                     event.1.destination = dest_place.map(|p| PlaceId::new(self.tcx, p));
                     event.1.dest = Some(fact_dest);
                 }
@@ -3363,7 +3373,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let two_phase = two_phase && !matches!(bd.activation_location(), TwoPhaseActivation::NotTwoPhase);
         let bp = bd.borrowed_place();
         let in_macro = cx.macro_at(*loc);
-        let (mut direct, direct_elem, direct_place, _, mut direct_dest) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
+        let (mut direct, direct_elem, direct_place, _, mut direct_dest, direct_raw) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
         if direct_elem && direct == "<temp>" {
             direct = "<temporary Vec>".into();
         }
@@ -3468,6 +3478,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && bp.projection[cp.projection.len()..].iter().all(|p| *p == ProjectionElem::Deref)
                     && cx.names.through(tcx, body, bp).is_none()))
         }).map(|(_, p, _)| PlaceId::new(tcx, *p)).collect();
+        let to_raw_ptr = direct_raw && matches!(direct_dest, FactDest::Call(_));
         if runs.contains(&loc.block) {
             let mut event = cx.place_ev(*loc, bp, Fact::Borrow { loan: idx, lender: lender.clone(), kind, holder });
             event.1.loan_holders = issued_holders;
@@ -3545,6 +3556,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             reserved_uses: None,
             reserved_repoint: None,
             through_raw: through_raw_pointer(tcx, body, bp),
+            to_raw_ptr,
             through: cx.names.through(tcx, body, bp),
             holders,
             initial_holder,
@@ -3567,12 +3579,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for (i, u) in untracked.iter().enumerate() {
         let id = base + i;
         let bi = BorrowIndex::from_usize(id);
-        let (direct, in_macro, direct_place, direct_dest) = match (u.param, u.at) {
-            (Some(p), _) => (cx.names.locals[&p].clone(), None, Some(Place::from(p)), FactDest::Place(PlaceId::local(p))),
+        let (direct, in_macro, direct_place, direct_dest, direct_raw) = match (u.param, u.at) {
+            (Some(p), _) => (cx.names.locals[&p].clone(), None, Some(Place::from(p)), FactDest::Place(PlaceId::local(p)), false),
             (None, Some(loc)) => {
-                let (mut name, elem, place, _, fact_dest) = cx.destination_part(u.assigned, loc, 0, None, false);
+                let (mut name, elem, place, _, fact_dest, raw_ptr) = cx.destination_part(u.assigned, loc, 0, None, false);
                 if elem && name == "<temp>" { name = "<temporary Vec>".into(); }
-                (name, cx.macro_at(loc), place, fact_dest)
+                (name, cx.macro_at(loc), place, fact_dest, raw_ptr)
             }
             (None, None) => continue,
         };
@@ -3593,6 +3605,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
         let to_call = direct.strip_suffix("()").filter(|_| holders.is_empty()).map(str::to_owned);
+        let to_raw_ptr = direct_raw && matches!(direct_dest, FactDest::Call(_));
         if let (Some(loc), Some(_)) = (u.at, u.place) {
             if runs.contains(&loc.block) {
                 let mut event = cx.ev(loc, Fact::Borrow { loan: id, lender: u.lender.clone(), kind: u.kind, holder: at_issue });
@@ -3662,6 +3675,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             reserved_uses: None,
             reserved_repoint: None,
             through_raw: u.place.is_some_and(|bp| through_raw_pointer(tcx, body, bp)),
+            to_raw_ptr,
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
             holders,
             initial_holder,

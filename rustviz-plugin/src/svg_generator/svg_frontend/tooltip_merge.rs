@@ -836,10 +836,10 @@ fn collapse_roles(notes: &mut Vec<Note>) {
         if x != place { return None; }
         let by = ["'s resource is ", "'s value is ", " is "].iter().find_map(|p| rest.strip_prefix(p))
             .and_then(|r| ["immutably borrowed by ", "mutably borrowed by ", RESERVED_BY].iter().find_map(|p| r.strip_prefix(p)))?;
-        // (A two-phase lend's reservation, "by the call to `push`", is the
-        // same call's.)
-        let by = by.strip_prefix("the call to ").unwrap_or(by);
-        Some(lead_name(by).map_or_else(String::new, |(c, _)| c.to_owned()))
+        // (A two-phase lend's reservation, "by the call to `push`", or a
+        // zero-arg closure call, "by the call `f()`", is the same call's.)
+        let by = by.strip_prefix("the call to ").or_else(|| by.strip_prefix("the call ")).unwrap_or(by);
+        Some(lead_name(by).map_or_else(String::new, |(c, _)| c.trim_end_matches("()").to_owned()))
     }).collect();
     let call = (calls.len() == 1).then(|| calls.into_iter().next()).flatten();
     // (Each group's members, by role and path, in note order.)

@@ -1174,7 +1174,7 @@ pub(super) fn resolve<'tcx>(
             }
         }).collect()).unwrap_or_default(),
         region_holder: info.region_holder.clone(),
-        fieldless: ev.fieldless_operand.clone(), call_return,
+        fieldless: ev.fieldless_operand.clone(), call_return: written_call.or(call_return),
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None })

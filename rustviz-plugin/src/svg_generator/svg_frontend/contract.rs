@@ -1452,6 +1452,14 @@ pub(super) fn dot(
                     // and who keeps it on the path that goes on are the row's
                     // own dot's.)
                     m.info.push("LEND: stated by the row's own dot; this exit owes its end".to_owned());
+                } else if ctx.table.loan(ctx.body.function, *loan).is_some_and(|i| i.to_raw_ptr) {
+                    // A temporary reference coerced to a raw pointer (`*const T` / `*mut T`)
+                    // for a call parameter ends at the coercion; it does not keep the place
+                    // borrowed or read-only/unusable while the call runs.
+                    m.info.push("LEND: coerced to a raw pointer parameter (borrow ends at coercion)".to_owned());
+                    if let Ok(h) = named_endpoint(ctx.body, holder, *occurrence) {
+                        if h != var && !h.contains('|') { m.required.push(req("LEND.R2", kind, "name", &[&h])); }
+                    }
                 } else {
                     m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
                     // (D19: an operator's call is the expression written, `v[i]`, or the
@@ -2561,7 +2569,8 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     // (lfM, R2: a reborrow through a reference killed at the reference's
     // storage end while its holder keeps the loan it was made through:
     // nothing is released; the base loan's end states it.)
-    let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
+    let raw_ptr_coercion = loan.and_then(|l| table.loan(body.function, l)).is_some_and(|i| i.to_raw_ptr);
+    let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
         else if panic_leg { "exempt:unwind_note_off" }
         else if roles.is_empty() { "exempt:temporaries" } else { "folded:statement" };
     // (A drawn release arrow names the holder it starts at and the lender
