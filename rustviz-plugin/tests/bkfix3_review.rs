@@ -78,3 +78,16 @@ fn main() {
     captured_drops();
     fields();
 }
+
+// Judge follow-up (rv3_issues/1702): a capture the body takes out through
+// `&mut` (`mem::take`, `Option::take`) isn't dropped with the closure: the
+// closure is left holding an empty value.
+fn run_once<T>(mut f: impl FnMut() -> T) -> T { f() }
+
+fn taken_captures() {
+    let mut text = String::from("t");
+    let out = run_once(move || std::mem::take(&mut text));
+    let mut slot = Some(String::from("o"));
+    let got = run_once(move || slot.take());
+    println!("{out} {got:?}");
+}

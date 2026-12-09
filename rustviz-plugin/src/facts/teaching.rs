@@ -39,23 +39,44 @@ pub(crate) struct TeachingEffects {
 pub(crate) enum CaptureWrite { Value, Reference, ThroughValue }
 
 /// bkfix3 (c13_04): when a value moved into a closure that is passed to a
-/// call is dropped. The closure's body never moves it out, and its type
+/// call is dropped. The closure's body never takes it out (`moves_out_of`), and its type
 /// needs drop, so it is dropped with the closure: `OnSpawnedThread` where
 /// the call is `std::thread::spawn` (or a scope's `spawn`), which runs the
 /// closure on the new thread and drops it there when it finishes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CapturedDrop { WithClosure, OnSpawnedThread }
 
-/// Whether `body` (a closure's) moves anything out of `alias`, a place of
-/// its environment's capture.
+/// Whether `body` (a closure's) may take the value out of `alias`, a place
+/// of its environment's capture: it moves (part of) it out, assigns to it
+/// (the old value is dropped there), or borrows it mutably or takes a
+/// mutable raw pointer to it, through which a callee can take the value
+/// out and leave another in its place (`std::mem::take(&mut s)`,
+/// `opt.take()`; bkfix3). Then the closure is not known to still hold the
+/// captured resource when it is dropped.
 fn moves_out_of<'tcx>(body: &Body<'tcx>, alias: Place<'tcx>) -> bool {
     use rustc_middle::mir::visit::Visitor;
     struct V<'tcx> { alias: Place<'tcx>, found: bool }
+    impl<'tcx> V<'tcx> {
+        fn touches(&self, p: Place<'tcx>) -> bool {
+            super::places::place_under(p, self.alias) || super::places::place_under(self.alias, p)
+        }
+    }
     impl<'tcx> Visitor<'tcx> for V<'tcx> {
         fn visit_operand(&mut self, op: &Operand<'tcx>, _: Location) {
             if let Operand::Move(p) = op {
-                if super::places::place_under(*p, self.alias) || super::places::place_under(self.alias, *p) { self.found = true; }
+                if self.touches(*p) { self.found = true; }
             }
+        }
+        fn visit_statement(&mut self, stmt: &rustc_middle::mir::Statement<'tcx>, at: Location) {
+            if let StatementKind::Assign(a) = &stmt.kind {
+                if self.touches(a.0) { self.found = true; }
+                match &a.1 {
+                    Rvalue::Ref(_, kind, p) if kind.mutability().is_mut() && self.touches(*p) => self.found = true,
+                    Rvalue::RawPtr(kind, p) if matches!(kind, rustc_middle::mir::RawPtrKind::Mut) && self.touches(*p) => self.found = true,
+                    _ => {}
+                }
+            }
+            self.super_statement(stmt, at);
         }
     }
     let mut v = V { alias, found: false };

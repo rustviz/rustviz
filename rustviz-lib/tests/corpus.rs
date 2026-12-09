@@ -74206,3 +74206,21 @@ fn bkfix3_item6_field_dropped_as_part_of_its_binding() {
     }
     assert!(!tips.iter().any(|t| t == "s.items goes out of scope. Its resource is dropped."), "field column reads as a second drop: {tips:#?}");
 }
+
+/// bkfix3 judge follow-up: `run(move || std::mem::take(&mut s))` takes s's
+/// String out of the closure (run returns it into `out`); the closure is
+/// left with an empty String. A capture the body borrows mutably (or
+/// assigns, or moves) may be taken out, so "dropped when the closure is
+/// dropped" isn't claimed for it. A capture the body only reads keeps it.
+#[test]
+fn bkfix3_judge_capture_taken_through_mut_is_not_dropped_with_closure() {
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_issues/1702_fnmut_closure_takes_capture").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("s's resource is dropped when the closure is dropped")), "false drop with the closure: {tips:#?}");
+    assert!(tips.iter().any(|t| t.starts_with("s's resource is moved into the closure passed to run")), "missing the move into the closure: {tips:#?}");
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for name in ["text", "slot"] {
+        assert!(!tips.iter().any(|t| t.contains(&format!("{name}'s resource is dropped when the closure is dropped"))), "false drop of {name} with the closure: {tips:#?}");
+    }
+    assert!(tips.iter().any(|t| t == "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped"),
+        "a read-only capture still drops with its closure: {tips:#?}");
+}
