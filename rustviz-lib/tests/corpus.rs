@@ -32424,38 +32424,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[],
     },
-    // rtfix1 F4 (red team rt23): after `mem::swap(&mut r1, &mut r2)` r2
-    // points to a (runs as `r1=beta r2=alpha`); borrowck keeps b borrowed to
-    // L10 only because the swap ties r1's and r2's lifetimes. "r2 uses this
-    // borrow for the last time here" credited r2 with b's reference. Still
-    // left (not fixed): a's and b's lines from L6/L7 to L10 name the
-    // pre-swap holders.
-    TooltipExpect {
-        name: "rtfix1_rt23_mem_swap_references",
-        must_contain: &[
-            "This borrow ends when println! returns. The borrow checker kept it borrowed until r2's last use, because r2's single lifetime also covered the reference r2 held before.",
-        ],
-        must_not_contain: &["r2 uses this borrow for the last time here"],
-    },
-    // rtfix1 F8 (red team rt37): `*r2 = &mut b` with `r2 = &mut r1` gives
-    // r1 b's reference (prints `beta!`); a stays borrowed to L8 by the
-    // invariance of `&mut &mut String`, not because r1 uses a's borrow.
-    TooltipExpect {
-        name: "rtfix1_rt37_mut_mut_repoint_inner",
-        must_contain: &[
-            "This borrow ends when println! returns. The borrow checker kept it borrowed until r1's last use, because r1's single lifetime also covered the reference r1 held before.",
-        ],
-        must_not_contain: &["r1 uses this borrow for the last time here"],
-    },
-    // rtfix1 F9 (red team rt38): `*mut_of_shared = &b` repoints r_shared to
-    // b; a stays borrowed to L12 by `&mut &String` invariance.
-    TooltipExpect {
-        name: "rtfix1_rt38_shared_of_mut_vs_mut_of_shared",
-        must_contain: &[
-            "This borrow ends when println! returns. The borrow checker kept it borrowed until r_shared's last use, because r_shared's single lifetime also covered the reference r_shared held before.",
-        ],
-        must_not_contain: &["r_shared uses this borrow for the last time here"],
-    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

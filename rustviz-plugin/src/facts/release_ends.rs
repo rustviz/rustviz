@@ -1210,21 +1210,6 @@ pub(super) fn resolve<'tcx>(
             }));
     let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_ref().and_then(|place| info.place_wording(place)), written_call.as_deref().or(call_return.as_deref()), operator,
         borrowed_place(tcx, body, bwf, info));
-    // (rtfix1 F4, F8, F9: a holder whose own slot was given another
-    // reference through a mutable borrow of it after this loan was taken,
-    // `*r2 = &mut b` with `r2 = &mut r1`, `mem::swap(&mut r1, &mut r2)`,
-    // may no longer hold this loan's reference: the borrow checker keeps
-    // the loan until the holder's last use because its one lifetime covers
-    // the reference it held before. Never "r1 uses this borrow".)
-    if let Some(issue) = info.issue {
-        for w in why.iter_mut() {
-            if let EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) = w {
-                if h.projection.is_empty() && slot_rewritten_through_borrow(body, bwf, h.local, issue, at) {
-                    *w = EndWhy::Region(h.name.clone());
-                }
-            }
-        }
-    }
     // (mf7: an end at a MIR `Drop` of a holder, or of the value a holder is
     // part of: the drop is why, not the holder's last read. Its drop fact
     // says whether it drops an old value at a reassignment, and whether a
@@ -1356,59 +1341,4 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
         }
     }
     why
-}
-
-
-/// rtfix1 F4, F8, F9: whether the reference slot `local` may be given
-/// another value through a mutable borrow of it taken between `issue` and
-/// `end`: a store through that borrow (`*r2 = &mut b`, `r2 = &mut r1`) or
-/// the borrow passed to a call (`mem::swap(&mut r1, &mut r2)`), by the
-/// borrow set's loans of the slot itself and the locals they reach.
-fn slot_rewritten_through_borrow<'tcx>(body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, local: usize, issue: Location, end: Location) -> bool {
-    use rustc_middle::mir::{BorrowKind, Rvalue, StatementKind, TerminatorKind};
-    // (Only a reference slot: a closure called through `&mut f` gets no
-    // other reference from its call.)
-    if local >= body.local_decls.len() || !body.local_decls[rustc_middle::mir::Local::from_usize(local)].ty.is_ref() { return false; }
-    let reaches = |from: Location, to: Location| {
-        if from.block == to.block && from.statement_index <= to.statement_index { return true; }
-        let mut seen = BTreeSet::new();
-        let mut work: Vec<_> = body.basic_blocks[from.block].terminator().successors().collect();
-        while let Some(bb) = work.pop() {
-            if bb == to.block { return true; }
-            if seen.insert(bb) { work.extend(body.basic_blocks[bb].terminator().successors()); }
-        }
-        false
-    };
-    // The locals holding a mutable borrow of the slot, and those copied or
-    // reborrowed from them.
-    let mut carriers: BTreeSet<rustc_middle::mir::Local> = bwf.borrow_set.location_map().iter()
-        .filter(|(loc, bd)| matches!(bd.kind(), BorrowKind::Mut { .. }) && bd.borrowed_place().local.index() == local
-            && bd.borrowed_place().projection.is_empty() && reaches(issue, **loc) && reaches(**loc, end))
-        .filter_map(|(_, bd)| bd.assigned_place().as_local()).collect();
-    if carriers.is_empty() { return false; }
-    loop {
-        let before = carriers.len();
-        for data in body.basic_blocks.iter() {
-            for st in &data.statements {
-                let StatementKind::Assign(a) = &st.kind else { continue };
-                let from = match &a.1 {
-                    Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => Some(*p),
-                    Rvalue::Ref(_, BorrowKind::Mut { .. }, p) => Some(*p),
-                    _ => None,
-                };
-                if from.is_some_and(|p| carriers.contains(&p.local)) {
-                    if let Some(l) = a.0.as_local() { carriers.insert(l); }
-                }
-            }
-        }
-        if carriers.len() == before { break; }
-    }
-    body.basic_blocks.iter_enumerated().any(|(bb, data)| {
-        data.statements.iter().enumerate().any(|(i, st)| matches!(&st.kind, StatementKind::Assign(a)
-            if a.0.projection.first() == Some(&ProjectionElem::Deref) && a.0.projection.len() == 1 && carriers.contains(&a.0.local)
-                && reaches(issue, Location { block: bb, statement_index: i }) && reaches(Location { block: bb, statement_index: i }, end)))
-        || matches!(&data.terminator().kind, TerminatorKind::Call { args, .. }
-            if args.iter().any(|arg| arg.node.place().is_some_and(|p| carriers.contains(&p.local)))
-                && reaches(issue, body.terminator_loc(bb)) && reaches(body.terminator_loc(bb), end))
-    })
 }
