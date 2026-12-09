@@ -2062,6 +2062,11 @@ pub(crate) struct Routes {
     /// row it shares with a path that goes on (`never_on_shared_row`), the
     /// one-row arm's mark says so.
     pub never_departures: BTreeSet<(rustc_middle::mir::Location, Local)>,
+    /// geo7a (D48): per written exit's MIR site (a terminal's location), the
+    /// locals MIR drops on that exit's path with something to drop (the
+    /// non-unwind drop records whose occurrence names the exit, a cleanup
+    /// shared with other exits included).
+    pub exit_drops: BTreeSet<(rustc_middle::mir::Location, Local)>,
     pub never_on_shared_row: BTreeSet<rustc_middle::mir::Location>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
@@ -3662,6 +3667,12 @@ pub(crate) struct ModelBoundary {
     /// that turned out false before this row did to the place (`CondWhy`).
     #[serde(skip)]
     pub cond_why: Option<CondWhy>,
+    /// geo7a (D48): a function exit (`fn_exit`) on whose path MIR drops
+    /// the place (`Routes::exit_drops`): the path departs with the place
+    /// dropped, though the drop's own MIR, a cleanup the exit shares with
+    /// another one, is sampled on no leg of this exit's.
+    #[serde(skip)]
+    pub exit_drops: bool,
     /// Task A: the boundary's sites in the body's arena, in phase order (a
     /// sample's input, its effects in MIR order, its output; one site for
     /// a structural or control boundary).
@@ -3673,7 +3684,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: Leg::default(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, exit_drops: false, sites: Vec::new() }
     }
 }
 
@@ -4202,12 +4213,15 @@ pub(crate) fn plan_branches(
             let after = ivs.iter().filter(|iv| iv.from == b.row).last();
             before.is_some_and(|iv| iv.state.init == "own") && after.is_some_and(|iv| iv.state.init == "moved")
         };
+        // (geo7a, D48: an exit inside whose path drops the place, a cleanup
+        // shared with another exit's included, `ModelBoundary::exit_drops`.)
+        let exit_drops = |b: &ModelBoundary| b.exit_drops && leaves(b, &key);
         let acts_in = departs || boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
             && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || attached(b)
-                || moved_with_parent(b) && arms_seen > 1));
+                || moved_with_parent(b) && arms_seen > 1 || exit_drops(b)));
         // (Whether only a selected attached effect acts inside: for the census.)
         let attached_only = acts_in && !boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
-            && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within));
+            && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || exit_drops(b)));
         let arms_after = !arms.is_empty() && arms.iter().all(|i| legs.iter()
             .any(|(leg, ivs)| leg_arm_list(leg).contains(&(key.clone(), *i)) && ivs.iter().any(|iv| fork.is_some_and(|f| iv.from > f))));
         let one_path = !departs && {
@@ -4217,15 +4231,22 @@ pub(crate) fn plan_branches(
                     let left_by = boundaries.iter().filter(|b| b.structure == "fn_exit")
                         .map(|b| (&b.leg, b.row)).chain(passing.iter().map(|(leg, row, _)| (leg, *row)))
                         .filter(|(leg, _)| leg_arm_list(leg).iter().any(|(br, i)| *br == key && *i != on)).map(|(_, row)| row).max().unwrap_or(0);
-                    arms.len() > 1 && boundaries.iter().filter(|b| (!b.effects.is_empty() || part_moved_out(b)) && !structural(b))
+                    arms.len() > 1 && boundaries.iter().filter(|b| (!b.effects.is_empty() || part_moved_out(b) || exit_drops(b)) && !structural(b))
                         .all(|b| leg_arm_list(&b.leg).iter().find(|(br, _)| *br == key).is_none_or(|(_, i)| *i == on && b.row >= left_by
                             // (a leaving arm's exit path, stated on its exit dot:
                             // a written exit's. geoX, M4: an effect before a
                             // call that never returns, `h()` moving h, ends the
                             // run on that arm's path, which forks, D16)
+                            // (geo7a, D48: not where the exit drops or moves
+                            // the place: that arm departs in another state than
+                            // the one that goes on, so the place divides at the
+                            // branch and the exit's lane ends at its drop or
+                            // move, as a `?`'s does. A scope end that drops
+                            // nothing, a `Copy` value's or a reference's, leaves
+                            // the arms in the same state: one path.)
                             || boundaries.iter().any(|x| x.structure == "fn_exit" && x.leg == b.leg && x.row == b.row
                                 && x.route.as_ref().is_none_or(|r| r.kind.is_some()))
-                                && b.effects.iter().all(|e| matches!(e, EffectKind::Drop | EffectKind::Move | EffectKind::Copy | EffectKind::ScopeEnd | EffectKind::StorageDead))))
+                                && !exit_drops(b) && b.effects.iter().all(|e| matches!(e, EffectKind::Copy | EffectKind::ScopeEnd | EffectKind::StorageDead))))
                 }
                 _ => false,
             }
@@ -4591,7 +4612,7 @@ pub(crate) fn lane_plan(
         }
         eprintln!("RV3_DEAD sites {:?} rows {:?}", dead_sites.iter().map(|s| s.0).collect::<Vec<_>>(), dead_rows);
         for (k, b) in branches {
-            eprintln!("RV3_BRANCH {k} forks {} fork {:?} join {:?} cjoin {:?} lane {:?} arms {:?}", b.forks, b.fork, b.join, b.compiler_join, b.lane,
+            eprintln!("RV3_BRANCH {k} forks {} ({}) fork {:?} join {:?} cjoin {:?} lane {:?} arms {:?}", b.forks, b.why, b.fork, b.join, b.compiler_join, b.lane,
                 b.arms.iter().map(|a| (a.index, a.rows, a.exit_row(), a.leaves_branch(), a.breaks_to)).collect::<Vec<_>>());
         }
     }
@@ -10621,6 +10642,8 @@ impl BodyModel {
                 && d.how != DropHow::NothingToDrop && !d.temporary).map(move |d| (at, d.place.local))
                 .chain(facts.never_return_drops.iter().filter(move |(l, _)| *l == at).copied()))
             .collect();
+        routes.exit_drops = drop_records.iter().filter(|d| d.route != DropRoute::Unwind && d.how != DropHow::NothingToDrop)
+            .filter_map(|d| d.id.occurrence.exit.map(|at| (at, d.place.local))).collect();
         routes.never_on_shared_row = routes.diverging.iter()
             .filter(|(_, _, at, panics)| !*panics && panic_decided_on_its_row(tcx, body, at.block).is_some()).map(|d| d.2).collect();
         routes.panic_departures = routes.diverging.iter()
@@ -12994,8 +13017,11 @@ impl BodyModel {
                 let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (routes.never_returning_calls.contains(&at)
                         || !leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
                     .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
+                // (geo7a, D48: the exit's path drops the place, which holds a
+                // value there: its arm departs in another state.)
+                let exit_drops = exit_at.is_some_and(|at| Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.exit_drops.contains(&(at, l))));
                 boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, call, never_returns,
-                    sites: vec![site], ..Default::default() });
+                    exit_drops, sites: vec![site], ..Default::default() });
             }
         }
         let mut joins = Vec::new();
