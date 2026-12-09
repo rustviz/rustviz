@@ -31,7 +31,7 @@ mod control;
 pub(crate) mod draw_model;
 pub(crate) mod flow;
 pub use control::SourceArm;
-pub(crate) use control::{enclosing_arms, iterator_exhaustion, location_arms};
+pub(crate) use control::{iterator_exhaustion, location_arms};
 pub(crate) mod call_relationships;
 mod call_stores;
 pub(crate) mod call_wording;
@@ -52,14 +52,14 @@ pub mod schema;
 pub mod table;
 pub(crate) mod value_flow;
 pub(crate) mod teaching;
+pub(crate) mod syntax_notes;
 
 use rustc_hir::def::DefKind;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 pub use schema::*;
 pub(crate) use rows::real_successor_blocks;
-pub(crate) use places::variant_pattern_move;
-pub(crate) use body::{callee_divergence, scope_at_call, Divergence, loop_enters_pattern, reference_argument_source, resolve_temp_deref, terminal_argument, component_dests, ComponentDest};
+pub(crate) use body::{callee_divergence, scope_at_call, Divergence, loop_enters_pattern, reference_argument_source, resolve_temp_deref, component_dests, ComponentDest};
 
 pub(crate) fn is_vec_expansion(tcx: TyCtxt<'_>, expansion: rustc_span::hygiene::ExpnId) -> bool {
     expansion.expn_data().macro_def_id.is_some_and(|id| tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_macro"), id))

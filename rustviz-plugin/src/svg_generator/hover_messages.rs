@@ -3284,45 +3284,6 @@ pub fn state_holder_starts_empty(my_name: &String, value: bool) -> String {
     )
 }
 
-/// A shared reference can keep several input loans live, including an
-/// exclusive loan that the stored reference itself cannot write through.
-pub(crate) fn stored_loan_message(detail: crate::event_order::StoredLoan, holder: &ResourceTy, lender: &ResourceTy,
-    method: Option<&str>, ended: bool, projected: Option<&str>) -> String {
-    use crate::event_order::StoredLoan;
-    let h = styled_name_html(&holder.name());
-    let l = styled_name_html(&lender.name());
-    match detail {
-        StoredLoan::SharedInput { mutable, binding } | StoredLoan::Carrier { mutable, binding } => {
-            let kind = if mutable { "mutable" } else { "shared" };
-            let place = if let Some(place) = projected {
-                place.to_owned()
-            } else if binding && lender.extract_rap().is_some_and(|r| r.is_member()) {
-                format!("the reference-valued field {l}")
-            } else if binding {
-                format!("the binding {l}")
-            } else if lender.is_ref() {
-                format!("the referent of {l}")
-            } else {
-                l
-            };
-            if ended {
-                return format!("The shared reference in {h} stops keeping the {kind} borrow of {place} live");
-            }
-            if matches!(detail, StoredLoan::Carrier { .. }) {
-                let when = method.map_or_else(String::new, |f| format!("After {}, ", styled_name_html(f)));
-                let noun = held(crate::svg_generator::data::holds_copy_value(holder));
-                return format!("{when}{h} holds a {noun} that can contain references ({h} isn't a reference itself). The borrow checker keeps the {kind} borrow of {place} live while {h} is in use");
-            }
-            stored_shared_reference(method, &h, kind, &place)
-        }
-        StoredLoan::UniqueCapture if ended => format!("The stored closure's unique immutable borrow of {l} ends"),
-        StoredLoan::UniqueCapture => {
-            let start = method.map_or_else(|| format!("{h} holds a closure"), |f| format!("{} stores a closure in {h}", styled_name_html(f)));
-            format!("{start} with a unique immutable capture of {l}. The closure can write through {l}, and other code cannot use {l} while the capture is live")
-        }
-    }
-}
-
 /// A holder that isn't a reference keeps a shared reference, stored by
 /// `method` when known, and through it the `kind` borrow of `place` (HTML).
 pub(crate) fn stored_shared_reference(method: Option<&str>, h: &str, kind: &str, place: &str) -> String {

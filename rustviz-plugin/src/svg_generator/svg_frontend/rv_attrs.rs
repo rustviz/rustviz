@@ -14,7 +14,7 @@
 //! (`code_line_attrs`).
 
 use crate::expr_visitor_utils::display_text;
-use crate::svg_generator::data::{AltRuntime, ExternalEvent, LineState, MaybeMovedAt, ResourceAccessPoint, ResourceTy, State};
+use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, ResourceTy, State};
 use crate::row_space::{SvgRow, SvgRows};
 use std::collections::{BTreeMap, HashMap};
 
@@ -292,53 +292,6 @@ pub fn given_arrow_event_name(e: &crate::svg_generator::data::GivenArrow) -> &'s
         GivenArrow::MutableDie { .. } => "mutable_die",
         GivenArrow::PassByStaticReference { .. } => "pass_by_static_reference",
         GivenArrow::PassByMutableReference { .. } => "pass_by_mutable_reference",
-    }
-}
-
-pub fn external_event_name(e: &ExternalEvent) -> &'static str {
-    match e {
-        ExternalEvent::Move { break_alt, .. } | ExternalEvent::Copy { break_alt, .. }
-        | ExternalEvent::StaticBorrow { break_alt, .. } | ExternalEvent::MutableBorrow { break_alt, .. }
-            if break_alt.as_ref().is_some_and(|alt| alt.runtime == AltRuntime::Skipped) => SKIPPED_EXIT,
-        ExternalEvent::Bind { .. } => "bind",
-        ExternalEvent::Copy { .. } => "copy",
-        ExternalEvent::Move { .. } => MOVE,
-        ExternalEvent::StaticBorrow { .. } => "static_borrow",
-        ExternalEvent::MutableBorrow { .. } => "mutable_borrow",
-        ExternalEvent::StaticDie { .. } => "static_die",
-        ExternalEvent::MutableDie { .. } => "mutable_die",
-        ExternalEvent::RefDie { .. } => "ref_die",
-        ExternalEvent::PassByStaticReference { .. } => "pass_by_static_reference",
-        ExternalEvent::PassByMutableReference { .. } => "pass_by_mutable_reference",
-        ExternalEvent::GoOutOfScope { .. } => "go_out_of_scope",
-        ExternalEvent::OwnerDropAtReassign { skipped: true, .. } => "skipped_assignment",
-        ExternalEvent::OwnerDropAtReassign { parts: Some(parts), .. } if parts.empty && parts.drops_nothing() => "reassign_empty",
-        ExternalEvent::OwnerDropAtReassign { parts: Some(parts), .. } if parts.drops_nothing() => "reassign_no_drop",
-        ExternalEvent::OwnerDropAtReassign { .. } => "owner_drop_at_reassign",
-        ExternalEvent::ManuallyDropByHand { .. } => "manually_drop_by_hand",
-        ExternalEvent::TemporaryDrop { .. } => "temporary_drop",
-        ExternalEvent::LoopIteratorDrop { .. } => "loop_iterator_drop",
-        ExternalEvent::LoopMaybeInit { .. } => "loop_maybe_init",
-        ExternalEvent::LoopExitKept { .. } => "loop_exit_kept",
-        ExternalEvent::LoopExitMove { at: MaybeMovedAt::LoopPartial, .. } => "loop_partial_move",
-        ExternalEvent::LoopExitMove { .. } => "loop_exit_move",
-        ExternalEvent::OwnerDropIfTryReturns { .. } => "owner_drop_if_try_returns",
-        ExternalEvent::OwnerDropUnlessReturned { is_break: true, .. } => "owner_drop_unless_break_value",
-        ExternalEvent::OwnerDropUnlessReturned { .. } => "owner_drop_unless_returned",
-        ExternalEvent::TupleTempDrop { .. } => "tuple_temp_drop",
-        ExternalEvent::OrAltMove { .. } => "or_alt_move",
-        ExternalEvent::OrAltBorrow { .. } => "or_alt_borrow",
-        ExternalEvent::ChainFailAssign { .. } => "chain_fail_assign",
-        ExternalEvent::ChainFailUse { .. } => "chain_fail_use",
-        ExternalEvent::TiedParamNote { .. } => "tied_param_note",
-        ExternalEvent::ReslicedInPlace { .. } => "resliced_in_place",
-        ExternalEvent::AssignmentJoin { .. } => BRANCH_JOIN,
-        ExternalEvent::DeadElseNote { .. } => "dead_else_note",
-        ExternalEvent::PassRestDrop { .. } => "pass_rest_drop",
-        ExternalEvent::DeadLoanNote { .. } => "dead_loan_note",
-        ExternalEvent::InitRefParam { .. } => "init_ref_param",
-        ExternalEvent::ClosureCall { .. } => "closure_call",
-        ExternalEvent::Branch { .. } => "branch",
     }
 }
 

@@ -1136,7 +1136,7 @@ fn unreachable_binding(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Opt
 
 fn option_ref_copy(vd: &VisualizationData, hash: &u64, _name: &str, row: Option<usize>) -> Option<bool> {
     let fn_line = *vd.fn_source_lines.get(hash)?;
-    let mut copies = vd.row_layout.column_places.get(hash)?.iter().map(|place|
+    let mut copies = vd.column_places.get(hash)?.iter().map(|place|
         vd.state_table.option_ref_copy(fn_line, place, row.map(|r| vd.svg_rows().model_row(SvgRow(r)).0)));
     let first = copies.next()??;
     copies.all(|copy| copy == Some(first)).then_some(first)
@@ -4574,7 +4574,7 @@ fn untangle(
     // (`RV3_ARROW_AUDIT`: the drawing's cost after each stage, its hops
     // drawn as they will be, D59's "no stage makes it worse".)
     let audit = std::env::var_os("RV3_ARROW_AUDIT").is_some();
-    let mut probes = |stage: &str, dots: &mut DotLayer| {
+    let probes = |stage: &str, dots: &mut DotLayer| {
         if std::env::var_os("RV3_ARROW_TIMING").is_some() {
             ArrowBudget::report(stage);
         }

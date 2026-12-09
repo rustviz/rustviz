@@ -1,10 +1,10 @@
 use crate::svg_generator::{
-  data::{ApproxNote, ExternalEvent, ShadowNote, VisualizationData},
+  data::{ApproxNote, VisualizationData},
   svg_frontend::svg_generation
 };
 use anyhow::Result;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 
 /// The rendered visualization. This is also the plugin's output format:
 /// it is printed to stdout as one JSON object and read back by
@@ -23,37 +23,34 @@ pub struct Rustviz {
 }
 
 impl Rustviz {
+  #[allow(clippy::too_many_arguments)]
   pub fn new(
     a_src_str: &str,
     src_str: &str,
-    p_evts: Vec<(usize, ExternalEvent)>,
-    ev_map: BTreeMap<usize, Vec<ExternalEvent>>,
-    fn_source_lines: HashMap<u64, crate::facts::table::FunctionStart>,
-    shadow_notes: HashMap<u64, ShadowNote>,
-    binding_columns: Vec<(u64, u64)>,
+    drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
     state_table: crate::facts::table::StateTable,
-    row_layout: crate::event_order::RowLayout,
   ) -> Result<Rustviz>{
     /* ******************************************
             --- Build VisualizationData ---
     ****************************************** */
-    #[expect(clippy::disallowed_methods, reason = "each source column supplies its own initial header row")]
-    let fn_start_lines = fn_source_lines.iter().map(|(&hash, start)| (hash, start.line)).collect();
+    let fn_start_lines = drawing_columns.fn_start_lines();
     let mut vd = VisualizationData {
-      timelines: BTreeMap::new(),
-      preprocess_external_events: p_evts,
-      row_layout,
-      event_line_map: ev_map,
+      timelines: drawing_columns.timelines,
       fn_start_lines,
-      fn_source_lines,
-      shadow_notes,
-      binding_columns,
+      fn_source_lines: drawing_columns.fn_source_lines,
+      shadow_notes: drawing_columns.shadow_notes,
       approx_notes,
       rows: None,
       raised_headers: HashSet::new(),
       state_table,
+      column_places: drawing_columns.column_places,
+      synthetic_places: drawing_columns.synthetic_places,
+      call_raps: drawing_columns.call_raps,
+      callee_raps: drawing_columns.callee_raps,
+      macro_raps: drawing_columns.macro_raps,
+      binding_columns: drawing_columns.binding_columns,
     };
     /* ******************************************
             --- Render SVG images ---

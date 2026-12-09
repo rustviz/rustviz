@@ -3302,7 +3302,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let TyKind::Closure(_, args) = decl.ty.kind() else { return None };
         let count = args.as_closure().upvar_tys().iter()
             .filter(|ty| !ty.is_ref() && !tcx.type_is_copy_modulo_regions(typing_env, *ty)
-                && !crate::expr_visitor::ty_is_plain(tcx, *ty, owner)).count();
+                && !crate::expr_visitor_utils::ty_is_plain(tcx, *ty, owner)).count();
         Some((PlaceId::local(local), count))
     }).collect();
     let closure_capture_list = body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
@@ -6881,7 +6881,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         col.local == p.local && p.projection.len() > col.projection.len()
                             && p.projection.starts_with(col.projection)).max_by_key(|(_, col, _)| col.projection.len())?;
                     let prefix = base.projection.len();
-                    let label = crate::mir_data::array_operand_name(tcx, body, p, prefix, column.clone()).map(|element| {
+                    let label = array_operand_name(tcx, body, p, prefix, column.clone()).map(|element| {
                         if prefix > 0 && p.projection[prefix..].iter().any(|e| matches!(e, ProjectionElem::Downcast(..))) {
                             format!("the payload of {element}")
                         } else { element }
@@ -11518,5 +11518,172 @@ fn reads_local(rv: &Rvalue<'_>, local: Local) -> bool {
         Rvalue::Aggregate(_, ops) => ops.iter().any(op),
         Rvalue::Discriminant(p) | Rvalue::CopyForDeref(p) => p.local == local,
         _ => false,
+    }
+}
+
+/// A constant projection of an array operand. A subslice may be the last step.
+struct ArrayStep {
+    indices: std::ops::Range<u64>,
+    len: u64,
+    slice: bool,
+}
+
+fn array_steps<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, p: Place<'tcx>, prefix: usize) -> Option<Vec<ArrayStep>> {
+    let mut steps = Vec::new();
+    for (base, elem) in p.iter_projections().skip(prefix) {
+        if let [ProjectionElem::Downcast(_, variant), ProjectionElem::Field(field, _)] = &p.projection[base.projection.len()..] {
+            if base.ty(&body.local_decls, tcx).ty.ty_adt_def().is_some_and(|d|
+                d.is_enum() && d.variant(*variant).fields.len() == 1 && field.index() == 0) { break; }
+        }
+        let TyKind::Array(_, n) = base.ty(&body.local_decls, tcx).ty.kind() else { return None };
+        let len = n.try_to_target_usize(tcx)?;
+        let index = |n, from_end| if from_end { len.checked_sub(n) } else { Some(n) };
+        let (indices, slice) = match elem {
+            ProjectionElem::ConstantIndex { offset, from_end, .. } => {
+                let i = index(offset, from_end)?;
+                (i..i + 1, false)
+            }
+            ProjectionElem::Subslice { from, to, from_end } if base.projection.len() + 1 == p.projection.len() =>
+                (from..index(to, from_end)?, true),
+            _ => return None,
+        };
+        steps.push(ArrayStep { indices, len, slice });
+    }
+    (!steps.is_empty()).then_some(steps)
+}
+
+fn array_operand_name<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, p: Place<'tcx>, prefix: usize, mut name: String) -> Option<String> {
+    use std::fmt::Write;
+    for step in array_steps(tcx, body, p, prefix)? {
+        if step.slice { write!(name, "[{}..{}]", step.indices.start, step.indices.end).ok()?; }
+        else { write!(name, "[{}]", step.indices.start).ok()?; }
+    }
+    Some(name)
+}
+
+/// Finds a move of the whole contents of `*local` (`move (*_1)`).
+struct BoxContentsMoves { local: Local, found: bool }
+
+impl<'tcx> Visitor<'tcx> for BoxContentsMoves {
+    fn visit_operand(&mut self, op: &Operand<'tcx>, loc: Location) {
+        if let Operand::Move(place) = op {
+            if place.local == self.local && matches!(place.projection.as_slice(), [ProjectionElem::Deref]) {
+                self.found = true;
+            }
+        }
+        self.super_operand(op, loc);
+    }
+}
+
+struct ArrayElemMoves<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    local: Local,
+    lengths: BTreeMap<Vec<u64>, u64>,
+    moved: BTreeSet<Vec<u64>>,
+    payloads: BTreeSet<Vec<u64>>,
+    whole_slots: BTreeSet<Vec<u64>>,
+    whole: bool,
+    assigns: usize,
+    at: Vec<(Location, Vec<u64>)>,
+}
+
+impl<'tcx> Visitor<'tcx> for ArrayElemMoves<'_, 'tcx> {
+    fn visit_operand(&mut self, op: &Operand<'tcx>, loc: Location) {
+        if let Operand::Move(p) = op {
+            if p.local != self.local { return; }
+            if let Some(steps) = array_steps(self.tcx, self.body, *p, 0) {
+                let mut prefix = Vec::new();
+                for (depth, step) in steps.iter().enumerate() {
+                    self.lengths.insert(prefix.clone(), step.len);
+                    if depth + 1 == steps.len() {
+                        for i in step.indices.clone() {
+                            let mut path = prefix.clone();
+                            path.push(i);
+                            if steps.len() < p.projection.len() { self.payloads.insert(path.clone()); }
+                            else { self.whole_slots.insert(path.clone()); }
+                            self.moved.insert(path.clone());
+                            self.at.push((loc, path));
+                        }
+                    } else {
+                        prefix.push(step.indices.start);
+                    }
+                }
+            } else {
+                self.whole = true;
+            }
+        }
+        self.super_operand(op, loc);
+    }
+    fn visit_assign(&mut self, place: &Place<'tcx>, rv: &Rvalue<'tcx>, loc: Location) {
+        if place.local == self.local && place.projection.is_empty() {
+            self.assigns += 1;
+        }
+        self.super_assign(place, rv, loc);
+    }
+}
+
+impl BodyBindings {
+    pub(crate) fn array_elems_left<'tcx>(
+        tcx: TyCtxt<'tcx>,
+        body: &Body<'tcx>,
+        local: Local,
+        name: &str,
+        ty: Ty<'tcx>,
+    ) -> Option<crate::svg_generator::data::ElemsLeft> {
+        let TyKind::Array(elem, _) = ty.kind() else { return None };
+        if !crate::expr_visitor_utils::needs_drop_in(tcx, *elem, rustc_middle::ty::TypingEnv::fully_monomorphized()) {
+            return None;
+        }
+        let mut v = ArrayElemMoves {
+            tcx, body, local,
+            lengths: BTreeMap::new(), moved: BTreeSet::new(), payloads: BTreeSet::new(),
+            whole_slots: BTreeSet::new(), whole: false, assigns: 0, at: Vec::new(),
+        };
+        v.visit_body(body);
+        if v.whole || v.assigns > 1 || v.moved.is_empty() {
+            return None;
+        }
+        let label = |path: &Vec<u64>| path.iter().fold(name.to_owned(), |s, i| format!("{s}[{i}]"));
+        let mut left = BTreeSet::new();
+        for (prefix, len) in &v.lengths {
+            if v.moved.contains(prefix) { return None; }
+            for i in 0..*len {
+                let mut path = prefix.clone();
+                path.push(i);
+                if !v.moved.contains(&path) && !v.lengths.contains_key(&path) { left.insert(path); }
+            }
+        }
+        let mut last = Vec::new();
+        if left.is_empty() {
+            let pattern = |loc: Location| {
+                let StatementKind::Assign(asg) = &body.basic_blocks[loc.block].statements.get(loc.statement_index)?.kind else { return None };
+                let id = body.local_decls[asg.0.local].source_info.scope.lint_root(&body.source_scopes)?;
+                Some(tcx.hir_parent_iter(id).take_while(|(_, n)| matches!(n, rustc_hir::Node::Pat(_) | rustc_hir::Node::PatField(_)))
+                    .last().map_or(id, |(p, _)| p))
+            };
+            let doms = body.basic_blocks.dominators();
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
+            for (loc, index) in &v.at { groups.entry(pattern(*loc)?.local_id.as_u32()).or_default().push((*loc, index)); }
+            if groups.len() == 1 { return None; }
+            for (id, tail) in &groups {
+                if groups.iter().filter(|(k, _)| *k != id).flat_map(|(_, moves)| moves)
+                    .all(|(r, _)| tail.iter().all(|(t, _)| r.dominates(*t, doms))) {
+                    last = tail.iter().map(|(_, i)| *i).collect::<BTreeSet<_>>().into_iter().map(label).collect();
+                    break;
+                }
+            }
+        }
+        Some(crate::svg_generator::data::ElemsLeft {
+            payloads: v.payloads.iter().map(|p| (label(p), !v.whole_slots.contains(p))).collect(),
+            moved: v.moved.iter().map(label).collect(), left: left.iter().map(label).collect(), last,
+        })
+    }
+
+    pub(crate) fn box_contents_moved_out<'tcx>(body: &Body<'tcx>, local: Local, ty: Ty<'tcx>) -> bool {
+        if !ty.is_box() { return false; }
+        let mut v = BoxContentsMoves { local, found: false };
+        v.visit_body(body);
+        v.found
     }
 }

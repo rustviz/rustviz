@@ -33009,31 +33009,32 @@ fn same_row_call_result_arrives_before_its_use() {
 
 #[test]
 fn try_field_moves_once_through_returned_constructors() {
-    // Coincident identical move dots merge in SVG. Count the events
-    // behind the dots via the installed plugin's existing debug trace.
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(dir.path().join("Cargo.toml"),
-        "[package]\nname = \"user-code\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
-    fs::copy(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml"),
-        dir.path().join("rust-toolchain.toml")).unwrap();
-    fs::write(src.join("lib.rs"), read_corpus("rv3_custom_try_value_flow")).unwrap();
-    let trace = dir.path().join("events.log");
-    plugin_env();
-    let out = Command::new("cargo").arg("rv-plugin").env("RUSTVIZ_DEBUG_LOG", &trace)
-        .current_dir(dir.path()).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let trace = fs::read_to_string(trace).unwrap();
-    let (_, events) = trace.split_once("processed events [").unwrap();
-    let (events, _) = events.split_once("processed line map").unwrap();
-    let moves: Vec<_> = events.split("\n    (\n").filter_map(|entry| {
-        let (row, event) = entry.split_once(",\n        Move {\n")?;
-        let (from, _) = event.split_once("\n            to:")?;
-        from.lines().any(|line| line.trim() == r#"name: "pending.0","#).then_some(row.trim())
-    }).collect();
-    // In both functions the bool travels with Pending into Try::branch.
-    assert_eq!(moves, ["32", "36"]);
+    // In both functions the bool travels with Pending into Try::branch:
+    // verify directly against MIR facts (one Move of `pending` into `branch()`
+    // at L32 and L36) and the rendered SVG move dots on `pending.0`.
+    let rv = run_with_local_backend("rv3_custom_try_value_flow");
+    let facts = rv.facts().expect("RV3_FACTS output");
+    let mut move_rows: Vec<usize> = Vec::new();
+    for body in facts["bodies"].as_array().into_iter().flatten() {
+        for row in body["rows"].as_array().into_iter().flatten() {
+            let line = row["line"].as_u64().unwrap_or(0) as usize;
+            for ev in row["facts"].as_array().into_iter().flatten() {
+                if ev["ev"] == "Move" && ev["path"].as_str() == Some("pending") {
+                    move_rows.push(line);
+                }
+            }
+        }
+    }
+    move_rows.sort_unstable();
+    assert_eq!(move_rows, [32, 36], "pending must move once at L32 and once at L36");
+    let tl = rv.timeline_panel_string();
+    for line in [32, 36] {
+        let field_moves: Vec<_> = rv_elements(&tl, "pending")
+            .into_iter()
+            .filter(|(id, ..)| id.contains(&format!(".0@L{line}:dot:")) && id.contains("move"))
+            .collect();
+        assert_eq!(field_moves.len(), 1, "expected one pending.0 move dot at L{line}, found {field_moves:?}");
+    }
 }
 
 /// The rows where `source`'s dots state a loan held by `holder`'s aggregate ("immutably borrowed by field 1 of
@@ -42597,8 +42598,11 @@ fn struct_write_arrows_share_rows() {
     let init = code_row_y(&code, "let mut p = P { a: &x, b: &y };");
     let write = code_row_y(&code, "p = P { a: &z, b: &z };");
     let read = code_row_y(&code, "println!(\"{} {}\", p.a, p.b);");
-    assert_eq!(write - init, 30.0, "a row is added below the `let` of p");
-    assert_eq!(read - write, 60.0, "the write of p should take two rows");
+    assert_eq!(write - init, 30.0, "the `let` of p takes one row");
+    // In MIR (`probes/p_overwrite.rs`, comment below), the old `p` is never
+    // read so `x` and `y`'s borrows end on `init`, leaving only the two `z`
+    // borrows on `write` — which fit on one row, just like `init`.
+    assert_eq!(read - write, 30.0, "the write of p takes one row for its two borrows");
     // Each arrow stays within its line's rows, or half a row above them:
     // (arrow, its line's row, how far below it may run).
     for (text, row, below) in [
@@ -60156,11 +60160,14 @@ fn issue_1966_extended_temporary_reaches_the_normal_drop() {
     let svg = run_with_local_backend("straight_display_windows_1966").timeline_panel_string();
     // Some lends its field to kept. The Some path returns from see before
     // it drops the temporary. None returns directly from the else.
-    check_review_tip(&svg, "(temporary_2)@L117-118:line:full_privilege",
-        &["(temporary 2) is the owner of the resource"], &["resource is being shared"]);
-    check_review_tip(&svg, "(temporary_2)@L118:dot:",
+    // There is only one MIR temporary (`optional_pair(keep)`): no duplicate `(temporary 2)`.
+    check_review_tip(&svg, "(temporary)@L117-118:line:full_privilege",
+        &["(temporary) is the owner of the resource"], &["resource is being shared"]);
+    check_review_tip(&svg, "(temporary)@L118:dot:",
         // D39: retired; not in contract (marks carry no required drop fact); not in contract (marks carry no required text fact) (single renderer)
         &[retired("kept alive past the end of its statement"), retired("It is dropped here")], &[]);
+    assert!(rv_elements_by_id(&svg, "(temporary_2)@L117-118").is_empty(),
+        "conditional_temporary_window has only one MIR temporary, not a duplicate (temporary 2)");
 }
 
 #[test]

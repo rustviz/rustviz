@@ -716,7 +716,7 @@ pub(crate) fn collect_loop_notes<'tcx>(
     let at_most_once = facts.loops.get(&l.hir_id)
       .is_some_and(|b| !b.edges.iter().any(|e| e.runs && e.kind == crate::facts::LoopEdgeKind::Backedge));
     let always_matches = block.expr.is_some_and(|e| matches!(e.kind, ExprKind::If(cond, ..)
-      if matches!(cond.kind, ExprKind::Let(binding) if crate::visitor::pat_is_irrefutable(binding.pat, tcx.typeck(binding.pat.hir_id.owner))
+      if matches!(cond.kind, ExprKind::Let(binding) if crate::expr_visitor_utils::pat_is_irrefutable(binding.pat, tcx.typeck(binding.pat.hir_id.owner))
         || crate::facts::loop_enters_pattern(tcx, mir_body, facts, l.span, binding.pat.span))));
     if at_most_once && (matches!(source, LoopSource::Loop) || always_matches) {
       continue;

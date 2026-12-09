@@ -704,9 +704,6 @@ struct BodyJoins {
 /// asks.
 #[derive(Debug, Default)]
 pub struct StateTable {
-    /// Borrow-end event IDs are unique across the drawing. Loan indices
-    /// are local to the event's body.
-    pub end_loans: BTreeMap<usize, Vec<usize>>,
     /// Unreachable bindings per `(body, local)`: whether non-executing storage
     /// is still present in borrowck MIR (`ScopeEnds::unreachable`).
     pub unreachable_bindings: FxIndexMap<DefId, BTreeMap<Local, bool>>,

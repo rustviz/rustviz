@@ -3,43 +3,12 @@ use std::collections::{HashMap, BTreeMap, HashSet};
 use simplelog::*;
 use std::fs::OpenOptions;
 use log::error;
-use rustc_hir::intravisit::Visitor;
-use rustc_hir::{ItemKind, FnRetTy};
+use rustc_hir::ItemKind;
 use rustc_middle::ty::TyCtxt;
 use rustc_utils::mir::borrowck_facts;
-use crate::expr_visitor::{ExprVisitor, RapData};
 use crate::RVPluginArgs;
 use crate::utils::{RV1Helper, annotate_enum_variant, annotate_toplevel_fn, annotate_struct_field};
-use crate::svg_generator::data::{ApproxNote, ExternalEvent, ShadowNote};
-
-/// Convert a body's presentation columns to their drawing-wide hashes once.
-/// Function colors are shared across visitors. Variable names and shadow notes
-/// belong to the visitor that allocated the column.
-#[derive(Default)]
-struct DrawingColumns {
-  functions: HashMap<String, RapData>,
-  start_lines: HashMap<u64, crate::facts::table::FunctionStart>,
-  shadow_notes: HashMap<u64, ShadowNote>,
-}
-
-impl DrawingColumns {
-  fn add_body(&mut self, tcx: TyCtxt<'_>, owner: rustc_hir::OwnerId, start_line: usize,
-    raps: crate::expr_visitor::BodyRaps) {
-    let names = crate::expr_visitor_utils::binding_names(&tcx, owner);
-    #[expect(clippy::iter_over_hash_type, reason = "each variable has its own hash and each function its own key")]
-    for (key, data) in raps.columns {
-      if data.rap.is_fn() {
-        self.functions.entry(key).or_insert(data);
-      } else {
-        let hash = *data.rap.hash();
-        self.start_lines.insert(hash, crate::facts::table::FunctionStart { body: owner.def_id.to_def_id(), line: start_line });
-        if let Some(note) = names.notes.get(&key) {
-          self.shadow_notes.insert(hash, note.clone());
-        }
-      }
-    }
-  }
-}
+use crate::svg_generator::data::ApproxNote;
 
 /// True for top-level items the user did not write: anything whose
 /// span comes from a macro expansion, e.g. the `impl Debug for T`
@@ -105,7 +74,6 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
 
   // Data structures to be passed to visitor
   let mut testing_helper: RV1Helper = RV1Helper::new();
-  let mut line_map2: BTreeMap<usize, Vec<ExternalEvent>> = BTreeMap::new();
   // The file to visualize: `--file`, or else the crate root rustc is
   // compiling (`src/lib.rs` or `src/main.rs`).
   let root_file = match &args.file {
@@ -153,28 +121,21 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
   let mut a_line_map: BTreeMap<usize, Vec<String>> = BTreeMap::new();
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
-  let mut row_layout = crate::event_order::RowLayout::default();
-  let mut pre_events: Vec<(usize, ExternalEvent)> = Vec::new();
-  let mut columns = DrawingColumns::default();
+  let mut drawing_columns = crate::body_columns::DrawingColumns::default();
   for k in a_map.keys() {
     let s = a_map[k].clone();
     a_line_map.insert(*k, vec![s]);
-    line_map2.insert(*k, vec![]);
   }
   let mut rap_hash_num: usize = 1;
-  let mut ids: usize = 0;
-  // Let-chain bindings drawn beside their sources (#583, #584).
-  let mut binding_columns: Vec<(u64, u64)> = Vec::new();
-  // RustViz 3 fact layer: computed first, since the borrow ends come from
-  // it (`emit_borrow_ends`); it also feeds the state table and, if
-  // `RV3_FACTS` asks for them, the JSON dump.
+  // RustViz 3 fact layer: feeds the state table, single-source renderer, and
+  // (when `RV3_FACTS` asks for them) the JSON dump.
   let crate_facts = crate::facts::collect_crate(tcx, &in_target);
   // A body the fact layer failed on would be drawn without its facts (or
   // not at all): fail the render instead, naming it.
   if let Some(failure) = crate_facts.errors.first() {
     failure.clone().fail();
   }
-  let mut state_table = crate::facts::table::StateTable::from_facts(&crate_facts);
+  let state_table = crate::facts::table::StateTable::from_facts(&crate_facts);
   // MIR locations and loan ids are local to the exact body.
   let body_facts = |def_id: rustc_hir::def_id::LocalDefId| {
     crate_facts.bodies.iter().find(|b| b.def_id == def_id.to_def_id())
@@ -282,52 +243,40 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
 
     let bwf = borrowck_facts::get_body_with_borrowck_facts(tcx, def_id);
     let body = &bwf.body;
-    let output = matches!(fn_sig.decl.output, FnRetTy::Return(_));
     let facts = body_facts(def_id);
-    // Each body's events in a Vec of their own: the passes after the
-    // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
-    // one they moved an earlier fn's events about (#1532).
-    let mut fn_events: Vec<(usize, ExternalEvent)> = Vec::new();
-    let mut visitor = ExprVisitor::new(
-      tcx, body, hir_body, bwf, facts, fn_start_line,
-      &mut line_map2, &mut fn_events, rap_hash_num, &a_map,
-      &mut a_line_map, &mut owner_to_hash, &mut ids, output, &skip_lines,
-    );
-    visitor.facts = facts;
-    visitor.visit_body(hir_body);
+
+    // Check explicit unsupported-construct refusals (user macros, multi-place
+    // or-patterns, unsupported guard/let-chain reference reassignments).
+    crate::body_columns::check_unsupported(tcx, hir_body);
+
+    // Walk-free column registration, single_body, approx_notes,
+    // binding_columns, and code-panel annotation.
     if let Some(facts) = facts {
-      // (After the walk: the model binds the columns it registered.)
-      visitor.raps.record_places(facts, &mut visitor.row_layout);
-      let shared = visitor.raps.shared_columns(&visitor.row_layout.column_places);
-      let annotations = visitor.annotations.iter().cloned().collect();
-      // A panic in this body's model or renderer fails the render,
-      // naming the body (not an unnamed internal error).
+      let mut body_cols = crate::body_columns::register_body(
+        tcx, body, hir_body, facts, def_id, fn_start_line,
+        &skip_lines, &mut rap_hash_num, &mut drawing_columns,
+      );
+      let shared = body_cols.shared_columns(&drawing_columns.column_places);
       let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::maybe_fail("model", &facts.func);
         let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, annotations);
+          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared);
         single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
         single_body
       }));
-      match built {
-        Ok(single_body) => single_bodies.push(single_body),
+      let single_body = match built {
+        Ok(sb) => sb,
         Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
-      }
-    }
-    visitor.emit_borrow_ends();
-    visitor.mark_temp_moves(0);
-    if let Some(facts) = facts {
-      visitor.raps.record_places(facts, &mut visitor.row_layout);
-      let col_lookup = visitor.raps.column_lookup(&visitor.row_layout);
+      };
+      crate::body_columns::finish_body(
+        tcx, body, hir_body, facts, &single_body, &mut body_cols,
+        def_id, fn_start_line, &mut rap_hash_num,
+        &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns,
+      );
+      let col_lookup = body_cols.column_lookup(&drawing_columns);
       approx_notes.extend(crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup));
+      single_bodies.push(single_body);
     }
-    rap_hash_num = visitor.rap_hashes;
-    visitor.record_assignment_order(&mut row_layout.assignment_order);
-    row_layout.append(&mut visitor.row_layout);
-    state_table.end_loans.append(&mut visitor.end_loans);
-    binding_columns.append(&mut visitor.binding_columns);
-    columns.add_body(tcx, rustc_hir::OwnerId { def_id }, fn_start_line, visitor.raps);
-    pre_events.append(&mut fn_events);
   }
 
   // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies
@@ -344,7 +293,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
       }
       let line = tcx.row_of(line_span).0;
       if let Some(line_str) = a_map.get(&line) {
-        annotate_toplevel_fn(fn_ident, line_str, &columns.functions, &mut a_line_map, &mut rap_hash_num, &tcx);
+        annotate_toplevel_fn(fn_ident, line_str, &drawing_columns.functions, &mut a_line_map, &mut rap_hash_num, &tcx);
       }
     };
     match &item.kind {
@@ -360,7 +309,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
           // annotated for them (#907).
           let ctor_name = variant.ident.name.as_str().to_owned();
           let parent_name = tcx.hir_name(tcx.parent_hir_id(variant.hir_id)).as_str().to_owned();
-          annotate_enum_variant(ctor_name.as_str(), parent_name.as_str(), variant, &columns.functions, & mut a_line_map, &tcx);
+          annotate_enum_variant(ctor_name.as_str(), parent_name.as_str(), variant, &drawing_columns.functions, & mut a_line_map, &tcx);
         }
       }
       ItemKind::Impl(imp) => {
@@ -384,17 +333,12 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     }
   }
 
-  // A temporary's drop comes after what else happens on its line: a
-  // field moved out of it (`let t = make_q().a;`) is drawn after the
-  // temporary is made, but before it is dropped (#469).
-  pre_events.sort_by_key(|k| (k.0, matches!(k.1, ExternalEvent::TemporaryDrop { .. })));
-
   let facts = crate::facts::dump(&crate_facts);
 
   // Pass information to svg-generator
   crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
   crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
-  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, columns.start_lines, columns.shadow_notes, binding_columns, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout) {
+  match testing_helper.generate_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table) {
     Ok(_) => {}
     Err(e) => {
       eprintln!("{}", e);

@@ -33,9 +33,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::svg_generator::data::{BreakAlt, ExternalEvent};
+use crate::svg_generator::data::BreakAlt;
 use crate::svg_generator::data::ApproxNote;
-use crate::annotations::{Annotation, EffectKind as AnnKind, Ingredient};
+use crate::facts::syntax_notes::{BodyAnnotation, BodyNote, SyntaxEffectKind as AnnKind, SyntaxIngredient as Ingredient};
 use crate::facts::draw_model::{arm_lane, lane_of, mark_lane, Arrival, Arrow, Endpoint, BodyModel, EffectId, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, Permission, PlaceBranch, Selection};
 use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable};
 use crate::facts::{SegmentPoint, PlaceId};
@@ -66,7 +66,7 @@ pub(crate) struct SingleBody {
     pub model: BodyModel,
     pub branches: BTreeMap<BranchId, (Option<usize>, Option<usize>)>,
     pub branch_hirs: BTreeMap<BranchId, rustc_hir::HirId>,
-    pub annotations: Vec<Annotation>,
+    pub annotations: Vec<BodyAnnotation>,
     /// Each branch's arm names as the default's arm texts use them
     /// ("If", "Else", a match arm's pattern), by branch key.
     pub arm_labels: BTreeMap<BranchId, Vec<String>>,
@@ -1087,7 +1087,7 @@ pub(crate) fn boundary_hirs(
         let name = &place.name;
         for b in &place.boundaries {
             let Some(at) = b.at else { continue };
-            let ancestors = crate::annotations::effect_ancestors(tcx, body.location_to_hir_id(at));
+            let ancestors = crate::facts::syntax_notes::effect_ancestors(tcx, body.location_to_hir_id(at));
             let entry = out.entry((name.clone(), b.row)).or_default();
             for hir in ancestors {
                 if !entry.contains(&hir) { entry.push(hir); }
@@ -1910,10 +1910,13 @@ pub(crate) fn single_body<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>,
     bwf: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>, facts: &crate::facts::BodyFacts,
     table: &StateTable, def_id: rustc_span::def_id::LocalDefId, fn_line: usize,
-    shared: &[(String, Vec<PlaceId>)], annotations: Vec<Annotation>,
+    shared: &[(String, Vec<PlaceId>)],
 ) -> SingleBody {
     let function = FunctionStart { body: def_id.to_def_id(), line: fn_line };
     let model = BodyModel::build(tcx, body, bwf, facts, table, function, shared);
+    let annotations = crate::facts::syntax_notes::collect(
+        tcx, body, tcx.hir_body_owned_by(def_id), bwf, facts, &model, def_id,
+    );
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (crate::facts::draw_model::branch_key(b), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
     let mut out = SingleBody {
@@ -3151,11 +3154,11 @@ fn rejoin_restriction(end: &crate::facts::draw_model::EndOccurrence, name: &str)
 }
 
 /// Annotations on `body` for `(place, row, kind)` (nearest HIR ancestor first, else row).
-fn body_annotations<'a>(body: &'a SingleBody, place: &str, row: usize, kind: AnnKind) -> Vec<&'a Annotation> {
-    let mine = |a: &&Annotation| a.key.place == place && a.key.kind.same_effect(kind);
+fn body_annotations<'a>(body: &'a SingleBody, place: &str, row: usize, kind: AnnKind) -> Vec<&'a BodyAnnotation> {
+    let mine = |a: &&BodyAnnotation| a.place == place && a.kind.same_effect(kind);
     if let Some(hirs) = body.boundary_hirs.get(&(place.to_owned(), row)) {
         for hir in hirs {
-            let found: Vec<_> = body.annotations.iter().filter(mine).filter(|a| a.key.hir == *hir).collect();
+            let found: Vec<_> = body.annotations.iter().filter(mine).filter(|a| a.hir == *hir).collect();
             if !found.is_empty() { return found; }
         }
     }
@@ -3163,7 +3166,7 @@ fn body_annotations<'a>(body: &'a SingleBody, place: &str, row: usize, kind: Ann
 }
 
 /// Checks whether an annotation targets `callee` (when the annotation names one).
-fn ann_matches_callee(ann: &Annotation, callee_name: Option<&str>) -> bool {
+fn ann_matches_callee(ann: &BodyAnnotation, callee_name: Option<&str>) -> bool {
     let Some(target) = callee_name else { return true };
     let mut has_callee = false;
     for ing in &ann.ingredients {
@@ -4041,9 +4044,9 @@ fn model_arrow_events(
     site_dots: &SiteDots,
 ) -> ModelArrows {
     let next_hash = vd.timelines.keys().copied()
-        .chain(vd.row_layout.call_raps.values().map(|f| *f.hash()))
-        .chain(vd.row_layout.callee_raps.values().map(|f| *f.hash()))
-        .chain(vd.row_layout.macro_raps.values().map(|f| *f.hash()))
+        .chain(vd.call_raps.values().map(|f| *f.hash()))
+        .chain(vd.callee_raps.values().map(|f| *f.hash()))
+        .chain(vd.macro_raps.values().map(|f| *f.hash()))
         .max().unwrap_or(0) + 1;
     let mut made: std::collections::HashMap<MadeFnKey, u64> = std::collections::HashMap::new();
     let mut out = Vec::new();
@@ -4091,8 +4094,8 @@ fn model_arrow_events(
                 _ => return None,
             };
             let place = body.model.column_place(
-                vd.row_layout.column_places.get(rap.hash()).map_or(&[], Vec::as_slice),
-                vd.row_layout.synthetic_places.get(rap.hash()),
+                vd.column_places.get(rap.hash()).map_or(&[], Vec::as_slice),
+                vd.synthetic_places.get(rap.hash()),
             ).map(|(p, _)| p);
             Some((rap, place))
         };
@@ -4121,9 +4124,9 @@ fn model_arrow_events(
             let def_key = |d: rustc_hir::def_id::DefId| (d.krate.as_u32(), d.index.as_u32());
             let walk_rap = (!endpoint.is_closure_call()).then(|| {
                 if info.is_macro {
-                    info.macro_def.and_then(|d| vd.row_layout.macro_raps.get(&def_key(d)))
+                    info.macro_def.and_then(|d| vd.macro_raps.get(&def_key(d)))
                 } else {
-                    let site_rap = vd.row_layout.call_raps.get(&(def_key(body.function.body), at, info.operator));
+                    let site_rap = vd.call_raps.get(&(def_key(body.function.body), at, info.operator));
                     let rc = body.model.rc_calls.get(&at).copied();
                     let is_method = site_rap.and_then(|r| match r {
                         ResourceAccessPoint::Function(f) => Some(f.call_receiver.is_some()),
@@ -4135,9 +4138,9 @@ fn model_arrow_events(
                             ResourceAccessPoint::Function(f) => Some(f.rc_call),
                             _ => None,
                         }).unwrap_or(rc);
-                        is_method.and_then(|m| vd.row_layout.callee_raps.get(&(dk, info.operator, site_rc, m)))
-                            .or_else(|| vd.row_layout.callee_raps.get(&(dk, info.operator, site_rc, false)))
-                            .or_else(|| vd.row_layout.callee_raps.get(&(dk, info.operator, site_rc, true)))
+                        is_method.and_then(|m| vd.callee_raps.get(&(dk, info.operator, site_rc, m)))
+                            .or_else(|| vd.callee_raps.get(&(dk, info.operator, site_rc, false)))
+                            .or_else(|| vd.callee_raps.get(&(dk, info.operator, site_rc, true)))
                             .filter(|c| site_rap.is_none_or(|s| c.name() == s.name()))
                     }).or(site_rap)
                 }
@@ -4828,20 +4831,26 @@ fn model_arrow_events(
             let target_callee = to_fn.then(|| endpoint_callee(&body.model, &to_ep).unwrap_or(&to_name).to_owned());
             let src_place = bound_endpoint(&from_ep).map(|(r, _)| r.name().clone()).or_else(|| endpoint_shown(&body.model, &from_ep));
             let dst_place = bound_endpoint(&to_ep).map(|(r, _)| r.name().clone()).or_else(|| endpoint_shown(&body.model, &to_ep));
-            let matching_anns = |place: Option<&str>, kind: AnnKind| -> Vec<&Annotation> {
+            let matching_anns = |place: Option<&str>, kind: AnnKind| -> Vec<&BodyAnnotation> {
                 let Some(place) = place else { return Vec::new() };
                 body_annotations(body, place, row, kind)
                     .into_iter()
                     .filter(|a| ann_matches_callee(a, target_callee.as_deref()))
                     .collect()
             };
-            let str_field = |anns: &[&Annotation], field: &str| -> Option<String> {
+            let into_ctor_of = |anns: &[&BodyAnnotation]| -> Option<String> {
                 anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
-                    Ingredient::Syntax { field: f, value } if *f == field => Some(value.clone()),
+                    Ingredient::IntoCtor(value) => Some(value.clone()),
                     _ => None,
                 })
             };
-            let break_alt_of = |anns: &[&Annotation]| -> Option<BreakAlt> {
+            let carried_with_of = |anns: &[&BodyAnnotation]| -> Option<(String, String)> {
+                anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                    Ingredient::CarriedWith(a, b) => Some((a.clone(), b.clone())),
+                    _ => None,
+                })
+            };
+            let break_alt_of = |anns: &[&BodyAnnotation]| -> Option<BreakAlt> {
                 anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                     Ingredient::BreakAlt(alt) => Some((**alt).clone()),
                     _ => None,
@@ -5046,7 +5055,7 @@ fn model_arrow_events(
                 for (side, rap, sites) in [("from", from.extract_rap(), &from_sites), ("to", to.extract_rap(), &to_sites)] {
                     // (A call's end is its logo, not a column's dot.)
                     let Some(rap) = rap.filter(|r| !r.is_fn()) else { continue };
-                    let Some((place, _)) = body.model.column_place(vd.row_layout.column_places.get(rap.hash()).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(rap.hash())) else { continue };
+                    let Some((place, _)) = body.model.column_place(vd.column_places.get(rap.hash()).map_or(&[], Vec::as_slice), vd.synthetic_places.get(rap.hash())) else { continue };
                     let n = DotColumn(place.place_ix, *rap.hash());
                     // (D42: a call's result prepared for a struct literal's
                     // field, `FieldPrep`, goes into the field's mark on the
@@ -5117,7 +5126,7 @@ fn model_arrow_events(
                             from, to, is_partial,
                             into_closure: to_fn && rec.is_some_and(|r| r.transfer == "capture"),
                             closure_value: rec.is_some_and(|r| r.transfer != "capture"),
-                            into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
+                            into_ctor: into_ctor_of(&anns).or_else(|| into_ctor_of(&dst_anns)),
                             id,
                             break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
                         }
@@ -5125,9 +5134,8 @@ fn model_arrow_events(
                     Arrow::Move { .. } | Arrow::Return { .. } => {
                         let anns = matching_anns(src_place.as_deref(), AnnKind::Move);
                         let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
-                        let carried_with = str_field(&anns, "carried_with")
-                            .filter(|_| rec.and_then(|r| body.model.source_is_part(r, &source_places)) != Some(false))
-                            .and_then(|s| s.split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned())));
+                        let carried_with = carried_with_of(&anns)
+                            .filter(|_| rec.and_then(|r| body.model.source_is_part(r, &source_places)) != Some(false));
                         let loop_head = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                             Ingredient::LoopHead(h) => Some(h.clone()),
                             _ => None,
@@ -5153,7 +5161,7 @@ fn model_arrow_events(
                             from, to, is_partial,
                             into_closure: to_fn && rec.is_some_and(|r| r.transfer == "capture"),
                             closure_value: rec.is_some_and(|r| r.transfer != "capture"),
-                            into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
+                            into_ctor: into_ctor_of(&anns).or_else(|| into_ctor_of(&dst_anns)),
                             id,
                             break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
                         }
@@ -6793,7 +6801,7 @@ fn noun(rap: &ResourceAccessPoint) -> &'static str {
 /// receive these places; display labels never become loan identities.
 pub(super) fn registered_places(vd: &VisualizationData, def: rustc_hir::def_id::DefId, rap: &ResourceAccessPoint) -> Vec<PlaceId> {
     let _ = def; // The column hash is already registered within this compiler body.
-    vd.row_layout.column_places.get(rap.hash()).cloned().unwrap_or_default()
+    vd.column_places.get(rap.hash()).cloned().unwrap_or_default()
 }
 
 /// Column metadata index per compiler body for `titles::ColumnIndex`
@@ -6832,7 +6840,7 @@ impl<'a> BodyColumns<'a> {
             if let ResourceAccessPoint::Owner(crate::svg_generator::data::Owner { static_def: Some(def), .. }) = rap {
                 statics.insert((start.body, *def), rap);
             }
-            if let Some(place) = vd.row_layout.synthetic_places.get(hash) {
+            if let Some(place) = vd.synthetic_places.get(hash) {
                 synthetic_columns.insert((start.body, place.clone()), rap);
             }
             let places = registered_places(vd, start.body, rap);
@@ -8584,38 +8592,32 @@ fn destination(name: &str) -> Option<String> {
 /// Renders a `Note`-kind annotation's `ExternalEvent` via `hover_messages`.
 /// `typed`: the column's MIR-typed sentence arguments (a `ManuallyDrop`
 /// or another type without drop glue holds a value: nothing is dropped).
-fn note_annotation_text(ev: &ExternalEvent, typed: &ResourceAccessPoint) -> Option<String> {
+fn note_annotation_text(note: &BodyNote, typed: &ResourceAccessPoint) -> Option<String> {
     use crate::svg_generator::hover_messages as hm;
-    Some(match ev {
-        // Tied-input notes are attached to resolved MIR return paths below,
-        // never to every effect that happens to share their source row.
-        ExternalEvent::TiedParamNote { .. } => return None,
-        ExternalEvent::ReslicedInPlace { ro, lender, mutable, part, .. } => {
-            hm::event_dot_resliced_in_place(ro.name(), lender, *mutable, *part)
+    let name = typed.name();
+    Some(match note {
+        BodyNote::ReslicedInPlace { lender, mutable, part } => {
+            hm::event_dot_resliced_in_place(name, lender, *mutable, *part)
         }
-        ExternalEvent::DeadElseNote { ro, .. } => hm::event_dot_dead_else_note(ro.name()),
-        ExternalEvent::DeadLoanNote { lender, borrower, repoint, .. } => {
+        BodyNote::DeadLoan { lender, borrower, repoint } => {
             hm::event_dot_dead_loan_note(lender, borrower, *repoint)
         }
-        ExternalEvent::ChainFailAssign { ro, place, drops_old, path, .. } => {
-            let rc = if place.is_some() { None } else { ro.rc_drop() };
-            hm::event_dot_chain_fail_assign(place.as_ref().unwrap_or(ro.name()), *drops_old, rc, *path)
+        BodyNote::ChainFailAssign { place, drops_old, rc_drop, path } => {
+            let rc = if place.is_some() { None } else { (*rc_drop).or_else(|| typed.rc_drop()) };
+            hm::event_dot_chain_fail_assign(place.as_ref().unwrap_or(name), *drops_old, rc, *path)
         }
-        ExternalEvent::ChainFailUse { ro, uses, definite, path, .. } => {
-            hm::event_dot_chain_fail_use(ro.name(), uses, *definite, *path, ro.is_ref(), ro.points_to_copy())
+        BodyNote::ChainFailUse { uses, definite, path, is_ref, points_to_copy } => {
+            hm::event_dot_chain_fail_use(name, uses, *definite, *path, *is_ref, *points_to_copy)
         }
-        ExternalEvent::LoopExitKept { ro, reassigned, .. } => {
-            hm::event_dot_loop_exit_kept(ro.name(), *reassigned, ro.holds_value())
+        BodyNote::LoopExitKept { reassigned } => {
+            hm::event_dot_loop_exit_kept(name, *reassigned, typed.holds_value())
         }
-        ExternalEvent::LoopMaybeInit { ro, nested: true, .. } => {
-            let value = if ro.name() == typed.name() { typed.holds_value() } else { ro.holds_value() };
-            hm::event_dot_loop_maybe_init_nested(ro.name(), value, ro.is_mut())
+        BodyNote::LoopMaybeInit { nested: true, .. } => {
+            hm::event_dot_loop_maybe_init_nested(name, typed.holds_value(), typed.is_mut())
         }
-        ExternalEvent::LoopMaybeInit { ro, before_loop, prior_assignment, .. } => {
-            let value = if ro.name() == typed.name() { typed.holds_value() } else { ro.holds_value() };
-            hm::event_dot_loop_maybe_init(ro.name(), value, ro.is_mut(), None, *before_loop, *prior_assignment)
+        BodyNote::LoopMaybeInit { before_loop, prior_assignment, .. } => {
+            hm::event_dot_loop_maybe_init(name, typed.holds_value(), typed.is_mut(), None, *before_loop, *prior_assignment)
         }
-        _ => return None,
     })
 }
 
@@ -9704,14 +9706,14 @@ impl<'a> Ctx<'a> {
         None
     }
 
-    /// The walk's annotations for this place's effect on `row`: by the
+    /// Syntax-context annotations for this place's effect on `row`: by the
     /// effect's HIR ancestry (nearest first), else by row.
-    fn annotations(&self, row: usize, kind: AnnKind) -> Vec<&Annotation> {
+    fn annotations(&self, row: usize, kind: AnnKind) -> Vec<&BodyAnnotation> {
         let name = self.rap.name();
-        let mine = |a: &&Annotation| a.key.place == *name && a.key.kind.same_effect(kind);
+        let mine = |a: &&BodyAnnotation| a.place == *name && a.kind.same_effect(kind);
         if let Some(hirs) = self.body.boundary_hirs.get(&(name.clone(), row)) {
             for hir in hirs {
-                let found: Vec<_> = self.body.annotations.iter().filter(mine).filter(|a| a.key.hir == *hir).collect();
+                let found: Vec<_> = self.body.annotations.iter().filter(mine).filter(|a| a.hir == *hir).collect();
                 if !found.is_empty() { return found; }
             }
         }
@@ -10885,7 +10887,7 @@ impl<'a> Ctx<'a> {
                 // (A recorded note for this exit, which knows whether every
                 // `break` comes after a new value, says it instead.)
                 let noted = self.annotations(b.row, AnnKind::Note).iter().any(|a| a.ingredients.iter()
-                    .any(|i| matches!(i, Ingredient::NoteEvent(ev) if matches!(**ev, ExternalEvent::LoopExitKept { .. }))));
+                    .any(|i| matches!(i, Ingredient::Note(BodyNote::LoopExitKept { .. }))));
                 let way = if lp.bare { "the code after the loop is reached only through a `break`, and it holds one at every `break`" }
                     else { "it holds one on every way out of the loop" };
                 if !noted {
@@ -12312,25 +12314,25 @@ impl<'a> Ctx<'a> {
                                 if *row == b.row && lends_here(lender))
                                 && !r.loan.is_some_and(|l| lend_loans.contains(&l)))
                             .flat_map(loan_calls).filter(|rc| written(rc)).map(|(_, c)| bare(c)).filter(|c| !own_calls.contains(c)).collect();
-                        let about_this = |a: &&Annotation| !other_calls.iter().any(|c|
+                        let about_this = |a: &&BodyAnnotation| !other_calls.iter().any(|c|
                             a.ingredients.iter().any(|i| matches!(i, Ingredient::Callee(_))) && ann_matches_callee(a, Some(c)));
-                        let mut lend_anns: Vec<&Annotation> = self.annotations(b.row, AnnKind::Lend { mutable }).into_iter().filter(about_this).collect();
+                        let mut lend_anns: Vec<&BodyAnnotation> = self.annotations(b.row, AnnKind::Lend { mutable }).into_iter().filter(about_this).collect();
                         // (`annotations` gives the first call's on a row with two:
                         // the second call's are the row's others of its MIR call.)
                         if lend_anns.is_empty() && !own_calls.is_empty() {
-                            lend_anns = self.body.annotations.iter().filter(|a| a.line == b.row && a.key.place == *name
-                                && a.key.kind.same_effect(AnnKind::Lend { mutable }))
+                            lend_anns = self.body.annotations.iter().filter(|a| a.line == b.row && a.place == *name
+                                && a.kind.same_effect(AnnKind::Lend { mutable }))
                                 .filter(|a| own_calls.iter().any(|c| ann_matches_callee(a, Some(c)))).collect();
                         }
                         // (CR48: of a row's calls, `v[index(&v)].len()`, the
                         // annotations of the call this lend's loans go to,
                         // by its occurrence, where one names it.)
-                        let names_own = |a: &&Annotation| a.ingredients.iter().any(|i| matches!(i, Ingredient::Callee(c)
+                        let names_own = |a: &&BodyAnnotation| a.ingredients.iter().any(|i| matches!(i, Ingredient::Callee(c)
                             if own_calls.iter().any(|o| o == c || c.rsplit("::").next() == Some(o.as_str()))));
                         if lend_anns.iter().any(names_own) { lend_anns.retain(names_own); }
                         else if !own_calls.is_empty() {
-                            let row_own: Vec<&Annotation> = self.body.annotations.iter().filter(|a| a.line == b.row && a.key.place == *name
-                                && a.key.kind.same_effect(AnnKind::Lend { mutable })).filter(names_own).collect();
+                            let row_own: Vec<&BodyAnnotation> = self.body.annotations.iter().filter(|a| a.line == b.row && a.place == *name
+                                && a.kind.same_effect(AnnKind::Lend { mutable })).filter(names_own).collect();
                             if !row_own.is_empty() { lend_anns = row_own; }
                         }
                         // (lfM, R2: the callee comes from this lend's own kind.
@@ -12343,12 +12345,12 @@ impl<'a> Ctx<'a> {
                         // row's of this kind.)
                         let exact = AnnKind::Lend { mutable };
                         let other = AnnKind::Lend { mutable: !mutable };
-                        if !lend_anns.iter().any(|a| a.key.kind == other) {
-                        } else if lend_anns.iter().any(|a| a.key.kind == exact) {
-                            lend_anns.retain(|a| a.key.kind == exact);
+                        if !lend_anns.iter().any(|a| a.kind == other) {
+                        } else if lend_anns.iter().any(|a| a.kind == exact) {
+                            lend_anns.retain(|a| a.kind == exact);
                         } else if !lend_anns.is_empty() {
-                            let row_exact: Vec<&Annotation> = self.body.annotations.iter()
-                                .filter(|a| a.line == b.row && a.key.place == *name && a.key.kind == exact).filter(about_this).collect();
+                            let row_exact: Vec<&BodyAnnotation> = self.body.annotations.iter()
+                                .filter(|a| a.line == b.row && a.place == *name && a.kind == exact).filter(about_this).collect();
                             if !row_exact.is_empty() { lend_anns = row_exact; }
                         }
                         // (D19: an operator's call is the expression written, never the
@@ -14526,8 +14528,8 @@ impl<'a> Ctx<'a> {
         let own_account = b.structure == "break_jump" || b.merge;
         for ann in self.annotations(b.row, AnnKind::Note).into_iter().filter(|_| !own_account) {
             for ing in &ann.ingredients {
-                if let Ingredient::NoteEvent(ev) = ing {
-                    if let Some(text) = note_annotation_text(ev, self.rap) {
+                if let Ingredient::Note(note) = ing {
+                    if let Some(text) = note_annotation_text(note, self.rap) {
                         if !lines.contains(&text) {
                             lines.push(text);
                         }
@@ -15257,55 +15259,613 @@ fn arrow_presentation_cmp(model: &crate::facts::draw_model::BodyModel, a: &Arrow
     })
 }
 
-/// D50, D59 (lanerev §3.2): the bundles the model's arrows make on source
-/// line `line` (`timeline_panel::Bundle`): the two columns (or a column
-/// and the caller, `"caller"`) and how many instances run between them
-/// there, where that is two or more. The walk reserves the rows under the
-/// line from these (`svg_generation::stacked_arrow_rows`): a bundle of n
-/// takes n tracks half a row apart, not a whole row per arrow.
-pub(crate) fn bundle_sizes(line: usize) -> Vec<([String; 2], usize)> {
-    use crate::facts::draw_model::Lender;
+/// True when `source_line` has a meaningful ownership/borrow effect or
+/// variable/return/move arrow (excluding bare `Copy` into an operator/predicate
+/// like `if i < 3 { continue; }`).
+fn line_has_active_branch_effect(
+    body: &SingleBody,
+    places: &[&crate::facts::draw_model::PlaceModel],
+    source_line: usize,
+) -> bool {
+    let has_boundary_fx = places.iter().any(|p| {
+        p.boundaries.iter().any(|b| {
+            b.row == source_line
+                && b.effects
+                    .iter()
+                    .any(|fx| !matches!(fx, Fx::Copy | Fx::StorageDead))
+        })
+    });
+    if has_boundary_fx {
+        return true;
+    }
+    body.model.arrows.iter().any(|a| {
+        arrow_row(a) == source_line
+            && match a {
+                Arrow::Copy { to, .. } => matches!(
+                    to,
+                    Endpoint::Place(_) | Endpoint::Temporary(_) | Endpoint::Caller
+                ),
+                Arrow::Move { .. }
+                | Arrow::Borrow { .. }
+                | Arrow::Release { .. }
+                | Arrow::Return { .. } => true,
+            }
+    })
+}
+
+/// Source-line `(fork, join)` pairs for every collapsed (one-line) branch in
+/// `BODIES` that draws a diamond (`why == "no rows for its arms"` and at least
+/// one drawn place has an effect or arrow on that line). Used by
+/// `svg_generation::insert_blank_rows` to reserve diamond/header space without
+/// reading 2.x walk events.
+pub(crate) fn collapsed_branches(vd: &VisualizationData) -> Vec<(usize, usize)> {
     BODIES.with(|cell| {
-        let mut out: Vec<([String; 2], usize)> = Vec::new();
-        for body in cell.borrow().iter() {
-            let endpoint_col = |ep: &Endpoint| -> Option<String> {
-                match ep {
-                    Endpoint::Place(_) => {
-                        let p = body.model.endpoint_column_deref(ep)?;
-                        let w = body.model.place_wording(&p)?;
-                        shown_column(w)
+        let bodies = cell.borrow();
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for body in bodies.iter() {
+            let places: Vec<&crate::facts::draw_model::PlaceModel> = vd
+                .timelines
+                .iter()
+                .filter(|(_, tl)| !tl.resource_access_point.is_fn())
+                .filter(|(hash, _)| {
+                    vd.fn_source_lines
+                        .get(hash)
+                        .is_some_and(|s| s.body == body.function.body)
+                })
+                .filter_map(|(hash, _)| {
+                    body.model
+                        .column_place(
+                            vd.column_places.get(hash).map_or(&[], Vec::as_slice),
+                            vd.synthetic_places.get(hash),
+                        )
+                        .map(|(p, _)| p)
+                })
+                .collect();
+            if places.is_empty() {
+                continue;
+            }
+            for (bid, &(fork, join)) in &body.branches {
+                if let (Some(fork), Some(join)) = (fork, join) {
+                    let is_one_line_diamond = places.iter().any(|p| {
+                        p.plan.branches.get(bid).is_some_and(|pb| {
+                            pb.why == "no rows for its arms"
+                                && pb.fork == Some(fork)
+                                && pb.join == Some(join)
+                        })
+                    });
+                    if is_one_line_diamond
+                        && line_has_active_branch_effect(body, &places, fork)
+                    {
+                        out.push((fork, join));
                     }
-                    Endpoint::Static(def) => body.model.static_words.get(def).and_then(|w| shown_column(w)),
-                    _ => None,
-                }
-            };
-            let mut releases = BTreeSet::new();
-            for instance in &body.model.arrow_instances {
-                let arrow = &body.model.arrows[instance.arrow];
-                if arrow_row(arrow) != line { continue; }
-                if let Arrow::Release { holder: Some(h), lender: Some(lender @ (Lender::Column(l @ Endpoint::Place(_)) | Lender::Deref(l @ Endpoint::Place(_)))), loan, .. } = arrow {
-                    let key = (body.model.endpoint_column(h), body.model.endpoint_column(l), matches!(lender, Lender::Deref(_)),
-                        body.loan_kinds.get(loan), instance.slot);
-                    if !releases.insert(key) { continue; }
-                }
-                let ends = match arrow {
-                    Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => endpoint_col(from).zip(endpoint_col(to)),
-                    Arrow::Borrow { lender, holder, .. } => endpoint_col(lender).zip(endpoint_col(holder)),
-                    Arrow::Release { holder: Some(h), lender: Some(Lender::Column(l @ Endpoint::Place(_)) | Lender::Deref(l @ Endpoint::Place(_))), .. } =>
-                        Some((body.model.endpoint_wording(h).to_owned(), body.model.endpoint_wording(l).to_owned())),
-                    Arrow::Return { from, .. } => endpoint_col(from).map(|f| (f, "caller".to_owned())),
-                    _ => None,
-                };
-                let Some((a, b)) = ends.filter(|(a, b)| a != b) else { continue };
-                let pair = if a < b { [a, b] } else { [b, a] };
-                match out.iter_mut().find(|(p, _)| *p == pair) {
-                    Some((_, n)) => *n += 1,
-                    None => out.push((pair, 1)),
                 }
             }
         }
-        out.retain(|(_, n)| *n > 1);
+        out.sort_unstable();
+        out.dedup();
         out
+    })
+}
+
+/// Model-driven extra blank rows needed below `source_line`: returns
+/// `(stack_rows, arm_gap_rows)`.
+/// - `stack_rows`: rows needed for stacked arrows and half-row bundles /
+///   struct-field tracks (absorbed by pre-existing blank lines below).
+/// - `arm_gap_rows`: rows needed for a spread one-line conditional whose arms
+///   disagree (Q1) or whose arrows overlap horizontally (`#1187`, `#1264`),
+///   reserved in addition to the collapsed diamond's blank row below.
+pub(crate) fn line_arrow_extra_rows(vd: &VisualizationData, source_line: usize) -> (usize, usize) {
+    use crate::facts::draw_model::Lender;
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum EndKey {
+        Col(u64),
+        Caller,
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        Transfer,
+        Borrow,
+        Release,
+    }
+    type ForkGroup = Option<(BranchId, Option<usize>)>;
+    let body_cols = BodyColumns::from_registration(vd);
+    BODIES.with(|cell| {
+        let bodies = cell.borrow();
+        // Parameter-arrival arrows on a function signature line never insert
+        // extra rows below the signature (`is_param_value_line`).
+        if bodies.iter().any(|b| b.fn_line == source_line) {
+            return (0, 0);
+        }
+
+        let mut col_arrows: Vec<(EndKey, EndKey, Kind, ForkGroup)> = Vec::new();
+        let mut fn_into_touches: Vec<(u64, ForkGroup)> = Vec::new();
+        let mut collapsed_count = 0usize;
+        let mut collapsed_disagrees = false;
+
+        for body in bodies.iter() {
+            // Check for collapsed (one-line) conditionals on `source_line`
+            // (`why == "no rows for its arms"` and active on this line).
+            let body_places: Vec<&crate::facts::draw_model::PlaceModel> = vd
+                .timelines
+                .iter()
+                .filter(|(_, tl)| !tl.resource_access_point.is_fn())
+                .filter(|(hash, _)| {
+                    vd.fn_source_lines
+                        .get(hash)
+                        .is_some_and(|s| s.body == body.function.body)
+                })
+                .filter_map(|(hash, _)| {
+                    body.model
+                        .column_place(
+                            vd.column_places.get(hash).map_or(&[], Vec::as_slice),
+                            vd.synthetic_places.get(hash),
+                        )
+                        .map(|(p, _)| p)
+                })
+                .collect();
+            let active_on_line = line_has_active_branch_effect(body, &body_places, source_line);
+            let collapsed_here: Vec<&BranchId> = if active_on_line {
+                body.branches
+                    .iter()
+                    .filter_map(|(bid, &(fork, join))| {
+                        let (Some(f), Some(j)) = (fork, join) else {
+                            return None;
+                        };
+                        (f == source_line
+                            && j == source_line
+                            && body_places.iter().any(|p| {
+                                p.plan
+                                    .branches
+                                    .get(bid)
+                                    .is_some_and(|pb| pb.why == "no rows for its arms")
+                            }))
+                        .then_some(bid)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !collapsed_here.is_empty() {
+                collapsed_count += collapsed_here.len();
+                // Check Q1: whether any column's arms disagree on exit state at this line.
+                if body_places.iter().any(|place| {
+                    collapsed_here.iter().any(|bid| {
+                        place.plan.branches.get(*bid).is_some_and(|pb| {
+                            pb.arms.windows(2).any(|w| w[0].exit != w[1].exit)
+                        })
+                    })
+                }) {
+                    collapsed_disagrees = true;
+                }
+            }
+
+            let resolve_ep = |ep: &Endpoint| -> Option<u64> {
+                match ep {
+                    Endpoint::Place(_) | Endpoint::Temporary(_) => {
+                        let p = body.model.endpoint_column_deref(ep)?;
+                        body_cols
+                            .column_for_place(body.function.body, &p)
+                            .or_else(|| body_cols.unique_temp_root(body.function.body, p.local))
+                            .map(|r| *r.hash())
+                    }
+                    Endpoint::Static(def) => body_cols
+                        .statics
+                        .get(&(body.function.body, *def))
+                        .map(|r| *r.hash()),
+                    _ => None,
+                }
+            };
+            let place_for_ep = |ep: &Endpoint| -> Option<&crate::facts::draw_model::PlaceModel> {
+                let hash = resolve_ep(ep)?;
+                body.model
+                    .column_place(
+                        vd.column_places.get(&hash).map_or(&[], Vec::as_slice),
+                        vd.synthetic_places.get(&hash),
+                    )
+                    .map(|(p, _)| p)
+            };
+            // Multi-line branches that actually fork (`pb.forks`) at `source_line`:
+            // an arrow whose endpoints fork at `bid` sits inside that branch's
+            // arm (`Some((bid, arm_ix))`), separate from an arrow on the
+            // branch's outer head (`None`, e.g. `if let Some(_n) = y && { r = &s; ... }`),
+            // and arrows in different arms of `bid` (`if c { break a; } else { break b; }`)
+            // sit in separate arm groups.
+            let fork_group = |instance: &crate::facts::draw_model::ArrowInstance,
+                              ep_a: Option<&Endpoint>,
+                              ep_b: Option<&Endpoint>,
+                              row: usize|
+             -> ForkGroup {
+                let rec = instance
+                    .records
+                    .first()
+                    .and_then(|&i| body.model.arrow_records.get(i));
+                let at = rec.and_then(|r| r.at);
+                for ep in [ep_a, ep_b].into_iter().flatten() {
+                    let Some(place) = place_for_ep(ep) else {
+                        continue;
+                    };
+                    if let Some((bid, _)) = place
+                        .plan
+                        .branches
+                        .iter()
+                        .find(|(_, pb)| pb.forks && pb.fork == Some(row))
+                    {
+                        let arm_ix = rec
+                            .and_then(|r| r.release_leg.as_ref())
+                            .or_else(|| {
+                                at.and_then(|loc| {
+                                    place
+                                        .boundaries
+                                        .iter()
+                                        .find(|b| b.at == Some(loc))
+                                        .map(|b| &b.leg)
+                                })
+                            })
+                            .or_else(|| {
+                                place
+                                    .boundaries
+                                    .iter()
+                                    .find(|b| b.row == row && !b.effects.is_empty())
+                                    .map(|b| &b.leg)
+                            })
+                            .and_then(|leg| {
+                                leg.0
+                                    .iter()
+                                    .rev()
+                                    .find_map(|(b, ix)| (b == bid).then_some(*ix))
+                            });
+                        return Some((bid.clone(), arm_ix));
+                    }
+                }
+                None
+            };
+            let mut releases = BTreeSet::new();
+            let mut seen_release_pairs: BTreeSet<(EndKey, EndKey, bool, ForkGroup)> =
+                BTreeSet::new();
+            for instance in &body.model.arrow_instances {
+                let arrow = &body.model.arrows[instance.arrow];
+                // A staged-binding arrow (`let n = loop { break a; }`)
+                // draws on its `staged_binding` finish row, not on the break row.
+                let eff_row = {
+                    let raw = arrow_row(arrow);
+                    if matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. }) {
+                        let mut recs = body.model.records_of(arrow);
+                        if let Some(finish) = recs.next().and_then(|r| r.staged_binding).map(|sb| sb.row) {
+                            if recs.all(|r| r.staged_binding.is_some_and(|sb| sb.row == finish)) {
+                                finish
+                            } else {
+                                raw
+                            }
+                        } else {
+                            raw
+                        }
+                    } else {
+                        raw
+                    }
+                };
+                if eff_row != source_line {
+                    continue;
+                }
+                if let Arrow::Release {
+                    holder: Some(h),
+                    lender:
+                        Some(
+                            lender
+                            @ (Lender::Column(l @ Endpoint::Place(_))
+                            | Lender::Deref(l @ Endpoint::Place(_))),
+                        ),
+                    loan,
+                    ..
+                } = arrow
+                {
+                    let key = (
+                        body.model.endpoint_column(h),
+                        body.model.endpoint_column(l),
+                        matches!(lender, Lender::Deref(_)),
+                        body.loan_kinds.get(loan),
+                        instance.slot,
+                    );
+                    if !releases.insert(key) {
+                        continue;
+                    }
+                }
+                match arrow {
+                    Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => {
+                        let grp = fork_group(instance, Some(from), Some(to), eff_row);
+                        match (resolve_ep(from), resolve_ep(to)) {
+                            (Some(f), Some(t)) if f != t => {
+                                col_arrows.push((EndKey::Col(f), EndKey::Col(t), Kind::Transfer, grp));
+                            }
+                            // Only a Move/Copy *into* a call (`take(s)`) stacks with
+                            // col-to-col arrows (#200); a call result (`from: Fn, to: Col`)
+                            // is a short logo beside the destination dot.
+                            (Some(f), None) if !matches!(to, Endpoint::Caller) => {
+                                fn_into_touches.push((f, grp));
+                            }
+                            (Some(f), None) if matches!(to, Endpoint::Caller) => {
+                                col_arrows.push((EndKey::Col(f), EndKey::Caller, Kind::Transfer, grp));
+                            }
+                            _ => {}
+                        }
+                    }
+                    Arrow::Borrow { lender, holder, .. } => {
+                        if let (Some(f), Some(t)) = (resolve_ep(lender), resolve_ep(holder)) {
+                            if f != t {
+                                let grp = fork_group(instance, Some(lender), Some(holder), eff_row);
+                                col_arrows.push((EndKey::Col(f), EndKey::Col(t), Kind::Borrow, grp));
+                            }
+                        }
+                    }
+                    Arrow::Release {
+                        holder: Some(h),
+                        lender: Some(lender),
+                        loan,
+                        ..
+                    } => {
+                        if let Some(f) = resolve_ep(h) {
+                            let is_mut = body
+                                .loan_kinds
+                                .get(loan)
+                                .is_some_and(|k| matches!(k, LoanKind::Mutable));
+                            match lender {
+                                Lender::Column(Endpoint::Caller) => {
+                                    let grp = fork_group(instance, Some(h), None, eff_row);
+                                    let pair = (EndKey::Col(f), EndKey::Caller, is_mut, grp.clone());
+                                    if seen_release_pairs.insert(pair) {
+                                        col_arrows.push((EndKey::Col(f), EndKey::Caller, Kind::Release, grp));
+                                    }
+                                }
+                                Lender::Column(l) | Lender::Deref(l) => {
+                                    if let Some(t) = resolve_ep(l) {
+                                        if f != t {
+                                            let grp = fork_group(instance, Some(h), Some(l), eff_row);
+                                            let pair = (EndKey::Col(f), EndKey::Col(t), is_mut, grp.clone());
+                                            if seen_release_pairs.insert(pair) {
+                                                col_arrows.push((EndKey::Col(f), EndKey::Col(t), Kind::Release, grp));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Arrow::Return { from, .. } => {
+                        if let Some(f) = resolve_ep(from) {
+                            let grp = fork_group(instance, Some(from), None, eff_row);
+                            col_arrows.push((EndKey::Col(f), EndKey::Caller, Kind::Transfer, grp));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Compute `arm_gap_rows` for spread one-line conditionals (`#1187`, `#1264`, Q1).
+        let arm_gap_rows = if collapsed_count > 0 {
+            let mut has_overlap = collapsed_disagrees || collapsed_count >= 2;
+            if !has_overlap && col_arrows.len() >= 2 {
+                // Check if two variable-to-variable arrows on this one-line
+                // conditional overlap horizontally in column declaration order
+                // (adjusted by `binding_columns`; arrows to Caller are
+                // excluded, matching #1264).
+                let var_arrows: Vec<(u64, u64)> = col_arrows
+                    .iter()
+                    .filter_map(|&(a, b, _, _)| match (a, b) {
+                        (EndKey::Col(f), EndKey::Col(t)) => Some((f, t)),
+                        _ => None,
+                    })
+                    .collect();
+                if var_arrows.len() >= 2 {
+                    let mut order: Vec<u64> = var_arrows
+                        .iter()
+                        .flat_map(|&(a, b)| [a, b])
+                        .chain(vd.binding_columns.iter().flat_map(|&(f, t)| [f, t]))
+                        .collect();
+                    order.sort_unstable();
+                    order.dedup();
+                    for &(from, to) in &vd.binding_columns {
+                        if let (Some(_), Some(k)) = (
+                            order.iter().position(|&h| h == from),
+                            order.iter().position(|&h| h == to),
+                        ) {
+                            let to = order.remove(k);
+                            let i = order.iter().position(|&h| h == from).unwrap_or(k);
+                            order.insert(i + 1, to);
+                        }
+                    }
+                    let rank = |h: u64| order.iter().position(|&o| o == h).unwrap_or(0);
+                    let spans: Vec<(usize, usize)> = var_arrows
+                        .iter()
+                        .map(|&(a, b)| {
+                            let (ra, rb) = (rank(a), rank(b));
+                            (ra.min(rb), ra.max(rb))
+                        })
+                        .collect();
+                    has_overlap = spans.iter().enumerate().any(|(i, &(lo_i, hi_i))| {
+                        spans[i + 1..].iter().any(|&(lo_j, hi_j)| lo_i.max(lo_j) < hi_i.min(hi_j))
+                    });
+                }
+            }
+            if has_overlap {
+                2 * collapsed_count
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        if col_arrows.is_empty() {
+            return (0, arm_gap_rows);
+        }
+
+        // Group arrows by multi-line forking branch arm (`ForkGroup`) so arrows
+        // on the outer head vs inside a branch arm (or in separate arms of a
+        // multi-line fork) take the max stack depth across groups, while
+        // one-line conditionals keep all arrows together so multi-arm one-line
+        // matches reserve enough rows.
+        let mut by_group: BTreeMap<ForkGroup, (Vec<(EndKey, EndKey, Kind)>, Vec<u64>)> =
+            BTreeMap::new();
+        for (a, b, k, grp) in col_arrows {
+            by_group.entry(grp).or_default().0.push((a, b, k));
+        }
+        for (col, grp) in fn_into_touches {
+            by_group.entry(grp).or_default().1.push(col);
+        }
+
+        let is_member = |h: u64| {
+            vd.timelines
+                .get(&h)
+                .is_some_and(|tl| tl.resource_access_point.is_member())
+        };
+
+        let mut overall_deepest = 0usize;
+        for (_, (grp_arrows, grp_fn_touches)) in by_group {
+            if grp_arrows.is_empty() {
+                continue;
+            }
+            // Struct/tuple-field track sharing (`line_tracks`, #624): when every
+            // arrow on the line is between two variables and has a struct/tuple
+            // member at one end, same-kind arrows fanning out of or into one column
+            // share a track, and tracks sit half a row apart (`(n - 1) / 2`).
+            if grp_arrows.len() >= 2
+                && grp_fn_touches.is_empty()
+                && grp_arrows.iter().all(|&(a, b, _)| {
+                    matches!((a, b), (EndKey::Col(f), EndKey::Col(t)) if is_member(f) || is_member(t))
+                })
+            {
+                let share = |x: (EndKey, EndKey, Kind), y: (EndKey, EndKey, Kind)| {
+                    x.2 == y.2 && (x.0 == y.0 || x.1 == y.1)
+                };
+                let mut tracks: Vec<Vec<(EndKey, EndKey, Kind)>> = Vec::new();
+                for &ar in &grp_arrows {
+                    if let Some(t) = tracks
+                        .iter_mut()
+                        .find(|t| t.iter().all(|&o| share(o, ar)))
+                    {
+                        t.push(ar);
+                    } else {
+                        tracks.push(vec![ar]);
+                    }
+                }
+                overall_deepest = overall_deepest.max(tracks.len().saturating_sub(1) / 2);
+                continue;
+            }
+
+            // Large single-holder release fan-out (4+ release arrows all leaving
+            // one column, e.g. aggregate dropping 6 loans at once): arrows sit on
+            // half-row tracks `(n - 1) / 2` instead of inserting a full empty row
+            // per loan.
+            if grp_arrows.len() >= 4
+                && grp_fn_touches.is_empty()
+                && grp_arrows
+                    .iter()
+                    .all(|&(a, _, k)| k == Kind::Release && a == grp_arrows[0].0)
+            {
+                overall_deepest = overall_deepest.max(grp_arrows.len().saturating_sub(1) / 2);
+                continue;
+            }
+
+            // General bundle / stacked-arrow reach (D50, D59: a bundle of n arrows
+            // between the same two endpoints uses n half-row tracks: reach =
+            // (n - 1) / 2, height = ceil(n / 2)). Arrows whose horizontal column
+            // spans are completely disjoint sit side-by-side without stacking.
+            let mut col_order: Vec<u64> = grp_arrows
+                .iter()
+                .flat_map(|&(a, b, _)| {
+                    [
+                        match a { EndKey::Col(h) => Some(h), EndKey::Caller => None },
+                        match b { EndKey::Col(h) => Some(h), EndKey::Caller => None },
+                    ]
+                })
+                .flatten()
+                .chain(vd.binding_columns.iter().flat_map(|&(f, t)| [f, t]))
+                .collect();
+            col_order.sort_unstable();
+            col_order.dedup();
+            for &(from, to) in &vd.binding_columns {
+                if let (Some(_), Some(k)) = (
+                    col_order.iter().position(|&h| h == from),
+                    col_order.iter().position(|&h| h == to),
+                ) {
+                    let to = col_order.remove(k);
+                    let i = col_order.iter().position(|&h| h == from).unwrap_or(k);
+                    col_order.insert(i + 1, to);
+                }
+            }
+            let rank_end = |k: EndKey| match k {
+                EndKey::Col(h) => col_order.iter().position(|&o| o == h).unwrap_or(0),
+                EndKey::Caller => col_order.len(),
+            };
+            let spans: Vec<(usize, usize)> = grp_arrows
+                .iter()
+                .map(|&(a, b, _)| {
+                    let (ra, rb) = (rank_end(a), rank_end(b));
+                    (ra.min(rb), ra.max(rb))
+                })
+                .collect();
+            let mut visited = vec![false; grp_arrows.len()];
+            for start in 0..grp_arrows.len() {
+                if visited[start] {
+                    continue;
+                }
+                let mut stack = vec![start];
+                visited[start] = true;
+                let mut comp: Vec<usize> = Vec::new();
+                while let Some(u) = stack.pop() {
+                    comp.push(u);
+                    let (lo_u, hi_u) = spans[u];
+                    for v in 0..grp_arrows.len() {
+                        if !visited[v] && lo_u <= spans[v].1 && spans[v].0 <= hi_u {
+                            visited[v] = true;
+                            stack.push(v);
+                        }
+                    }
+                }
+                comp.sort_unstable();
+                let mut pair_counts: BTreeMap<[EndKey; 2], usize> = BTreeMap::new();
+                let mut touched_cols: BTreeSet<u64> = BTreeSet::new();
+                for &idx in &comp {
+                    let (a, b, _) = grp_arrows[idx];
+                    let pair = if a < b { [a, b] } else { [b, a] };
+                    *pair_counts.entry(pair).or_insert(0) += 1;
+                    if let EndKey::Col(h) = a {
+                        touched_cols.insert(h);
+                    }
+                    if let EndKey::Col(h) = b {
+                        touched_cols.insert(h);
+                    }
+                }
+                let mut at = 0usize;
+                let mut deepest = 0usize;
+                let mut seen_bundles: BTreeSet<[EndKey; 2]> = BTreeSet::new();
+                for &idx in &comp {
+                    let (a, b, _) = grp_arrows[idx];
+                    let pair = if a < b { [a, b] } else { [b, a] };
+                    let count = pair_counts[&pair];
+                    let (reach, rows) = if count > 1 {
+                        if !seen_bundles.insert(pair) {
+                            continue;
+                        }
+                        (count.saturating_sub(1) / 2, count.div_ceil(2))
+                    } else {
+                        (0, 1)
+                    };
+                    deepest = deepest.max(at + reach);
+                    at += rows;
+                }
+                // A call-logo arrow (`take(s)`) sharing a column with a col-to-col
+                // arrow on the same row stacks with it in `arrow_order_of` (#200).
+                for &col in &grp_fn_touches {
+                    if touched_cols.contains(&col) {
+                        deepest = deepest.max(at);
+                        at += 1;
+                    }
+                }
+                overall_deepest = overall_deepest.max(deepest);
+            }
+        }
+        (overall_deepest, arm_gap_rows)
     })
 }
 
@@ -15319,7 +15879,7 @@ pub(super) fn column_extents(vd: &VisualizationData) -> BTreeMap<u64, (i64, i64)
         vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
             let start = vd.fn_source_lines.get(&hash)?;
             let body = bodies.iter().find(|b| b.function.body == start.body)?;
-            let (place, _) = body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash))?;
+            let (place, _) = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))?;
             Some((hash, layout::extent(&lane_tree(&place.plan.branches, &Leg::default()))))
         }).collect()
     })
@@ -15341,7 +15901,7 @@ pub(super) fn column_identities(vd: &VisualizationData) -> BTreeMap<u64, String>
             let key = if let Some(def) = static_def {
                 format!("static{}:{}", def.krate.as_u32(), def.index.as_u32())
             } else {
-                let ids = body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash))
+                let ids = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))
                     .map(|(place, _)| body.model.sites.places[place.place_ix.0 as usize].typed.clone())
                     .unwrap_or_else(|| registered_places(vd, start.body, rap));
                 if ids.is_empty() { continue; }
@@ -15391,7 +15951,7 @@ pub(super) fn placeless_columns(vd: &VisualizationData) -> BTreeSet<u64> {
         vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
             let start = vd.fn_source_lines.get(&hash)?;
             let body = bodies.iter().find(|b| b.function.body == start.body)?;
-            body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash))
+            body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))
                 .is_none().then_some(hash)
         }).collect()
     })
@@ -15417,8 +15977,8 @@ pub(super) fn hidden_columns(vd: &VisualizationData) -> BTreeSet<u64> {
         vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
             let start = vd.fn_source_lines.get(&hash)?;
             let body = bodies.iter().find(|b| b.function.body == start.body)?;
-            if !vd.row_layout.column_places.get(&hash)?.iter().any(|p| body.model.never_initialized.contains_key(p)) { return None; }
-            let (place, _) = body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash))?;
+            if !vd.column_places.get(&hash)?.iter().any(|p| body.model.never_initialized.contains_key(p)) { return None; }
+            let (place, _) = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))?;
             place.observations.values().flatten().all(|o| o.state.as_ref().is_none_or(|p| !p.has_value())).then_some(hash)
         }).collect()
     })
@@ -15491,10 +16051,10 @@ fn render_with(
         // The column's place: the one registration binds it to, by its MIR
         // locals or compiler temporary (same-name bindings are separate
         // places unless one column draws them, D10's precondition).
-        let bound = body.model.column_place(vd.row_layout.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.row_layout.synthetic_places.get(&hash));
+        let bound = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash));
         if std::env::var_os("RV3_PLAN_CENSUS").is_some() {
             // (The column's binding, and what its plan leaves open.)
-            let cause = match (vd.row_layout.synthetic_places.get(&hash), vd.row_layout.column_places.get(&hash)) {
+            let cause = match (vd.synthetic_places.get(&hash), vd.column_places.get(&hash)) {
                 (Some(_), _) => "a temporary the model doesn't track",
                 (None, Some(_)) => "locals the facts give no column of this name",
                 (None, None) => "no compiler local (a parameter or temporary label, a static the facts don't name)",
