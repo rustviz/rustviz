@@ -43710,6 +43710,73 @@ fn struct_box_contains_long_member_labels() {
     }
 }
 
+/// #135 (walkthrough item 8): RustViz doesn't draw an `async fn`'s or an
+/// `async` block's body. Where a variable of a drawn body holds the future,
+/// its dot says so (`approx_async_135`). An async body with variables of its
+/// own that no such note explains used to leave them with no marks and no
+/// word: a crate of async fns alone rendered an empty timeline. Such a
+/// program is refused, with a refusal's wording, not a crash's.
+#[test]
+fn async_body_nothing_explains_is_refused() {
+    let refused = [
+        // only async fns: the empty timeline the walkthrough found
+        ("async fn get(s: String) -> usize { s.len() }\n\
+          async fn run() {\n\
+          \x20   let s = String::from(\"a\");\n\
+          \x20   let n = get(s).await;\n\
+          \x20   println!(\"{n}\");\n\
+          }\n",
+         "async functions aren't supported yet (RustViz doesn't draw the body of `get`, which runs when the future it returns is polled)"),
+        // the future is passed on, never held by a variable
+        ("async fn run() {\n\
+          \x20   let s = String::from(\"a\");\n\
+          \x20   println!(\"{s}\");\n\
+          }\n\
+          fn main() {\n\
+          \x20   drop(run());\n\
+          }\n",
+         "async functions aren't supported yet (RustViz doesn't draw the body of `run`, which runs when the future it returns is polled)"),
+        ("fn main() {\n\
+          \x20   drop(async {\n\
+          \x20       let s = String::from(\"a\");\n\
+          \x20       s.len()\n\
+          \x20   });\n\
+          }\n",
+         "`async` blocks aren't supported yet (RustViz doesn't draw the body of the block at line 2, which runs when its future is polled)"),
+    ];
+    for (src, reason) in refused {
+        let err = render_source(src).expect_err("an async body nothing explains must not render");
+        assert_eq!(err.to_string(), format!("RustViz can't visualize this program yet: {reason}."), "for:\n{src}");
+    }
+    // Still drawn: the variable holding the future says the body isn't
+    // drawn; and an async body with no variables of its own has nothing to
+    // draw.
+    for (src, note) in [
+        ("fn main() {\n\
+          \x20   let f = async {\n\
+          \x20       let s = String::from(\"a\");\n\
+          \x20       s.len()\n\
+          \x20   };\n\
+          \x20   drop(f);\n\
+          }\n",
+         Some("(RustViz doesn't draw the async block's body, which runs when f is polled.)")),
+        ("async fn ping() {}\n\
+          fn main() {\n\
+          \x20   drop(ping());\n\
+          \x20   let n = 1;\n\
+          \x20   println!(\"{n}\");\n\
+          }\n",
+         None),
+    ] {
+        let rv = render_source(src).unwrap_or_else(|e| panic!("refused:\n{src}\n{e}"));
+        let lines: Vec<String> = tooltip_lines(&rv.timeline_panel_string()).into_iter().flatten().collect();
+        assert!(!lines.is_empty(), "empty timeline for:\n{src}");
+        if let Some(note) = note {
+            assert!(lines.iter().any(|l| l == note), "no note {note:?} in {lines:?}");
+        }
+    }
+}
+
 /// #342: a user-defined macro whose body does something to a variable it
 /// was given (`drop($e)`, `$e.len()`, `let t = $e;`) used to draw nothing,
 /// so the variable was later said to drop a String it had given away.

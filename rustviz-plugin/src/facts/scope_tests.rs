@@ -683,7 +683,7 @@ fn note_review_guard_ignores_a_deref_event_with_the_same_receiver_span() {
     with_fixture_columns("p4_note_review", "guarded", |tcx, mir_body, facts, drawing, idx| {
         let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
         let cols = idx.column_lookup(drawing);
-        let notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols);
+        let notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols).0;
         let ops: Vec<_> = notes.iter().filter_map(|note| {
             let ApproxNote::Operation { at, .. } = note else { return None };
             *at
@@ -701,7 +701,7 @@ fn check_extended_temporary_fallback(body: &str, temporary: &'static str) {
                 cols.by_local.remove(&t.local);
             }
         }
-        let approx_notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols);
+        let approx_notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols).0;
         let notes: Vec<_> = approx_notes.iter().filter_map(|note| {
             let ApproxNote::SourceRow { hash, event: crate::svg_generator::data::NoteEvent::ScopeEnd, text, .. } = note else {
                 return None;

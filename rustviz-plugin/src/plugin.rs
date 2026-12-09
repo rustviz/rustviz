@@ -128,6 +128,8 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
   // tidy when fns at the end of the file are removed).
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
+  // #135: the async fns and blocks whose omitted body a note explains.
+  let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
   let mut a_line_map: BTreeMap<usize, Vec<String>> = BTreeMap::new();
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
   let mut drawing_columns = crate::body_columns::DrawingColumns::default();
@@ -283,10 +285,16 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       let col_lookup = body_cols.column_lookup(&drawing_columns);
-      approx_notes.extend(crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup));
+      let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
+      approx_notes.extend(notes);
+      async_explained.extend(explained);
       single_bodies.push(single_body);
     }
   }
+
+  // #135 (walkthrough item 8): an async body RustViz omits with no note
+  // saying so is refused, never drawn as an empty or partial figure.
+  crate::body_columns::check_async(tcx, &async_explained, &|span| in_target(span), &skip_lines);
 
   // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies
   for id in tcx.hir_free_items() {

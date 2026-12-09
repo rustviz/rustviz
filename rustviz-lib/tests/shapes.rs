@@ -81,6 +81,15 @@ const KNOWN_REFUSALS: &[KnownRefusal] = &[
         message: "user-defined macros that use a variable (`s`, line 8) aren't supported yet",
         issue: 137,
     },
+    // Walkthrough item 8: `take`'s body (s, moved in and dropped there) is
+    // never drawn, and no variable of a drawn body holds its future, so
+    // nothing said so. (`run`'s future is f's, whose dot says its body
+    // isn't drawn.)
+    KnownRefusal {
+        name: "cr_p06_async",
+        message: "async functions aren't supported yet (RustViz doesn't draw the body of `take`, which runs when the future it returns is polled)",
+        issue: 135,
+    },
 ];
 
 /// Tooltip pins. `must_contain`: some tooltip line contains the text.

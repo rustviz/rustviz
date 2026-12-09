@@ -2709,3 +2709,65 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
     let mut checker = Checker { tcx, loop_depth: 0 };
     checker.visit_expr(hir_body.value);
 }
+
+/// #135 (walkthrough item 8): RustViz doesn't draw the body of an `async fn`
+/// or an `async` block; it runs when the future is polled. Where a variable
+/// of a drawn body holds the future, that variable's first dot says so
+/// (`approx_notes::collect`, `explained`). An async body that
+/// binds variables (its parameters or its own `let`s) and that no such note
+/// explains would leave the student's code with no marks and no word, an
+/// empty figure when nothing else is drawn. Such a program is refused.
+/// (A body nested in an async fn is the fn's: the fn's note covers it.)
+pub fn check_async<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    explained: &HashSet<DefId>,
+    in_target: &dyn Fn(rustc_span::Span) -> bool,
+    skip_lines: &HashSet<usize>,
+) {
+    use hir::{CoroutineDesugaring, CoroutineKind, CoroutineSource};
+    // (The variables the student wrote: not the desugaring's, the
+    // coroutine's `_task_context` or an async fn's parameters moved into
+    // its body.)
+    struct Binds(bool);
+    impl<'tcx> Visitor<'tcx> for Binds {
+        fn visit_pat(&mut self, p: &'tcx Pat<'tcx>) {
+            if matches!(p.kind, PatKind::Binding(..)) && !p.span.from_expansion() { self.0 = true; }
+            intravisit::walk_pat(self, p);
+        }
+    }
+    for def in tcx.hir_body_owners() {
+        let Some(CoroutineKind::Desugared(CoroutineDesugaring::Async, source)) = tcx.coroutine_kind(def) else { continue };
+        let span = tcx.def_span(def);
+        if span.from_expansion() || !in_target(span) {
+            continue;
+        }
+        let root = tcx.typeck_root_def_id(def.to_def_id());
+        let async_fn = (source == CoroutineSource::Fn).then(|| tcx.local_parent(def));
+        // (A block inside an async fn: the fn decides.)
+        if async_fn.is_none() && matches!(tcx.def_kind(root), DefKind::Fn | DefKind::AssocFn) && tcx.asyncness(root).is_async() {
+            continue;
+        }
+        let owner = async_fn.map_or(def.to_def_id(), LocalDefId::to_def_id);
+        if explained.contains(&owner) || skip_lines.contains(&span_to_line(&tcx.def_span(owner), &tcx)) {
+            continue;
+        }
+        let mut binds = Binds(false);
+        binds.visit_expr(tcx.hir_body_owned_by(def).value);
+        for param in async_fn.map_or(&[][..], |f| tcx.hir_body_owned_by(f).params) {
+            binds.visit_pat(param.pat);
+        }
+        if !binds.0 {
+            continue;
+        }
+        match async_fn {
+            Some(f) => crate::refuse(format!(
+                "async functions aren't supported yet (RustViz doesn't draw the body of `{}`, which runs when the future it returns is polled)",
+                tcx.item_name(f.to_def_id())
+            )),
+            None => crate::refuse(format!(
+                "`async` blocks aren't supported yet (RustViz doesn't draw the body of the block at line {}, which runs when its future is polled)",
+                span_to_line(&span, &tcx)
+            )),
+        }
+    }
+}
