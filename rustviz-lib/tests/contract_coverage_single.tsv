@@ -1,7 +1,7 @@
 # fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts may only go down)
 # str5b (cx-rv3-str5b, S5 layer 2): CENSUS.DROP is judged by the drop's tag on the final SVG's statements (`data-rv-stmt`), not by
 # the renderer's drop targets, and tags are per clause. Rows raised here (str5b report, night2/codexfix-cx-rv3-str5b.md, lists each
-# with why): clauses whose own words don't state the drop, or a role, that the old check took from a neighbouring clause or mark.
+# with why): clauses whose own words don't state the drop that the old check took from a neighbouring clause or mark.
 # intU10 (cx-rv3-intU10: intU9 + cal1o, mf4, tx1, sel1, tx2o (partial); D19, D20). Regenerated with cal1o's check,
 # the line's measure from here on (cal1o's own calibration notes: its report and branch). intU9 drawings, cal1o check:
 # missing 6,015, forbidden 500 (Book 45 / 7); intU10: missing 5,440, forbidden 56 (Book 35 / 0). The check gained two
@@ -524,16 +524,11 @@ vfix5_chain_operand_conditions	OWN.C3	3	0
 # vfix8 (cx-rv3-vfix8): vfix7's 4 counted NOTE.LOOP misses (vfix7_constant_dead_code_checked 1, vfix7_unreachable_in_dead_region 3)
 # are gone: a loop whose body lies wholly in code that never runs is exempt (`exempt:never_runs`, as D58.4's loops that draw nothing).
 # The same exemption takes p4_loop_review NOTE.LOOP 1 -> 0 (`constant_condition`'s `while false` at L91).
-book/c6_10_match_guard	CENSUS.TRANSFER	2	0
-comparison_operand_borrows	CENSUS.TRANSFER	2	0
-comparison_ref_operands	CENSUS.TRANSFER	2	0
-crfix3_cond_and_legs	CENSUS.TRANSFER	1	0
 edition2024/chain_multiline_split_1291	CENSUS.DROP	1	0
 edition2024/match_if_let_guard_moves_247	CENSUS.DROP	1	0
 edition2024/progen_1906_review_payload_entry	CENSUS.DROP	1	0
 edition2024/scrutinee_temp_split_chain_1386	CENSUS.DROP	1	0
 known_bugs/1711_struct_inner_move_chain	CENSUS.DROP	1	0
 known_bugs/1724_try_and_or_pattern_let_chains	CENSUS.DROP	1	0
-match_str_literal_arms	CENSUS.TRANSFER	2	0
 rv3_issues/1743_return_if_rebox	CENSUS.DROP	1	0
 rv3_issues/1787_box_emptied_return_if	CENSUS.DROP	1	0

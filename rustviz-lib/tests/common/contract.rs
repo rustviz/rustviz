@@ -153,11 +153,13 @@ pub struct StmtLine {
     pub tokens: Vec<String>,
 }
 
-/// A text as compared for containment: as the student reads it
-/// (`clean`, twice: a clause's own markup is escaped once more than the
-/// tooltip's), without code-span backticks, case or repeated periods.
+/// A text as compared for containment: as the student reads it (`clean`
+/// once, both sides at the parsed attribute's level: a segment is first
+/// `seg_text_decoded`), without code-span backticks, case or repeated
+/// periods. (Cleaning twice would read a decoded `a < b` as a tag and cut
+/// the rest of the tooltip, S5c.)
 pub fn stmt_norm(text: &str) -> String {
-    let t = clean(&clean(text)).replace('`', "").to_lowercase();
+    let t = clean(text).replace('`', "").to_lowercase();
     let mut out = String::with_capacity(t.len());
     for c in t.chars() { if !(c == '.' && out.ends_with('.')) { out.push(c); } }
     out.trim().trim_end_matches('.').trim().to_owned()
