@@ -43,7 +43,6 @@ impl Rustviz {
     let fn_start_lines = fn_source_lines.iter().map(|(&hash, start)| (hash, start.line)).collect();
     let mut vd = VisualizationData {
       timelines: BTreeMap::new(),
-      function_raps: BTreeMap::new(),
       preprocess_external_events: p_evts,
       row_layout,
       event_line_map: ev_map,

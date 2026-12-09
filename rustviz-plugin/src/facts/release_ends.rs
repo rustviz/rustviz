@@ -604,7 +604,7 @@ pub(crate) fn end_before_exit<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, exits:
     use super::ExitKind;
     // (A caller's loan: nothing in this body but its holder reaches the
     // caller's data, so nothing here can conflict with it.)
-    let caller = matches!(end.lender, Some(Lender::Caller));
+    let caller = end.lender.as_ref().is_some_and(Lender::is_caller);
     let none = PlaceId { local: Local::from_usize(body.local_decls.len()), projection: Vec::new() };
     let borrowed = match &end.borrowed { Some(b) => b, None if caller => &none, None => return None };
     let exclusive = !matches!(end.kind, crate::facts::semantics::LoanKind::Shared);
@@ -807,7 +807,7 @@ pub(super) fn resolve<'tcx>(
     let after = effect_point(ev.occurrence);
     let lender = release_lender(tcx, body, bwf, facts, info, at);
     let remaining = match &lender {
-        Some(Lender::Column(_) | Lender::Deref(_)) => {
+        Some(Lender::Column(super::Endpoint::Place(_)) | Lender::Deref(super::Endpoint::Place(_))) => {
             let places: Vec<_> = borrowed_place(tcx, body, bwf, info).and_then(|place| facts.column(&PlaceId::new(tcx, place))).map(|c| c.place.clone()).into_iter().collect();
             let col = RowPlanColumn { places: &places, synthetic: None };
             table.row_plan_cell(function, col, after).map(|obs| match obs.cell {

@@ -2230,6 +2230,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     if let Some(expr) = self.emitting_expr {
       self.event_spans.entry(event.get_id()).or_insert(expr.span);
+      let (from, to) = ResourceAccessPoint_extract(&event);
+      let from_fn = from.extract_rap().filter(|r| r.is_fn()).cloned();
+      let to_fn = to.extract_rap().filter(|r| r.is_fn()).cloned();
+      if let Some(rap) = from_fn.as_ref() {
+        self.record_expr_call_rap(expr, rap, false);
+      }
+      if let Some(rap) = to_fn.as_ref() {
+        self.record_expr_call_rap(expr, rap, from_fn.is_some());
+      }
     }
     // The clause's syntax-only ingredients, keyed for the fact effect that
     // will draw it (single-source drawing, phase one; shadow only).
@@ -5844,6 +5853,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         self.row_layout.returned_call_titles.insert(*self.unique_id, title);
       }
     }
+    if let ResourceTy::Value(rap @ ResourceAccessPoint::Function(_)) = &from {
+      self.record_call_rap(call.site.map(|s| s.at), call.callee, self.emitting_expr.map(|e| e.span), rap);
+    }
     if let Some(mut site) = call.site.filter(|_| outgoing || matches!(&to, ResourceTy::Value(r) if !r.is_member())) {
       if !outgoing {
         site.row = row;
@@ -5851,6 +5863,116 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       self.add_transfer(site, event, to, from);
     } else {
       self.add_ev(row, event, to, from, false);
+    }
+  }
+
+  fn record_expr_call_rap(&mut self, expr: &'tcx Expr<'tcx>, rap: &ResourceAccessPoint, start_at_parent: bool) {
+    let direct_call = |e: &'tcx Expr<'tcx>| {
+      let call = self.mir_call(e);
+      let site = call.and_then(|c| c.site).map(|s| s.at);
+      let typeck = self.tcx.typeck(e.hir_id.owner);
+      let callee = call.and_then(|c| c.callee)
+        .or_else(|| self.mir_callee(e))
+        .or_else(|| typeck.type_dependent_def_id(e.hir_id))
+        .or_else(|| match e.kind {
+          ExprKind::Call(callee, _) => match callee.kind {
+            ExprKind::Path(QPath::Resolved(_, p)) => match p.res {
+              rustc_hir::def::Res::Def(_, id) => Some(id),
+              _ => None,
+            },
+            _ => None,
+          },
+          _ => None,
+        });
+      (site, callee)
+    };
+    let (mut site, mut callee, mut span) = if start_at_parent {
+      (None, None, None)
+    } else {
+      let (s, c) = direct_call(expr);
+      (s, c, Some(expr.span))
+    };
+    if site.is_none() && callee.is_none() {
+      // An aggregate or closure literal outside a macro is not a call; never
+      // walk up and steal its enclosing call's identity.
+      if !start_at_parent && !expr.span.from_expansion()
+        && matches!(expr.kind, ExprKind::Tup(_) | ExprKind::Array(_) | ExprKind::Repeat(..) | ExprKind::Struct(..) | ExprKind::Closure(..))
+      {
+        return;
+      }
+      if !start_at_parent {
+        let slots = self.call_slots(expr);
+        callee = slots.callee;
+        if let Some(s) = slots.span { span = Some(s); }
+      }
+      let mut cur = expr.hir_id;
+      for _ in 0..8 {
+        match self.tcx.parent_hir_node(cur) {
+          rustc_hir::Node::Expr(p) => {
+            let (s, c) = direct_call(p);
+            if s.is_some() || c.is_some() {
+              site = s;
+              callee = callee.or(c);
+              span = Some(p.span);
+              break;
+            }
+            if p.span.from_expansion() && span.is_none() {
+              span = Some(p.span);
+            }
+            cur = p.hir_id;
+          }
+          rustc_hir::Node::ExprField(f) => cur = f.hir_id,
+          _ => break,
+        }
+      }
+    }
+    self.record_call_rap(site, callee, span, rap);
+  }
+
+  fn record_call_rap(
+    &mut self,
+    site: Option<rustc_middle::mir::Location>,
+    callee: Option<rustc_hir::def_id::DefId>,
+    span: Option<rustc_span::Span>,
+    rap: &ResourceAccessPoint,
+  ) {
+    let ResourceAccessPoint::Function(f) = rap else { return };
+    if f.name.starts_with("closure ") || f.operator_phrase.as_deref().is_some_and(|p| p.starts_with("the closure passed to")) {
+      return;
+    }
+    if f.name.ends_with('!') {
+      if let Some(span) = span.filter(|s| s.from_expansion()) {
+        let mut data = span.ctxt().outer_expn_data();
+        while data.call_site.from_expansion() {
+          let outer = data.call_site.ctxt().outer_expn_data();
+          if !matches!(outer.kind, rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, _)) {
+            break;
+          }
+          data = outer;
+        }
+        if matches!(data.kind, rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, _)) {
+          if let Some(def) = data.macro_def_id {
+            self.row_layout.macro_raps.entry((def.krate.as_u32(), def.index.as_u32()))
+              .and_modify(|e| if *rap.hash() < *e.hash() { *e = rap.clone(); })
+              .or_insert_with(|| rap.clone());
+          }
+        }
+      }
+      return;
+    }
+    let body = self.mir_body.source.def_id();
+    let body_key = (body.krate.as_u32(), body.index.as_u32());
+    if let Some(at) = site {
+      self.row_layout.call_raps.entry((body_key, at, f.operator))
+        .and_modify(|e| if *rap.hash() < *e.hash() { *e = rap.clone(); })
+        .or_insert_with(|| rap.clone());
+    }
+    if let Some(def) = callee {
+      if !crate::facts::call_relationships::kind(self.tcx, Some(def)).is_callable() {
+        self.row_layout.callee_raps.entry(((def.krate.as_u32(), def.index.as_u32()), f.operator, f.rc_call, f.call_receiver.is_some()))
+          .and_modify(|e| if *rap.hash() < *e.hash() { *e = rap.clone(); })
+          .or_insert_with(|| rap.clone());
+      }
     }
   }
 
@@ -6494,6 +6616,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     if let ExprKind::Struct(_, fields, tail) = arg.kind {
       if !arg.span.from_expansion() {
         self.add_fn(fn_name.clone());
+        if let Some(rd) = self.raps.get(&fn_key(&fn_name)).cloned() {
+          self.record_call_rap(None, slots.callee, slots.span.or(Some(arg.span)), &rd.rap);
+        }
         // `Some(W { a: &s })`: the constructor isn't a borrower; the
         // holder of the built value is (#768).
         let into_ctor = self.enclosing_ctor_name(arg).is_some_and(|c| c == fn_name);
@@ -6560,6 +6685,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     };
     if let Some(elems) = built_elems {
       self.add_fn(fn_name.clone());
+      if let Some(rd) = self.raps.get(&fn_key(&fn_name)).cloned() {
+        self.record_call_rap(None, slots.callee, slots.span.or(Some(arg.span)), &rd.rap);
+      }
       for elem in elems.iter() {
         // `take([&s])`: the borrow is made for the call too (#705).
         let is_var = matches!(elem.kind, ExprKind::Path(_) | ExprKind::Field(..) | ExprKind::AddrOf(..));
@@ -6582,6 +6710,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       return;
     }
     self.add_fn(fn_name.clone());
+    if let Some(rd) = self.raps.get(&fn_key(&fn_name)).cloned() {
+      self.record_call_rap(None, slots.callee, slots.span.or(Some(arg.span)), &rd.rap);
+    }
     if let ExprKind::Closure(closure) = arg.kind {
       let to_ro = ResourceTy::Value(self.raps.get(&fn_key(&fn_name)).unwrap().rap.to_owned());
       self.match_closure_arg(closure, arg, &to_ro, &fn_name);

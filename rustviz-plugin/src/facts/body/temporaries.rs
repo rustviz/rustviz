@@ -293,30 +293,31 @@ pub(super) fn collect<'tcx>(
             root_flags: BTreeMap::new(), root_ends: BTreeMap::new(), has_root_drop: false,
             created_at: Vec::new(), moves: Vec::new(), drop_lines: Vec::new(),
             what: shorten_expression(&what), ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()), created_line, held_by,
-            needs_drop: ty.needs_drop(tcx, env), returned_by: None,
+            needs_drop: ty.needs_drop(tcx, env), returned_by: None, returned_by_call: None,
             statement_scope: lifetime.and_then(|s| s.hir_id(tree)).is_some_and(|id| matches!(tcx.hir_node(id), Node::Stmt(_))),
         });
     }
     // The callee whose result each local receives from a call's return.
-    let mut call_results = BTreeMap::<Local, Vec<String>>::new();
+    let mut call_results = BTreeMap::<Local, Vec<(Location, String)>>::new();
     for (bb, block) in body.basic_blocks.iter_enumerated() {
         if let TerminatorKind::Call { destination, func, fn_span, .. } = &block.terminator().kind {
             if let Some(local) = destination.as_local() {
+                let loc = body.terminator_loc(bb);
                 // (A `for` loop's `into_iter` call has the iterator expression's span:
                 // its HIR node is a call inside that expression, not the call itself.)
                 let name = match func.const_fn_def() {
                     Some((def, _)) if tcx.lang_items().into_iter_fn() == Some(def) => "into_iter".to_owned(),
-                    _ => cx.call_name(*fn_span, func, body.terminator_loc(bb)),
+                    _ => cx.call_name(*fn_span, func, loc),
                 };
-                call_results.entry(local).or_default().push(name);
+                call_results.entry(local).or_default().push((loc, name));
             }
         }
     }
     // What each creating assignment stores: a call's result, stored by the
     // call itself or moved from its destination (a `for` loop's iterator).
-    let mut sources = BTreeMap::<Local, Vec<Option<String>>>::new();
+    let mut sources = BTreeMap::<Local, Vec<Option<(Location, String)>>>::new();
     let single_call = |local: Local| match call_results.get(&local).map(Vec::as_slice) {
-        Some([name]) => Some(name.clone()),
+        Some([(loc, name)]) => Some((*loc, name.clone())),
         _ => None,
     };
 
@@ -375,8 +376,9 @@ pub(super) fn collect<'tcx>(
             } else {
                 if let TerminatorKind::Call { destination, target: Some(_), func, fn_span, .. } = &block.terminator().kind {
                     if let Some(t) = destination.as_local().and_then(|l| temps.get_mut(&l)) {
-                        t.created_at.push(body.terminator_loc(bb));
-                        sources.entry(t.local).or_default().push(Some(cx.call_name(*fn_span, func, at)));
+                        let call_loc = body.terminator_loc(bb);
+                        t.created_at.push(call_loc);
+                        sources.entry(t.local).or_default().push(Some((call_loc, cx.call_name(*fn_span, func, at))));
                     }
                 }
                 moves.visit_terminator(block.terminator(), at);
@@ -435,9 +437,14 @@ pub(super) fn collect<'tcx>(
         if let Some(ext) = &temp.extension {
             temp.conditional = conditional_creation(ext.initializer, &temp.created_at);
         }
-        let mut stored = sources.remove(&temp.local).unwrap_or_default().into_iter();
-        let first = stored.next().flatten();
-        temp.returned_by = first.filter(|name| stored.all(|other| other.as_ref() == Some(name)));
+        let stored = sources.remove(&temp.local).unwrap_or_default();
+        let first = stored.first().and_then(|s| s.as_ref());
+        if let Some((first_loc, first_name)) = first {
+            if stored.iter().skip(1).all(|other| other.as_ref().is_some_and(|(_, name)| name == first_name)) {
+                temp.returned_by = Some(first_name.clone());
+                temp.returned_by_call = Some(*first_loc);
+            }
+        }
     }
     temps.retain(|_, t| !t.created_at.is_empty() || !t.moves.is_empty());
     let mut promoted_operands = rustc_data_structures::fx::FxHashSet::default();

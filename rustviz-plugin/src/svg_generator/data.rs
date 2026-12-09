@@ -331,7 +331,7 @@ pub enum TempPart {
 
 /// Which reference-counted pointer an `Owner` is (found by the std
 /// diagnostic items, not by name).
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum RcKind { Rc, Arc, RcWeak, ArcWeak }
 
 impl RcKind {
@@ -360,7 +360,7 @@ pub enum RcDrop {
 /// A call that makes another owner of the same shared value, recognised
 /// from the resolved callee (not its name): `<Rc<T> as Clone>::clone`
 /// (also `Arc`), and `Rc::downgrade` / `Arc::downgrade` (#373).
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum RcCall { Clone(RcKind), Downgrade(RcKind) }
 
 // when something is a struct member
@@ -3082,8 +3082,6 @@ pub struct VisualizationData {
     //      the Variable's Timeline.
     pub timelines: BTreeMap<u64, Timeline>,
 
-    /// Function RAPs referenced by walk events, keyed by name (first hash wins).
-    pub function_raps: BTreeMap<String, ResourceAccessPoint>,
     //temp container for external_events
     pub row_layout: crate::event_order::RowLayout,
     pub preprocess_external_events: Vec<(usize, ExternalEvent)>,
@@ -3342,21 +3340,6 @@ impl VisualizationData {
         }
     }
 
-    fn collect_function_raps(&mut self, event: &ExternalEvent) {
-        if let ExternalEvent::Branch { branches, .. } = event {
-            for branch in branches {
-                for (_, ev) in &branch.e_data {
-                    self.collect_function_raps(ev);
-                }
-            }
-        }
-        let (from, to) = ResourceAccessPoint_extract(event);
-        for ty in [from, to] {
-            if let Some(rap @ ResourceAccessPoint::Function(_)) = ty.extract_rap() {
-                self.function_raps.entry(rap.name().clone()).or_insert_with(|| rap.clone());
-            }
-        }
-    }
 }
 
 impl Visualizable for VisualizationData {
@@ -3369,7 +3352,6 @@ impl Visualizable for VisualizationData {
     }
 
     fn append_processed_external_event(&mut self, event: ExternalEvent, _line_number: usize) {
-        self.collect_function_raps(&event);
         match event {
             ExternalEvent::Move { from, to, .. }
             | ExternalEvent::Bind { from, to, .. }

@@ -728,7 +728,11 @@ fn named_endpoint(body: &SingleBody, name: &str, occurrence: crate::facts::Occur
         if let Some((_, why)) = body.model.transfer_exemptions.iter().find(|(at, _)| *at == occurrence) { return Err(why); }
         if let Some(protocol) = body.model.arrow_records.iter()
             .filter(|r| r.effect.as_ref().is_some_and(|e| e.occurrence == occurrence))
-            .find_map(|r| r.protocol.or(r.from_protocol)) { return Err(protocol); }
+            .find_map(|r| r.protocol.or(r.from_protocol).or_else(|| match &r.arrow {
+                Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } =>
+                    to.call_at().and_then(|at| body.model.calls.get(&at)).and_then(|c| c.protocol),
+                _ => None,
+            })) { return Err(protocol); }
     }
     Ok(shown)
 }
@@ -742,18 +746,30 @@ fn operator_endpoint(body: &SingleBody, at: Option<&Location>) -> Option<String>
         .or_else(|| body.model.written_calls.get(at).and_then(|w| crate::facts::draw_model::operator_written(w)).map(str::to_owned))
 }
 
+fn operator_borrow_at<'a>(body: &'a SingleBody, at: rustc_middle::mir::Location, name: &str) -> Option<&'a (String, Option<String>)> {
+    let bare = name.trim_end_matches("()");
+    body.operator_borrows_at.iter()
+        .find(|((loc, ep), (method, _))| *loc == at && (
+            body.model.endpoint_wording(ep) == bare
+            || method == bare
+            || crate::facts::draw_model::operator_symbol_of(method) == Some(bare)
+        ))
+        .map(|(_, v)| v)
+}
+
 /// D19/D52: the expression of the operator's or protocol's call a value
 /// is moved or copied into (`SingleBody::operator_borrows_at`), as the
 /// arrow and the dot name it: `s[0..i]` for `index()`.
-fn operator_destination(body: &SingleBody, rec: Option<&ArrowRecord>, to: &str) -> Option<String> {
+fn operator_destination(body: &SingleBody, rec: Option<&ArrowRecord>, to: &crate::facts::draw_model::Endpoint) -> Option<String> {
     // (A call the facts name by its operator's symbol, `+`, keeps it: the
     // arrow and the logo say "The + operator", as COPY.R3's `()` test
     // keeps it for copies. D52's symbol match, `[]`, is for the lend and
     // release sentences, cx-rv3-intR4.)
-    if !to.trim_end_matches("()").chars().all(|c| c.is_alphanumeric() || c == '_') { return None; }
+    let callee = super::endpoint_callee(&body.model, to)?;
+    if !callee.chars().all(|c| c.is_alphanumeric() || c == '_') { return None; }
     let rec = rec?;
     rec.at.iter().cloned().chain(rec.effect.as_ref().map(|e| e.occurrence.at))
-        .find_map(|at| body.operator_borrows_at.get(&(at, to.to_owned())))
+        .find_map(|at| body.operator_borrows_at.get(&(at, to.clone())))
         .and_then(|(_, expression)| expression.clone())
 }
 
@@ -1164,7 +1180,7 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
     }
     if end.reason != EndReason::LoanEnds
         && end.holders.iter().any(|h| crate::expr_visitor_utils::display_text(&h.place.name) == m.var) {
-        if let Some(Lender::Column(name) | Lender::Deref(name)) = &end.lender {
+        if let Some(Lender::Column(name @ crate::facts::draw_model::Endpoint::Place(_)) | Lender::Deref(name @ crate::facts::draw_model::Endpoint::Place(_))) = &end.lender {
             m.required.push(req("REL.C2", kind, "name", &[body.model.endpoint_wording(name)]));
         }
     }
@@ -1406,7 +1422,7 @@ pub(super) fn dot(
                 // (answer 3, folded by D13).
                 // (D19/D52: a copy into an operator's or a protocol's call,
                 // `i` into the `Range` of `s[0..i]`, goes into its construct.)
-                let into_construct = to.ends_with("()").then(|| ctx.body.operator_borrows_at.get(&(occurrence.at, to.clone())))
+                let into_construct = to.ends_with("()").then(|| operator_borrow_at(ctx.body, occurrence.at, to))
                     .flatten().and_then(|(_, e)| e.clone());
                 let Ok(dest) = into_construct.ok_or("unnamed").or_else(|_| named_endpoint(ctx.body, to, *occurrence)) else {
                     if !m.kinds.contains(&"dot:copy_folded") { m.kinds.push("dot:copy_folded"); }
@@ -1441,7 +1457,7 @@ pub(super) fn dot(
                     // (D19: an operator's call is the expression written, `v[i]`, or the
                     // operation it is, never the trait's method.)
                     // (A tooltip names it by the expression, or by the operator itself.)
-                    let operator: Option<Vec<String>> = ctx.body.operator_borrows_at.get(&(occurrence.at, holder.clone()))
+                    let operator: Option<Vec<String>> = operator_borrow_at(ctx.body, occurrence.at, holder)
                         .map(|(method, expression)| {
                             let mut names = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
                             names.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
@@ -1549,8 +1565,8 @@ pub(super) fn dot(
                 // A qualifier identifies the resolved borrowed place, not
                 // merely its root variable (v and the data behind v differ).
                 let lender = info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
-                    Some(Lender::Column(l)) => styled_name_html(ctx.body.model.endpoint_wording(l)),
-                    Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(ctx.body.model.endpoint_wording(l))),
+                    Some(Lender::Column(l @ crate::facts::draw_model::Endpoint::Place(_))) => styled_name_html(ctx.body.model.endpoint_wording(l)),
+                    Some(Lender::Deref(l @ crate::facts::draw_model::Endpoint::Place(_))) => format!("the data behind {}", styled_name_html(ctx.body.model.endpoint_wording(l))),
                     _ => String::new(),
                 });
                 if !lender.is_empty() { allowed.push(format!("loan:{lender}")); }
@@ -1993,10 +2009,10 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
     match arrow {
         Arrow::Release { holder, lender, .. } => {
             if let Some(h) = holder.as_ref().and_then(|h| endpoint(body.model.endpoint_wording(h))) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
-            use crate::facts::draw_model::Lender;
+            use crate::facts::draw_model::{Endpoint, Lender};
             let lender = match lender {
-                Some(Lender::Column(c) | Lender::Deref(c)) => endpoint(body.model.endpoint_wording(c)),
-                Some(Lender::Caller) => Some("<caller>".to_owned()),
+                Some(Lender::Column(c @ Endpoint::Place(_)) | Lender::Deref(c @ Endpoint::Place(_))) => endpoint(body.model.endpoint_wording(c)),
+                Some(l) if l.is_caller() => Some("<caller>".to_owned()),
                 _ => None,
             };
             if let Some(l) = lender { m.required.push(req("ARROW.R3", kind, "name", &[&l])); }
@@ -2216,7 +2232,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 destinations.push((*construct).to_owned());
             }
             // (D19: an operator's borrow, named by the expression written.)
-            if let Some((method, expression)) = loan_kind.and_then(|_| body.operator_borrows_at.get(&(id.occurrence.at, if to.ends_with("()") { to.clone() } else { format!("{to}()") }))) {
+            if let Some((method, expression)) = loan_kind.and_then(|_| operator_borrow_at(body, id.occurrence.at, &if to.ends_with("()") { to.clone() } else { format!("{to}()") })) {
                 destinations = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
                 destinations.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
             }
@@ -2332,8 +2348,8 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
     for r in body.model.arrow_records.iter().filter(|r| r.effect.as_ref().is_none_or(|e| matches!(e.slot, crate::facts::draw_model::EffectSlot::Result)) && r.from_call.is_some() && r.call_result.is_some()) {
         let row = super::arrow_row(&r.arrow);
         let (callee, to) = match &r.arrow {
-            Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (from.clone(), to.clone()),
-            Arrow::Return { from, .. } => (from.clone(), "<return>".to_owned()),
+            Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (body.model.endpoint_wording(from).to_owned(), body.model.endpoint_wording(to).to_owned()),
+            Arrow::Return { from, .. } => (body.model.endpoint_wording(from).to_owned(), "<return>".to_owned()),
             _ => continue,
         };
         let t = endpoint(&to);
