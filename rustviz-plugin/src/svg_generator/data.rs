@@ -423,6 +423,26 @@ pub fn parameter_label(n: usize) -> String {
     format!("(parameter {n})")
 }
 
+/// bkfix3: what a call that takes a shared borrow of a value with interior
+/// mutability (`Cell`, `RefCell`, `Mutex`, atomics, ...) can do to that
+/// value's contents, decided from the callee (`semantics::interior_access`).
+/// Ordered so that combining the records of one arrow keeps the strongest:
+/// a `RefCell::borrow_mut` anywhere in it keeps its runtime-check wording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InteriorAccess {
+    /// The callee only reads the contents (`Cell::get`, `Rc::clone`,
+    /// `Vec::len` on a `Vec<Cell<_>>`): standard-library code that isn't
+    /// one of the interior-mutability types' changing methods.
+    ReadOnly,
+    /// `RefCell::borrow`: a read-only `Ref`, checked at run time.
+    RefCellBorrow,
+    /// The callee may change the contents (`Cell::set`, `Mutex::lock`, a
+    /// function of the student's), or it isn't known.
+    MayChange,
+    /// `RefCell::borrow_mut`: exclusive access checked at run time.
+    RefCellBorrowMut,
+}
+
 /// A model-driven arrow passed from `single::model_arrow_events` directly to
 /// `timeline_panel::render_given_arrows`, decoupled from the 2.x walk's
 /// `ExternalEvent`.
@@ -476,7 +496,9 @@ pub enum GivenArrow {
         from: ResourceTy,
         to: ResourceTy,
         implicit: ImplicitRef,
-        refcell_borrow_mut: bool,
+        /// What the callee can do to the contents of a value with interior
+        /// mutability it borrows (bkfix3; `InteriorAccess`).
+        interior: InteriorAccess,
         pointee_interior_mut: bool,
         stored_in: StoredIn,
         break_alt: Option<BreakAlt>,

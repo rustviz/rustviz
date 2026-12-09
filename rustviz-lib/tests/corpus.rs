@@ -722,7 +722,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "p.name.first acquires ownership of a new resource; its previous resource is dropped",
             "s's resource is moved",
             "s goes out of scope. No resource is dropped.",
-            "p.name.first goes out of scope. Its resource is dropped.",
+            "p.name.first goes out of scope. Its resource is dropped as part of p.",
         ],
         must_not_contain: &[
             "s goes out of scope. Its resource is dropped.",
@@ -1755,13 +1755,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "rc_refcell_deref_assign",
         // Book ch15 Rc<RefCell<T>>: `*value.borrow_mut() += 10`.
         must_contain: &[
-            "Rc::clone borrows value immutably (a shared borrow); value has interior mutability, so its contents can change even through a shared borrow", // #203
+            // (bkfix3: Rc::clone only reads value; it never changes the RefCell's contents)
+            "value is passed to Rc::clone by shared reference. Rc::clone may read it",
             "Rc::clone makes another Rc to the same value (nothing is copied), now owned by a",
             "borrow_mut borrows value immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)", // #203
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
         ],
         must_not_contain: &[
+            // (bkfix3: misleading next to a call that can't change it)
+            "Rc::clone borrows value immutably (a shared borrow); value has interior mutability",
             "value's resource is moved",
             "Move from Rc::clone to a",
             "value goes out of scope. Its resource is dropped.",
@@ -2002,7 +2005,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from c.data to d.data, as part of c",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; MOVE.R1,R3): "c.n travels with c when the whole value moves into d, becoming d.n"
             // D39/D57: retired; covered by the contract census (MOVE.R3): "c.data goes out of scope. No resource is dropped."
-            "d.data goes out of scope. Its resource is dropped.",
+            "d.data goes out of scope. Its resource is dropped as part of d.",
             // Copy-typed field: plain scope end, nothing to drop.
             "d.n goes out of scope",
         ],
@@ -2023,7 +2026,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from c to take",
             "c.data's resource is moved",
-            "c.data goes out of scope. Its resource is dropped.",
+            "c.data goes out of scope. Its resource is dropped as part of c.",
         ],
         must_not_contain: &[],
     },
@@ -2035,8 +2038,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from user1.username to user2.username",
             "Copy from user1.active to user2.active",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "user1.username goes out of scope. No resource is dropped."
-            "user1.email goes out of scope. Its resource is dropped.",
-            "user2.username goes out of scope. Its resource is dropped.",
+            "user1.email goes out of scope. Its resource is dropped as part of user1.",
+            "user2.username goes out of scope. Its resource is dropped as part of user2.",
             "user2.active goes out of scope",
         ],
         must_not_contain: &[
@@ -2053,8 +2056,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "email's resource is moved to the caller",
             "username's resource is moved to the caller",
             "email goes out of scope. No resource is dropped.",
-            "u.email goes out of scope. Its resource is dropped.",
-            "u.username goes out of scope. Its resource is dropped.",
+            "u.email goes out of scope. Its resource is dropped as part of u.",
+            "u.username goes out of scope. Its resource is dropped as part of u.",
         ],
         must_not_contain: &[
             "=email goes out of scope. Its resource is dropped.",
@@ -2073,7 +2076,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template insert); was "Move from r.a.b to s.a.b"
             "Move from r.a.b to s.a.b, as part of r",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "r.a.b goes out of scope. No resource is dropped."
-            "s.a.b goes out of scope. Its resource is dropped.",
+            "s.a.b goes out of scope. Its resource is dropped as part of s.",
         ],
         must_not_contain: &[
             "r.a.b goes out of scope. Its resource is dropped.",
@@ -2103,7 +2106,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c.data's resource is moved to the caller with c",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "c.data goes out of scope. No resource is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2): "x.data acquires ownership of a resource"
-            "x.data goes out of scope. Its resource is dropped.",
+            "x.data goes out of scope. Its resource is dropped as part of x.",
         ],
         must_not_contain: &[
             "c.data goes out of scope. Its resource is dropped.",
@@ -2134,10 +2137,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "name's resource is moved to the caller",
             "u.email's resource is moved to the caller",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3): "u.active's value is copied to the caller"
-            "u.name goes out of scope. Its resource is dropped.",
+            "u.name goes out of scope. Its resource is dropped as part of u.",
             "u.email goes out of scope. No resource is dropped.",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "u1.email goes out of scope. No resource is dropped."
-            "u2.email goes out of scope. Its resource is dropped.",
+            "u2.email goes out of scope. Its resource is dropped as part of u2.",
         ],
         must_not_contain: &[
             "=name goes out of scope. Its resource is dropped.",
@@ -2153,7 +2156,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from p.name to n",
             "Copy from p.age to a",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "p.name goes out of scope. No resource is dropped."
-            "p.nick goes out of scope. Its resource is dropped.",
+            "p.nick goes out of scope. Its resource is dropped as part of p.",
             "p.age goes out of scope",
         ],
         must_not_contain: &[
@@ -2167,7 +2170,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from String::from to s.b",
             "Move from t to s.c",
-            "s.b goes out of scope. Its resource is dropped.",
+            "s.b goes out of scope. Its resource is dropped as part of s.",
         ],
         must_not_contain: &[
             "s.b goes out of scope. No resource is dropped.",
@@ -2694,7 +2697,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "o goes out of scope. o.inner.x was moved out earlier, so only o.inner.y and o.z are dropped.",
             "o.inner goes out of scope. o.inner.x was moved out earlier, so only o.inner.y is dropped.",
-            "o.inner.y goes out of scope. Its resource is dropped.",
+            "o.inner.y goes out of scope. Its resource is dropped as part of o.",
             "q goes out of scope. q.inner was moved out earlier, so only q.z is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "q.inner goes out of scope. No resource is dropped."
         ],
@@ -2927,7 +2930,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (DROP.R1): "md goes out of scope. Nothing is dropped: a ManuallyDrop never drops the value inside it automatically."
             // D39/D57: retired; covered by the contract census (DROP.R1): "h.a goes out of scope. Nothing is dropped: a ManuallyDrop never drops the value inside it automatically."
-            "h.b goes out of scope. Its resource is dropped.",
+            "h.b goes out of scope. Its resource is dropped as part of h.",
             // D39/D57: retired; covered by the contract census (DROP.R1; MOVE.R3): "md2 goes out of scope. No resource is dropped. A ManuallyDrop never drops the value inside it automatically."
         ],
         must_not_contain: &[
@@ -2951,7 +2954,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // Still nothing dropped at scope end.
             // D39/D57: retired; covered by the contract census (DROP.R1): "md goes out of scope. Nothing is dropped: a ManuallyDrop never drops the value inside it automatically."
             // D39/D57: retired; covered by the contract census (DROP.R1): "h.a goes out of scope. Nothing is dropped: a ManuallyDrop never drops the value inside it automatically."
-            "h.b goes out of scope. Its resource is dropped.",
+            "h.b goes out of scope. Its resource is dropped as part of h.",
             // MIR passes a mutable reference and the result owns the String.
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "m2's resource is mutably borrowed by ManuallyDrop::take; m2 can't be used while the borrow is live"
             "Move from ManuallyDrop::take to s",
@@ -2988,13 +2991,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "interior_mut_calls",
         must_contain: &[
-            "get borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
+            // (bkfix3: Cell::get only copies the value out)
+            "c is passed to get by shared reference (as self, implicitly borrowed). get may read it",
             "set borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
             "borrow_mut borrows cell immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "fetch_add borrows hits immutably (a shared borrow); hits has interior mutability, so its contents can change even through a shared borrow",
             "s is passed to len by shared reference (as self, implicitly borrowed). len may read it",
         ],
         must_not_contain: &[
+            // (bkfix3: false for Cell::get, which can't change c)
+            "get borrows c immutably (a shared borrow); c has interior mutability",
             // D39/D57: narrowed; "c is passed to set by shared reference" is true here: as 13 (witness: probes/fh/sigs.rs)
             "set may read it",
             // D39/D57: narrowed; "cell is passed to borrow_mut by shared reference" is true here: as 14 (witness: probes/fh/sigs.rs)
@@ -3286,7 +3292,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Closure f captures: s (moved), m (copied), p.x (copied)",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; LEND.R1,R3; OWN.C5): "f owns a closure which owns 1 resource via capture"
             "f goes out of scope. Its 1 captured resource is dropped.",
-            "p.name goes out of scope. Its resource is dropped.",
+            "p.name goes out of scope. Its resource is dropped as part of p.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; REF.R1,R2): "r's reference is captured (copied) by closure g; the data it points to is not copied"
             "Closure g captures: r (copied)",
             "g owns a closure",
@@ -3463,7 +3469,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from p.name to n",
             "p.name was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of p.name's scope with the resource still held, it is dropped there.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "p.name goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag)."
-            "p.nick goes out of scope. Its resource is dropped.",
+            "p.nick goes out of scope. Its resource is dropped as part of p.",
         ],
         must_not_contain: &[
             "p.name goes out of scope. No resource is dropped.",
@@ -3825,7 +3831,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1): "p.name's resource is captured (moved) by closure f"
             "Closure f captures: p.name (moved)",
             "Closure capture (move) from p.name to f",
-            "p.nick goes out of scope. Its resource is dropped.",
+            "p.nick goes out of scope. Its resource is dropped as part of p.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1; LEND.R1,R2,R3): "q.nick's resource is captured (immutably borrowed) by closure g"
             "g's shared borrow of q.nick ends. This borrow no longer restricts access to q.nick. Ending the borrow doesn't move the resource",
             "Move from q.name to r",
@@ -3850,7 +3856,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1): "t.0's resource is captured (moved) by closure f"
             "Closure f captures: t.0 (moved)",
             "Closure capture (move) from t.0 to f",
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1; LEND.R1,R2,R3): "u.1's resource is captured (immutably borrowed) by closure g"
             "g's shared borrow of u.1 ends. This borrow no longer restricts access to u.1. Ending the borrow doesn't move the resource",
             "Move from u.0 to r",
@@ -4106,9 +4112,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // String and drops it at the end of main (#314).
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2): "c.label acquires ownership of a resource"
-            "c.label goes out of scope. Its resource is dropped.",
+            "c.label goes out of scope. Its resource is dropped as part of c.",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1,R2): "flipped.samples acquires ownership of a resource"
-            "flipped.samples goes out of scope. Its resource is dropped.",
+            "flipped.samples goes out of scope. Its resource is dropped as part of flipped.",
         ],
         must_not_contain: &[
             "c.label goes out of scope. No resource is dropped.",
@@ -4291,7 +4297,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // intR10 (bkfix 2): migrated from the hedge "If nm holds …": nm still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If nm holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p"
             "nm's shared borrow of p ends. This borrow no longer restricts access to p",
             "pair is passed to first by shared reference (as self, implicitly borrowed). first may read it",
-            "pair.0 goes out of scope. Its resource is dropped.",
+            "pair.0 goes out of scope. Its resource is dropped as part of pair.",
             "pt is passed to x by shared reference (as self, implicitly borrowed). x may read it",
         ],
         must_not_contain: &[
@@ -4329,7 +4335,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (MOVE.R3): "o.inner.v goes out of scope. No resource is dropped."
             "q.inner.v's resource is moved",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "q.inner.v goes out of scope. No resource is dropped."
-            "i.v goes out of scope. Its resource is dropped.",
+            "i.v goes out of scope. Its resource is dropped as part of i.",
         ],
         must_not_contain: &[
             "o.inner.v goes out of scope. Its resource is dropped.",
@@ -4718,7 +4724,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // value yet"), losing the pattern line's events, among them
         // z.part's "holds an immutable reference" dot (#352).
         must_contain: &[
-            "x.name goes out of scope. Its resource is dropped.",
+            "x.name goes out of scope. Its resource is dropped as part of x.",
             "x.n goes out of scope",
             "y.name acquires ownership of a resource",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "y.name goes out of scope. Its resource is dropped."
@@ -4817,7 +4823,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t.0's resource is moved",
             "first goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. No resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             "t goes out of scope. t.0 was moved out earlier, so only t.1 is dropped.",
         ],
         must_not_contain: &[
@@ -4831,7 +4837,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from String::from to t.0",
             "Copy from t.1 to n",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "n is initialized with a copy of t.1"
-            "t.0 goes out of scope. Its resource is dropped.",
+            "t.0 goes out of scope. Its resource is dropped as part of t.",
             "t goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -4845,7 +4851,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from t.0 to a",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. No resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             "t goes out of scope. t.0 was moved out earlier, so only t.1 is dropped.",
             "Move from u.0 to x",
             "Move from u.2 to z",
@@ -4868,7 +4874,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from w to t.0",
             "t acquires ownership of a new resource; its previous resource is dropped",
             "w goes out of scope. No resource is dropped.",
-            "t.0 goes out of scope. Its resource is dropped.",
+            "t.0 goes out of scope. Its resource is dropped as part of t.",
         ],
         must_not_contain: &[
             "w goes out of scope. Its resource is dropped.",
@@ -4885,8 +4891,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template insert); was "Move from t.0 to u.0"
             "Move from t.0 to u.0, as part of t",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "t.0 goes out of scope. No resource is dropped."
-            "u.0 goes out of scope. Its resource is dropped.",
-            "p.0 goes out of scope. Its resource is dropped.",
+            "u.0 goes out of scope. Its resource is dropped as part of u.",
+            "p.0 goes out of scope. Its resource is dropped as part of p.",
         ],
         must_not_contain: &[
             "s goes out of scope. Its resource is dropped.",
@@ -5224,7 +5230,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "partial_move_one_arm_struct",
         must_contain: &[
             "p goes out of scope. p.a may have been moved out above, so it's dropped here only if p.a still holds it (Rust tracks this with a runtime drop flag). p.b is dropped.",
-            "p.b goes out of scope. Its resource is dropped.",
+            "p.b goes out of scope. Its resource is dropped as part of p.",
         ],
         must_not_contain: &["p goes out of scope. p.a was moved out earlier, so only p.b is dropped."],
     },
@@ -5854,8 +5860,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from q.name to p.name, as part of q",
             // D39/D57: migrated (template insert); was "Move from p.name to q.name"
             "Move from p.name to q.name, as part of p",
-            "p.name goes out of scope. Its resource is dropped.",
-            "q.name goes out of scope. Its resource is dropped.",
+            "p.name goes out of scope. Its resource is dropped as part of p.",
+            "q.name goes out of scope. Its resource is dropped as part of q.",
             "x is bound to a copyable value",
             "y is bound to a copyable value",
         ],
@@ -7856,13 +7862,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // a struct whose only droppable fields are Rcs says so; a struct
         // that also owns a String keeps main's sentence.
         must_contain: &[
-            "p.shared goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
-            "m.shared goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
-            "c.hits goes out of scope. Its resource is dropped (for an Arc, that lowers the reference count; the shared value is dropped only if that was its last Arc).",
+            "p.shared goes out of scope. Its resource is dropped as part of p (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
+            "m.shared goes out of scope. Its resource is dropped as part of m (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
+            "c.hits goes out of scope. Its resource is dropped as part of c (for an Arc, that lowers the reference count; the shared value is dropped only if that was its last Arc).",
             "p goes out of scope. Its resource is dropped (dropping an Rc lowers its reference count, and drops the shared value only if it was the last Rc).",
             "c goes out of scope. Its resource is dropped (dropping an Arc lowers its reference count, and drops the shared value only if it was the last Arc).",
             "m goes out of scope. Its resource is dropped.",
-            "m.name goes out of scope. Its resource is dropped.",
+            "m.name goes out of scope. Its resource is dropped as part of m.",
             // D39/D57: retired; covered by the contract census (INIT.R1): "p.shared is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1): "m.shared is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "q is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
@@ -9610,7 +9616,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x acquires ownership of a resource",
             "Move from t.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. No resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             "t goes out of scope. t.0 was moved out earlier, so only t.1 is dropped.",
         ],
         must_not_contain: &[
@@ -9675,7 +9681,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from p.a to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "p.a goes out of scope. No resource is dropped."
-            "p.b goes out of scope. Its resource is dropped.",
+            "p.b goes out of scope. Its resource is dropped as part of p.",
             "p goes out of scope. p.a was moved out earlier, so only p.b is dropped.",
         ],
         must_not_contain: &[
@@ -9689,8 +9695,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from t.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. No resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
-            "t.2 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
+            "t.2 goes out of scope. Its resource is dropped as part of t.",
             "t goes out of scope. t.0 was moved out earlier, so only t.1 and t.2 are dropped.",
         ],
         must_not_contain: &[
@@ -9954,8 +9960,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.1."
             // D39/D57: migrated (template insert); was "x's immutable borrow ends"
             "x's immutable borrow ends; this is the borrow of t.0",
-            "t.0 goes out of scope. Its resource is dropped.",
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.0 goes out of scope. Its resource is dropped as part of t.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
         ],
         must_not_contain: &[
             "x immutably borrows t.0 or t.1, whichever alternative of the pattern matches",
@@ -10044,13 +10050,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "z.0 is bound to a copyable value",
             "Move from t.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. No resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             // D39/D57: migrated (template insert); was "Move from t.0.n to x.n"
             "Move from t.0.n to x.n, as part of t.0",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; MOVE.R1,R3): "t.0.k travels with t.0 when the whole value moves into x, becoming x.k"
             "Move from u.0 to y",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "t.0.n goes out of scope. No resource is dropped."
-            "t.1.n goes out of scope. Its resource is dropped.",
+            "t.1.n goes out of scope. Its resource is dropped as part of t.",
         ],
         must_not_contain: &[
             // D39/D57: narrowed; "Move from t.0.k to x.k" is true here: the arrow says "as part of t.0"; the first alternative moves t.0 into x (witness: probes/fh/orpat_first_alt.rs: x = a 1)
@@ -10072,11 +10078,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x.1 acquires ownership of a resource",
             "Move from t.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. t.0.0 and t.0.1 were moved out earlier, so no resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             // D39/D57: migrated (template insert); was "Move from t.0.0 to x.0"
             "Move from t.0.0 to x.0, as part of t.0",
-            "t.1.0 goes out of scope. Its resource is dropped.",
-            "t.1.1 goes out of scope. Its resource is dropped.",
+            "t.1.0 goes out of scope. Its resource is dropped as part of t.",
+            "t.1.1 goes out of scope. Its resource is dropped as part of t.",
         ],
         must_not_contain: &[
             "Move from t.1 to x",
@@ -10090,7 +10096,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "x mutably borrows w.0"
             "Move from u.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "u.0 goes out of scope. No resource is dropped."
-            "u.1 goes out of scope. Its resource is dropped.",
+            "u.1 goes out of scope. Its resource is dropped as part of u.",
         ],
         must_not_contain: &[
             "x mutably borrows w.0 or w.1, whichever alternative of the pattern matches",
@@ -10525,7 +10531,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x goes out of scope. Its resource is dropped.",
             "Move from u.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "u.0 goes out of scope. No resource is dropped."
-            "u.1 goes out of scope. Its resource is dropped.",
+            "u.1 goes out of scope. Its resource is dropped as part of u.",
             "u goes out of scope. u.0 was moved out earlier, so only u.1 is dropped.",
         ],
         must_not_contain: &[
@@ -10563,7 +10569,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x acquires ownership of a resource",
             "Move from u.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "u.0 goes out of scope. No resource is dropped."
-            "u.1 goes out of scope. Its resource is dropped.",
+            "u.1 goes out of scope. Its resource is dropped as part of u.",
             "u goes out of scope. u.0 was moved out earlier, so only u.1 is dropped.",
         ],
         must_not_contain: &[
@@ -10581,7 +10587,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x goes out of scope. Its resource is dropped.",
             "Move from u.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "u.0 goes out of scope. No resource is dropped."
-            "u.1 goes out of scope. Its resource is dropped.",
+            "u.1 goes out of scope. Its resource is dropped as part of u.",
             "u goes out of scope. u.0 was moved out earlier, so only u.1 is dropped.",
         ],
         must_not_contain: &[
@@ -10599,9 +10605,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // The executable binding moves p.a into x. Rustc also checks the unreachable alternative.
         must_contain: &[
             "Move from p.a to x",
-            "p.b goes out of scope. Its resource is dropped.",
+            "p.b goes out of scope. Its resource is dropped as part of p.",
             "p.a acquires ownership of a resource",
-            "p.a goes out of scope. Its resource is dropped.",
+            "p.a goes out of scope. Its resource is dropped as part of p.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "p goes out of scope. Its resource is dropped."
         ],
         must_not_contain: &[
@@ -10662,10 +10668,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from u.0 to x₂",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "u.0 goes out of scope. No resource is dropped."
-            "u.1 goes out of scope. Its resource is dropped.",
+            "u.1 goes out of scope. Its resource is dropped as part of u.",
             "Move from t.0 to x₂",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. No resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
         ],
         must_not_contain: &[
             "Move from u.1 to x₂",
@@ -12237,7 +12243,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "moved.x goes out of scope",
             "fresh goes out of scope. Its resource is dropped.",
             "fresh.x goes out of scope",
-            "fresh.s goes out of scope. Its resource is dropped.",
+            "fresh.s goes out of scope. Its resource is dropped as part of fresh.",
         ],
         must_not_contain: &[
             "moved.x was moved out earlier",
@@ -12427,9 +12433,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "fns is passed to len by shared reference (as self, implicitly borrowed). len may read it",
             "fns's resource is immutably borrowed by r",
             "set borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
-            "len borrows cells immutably (a shared borrow); cells has interior mutability, so its contents can change even through a shared borrow",
+            // (bkfix3: Vec::len reads only the length; it can't change the Cells)
+            "cells is passed to len by shared reference (as self, implicitly borrowed). len may read it",
         ],
         must_not_contain: &[
+            "len borrows cells immutably (a shared borrow); cells has interior mutability",
             "fns has interior mutability",
             "fns is read-only",
         ],
@@ -12469,7 +12477,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from p.a to x",
             "p.a acquires ownership of a resource",
             "x goes out of scope. Its resource is dropped (including the String it holds, if any).",
-            "p.b goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            "p.b goes out of scope. Its resource is dropped as part of p (including the String it holds, if any).",
         ],
         must_not_contain: &[
             "Its previous resource is dropped here only if",
@@ -12609,7 +12617,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "p.tag goes out of scope. No resource is dropped."
             "p goes out of scope. p.name and p.tag were moved out earlier, so no resource is dropped.",
             "q goes out of scope. q.tag was moved out earlier, so only q.name is dropped.",
-            "q.name goes out of scope. Its resource is dropped.",
+            "q.name goes out of scope. Its resource is dropped as part of q.",
         ],
         must_not_contain: &[
             "=p.name goes out of scope. Its resource is dropped.",
@@ -12838,7 +12846,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // The `if let`'s temporary forks (#1386): one drop on each path.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary O is dropped when the block of this `if let` ends (its pattern matched), and with it everything in it but what the pattern moved out of its field opt"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary O is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), and with it everything in it: the pattern didn't match, so it moved nothing out"
-            "q.tag goes out of scope. Its resource is dropped.",
+            "q.tag goes out of scope. Its resource is dropped as part of q.",
             // D39/D57: migrated (template to-into+temp-receives); was "Move from make_w to (temporary 8)"
             "The value make_w returns is moved into (temporary 8), which holds it",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "A temporary holds the value that make_w returns, for the `let` pattern to take its field pair apart. The pattern moves parts of that field into its bindings; nothing takes the rest, so Rust drops the temporary, and what is left in it, at the end of the statement"
@@ -12970,7 +12978,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from t.0 to a",
             "Move from t.1.0 to x",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "t.1.0 goes out of scope. No resource is dropped."
-            "t.1.1 goes out of scope. Its resource is dropped.",
+            "t.1.1 goes out of scope. Its resource is dropped as part of t.",
             "t.1 goes out of scope. t.1.0 was moved out earlier, so only t.1.1 is dropped.",
             "t goes out of scope. t.0 and t.1.0 were moved out earlier, so only t.1.1 is dropped.",
         ],
@@ -12991,7 +12999,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from t.0 to a",
             "Move from t.1.0 to x",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "t.1.0 goes out of scope. No resource is dropped."
-            "t.1.1 goes out of scope. Its resource is dropped.",
+            "t.1.1 goes out of scope. Its resource is dropped as part of t.",
             "t.1 goes out of scope. t.1.0 was moved out earlier, so only t.1.1 is dropped.",
             "t goes out of scope. t.0 and t.1.0 were moved out earlier, so only t.1.1 is dropped.",
         ],
@@ -13034,7 +13042,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from t.1.a to x",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "t.1.a goes out of scope. No resource is dropped."
-            "t.1.b goes out of scope. Its resource is dropped.",
+            "t.1.b goes out of scope. Its resource is dropped as part of t.",
             "t.1 goes out of scope. t.1.a was moved out earlier, so only t.1.b is dropped.",
         ],
         must_not_contain: &[
@@ -13051,7 +13059,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "n is initialized with a copy of t.1.0"
             "Move from t.0.0 to x",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "t.0.0 goes out of scope. No resource is dropped."
-            "t.0.1 goes out of scope. Its resource is dropped.",
+            "t.0.1 goes out of scope. Its resource is dropped as part of t.",
             "t.0 goes out of scope. t.0.0 was moved out earlier, so only t.0.1 is dropped.",
         ],
         must_not_contain: &[
@@ -13444,7 +13452,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "The temporary tuple (a, b) is dropped here, at the end of the match, and with it b's resource"
             "a goes out of scope. No resource is dropped.",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "a.n goes out of scope. No resource is dropped."
-            "x.n goes out of scope. Its resource is dropped.",
+            "x.n goes out of scope. Its resource is dropped as part of x.",
         ],
         must_not_contain: &[
             "x is bound from a or b",
@@ -13800,7 +13808,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "d.n goes out of scope",
             "pair.1 goes out of scope",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "c.data goes out of scope. No resource is dropped."
-            "d.data goes out of scope. Its resource is dropped.",
+            "d.data goes out of scope. Its resource is dropped as part of d.",
         ],
         must_not_contain: &[
             "c.n goes out of scope. No resource is dropped.",
@@ -15912,7 +15920,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (INIT.R1): "k is initialized with a Marker value"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1): "t acquires ownership of a resource"
             "t.0 acquires ownership of a resource",
-            "t.0 goes out of scope. Its resource is dropped.",
+            "t.0 goes out of scope. Its resource is dropped as part of t.",
             // A Copy tuple struct's fields get their values too.
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1): "pt is initialized with a Pt value"
             "pt.0 is bound to a copyable value",
@@ -16251,7 +16259,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from bp.a to a",
             "bp.a's resource is moved",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "bp.a goes out of scope. No resource is dropped."
-            "bp.b goes out of scope. Its resource is dropped.",
+            "bp.b goes out of scope. Its resource is dropped as part of bp.",
             // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation, if it has one, is freed."
             "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation is freed.",
             "Move from bq.s to s2",
@@ -16445,12 +16453,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "b3 goes out of scope. b3.0 was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
             "Move from bp.a to a",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "bp.a goes out of scope. No resource is dropped."
-            "bp.b goes out of scope. Its resource is dropped.",
+            "bp.b goes out of scope. Its resource is dropped as part of bp.",
             // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation, if it has one, is freed."
             "bp goes out of scope. bp.a was moved out earlier, so only bp.b is dropped. The Box's heap allocation is freed.",
             "Move from bq.b to b",
             "r's shared borrow of bq.a ends. This borrow no longer restricts access to bq.a. Ending the borrow doesn't move the resource",
-            "bq.a goes out of scope. Its resource is dropped.",
+            "bq.a goes out of scope. Its resource is dropped as part of bq.",
             // lfG1 (K10): migrated; the Box's payload has a nonzero size (MIR layout), so it owns an allocation: no "if it has one" hedge; was "bq goes out of scope. bq.b was moved out earlier, so only bq.a is dropped. The Box's heap allocation, if it has one, is freed."
             "bq goes out of scope. bq.b was moved out earlier, so only bq.a is dropped. The Box's heap allocation is freed.",
         ],
@@ -16519,22 +16527,22 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from String::from to bm.0"
             "Move from the value returned by String::from to field 0 of *bm",
             "bm.1 is assigned a new value",
-            "bm.0 goes out of scope. Its resource is dropped.",
+            "bm.0 goes out of scope. Its resource is dropped as part of bm.",
             "bm goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2): "*b2 acquires ownership of a new resource. Its previous b2.0 was moved out earlier. The previous value needs no further drop at this store."
             "Move from o to *b2",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from o.0 to b2.0"
             // D39/D57: retired; covered by the contract census (MOVE.R3): "o.0 goes out of scope. No resource is dropped."
-            "b2.0 goes out of scope. Its resource is dropped.",
+            "b2.0 goes out of scope. Its resource is dropped as part of b2.",
             "b2 goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2): "*b3 acquires ownership of a new resource. Its previous b3.0 was moved out earlier. The previous value needs no further drop at this store."
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from make to *b3"
-            "b3.0 goes out of scope. Its resource is dropped.",
+            "b3.0 goes out of scope. Its resource is dropped as part of b3.",
             "b3 goes out of scope. Its resource is dropped.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2): "*bp acquires ownership of a new resource. Its previous bp.a was moved out earlier, so only its previous bp.b is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R2): "bp.b acquires ownership of a new resource; its previous resource is dropped"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "Move from String::from to bp.a"
-            "bp.a goes out of scope. Its resource is dropped.",
+            "bp.a goes out of scope. Its resource is dropped as part of bp.",
             "bp goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -16710,8 +16718,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x goes out of scope",
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1; JOIN.R1): "t.0 isn't moved in any of the branches above"
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1; JOIN.R1): "t.1 isn't moved in any of the branches above"
-            "t.0 goes out of scope. Its resource is dropped (including the String it holds, if any).",
-            "t.1 goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            "t.0 goes out of scope. Its resource is dropped as part of t (including the String it holds, if any).",
+            "t.1 goes out of scope. Its resource is dropped as part of t (including the String it holds, if any).",
         ],
         must_not_contain: &[
             "Immutable borrow from t.0 to x",
@@ -16734,7 +16742,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x acquires ownership of a resource",
             "x goes out of scope. Its resource is dropped.",
             "x.n acquires ownership of a resource",
-            "x.n goes out of scope. Its resource is dropped.",
+            "x.n goes out of scope. Its resource is dropped as part of x.",
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
             "t.0 goes out of scope. No resource is dropped. None carries no payload. For Some, the P payload was moved out.",
             "t.1 goes out of scope. A value inside t.1 may have been moved out above. Rust uses drop flags to drop the values that are still there. None carries no payload. For Some, a runtime drop flag tracks whether t.1 still holds its P payload.",
@@ -16837,8 +16845,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,R1,R2): "t.0's resource is immutably borrowed by x if the alternative that binds x from t.0 matched; either way, t.0 is read-only until x's borrow ends"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,R1,R2): "t.1's resource is immutably borrowed by x if the alternative that binds x from t.1 matched; either way, t.1 is read-only until x's borrow ends"
             "x goes out of scope",
-            "t.0 goes out of scope. Its resource is dropped (including the String it holds, if any).",
-            "t.1 goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            "t.0 goes out of scope. Its resource is dropped as part of t (including the String it holds, if any).",
+            "t.1 goes out of scope. Its resource is dropped as part of t (including the String it holds, if any).",
         ],
         must_not_contain: &[
             "Immutable borrow from t.0 to x",
@@ -16858,7 +16866,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; MOVEIN.R1,R2): "x is bound from t.0 or t.1, whichever alternative of the pattern matches. If it's the alternative that binds x from t.1, t.1's resource is moved into x here; otherwise t.1 still owns it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; NOTE.CHECKED): "The following applies only if the pattern matches. x acquires ownership of a resource"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; NOTE.CHECKED): "The following applies only if the pattern matches. x.n acquires ownership of a resource"
-            "x.n goes out of scope. Its resource is dropped.",
+            "x.n goes out of scope. Its resource is dropped as part of x.",
             // intR5 D39: migrated; lfE's tooltip_merge (intR4) drops a sentence the drop note already states (the payload-moved and nothing-dropped sentences cover it); every remaining sentence is the old judged text
             "t.0 goes out of scope. No resource is dropped. None carries no payload.",
             "t.1 goes out of scope. A value inside t.1 may have been moved out above. Rust uses drop flags to drop the values that are still there. For Some, a runtime drop flag tracks whether t.1 still holds its P payload.",
@@ -16878,14 +16886,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "or_pattern_let_struct_different_places",
         // The executable binding moves t.0 into x. Rustc also checks the unreachable alternative.
         must_contain: &[
-            "x.n goes out of scope. Its resource is dropped.",
+            "x.n goes out of scope. Its resource is dropped as part of x.",
             "Move from t.0 to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "t.0 goes out of scope. No resource is dropped."
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             // D39/D57: migrated (template insert); was "Move from t.0.n to x.n"
             "Move from t.0.n to x.n, as part of t.0",
             // D39/D57: retired; covered by the contract census (MOVE.R3): "t.0.n goes out of scope. No resource is dropped."
-            "t.1.n goes out of scope. Its resource is dropped.",
+            "t.1.n goes out of scope. Its resource is dropped as part of t.",
         ],
         must_not_contain: &[
             "Move from t.1 to x",
@@ -17794,7 +17802,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "u goes out of scope. Its resource is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "q goes out of scope. Its resource is dropped."
             "p goes out of scope. Its resource is dropped.",
-            "p.name goes out of scope. Its resource is dropped.",
+            "p.name goes out of scope. Its resource is dropped as part of p.",
             "p.n goes out of scope",
         ],
         must_not_contain: &[
@@ -19428,7 +19436,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "p.name owns a resource here: the code after the loop is reached only through a break, and every break comes after p.name gets a new resource",
             "p.n owns a value here: the code after the loop is reached only through a break, and every break comes after p.n gets a new value",
             "p goes out of scope. Its resource is dropped.",
-            "p.name goes out of scope. Its resource is dropped.",
+            "p.name goes out of scope. Its resource is dropped as part of p.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; OWN.C3): "w may have been moved: the loop can end through a break that comes after w is moved, so w can't be used after the loop"
             // D5: w = "b" before the break at L72; drop(w) before the one at L76.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "w goes out of scope. Its resource is dropped here if the loop ended through the break at L72. If it ended through the break at L76, w was already moved out, so that path drops nothing. A runtime drop flag records whether w still holds its resource."
@@ -20204,7 +20212,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "v's resource is moved to the caller",
             "w goes out of scope. Its resource is dropped.",
             "t goes out of scope. Its resource is dropped.",
-            "p.name goes out of scope. Its resource is dropped.",
+            "p.name goes out of scope. Its resource is dropped as part of p.",
             "p goes out of scope. Its resource is dropped.",
             // a Copy value is copied, as in any Copy assignment
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; REASSIGN.R1): "n is assigned a copy of n"
@@ -22178,7 +22186,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "a goes out of scope. Its resource is dropped.",
             "b goes out of scope. Its resource is dropped.",
-            "p.f goes out of scope. Its resource is dropped.",
+            "p.f goes out of scope. Its resource is dropped as part of p.",
             "u goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -22206,14 +22214,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "t goes out of scope. t.0 was moved out earlier, so only t.1 is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "t.1 goes out of scope. Its resource is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "o goes out of scope. o.inner.first was moved out earlier, so only o.inner.tag and o.note are dropped."
-            "o.inner.tag goes out of scope. Its resource is dropped.",
+            "o.inner.tag goes out of scope. Its resource is dropped as part of o.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "o.note goes out of scope. Its resource is dropped."
-            "w.bio goes out of scope. Its resource is dropped.",
+            "w.bio goes out of scope. Its resource is dropped as part of w.",
             // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't e.name's, e.name's resource is dropped here as the function returns. If it is e.name's, ..."
             "If the function returns through the `return` at L43 when d is false, e goes out of scope. e.bio was moved out earlier, so only e.name is dropped",
             // D57 (agg1): migrated; the fact is stated in current words; was "The `return` here hands the caller one of the values its `if` / `match` chooses between. If that value isn't e.bio's, e.bio's resource is dropped here as the function returns. If it is e.bio's, its..."
             "If the function returns through the `return` at L43 when d is true, e goes out of scope. e.name was moved out earlier, so only e.bio is dropped",
-            "b.bio goes out of scope. Its resource is dropped.",
+            "b.bio goes out of scope. Its resource is dropped as part of b.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "l.bio goes out of scope. Its resource is dropped."
             // #1280: `break l.name` moves l.name only on the iteration
             // that ends the loop; the others drop all of l.
@@ -22238,11 +22246,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // nothing and now draws no drop triangle either.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1): "t acquires ownership of a resource"
-            "t.0 goes out of scope. Its resource is dropped.",
-            "t.1 goes out of scope. Its resource is dropped.",
+            "t.0 goes out of scope. Its resource is dropped as part of t.",
+            "t.1 goes out of scope. Its resource is dropped as part of t.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "u acquires ownership of a new resource. Its previous u.1 was moved out earlier, so only its previous u.0 is dropped."
-            "p.a goes out of scope. Its resource is dropped.",
-            "v.0 goes out of scope. Its resource is dropped.",
+            "p.a goes out of scope. Its resource is dropped as part of p.",
+            "v.0 goes out of scope. Its resource is dropped as part of v.",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "w acquires ownership of a new resource. Its previous w.0 and w.1 were moved out of this slot before the store. The store drops nothing in w's old slot."
         ],
         must_not_contain: &[
@@ -24827,7 +24835,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE; INIT.R1): "g.name's resource is moved to r if the block ended with break 'blk g.name"
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "g.name goes out of scope. Its resource is dropped as the block ends, unless the block ended with break 'blk g.name"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "g goes out of scope. Its resource is dropped as the block ends (if the block ended with break 'blk g.name, that moved g.name out first, and only the rest of g is dropped)"
-            "g.bio goes out of scope. Its resource is dropped.",
+            "g.bio goes out of scope. Its resource is dropped as part of g.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE; INIT.R1): "t.0's resource is moved to r if the block ended with break 'blk t.0"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "t goes out of scope. Its resource is dropped as the block ends (if the block ended with break 'blk t.0, that moved t.0 out first, and only the rest of t is dropped)"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "a goes out of scope. Its resource is dropped as the block ends, unless the block ended with break 'blk a"
@@ -27767,8 +27775,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (PART.R1,R3): "q.b gets the same resource back, as part of the new value assigned here"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; PART.R1,R2,R3): "t.1 gets the same resource back, as part of the new value assigned here"
             "q goes out of scope. Its resource is dropped.",
-            "q.a goes out of scope. Its resource is dropped.",
-            "q.b goes out of scope. Its resource is dropped.",
+            "q.a goes out of scope. Its resource is dropped as part of q.",
+            "q.b goes out of scope. Its resource is dropped as part of q.",
         ],
         must_not_contain: &[
             "q goes out of scope. q.a and q.b were moved out earlier, so no resource is dropped.",
@@ -28275,7 +28283,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "nested_arm_local_borrowed_1522",
         must_contain: &[
             "p goes out of scope. Its resource is dropped.",
-            "p.b goes out of scope. Its resource is dropped.",
+            "p.b goes out of scope. Its resource is dropped as part of p.",
             "s4 goes out of scope. Its resource is dropped.",
             "v is the owner of the resource",
             "s5 is the owner of the resource",
@@ -28508,12 +28516,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1; JOIN.R1,R2): "m.a holds a value after the branches. On every path that reaches this point, any move out of m.a was followed by an assignment"
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1; JOIN.R1,R2): "t.0 holds a value after the branches. On every path that reaches this point, any move out of t.0 was followed by an assignment"
             "x goes out of scope. Its resource is dropped.",
-            "x.a goes out of scope. Its resource is dropped.",
-            "y.a goes out of scope. Its resource is dropped.",
+            "x.a goes out of scope. Its resource is dropped as part of x.",
+            "y.a goes out of scope. Its resource is dropped as part of y.",
             "z goes out of scope. Its resource is dropped.",
-            "z.a goes out of scope. Its resource is dropped.",
+            "z.a goes out of scope. Its resource is dropped as part of z.",
             "u goes out of scope. Its resource is dropped.",
-            "u.0 goes out of scope. Its resource is dropped.",
+            "u.0 goes out of scope. Its resource is dropped as part of u.",
         ],
         must_not_contain: &[
             "was moved in at least one branch above",
@@ -30113,7 +30121,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // MIR guards the drop of tp.0 with a flag, although the flag is
             // always set when the scope ends.
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "tp goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag."
-            "tp.0 goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
+            "tp.0 goes out of scope. Its resource is dropped as part of tp. Rust tracks this with a runtime drop flag.",
         ],
         must_not_contain: &[
             "from whichever break or last expression ended the block",
@@ -36663,7 +36671,7 @@ fn each_variable_sharing_a_column_goes_out_of_scope() {
             // lfR (R9, D29): each p keeps its own part columns' records, so
             // the first p's fields get their scope-end dots too (they were a
             // geometry gap under corpus_trunk_row_plan_geometry_1966).
-            ("p.name goes out of scope. Its resource is dropped.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
+            ("p.name goes out of scope. Its resource is dropped as part of p.", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
             ("p.n goes out of scope", &["println!(\"first {} {}\", p.name, p.n);", "println!(\"second {} {}\", p.name, p.n);"][..]),
         ][..]),
         ("shared_column_match_arm", &[
@@ -38007,6 +38015,7 @@ fn tooltip_lines(timeline_svg: &str) -> Vec<Vec<String>> {
                     .replace("&lt;", "<")
                     .replace("&gt;", ">")
                     .replace("&quot;", "\"")
+                    .replace("&nbsp;", " ")
                     .replace("&amp;", "&");
                 clean.strip_prefix("• ").map(str::to_owned).unwrap_or(clean)
             })
@@ -38501,11 +38510,28 @@ fn corpus_teaching_contract_coverage() {
     let mut tally = Tally::default();
     let mut report = String::new();
     let mut failed = Vec::new();
+    // S5c: tagged clauses whose text the tooltip doesn't show (a tagging
+    // error, apart from the contract's missing facts), and all tagged clauses.
+    let (absent, segments) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+    // S5d: `data-rv-mark` handles the plugin couldn't resolve, and those on
+    // another kind of mark than their own (no record built), by kind.
+    let unresolved = std::sync::atomic::AtomicUsize::new(0);
+    let elsewhere: std::sync::Mutex<BTreeMap<String, u64>> = Default::default();
     let judgements = par_map(&names, |name| {
         let rv = render_cell(name)?;
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else {
             return Err(format!("{name}: the plugin gave no contract records (RV3_CONTRACT)"));
         };
+        let (shown, missing_text) = common::contract::svg_statements_checked(&rv.timeline_panel_string());
+        absent.fetch_add(missing_text, std::sync::atomic::Ordering::Relaxed);
+        segments.fetch_add(shown.len() + missing_text, std::sync::atomic::Ordering::Relaxed);
+        if missing_text > 0 { eprintln!("stmt-tag-error\t{name}\t{missing_text}"); }
+        let u = contract["unresolved_marks"].as_array().map_or(0, Vec::len);
+        unresolved.fetch_add(u, std::sync::atomic::Ordering::Relaxed);
+        if u > 0 { eprintln!("unresolved-mark\t{name}\t{}", contract["unresolved_marks"]); }
+        for (k, n) in contract["handles_elsewhere"].as_object().into_iter().flatten() {
+            *elsewhere.lock().unwrap().entry(k.clone()).or_default() += n.as_u64().unwrap_or(0);
+        }
         Ok(check(name, &rv.timeline_panel_string(), contract).into_iter().map(|judged| {
             let line = json_line(&judged);
             (judged, line)
@@ -38530,6 +38556,10 @@ fn corpus_teaching_contract_coverage() {
     fs::write(out.join("contract-coverage.jsonl"), &report).unwrap();
     fs::write(out.join("contract-coverage-summary.txt"), &table).unwrap();
     eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
+    eprintln!("stmt-tag-errors: {} of {} tagged clauses show no text in their tooltip",
+        absent.load(std::sync::atomic::Ordering::Relaxed), segments.load(std::sync::atomic::Ordering::Relaxed));
+    eprintln!("mark-handles: unresolved {}; on another kind of mark (no record) {:?}",
+        unresolved.load(std::sync::atomic::Ordering::Relaxed), elsewhere.lock().unwrap());
     assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
     assert!(risen.is_empty() || env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1"),
         "transfer census: unstated transfers rose, by class (D53; the items: census:transfer rows with `missing` in {}): {risen:?}",
@@ -51641,7 +51671,7 @@ fn or_pattern_irrefutable_first_move_and_remaining_drop() {
     assert!(!tips.iter().any(|t| t.contains("bound from t.0 or t.1")));
     assert_eq!(line_state_at(&svg, "t.1", 4).as_deref(), Some("full_privilege_uninit"));
     assert!(tips.iter().any(|t| t.contains("t.1 still holds its value at runtime") && t.contains("can't be used")));
-    assert!(tips.iter().any(|t| t == "t.1 goes out of scope. Its resource is dropped."));
+    assert!(tips.iter().any(|t| t == "t.1 goes out of scope. Its resource is dropped as part of t."));
 }
 
 #[test]
@@ -59220,7 +59250,7 @@ fn issue_1969_flags_follow_the_exit() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00009").timeline_panel_string();
     // The only move is on the false edge of the constant-true switch.
     check_review_tip(&svg, "p.a@L18:dot:owner_go_out_of_scope",
-        &["p.a goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag."], &["only if"]);
+        &["p.a goes out of scope. Its resource is dropped as part of p. Rust tracks this with a runtime drop flag."], &["only if"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00108").timeline_panel_string();
     // This return is reached exclusively from the None discriminator edge.
     // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
@@ -64265,6 +64295,7 @@ fn tr1_loop_tuple_component_has_source() {
 /// (C, loan ends) a role's names garbled in those statements, for a role no
 /// tagged dot's own column stands for. (E) A borrow dot's LEND.R2 holder,
 /// garbled in its tooltip, must turn that mark's requirement missing.
+/// S5e: and statement homes (I, J, K below).
 #[test]
 fn contract_checker_catches_dropped_and_garbled_statements_s5() {
     const KEY: &str = " data-rv-stmt=\"";
@@ -64411,9 +64442,155 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
             let after = find(&garbled);
             tally("E garble LEND.R2 holder (mark)", after.is_some_and(|j| j.missing.iter().any(|q| q.0 == "LEND.R2")), &|| format!("{fixture}: {var}@L{line} holder {holder}: {base:#?}"));
         }
+        // S5d: the per-mark records are built from the final SVG's marks
+        // (`data-rv-mark`). For a dot, a stroke and an arrow whose required
+        // facts its tooltip states: (F) every tooltip text of the figure
+        // blanked, (G) the mark itself removed (its tooltip-bearing
+        // attributes stripped), and for an arrow (H) its ARROW.R2 source
+        // garbled in every tooltip: each must turn a requirement missing.
+        let mut tried: BTreeMap<&str, usize> = BTreeMap::new();
+        for m in contract["marks"].as_array().unwrap() {
+            let elem = m["elem"].as_str().unwrap().to_owned();
+            let class = match elem.as_str() { "dot" => "dot", "line" | "branch_line" | "bracket" => "stroke", "arrow" => "arrow", _ => continue };
+            if m["required"].as_array().unwrap().is_empty() { continue; }
+            let n = tried.entry(class).or_default();
+            if *n >= 12 { continue; }
+            let (var, line) = (m["var"].as_str().unwrap().to_owned(), m["line"].as_u64().unwrap() as usize);
+            let one = serde_json::json!({"marks": [m]});
+            let judge = |svg: &str| common::contract::check(fixture, svg, &one).into_iter().find(|j| j.elem == elem && j.var == var && j.line == line && !j.required.is_empty());
+            let Some(base) = judge(&svg) else { continue };
+            if !base.missing.is_empty() || base.kinds.iter().any(|k| k == "record_without_mark") { continue; }
+            *n += 1;
+            let why = || format!("{fixture}: {elem} {var}@L{line}: {base:#?}");
+            // (F) Blanked.
+            let mut blank = String::new();
+            let (mut last, mut from) = (0, 0);
+            while let Some(i) = svg[from..].find(TIP).map(|i| from + i) {
+                let start = svg[..i].rfind('<').unwrap();
+                let end = i + svg[i..].find('>').unwrap();
+                from = end;
+                blank.push_str(&svg[last..start]);
+                blank.push_str(&set_attr(&svg[start..end], TIP, "."));
+                last = end;
+            }
+            blank.push_str(&svg[last..]);
+            let label = |what: &str| -> &'static str { Box::leak(format!("{what} ({class})").into_boxed_str()) };
+            tally(label("F blank tooltips"), judge(&blank).is_some_and(|j| !j.missing.is_empty()), &why);
+            // (G) The mark removed: every element of its key loses its tooltip.
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let ids: Vec<String> = doc.descendants().filter(|n| n.attribute("data-tooltip-text").is_some() && n.attribute("data-rv-kind") == Some(elem.as_str())
+                && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var.as_str())
+                && n.attribute("data-rv-line").and_then(|l| l.parse::<usize>().ok()) == Some(line))
+                .filter_map(|n| n.attribute("data-rv-id").map(str::to_owned)).collect();
+            let mut removed = svg.clone();
+            for id in &ids {
+                // (As written: `>` stays literal in an id, `&` and `"` are escaped.)
+                let key = format!(" data-rv-id=\"{}\"", id.replace('&', "&amp;").replace('"', "&quot;"));
+                let key_lt = format!(" data-rv-id=\"{}\"", id.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;"));
+                if let Some(i) = removed.find(&key).or_else(|| removed.find(&key_lt)) {
+                    let start = removed[..i].rfind('<').unwrap();
+                    let end = i + removed[i..].find('>').unwrap();
+                    let tag = removed[start..end].to_owned();
+                    let stripped = match attr(&tag, TIP) { Some((j, t)) => format!("{}{}", &tag[..j - TIP.len()], &tag[j + t.len() + 1..]), None => tag.clone() };
+                    removed.replace_range(start..end, &stripped);
+                }
+            }
+            tally(label("G mark removed"), !ids.is_empty() && judge(&removed).is_some_and(|j| !j.missing.is_empty()), &why);
+            // (H) An arrow's source, garbled.
+            if class == "arrow" {
+                if let Some(q) = m["required"].as_array().unwrap().iter().find(|q| q["rule"] == "ARROW.R2" && q["fact"] == "name") {
+                    let source = q["args"][0].as_str().unwrap().to_owned();
+                    // (A plain name: a path's segments, `String::from`, can be
+                    // read apart by the phrase family.)
+                    if source.len() >= 2 && source.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                        let mut garbled = String::new();
+                        let (mut last, mut from) = (0, 0);
+                        while let Some(i) = svg[from..].find(TIP).map(|i| from + i) {
+                            let start = svg[..i].rfind('<').unwrap();
+                            let end = i + svg[i..].find('>').unwrap();
+                            from = end;
+                            let tag = &svg[start..end];
+                            garbled.push_str(&svg[last..start]);
+                            garbled.push_str(&set_attr(tag, TIP, &garble(attr(tag, TIP).unwrap().1, &source)));
+                            last = end;
+                        }
+                        garbled.push_str(&svg[last..]);
+                        tally("H garble ARROW.R2 source (arrow)", judge(&garbled).is_some_and(|j| j.missing.iter().any(|q| q.0 == "ARROW.R2")), &why);
+                    }
+                }
+            }
+        }
+    }
+    // S5e: statement homes. The checker finds where a statement went by its
+    // tag (`data-rv-stmt`), and what the drawing left out on purpose by the
+    // SVG's declaration (`data-rv-unplaced`). (I) A transport's statement
+    // (CENSUS.STORE) credited by its tag: deleted (I1, text and tag), its tag
+    // corrupted (I2) or its destination garbled (I3), it turns missing. (J)
+    // A call result's own statement (D46's home, `result:` tag) credited
+    // for a call-to-call result: deleted, it turns missing. (K) The
+    // declaration removed: an item excused as `no_home` turns missing.
+    for fixture in ["borrow_wording_1909", "rv3_call_holders", "ctor_scrutinee_807", "p4_iterator_review", "for_head_moved_1129_1164", "code_panel_colours_1189_1190"] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let contract = rv.facts().unwrap()["contract"].clone();
+        let mut tried_i = 0;
+        for c in contract["census"].as_array().unwrap() {
+            let one = serde_json::json!({"marks": contract["marks"], "census": [c]});
+            let judge = |svg: &str| common::contract::check(fixture, svg, &one).pop().unwrap();
+            let tags: Vec<String> = c["stmts"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect();
+            let carries = |t: &[String]| t.iter().any(|t| tags.contains(t));
+            let why = || format!("{fixture}: {c}");
+            let store = c["rule"] == "CENSUS.STORE" && c["disposition"] == "verify:tagged" && c["limitation"].is_null() && !tags.is_empty();
+            if store && tried_i < 12 {
+                let base = judge(&svg);
+                if !base.missing.is_empty() { continue; }
+                tried_i += 1;
+                let deleted = mutate(&svg, &|segs, lines| {
+                    let gone: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                    segs.retain(|(t, _, _)| !carries(t));
+                    lines.retain(|l| !gone.iter().any(|x| shows(l, x)));
+                });
+                tally("I1 delete (transport home)", !judge(&deleted).missing.is_empty(), &why);
+                let corrupted = mutate(&svg, &|segs, _| for (t, _, _) in segs.iter_mut() {
+                    for tok in t.iter_mut().filter(|tok| tags.contains(tok)) { *tok = tok.replacen("#transport:", "#transpose:", 1).replacen("#try:", "#trx:", 1); }
+                });
+                tally("I2 corrupt tag (transport home)", !judge(&corrupted).missing.is_empty(), &why);
+                let dest = c["required"]["args"][2].as_str().unwrap_or("").to_owned();
+                if dest.len() >= 2 && dest.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+                    let garbled = mutate(&svg, &|segs, lines| {
+                        let shown: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                        for l in lines.iter_mut().filter(|l| shown.iter().any(|x| shows(l, x))) { *l = garble(l, &dest); }
+                        for (t, q, x) in segs.iter_mut() { if carries(t) { *x = garble(x, &dest); *q = garble(q, &dest); } }
+                    });
+                    tally("I3 garble destination (transport home)", !judge(&garbled).missing.is_empty(), &why);
+                }
+            }
+            if c["rule"] == "CENSUS.RESULT" && !tags.is_empty() {
+                let base = judge(&svg);
+                if base.missing.is_empty() && base.info.iter().any(|i| i.starts_with("stated by its tagged statement@")) {
+                    let deleted = mutate(&svg, &|segs, lines| {
+                        let gone: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                        segs.retain(|(t, _, _)| !carries(t));
+                        lines.retain(|l| !gone.iter().any(|x| shows(l, x)));
+                    });
+                    tally("J delete (call result home)", !judge(&deleted).missing.is_empty(), &why);
+                }
+            }
+            if c["limitation"] == "no_home" {
+                let base = judge(&svg);
+                if !base.missing.is_empty() || !base.info.iter().any(|i| i == "limitation:no_home") { continue; }
+                // (The declaration, `data-rv-unplaced`, stripped from the timeline.)
+                let key = " data-rv-unplaced=\"";
+                let undeclared = match svg.find(key) {
+                    Some(i) => { let j = i + key.len() + svg[i + key.len()..].find('"').unwrap() + 1; format!("{}{}", &svg[..i], &svg[j..]) }
+                    None => svg.clone(),
+                };
+                tally("K declaration removed (no home)", !judge(&undeclared).missing.is_empty(), &why);
+            }
+        }
     }
     eprintln!("S5 mutations (tried, caught): {counts:?}");
-    assert!(counts.len() == 8 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
+    assert!(counts.len() == 20 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
 }
 
 #[test]
@@ -69846,7 +70023,9 @@ fn intq_a_store_in_code_that_never_runs_is_exempt_from_the_store_census() {
     let rv = run_with_local_backend(fixture);
     let contract = rv.facts().unwrap()["contract"].clone();
     let stores: Vec<&serde_json::Value> = contract["census"].as_array().into_iter().flatten().filter(|c| s5(c)).collect();
-    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "verify:carrying_mark"), "{fixture}: {stores:?}");
+    // (S5e: a runtime store is checked on its tagged statement, `verify:tagged`;
+    // was `verify:carrying_mark`, the renderer's record of its mark.)
+    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "verify:tagged"), "{fixture}: {stores:?}");
     let svg = rv.timeline_panel_string();
     let (required, missing) = judged_s5(fixture, &svg, &contract);
     assert!(required > 0 && missing == 0, "{fixture}: the runtime store is required and stated ({required}, {missing})");
@@ -70053,7 +70232,7 @@ fn cn2_a_call_results_keeper_is_named_on_its_path() {
 // never runs). Never for an `async` block, which is no closure.
 #[test]
 fn cn2_a_closure_bodys_drops_are_stated_if_it_runs() {
-    cn2_pin("book/c9_08_unwrap_or_else", "", &["if the closure runs, e is dropped before the closure returns"], &[]);
+    cn2_pin("book/c9_08_unwrap_or_else", "", &["If the closure runs, e is dropped before the closure returns"], &[]);
     cn2_pin("closure_mutex_795", "", &["if the closure runs, the temporary created by m.lock().unwrap() is dropped before the closure returns"], &[]);
     cn2_pin("approx_async_135", "", &[], &["if the closure runs", "If the closure runs"]);
 }
@@ -74093,4 +74272,125 @@ fn pol2_row_tracks_first_level_then_fewest_hops_and_crossings() {
     let code = rv.code_panel_string();
     assert_eq!(code_row_y(&code, "}") - code_row_y(&code, "println!(\"{} {} {} {}\", x, y, z, r);"), 90.0,
         "two lane rows under L13, not three");
+}
+
+/// bkfix3 item 1 (Book m_01): a string literal's run of spaces is its value
+/// (`"   "` is three spaces), but the tooltip is HTML, which collapses a
+/// run of spaces to one: each space of the run is a `&nbsp;`. So is the
+/// literal in a branch condition, whose label used to squeeze it.
+#[test]
+fn bkfix3_item1_literal_spaces_survive_html() {
+    let svg = run_with_local_backend("bkfix3_review").timeline_panel_string();
+    let raw: Vec<&str> = svg.split("data-tooltip-text=\"").skip(1).map(|c| &c[..c.find('"').unwrap()]).collect();
+    let nb3 = "&amp;quot;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;quot;";
+    assert!(raw.iter().any(|t| t.contains(&format!("is a shared reference to &lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;{nb3}"))),
+        "missing the literal's three spaces as &nbsp;");
+    // (As written, three plain spaces, the browser shows `" "`.)
+    assert!(!raw.iter().any(|t| t.contains("&amp;quot;   &amp;quot;")), "a literal's spaces left to collapse");
+    assert!(raw.iter().any(|t| t.contains("If s == &amp;quot;a&amp;nbsp;&amp;nbsp;b&amp;quot; is false")), "missing the condition's literal as written");
+    assert!(!raw.iter().any(|t| t.contains("If s == &amp;quot;a b&amp;quot; is false")), "the condition's literal squeezed to one space");
+}
+
+/// bkfix3 items 2-3 (Book c15_07, c15_08): the interior-mutability clause
+/// ("its contents can change even through a shared borrow") is only for a
+/// callee that can change them. `Cell::get`, `Vec::len` on a
+/// `Vec<Cell<_>>` and `Rc::clone` only read; `RefCell::borrow` returns a
+/// read-only `Ref`, checked at run time against `borrow_mut`. `Cell::set`,
+/// `RefCell::borrow_mut` and `Mutex::lock` keep it.
+#[test]
+fn bkfix3_items2_3_interior_clause_only_for_callees_that_change() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "c is passed to get by shared reference (as self, implicitly borrowed). get may read it",
+        "cells is passed to len by shared reference (as self, implicitly borrowed). len may read it",
+        "shared is passed to Rc::clone by shared reference. Rc::clone may read it",
+        "borrow borrows r immutably (a shared borrow) and returns a Ref that can only read its contents; a borrow_mut of r while that Ref is live would panic (checked at runtime)",
+        "borrow borrows shared immutably (a shared borrow) and returns a Ref that can only read its contents; a borrow_mut of shared while that Ref is live would panic (checked at runtime)",
+        "borrow takes a shared borrow through r. It returns a Ref that can only read the contents; a borrow_mut while that Ref is live would panic",
+        "set borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
+        "lock borrows m immutably (a shared borrow); m has interior mutability, so its contents can change even through a shared borrow",
+        "borrow_mut borrows r immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
+    ] {
+        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+    }
+    for wrong in [
+        "get borrows c immutably (a shared borrow); c has interior mutability",
+        "len borrows cells immutably (a shared borrow); cells has interior mutability",
+        "Rc::clone borrows shared immutably (a shared borrow); shared has interior mutability",
+        "borrow borrows r immutably (a shared borrow); r has interior mutability",
+        "borrow borrows shared immutably (a shared borrow); shared has interior mutability",
+        "borrow takes a shared borrow through r. The borrowed value has interior mutability, so its contents can change",
+    ] {
+        assert!(!tips.iter().any(|t| t.contains(wrong)), "false change claim {wrong:?}: {tips:#?}");
+    }
+}
+
+/// bkfix3 item 5 (Book c9_08): `res.unwrap_or_else(|e| ..)`: by
+/// unwrap_or_else's signature (`F: FnOnce(E) -> T`, `self: Result<T, E>`,
+/// `E` unbounded), the only `E` it has is res's `Err` payload: the
+/// closure's parameter owns it. `opt.map(|s| ..)` likewise gets the `Some`
+/// payload.
+#[test]
+fn bkfix3_item5_closure_parameter_owns_the_receiver_payload() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "when unwrap_or_else calls the closure, its parameter e takes ownership of the Err payload of res. If the closure runs, e is dropped before the closure returns",
+        "when map calls the closure, its parameter s takes ownership of the Some payload of opt. If the closure runs, s is dropped before the closure returns",
+    ] {
+        assert!(tips.iter().any(|t| t.contains(want)), "missing {want:?}: {tips:#?}");
+    }
+    assert!(!tips.iter().any(|t| t.contains("At L42: if the closure runs, e is dropped")), "e's drop without where e's value comes from: {tips:#?}");
+}
+
+/// bkfix3 item 5 (Book c13_04): every drop is stated. A value moved into a
+/// closure passed to a call belongs to the closure and is dropped with it;
+/// `thread::spawn` runs the closure on a new thread, which drops it when the
+/// closure finishes. Not for a closure whose body moves it out (`move ||
+/// kept` returns it through `join`).
+#[test]
+fn bkfix3_item5_captured_value_dropped_with_its_closure() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "list's resource is moved into the closure passed to thread::spawn. The closure owns it now: thread::spawn runs the closure on a new thread, where list's resource is dropped when the closure finishes.",
+        "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped",
+        "kept's resource is moved into the closure passed to thread::spawn",
+    ] {
+        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+    }
+    assert!(!tips.iter().any(|t| t.starts_with("kept's resource is moved into the closure passed to thread::spawn. The closure owns it")),
+        "kept is returned by the closure, not dropped with it: {tips:#?}");
+}
+
+/// bkfix3 item 6 (Book m_15): a field column's resource is dropped as part
+/// of the binding it is in: `s.items` with `s`, one drop, not a second one
+/// after s's.
+#[test]
+fn bkfix3_item6_field_dropped_as_part_of_its_binding() {
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for want in [
+        "s.items goes out of scope. Its resource is dropped as part of s.",
+        "s.label goes out of scope. Its resource is dropped as part of s.",
+        "t.items goes out of scope. Its resource is dropped as part of t.",
+    ] {
+        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+    }
+    assert!(!tips.iter().any(|t| t == "s.items goes out of scope. Its resource is dropped."), "field column reads as a second drop: {tips:#?}");
+}
+
+/// bkfix3 judge follow-up: `run(move || std::mem::take(&mut s))` takes s's
+/// String out of the closure (run returns it into `out`); the closure is
+/// left with an empty String. A capture the body borrows mutably (or
+/// assigns, or moves) may be taken out, so "dropped when the closure is
+/// dropped" isn't claimed for it. A capture the body only reads keeps it.
+#[test]
+fn bkfix3_judge_capture_taken_through_mut_is_not_dropped_with_closure() {
+    let tips = timeline_tooltips(&run_with_local_backend("rv3_issues/1702_fnmut_closure_takes_capture").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("s's resource is dropped when the closure is dropped")), "false drop with the closure: {tips:#?}");
+    assert!(tips.iter().any(|t| t.starts_with("s's resource is moved into the closure passed to run")), "missing the move into the closure: {tips:#?}");
+    let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
+    for name in ["text", "slot"] {
+        assert!(!tips.iter().any(|t| t.contains(&format!("{name}'s resource is dropped when the closure is dropped"))), "false drop of {name} with the closure: {tips:#?}");
+    }
+    assert!(tips.iter().any(|t| t == "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped"),
+        "a read-only capture still drops with its closure: {tips:#?}");
 }

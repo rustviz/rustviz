@@ -14,7 +14,11 @@ use crate::svg_generator::data::CapturedFate;
 
 #[derive(Default)]
 pub(crate) struct TeachingEffects {
-    pub captures: BTreeMap<(String, usize), (String, bool)>,
+    /// A value a closure captures by move, by its source and row: what the
+    /// closure is (its name, or the call it is passed to, and whether it is
+    /// passed), and, for one passed to a call, when the value is dropped
+    /// (bkfix3, c13_04).
+    pub captures: BTreeMap<(String, usize), (String, bool, Option<CapturedDrop>)>,
     /// The same for a Copy value a `move` closure captures (a copy).
     pub copy_captures: BTreeMap<(String, usize), (String, bool)>,
     /// A closure called by value: each by-value capture's fate in the
@@ -33,6 +37,61 @@ pub(crate) struct TeachingEffects {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CaptureWrite { Value, Reference, ThroughValue }
+
+/// bkfix3 (c13_04): when a value moved into a closure that is passed to a
+/// call is dropped. The closure's body never takes it out (`moves_out_of`), and its type
+/// needs drop, so it is dropped with the closure: `OnSpawnedThread` where
+/// the call is `std::thread::spawn` (or a scope's `spawn`), which runs the
+/// closure on the new thread and drops it there when it finishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CapturedDrop { WithClosure, OnSpawnedThread }
+
+/// Whether `body` (a closure's) may take the value out of `alias`, a place
+/// of its environment's capture: it moves (part of) it out, assigns to it
+/// (the old value is dropped there), or borrows it mutably or takes a
+/// mutable raw pointer to it, through which a callee can take the value
+/// out and leave another in its place (`std::mem::take(&mut s)`,
+/// `opt.take()`; bkfix3). Then the closure is not known to still hold the
+/// captured resource when it is dropped.
+fn moves_out_of<'tcx>(body: &Body<'tcx>, alias: Place<'tcx>) -> bool {
+    use rustc_middle::mir::visit::Visitor;
+    struct V<'tcx> { alias: Place<'tcx>, found: bool }
+    impl<'tcx> V<'tcx> {
+        fn touches(&self, p: Place<'tcx>) -> bool {
+            super::places::place_under(p, self.alias) || super::places::place_under(self.alias, p)
+        }
+    }
+    impl<'tcx> Visitor<'tcx> for V<'tcx> {
+        fn visit_operand(&mut self, op: &Operand<'tcx>, _: Location) {
+            if let Operand::Move(p) = op {
+                if self.touches(*p) { self.found = true; }
+            }
+        }
+        fn visit_statement(&mut self, stmt: &rustc_middle::mir::Statement<'tcx>, at: Location) {
+            if let StatementKind::Assign(a) = &stmt.kind {
+                if self.touches(a.0) { self.found = true; }
+                match &a.1 {
+                    Rvalue::Ref(_, kind, p) if kind.mutability().is_mut() && self.touches(*p) => self.found = true,
+                    Rvalue::RawPtr(kind, p) if matches!(kind, rustc_middle::mir::RawPtrKind::Mut) && self.touches(*p) => self.found = true,
+                    _ => {}
+                }
+            }
+            self.super_statement(stmt, at);
+        }
+    }
+    let mut v = V { alias, found: false };
+    v.visit_body(body);
+    v.found
+}
+
+/// `std::thread::spawn`, or `spawn` on a `std::thread::Scope`: the closure
+/// runs on a new thread.
+fn spawns_thread(tcx: TyCtxt<'_>, def: rustc_hir::def_id::DefId) -> bool {
+    !def.is_local() && tcx.crate_name(def.krate).as_str() == "std" && tcx.item_name(def).as_str() == "spawn"
+        && (tcx.impl_of_assoc(def).is_none() && tcx.def_path_str(def).starts_with("std::thread::")
+            || tcx.impl_of_assoc(def).and_then(|i| tcx.type_of(i).skip_binder().ty_adt_def())
+                .is_some_and(|adt| tcx.def_path_str(adt.did()).starts_with("std::thread::") && tcx.item_name(adt.did()).as_str() == "Scope"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum GuardEffect { Write, Drop, ConditionalDrop }
@@ -142,7 +201,7 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
     for cap in &facts.call_relationships.captures {
         let Some(source) = &cap.source else { continue };
         let StatementKind::Assign(aggregate) = &body[cap.aggregate.block].statements[cap.aggregate.statement_index].kind else { continue };
-        let target = names.name(tcx, body, aggregate.0).map(|n| (n, false)).or_else(|| {
+        let target = names.name(tcx, body, aggregate.0).map(|n| (n, false, false)).or_else(|| {
             body.basic_blocks.iter_enumerated().find_map(|(bb, data)| {
                 if data.is_cleanup { return None; }
                 let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind else { return None };
@@ -160,24 +219,40 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                             sm.span_to_snippet(callee.span).ok().map(|s| s.trim().to_owned())
                         } else { None }
                     } else { None };
-                    return Some((label.unwrap_or_else(|| "the closure".to_owned()), false));
+                    return Some((label.unwrap_or_else(|| "the closure".to_owned()), false, false));
                 }
                 // (nfix1: the callee as written, D17's name, never its full
                 // path, `std::collections::hash_map::Entry::<'a, K, V,
                 // A>::or_insert_with`.)
-                Some((crate::facts::draw_model::callee_name(tcx, func, *fn_span)?, true))
+                let spawned = func.const_fn_def().is_some_and(|(def, _)| spawns_thread(tcx, def));
+                Some((crate::facts::draw_model::callee_name(tcx, func, *fn_span)?, true, spawned))
             })
         });
-        if let Some(target) = target {
+        let child = cap.closure.as_local().map(|id| &crate::portable::get_body_with_borrowck_facts(tcx, id).body);
+        let child_names = child.map(|child| super::places::Names::new(tcx, child, bindings));
+        if let Some((name, passed, spawned)) = target {
             match cap.transfer {
-                super::call_relationships::CaptureTransfer::Move => { out.captures.insert((source.clone(), cap.row), target); }
-                super::call_relationships::CaptureTransfer::Copy => { out.copy_captures.insert((source.clone(), cap.row), target); }
+                super::call_relationships::CaptureTransfer::Move => {
+                    // (A value its type says needs drop, that the closure's
+                    // body never moves out: it goes with the closure.)
+                    let needs_drop = match aggregate.0.ty(body, tcx).ty.kind() {
+                        TyKind::Closure(_, args) => args.as_closure().upvar_tys().get(cap.field).is_some_and(|t| t.needs_drop(tcx, body.typing_env(tcx))),
+                        _ => false,
+                    };
+                    let kept = child.zip(child_names.as_ref()).is_some_and(|(child, child_names)| {
+                        let aliases: Vec<Place<'_>> = child_names.aliases.iter().filter(|(alias, _, _)| alias.projection.iter().find_map(|p| match p {
+                            ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
+                        }) == Some(cap.field)).map(|(alias, _, _)| *alias).collect();
+                        !aliases.is_empty() && !aliases.iter().any(|a| moves_out_of(child, *a))
+                    });
+                    let dropped = (passed && needs_drop && kept).then_some(if spawned { CapturedDrop::OnSpawnedThread } else { CapturedDrop::WithClosure });
+                    out.captures.insert((source.clone(), cap.row), (name, passed, dropped));
+                }
+                super::call_relationships::CaptureTransfer::Copy => { out.copy_captures.insert((source.clone(), cap.row), (name, passed)); }
                 _ => {}
             }
         }
-        let Some(id) = cap.closure.as_local() else { continue };
-        let child = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
-        let child_names = super::places::Names::new(tcx, child, bindings);
+        let (Some(child), Some(child_names)) = (child, child_names) else { continue };
         for (alias, _, kind) in &child_names.aliases {
             // The environment field is the upvar index, not a source name.
             if !alias.projection.iter().find_map(|p| match p {

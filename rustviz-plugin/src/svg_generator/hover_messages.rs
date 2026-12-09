@@ -1,4 +1,4 @@
-use crate::svg_generator::data::{LoopExits, ResourceAccessPoint, IF_LET_ARM};
+use crate::svg_generator::data::{InteriorAccess, LoopExits, ResourceAccessPoint, IF_LET_ARM};
 
 
 /* Event Dot messages: shows up when someone hovers over a dot */
@@ -10,11 +10,58 @@ use crate::svg_generator::data::{AltRuntime, ArgTie, ChainUse, FailPath, RcCall,
 /// escaped form, `&lt;span …&gt;`), so a name needs two levels: `<`
 /// becomes `&lt;` in the HTML, which is `&amp;lt;` in the attribute. A
 /// bare `<` or `&` made the SVG invalid XML (#376).
+///
+/// bkfix3: spaces inside a string literal are part of its value (`"   "`
+/// is three spaces), but the page shows the tooltip as HTML, which
+/// collapses a run of spaces to one. Each space of such a run is written
+/// as `&nbsp;` (escaped twice, as above), so the literal reads as written.
+/// Spaces outside literals (an expression split over lines) still collapse.
 pub fn escape_tooltip_name(name: &str) -> String {
-    name.replace('&', "&amp;amp;")
-        .replace('<', "&amp;lt;")
-        .replace('>', "&amp;gt;")
-        .replace('"', "&amp;quot;")
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len());
+    let mut in_str = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '&' => out.push_str("&amp;amp;"),
+            '<' => out.push_str("&amp;lt;"),
+            '>' => out.push_str("&amp;gt;"),
+            '"' => {
+                // (A char literal `'"'` opens no string.)
+                let char_lit = !in_str && i > 0 && chars[i - 1] == '\'' && chars.get(i + 1) == Some(&'\'');
+                if !char_lit { in_str = !in_str; }
+                out.push_str("&amp;quot;");
+            }
+            '\\' if in_str => {
+                out.push('\\');
+                // (An escaped character, `\"`, doesn't end the literal.)
+                if let Some(&next) = chars.get(i + 1) {
+                    match next {
+                        '"' => out.push_str("&amp;quot;"),
+                        '&' => out.push_str("&amp;amp;"),
+                        '<' => out.push_str("&amp;lt;"),
+                        '>' => out.push_str("&amp;gt;"),
+                        other => out.push(other),
+                    }
+                    i += 1;
+                }
+            }
+            ' ' if in_str => {
+                let run = chars[i..].iter().take_while(|&&c| c == ' ').count();
+                if run > 1 {
+                    for _ in 0..run { out.push_str("&amp;nbsp;"); }
+                } else {
+                    out.push(' ');
+                }
+                i += run;
+                continue;
+            }
+            other => out.push(other),
+        }
+        i += 1;
+    }
+    out
 }
 
 // What a column holds, as named in tooltips (#274). A Copy type (`i32`,
@@ -1850,46 +1897,55 @@ fn signature_tie(func_fmt: &str, what: &str, to_name: &String, names: &[String],
 // What's different is that the value inside can change through it, so
 // "reads from" would be false for `c.set(2)`. For `RefCell::borrow_mut`
 // the exclusivity a `&mut` would give is checked at runtime instead.
-pub fn fn_dot_shared_borrow_interior_mut(fn_name: &String, my_name: &String, refcell_borrow_mut: bool) -> String {
+// bkfix3: `RefCell::borrow` gets a `Ref` that only reads, also checked at
+// run time; a callee that only reads (`InteriorAccess::ReadOnly`) never
+// gets here.
+pub fn fn_dot_shared_borrow_interior_mut(fn_name: &String, my_name: &String, access: InteriorAccess) -> String {
     let f = styled_name_html(fn_name);
     let x = styled_name_html(my_name);
-    if refcell_borrow_mut {
-        format!(
+    match access {
+        InteriorAccess::RefCellBorrowMut => format!(
             "{0} borrows {1} immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second {0} while this one is live would panic)",
             f, x
-        )
-    } else {
-        format!(
+        ),
+        InteriorAccess::RefCellBorrow => format!(
+            "{0} borrows {1} immutably (a shared borrow) and returns a {2} that can only read its contents; a {3} of {1} while that {2} is live would panic (checked at runtime)",
+            f, x, styled_name_html("Ref"), styled_name_html("borrow_mut")
+        ),
+        _ => format!(
             "{0} borrows {1} immutably (a shared borrow); {1} has interior mutability, so its contents can change even through a shared borrow",
             f, x
-        )
+        ),
     }
 }
 
 // Call dot for a `&self` method called through a shared reference to a
 // value with interior mutability (`r.set(2)` with `r: &Cell<i32>`,
 // `r.borrow_mut()` with `r: &RefCell<T>`; #1149). "reads from r" would be
-// false: the call can change what r points to. The text doesn't say the
-// method itself changes it: `Cell::get` only copies the value out.
-pub(crate) fn fn_dot_shared_ref_interior_mut_clauses(fn_name: &String, my_name: &String, refcell_borrow_mut: bool) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
+// false: the call can change what r points to. A callee that only reads
+// (`Cell::get`) never gets here (bkfix3).
+pub(crate) fn fn_dot_shared_ref_interior_mut_clauses(fn_name: &String, my_name: &String, access: InteriorAccess) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
     use crate::svg_generator::svg_frontend::statement::Clause;
     let f = styled_name_html(fn_name);
     let r = styled_name_html(my_name);
-    if refcell_borrow_mut {
-        vec![
+    match access {
+        InteriorAccess::RefCellBorrowMut => vec![
             Clause::new(format!("{f} takes a shared borrow through {r}.")),
             Clause::new(format!("Exclusive access to its contents is checked at runtime (a second {f} while this one is live would panic)")),
-        ]
-    } else {
-        vec![
+        ],
+        InteriorAccess::RefCellBorrow => vec![
+            Clause::new(format!("{f} takes a shared borrow through {r}.")),
+            Clause::new(format!("It returns a {0} that can only read the contents; a {1} while that {0} is live would panic", styled_name_html("Ref"), styled_name_html("borrow_mut"))),
+        ],
+        _ => vec![
             Clause::new(format!("{f} takes a shared borrow through {r}.")),
             Clause::new("The borrowed value has interior mutability, so its contents can change"),
-        ]
+        ],
     }
 }
 
-pub fn fn_dot_shared_ref_interior_mut(fn_name: &String, my_name: &String, refcell_borrow_mut: bool) -> String {
-    crate::svg_generator::svg_frontend::statement::render_clauses(&fn_dot_shared_ref_interior_mut_clauses(fn_name, my_name, refcell_borrow_mut))
+pub fn fn_dot_shared_ref_interior_mut(fn_name: &String, my_name: &String, access: InteriorAccess) -> String {
+    crate::svg_generator::svg_frontend::statement::render_clauses(&fn_dot_shared_ref_interior_mut_clauses(fn_name, my_name, access))
 }
 
 /* State messages: shows up on the vertical lines for every value/reference */
@@ -4421,8 +4477,11 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
         // (`c.set(2)` on a Cell, `cell.borrow_mut()`,
         // `m.lock()`, atomics): the borrow checker sees a
         // shared borrow, but the value inside can change,
-        // so "reads from" would be false (#203).
+        // so "reads from" would be false (#203). Not for a callee
+        // that only reads it (`Rc::clone`, `Cell::get`; bkfix3).
+        let interior = match arrow { GivenArrow::PassByStaticReference { interior, .. } => *interior, _ => InteriorAccess::MayChange };
         let interior_mut = matches!(arrow, GivenArrow::PassByStaticReference { implicit: ImplicitRef::No | ImplicitRef::Autoref | ImplicitRef::Receiver { .. }, .. })
+            && interior != InteriorAccess::ReadOnly
             && from_variable.extract_rap().map_or(false, |r| r.has_interior_mut());
         // The same through a shared reference to such a value (`r.set(2)`
         // with `r: &Cell<i32>`, #1149).
@@ -4516,17 +4575,14 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
         };
         let alt_suffix = alt.map_or(String::new(), break_alt_if_suffix);
         if interior_mut_through_ref {
-            let refcell = matches!(arrow, GivenArrow::PassByStaticReference { refcell_borrow_mut: true, .. });
             if alt.is_none() && stored_suffix.is_empty() {
-                fn_dot_shared_ref_interior_mut_clauses(&function.name, &from_variable.name(), refcell)
+                fn_dot_shared_ref_interior_mut_clauses(&function.name, &from_variable.name(), interior)
             } else {
-                let msg = fn_dot_shared_ref_interior_mut(&function.name, &from_variable.name(), refcell);
+                let msg = fn_dot_shared_ref_interior_mut(&function.name, &from_variable.name(), interior);
                 vec![Clause::new(alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix)]
             }
         } else if interior_mut {
-            let msg = fn_dot_shared_borrow_interior_mut(
-                &function.name, &from_variable.name(),
-                matches!(arrow, GivenArrow::PassByStaticReference { refcell_borrow_mut: true, .. }));
+            let msg = fn_dot_shared_borrow_interior_mut(&function.name, &from_variable.name(), interior);
             vec![Clause::new(alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix)]
         } else {
             let kind = if mutable { "mutable" } else { "shared" };
@@ -4924,5 +4980,24 @@ mod implicit_else_path_tests {
         for s in [on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM, "If"]), n), the_arm_path(&path(&["Else", NO_ELSE_LET_ARM, "0"]), n)] {
             assert!(!s.contains(NO_ELSE_ARM) && !s.contains(NO_ELSE_LET_ARM), "{s}");
         }
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::escape_tooltip_name;
+
+    // bkfix3 (m_01): a run of spaces in a string literal survives HTML's
+    // whitespace collapsing; spaces in code outside literals don't change.
+    #[test]
+    fn literal_space_runs_are_non_breaking() {
+        let nb = "&amp;nbsp;";
+        let q = "&amp;quot;";
+        assert_eq!(escape_tooltip_name("\"   \""), format!("{q}{nb}{nb}{nb}{q}"));
+        assert_eq!(escape_tooltip_name("\"a b\""), format!("{q}a b{q}"));
+        assert_eq!(escape_tooltip_name("f(a,  b)"), "f(a,  b)");
+        assert_eq!(escape_tooltip_name("\"x\\\"  y\""), format!("{q}x\\{q}{nb}{nb}y{q}"));
+        assert_eq!(escape_tooltip_name("'\"'  == c"), format!("'{q}'  == c"));
+        assert_eq!(escape_tooltip_name("a < b && c"), "a &amp;lt; b &amp;amp;&amp;amp; c");
     }
 }

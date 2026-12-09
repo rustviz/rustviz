@@ -228,7 +228,7 @@ pub(crate) fn loop_exit_words(tcx: TyCtxt<'_>, jump: rustc_hir::HirId, exhaustio
     }
     if brk.span.from_expansion() { return None; }
     let snippet = tcx.sess.source_map().span_to_snippet(brk.span).ok()
-        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|t| crate::utils::one_line(&t))
         .filter(|t| t.len() <= 30 && !t.contains('`'));
     Some(match snippet {
         Some(text) => format!("the loop ended with `{text}`"),

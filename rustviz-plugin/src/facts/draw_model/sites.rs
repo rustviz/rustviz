@@ -340,6 +340,35 @@ pub(crate) fn body_stmt(def_index: u32, token: &str) -> String {
     format!("{def_index}#{token}")
 }
 
+/// S5e: the statement tags of a body that aren't a fact effect's, written on
+/// the statements in the final SVG (`data-rv-stmt`, contract mode only) and
+/// read by the contract check wherever the drawing put them: a transport's
+/// (`transport:<index into BodyModel::transfers>`), a `?` success value's
+/// (`try:<effect token>`), a call result's (`result:<index of its arrow's
+/// first record in BodyModel::arrow_records>`), a note's
+/// (`<note kind>@<panel line>`) and a binding's scope note
+/// (`scope:<local>`).
+pub(crate) fn transport_stmt(def_index: u32, index: usize) -> String {
+    body_stmt(def_index, &format!("transport:{index}"))
+}
+
+pub(crate) fn try_stmt(def_index: u32, id: &EffectId) -> String {
+    body_stmt(def_index, &format!("try:{}", effect_token(id)))
+}
+
+pub(crate) fn result_stmt(def_index: u32, records: &[super::ArrowRecord], arrow: &super::Arrow) -> Option<String> {
+    let i = records.iter().position(|r| r.arrow == *arrow)?;
+    Some(body_stmt(def_index, &format!("result:{i}")))
+}
+
+pub(crate) fn note_stmt(def_index: u32, kind: &str, line: usize) -> String {
+    body_stmt(def_index, &format!("{kind}@{line}"))
+}
+
+pub(crate) fn scope_stmt(def_index: u32, local: rustc_middle::mir::Local) -> String {
+    body_stmt(def_index, &format!("scope:{}", local.as_usize()))
+}
+
 /// An `EffectId` as an attribute token, without its body (the mark's
 /// column names the body): `{role}@{location}[~{successor}][^{exit}]/{slot}`,
 /// e.g. `Move@bb3[4]/_2` or `BorrowEnd@bb5[0]~bb6[0]/loan3`.

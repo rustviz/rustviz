@@ -25,6 +25,10 @@ pub(crate) struct RenderCtx {
     pub(crate) contract: ContractState,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).
     pub(crate) arrows: ArrowPass,
+    /// S5e: the statements `single::render` left out on purpose (D46.4's no
+    /// home, D58.4's implied), each a `data-rv-unplaced` entry the timeline
+    /// declares in contract mode (`single::declare_unplaced`).
+    pub(crate) unplaced: Vec<String>,
 }
 
 impl RenderCtx {
