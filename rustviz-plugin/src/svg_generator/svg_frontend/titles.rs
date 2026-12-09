@@ -130,12 +130,12 @@ pub(crate) fn has_partial_move(cell: &Cell) -> bool {
 /// occupancy never supplies a missing target, including for call results.
 pub(crate) fn reference_target_labels(targets: &[crate::facts::draw_model::ReferenceTarget]) -> BTreeSet<String> {
     targets.iter().map(|target| {
-        let name = styled_name_html(&target.place.name);
+        let name = target.place.to_html();
         let name = if target.caller { format!("the caller's value (initially {name})") } else { name };
         let name = if target.element { format!("an element of {name}") }
             else if target.within { format!("data within {name}") } else { name };
         target.reborrow.as_ref().map_or_else(|| name.clone(), |via|
-            format!("{name} (reborrowed through {})", styled_name_html(&via.name)))
+            format!("{name} (reborrowed through {})", via.to_html()))
     }).collect()
 }
 
@@ -531,9 +531,10 @@ pub(crate) fn display_loan_sources(
                 .as_ref()
                 .map(hover_messages::projected_place_html)
                 .or_else(|| {
-                    loan.reference_label.clone().filter(|_| loan.deref_coercion)
-                        .or_else(|| display_place(function, &loan.lender, loan.lender_place.as_ref(), columns))
-                        .map(|p| styled_name_html(&p))
+                    loan.reference_phrase.as_ref().filter(|_| loan.deref_coercion)
+                        .map(crate::facts::place_wording::PlacePhrase::to_html)
+                        .or_else(|| display_place(function, &loan.lender, loan.lender_place.as_ref(), columns)
+                            .map(|p| styled_name_html(&p)))
                 })
         })
         .collect::<BTreeSet<_>>()
@@ -586,8 +587,16 @@ pub(crate) fn owner_loan_title(
         .filter(|p| by.contains(p)).collect();
     let candidate = if direct.len() == 1 { direct.first() } else { by.first().filter(|_| by.len() == 1) };
     let holder_id = candidate.copied().filter(|p| loans.iter().all(|l| l.current_places.contains(*p)));
+    let holder_phrase = holder_id.and_then(|p| {
+        table.column_name(fn_line, p).map(crate::facts::place_wording::PlacePhrase::code)
+            .or_else(|| loans.iter().find_map(|l| table.loan(fn_line, l.loan)?.place_phrase(p)).cloned())
+    });
     let holder = holder_id.and_then(|p| table.column_name(fn_line, p).or_else(|| loans.iter().find_map(|l| table.loan(fn_line, l.loan)?.place_wording(p))));
     let shown_holder = holder.and_then(|h| display_place(fn_line, h, holder_id, columns));
+    let shown_holder_phrase = shown_holder.as_ref().map(|h| {
+        holder_phrase.as_ref().filter(|ph| ph.to_plain() == *h).cloned()
+            .unwrap_or_else(|| crate::facts::place_wording::PlacePhrase::code(h.clone()))
+    });
     let holder = holder.filter(|_| shown_holder.is_some());
     let holder_rap = |_h: &str| holder_id.and_then(|p| columns.column_for_place(fn_line.body, p));
     let subject = borrowed.first().copied().filter(|_| borrowed.len() == 1);
@@ -687,7 +696,8 @@ pub(crate) fn owner_loan_title(
             _ => format!("The wrapper has {kind} borrow."),
         };
         if let Some(h) = kept_by.filter(|_| !cell.may_lend) {
-            title.push_str(&hover_messages::state_kept_borrowed_by(name, h));
+            let h_b = shown_holder_phrase.as_ref().filter(|_| kept_by.is_some()).map_or(hover_messages::Borrower::Code(h), hover_messages::Borrower::Phrase);
+            title.push_str(&hover_messages::state_kept_borrowed_by(name, h_b));
         }
         return (state, title, whole, false);
     }
@@ -833,12 +843,14 @@ pub(crate) fn owner_loan_title(
     let duration = duration_holder
         .filter(|_| whole && !imaginary && !cell.may_lend && drop_holder.is_none())
         .map(|h| {
+            let h_b = shown_holder_phrase.as_ref().filter(|ph| ph.to_plain() == h)
+                .map_or(hover_messages::Borrower::Code(h), hover_messages::Borrower::Phrase);
             if ambiguous {
                 let name = styled_name_html(name);
-                let holder = styled_name_html(h);
+                let holder = hover_messages::borrower_html(h_b);
                 format!(". The borrow checker keeps {name} borrowed while {holder} is in use because {holder} could refer to more than one place")
             } else {
-                hover_messages::state_kept_borrowed_by(name, h)
+                hover_messages::state_kept_borrowed_by(name, h_b)
             }
         });
     if let Some(duration) = &duration {
@@ -1153,11 +1165,13 @@ pub(crate) fn reference_segment(
     let nested = loans
         .iter()
         .any(|(l, target)| *target == NestedReferent && l.kind.is_exclusive());
-    let place_label = |loan| {
-        table
-            .loan(function, loan)
-            .map(|info| info.reference_label.as_ref().unwrap_or(&info.lender))
+    let place_phrase = |loan| {
+        table.loan(function, loan).map(|info| {
+            info.reference_phrase.clone()
+                .unwrap_or_else(|| crate::facts::place_wording::PlacePhrase::code(info.lender.clone()))
+        })
     };
+    let place_html = |loan| place_phrase(loan).map(|p| p.to_html());
     let holder = |l: &Lent| -> Option<&ResourceAccessPoint> {
         let mut carriers = cell
             .reference_carriers
@@ -1174,8 +1188,7 @@ pub(crate) fn reference_segment(
         })
     };
     if let Some(&(loan, _)) = loans.iter().find(|(_, target)| *target == Ancestor) {
-        let Some(place) = place_label(loan.loan) else { return fallback() };
-        let place = styled_name_html(place);
+        let Some(place) = place_html(loan.loan) else { return fallback() };
         if loan.kind.is_exclusive() {
             let subject = if may_lend {
                 format!("The borrow checker treats {place} as exclusively borrowed here")
@@ -1263,9 +1276,8 @@ pub(crate) fn reference_segment(
                         .is_some_and(|i| i.runs && i.first_direct_holder() == Some(*h))
                 })
             });
-        if let Some((h, words)) = original.filter(|h| !may_lend && direct_holder.is_none_or(|cur| !columns.places(function.body, cur).contains(h)))
-            .and_then(|h| Some((h, table.loan(function, first.loan)?.place_wording(h)?))) {
-            let label = styled_name_html(words);
+        if let Some((h, label)) = original.filter(|h| !may_lend && direct_holder.is_none_or(|cur| !columns.places(function.body, cur).contains(h)))
+            .and_then(|h| Some((h, table.loan(function, first.loan)?.place_phrase(h)?.to_html()))) {
             let is_ref = columns.column_for_place(function.body, h).is_some_and(|r| r.is_mutref());
             if is_ref
                 && exclusive.iter().all(|(l, _)| {
@@ -1300,10 +1312,7 @@ pub(crate) fn reference_segment(
     if let Some(&(l, target)) = loans.iter().find(|(l, _)| !nested && l.kind == crate::facts::schema::LentKind::Reserved) {
         let call = table.loan(function, l.loan).and_then(|i| i.to_call.as_deref());
         if matches!(target, Part | Ancestor | NestedReferent) {
-            let place = place_label(l.loan).map_or_else(
-                || "a place reached through the reference".into(),
-                |p| styled_name_html(p),
-            );
+            let place = place_html(l.loan).unwrap_or_else(|| "a place reached through the reference".into());
             let (by, activate) = call.map_or(
                 ("".into(), "the mutable borrow activates"),
                 |call| (format!(" by the call to {}", styled_name_html(call)), "the call starts"),
@@ -1338,8 +1347,7 @@ pub(crate) fn reference_segment(
         let mut title = format!("{held}. {styled} is immutably borrowed and is read-only while the borrow is live");
         if let [(loan, Binding)] = loans.as_slice() {
             if let Some(destination) = table.loan(function, loan.loan).and_then(|info|
-                info.first_direct_holder().filter(|_| info.direct_holders.len() == 1).and_then(|p| info.place_wording(p))) {
-                let destination = styled_name_html(destination);
+                info.first_direct_holder().filter(|_| info.direct_holders.len() == 1).and_then(|p| info.place_phrase(p)).map(crate::facts::place_wording::PlacePhrase::to_html)) {
                 title.push_str(&format!(". This borrow supplies the reference for {destination}"));
             }
         }
@@ -1356,13 +1364,13 @@ pub(crate) fn reference_segment(
     if !loans.is_empty() {
         let parts: Vec<_> = loans
             .iter()
-            .filter_map(|(l, _)| Some((place_label(l.loan)?.clone(), l.kind.is_exclusive())))
+            .filter_map(|(l, _)| Some((place_phrase(l.loan)?, l.kind.is_exclusive())))
             .collect();
         let kinds = |kind| {
             parts
                 .iter()
                 .filter(|(_, mutable)| *mutable == kind)
-                .map(|(p, _)| styled_name_html(p))
+                .map(|(p, _)| p.to_html())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect::<Vec<_>>()

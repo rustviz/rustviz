@@ -852,7 +852,7 @@ pub(super) fn resolve<'tcx>(
         let through_call = ty.is_ref() && info.holders.contains(&column.place) && info.issue.is_some_and(|issue|
             flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
         if !candidates.iter().any(|c| c.local == local.index()) {
-            let place = EndPlace { local: local.index(), projection: Vec::new(), name: column.name.clone() };
+            let place = EndPlace { local: local.index(), projection: Vec::new(), name: column.name.clone(), phrase: None };
             // A constant's global lifetime can remain after a call writes
             // through a mutable reference to this binding. That unknown
             // value cannot justify a new fallback naming its old constant.
@@ -881,7 +881,7 @@ pub(super) fn resolve<'tcx>(
                 .any(|st| matches!(&st.kind, StatementKind::Assign(a) if a.0 == Place::from(local)));
             let carried = info.issue.is_some_and(|issue| flow.flow.carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents)
                 || flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
-            let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone() };
+            let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone(), phrase: None };
             let unread = last_read(tcx, body, &place, at, runs).is_none()
                 && !ev.occurrence.successor.is_some_and(|to| live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
             (stored && carried && unread).then_some(place)

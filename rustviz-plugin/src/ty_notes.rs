@@ -14,14 +14,15 @@ fn needs_drop_mono<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
 /// The parenthetical a drop of a value of type `ty` appends (the same as
 /// `ResourceAccessPoint::drop_note` for a RAP marked from `ty`): the
 /// reference-count note, else what its elements are, else empty.
-pub fn drop_note<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> String {
+pub fn drop_note<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> crate::svg_generator::hover_messages::DropNote {
+  use crate::svg_generator::hover_messages::DropNote;
   let rc = rc_fields_kind(tcx, ty).map(RcDrop::Fields)
     .or_else(|| rc_inside_kind(tcx, ty))
     .or_else(|| rc_kind(tcx, ty).map(RcDrop::Own));
-  if rc.is_some() { return crate::svg_generator::hover_messages::rc_drop_note(rc); }
-  if ty.ty_adt_def().is_some_and(|d| d.is_manually_drop()) { return String::new(); }
+  if rc.is_some() { return DropNote::after(crate::svg_generator::hover_messages::rc_drop_note(rc)); }
+  if ty.ty_adt_def().is_some_and(|d| d.is_manually_drop()) { return DropNote::default(); }
   holds_phrase(tcx, ty)
-    .map(|h| format!(" (including {})", crate::svg_generator::hover_messages::escape_tooltip_name(&h)))
+    .map(|h| DropNote::holds(format!(" (including {})", crate::svg_generator::hover_messages::escape_tooltip_name(&h))))
     .unwrap_or_default()
 }
 

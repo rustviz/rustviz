@@ -1559,7 +1559,8 @@ pub(super) fn dot(
         .flat_map(|(_, end)| {
             let mut allowed = Vec::new();
             // (The renderer's own path qualifier for this end, G3.)
-            let (qualifier, _) = super::on_end_path(ctx.body, ctx.table, end, m.line, "");
+            let (t, meta, _) = super::on_end_path_meta(ctx.body, ctx.table, end, m.line, String::new(), super::LineMeta::default());
+            let qualifier = super::rendered_line(&t, &meta);
             if !qualifier.is_empty() { allowed.push(qualifier); }
             if let Some(info) = ctx.table.loan(ctx.body.function, end.loan) {
                 // A qualifier identifies the resolved borrowed place, not
@@ -2236,7 +2237,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 destinations = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
                 destinations.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
             }
-            destinations.extend(recs.iter().filter_map(|r| r.destination_label.clone()));
+            destinations.extend(recs.iter().filter_map(|r| r.destination_label.as_ref().map(|p| p.to_plain())));
             // (A union of holders names those that hold this loan.)
             let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
             for d in &mut destinations {

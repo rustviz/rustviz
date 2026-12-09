@@ -6,7 +6,7 @@ use crate::row_space::RowOf;
 use super::*;
 use crate::facts::value_flow::{OperandEffect, ResultDestination, ReturnPart};
 use crate::facts::schema::IteratorInput;
-use crate::facts::place_wording::{self, Root, Style};
+use crate::facts::place_wording::{self, PlacePhrase, Root, Style};
 
 /// D22: where an argument goes when a `?` or a `for` the student wrote
 /// makes the call. Backticked parts are set in code font.
@@ -31,7 +31,11 @@ pub(crate) struct Transfer {
     pub local: Local,
     pub column: String,
     pub source: String,
+    #[serde(skip)]
+    pub source_phrase: PlacePhrase,
     pub destination: String,
+    #[serde(skip)]
+    pub destination_phrase: PlacePhrase,
     pub how: &'static str,
     pub reference: bool,
     pub returned: bool,
@@ -49,6 +53,16 @@ pub(crate) struct Transfer {
     /// y's local.
     #[serde(skip)]
     pub copied_reference: Option<Local>,
+    /// S4: when `proof.destination_component == [ReturnPart::Array(i)]`, the
+    /// element index and un-wrapped container name (for `StmtKind::ElementCopy`
+    /// without parsing `"element N of ..."`).
+    #[serde(skip)]
+    pub element_target: Option<(usize, String)>,
+    /// S4: when `source` is a shared borrow of a named place (`Origin::Borrow { mutable: false, .. }`),
+    /// the borrowed place wording (for `StmtKind::SharedRefPassedToCall`
+    /// without parsing `"a shared reference to ..."`).
+    #[serde(skip)]
+    pub shared_ref_of: Option<String>,
 }
 
 /// Evidence survives presentation folding. Neither labels nor display rows
@@ -83,7 +97,7 @@ fn student_type<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Stri
     crate::expr_visitor_utils::without_closure_paths(tcx, ty, rustc_middle::ty::print::with_forced_trimmed_paths!(ty.to_string()))
 }
 
-type LabelledPart<'tcx> = (String, String, rustc_middle::ty::Ty<'tcx>, TransportProof);
+type LabelledPart<'tcx> = (PlacePhrase, PlacePhrase, rustc_middle::ty::Ty<'tcx>, TransportProof);
 
 /// The indefinite article a word takes as it is pronounced: "a One",
 /// "a Unit", "an Onerous", "an Ok", "an hour". (A compound identifier is
@@ -109,11 +123,11 @@ pub(crate) enum Built { Tuple, Array, Named(String) }
 
 impl Built {
     /// "a tuple", "an array", "a One value".
-    pub(crate) fn noun(&self) -> String {
+    pub(crate) fn noun_phrase(&self) -> PlacePhrase {
         match self {
-            Built::Tuple => "a tuple".to_owned(),
-            Built::Array => "an array".to_owned(),
-            Built::Named(name) => format!("{} {name} value", article(name)),
+            Built::Tuple => PlacePhrase::plain("a tuple"),
+            Built::Array => PlacePhrase::plain("an array"),
+            Built::Named(name) => PlacePhrase::plain(format!("{} ", article(name))).with_code(name.clone()).with_plain(" value"),
         }
     }
 }
@@ -123,17 +137,17 @@ impl Built {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Part {
     /// A binding's value moved in.
-    Moved(String),
+    Moved(PlacePhrase),
     /// A copy of a binding's value (or part).
-    Copied(String),
+    Copied(PlacePhrase),
     /// What a call returns; `resource` when its type needs drop.
-    Returned { callee: String, resource: bool },
+    Returned { callee: PlacePhrase, resource: bool },
     /// A constant, as written.
     Constant(String),
     /// A nested value with no operands of its own (`None`).
     Empty(Built),
     /// Another nameable value: a reference to a place, a conversion.
-    Other(String),
+    Other(PlacePhrase),
     /// A nested aggregate built in place, with its own operands (D21: the
     /// wording names one inner level).
     Nested { built: Built, parts: Vec<Part> },
@@ -199,7 +213,7 @@ pub(crate) struct Construction {
 pub(crate) struct FieldPrep {
     pub column: String,
     /// The field, as the transfers name a component (`field username of user1`).
-    pub destination: String,
+    pub destination: PlacePhrase,
     pub row: usize,
     /// The call whose result it is, when it is one.
     #[serde(skip)]
@@ -282,7 +296,7 @@ impl<'tcx> Labels<'_, 'tcx> {
         }
         proof
     }
-    fn call(&self, at: Location) -> Option<String> {
+    fn call(&self, at: Location) -> Option<PlacePhrase> {
         let TerminatorKind::Call { func, args, fn_span, .. } = &self.body[at.block].terminator().kind else { return None };
         if occurrence_protocol(self.tcx, self.body, at) == Some("closure-call") {
             let receiver = args.first()?.node.place()?;
@@ -292,19 +306,29 @@ impl<'tcx> Labels<'_, 'tcx> {
             } else { receiver };
             // (The closure a call dispatches on is the one the student
             // called, also when MIR first moved it into a temporary.)
-            let name = self.place(receiver, at, BTreeSet::new())?;
-            let name = name.strip_prefix("the value previously taken from ").map_or_else(|| name.clone(), str::to_owned);
-            return Some(format!("{name}()"));
+            let mut name = if self.facts.bindings.locals.contains_key(&receiver.local)
+                && !self.facts.value_flow.continuation_bindings.contains(&receiver.local) {
+                self.place(receiver, at, BTreeSet::new())?
+            } else {
+                let traced = self.flow.flow.value(receiver, at, crate::facts::flow::Stop::At(&self.stop)).definite()?.clone();
+                match traced.origin {
+                    crate::facts::flow::Origin::Place(source) if source.local != receiver.local =>
+                        self.place(source, at, BTreeSet::from([receiver.local]))?,
+                    _ => self.origin(receiver, traced, at, BTreeSet::from([receiver.local]))?,
+                }
+            };
+            name.push_code("()");
+            return Some(name);
         }
         if occurrence_protocol(self.tcx, self.body, at).is_some() { return None; }
-        if fn_span.from_expansion() { return callee_name(self.tcx, func, *fn_span); }
+        if fn_span.from_expansion() { return callee_name(self.tcx, func, *fn_span).map(PlacePhrase::code); }
         // (D19: an operator the student wrote is its expression, never the
         // trait's method.)
-        if let Some(phrase) = operator_phrase_at(self.tcx, self.body, at) { return Some(phrase); }
-        if let Some((def, _)) = func.const_fn_def() { return Some(format!("{}()", self.tcx.item_name(def))); }
+        if let Some(phrase) = operator_phrase_at_phrase(self.tcx, self.body, at) { return Some(phrase); }
+        if let Some((def, _)) = func.const_fn_def() { return Some(PlacePhrase::code(format!("{}()", self.tcx.item_name(def)))); }
         let value = self.flow.flow.value(func.place()?, at, crate::facts::flow::Stop::At(&self.stop));
         let crate::facts::flow::Origin::Place(source) = value.definite()?.origin else { return None };
-        Some(format!("{}()", self.place(source, at, BTreeSet::new())?))
+        Some(self.place(source, at, BTreeSet::new())?.with_code("()"))
     }
     /// D17: a call's result, named by its callee as written (`String::from`,
     /// `s.clone`, `f` for a closure's call); D19: an operator's by its
@@ -312,15 +336,15 @@ impl<'tcx> Labels<'_, 'tcx> {
     /// neither falls back to its method's name (`call`).
     fn returned_by(&self, at: Location) -> Option<String> {
         let callee = self.call(at)?;
-        Some(written_callee_at(self.tcx, self.body, at).unwrap_or(callee))
+        Some(written_callee_at(self.tcx, self.body, at).unwrap_or_else(|| callee.to_plain()))
     }
     /// Describe the selected operands of a newly constructed value. Reaching
     /// definitions and selection are exclusively Flow's job; this only
     /// composes its aggregate origin into teaching labels at the final store.
-    fn parts(&self, op: &Operand<'tcx>, at: Location, destination: &str,
+    fn parts(&self, op: &Operand<'tcx>, at: Location, destination: &PlacePhrase,
         seen: &mut BTreeSet<Location>) -> Vec<LabelledPart<'tcx>> {
         if let Some(label) = self.operand(op, at, &BTreeSet::new()) {
-            return vec![(label, destination.to_owned(), op.ty(self.body, self.tcx), self.proof(op, at))];
+            return vec![(label, destination.clone(), op.ty(self.body, self.tcx), self.proof(op, at))];
         }
         let Some(p) = op.place() else { return Vec::new() };
         let value = self.flow.flow.value(p, at, crate::facts::flow::Stop::At(&self.stop));
@@ -342,7 +366,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                     let mut proof = TransportProof { read: Some(at), source: Some(PlaceId::new(self.tcx, p)), ..Default::default() };
                     proof.definitions = alternative.via.clone();
                     proof.selected = self.selected(&alternative.origin).map(|p| PlaceId::new(self.tcx, p));
-                    vec![(label, destination.to_owned(), op.ty(self.body, self.tcx), proof)]
+                    vec![(label, destination.clone(), op.ty(self.body, self.tcx), proof)]
                 }).unwrap_or_default(),
             };
             if parts.is_empty() { return Vec::new(); }
@@ -355,9 +379,9 @@ impl<'tcx> Labels<'_, 'tcx> {
     }
 
     /// A newly constructed aggregate's parts, at their component paths.
-    fn built(&self, value: &crate::facts::flow::Traced<'tcx>, destination: &str, seen: &mut BTreeSet<Location>) -> Vec<LabelledPart<'tcx>> {
+    fn built(&self, value: &crate::facts::flow::Traced<'tcx>, destination: &PlacePhrase, seen: &mut BTreeSet<Location>) -> Vec<LabelledPart<'tcx>> {
         let crate::facts::flow::Origin::New { at: built, what: "aggregate" } = value.origin else { return Vec::new() };
-        if !seen.insert(built) { return Vec::new(); }
+        if !seen.insert(built) { return Vec::new() };
         let result = self.aggregate(built, destination, seen);
         seen.remove(&built);
         result
@@ -375,14 +399,15 @@ impl<'tcx> Labels<'_, 'tcx> {
         }
     }
 
-    fn aggregate(&self, at: Location, destination: &str, seen: &mut BTreeSet<Location>)
+    fn aggregate(&self, at: Location, destination: &PlacePhrase, seen: &mut BTreeSet<Location>)
         -> Vec<LabelledPart<'tcx>> {
         let Some(StatementKind::Assign(a)) = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return Vec::new() };
         let Rvalue::Aggregate(kind, ops) = &a.1 else { return Vec::new() };
         let mut result = Vec::new();
         for (i, op) in ops.iter().enumerate() {
             let Some(part) = self.aggregate_part(kind, i) else { continue };
-            let mut parts = self.parts(op, at, &place_wording::component(destination, std::slice::from_ref(&part)), seen);
+            let comp = place_wording::component_phrase(destination.clone(), std::slice::from_ref(&part));
+            let mut parts = self.parts(op, at, &comp, seen);
             for (_, _, _, proof) in &mut parts {
                 proof.operand.get_or_insert(i);
                 proof.destination_component.insert(0, part.clone());
@@ -411,14 +436,14 @@ impl<'tcx> Labels<'_, 'tcx> {
 
     /// The call at `call` as a receipt names it (D17): a path-qualified
     /// callee as written (`String::from`), else `number()`, `f()`.
-    fn written_call(&self, call: Location) -> Option<String> {
+    fn written_call(&self, call: Location) -> Option<PlacePhrase> {
         let TerminatorKind::Call { func, fn_span, args, .. } = &self.body[call.block].terminator().kind else { return None };
         // (A closure written where it is called, `(|| 7)()`: its definition
         // lies inside the call, and no binding names it.)
         let inline = || {
             let receiver = args.first()?.node.ty(self.body, self.tcx).peel_refs();
             let rustc_middle::ty::Closure(def, _) = receiver.kind() else { return None };
-            fn_span.contains(self.tcx.def_span(*def)).then(|| "the inline closure call".to_owned())
+            fn_span.contains(self.tcx.def_span(*def)).then(|| PlacePhrase::plain("the inline closure call"))
         };
         // (A closure called by value, `FnOnce`, is moved into the call
         // through a temporary: name the binding Flow finds it came from.)
@@ -429,13 +454,14 @@ impl<'tcx> Labels<'_, 'tcx> {
                 self.flow.flow.place_of(self.tcx.mk_place_deref(receiver), call, Stop::At(&self.stop))
             } else { self.flow.flow.value(receiver, call, Stop::At(&self.stop)) };
             return match traced.definite().map(|t| &t.origin) {
-                Some(Origin::Place(p)) if self.stop.contains(&p.local) => Some(format!("{}()", self.place(*p, call, BTreeSet::new())?)),
+                Some(Origin::Place(p)) if self.stop.contains(&p.local) => Some(self.place(*p, call, BTreeSet::new())?.with_code("()")),
                 _ => inline(),
             };
         }
         let callee = self.call(call)?;
         Some(func.const_fn_def().filter(|_| occurrence_protocol(self.tcx, self.body, call).is_none())
-            .and_then(|_| callee_name(self.tcx, func, *fn_span)).filter(|name| name.contains("::")).unwrap_or(callee))
+            .and_then(|_| callee_name(self.tcx, func, *fn_span)).filter(|name| name.contains("::"))
+            .map(PlacePhrase::code).unwrap_or(callee))
     }
 
     /// A constant operand as written (`2`, `"a"`), else as MIR prints it.
@@ -482,7 +508,8 @@ impl<'tcx> Labels<'_, 'tcx> {
                         if !temp { return None; }
                         let label = self.aggregate_part(kind, f.as_usize())?;
                         let row = line(*span);
-                        return (row < store_row).then(|| FieldPrep { column, destination: place_wording::component(&name, &[label]), row, call: None, part: Part::Unknown });
+                        let destination = place_wording::component_phrase(name.clone(), &[label]);
+                        return (row < store_row).then(|| FieldPrep { column, destination, row, call: None, part: Part::Unknown });
                     };
                     match &traced.origin {
                         crate::facts::flow::Origin::CallResult { call, projection } if projection.is_empty() => {
@@ -498,7 +525,8 @@ impl<'tcx> Labels<'_, 'tcx> {
                 _ => return None,
             };
             let label = self.aggregate_part(kind, f.as_usize())?;
-            (row < store_row).then(|| FieldPrep { column, destination: place_wording::component(&name, &[label]), row, call, part })
+            let destination = place_wording::component_phrase(name.clone(), &[label]);
+            (row < store_row).then(|| FieldPrep { column, destination, row, call, part })
         }).collect();
         (prepared, fed)
     }
@@ -524,7 +552,7 @@ impl<'tcx> Labels<'_, 'tcx> {
         let tcx = self.tcx;
         let ty = op.ty(self.body, tcx);
         let copy = tcx.type_is_copy_modulo_regions(self.body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty));
-        let held = |name: String, copied: bool| if copied || copy { Part::Copied(name) } else { Part::Moved(name) };
+        let held = |name: PlacePhrase, copied: bool| if copied || copy { Part::Copied(name) } else { Part::Moved(name) };
         let p = match op {
             Operand::Constant(c) => return vec![self.literal(c).map_or(Part::Unknown, Part::Constant)],
             Operand::Copy(p) | Operand::Move(p) => *p,
@@ -569,7 +597,7 @@ impl<'tcx> Labels<'_, 'tcx> {
     /// The library's list-form vec! conversion preserves the initialized
     /// array's elements. Find that array by its instantiated type, then ask
     /// Flow for its reaching construction. No macro spelling or row joins.
-    fn vector_parts(&self, call: Location, destination: &str) -> Vec<LabelledPart<'tcx>> {
+    fn vector_parts(&self, call: Location, destination: &PlacePhrase) -> Vec<LabelledPart<'tcx>> {
         let TerminatorKind::Call { func, args, .. } = &self.body[call.block].terminator().kind else { return Vec::new() };
         let Some((def, _)) = func.const_fn_def() else { return Vec::new() };
         if !self.tcx.is_diagnostic_item(rustc_span::Symbol::intern("box_assume_init_into_vec_unsafe"), def) { return Vec::new(); }
@@ -642,31 +670,31 @@ impl<'tcx> Labels<'_, 'tcx> {
         (plain && number == digits(mir)).then(|| written.to_owned())
     }
 
-    fn operand(&self, op: &Operand<'tcx>, at: Location, seen: &BTreeSet<Local>) -> Option<String> {
+    fn operand(&self, op: &Operand<'tcx>, at: Location, seen: &BTreeSet<Local>) -> Option<PlacePhrase> {
         match op {
             Operand::Copy(p) | Operand::Move(p) => self.place(*p, at, seen.clone()),
-            Operand::Constant(c) => self.constant(c),
+            Operand::Constant(c) => self.constant(c).map(PlacePhrase::code),
             _ => None,
         }
     }
 
-    fn place(&self, p: Place<'tcx>, at: Location, seen: BTreeSet<Local>) -> Option<String> {
+    fn place(&self, p: Place<'tcx>, at: Location, seen: BTreeSet<Local>) -> Option<PlacePhrase> {
         self.place_then(p, at, seen, None)
     }
 
     /// `place`, then indexed with `index` as the source writes it.
-    fn place_then(&self, p: Place<'tcx>, at: Location, mut seen: BTreeSet<Local>, index: Option<&str>) -> Option<String> {
+    fn place_then(&self, p: Place<'tcx>, at: Location, mut seen: BTreeSet<Local>, index: Option<&PlacePhrase>) -> Option<PlacePhrase> {
         let tcx = self.tcx;
         if let Some(name) = self.facts.bindings.locals.get(&p.local)
             .filter(|_| !self.facts.value_flow.continuation_bindings.contains(&p.local)) {
-            return self.spell_then(name.clone(), self.body.local_decls[p.local].ty, p.projection, at, &seen, index);
+            return self.spell_then(PlacePhrase::code(name.clone()), self.body.local_decls[p.local].ty, p.projection, at, &seen, index);
         }
         if !seen.insert(p.local) { return None; }
         // A source-level static has a MIR address local, not a user local.
         if let rustc_middle::mir::LocalInfo::StaticRef { def_id, .. } = self.body.local_decls[p.local].local_info() {
             if let [ProjectionElem::Deref, rest @ ..] = p.projection.as_slice() {
                 let ty = self.body.local_decls[p.local].ty.builtin_deref(true)?;
-                return self.spell_then(tcx.def_path_str(*def_id), ty, rest, at, &seen, index);
+                return self.spell_then(PlacePhrase::code(tcx.def_path_str(*def_id)), ty, rest, at, &seen, index);
             }
         }
         // A temporary: its one definite source on every path here, from the
@@ -688,7 +716,7 @@ impl<'tcx> Labels<'_, 'tcx> {
     /// denotes: the place that reference was taken of, by the value-flow
     /// service (`unsafe { &mut GRID[1][0] }` as a function's result
     /// reborrows `_3 = &mut (*_4)[_5][_7]` three times), cx-rv3-lfC.
-    fn reborrowed(&self, p: Place<'tcx>, at: Location) -> Option<String> {
+    fn reborrowed(&self, p: Place<'tcx>, at: Location) -> Option<PlacePhrase> {
         if self.facts.bindings.locals.contains_key(&p.local) || p.projection.first() != Some(&ProjectionElem::Deref) { return None; }
         let traced = self.flow.flow.place_of(p, at, crate::facts::flow::Stop::At(&self.stop)).definite()?.clone();
         // (Named where the first of those borrows was taken: its index
@@ -703,12 +731,18 @@ impl<'tcx> Labels<'_, 'tcx> {
 
     /// What the temporary place `p` holds at `at`, as a value: a binding's
     /// value is moved or copied out of it, a call's result is that result.
-    fn contents(&self, p: Place<'tcx>, at: Location) -> Option<String> {
+    fn contents(&self, p: Place<'tcx>, at: Location) -> Option<PlacePhrase> {
         let traced = self.flow.flow.value(p, at, crate::facts::flow::Stop::At(&self.stop)).definite()?.clone();
         if let crate::facts::flow::Origin::Place(source) = traced.origin {
             if self.facts.bindings.locals.contains_key(&source.local) {
                 let name = self.place(source, at, BTreeSet::new())?;
-                return Some(if traced.copied { format!("a copy of {name}'s value") } else { format!("the value moved out of {name}") });
+                return Some(if traced.copied {
+                    let mut out = PlacePhrase::lead("a copy of ", name);
+                    out.push_plain("'s value");
+                    out
+                } else {
+                    PlacePhrase::lead("the value moved out of ", name)
+                });
             }
         }
         if !matches!(traced.origin, crate::facts::flow::Origin::CallResult { .. }) { return None; }
@@ -716,29 +750,34 @@ impl<'tcx> Labels<'_, 'tcx> {
     }
 
     /// Name one traced source of the temporary `p` read at `at`.
-    fn origin(&self, p: Place<'tcx>, traced: crate::facts::flow::Traced<'tcx>, at: Location, seen: BTreeSet<Local>) -> Option<String> {
+    fn origin(&self, p: Place<'tcx>, traced: crate::facts::flow::Traced<'tcx>, at: Location, seen: BTreeSet<Local>) -> Option<PlacePhrase> {
         self.origin_then(p, traced, at, seen, None)
     }
 
     /// `origin`, then indexed with `then` as the source writes it: a place
     /// or a call's result takes the index into its spelling (`v[0]` for
     /// `v: &Vec<T>`), anything else is followed by it.
-    fn origin_then(&self, p: Place<'tcx>, traced: crate::facts::flow::Traced<'tcx>, at: Location, seen: BTreeSet<Local>, then: Option<&str>) -> Option<String> {
+    fn origin_then(&self, p: Place<'tcx>, traced: crate::facts::flow::Traced<'tcx>, at: Location, seen: BTreeSet<Local>, then: Option<&PlacePhrase>) -> Option<PlacePhrase> {
         let spelt = match traced.origin {
             crate::facts::flow::Origin::Place(source) => source.local != p.local && !self.transported(&traced, source),
             crate::facts::flow::Origin::CallResult { .. } => true,
             _ => false,
         };
-        let label = self.origin_inner(p, traced, at, seen, then.filter(|_| spelt))?;
-        Some(match then { Some(index) if !spelt => format!("{label}[{index}]"), _ => label })
+        let mut label = self.origin_inner(p, traced, at, seen, then.filter(|_| spelt))?;
+        if let Some(index) = then.filter(|_| !spelt) {
+            label.push_code("[");
+            label.extend(index.clone());
+            label.push_code("]");
+        }
+        Some(label)
     }
 
-    fn origin_inner(&self, p: Place<'tcx>, traced: crate::facts::flow::Traced<'tcx>, at: Location, seen: BTreeSet<Local>, then: Option<&str>) -> Option<String> {
+    fn origin_inner(&self, p: Place<'tcx>, traced: crate::facts::flow::Traced<'tcx>, at: Location, seen: BTreeSet<Local>, then: Option<&PlacePhrase>) -> Option<PlacePhrase> {
         let tcx = self.tcx;
         match traced.origin {
             crate::facts::flow::Origin::Place(source) if source.local != p.local => {
                 let name = self.place_then(source, at, seen, then)?;
-                Some(if self.transported(&traced, source) { format!("the value previously taken from {name}") } else { name })
+                Some(if self.transported(&traced, source) { PlacePhrase::taken_from(name) } else { name })
             }
             crate::facts::flow::Origin::Constant { at: defined } => match &self.body[defined.block].statements.get(defined.statement_index)?.kind {
                 StatementKind::Assign(a) => match &a.1 {
@@ -757,9 +796,9 @@ impl<'tcx> Labels<'_, 'tcx> {
                     let indexed = self.place_then(tcx.mk_place_deref(args.first()?.node.place()?), call_at, seen.clone(), Some(&index))?;
                     let elem_ty = destination.ty(self.body, tcx).ty.builtin_deref(true)?;
                     let label = self.spell_then(indexed, elem_ty, rest, at, &seen, then)?;
-                    return Some(if reference { format!("a {} reference to {label}",
-                        if destination.ty(self.body, tcx).ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mutable" } else { "shared" }) }
-                        else { label });
+                    return Some(if reference {
+                        PlacePhrase::ref_to(destination.ty(self.body, tcx).ty.ref_mutability().is_some_and(|m| m.is_mut()), label)
+                    } else { label });
                 }
                 // Try::branch's Continue payload is precisely the successful
                 // Result/Option payload. No inference through arbitrary calls.
@@ -772,13 +811,13 @@ impl<'tcx> Labels<'_, 'tcx> {
                     let variant = if tcx.is_diagnostic_item(rustc_span::sym::Result, arg_adt.did()) { "Ok" }
                         else if tcx.is_diagnostic_item(rustc_span::sym::Option, arg_adt.did()) { "Some" } else { return None };
                     let input = self.operand(arg, call_at, &seen)?;
-                    return self.spell_then(format!("the {variant} payload of {input} on the successful `?` path"), *ty, rest, at, &seen, then);
+                    return self.spell_then(PlacePhrase::try_continue_payload(variant, input), *ty, rest, at, &seen, then);
                 }
                 if occurrence_protocol(tcx, self.body, call_at).is_some() { return None; }
                 // The call occurrence and item come from MIR. Do not infer
                 // provenance from a source snippet's spelling of the call.
                 let callee = self.returned_by(call_at)?;
-                self.spell_then(crate::facts::draw_model::result_label(&callee), destination.ty(self.body, tcx).ty, &projection, at, &seen, then)
+                self.spell_then(crate::facts::draw_model::result_phrase(&callee), destination.ty(self.body, tcx).ty, &projection, at, &seen, then)
             }
             crate::facts::flow::Origin::Borrow { at: issued, mutable, referent } => {
                 let place = match *referent {
@@ -789,17 +828,17 @@ impl<'tcx> Labels<'_, 'tcx> {
                     crate::facts::flow::Origin::CallResult { call, projection } => {
                         let TerminatorKind::Call { destination, .. } = &self.body[call.block].terminator().kind else { return None };
                         let callee = self.returned_by(call)?;
-                        self.spell(crate::facts::draw_model::result_label(&callee), destination.ty(self.body, tcx).ty, &projection, at, &seen)?
+                        self.spell(crate::facts::draw_model::result_phrase(&callee), destination.ty(self.body, tcx).ty, &projection, at, &seen)?
                     }
                     _ => return None,
                 };
-                Some(format!("a {} reference to {place}", if mutable { "mutable" } else { "shared" }))
+                Some(PlacePhrase::ref_to(mutable, place))
             }
             crate::facts::flow::Origin::New { at: built, what: "cast" } => {
                 let StatementKind::Assign(a) = &self.body[built.block].statements.get(built.statement_index)?.kind else { return None };
                 let Rvalue::Cast(_, op, ty) = &a.1 else { return None };
                 let input = self.operand(op, built, &seen)?;
-                Some(format!("the value obtained by converting {input} to {}", student_type(tcx, *ty)))
+                Some(PlacePhrase::converted_to(input, student_type(tcx, *ty)))
             }
             _ => None,
         }
@@ -810,7 +849,7 @@ impl<'tcx> Labels<'_, 'tcx> {
     /// which the source doesn't write: "the `List` inside next's Box", not
     /// `**next`. `None` for a borrow the source writes (`&**next`) or of
     /// anything but a whole Box's contents.
-    fn box_coercion(&self, place: Place<'tcx>, issued: Location, at: Location, seen: &BTreeSet<Local>) -> Option<String> {
+    fn box_coercion(&self, place: Place<'tcx>, issued: Location, at: Location, seen: &BTreeSet<Local>) -> Option<PlacePhrase> {
         let tcx = self.tcx;
         let StatementKind::Assign(a) = &self.body[issued.block].statements.get(issued.statement_index)?.kind else { return None };
         if !matches!(&a.1, Rvalue::Ref(_, _, borrowed) if *borrowed == place) || self.spelling.is_written(tcx, self.body, issued) { return None; }
@@ -820,35 +859,32 @@ impl<'tcx> Labels<'_, 'tcx> {
         let contents = student_type(tcx, place.ty(self.body, tcx).ty);
         // (Through a reference to the Box, `next: &Box<List>`, it is the Box
         // next refers to: "next's Box". Held directly, it is the Box itself.)
-        let owner = match rest.split_last() {
+        let (owner, via_ref) = match rest.split_last() {
             Some((ProjectionElem::Deref, inner)) => {
                 let pointer = Place { local: place.local, projection: tcx.mk_place_elems(inner) };
                 if !pointer.ty(self.body, tcx).ty.is_ref() { return None; }
-                format!("{}'s Box", self.place(pointer, at, seen.clone())?)
+                (self.place(pointer, at, seen.clone())?, true)
             }
-            _ => self.place(boxed, at, seen.clone())?,
+            _ => (self.place(boxed, at, seen.clone())?, false),
         };
-        Some(format!("the `{contents}` inside {owner}"))
+        Some(PlacePhrase::box_coercion(contents, owner, via_ref))
     }
 
     /// The place `root.projection`, as the student writes it
     /// (`place_wording`), an index variable named like any other place.
-    fn spell(&self, root: String, root_ty: rustc_middle::ty::Ty<'tcx>, projection: &[PlaceElem<'tcx>],
-        at: Location, seen: &BTreeSet<Local>) -> Option<String> {
+    fn spell(&self, root: PlacePhrase, root_ty: rustc_middle::ty::Ty<'tcx>, projection: &[PlaceElem<'tcx>],
+        at: Location, seen: &BTreeSet<Local>) -> Option<PlacePhrase> {
         self.spell_then(root, root_ty, projection, at, seen, None)
     }
 
     /// `spell`, then indexed with `then` as the source writes it.
-    fn spell_then(&self, root: String, root_ty: rustc_middle::ty::Ty<'tcx>, projection: &[PlaceElem<'tcx>],
-        at: Location, seen: &BTreeSet<Local>, then: Option<&str>) -> Option<String> {
-        // (agg1: a label that is words, "the value returned by v.get", is
-        // continued in words.)
-        let worded = root.starts_with("the ") || root.starts_with("field ") || root.starts_with("element ");
-        let root = Root { text: root, prose: worded };
+    fn spell_then(&self, root: PlacePhrase, root_ty: rustc_middle::ty::Ty<'tcx>, projection: &[PlaceElem<'tcx>],
+        at: Location, seen: &BTreeSet<Local>, then: Option<&PlacePhrase>) -> Option<PlacePhrase> {
+        let root = Root::phrase(root);
         let index = |local: Local| self.place(Place::from(local), at, seen.clone());
         match then {
-            Some(then) => place_wording::spell_indexed(self.tcx, root, root_ty, projection, Style::Code(&index), then),
-            None => place_wording::spell(self.tcx, root, root_ty, projection, Style::Code(&index)),
+            Some(then) => place_wording::spell_indexed_phrase(self.tcx, root, root_ty, projection, Style::CodePhrase(&index), then.clone()),
+            None => place_wording::spell_phrase(self.tcx, root, root_ty, projection, Style::CodePhrase(&index)),
         }
     }
 }
@@ -884,18 +920,21 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             // The borrowed-place path belongs to the reference's referent,
             // not to a component of an owned destination aggregate.
             if borrow && !matches!(dest, ResultDestination::Argument(..)) { continue; }
-            let (destination, returned) = match dest {
+            let (destination_phrase, returned, element_base) = match dest {
                 // Whole-variable returns already have the source and caller
                 // on their fact's dot. Keep that established explanation.
                 ResultDestination::Return(path, _) if path.is_empty() && op.place().is_some_and(|p| p.as_local().is_some())
                     && facts.rows.iter().flat_map(|r| &r.facts).any(|ev| ev.occurrence.at == at
                         && matches!(&ev.fact, Fact::Copy { .. } | Fact::Move { .. })
                         && matches!(ev.dest, Some(crate::facts::schema::FactDest::Return))) => continue,
-                ResultDestination::Return(path, _) if !body.return_ty().is_unit() =>
-                    (if path.is_empty() { "the caller".into() } else { place_wording::component("the return value for the caller", path) }, true),
+                ResultDestination::Return(path, _) if !body.return_ty().is_unit() => (
+                    if path.is_empty() { PlacePhrase::plain("the caller") }
+                    else { place_wording::component_phrase(PlacePhrase::plain("the return value for the caller"), path) },
+                    true, Some("the return value for the caller".to_owned()),
+                ),
                 ResultDestination::Binding(local, path, _) => {
                     let Some(name) = facts.bindings.locals.get(local) else { continue };
-                    (place_wording::component(name, path), false)
+                    (place_wording::component_phrase(PlacePhrase::code(name.clone()), path), false, Some(name.clone()))
                 }
                 ResultDestination::Argument(call, arg, part) => {
                     let TerminatorKind::Call { fn_span, args, .. } = &body[call.block].terminator().kind else { continue };
@@ -903,7 +942,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                     // which the student never wrote, receives nothing.)
                     if occurrence_protocol(tcx, body, *call) == Some("pattern") { continue; }
                     let Some(callee) = labels.call(*call) else { continue };
-                    if fn_span.from_expansion() || occurrence_protocol(tcx, body, *call) == Some("closure-call") { (callee, false) }
+                    if fn_span.from_expansion() || occurrence_protocol(tcx, body, *call) == Some("closure-call") { (callee, false, None) }
                     // A written call's direct argument is its operand's own
                     // move or copy. A component of an aggregate built for the
                     // argument is not: name the component the read fills, when
@@ -922,7 +961,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                             flow.flow.value(p, *built, stop).definite().is_some_and(|v| v.via.contains(&at)));
                         if !exact { continue; }
                         let Some(part) = labels.aggregate_part(kind, field) else { continue };
-                        (place_wording::component(&format!("the argument passed to {callee}"), &[part]), false)
+                        (place_wording::component_phrase(PlacePhrase::lead("the argument passed to ", callee), &[part]), false, None)
                     }
                 }
                 _ => continue,
@@ -943,9 +982,13 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             proof.final_at = Some(target_at);
             proof.store = body[target_at.block].statements.get(target_at.statement_index).and_then(|st|
                 if let StatementKind::Assign(a) = &st.kind { Some(PlaceId::new(tcx, a.0)) } else { None });
-            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: source.local, column, source: label.clone(),
-                destination, how, reference: ty.is_ref() && !borrow, returned, source_side: true, alternative: false,
-                staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, copied_reference: None });
+            let element_target = match (proof.destination_component.as_slice(), element_base) { ([ReturnPart::Array(idx)], Some(base)) => Some((*idx, base)), _ => None };
+            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: source.local, column,
+                source: label.to_plain(), source_phrase: label.clone(),
+                destination: destination_phrase.to_plain(), destination_phrase,
+                how, reference: ty.is_ref() && !borrow, returned, source_side: true, alternative: false,
+                staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, copied_reference: None,
+                element_target, shared_ref_of: None });
         }
     }
     // Receipts name the value at the *store*, rather than claiming a
@@ -960,7 +1003,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             let borrowed = if let Rvalue::Ref(_, kind, p) = a.1 {
                 labels.place(p, Location { block: bb, statement_index: i }, BTreeSet::new())
                     .or_else(|| labels.reborrowed(p, Location { block: bb, statement_index: i }))
-                    .map(|name| format!("a {} reference to {name}", if matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }) { "mutable" } else { "shared" }))
+                    .map(|name| PlacePhrase::ref_to(matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }), name))
             } else { None };
             // A binding that borrows (part of) a compiler temporary: what that
             // temporary holds, from Flow at the borrow. Its loan is the
@@ -970,13 +1013,16 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 if a.0.local != RETURN_PLACE && !p.is_indirect() && !facts.bindings.locals.contains_key(&p.local)
                     && !matches!(body.local_decls[p.local].local_info(), rustc_middle::mir::LocalInfo::StaticRef { .. }) {
                     if let (Some(column), Some(referent), Some(contents)) = (column_of_place(tcx, facts, a.0),
-                        super::reference_place_label(tcx, body, facts, p), labels.contents(p, at)) {
+                        super::reference_place_phrase(tcx, body, facts, p), labels.contents(p, at)) {
                         let proof = TransportProof { read: Some(at), source: Some(PlaceId::new(tcx, p)),
                             store: Some(PlaceId::new(tcx, a.0)), ..Default::default() };
                         borrow_stores.push((a.0, at));
                         out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: a.0.local, column,
-                            source: contents, destination: referent, how: "holds", reference: false, returned: false,
-                            source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
+                            source: contents.to_plain(), source_phrase: contents,
+                            destination: referent.to_plain(), destination_phrase: referent,
+                            how: "holds", reference: false, returned: false,
+                            source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
+                            element_target: None, shared_ref_of: None });
                     }
                 }
             }
@@ -994,12 +1040,12 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 let Some(column) = column_of_place(tcx, facts, dest) else { continue }; column
             };
             let at = Location { block: bb, statement_index: i };
-            let destination = if returned { "the caller".to_owned() } else {
+            let destination = if returned { PlacePhrase::plain("the caller") } else {
                 let Some(destination) = labels.place(dest, at, BTreeSet::new()) else { continue }; destination
             };
             // (A part of the returned value is part of the return value, not
             // of "the caller": `element 0 of the return value for the caller`.)
-            let root = if returned { "the return value for the caller".to_owned() } else { destination.clone() };
+            let root = if returned { PlacePhrase::plain("the return value for the caller") } else { destination.clone() };
             let mut parts = match op {
                 Some(op) => labels.parts(op, at, &root, &mut BTreeSet::new()),
                 None if borrowed.is_some() => {
@@ -1012,7 +1058,8 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             for (_, part, _, _) in &mut parts { if returned && *part == root { part.clone_from(&destination); } }
             if let Rvalue::Cast(_, _, ty) = &a.1 {
                 for (source, _, source_ty, _) in &mut parts {
-                    *source = format!("the value obtained by converting {source} to {}", student_type(tcx, *ty));
+                    let prev = std::mem::take(source);
+                    *source = PlacePhrase::converted_to(prev, student_type(tcx, *ty));
                     *source_ty = *ty;
                 }
             }
@@ -1030,13 +1077,18 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 .or_else(|| (returned && op.is_none() && dest.projection.is_empty()).then(|| labels.spelling.implicit_shared_copy(tcx, body, at)).flatten())
                 .filter(|y| *y != dest.local && facts.bindings.locals.contains_key(y))
                 .and_then(|y| Some((labels.place(Place::from(y), at, BTreeSet::new())?, y)));
-            for (source, destination, ty, proof) in parts {
+            let root_plain = root.to_plain();
+            for (source_phrase, destination_phrase, ty, proof) in parts {
             let alternative = proof.selected_by.is_some();
-            let (source, copied_reference) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source, None) };
-            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local, column: column.clone(), source, destination,
+            let (source_phrase, copied_reference) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source_phrase, None) };
+            let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, root_plain.clone())), _ => None };
+            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local, column: column.clone(),
+                source: source_phrase.to_plain(), source_phrase,
+                destination: destination_phrase.to_plain(), destination_phrase,
                 how: if returned { "return" } else if matches!(op, Some(Operand::Constant(_))) { "constant" }
                     else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { "move" },
-                reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference });
+                reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference,
+                element_target, shared_ref_of: None });
             }
             // A whole aggregate's move also carries every displayed field.
             // Keep the field's typed path at the receiver; a Copy field in a
@@ -1064,11 +1116,15 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                             proof.selected = Some(PlaceId::new(tcx, from));
                             proof.store = Some(p.clone());
                             proof.final_at = Some(at);
-                            let Some(source) = labels.place(from, at, BTreeSet::new()) else { continue };
-                            let Some(destination) = labels.place(target, at, BTreeSet::new()) else { continue };
+                            let Some(source_phrase) = labels.place(from, at, BTreeSet::new()) else { continue };
+                            let Some(destination_phrase) = labels.place(target, at, BTreeSet::new()) else { continue };
                             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local,
-                                column: column.clone(), source, destination, how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
-                                returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
+                                column: column.clone(),
+                                source: source_phrase.to_plain(), source_phrase,
+                                destination: destination_phrase.to_plain(), destination_phrase,
+                                how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
+                                returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
+                                element_target: None, shared_ref_of: None });
                         }
                     }
                 }
@@ -1106,21 +1162,32 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 if let Some(producer) = producer {
                     if !matches!(&body[producer.block].terminator().kind, TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion()) { continue; }
                 } else if !named_input { continue; }
-                let Some(source) = labels.operand(&arg.node, call, &BTreeSet::new()) else { continue };
+                let Some(source_phrase) = labels.operand(&arg.node, call, &BTreeSet::new()) else { continue };
                 // (A call the `?` or `for` the student wrote makes, `branch`
                 // or `into_iter`, is the construct itself, D22.)
                 let destination = match occurrence_protocol(tcx, body, call) {
-                    Some("try") => Some(TRY_OPERATOR.to_owned()),
-                    Some("for-loop") => Some(FOR_LOOP.to_owned()),
-                    _ => callee_name(tcx, func, *fn_span),
+                    Some("try") => Some((TRY_OPERATOR.to_owned(), PlacePhrase::try_operator())),
+                    Some("for-loop") => Some((FOR_LOOP.to_owned(), PlacePhrase::for_loop())),
+                    _ => callee_name(tcx, func, *fn_span).map(|n| (n.clone(), PlacePhrase::code(n))),
                 };
-                let Some(destination) = destination else { continue };
+                let Some((destination, destination_phrase)) = destination else { continue };
                 let mut proof = labels.proof(&arg.node, call);
                 proof.argument = Some(arg_slot);
                 proof.final_at = Some(call);
+                let shared_ref_of = match origin {
+                    crate::facts::flow::Origin::Borrow { at: issued, mutable: false, referent } => match &**referent {
+                        crate::facts::flow::Origin::Place(p) | crate::facts::flow::Origin::Temporary(p) => labels.box_coercion(*p, *issued, call, &BTreeSet::new())
+                            .or_else(|| labels.place(*p, call, BTreeSet::new()))
+                            .map(|ph| ph.to_plain()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
                 out.push(Transfer { proof, row: 0, leg: Leg::default(), producer, at: call, local: dest.local,
-                    column: String::new(), source, destination, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
-                    returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
+                    column: String::new(), source: source_phrase.to_plain(), source_phrase,
+                    destination, destination_phrase, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
+                    returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
+                    element_target: None, shared_ref_of });
             }
         }
         let ty = dest.ty(body, tcx).ty;
@@ -1128,7 +1195,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         let Some(callee) = labels.returned_by(call) else { continue };
         let mut targets = Vec::new();
         if dest.local == RETURN_PLACE {
-            targets.push((call, RETURN_PLACE, String::new(), "the caller".to_owned(), Vec::new()));
+            targets.push((call, RETURN_PLACE, String::new(), PlacePhrase::plain("the caller"), Vec::new()));
         } else if let Some(column) = column_of_place(tcx, facts, *dest) {
             if let Some(destination) = labels.place(*dest, call, BTreeSet::new()) {
                 targets.push((call, dest.local, column, destination, Vec::new()));
@@ -1139,23 +1206,28 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                     if whole_result_reaches(body, flow, call, store).is_none() { continue; }
                     let Some(column) = column_of_return_path(facts, local, &path) else { continue };
                     let Some(name) = facts.bindings.locals.get(&local) else { continue };
-                    targets.push((store, local, column, place_wording::component(name, &path), path));
+                    targets.push((store, local, column, place_wording::component_phrase(PlacePhrase::code(name.clone()), &path), path));
                 }
             }
         }
-        for (at, local, column, destination, path) in targets {
+        for (at, local, column, destination_phrase, path) in targets {
             let alternative = at != call && flow.flow.operands(at).iter().any(|(_, p)|
                 flow.flow.contains_result(*p, at, call, crate::facts::flow::Stop::At(&labels.stop)).is_some()
                     && flow.flow.value(*p, at, crate::facts::flow::Stop::At(&labels.stop)).definite().is_none());
             // (A returned `vec!`'s elements are its `Vec`'s, not the caller's:
             // "element 0 of the `Vec` that `vec!` creates", which is returned.)
-            let elements_of = if local == RETURN_PLACE { VEC_CREATED.to_owned() } else { destination.clone() };
-            for (source, target, part_ty, mut proof) in labels.vector_parts(call, &elements_of) {
+            let elements_of = if local == RETURN_PLACE { PlacePhrase::vec_created() } else { destination_phrase.clone() };
+            let elements_of_plain = if local == RETURN_PLACE { VEC_CREATED.to_owned() } else { destination_phrase.to_plain() };
+            for (source_phrase, target_phrase, part_ty, mut proof) in labels.vector_parts(call, &elements_of) {
                 // (Stored after a join: the producing call's path selects it.)
                 if at != call { proof.selected_by = Some(vec![call]); }
-                out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at, local, column: column.clone(), source, destination: target,
+                let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, elements_of_plain.clone())), _ => None };
+                out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at, local, column: column.clone(),
+                    source: source_phrase.to_plain(), source_phrase,
+                    destination: target_phrase.to_plain(), destination_phrase: target_phrase,
                     how: if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(part_ty)) { "copy" } else { "move" },
-                    reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
+                    reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
+                    element_target, shared_ref_of: None });
             }
             let store = body[at.block].statements.get(at.statement_index).and_then(|s| match &s.kind {
                 StatementKind::Assign(a) => Some(PlaceId::new(tcx, a.0)), _ => None,
@@ -1165,10 +1237,14 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             // The producer occurrence explains a staged result on its own
             // path. A join's binding span can start before that call runs.
             let staged = at != call;
+            let source_phrase = crate::facts::draw_model::result_phrase(&callee);
             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at: call, local,
-                column: if staged { String::new() } else { column }, source: crate::facts::draw_model::result_label(&callee), destination,
+                column: if staged { String::new() } else { column },
+                source: crate::facts::draw_model::result_label(&callee), source_phrase,
+                destination: destination_phrase.to_plain(), destination_phrase,
                 how: if local == RETURN_PLACE { "return" } else { "receipt" }, reference: ty.is_ref(), returned: local == RETURN_PLACE,
-                source_side: false, alternative: alternative && !staged, staged, occurrence: None, copied_reference: None });
+                source_side: false, alternative: alternative && !staged, staged, occurrence: None, copied_reference: None,
+                element_target: None, shared_ref_of: None });
         }
     }
     // IteratorStorage proves the standard collection-to-item relationship.
@@ -1180,13 +1256,18 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             let Some(part) = &binding.part else { continue };
             let Some(column) = column_of_place(tcx, facts, Place::from(binding.local)) else { continue };
             let ty = body.local_decls[binding.local].ty;
-            let source = if part.is_empty() { format!("each element of {}", head.place.name) }
+            let base = PlacePhrase::lead("each element of ", PlacePhrase::code(head.place.name.clone()));
+            let source_phrase = if part.is_empty() { base }
                 else {
                     // (A part `.0.name`, in words: "field name of field 0 of each
                     // element of v", never the bare path run into "the .0 part".)
-                    let fields: Vec<&str> = part.split('.').filter(|f| !f.is_empty()).collect();
-                    let outer = fields.iter().fold(format!("each element of {}", head.place.name), |inner, field| format!("field {field} of {inner}"));
-                    outer
+                    part.split('.').filter(|f| !f.is_empty()).fold(base, |inner, field| {
+                        let mut out = PlacePhrase::plain("field ");
+                        out.push_code(field.to_owned());
+                        out.push_plain(" of ");
+                        out.extend(inner);
+                        out
+                    })
                 };
             let proof = match body[binding.at.block].statements.get(binding.at.statement_index).map(|s| &s.kind) {
                 Some(StatementKind::Assign(a)) => match &a.1 {
@@ -1196,14 +1277,17 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 },
                 _ => TransportProof::default(),
             };
-            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(iter.next), at: binding.at, local: binding.local, destination: column.clone(), column, source,
+            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(iter.next), at: binding.at, local: binding.local,
+                destination: column.clone(), destination_phrase: PlacePhrase::code(column.clone()), column,
+                source: source_phrase.to_plain(), source_phrase,
                 how: match binding.access {
                     _ if iter.borrows_collection && ty.is_ref() && binding.derefs == 0 =>
                         if ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" },
                     IteratorInput::Shared => "shared", IteratorInput::Mutable => "mut",
                     _ if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) => "copy",
                     _ => "move",
-                }, reference: ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None });
+                }, reference: ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
+                element_target: None, shared_ref_of: None });
         }
     }
     // Different definitions of the same MIR place on incomparable CFG legs

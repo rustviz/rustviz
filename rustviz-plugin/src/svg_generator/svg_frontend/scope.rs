@@ -361,6 +361,7 @@ pub(super) enum ScopeDetail {
 /// for "goes out of scope here", "is dropped here", or "drop flag".
 pub(super) struct ExitText {
     pub text: String,
+    pub clauses: Vec<crate::svg_generator::svg_frontend::statement::Clause>,
     pub drops: bool,
     pub scope_here: bool,
     pub scope_detail: ScopeDetail,
@@ -373,35 +374,48 @@ pub(super) struct ExitText {
 /// scope/drop flags. `moved`: where the value was moved to, when that is
 /// known (`DropFacts::moved_site`). Shared by the exit's dot and its note.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn exit_text(name: &str, res: &str, note: &str, end: &crate::facts::ScopeEnd, needs_drop: bool, generic: bool, moved: Option<String>) -> ExitText {
+pub(super) fn exit_text(
+    name: &str,
+    res: &str,
+    note: &crate::svg_generator::hover_messages::DropNote,
+    end: &crate::facts::ScopeEnd,
+    needs_drop: bool,
+    generic: bool,
+    moved: Option<String>,
+    temp_creator: Option<&str>,
+) -> ExitText {
     use crate::facts::ScopeDrop;
-    use crate::svg_generator::hover_messages::styled_name_html;
+    use crate::svg_generator::hover_messages::{scope_end_lead, styled_name_html};
+    use crate::svg_generator::svg_frontend::statement::{render_clauses, Clause, ClauseTag};
     let n = styled_name_html(name);
-    let scope = format!("{n} goes out of scope here");
+    let scope = scope_end_lead(name, temp_creator, true);
+    let simple = |text: String, tag: ClauseTag, drops: bool, scope_here: bool, scope_detail: ScopeDetail, definite_drop_here: bool, has_drop_flag: bool| {
+        let clauses = vec![Clause::tagged(text.clone(), tag)];
+        ExitText { text, clauses, drops, scope_here, scope_detail, definite_drop_here, has_drop_flag }
+    };
     if !needs_drop {
-        return ExitText { text: scope, drops: false, scope_here: true, scope_detail: ScopeDetail::Bare, definite_drop_here: false, has_drop_flag: false };
+        return simple(scope, ClauseTag::Normal, false, true, ScopeDetail::Bare, false, false);
     }
     if end.fieldless_on_exit {
-        return ExitText { text: format!("{scope}; no payload remains to drop (the selected variant has no fields)"), drops: false, scope_here: true, scope_detail: ScopeDetail::WithSemicolon, definite_drop_here: false, has_drop_flag: false };
+        return simple(format!("{scope}; no payload remains to drop (the selected variant has no fields)"), ClauseTag::NoPayloadRemains, false, true, ScopeDetail::WithSemicolon, false, false);
     }
     if end.empty_after_refinement {
-        return ExitText { text: format!("{scope}; no initialized resource remains to drop on this path"), drops: false, scope_here: true, scope_detail: ScopeDetail::WithSemicolon, definite_drop_here: false, has_drop_flag: false };
+        return simple(format!("{scope}; no initialized resource remains to drop on this path"), ClauseTag::Normal, false, true, ScopeDetail::WithSemicolon, false, false);
     }
     if matches!(end.effect, ScopeDrop::Remaining | ScopeDrop::Empty) {
         if let Some(partial) = &end.partial {
-            let mut text = crate::svg_generator::hover_messages::event_dot_partial_scope_drop(
-                &name.to_owned(), partial, false, end.box_contents_need_drop.is_some().then_some(end.box_has_allocation));
             let scope_here = end.effect == ScopeDrop::Empty && end.has_value;
-            if scope_here {
-                // (One scope end: the exit's clause, then what the drop finds,
-                // without saying again that the place goes out of scope, which
-                // would read as a second, unconditioned scope end.)
-                let rest = text.strip_prefix(&format!("{n} goes out of scope. ")).map(str::to_owned).unwrap_or(text);
-                text = format!("{scope}; no payload remains to drop. {rest}");
-            }
+            let (lead, lead_tag) = if scope_here {
+                (format!("{scope}; no payload remains to drop"), ClauseTag::NoPayloadRemains)
+            } else {
+                (scope_end_lead(name, temp_creator, false), ClauseTag::Normal)
+            };
+            let clauses = crate::svg_generator::hover_messages::event_dot_partial_scope_drop_clauses(
+                &name.to_owned(), &lead, lead_tag, partial, false, end.box_contents_need_drop.is_some().then_some(end.box_has_allocation));
+            let text = render_clauses(&clauses);
             let has_drop_flag = end.flag || !partial.conditional.is_empty();
             let scope_detail = if scope_here { ScopeDetail::WithSemicolon } else { ScopeDetail::None };
-            return ExitText { text, drops: end.effect.runs(), scope_here, scope_detail, definite_drop_here: false, has_drop_flag };
+            return ExitText { text, clauses, drops: end.effect.runs(), scope_here, scope_detail, definite_drop_here: false, has_drop_flag };
         }
     }
     if generic && end.effect.runs() {
@@ -410,34 +424,34 @@ pub(super) fn exit_text(name: &str, res: &str, note: &str, end: &crate::facts::S
             _ => format!("any value still held by {n}"),
         };
         let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
-        return ExitText { text: format!("{scope}; {held} is dropped here if its concrete type needs drop{flag}"), drops: true, scope_here: true, scope_detail: ScopeDetail::WithSemicolon, definite_drop_here: !end.flag, has_drop_flag: end.flag };
+        return simple(format!("{scope}; {held} is dropped here if its concrete type needs drop{flag}"), ClauseTag::Normal, true, true, ScopeDetail::WithSemicolon, !end.flag, end.flag);
     }
     // (A Box whose contents left earlier, `return *b;`: the Box itself
     // wasn't moved; only its allocation is freed, F024. Never the drop
     // note's "(including the String it holds)": that String was moved.)
     if end.payload_moved && end.effect.runs() && end.box_contents_need_drop.is_some() {
         let hedge = crate::svg_generator::hover_messages::box_allocation_hedge(end.box_has_allocation);
-        return ExitText { text: format!("{scope}. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed"), drops: true, scope_here: true, scope_detail: ScopeDetail::WithPeriod, definite_drop_here: false, has_drop_flag: false };
+        return simple(format!("{scope}. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed"), ClauseTag::Normal, true, true, ScopeDetail::WithPeriod, false, false);
     }
-    let (holds, rest) = crate::svg_generator::hover_messages::split_drop_note(note);
+    let (holds, rest) = (note.holds.as_str(), note.after.as_str());
     let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
-    let (detail, scope_detail, definite_drop_here, has_drop_flag) = match end.effect {
-        ScopeDrop::Whole if end.may_have_empty_variant => (format!("{scope}; any {res}{holds} in its active variant is dropped here{rest}"), ScopeDetail::WithSemicolon, true, false),
-        ScopeDrop::Whole => (format!("{scope}; {n}'s {res}{holds} is dropped here{rest}"), ScopeDetail::WithSemicolon, true, false),
-        ScopeDrop::Conditional => (format!("{scope}; {n}'s {res}{holds} is dropped here if it is initialized{flag}{rest}"), ScopeDetail::WithSemicolon, !end.flag, end.flag),
+    let (detail, tag, scope_detail, definite_drop_here, has_drop_flag) = match end.effect {
+        ScopeDrop::Whole if end.may_have_empty_variant => (format!("{scope}; any {res}{holds} in its active variant is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
+        ScopeDrop::Whole => (format!("{scope}; {n}'s {res}{holds} is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
+        ScopeDrop::Conditional => (format!("{scope}; {n}'s {res}{holds} is dropped here if it is initialized{flag}{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, !end.flag, end.flag),
         // (Only what is left: the drop note's "(including …)" names the
         // whole value, and part of it is gone.)
-        ScopeDrop::Remaining => (format!("{scope}; the initialized parts remaining in {n} are dropped here{rest}"), ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::ByPath => (format!("{scope}; any initialized {res}{holds} still held by {n} is dropped here{rest}"), ScopeDetail::WithSemicolon, true, false),
-        ScopeDrop::Empty if end.unassigned => (format!("{scope}; no {res} is dropped because it has no initialized value"), ScopeDetail::WithSemicolon, false, false),
+        ScopeDrop::Remaining => (format!("{scope}; the initialized parts remaining in {n} are dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
+        ScopeDrop::ByPath => (format!("{scope}; any initialized {res}{holds} still held by {n} is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
+        ScopeDrop::Empty if end.unassigned => (format!("{scope}; no {res} is dropped because it has no initialized value"), ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
         ScopeDrop::Empty if end.moved => (match moved {
             Some(reason) => format!("{scope}; no {res} is dropped{reason}"),
             None => format!("{scope}; no {res} is dropped because its value was moved out"),
-        }, ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::Empty => (format!("{scope}; no payload remains to drop"), ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::Storage | ScopeDrop::ExitStorage => (scope, ScopeDetail::Bare, false, false),
+        }, ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
+        ScopeDrop::Empty => (format!("{scope}; no payload remains to drop"), ClauseTag::NoPayloadRemains, ScopeDetail::WithSemicolon, false, false),
+        ScopeDrop::Storage | ScopeDrop::ExitStorage => (scope, ClauseTag::Normal, ScopeDetail::Bare, false, false),
     };
-    ExitText { text: detail, drops: end.effect.runs(), scope_here: true, scope_detail, definite_drop_here, has_drop_flag }
+    simple(detail, tag, end.effect.runs(), true, scope_detail, definite_drop_here, has_drop_flag)
 }
 
 /// A scope input and an effect occurrence (an `EffectId`'s, task A)
@@ -468,7 +482,7 @@ pub(super) fn iterator_remainder_text(drop: &crate::facts::draw_model::DropRecor
 /// value, never to the column that carries the explanation.
 pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
     use crate::svg_generator::hover_messages::styled_name_html;
-    let n = styled_name_html(&drop.label);
+    let n = drop.label_phrase.as_ref().map_or_else(|| styled_name_html(&drop.label), crate::facts::place_wording::PlacePhrase::to_html);
     let value = if drop.at_reassign { format!("the previous value of {n}") } else { n };
     use crate::facts::schema::DropHow;
     let mut text = match drop.how {

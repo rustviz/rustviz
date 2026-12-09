@@ -31235,9 +31235,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &["at L13.."],
     },
     // crfix3 (CR30): `return S { a: s }` is one move of s, said once.
+    // str4b: all four bullets on L7 share `If the function returns through the `return` at L7`,
+    // so structural `tooltip_merge` hoists the lead-in once (old `COMMA_PHRASES` missed the colon bullet);
+    // `expand_lead_in` in `timeline_tooltips` expands the hoisted bullet with `, `.
     TooltipExpect {
         name: "crfix3_return_struct_field_move",
-        must_contain: &["If the function returns through the `return` at L7: Move from s to field a of the return value for the caller."],
+        must_contain: &["If the function returns through the `return` at L7, move from s to field a of the return value for the caller."],
         must_not_contain: &["the value previously taken from s is returned to"],
     },
     // crfix3 (D71.3): two `if`s without `else` in a row: the path where both
@@ -32273,7 +32276,10 @@ fn progen_6607_projected_reborrow_and_payload_marks() {
     assert!(moved.contains("(the Some payload of o) is moved to x2"), "{moved}");
     assert!(payload.contains("Part of o may have been moved out on a path that reaches this point"), "{payload}");
     let dropped = tooltip_of_id(&svg, "x2@L12:dot:").expect("x2's scope end");
-    assert!(dropped.contains("On the Else path, x2 goes out of scope. Its resource is dropped"), "{dropped}");
+    // str4b: `x2: String` is dropped on both the `Else` (when `Some(x2)` matched and `x2.len() <= 1`)
+    // and `If` paths; structural `tooltip_merge` merges both paths instead of old
+    // `drop_repeated_sentences` stripping `"Its resource is dropped."` from the `If` bullet.
+    assert!(dropped.contains("On the Else and If paths: x2 goes out of scope. Its resource is dropped"), "{dropped}");
 }
 
 #[test]
@@ -73037,5 +73043,80 @@ fn str4_no_starters_panic_bullet_or_field_stopword_corruption() {
     assert!(
         field_a_svg.contains("Move of field &lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;a&lt;/span&gt; of the value returned by"),
         "missing code-styled field `a`"
+    );
+}
+
+/// str4b (Items 1–2): structural `PathQualifier` merging removes the old
+/// English parser's arbitrary 60-character label cap (`is_label`) and its
+/// cross-path sentence stripping (`drop_repeated_sentences`):
+/// - `edition2024/assignment_review_p4`: a >60-char match-guard arm label merges
+///   with `_` into a shared `"On the ... and _ paths:"` header;
+/// - `edition2024/chain_assign_then_move_603`: `a` is moved into `z` at L8 before
+///   branching, so `Else` and `If` merge into one statement keeping the true
+///   `"No resource is dropped: its value was moved to z at L8."` clause.
+#[test]
+fn str4b_structural_path_merge_long_label_and_shared_drop() {
+    let long_svg = run_with_local_backend("edition2024/assignment_review_p4").timeline_panel_string();
+    let long_tips = timeline_tooltips(&long_svg);
+    let merged_header = "On the 0 | 1 if {guarded = String::from(\"new\"); !guarded.is_empty()} and _ paths:";
+    assert!(
+        long_tips.iter().any(|t| t.contains(merged_header)),
+        "missing merged >60-char arm header `{merged_header}` in {long_tips:#?}"
+    );
+
+    let chain_svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
+    let chain_tips = timeline_tooltips(&chain_svg);
+    let merged_drop = "On the Else and If paths: a goes out of scope. No resource is dropped: its value was moved to z at L8.";
+    assert!(
+        chain_tips.iter().any(|t| t == merged_drop),
+        "missing merged path drop `{merged_drop}` in {chain_tips:#?}"
+    );
+}
+
+/// str4b (Items 1–2): structural `StmtKind::LendTo` + `NoLongerBorrowed` +
+/// `BorrowEndsWhenCallReturns` collapses a field-through-reference lend end
+/// (`r.name.push('!')`) into one sentence pair, where old `tooltip_merge::lend_to`
+/// failed to parse `"borrowed by push through r"`.
+#[test]
+fn str4b_structural_field_through_ref_lend_end_collapses() {
+    let svg = run_with_local_backend("whole_struct_borrow_fields_1130_1193").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    let collapsed = "r.name is no longer mutably borrowed. This borrow ends when push returns.";
+    assert!(
+        tips.iter().any(|t| t.contains(collapsed)),
+        "missing collapsed field-through-ref lend end `{collapsed}` in {tips:#?}"
+    );
+}
+
+/// str4b (Item 4): replacing `hover_messages::phrase_html` with structured
+/// `PlacePhrase` keeps English place wording plain and puts only code tokens in
+/// monospace `<span>`s:
+/// - `crfix2_slice_from_end`: `"the second-to-last element of *v"` and
+///   `"the last element of *v"` style only `*v`, never the whole English phrase;
+/// - `cursor_cons_ref_2023`: `"cur or next"` styles each binding separately
+///   (`<span>cur</span> or <span>next</span>`) instead of one `<span>cur or next</span>`.
+#[test]
+fn str4b_place_phrase_styles_code_tokens_only() {
+    let span = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
+    let end = "&lt;/span&gt;";
+
+    let slice_svg = run_with_local_backend("crfix2_slice_from_end").timeline_panel_string();
+    assert!(
+        !slice_svg.contains(&format!("{span}the second-to-last element of *v{end}")),
+        "old phrase_html bug: entire English phrase wrapped in monospace span"
+    );
+    assert!(
+        slice_svg.contains(&format!("the second-to-last element of {span}*v{end}")),
+        "missing structured PlacePhrase styling for `the second-to-last element of *v`"
+    );
+
+    let cons_svg = run_with_local_backend("cursor_cons_ref_2023").timeline_panel_string();
+    assert!(
+        !cons_svg.contains(&format!("immutably borrowed by {span}cur or next{end}")),
+        "old phrase_html bug: `cur or next` wrapped in a single monospace span"
+    );
+    assert!(
+        cons_svg.contains(&format!("immutably borrowed by {span}cur{end} or {span}next{end}")),
+        "missing separate code spans for `cur` and `next`"
     );
 }

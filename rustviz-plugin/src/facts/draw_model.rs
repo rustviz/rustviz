@@ -549,10 +549,10 @@ pub(crate) struct ArrowRecord {
     /// The same place as the student writes it (`place_wording`): `self.n`,
     /// "an element of v". `None` for a variant's part, which
     /// `payload_label` names when every occurrence agrees.
-    pub place_words: Option<String>,
+    pub place_words: Option<place_wording::PlacePhrase>,
     /// A typed enum projection in teaching language. The MIR spelling in
     /// `place_label` remains the identity used by the model.
-    pub payload_label: Option<String>,
+    pub payload_label: Option<place_wording::PlacePhrase>,
     /// The assignment which installs a call result in its destination.
     /// In a multiline literal this differs from the producer's location.
     #[serde(serialize_with = "serialize_optional_location")]
@@ -572,7 +572,7 @@ pub(crate) struct ArrowRecord {
     #[serde(serialize_with = "location_list")]
     pub source_stores: Vec<Location>,
     /// A destination with no column, such as an aggregate literal.
-    pub destination_label: Option<String>,
+    pub destination_label: Option<place_wording::PlacePhrase>,
     /// Whether the transferred place is a projection of its local (a field,
     /// a pointee, an element). It may still be an entire displayed column;
     /// `BodyModel::source_is_part` compares their canonical identities.
@@ -680,7 +680,7 @@ pub(crate) struct ArrowRecord {
     /// T2: where in its destination a call result goes, when that is a part
     /// with no column of its own (`the V6 payload of loopback`, a field of
     /// an aggregate argument: `a List value passed to Box::new`).
-    pub destination_part: Option<String>,
+    pub destination_part: Option<place_wording::PlacePhrase>,
     /// T2: a closure call's result (`Fn*` dispatch, D13): the column of
     /// the closure called, the written call's mark.
     pub callable: Option<String>,
@@ -1022,27 +1022,31 @@ pub(crate) fn resolved_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, f
 
 /// Name enum payloads from the typed projection, including nested and
 /// multi-field variants. No parsing of a printed MIR place is involved.
-fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+fn payload_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<place_wording::PlacePhrase> {
     let place = super::resolve_temp_deref(tcx, body, place);
     if !place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
     let root = Root::code(facts.bindings.locals.get(&place.local)?.clone());
-    place_wording::spell(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
+    place_wording::spell_phrase(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
 
+fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> { payload_phrase(tcx, body, facts, place).map(|p| p.to_plain()) }
+
 /// An arrow record's place as the student writes it (`ArrowRecord::place_words`).
-fn record_place_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+fn record_place_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<place_wording::PlacePhrase> {
     let place = super::resolve_temp_deref(tcx, body, place);
     if place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
     let root = Root::code(facts.bindings.locals.get(&place.local)?.clone());
-    place_wording::spell(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
+    place_wording::spell_phrase(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
+
+fn record_place_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> { record_place_phrase(tcx, body, facts, place).map(|p| p.to_plain()) }
 
 /// A field accessed after a trait dereference is spelled on its receiver,
 /// using the returned pointee's type for the remaining MIR projections.
 /// This supplies words only: a guard's pointee is not a field of its own
 /// MIR local, and must not be invented as such for ownership identity.
-fn deref_projection_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
-    flow: &ModelFlow<'_, 'tcx>, place: Place<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
+fn deref_projection_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
+    flow: &ModelFlow<'_, 'tcx>, place: Place<'tcx>, at: rustc_middle::mir::Location) -> Option<place_wording::PlacePhrase> {
     let traced = flow.flow.place_of(place, at, flow.stop());
     let super::flow::Origin::CallResult { call, projection } = &traced.definite()?.origin else { return None };
     let [ProjectionElem::Deref, ProjectionElem::Field(..), ..] = projection.as_slice() else { return None };
@@ -1060,21 +1064,21 @@ fn deref_projection_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bo
         if !ty.is_ref() && !ty.is_box() { break; }
         receiver = prefix;
     }
-    let label = record_place_words(tcx, body, facts, receiver)?;
+    let label = record_place_phrase(tcx, body, facts, receiver)?;
     let root = if receiver.projection.iter().any(|p| matches!(p,
         ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. })) {
-        Root::words(label)
+        Root::phrase(label)
     } else if receiver.projection.last() == Some(&ProjectionElem::Deref) {
-        Root::code(format!("({label})"))
-    } else { Root::code(label) };
+        Root::phrase(place_wording::PlacePhrase::code("(").with(label).with_code(")"))
+    } else { Root::phrase(label) };
     let pointee = destination.ty(body, tcx).ty.builtin_deref(true)?;
-    place_wording::spell(tcx, root, pointee, &projection[1..], Style::Words)
+    place_wording::spell_phrase(tcx, root, pointee, &projection[1..], Style::Words)
 }
 
 /// A literal is a real destination even when MIR stages it in an unnamed
 /// local. Keep the aggregate's type and the caller destination when known.
-fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
-    at: rustc_middle::mir::Location) -> Option<String> {
+fn aggregate_destination_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    at: rustc_middle::mir::Location) -> Option<place_wording::PlacePhrase> {
     if is_macro_expansion(body.source_info(at).span) { return None; }
     let StatementKind::Assign(mut assign) = body[at.block].statements.get(at.statement_index)?.kind.clone() else { return None };
     let mut store = at;
@@ -1142,7 +1146,7 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
             })?;
             let mut call = expansion;
             while call.from_expansion() { call = call.ctxt().outer_expn_data().call_site; }
-            return transfer_census::written_macro(expansion).filter(|_| call.contains(diverging) && call.contains(operand));
+            return transfer_census::written_macro(expansion).filter(|_| call.contains(diverging) && call.contains(operand)).map(place_wording::PlacePhrase::code);
         };
         if consumers.next().is_some() { return None; }
         assign = next.clone();
@@ -1150,7 +1154,7 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
     }
     // (tr2: an aggregate a macro's expansion builds, `dbg!(c)`'s, is the
     // macro's, not one the student wrote.)
-    if is_macro_expansion(body.source_info(store).span) { return transfer_census::written_macro(body.source_info(store).span); }
+    if is_macro_expansion(body.source_info(store).span) { return transfer_census::written_macro(body.source_info(store).span).map(place_wording::PlacePhrase::code); }
     let Rvalue::Aggregate(kind, _) = &assign.1 else { unreachable!() };
     // Fn* dispatch packages written arguments in a compiler-created tuple.
     // D13 folds that protocol; it is not a tuple literal the student wrote.
@@ -1161,8 +1165,11 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
             _ => false,
         }) { return None; }
     // (Named as the constructor is written, as the binding's init says it.)
-    let what = transfers::built_at(tcx, body, &transfers::written_constructors(tcx, body), store)?.noun();
-    Some(if assign.0.local == rustc_middle::mir::RETURN_PLACE { format!("{what} returned to the caller") } else { what })
+    let mut what = transfers::built_at(tcx, body, &transfers::written_constructors(tcx, body), store)?.noun_phrase();
+    if assign.0.local == rustc_middle::mir::RETURN_PLACE {
+        what.push_plain(" returned to the caller");
+    }
+    Some(what)
 }
 
 /// Metadata of one MIR call occurrence within a body, keyed by MIR `Location`.
@@ -2527,6 +2534,10 @@ pub(crate) fn operator_phrase_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at:
     Some(operator_phrase(&method, &expression))
 }
 
+pub(crate) fn operator_phrase_at_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<place_wording::PlacePhrase> {
+    operator_phrase_at(tcx, body, at).map(|s| place_wording::PlacePhrase::from_backticks(&s))
+}
+
 /// `operator_phrase_at` for a method and expression in hand.
 pub(crate) fn operator_phrase(method: &str, expression: &str) -> String {
     let code = format!("`{expression}`");
@@ -2645,11 +2656,14 @@ pub(crate) fn result_noun_words(noun: &str, written: &str, style: &dyn Fn(&str) 
 /// D19 for a fact label (`ArrowRecord`/transfer sources, set in code font
 /// whole): "the result of `s1 + &s2`" or "the value returned by f" (D21:
 /// "the value created by vec!").
-pub(crate) fn result_label(written: &str) -> String {
+pub(crate) fn result_label(written: &str) -> String { result_phrase(written).to_plain() }
+
+pub(crate) fn result_phrase(written: &str) -> place_wording::PlacePhrase {
+    use place_wording::PlacePhrase;
     match operator_written(written) {
-        Some(_) => format!("the result of {written}"),
-        None if macro_creates(written) => format!("the value created by {written}"),
-        None => format!("the value returned by {written}"),
+        Some(expr) => PlacePhrase::lead("the result of ", PlacePhrase::code(expr)),
+        None if macro_creates(written) => PlacePhrase::lead("the value created by ", PlacePhrase::code(written)),
+        None => PlacePhrase::lead("the value returned by ", PlacePhrase::code(written)),
     }
 }
 
@@ -3239,6 +3253,8 @@ pub(crate) struct DropRecord {
     pub route: DropRoute,
     pub place: PlaceId,
     pub label: String,
+    #[serde(skip)]
+    pub label_phrase: Option<place_wording::PlacePhrase>,
     pub column: Option<String>,
     pub how: DropHow,
     pub at_reassign: bool,
@@ -3282,14 +3298,16 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let displayed = if facts.bindings.locals.contains_key(&typed.local) { Some(typed) }
         else { referent_place(tcx, body, flow, typed, ev.occurrence.exit.unwrap_or(ev.occurrence.at)) };
     let column = displayed.and_then(|p| column_of_place(tcx, facts, p));
-    let label = if let Fact::TempDrop { what, .. } = &ev.fact {
+    let (label, label_phrase) = if let Fact::TempDrop { what, .. } = &ev.fact {
         let part = if place.projection.is_empty() { "" } else { "an initialized part of " };
-        format!("{part}the temporary created by {}", temporary_source_words(what))
-    }
-        // (The identity label: the drop census and the column statements
-        // compare it with column names. Follow-up: words, `record_place_words`.)
-        else { displayed.and_then(|p| payload_label(tcx, body, facts, p)
-            .or_else(|| resolved_place_label(tcx, body, facts, p).map(|p| p.0)))? };
+        let p = place_wording::PlacePhrase::lead(format!("{part}the temporary created by "), temporary_source_phrase(what));
+        (p.to_plain(), Some(p))
+    } else {
+        let phrase = displayed.and_then(|p| payload_phrase(tcx, body, facts, p));
+        let lbl = phrase.as_ref().map(place_wording::PlacePhrase::to_plain)
+            .or_else(|| displayed.and_then(|p| resolved_place_label(tcx, body, facts, p).map(|p| p.0)))?;
+        (lbl, phrase)
+    };
     // An owned payload's conservative fact may survive after refinement
     // proves its containing enum empty. Dereferencing a reference is not an
     // owned subplace, so the reference's storage end cannot discharge it.
@@ -3319,7 +3337,7 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
         Fact::TempDrop { iterator_rest, .. } => iterator_rest.clone(),
         _ => None,
     };
-    Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
+    Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, temporary, generic, extended, scope, lent_with, iterator_rest })
 }
 
@@ -3378,9 +3396,15 @@ fn tell_temporaries_apart(body: &Body<'_>, facts: &BodyFacts, drops: &mut [DropR
         let Some((part, what)) = label.split_once(LEAD) else { continue };
         let n = order.len();
         for (k, (local, _)) in order.iter().enumerate() {
-            let named = format!("{part}the {} of the {n} temporaries created by {what}", ORDINALS[k]);
+            let what_phrase = what.strip_prefix("the for loop over ").map_or_else(
+                || place_wording::PlacePhrase::code(what),
+                |iter| place_wording::PlacePhrase::for_loop_over(place_wording::PlacePhrase::code(iter)),
+            );
+            let phrase = place_wording::PlacePhrase::lead(format!("{part}the {} of the {n} temporaries created by ", ORDINALS[k]), what_phrase);
+            let named = phrase.to_plain();
             for d in drops.iter_mut().filter(|d| d.temporary && d.row == row && d.label == label && d.place.local == *local) {
                 d.label = named.clone();
+                d.label_phrase = Some(phrase.clone());
             }
         }
     }
@@ -5434,7 +5458,7 @@ pub(crate) struct PayloadBorrow {
     #[serde(serialize_with = "serialize_location")]
     pub at: Location,
     pub column: String,
-    pub label: String,
+    pub label: place_wording::PlacePhrase,
     pub mutable: bool,
 }
 
@@ -5692,6 +5716,8 @@ pub(crate) struct InventoryTransfer {
 pub(crate) struct BodyModel {
     #[serde(skip)]
     pub(crate) place_words: BTreeMap<PlaceId, String>,
+    #[serde(skip)]
+    pub(crate) place_phrases: BTreeMap<PlaceId, place_wording::PlacePhrase>,
     /// Static item names keyed by `DefId`.
     #[serde(skip)]
     pub(crate) static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String>,
@@ -5719,7 +5745,7 @@ pub(crate) struct BodyModel {
     /// the local's MIR type (`ty_notes::drop_note`): the reference-count
     /// note of an `Rc`, or what else it drops. Absent when it has none.
     #[serde(skip)]
-    pub drop_notes: BTreeMap<Local, String>,
+    pub drop_notes: BTreeMap<Local, crate::svg_generator::hover_messages::DropNote>,
     /// The exact places represented by columns, including Box fields.
     #[serde(skip)]
     pub column_places: BTreeSet<PlaceId>,
@@ -5862,7 +5888,7 @@ pub(crate) struct BodyModel {
     pub synthetic_types: BTreeMap<PlaceId, super::semantics::ValueType>,
     /// Holders named without their enum variant, with their typed words
     /// (`BodyFacts::payload_holders`).
-    pub payload_holders: BTreeMap<String, String>,
+    pub payload_holders: BTreeMap<String, place_wording::PlacePhrase>,
     /// Loans a call stores in its mutable receiver (`rows.push(&row)`: the
     /// signature ties the argument to `*self` and its normal return stores
     /// it), with the receiver's name.
@@ -6102,12 +6128,12 @@ pub(crate) struct StoredReference {
 
 /// A reference's target as the student writes it: from a variable, or
 /// from "a temporary value", an element known only as "an element of v".
-fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+fn reference_place_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<place_wording::PlacePhrase> {
     let root = match facts.bindings.locals.get(&place.local) {
         Some(name) => Root::code(name.clone()),
-        None => Root::words(facts.temps.iter().any(|t| t.local == place.local).then(|| "a temporary value".to_owned())?),
+        None => Root::phrase(place_wording::PlacePhrase::plain(facts.temps.iter().any(|t| t.local == place.local).then_some("a temporary value")?)),
     };
-    place_wording::spell(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
+    place_wording::spell_phrase(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
 
 /// `pointee`: the type the reference points to, when known.
@@ -6118,9 +6144,9 @@ fn reference_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFact
     let element = target.within && pointee.zip(element_type(tcx, target.place.ty(body, tcx).ty))
         .is_some_and(|(pointee, element)| tcx.erase_and_anonymize_regions(pointee) == tcx.erase_and_anonymize_regions(element)
             && !super::call_stores::nests_itself(tcx, element));
-    Some(ReferenceTarget { place: EndPlace::new(tcx, target.place, reference_place_label(tcx, body, facts, target.place)?),
+    Some(ReferenceTarget { place: EndPlace::with_phrase(tcx, target.place, reference_place_phrase(tcx, body, facts, target.place)?),
         reborrow: target.reborrow.filter(|p| facts.bindings.locals.contains_key(&p.local))
-            .and_then(|p| Some(EndPlace::new(tcx, p, reference_place_label(tcx, body, facts, p)?))),
+            .and_then(|p| Some(EndPlace::with_phrase(tcx, p, reference_place_phrase(tcx, body, facts, p)?))),
         within: target.within, element, caller: flow.flow.is_argument(target.place.local)
             && target.place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_ref()),
         constant: false })
@@ -6557,10 +6583,13 @@ pub(crate) fn hir_arm_count(tcx: TyCtxt<'_>, branch: rustc_hir::HirId) -> usize 
 /// A temporary's source in a note: the `for` loop's iterator, which the
 /// facts spell `into_iter(v)`, is "the for loop over v" (D22: the call the
 /// desugaring makes is no name a student wrote).
-pub(crate) fn temporary_source_words(what: &str) -> String {
+pub(crate) fn temporary_source_words(what: &str) -> String { temporary_source_phrase(what).to_plain() }
+
+pub(crate) fn temporary_source_phrase(what: &str) -> place_wording::PlacePhrase {
+    use place_wording::PlacePhrase;
     match what.strip_prefix("into_iter(").and_then(|rest| rest.strip_suffix(')')) {
-        Some(iterated) => format!("the for loop over {iterated}"),
-        None => what.to_owned(),
+        Some(iterated) => PlacePhrase::for_loop_over(PlacePhrase::code(iterated)),
+        None => PlacePhrase::code(what),
     }
 }
 
@@ -6603,7 +6632,7 @@ pub(crate) fn return_path_place(local: Local, path: &[super::value_flow::ReturnP
 /// T2: the part of `local`'s value a returned value goes to beyond the
 /// deepest column `column_of_return_path` finds (`the V6 payload of
 /// loopback`); `None` when that column is the destination itself.
-pub(crate) fn return_path_part(facts: &BodyFacts, local: Local, path: &[super::value_flow::ReturnPart]) -> Option<String> {
+pub(crate) fn return_path_part_phrase(facts: &BodyFacts, local: Local, path: &[super::value_flow::ReturnPart]) -> Option<place_wording::PlacePhrase> {
     use super::value_flow::ReturnPart;
     let root = facts.bindings.locals.get(&local)?.clone();
     let (mut best, mut rest, mut current) = (root.clone(), 0, root);
@@ -6618,7 +6647,7 @@ pub(crate) fn return_path_part(facts: &BodyFacts, local: Local, path: &[super::v
             rest = i + 1;
         }
     }
-    (rest < path.len()).then(|| place_wording::component(&best, &path[rest..]))
+    (rest < path.len()).then(|| place_wording::component_phrase(place_wording::PlacePhrase::code(best), &path[rest..]))
 }
 
 /// T2: the call a statement stages an operand for (`_5 = move s` before
@@ -6680,20 +6709,22 @@ fn desugared_statement<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelF
 }
 
 /// `a W value`, `an Option value`.
-fn a_value(name: &str) -> String {
-    format!("{} {name} value", transfers::article(name))
+fn a_value_phrase(name: &str) -> place_wording::PlacePhrase {
+    place_wording::PlacePhrase::plain(format!("{} ", transfers::article(name))).with_code(name.to_owned()).with_plain(" value")
 }
 
 /// T2: how a text names a value of an aggregate type (`a List value`, `a
 /// tuple`, `an array`), as `aggregate_destination` does for a literal.
-fn aggregate_noun<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<String> {
+fn aggregate_noun_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<place_wording::PlacePhrase> {
     match ty.kind() {
-        rustc_middle::ty::TyKind::Adt(def, _) => Some(a_value(tcx.item_name(def.did()).as_str())),
-        rustc_middle::ty::TyKind::Tuple(_) => Some("a tuple".to_owned()),
-        rustc_middle::ty::TyKind::Array(..) => Some("an array".to_owned()),
+        rustc_middle::ty::TyKind::Adt(def, _) => Some(a_value_phrase(tcx.item_name(def.did()).as_str())),
+        rustc_middle::ty::TyKind::Tuple(_) => Some(place_wording::PlacePhrase::plain("a tuple")),
+        rustc_middle::ty::TyKind::Array(..) => Some(place_wording::PlacePhrase::plain("an array")),
         _ => None,
     }
 }
+
+fn aggregate_noun<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<String> { aggregate_noun_phrase(tcx, ty).map(|p| p.to_plain()) }
 
 /// Whether a MIR type carries any non-`'static` lifetime (a reference or a
 /// carrier holding one).
@@ -7087,7 +7118,7 @@ struct ReturnOrigin<'tcx> {
     from: Endpoint,
     place: Option<Place<'tcx>>,
     place_label: Option<String>,
-    place_words: Option<String>,
+    place_words: Option<place_wording::PlacePhrase>,
     projected: bool,
     transfer: &'static str,
     via: Option<String>,
@@ -7145,7 +7176,7 @@ fn returned_from<'tcx>(
         let resolved = resolved_place_label(tcx, body, facts, place);
         out.push(ReturnOrigin {
             from: Endpoint::Place(col.place.clone()), place: Some(place), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
-            place_words: record_place_words(tcx, body, facts, place),
+            place_words: record_place_phrase(tcx, body, facts, place),
             projected: resolved.is_some_and(|(_, proj)| proj), transfer: how, via,
             copy_value: Some(matches!(how, "shared" | "mut") || tcx.type_is_copy_modulo_regions(typing_env, ty)),
         });
@@ -7198,7 +7229,8 @@ fn returned_from<'tcx>(
         if let Some(end) = facts.call_relationships.call(*call).and_then(|c| c.return_lender.as_ref()).filter(|_| whole) {
             let local = Local::from_usize(end.local);
             if facts.bindings.locals.contains_key(&local) {
-                out.push(ReturnOrigin { from: Endpoint::Place(PlaceId::local(local)), place: None, place_label: Some(end.name.clone()), place_words: Some(end.name.clone()),
+                out.push(ReturnOrigin { from: Endpoint::Place(PlaceId::local(local)), place: None, place_label: Some(end.name.clone()),
+                    place_words: Some(end.phrase.clone().unwrap_or_else(|| place_wording::PlacePhrase::code(end.name.clone()))),
                     projected: !end.projection.is_empty(), transfer: kind, via, copy_value: Some(true) });
                 continue;
             }
@@ -7388,8 +7420,33 @@ impl BodyModel {
             })
     }
 
+    pub(crate) fn endpoint_phrase(&self, endpoint: &Endpoint) -> place_wording::PlacePhrase {
+        match endpoint {
+            Endpoint::Place(p) | Endpoint::Temporary(p) => self.place_phrase(p).cloned()
+                .unwrap_or_else(|| place_wording::PlacePhrase::plain("the value")),
+            Endpoint::Call(c) => self.calls.get(&c.at)
+                .map(|c| place_wording::PlacePhrase::code(c.name.clone()))
+                .unwrap_or_else(|| place_wording::PlacePhrase::plain("the call")),
+            Endpoint::CallSite(at) | Endpoint::ClosureCall(at) => self.calls.get(at)
+                .map(|c| place_wording::PlacePhrase::code(c.name.clone()))
+                .unwrap_or_else(|| place_wording::PlacePhrase::plain("the call")),
+            Endpoint::Static(d) => self.static_words.get(d)
+                .map(|s| place_wording::PlacePhrase::code(s.clone()))
+                .unwrap_or_else(|| place_wording::PlacePhrase::plain("the static")),
+            Endpoint::Caller => place_wording::PlacePhrase::plain("the caller"),
+            Endpoint::Scrutinee(super::schema::ScrutineeKind::Match) => place_wording::PlacePhrase::plain("the match"),
+            Endpoint::Scrutinee(super::schema::ScrutineeKind::IfLet) => place_wording::PlacePhrase::if_let(),
+            Endpoint::Scrutinee(super::schema::ScrutineeKind::WhileLet) => place_wording::PlacePhrase::plain("the while let"),
+            Endpoint::Holders(_) | Endpoint::Operand(_) => place_wording::PlacePhrase::plain("the value"),
+        }
+    }
+
     pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
         self.place_words.get(place).map(String::as_str)
+    }
+
+    pub(crate) fn place_phrase(&self, place: &PlaceId) -> Option<&place_wording::PlacePhrase> {
+        self.place_phrases.get(place)
     }
 
     pub(crate) fn place_model(&self, slot: &PlaceId) -> Option<&PlaceModel> {
@@ -7994,14 +8051,14 @@ impl BodyModel {
                 place: moved.map(|(p, _)| format!("{p:?}")),
                 source_place: moved.zip(at).map(|((p, _), at)| source_place(p, at)),
                 coercion_input: false, copied_reference: None, macro_alias: None, receiver_call_row: None, receiver_call_at: None, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
-                place_words: moved.and_then(|(p, _)| record_place_words(tcx, body, facts, p)),
+                place_words: moved.and_then(|(p, _)| record_place_phrase(tcx, body, facts, p)),
                 // A call may have several operands. Its individual argument
                 // records below supply the operand; the first argument alone
                 // cannot identify a fact's payload.
                 payload_label: moved.filter(|_| at.is_some_and(|at| at.statement_index < body[at.block].statements.len()))
-                    .and_then(|(p, _)| payload_label(tcx, body, facts, p)),
+                    .and_then(|(p, _)| payload_phrase(tcx, body, facts, p)),
                 result_store: None, destination_stores: Vec::new(), source_stores: Vec::new(),
-                destination_label: at.and_then(|at| aggregate_destination(tcx, body, facts, &flow, at)),
+                destination_label: at.and_then(|at| aggregate_destination_phrase(tcx, body, facts, &flow, at)),
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
@@ -8532,9 +8589,9 @@ impl BodyModel {
                         rec.place = Some(format!("{place:?}"));
                         rec.source_place = Some(source_place(place, ev.occurrence.at));
                         rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
-                        rec.place_words = record_place_words(tcx, body, facts, place);
+                        rec.place_words = record_place_phrase(tcx, body, facts, place);
                         rec.payload_label = (ev.occurrence.at.statement_index < body[ev.occurrence.at.block].statements.len())
-                            .then(|| payload_label(tcx, body, facts, place)).flatten();
+                            .then(|| payload_phrase(tcx, body, facts, place)).flatten();
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, place);
                         rec.from_places = source_column_places(tcx, facts, place);
@@ -8547,7 +8604,7 @@ impl BodyModel {
                         rec.loan = Some(loan);
                         if matches!(ev.fact, Fact::Borrow { .. }) {
                             if let Some(info) = facts.loans.iter().find(|info| info.loan == loan) {
-                                rec.place_words = info.reference_label.clone().or(rec.place_words);
+                                rec.place_words = info.reference_phrase.clone().or(rec.place_words);
                                 rec.destination_place = info.initial_holder.clone().or(rec.destination_place);
                                 rec.to_places = info.initial_holder.as_ref().and_then(|p| facts.column(p)).map(|c| c.place.clone()).into_iter().collect();
                             }
@@ -8656,7 +8713,7 @@ impl BodyModel {
             if arrows.iter().any(|a| matches!(a, Arrow::Move { to: existing, row: r, .. } | Arrow::Copy { to: existing, row: r, .. } if *existing == to && *r == row)) { continue; }
             let mut rec = record(&arrow, Some(t.at), None, Some(t.how));
             rec.projected = true;
-            rec.payload_label = Some(t.source.clone());
+            rec.payload_label = Some(t.source_phrase.clone());
             match iterator {
                 Some(iterator) => {
                     element_sources.insert(iterator.clone());
@@ -8815,11 +8872,11 @@ impl BodyModel {
                 if runs.contains(&block) {
                     if let Rvalue::Ref(_, kind, source) = assign.1 {
                         if !matches!(kind, rustc_middle::mir::BorrowKind::Fake(_)) {
-                            if let Some((column, label)) = column_of_place(tcx, facts, assign.0)
-                                .zip(payload_label(tcx, body, facts, source))
+                            if let Some((column, label_phrase)) = column_of_place(tcx, facts, assign.0)
+                                .zip(payload_phrase(tcx, body, facts, source))
                             {
                                 payload_borrows.push(PayloadBorrow {
-                                    at: at, column, label,
+                                    at: at, column, label: label_phrase,
                                     mutable: matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }),
                                 });
                             }
@@ -8916,7 +8973,7 @@ impl BodyModel {
                         rec.value_type = Some(value_type);
                         rec.copy_value = Some(copy);
                         rec.projected = !source.projection.is_empty();
-                        rec.destination_label = resolved_place_label(tcx, body, facts, dest).map(|p| p.0);
+                        rec.destination_label = resolved_place_label(tcx, body, facts, dest).map(|p| place_wording::PlacePhrase::code(p.0));
                         if let Some(traced) = traced.filter(|_| incoming || outgoing) {
                             rec.from_call = Some(traced.callee.clone());
                             rec.call = Some(traced.callee);
@@ -9021,7 +9078,7 @@ impl BodyModel {
                         rec.from_places = origin.place.map_or_else(Vec::new, |p| source_column_places(tcx, facts, p));
                         rec.place_label = origin.place_label;
                         rec.place_words = origin.place_words;
-                        rec.payload_label = origin.place.and_then(|p| payload_label(tcx, body, facts, p));
+                        rec.payload_label = origin.place.and_then(|p| payload_phrase(tcx, body, facts, p));
                         rec.projected = origin.projected;
                         rec.via = origin.via;
                         rec.copy_value = origin.copy_value;
@@ -9102,7 +9159,7 @@ impl BodyModel {
                                 && tcx.associated_item(def).is_method())
                     {
                         rec.place_words = arg.node.place().and_then(|p|
-                            deref_projection_words(tcx, body, facts, &flow, tcx.mk_place_deref(p), at));
+                            deref_projection_phrase(tcx, body, facts, &flow, tcx.mk_place_deref(p), at));
                     }
                     arrow_records.push(rec);
                     record_locs.push(Some(at));
@@ -9171,8 +9228,8 @@ impl BodyModel {
                             rec.source_place = Some(source_place(p, at));
                             let resolved = resolved_place_label(tcx, body, facts, p);
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
-                            rec.place_words = record_place_words(tcx, body, facts, p);
-                            rec.payload_label = payload_label(tcx, body, facts, p);
+                            rec.place_words = record_place_phrase(tcx, body, facts, p);
+                            rec.payload_label = payload_phrase(tcx, body, facts, p);
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty));
                             rec.copy_value = rec.value_type.map(|t| t.copy);
@@ -9184,7 +9241,7 @@ impl BodyModel {
                         rec.place = Some(format!("{p:?}"));
                         let resolved = resolved_place_label(tcx, body, facts, p);
                         rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
-                        rec.place_words = record_place_words(tcx, body, facts, p);
+                        rec.place_words = record_place_phrase(tcx, body, facts, p);
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, p);
                         rec.from_places = source_column_places(tcx, facts, p);
@@ -9297,10 +9354,10 @@ impl BodyModel {
                                     rec.protocol = protocol;
                                     rec.place = Some(format!("{destination:?}"));
                                     rec.place_label = resolved_place_label(tcx, body, facts, *destination).map(|(l, _)| l);
-                                    rec.place_words = record_place_words(tcx, body, facts, *destination);
+                                    rec.place_words = record_place_phrase(tcx, body, facts, *destination);
                                     rec.copy_value = Some(ret_copy);
                                     rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
-                                    rec.destination_part = return_path_part(facts, local, &path);
+                                    rec.destination_part = return_path_part_phrase(facts, local, &path);
                                     rec.callable = callable.as_ref().map(|(name, _)| name.clone());
                                     rec.inline_closure = inline_closure;
                                     rec.callable_place = callable.as_ref().map(|(_, p)| p.clone());
@@ -9323,8 +9380,8 @@ impl BodyModel {
                                     rec.at = Some(at);
                                     // (A field of the aggregate passed: `Box::new(Cons(2, Box::new(Nil)))`.)
                                     rec.destination_part = field.and_then(|_| consumer_args.get(argument_index))
-                                        .and_then(|a| aggregate_noun(tcx, a.node.ty(body, tcx)))
-                                        .map(|noun| format!("{noun} passed to {consumer_callee}"));
+                                        .and_then(|a| aggregate_noun_phrase(tcx, a.node.ty(body, tcx)))
+                                        .map(|noun| noun.with_plain(" passed to ").with_code(consumer_callee.clone()));
                                     rec.callable = callable.as_ref().map(|(name, _)| name.clone());
                                     rec.inline_closure = inline_closure;
                                     rec.callable_place = callable.as_ref().map(|(_, p)| p.clone());
@@ -9452,7 +9509,7 @@ impl BodyModel {
                             rec.protocol = protocol;
                             rec.place = Some(format!("{destination:?}"));
                             rec.place_label = resolved_place_label(tcx, body, facts, *destination).map(|(l, _)| l);
-                            rec.place_words = record_place_words(tcx, body, facts, *destination);
+                            rec.place_words = record_place_phrase(tcx, body, facts, *destination);
                             rec.copy_value = Some(ret_copy);
                                     rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                             arrow_records.push(rec);
@@ -9656,7 +9713,7 @@ impl BodyModel {
                             rec.source_place = lender_place.map(|p| source_place(p, call.location));
                             let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
-                            rec.place_words = lender_place.and_then(|p| record_place_words(tcx, body, facts, p));
+                            rec.place_words = lender_place.and_then(|p| record_place_phrase(tcx, body, facts, p));
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             arrow_records.push(rec);
                             record_locs.push(Some(call.location));
@@ -9714,7 +9771,7 @@ impl BodyModel {
                             rec.source_place = lender_place.map(|p| source_place(p, call.location));
                             let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
-                            rec.place_words = lender_place.and_then(|p| record_place_words(tcx, body, facts, p));
+                            rec.place_words = lender_place.and_then(|p| record_place_phrase(tcx, body, facts, p));
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             arrow_records.push(rec);
                             record_locs.push(Some(call.location));
@@ -9869,7 +9926,7 @@ impl BodyModel {
                     rec.source_place = lender_place.zip(info.issue).map(|(p, at)| source_place(p, at));
                     let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                     rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
-                    rec.place_words = lender_place.and_then(|p| record_place_words(tcx, body, facts, p));
+                    rec.place_words = lender_place.and_then(|p| record_place_phrase(tcx, body, facts, p));
                     rec.projected = resolved.is_some_and(|(_, proj)| proj);
                     arrow_records.push(rec);
                     record_locs.push(info.issue);
@@ -11268,7 +11325,7 @@ impl BodyModel {
                     let mut stored = Vec::new();
                     for (component, targets) in flow.at(at).reference_components(column, at, &facts.call_relationships) {
                         if !targets.unknown.is_empty() || targets.targets.is_empty() { continue; }
-                        let Some(label) = reference_place_label(tcx, body, facts, component) else { continue };
+                        let Some(label) = reference_place_phrase(tcx, body, facts, component) else { continue };
                         // A callee summary describes a variant's reference
                         // conditional on that variant existing. Enumerating
                         // both Result payloads does not prove both are stored.
@@ -11278,7 +11335,7 @@ impl BodyModel {
                         let targets: Option<Vec<_>> = targets.targets.iter().map(|target|
                             reference_target(tcx, body, facts, &flow, target, pointee)).collect();
                         if let Some(targets) = targets {
-                            stored.push(StoredReference { component: EndPlace::new(tcx, component, label), targets, optional });
+                            stored.push(StoredReference { component: EndPlace::with_phrase(tcx, component, label), targets, optional });
                         }
                     }
                     if !stored.is_empty() { model.carried_contents.insert(key.clone(), stored); }
@@ -11981,7 +12038,7 @@ impl BodyModel {
             let rec = &mut arrow_records[i];
             rec.arrow = arrow;
             rec.projected = true;
-            rec.payload_label = Some(t.source.clone());
+            rec.payload_label = Some(t.source_phrase.clone());
             rec.from_protocol = None;
             rec.protocol = None;
             rec.call = from_call.clone();
@@ -12153,22 +12210,22 @@ impl BodyModel {
                 }).map(|t| t.id.clone()).collect();
         }
         tell_temporaries_apart(body, facts, &mut drop_records);
-        let mut place_words: BTreeMap<PlaceId, String> = facts.loans.iter()
+        let mut place_phrases: BTreeMap<PlaceId, place_wording::PlacePhrase> = facts.loans.iter()
             .filter(|l| l.source == LoanSource::Temporary)
-            .filter_map(|l| l.lender_place.as_ref().map(|p| (p.clone(), l.lender.clone())))
-            .chain(facts.bindings.locals.iter().map(|(&l, n)| (PlaceId::local(l), n.clone())))
-            .chain(facts.loans.iter().flat_map(|l| l.place_words.iter().map(|(p, w)| (p.clone(), w.clone()))))
-            .chain(facts.columns.iter().map(|c| (c.place.clone(), c.name.clone())))
+            .filter_map(|l| l.lender_place.as_ref().map(|p| (p.clone(), place_wording::PlacePhrase::code(l.lender.clone()))))
+            .chain(facts.bindings.locals.iter().map(|(&l, n)| (PlaceId::local(l), place_wording::PlacePhrase::code(n.clone()))))
+            .chain(facts.loans.iter().flat_map(|l| l.place_phrases.iter().map(|(p, w)| (p.clone(), w.clone()))))
+            .chain(facts.columns.iter().map(|c| (c.place.clone(), place_wording::PlacePhrase::code(c.name.clone()))))
             .collect();
         let mut add_place_word = |p: &PlaceId| {
-            if place_words.contains_key(p) { return; }
+            if place_phrases.contains_key(p) { return; }
             let Some(root_name) = facts.bindings.locals.get(&p.local) else { return };
             if let Some(mir) = mir_place(tcx, body, p) {
                 let local_name = |l: Local| facts.bindings.locals.get(&l).cloned();
-                let spelled = place_wording::spell(tcx, Root::code(root_name.clone()), body.local_decls[p.local].ty, mir.projection, Style::Code(&local_name))
-                    .or_else(|| place_wording::spell(tcx, Root::code(root_name.clone()), body.local_decls[p.local].ty, mir.projection, Style::Words));
-                if let Some(words) = spelled {
-                    place_words.insert(p.clone(), words);
+                let spelled = place_wording::spell_phrase(tcx, Root::code(root_name.clone()), body.local_decls[p.local].ty, mir.projection, Style::Code(&local_name))
+                    .or_else(|| place_wording::spell_phrase(tcx, Root::code(root_name.clone()), body.local_decls[p.local].ty, mir.projection, Style::Words));
+                if let Some(phrase) = spelled {
+                    place_phrases.insert(p.clone(), phrase);
                 }
             }
         };
@@ -12191,11 +12248,16 @@ impl BodyModel {
         for end in &end_occurrences {
             if let Some(Lender::Column(e) | Lender::Deref(e)) = &end.lender { visit_endpoint(e); }
         }
+        for site in &arena.places {
+            for p in &site.typed { add_place_word(p); }
+        }
+        let place_words: BTreeMap<PlaceId, String> = place_phrases.iter().map(|(p, ph)| (p.clone(), ph.to_plain())).collect();
         let static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String> = statics.values()
             .map(|&def| (def, tcx.def_path_str(def))).collect();
         Self {
             endpoint_columns: endpoint_columns(tcx, body, facts),
             place_words,
+            place_phrases,
             static_words,
             sites: arena, effect_ids, exit_points: exit_points.clone(),
             loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
@@ -12210,7 +12272,8 @@ impl BodyModel {
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(),
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
             transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
-            running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), payload_holders: facts.payload_holders.clone(),
+            running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
+            payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
                     let callee = callee_name(tcx, func, *fn_span)?;

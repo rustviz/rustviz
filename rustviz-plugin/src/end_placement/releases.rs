@@ -929,7 +929,7 @@ impl<'a> ExprVisitor<'a, '_> {
             && receiver.stored_arguments.contains(&operand.argument))))
       {
         let context = crate::svg_generator::hover_messages::event_dot_reacquire_through_ref(
-          rap.name(), Some(&receiver.place.name), false, rap.is_mutref(), rap.points_to_copy());
+          rap.name(), Some(crate::svg_generator::hover_messages::Borrower::Code(&receiver.place.name)), false, rap.is_mutref(), rap.points_to_copy());
         title = format!("{context}. {title}");
       }
       self.row_layout.holder_handoff_titles.insert(id, title);

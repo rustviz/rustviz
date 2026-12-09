@@ -978,15 +978,15 @@ impl ResourceAccessPoint {
     /// The parenthetical a drop of this RAP appends: the reference-count
     /// note (#373) if it has one, else what its elements are (#542),
     /// else empty.
-    pub fn drop_note(&self) -> String {
+    pub fn drop_note(&self) -> hover_messages::DropNote {
         if let Some(rc) = self.rc_drop() {
-            return hover_messages::rc_drop_note(Some(rc));
+            return hover_messages::DropNote::after(hover_messages::rc_drop_note(Some(rc)));
         }
         match self {
             ResourceAccessPoint::Owner(Owner { holds: Some(h), .. })
             | ResourceAccessPoint::Struct(Struct { holds: Some(h), .. }) =>
-                format!(" (including {})", hover_messages::escape_tooltip_name(h)),
-            _ => String::new(),
+                hover_messages::DropNote::holds(format!(" (including {})", hover_messages::escape_tooltip_name(h))),
+            _ => hover_messages::DropNote::default(),
         }
     }
 

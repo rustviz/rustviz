@@ -1707,6 +1707,7 @@ mod tests {
             swapped_holder_bindings: BTreeMap::new(),
             loans: vec![LoanInfo {
                 place_words: Default::default(),
+                place_phrases: Default::default(),
                 borrowed_type: None, borrow_target: None,
                 temp_fields: None, temp_borrow: None,
                 projected: None,
@@ -1715,6 +1716,7 @@ mod tests {
                 lender_local: None,
                 lender_place: Some(PlaceId::local(Local::from_usize(1))),
                 reference_label: None,
+                reference_phrase: None,
                 deref_coercion: false,
                 reference_drop_holders: Default::default(),
                 inherited_holders: Default::default(),

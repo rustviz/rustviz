@@ -3481,8 +3481,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && assigned.projection.is_empty() && !body.local_decls[assigned.local].is_user_variable()
                     && p.projection.as_slice() == [ProjectionElem::Deref, ProjectionElem::Deref]))
         });
+        let reference_phrase = cx.names.phrase(tcx, body, written);
         loans.push(LoanInfo {
             place_words: BTreeMap::new(),
+            place_phrases: BTreeMap::new(),
             borrowed_type: Some(super::semantics::ValueType::of(tcx, body.typing_env(tcx), bp.ty(body, tcx).ty)),
             borrow_target: Some(super::semantics::BorrowTarget::of(tcx, body, bp)),
             issue: Some(*loc),
@@ -3490,7 +3492,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             issuance_path: issuance_path(*loc),
             lender_local: Some(bp.local),
             lender_place: Some(PlaceId::new(tcx, written)),
-            reference_label: cx.names.words(tcx, body, written),
+            reference_label: reference_phrase.as_ref().map(super::place_wording::PlacePhrase::to_plain),
+            reference_phrase,
             deref_coercion: written != bp,
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
@@ -3607,8 +3610,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             (_, Some(loc)) => (cx.row_of(loc), cx.rows.col.get(&loc).copied().unwrap_or(0)),
             _ => (0, 0),
         };
+        let reference_phrase = u.place.and_then(|p| {
+            let written = super::place_wording::coerced_from(tcx, body, p)
+                .filter(|_| u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at)))?;
+            cx.names.phrase(tcx, body, written)
+        });
         loans.push(LoanInfo {
             place_words: BTreeMap::new(),
+            place_phrases: BTreeMap::new(),
             borrowed_type: u.place.map(|p| super::semantics::ValueType::of(tcx, body.typing_env(tcx), p.ty(body, tcx).ty)),
             borrow_target: u.place.map(|p| super::semantics::BorrowTarget::of(tcx, body, p)),
             issue: u.at,
@@ -3616,11 +3625,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             issuance_path: u.at.map(issuance_path).unwrap_or_default(),
             lender_local: u.place.map(|p| p.local).or(u.param),
             lender_place: u.place.map(|p| PlaceId::new(tcx, p)),
-            reference_label: u.place.and_then(|p| {
-                let written = super::place_wording::coerced_from(tcx, body, p)
-                    .filter(|_| u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at)))?;
-                cx.names.words(tcx, body, written)
-            }),
+            reference_label: reference_phrase.as_ref().map(super::place_wording::PlacePhrase::to_plain),
+            reference_phrase,
             deref_coercion: u.place.is_some_and(|p| super::place_wording::coerced_from(tcx, body, p).is_some()
                 && u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at))),
             reference_drop_holders: BTreeSet::new(),
@@ -4215,7 +4221,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // The enclosing column controls liveness; the stored reference slot keeps
     // its exact projection for holder identity and end provenance.
     let mut holder_columns: BTreeMap<usize, Vec<(Place<'tcx>, Place<'tcx>, String)>> = BTreeMap::new();
-    let mut payload_holders: BTreeMap<String, String> = BTreeMap::new();
+    let mut payload_holders: BTreeMap<String, super::place_wording::PlacePhrase> = BTreeMap::new();
     for (&at, issues) in &direct.issues {
         for &(place, loan) in issues {
             let label = if at.is_none() || place.is_indirect() {
@@ -4248,10 +4254,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let alias = super::places::name_projections(root.clone(), &mut ty, projection.as_slice());
                 // (The alias names no Rust place, `o.0` for `o`'s Some
                 // payload: what the student reads is the typed payload.)
-                if let Some(words) = super::place_wording::spell(tcx, super::place_wording::Root::code(root.clone()),
+                if let Some(phrase) = super::place_wording::spell_phrase(tcx, super::place_wording::Root::code(root.clone()),
                     body.local_decls[install.place.local].ty, install.place.projection, super::place_wording::Style::Words) {
-                    if let Some(label) = cx.name(install.place) { payload_holders.insert(label, words.clone()); }
-                    payload_holders.insert(alias.clone(), words);
+                    let words = phrase.to_plain();
+                    if let Some(label) = cx.name(install.place) { payload_holders.insert(label, phrase.clone()); }
+                    payload_holders.insert(alias.clone(), phrase.clone());
+                    payload_holders.insert(words, phrase);
                 }
                 alias
             })
@@ -10876,11 +10884,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for loan in &mut loans {
         if let Some(holders) = inherited_holders.remove(&loan.loan) { loan.inherited_holders = holders; }
         loan.region_holder = region_holders.remove(&loan.loan);
-        loan.place_words = loan.holders.iter().chain(&loan.direct_holders).chain(&loan.via_call).chain(&loan.direct_holder).chain(&loan.inherited_holders).chain(&loan.reference_drop_holders).chain(&loan.region_holder).chain(&loan.columns).chain(&loan.whole).chain(&loan.part_of).chain(&loan.private_fields).chain(&loan.lender_place)
+        loan.place_phrases = loan.holders.iter().chain(&loan.direct_holders).chain(&loan.via_call).chain(&loan.direct_holder).chain(&loan.inherited_holders).chain(&loan.reference_drop_holders).chain(&loan.region_holder).chain(&loan.columns).chain(&loan.whole).chain(&loan.part_of).chain(&loan.private_fields).chain(&loan.lender_place)
             .filter_map(|place| {
                 let mir = super::draw_model::mir_place(tcx, body, place)?;
-                Some((place.clone(), cx.names.words(tcx, body, mir)?))
+                Some((place.clone(), cx.names.phrase(tcx, body, mir)?))
             }).collect();
+        loan.place_words = loan.place_phrases.iter().map(|(p, ph)| (p.clone(), ph.to_plain())).collect();
     }
     let checked_joins = joins.iter().filter(|(_, j)| j.checked_only).map(|(&hir, j)| {
         let incoming: Vec<Location> = j.incoming.iter().map(|e| e.from).collect();
