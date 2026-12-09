@@ -217,7 +217,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
             // (Only a drop of this place, a part of it or a whole it is part
             // of: a sibling field's moved-out payload leaves this one's
             // drop unconditional, F002/F006.)
-            if b.drops.iter().any(|d| d.how == "nothing_to_drop" && d.place.as_ref().is_none_or(|p| e.overlaps_column(ctx, p))) {
+            if b.drops.iter().any(|d| d.how == crate::facts::schema::DropHow::NothingToDrop && d.place.as_ref().is_none_or(|p| e.overlaps_column(ctx, p))) {
                 mark.forbidden.push(req("DROP.F4", kind, "unconditional_drop", &[&var]));
             }
         }
@@ -236,7 +236,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
         } else { e.events_at(members).collect() };
         for ev in drops_here {
             if let (Fact::Drop { how, at_reassign: false, .. }, Some(exit), Some(place)) = (&ev.fact, ev.occurrence.exit, ev.place.as_ref()) {
-                if e.overlaps_column(ctx, place) { alternatives.entry(exit).or_default().insert((place.projection.clone(), *how)); }
+                if e.overlaps_column(ctx, place) { alternatives.entry(exit).or_default().insert((place.projection.clone(), how.as_str())); }
             }
         }
         if !fork_only && alternatives.len() > 1 && alternatives.values().collect::<BTreeSet<_>>().len() > 1 {
@@ -265,7 +265,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
                         // qualifies its own end, beside the caller's.)
                         let args = mark.forbidden.iter().find(|q| q.rule == "REL.F2" && q.fact == "borrow_ends")
                             .map_or_else(|| end_qualifiers(mark, &var), |q| q.args.clone());
-                        if holder && info.source == "caller" {
+                        if holder && info.source == crate::facts::schema::LoanSource::Caller {
                             mark.forbidden.push(req("REL.F4", kind, "borrow_ends", &args.iter().map(String::as_str).collect::<Vec<_>>()));
                             // R1 already assigns the caller end its semantic
                             // reason. Keep any true release requirement for
@@ -304,7 +304,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
                 mark.forbidden.push(req("LEND.F1", kind, "slot_borrow", &args));
             }
         }
-        if !borrowed.is_empty() && borrowed.iter().all(|l| crate::facts::semantics::LoanKind::from_fact(l.kind).exclusive()) {
+        if !borrowed.is_empty() && borrowed.iter().all(|l| crate::facts::semantics::LoanKind::from(l.kind).exclusive()) {
             mark.forbidden.push(req("LEND.F2", kind, "shared_lend", &[&var]));
         }
         // "x borrows a resource" is x's claim as a holder: a loan x lends
@@ -334,7 +334,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
         let written_exit = ctx.body.exits.get(&row).is_some_and(|exits| exits.iter().any(|e| matches!(e, super::Exit::Return | super::Exit::Try)));
         if ctx.place.locals.iter().any(|l| e.parameters.contains(l))
             && !written_exit && !e.return_rows.contains(&row)
-            && !members.iter().any(|b| b.drops.iter().any(|d| d.how != "nothing_to_drop")) {
+            && !members.iter().any(|b| b.drops.iter().any(|d| d.how != crate::facts::schema::DropHow::NothingToDrop)) {
             mark.forbidden.push(req("DROP.F6", kind, "unconditional_scope", &[&var]));
         }
         if ctx.place.locals.iter().any(|l| e.conditional_returns.contains(&(*l, row))) {

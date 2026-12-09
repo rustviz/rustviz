@@ -76,7 +76,7 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
     for j in facts.joins.values() { joins_at.entry(j.at).or_insert(&j.state); }
     for ev in facts.rows.iter().flat_map(|r| &r.facts) {
         let Fact::BorrowEnd { loan, .. } = ev.fact else { continue };
-        let Some(info) = facts.loans.iter().find(|l| l.loan == loan && l.source == "borrow") else { continue };
+        let Some(info) = facts.loans.iter().find(|l| l.loan == loan && l.source == LoanSource::Borrow) else { continue };
         let Some(start) = ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none()) else { continue };
         let mut pending = vec![start];
         let mut seen = BTreeSet::new();

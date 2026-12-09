@@ -142,19 +142,39 @@ fn call_consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, local
     written_callee_at(tcx, body, at).map(|name| Consumer::Call(name.trim_matches('`').to_owned()))
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum ParamPart {
+    Field(String),
+    Element(u64),
+    LastElement,
+    ElementsRange(u64, u64),
+    ElementsFrom(u64),
+}
+
+impl ParamPart {
+    pub(crate) fn words(&self, style: &dyn Fn(&str) -> String) -> String {
+        match self {
+            ParamPart::Field(name) => format!("field {}", style(name)),
+            ParamPart::Element(offset) => format!("element {offset}"),
+            ParamPart::LastElement => "the last element".to_owned(),
+            ParamPart::ElementsRange(from, last) => format!("elements {from} to {last}"),
+            ParamPart::ElementsFrom(from) => format!("the elements from {from} on"),
+        }
+    }
+}
+
 /// A parameter's value arriving from the caller where the student's
 /// pattern takes it apart (`fn f(P { name, .. }: P)`, `W(w0, ..)`,
 /// `[first, ..]`, `&(x, y)`): the binding, the statement that gives it its
-/// part of the argument, that part in words ("field name", "element 0")
+/// part of the argument, that part ("field name", "element 0")
 /// and how it is bound.
 #[derive(Clone, Debug)]
 pub(crate) struct ParamArrival {
     pub local: Local,
     pub at: Location,
-    /// The part of the argument, outermost last ("field name"), and
-    /// whether the argument is a reference (the part is of the value it
-    /// points to).
-    pub part: Vec<String>,
+    /// The part of the argument, outermost last, and whether the argument
+    /// is a reference (the part is of the value it points to).
+    pub part: Vec<ParamPart>,
     pub through_reference: bool,
     /// `move`, `copy`, `shared` or `mut`.
     pub how: &'static str,
@@ -191,13 +211,13 @@ pub(crate) fn param_arrivals<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: 
             for elem in place.projection.iter() {
                 let words = match elem {
                     ProjectionElem::Field(field, _) => match ty.ty.kind() {
-                        rustc_middle::ty::Adt(def, _) if def.is_struct() => Some(format!("field {}", def.non_enum_variant().fields[field].name)),
-                        _ => Some(format!("field {}", field.index())),
+                        rustc_middle::ty::Adt(def, _) if def.is_struct() => Some(ParamPart::Field(def.non_enum_variant().fields[field].name.to_string())),
+                        _ => Some(ParamPart::Field(field.index().to_string())),
                     },
-                    ProjectionElem::ConstantIndex { offset, from_end: false, .. } => Some(format!("element {offset}")),
-                    ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => Some("the last element".to_owned()),
-                    ProjectionElem::Subslice { from, to, from_end: false } if to > from => Some(format!("elements {from} to {}", to - 1)),
-                    ProjectionElem::Subslice { from, from_end: true, .. } => Some(format!("the elements from {from} on")),
+                    ProjectionElem::ConstantIndex { offset, from_end: false, .. } => Some(ParamPart::Element(offset)),
+                    ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => Some(ParamPart::LastElement),
+                    ProjectionElem::Subslice { from, to, from_end: false } if to > from => Some(ParamPart::ElementsRange(from, to - 1)),
+                    ProjectionElem::Subslice { from, from_end: true, .. } => Some(ParamPart::ElementsFrom(from)),
                     ProjectionElem::Deref => None,
                     // (A part these words can't name: say less, no arrival.)
                     _ => { part.clear(); break; }
@@ -215,13 +235,13 @@ pub(crate) fn param_arrivals<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: 
 /// "field name of the argument the caller passes to f", "field 0 of the
 /// value the caller's reference points to": a parameter's part in words
 /// (`function` as the text names it).
-pub(crate) fn argument_part_words(arrival: &ParamArrival, function: &str) -> String {
+pub(crate) fn argument_part_words(arrival: &ParamArrival, function: &str, style: &dyn Fn(&str) -> String) -> String {
     let root = match (arrival.through_reference, arrival.closure) {
         (true, _) => "the value the caller's reference points to".to_owned(),
         (false, true) => "the argument the closure is called with".to_owned(),
         (false, false) => format!("the argument the caller passes to {function}"),
     };
-    arrival.part.iter().fold(root, |words, p| format!("{p} of {words}"))
+    arrival.part.iter().fold(root, |words, p| format!("{} of {words}", p.words(style)))
 }
 
 /// The outermost function-like macro the student wrote that `span` comes

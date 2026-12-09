@@ -157,7 +157,7 @@ fn holder_only_end_keeps_the_unique_immutable_loan_kind_6607() {
     fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>)
       -> rustc_driver::Compilation {
       visit_fixture(tcx, PATH, "main", |_| {}, |visitor, facts| {
-        let loan = facts.loans.iter().find(|loan| loan.kind == "unique").unwrap();
+        let loan = facts.loans.iter().find(|loan| loan.kind == crate::facts::schema::FactBorrowKind::Unique).unwrap();
         let end = visitor.reference_effects.ends(loan.loan).find(|end| end.release).unwrap();
         let holder = visitor.preprocessed_events.iter().find_map(|(_, event)| match event {
           ExternalEvent::MutableDie { from, to, .. } if from.name() == "f" && to.name() == "r" => Some(from.clone()),

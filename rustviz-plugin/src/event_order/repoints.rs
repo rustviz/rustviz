@@ -195,9 +195,9 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
                     return false;
                 }
                 let Some(loan) = self.loan(end.loan) else { return false };
-                let mutable_origin = loan.kind == "mut"
+                let mutable_origin = loan.kind == crate::facts::schema::FactBorrowKind::Mut
                     || loan.made_through.iter().any(|parent| {
-                        self.loan(*parent).is_some_and(|l| l.kind == "mut")
+                        self.loan(*parent).is_some_and(|l| l.kind == crate::facts::schema::FactBorrowKind::Mut)
                             && ends.iter().any(|end| end.loan == *parent)
                     });
                 mutable_origin

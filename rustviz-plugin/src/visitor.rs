@@ -2817,7 +2817,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let Some(rd) = drop.path.as_ref().and_then(|path| self.raps.place(drop.local, path)) else { continue };
         let ro = rd.rap.clone();
         if facts.residual_drops.iter().any(|current| current.staged.is_none() && current.site == span
-          && current.local == drop.local && current.path == drop.path && current.how != "nothing_to_drop")
+          && current.local == drop.local && current.path == drop.path && current.how != crate::facts::schema::DropHow::NothingToDrop)
         {
           self.note_try_drop(line, ro.clone(), span, false);
         }
@@ -5135,7 +5135,7 @@ pub(crate) struct AssignmentDot {
 
 impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   pub(crate) fn assignment_drops(&self, write: &crate::facts::AssignmentWrite, init: Option<InitBy>,
-    static_place: Option<&ResourceAccessPoint>, arm_drop: Option<&str>) -> Option<Vec<AssignmentDot>> {
+    static_place: Option<&ResourceAccessPoint>, arm_drop: Option<crate::facts::schema::DropHow>) -> Option<Vec<AssignmentDot>> {
     let payload = write.dest.as_ref().is_some_and(|p| p.payload);
     let rap = write.dest.as_ref().and_then(|column| self.write_rap(column)).or_else(|| static_place.cloned())?;
     if !write.runs || write.skipped {
@@ -5148,8 +5148,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     let drop = write.replacing.as_ref()?;
     let how = arm_drop.unwrap_or(drop.how);
-    if arm_drop == Some("nothing_to_drop") { return None; }
-    if payload && write.direct && matches!(rap, ResourceAccessPoint::Owner(_)) && matches!(how, "drops_if_init" | "nothing_to_drop") {
+    if arm_drop == Some(crate::facts::schema::DropHow::NothingToDrop) { return None; }
+    if payload && write.direct && matches!(rap, ResourceAccessPoint::Owner(_)) && matches!(how, crate::facts::schema::DropHow::DropsIfInit | crate::facts::schema::DropHow::NothingToDrop) {
       // The write is already on this very column, with its payload
       // drop (when any) in the title. A second event would duplicate it.
       return None;
@@ -5174,7 +5174,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         other_drops: p.drops_resource && (p.incomplete || p.moved.is_empty() && p.conditional.is_empty()),
       }
     };
-    let conditional = how == "drops_if_init";
+    let conditional = how == crate::facts::schema::DropHow::DropsIfInit;
     let first_assignment = init == Some(InitBy::EarlierIteration) || self.given_by_loop_now(&rap);
     let init = if !conditional {
       None
@@ -5211,7 +5211,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let parts = drop.partial.as_ref().filter(|p| p.drops_resource || !p.moved.is_empty())
       .map(|p| parts_for(p, drop.empty, drop.box_parts, box_payload))
       .or_else(|| write.previous_option.map(|previous_option| ReassignParts { previous_option: Some(previous_option), ..Default::default() }));
-    if how != "nothing_to_drop" || parts.is_some() {
+    if how != crate::facts::schema::DropHow::NothingToDrop || parts.is_some() {
       dots.push(dot(rap, conditional, drop.may_have_moved, parts, payload, drop.contents_gone, drop.flag));
     }
     dots.extend(drop.fields.iter().filter_map(|field| {
@@ -6952,9 +6952,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       self.maybe_moved_by_let_now(rap.name()) || self.moved_by_chain_condition(rap));
     let assign_kind = || match (is_copyable, replacing) {
       (true, _) => PlaceWrite::AssignCopy,
-      (_, Some(drop)) if drop.how == "nothing_to_drop" => PlaceWrite::AssignOverMoved,
-      (_, Some(drop)) if drop.how == "drops_if_init" => PlaceWrite::AssignMaybeMoved { by_cond, flag: drop.flag },
-      (_, Some(drop)) if drop.how == "drops" => PlaceWrite::AssignDropsOld,
+      (_, Some(drop)) if drop.how == crate::facts::schema::DropHow::NothingToDrop => PlaceWrite::AssignOverMoved,
+      (_, Some(drop)) if drop.how == crate::facts::schema::DropHow::DropsIfInit => PlaceWrite::AssignMaybeMoved { by_cond, flag: drop.flag },
+      (_, Some(drop)) if drop.how == crate::facts::schema::DropHow::Drops => PlaceWrite::AssignDropsOld,
       _ => PlaceWrite::AssignOwned,
     };
     let lhs_rty = match lhs_rty {
@@ -7191,7 +7191,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             // Place this lender-side release on each of the loan's MIR
             // edges once the visitor has built the enclosing branches.
             let place = ResourceTy::Index(lhs_rap.clone(), lhs_rap.name().to_owned(), PlaceWrite::Update);
-            let die = if matches!(loan.kind, "mut" | "unique") { Evt::MDie } else { Evt::SDie };
+            let die = if loan.kind.is_exclusive() { Evt::MDie } else { Evt::SDie };
             let id = *self.unique_id;
             self.defer_old_ends = true;
             self.add_ev(ends[0].row, die, to_ro, place, false);
@@ -7312,7 +7312,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 if lhs_rap.is_member() {
                   let slot = crate::facts::EndPlace::new(self.tcx, store.destination, me.clone());
                   if let Some(loan) = self.facts.and_then(|f| f.loans.iter().find(|l| l.loan == *id
-                    && l.kind == "shared" && !store.installed.contains(id))) {
+                    && l.kind == crate::facts::schema::FactBorrowKind::Shared && !store.installed.contains(id))) {
                     for (row, event) in self.preprocessed_events.iter().chain(self.late_old_ends.iter()) {
                       let ExternalEvent::RefDie { id, .. } = event else { continue };
                       if *id < ends_lo { continue; }
@@ -7324,7 +7324,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                       if let Some(end) = ends.next().filter(|_| ends.next().is_none()) {
                         self.drawn_references.ends.insert(*id, vec![end]);
                         self.row_layout.aggregate_titles.insert(*id,
-                          crate::svg_generator::hover_messages::reference_hold_end(&me, &loan.lender, loan.kind));
+                          crate::svg_generator::hover_messages::reference_hold_end(&me, &loan.lender, loan.kind.as_str()));
                       }
                     }
                   }
@@ -8671,11 +8671,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let loan = self.loan_at_span(base.span)?;
       let local = self.bwf.borrow_set.location_map().get(&loan.issue?)?.borrowed_place().local;
       let lender = self.raps.get(&loan.lender)?;
-      (loan.source == "borrow" && loan.implicit && lender.rap.owner_local().or(lender.local) == Some(local))
+      (loan.source == crate::facts::schema::LoanSource::Borrow && loan.implicit && lender.rap.owner_local().or(lender.local) == Some(local))
         .then(|| (loan.line, loan.kind, ResourceTy::Value(lender.rap.clone())))
     };
     if let Some((line, kind, lender)) = indexed_loan() {
-      self.add_ev(line, if kind == "mut" { Evt::MBorrow } else { Evt::SBorrow }, ResourceTy::Anonymous, lender, false);
+      self.add_ev(line, if kind == crate::facts::schema::FactBorrowKind::Mut { Evt::MBorrow } else { Evt::SBorrow }, ResourceTy::Anonymous, lender, false);
     }
     let split = match guard_expr.kind {
       ExprKind::Tup(fields) => Some(fields),
@@ -9231,7 +9231,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             if let Some(rd) = self.borrow_map.get_mut(r.name()) {
               rd.borrow_span = Some(guard_expr.span);
               rd.lender = from.clone();
-              rd.ref_mutability = l.kind == "mut";
+              rd.ref_mutability = l.kind == crate::facts::schema::FactBorrowKind::Mut;
               slot_borrows.insert(*r.hash(), l.line);
               self.ref_var_borrows.insert(guard_expr.span);
               *e = if rd.ref_mutability { Evt::MBorrow } else { Evt::SBorrow };
@@ -13721,11 +13721,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       }
     };
     let active = &bindings[&location];
-    let restrictions = facts.loans.iter().filter(|l| l.runs && l.source == "borrow"
+    let restrictions = facts.loans.iter().filter(|l| l.runs && l.source == crate::facts::schema::LoanSource::Borrow
         && active.contains(&l.loan) && l.loan != loan.loan
         && !(bare_deref(l) && l.made_through.iter().any(|parent| active.contains(parent))));
     let restriction_names = restrictions.clone().map(name).collect();
-    let mutable = loan.kind == "mut";
+    let mutable = loan.kind == crate::facts::schema::FactBorrowKind::Mut;
     let read_only = matches!(&lender, ResourceTy::Value(r) if !r.may_have_interior_mut());
     let title = hover::array_reference_copy(to.name(), element, &name(loan), mutable, read_only, &restriction_names);
     for restriction in restrictions {

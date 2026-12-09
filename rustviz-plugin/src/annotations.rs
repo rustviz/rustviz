@@ -353,7 +353,7 @@ pub fn annotations_of(event: &ExternalEvent, hir: HirId, line: usize) -> Vec<Ann
 /// source row of the fact.
 pub fn fact_effects(body: &rustc_middle::mir::Body<'_>, facts: &BodyFacts) -> Vec<(AnnotationKey, usize)> {
     use EffectKind::*;
-    let loan_kind = |loan: &usize| facts.loans.iter().find(|l| l.loan == *loan).map(|l| l.kind == "mut");
+    let loan_kind = |loan: &usize| facts.loans.iter().find(|l| l.loan == *loan).map(|l| l.kind == crate::facts::schema::FactBorrowKind::Mut);
     let mut out = Vec::new();
     for row in &facts.rows {
         for ev in &row.facts {
@@ -366,7 +366,7 @@ pub fn fact_effects(body: &rustc_middle::mir::Body<'_>, facts: &BodyFacts) -> Ve
                 Fact::Move { path, to, .. } => { push(path, Move); push(to, Init); }
                 Fact::Copy { path, to, .. } => { push(path, Copy); push(to, Init); }
                 Fact::Borrow { lender, kind, holder, .. } => {
-                    let mutable = *kind == "mut";
+                    let mutable = *kind == crate::facts::schema::FactBorrowKind::Mut;
                     push(lender, Lend { mutable });
                     push(holder, Borrow { mutable });
                 }

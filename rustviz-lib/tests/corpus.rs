@@ -66079,7 +66079,9 @@ fn single_intu10_d20_every_note_is_a_sentence() {
                     || w[1].is_uppercase() && STARTERS.iter().any(|s| line.chars().skip(i + 1).collect::<String>().starts_with(&format!("{s} "))));
                 if run_on { found.push(format!("runs together: {line}")); break; }
             }
-            if STARTERS.iter().any(|s| line.contains(&format!(", {s} "))) { found.push(format!("capital after a comma: {line}")); }
+            if STARTERS.iter().any(|s| line.match_indices(&format!(", {s} ")).any(|(i, _)| !(s == &"If" && line[i + 5..].starts_with('/')))) {
+                found.push(format!("capital after a comma: {line}"));
+            }
             // (After a word, not a pattern's `rest @ ..` or a range `0..2`.)
             let doubled = (1..chars.len().saturating_sub(1)).any(|i| chars[i] == '.' && chars[i + 1] == '.'
                 && (chars[i - 1].is_alphabetic() || matches!(chars[i - 1], ')' | '\u{1}')) && chars.get(i + 2).is_none_or(|c| *c != '.'));
@@ -72973,4 +72975,67 @@ fn str3f_c021_inner_call_arg_not_attributed_to_enclosing_macro() {
         assert!(!tips.iter().any(|t| t.contains(forbidden)),
             "{fixture}: false macro attribution `{forbidden}` still present in {tips:#?}");
     }
+}
+
+/// str4 (Layer 3): `break j` moves `j` out of the loop and drops no resource,
+/// while `continue` drops `j`. The old exit post-pass matched English
+/// `contains(" is dropped")` against `"no resource is dropped because its value
+/// was moved out"` and falsely claimed at the closing brace that `j`'s resource
+/// is dropped on every exit.
+#[test]
+fn str4_loop_break_move_does_not_claim_drop() {
+    for fixture in ["loop_break_value_local", "loop_break_join_1296"] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        let false_claim = "where j goes out of scope and its resource is dropped";
+        assert!(
+            !tips.iter().any(|t| t.contains(false_claim)),
+            "{fixture}: falsely claims `j` is dropped on every exit: {tips:#?}"
+        );
+        let true_claim = "No path reaches this closing brace: every pass leaves the loop body through the exits above, where j goes out of scope";
+        assert!(
+            tips.iter().any(|t| t.contains(true_claim)),
+            "{fixture}: missing true loop-end summary `{true_claim}`: {tips:#?}"
+        );
+    }
+}
+
+/// str4 (Layer 5A): deleting `STARTERS`, `code_field_names`, and the
+/// post-bulleting `PANIC_LEG` strip fixes three read-back corruptions:
+/// - `STARTERS` lowercased `If` inside nested arm lists (`"If / If, if / Else / If"`);
+/// - `PANIC_LEG` stripping after bulleting left a stray `"• "` on single-note tooltips;
+/// - `code_field_names` skipped struct field `a` because `"a"` was in its English stop-word list.
+#[test]
+fn str4_no_starters_panic_bullet_or_field_stopword_corruption() {
+    let dead_col = run_with_local_backend("edition2024/progen_1906_2711_37_event_on_dead_column").timeline_panel_string();
+    let dead_tips = timeline_tooltips(&dead_col);
+    assert!(
+        !dead_tips.iter().any(|t| t.contains("If / If, if / Else / If")),
+        "STARTERS lowercased `If` inside path list: {dead_tips:#?}"
+    );
+    assert!(
+        dead_tips.iter().any(|t| t.contains("If / If, If / Else / If and If / Else / Else paths:")),
+        "missing preserved `If` path list: {dead_tips:#?}"
+    );
+
+    let assert_svg = run_with_local_backend("assert_macro_args_817").timeline_panel_string();
+    let assert_tips = timeline_tooltips(&assert_svg);
+    assert!(
+        !assert_tips.iter().any(|t| t == "• s goes out of scope"),
+        "stray bullet on single-note scope end after panic-leg filtering: {assert_tips:#?}"
+    );
+    assert!(
+        assert_tips.iter().any(|t| t == "s goes out of scope"),
+        "missing clean single-note scope end `s goes out of scope`: {assert_tips:#?}"
+    );
+
+    let field_a_svg = run_with_local_backend("temporary_field_moved_out").timeline_panel_string();
+    assert!(
+        !field_a_svg.contains("Move of field a of the value returned by"),
+        "field `a` left unstyled by stop-word list"
+    );
+    assert!(
+        field_a_svg.contains("Move of field &lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;a&lt;/span&gt; of the value returned by"),
+        "missing code-styled field `a`"
+    );
 }

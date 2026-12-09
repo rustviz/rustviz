@@ -376,13 +376,13 @@ pub(crate) fn owner_value_title(
             .filter_map(|&id| table.loan(fn_line, id))
         {
             match loan.source {
-                "borrow" => {
+                crate::facts::schema::LoanSource::Borrow => {
                     lenders.insert(Some(loan.projected.as_ref().map_or_else(
                         || styled_name_html(&loan.lender),
                         hover_messages::projected_place_html,
                     )));
                 }
-                "temporary" => temporary = true,
+                crate::facts::schema::LoanSource::Temporary => temporary = true,
                 _ => {}
             }
         }
@@ -521,7 +521,7 @@ pub(crate) fn display_loan_sources(
         .filter(|&&id| table.loan(function, id).is_none_or(|loan| !loan.is_constant()))
         .map(|&id| {
             let loan = table.loan(function, id)?;
-            if loan.source == "temporary" {
+            if loan.source == crate::facts::schema::LoanSource::Temporary {
                 let local = loan.lender_local?;
                 let suffix = loan.temp_fields.as_deref()?;
                 let root = columns.unique_temp_root(function.body, local)?;
@@ -560,7 +560,7 @@ pub(crate) fn owner_loan_title(
 ) -> (State, String, bool, bool) {
     let name = rap.name();
     let full = State::FullPrivilege { s: LineState::Full };
-    let exclusive = cell.lent.iter().any(|l| matches!(l.kind, "mut" | "unique"));
+    let exclusive = cell.lent.iter().any(|l| l.kind.is_exclusive());
     let mut state = if exclusive {
         State::RevokedPrivilege {
             to: ResourceTy::Anonymous,
@@ -573,7 +573,7 @@ pub(crate) fn owner_loan_title(
     let loans: Vec<_> = cell
         .lent
         .iter()
-        .filter(|l| matches!(l.kind, "mut" | "unique") == exclusive)
+        .filter(|l| l.kind.is_exclusive() == exclusive)
         .collect();
     let borrowed: BTreeSet<_> = loans
         .iter()
@@ -712,8 +712,8 @@ pub(crate) fn owner_loan_title(
         .filter_map(|p| display_place(fn_line, p, None, columns))
         .collect();
     let whole = whole || (!parts.is_empty() && parts.iter().all(|p| p == name));
-    let reserved = loans.iter().any(|l| l.kind == "reserved") && !exclusive;
-    let unique = loans.iter().any(|l| l.kind == "unique");
+    let reserved = loans.iter().any(|l| l.kind == crate::facts::schema::LentKind::Reserved) && !exclusive;
+    let unique = loans.iter().any(|l| l.kind == crate::facts::schema::LentKind::Unique);
     let mut title = if imaginary {
         hover_messages::state_imaginary_borrow(name, exclusive)
     } else if !whole {
@@ -735,15 +735,15 @@ pub(crate) fn owner_loan_title(
     } else if reserved {
         let call = loans
             .iter()
-            .find(|l| l.kind == "reserved")
+            .find(|l| l.kind == crate::facts::schema::LentKind::Reserved)
             .and_then(|l| table.loan(fn_line, l.loan)?.to_call.as_deref());
-        if cell.may_lend || !loans.iter().all(|l| l.kind == "reserved") {
+        if cell.may_lend || !loans.iter().all(|l| l.kind == crate::facts::schema::LentKind::Reserved) {
             format!("The borrow checker restricts changes to {} here. A two-phase mutable borrow can still allow reads before the call starts", styled_name_html(name))
         } else {
             hover_messages::state_reserved(name, call)
         }
     } else if cell.may_lend && exclusive {
-        if loans.iter().all(|l| l.kind == "mut") {
+        if loans.iter().all(|l| l.kind == crate::facts::schema::LentKind::Mut) {
             hover_messages::state_maybe_lent_out(name, false)
         } else {
             hover_messages::state_maybe_exclusive(name, false)
@@ -755,7 +755,7 @@ pub(crate) fn owner_loan_title(
         )
     } else if cell.may_lend {
         hover_messages::state_maybe_shared(name, exact_holder, rap.holds_value(), read_only, false)
-    } else if loans.iter().all(|l| l.kind == "unique") {
+    } else if loans.iter().all(|l| l.kind == crate::facts::schema::LentKind::Unique) {
         hover_messages::state_unique_lent(name, to)
     } else if exclusive && unique {
         format!(
@@ -916,17 +916,17 @@ pub(crate) fn part_loan_state<'a>(
         _ => return None,
     };
     let col = rap.name();
-    let rank = |kind: &str| match kind {
-        "mut" | "unique" => 2,
-        "reserved" => 1,
-        _ => 0,
+    let rank = |kind: crate::facts::schema::LentKind| match kind {
+        crate::facts::schema::LentKind::Mut | crate::facts::schema::LentKind::Unique => 2,
+        crate::facts::schema::LentKind::Reserved => 1,
+        crate::facts::schema::LentKind::Shared => 0,
     };
     let strongest = cell.lent.iter().map(|l| rank(l.kind)).max()?;
     let strongest_loans = || cell.lent.iter().filter(|l| rank(l.kind) == strongest);
     if !strongest_loans().any(|l| table.loan(fn_line, l.loan).is_some_and(|loan| columns.places(fn_line.body, rap).iter().any(|p| loan.part_of.contains(p)))) {
         return None;
     }
-    let mut parts: Vec<(String, &str, Option<String>, bool)> = Vec::new();
+    let mut parts: Vec<(String, crate::facts::schema::LentKind, Option<String>, bool)> = Vec::new();
     let lenders: BTreeSet<&str> = cell
         .lent
         .iter()
@@ -934,7 +934,7 @@ pub(crate) fn part_loan_state<'a>(
         .collect();
     for lent in &cell.lent {
         let loan = table.loan(fn_line, lent.loan)?;
-        let holder = (lent.kind != "reserved"
+        let holder = (lent.kind != crate::facts::schema::LentKind::Reserved
             && lent.holder != *col
             && lent.holder_place.as_ref().and_then(cell_for).is_some_and(|h| h.holds.contains(&lent.loan)))
         .then_some(lent.holder.as_str());
@@ -970,19 +970,20 @@ pub(crate) fn part_loan_state<'a>(
         .iter()
         .all(|l| table.loan(fn_line, l.loan).is_some_and(|i| i.runs));
     let reason = match parts.as_slice() {
-        [(place, kind, Some(h), true)] if !cell.may_lend => hover_messages::part_loan(place, kind, Some(h)),
-        [(place, kind, None, _)] if !cell.may_lend && runs => hover_messages::part_loan(place, kind, None),
-        [(place, kind, ..)] if cell.may_lend && runs => hover_messages::part_loan_maybe(place, kind, holder),
+        [(place, kind, Some(h), true)] if !cell.may_lend => hover_messages::part_loan(place, kind.as_str(), Some(h)),
+        [(place, kind, None, _)] if !cell.may_lend && runs => hover_messages::part_loan(place, kind.as_str(), None),
+        [(place, kind, ..)] if cell.may_lend && runs => hover_messages::part_loan_maybe(place, kind.as_str(), holder),
         _ => {
-            let mut by_kind: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+            let mut by_kind: BTreeMap<crate::facts::schema::LentKind, BTreeSet<String>> = BTreeMap::new();
             for (place, kind, ..) in &parts {
                 by_kind.entry(*kind).or_default().insert(place.clone());
             }
-            let mut groups: Vec<(&str, Vec<String>)> = by_kind
+            let mut groups: Vec<(crate::facts::schema::LentKind, Vec<String>)> = by_kind
                 .into_iter()
                 .map(|(k, v)| (k, v.into_iter().collect()))
                 .collect();
-            groups.sort_by_key(|(k, _)| std::cmp::Reverse(rank(k)));
+            groups.sort_by_key(|(k, _)| std::cmp::Reverse(rank(*k)));
+            let groups: Vec<(&str, Vec<String>)> = groups.into_iter().map(|(k, v)| (k.as_str(), v)).collect();
             hover_messages::part_loans_counted(&groups, holder)
         }
     };
@@ -1151,7 +1152,7 @@ pub(crate) fn reference_segment(
             .any(|(l, _)| cell.maybe_replaced_references.contains(&l.loan));
     let nested = loans
         .iter()
-        .any(|(l, target)| *target == NestedReferent && matches!(l.kind, "mut" | "unique"));
+        .any(|(l, target)| *target == NestedReferent && l.kind.is_exclusive());
     let place_label = |loan| {
         table
             .loan(function, loan)
@@ -1175,7 +1176,7 @@ pub(crate) fn reference_segment(
     if let Some(&(loan, _)) = loans.iter().find(|(_, target)| *target == Ancestor) {
         let Some(place) = place_label(loan.loan) else { return fallback() };
         let place = styled_name_html(place);
-        if matches!(loan.kind, "mut" | "unique") {
+        if loan.kind.is_exclusive() {
             let subject = if may_lend {
                 format!("The borrow checker treats {place} as exclusively borrowed here")
             } else if let Some(h) = holder(loan).filter(|h| direct(loan, h)) {
@@ -1188,7 +1189,7 @@ pub(crate) fn reference_segment(
                 format!("{held}. {subject}, so {styled} can't be used directly while the borrow is live"),
             );
         }
-        if loan.kind == "shared" && !nested {
+        if loan.kind == crate::facts::schema::LentKind::Shared && !nested {
             return (
                 partial,
                 format!("{held}. The borrow of {place} makes {styled} read-only while the borrow is live"),
@@ -1198,13 +1199,13 @@ pub(crate) fn reference_segment(
     let exclusive: Vec<_> = loans
         .iter()
         .filter(|(l, target)| {
-            matches!(l.kind, "mut" | "unique")
+            l.kind.is_exclusive()
                 && !matches!(target, Part | NestedReferent | VariantPayload)
         })
         .collect();
     let binding_shared = loans
         .iter()
-        .any(|(l, target)| l.kind == "shared" && matches!(target, Binding | Coerced));
+        .any(|(l, target)| l.kind == crate::facts::schema::LentKind::Shared && matches!(target, Binding | Coerced));
     if let Some(&&(first, first_target)) = exclusive.first() {
         let is_binding = first_target == Binding;
         let same_target = exclusive.iter().all(|(_, target)| (*target == Binding) == is_binding);
@@ -1219,7 +1220,7 @@ pub(crate) fn reference_segment(
             .flatten();
         let to = match direct_holder {
             Some(h) if h.is_closure() => LentTo::Closure(h.name()),
-            Some(h) if h.is_mutref() && first.kind != "unique" => LentTo::Var(h.name()),
+            Some(h) if h.is_mutref() && first.kind != crate::facts::schema::LentKind::Unique => LentTo::Var(h.name()),
             _ if collection_handoff.is_some() => LentTo::Unknown,
             _ if exclusive.iter().all(|(l, _)| l.iterator.is_some()) => LentTo::LoopIterator,
             _ => LentTo::Unknown,
@@ -1234,7 +1235,7 @@ pub(crate) fn reference_segment(
                 binding_borrowed: extra_binding,
             }
         };
-        let mut title = if exclusive.iter().all(|(l, _)| l.kind == "unique") {
+        let mut title = if exclusive.iter().all(|(l, _)| l.kind == crate::facts::schema::LentKind::Unique) {
             hover_messages::state_unique_lent(name, to)
         } else if !same_target {
             format!("{held}. A live mutable borrow restricts access to the binding or through it")
@@ -1296,7 +1297,7 @@ pub(crate) fn reference_segment(
         }
         return (revoked(), title);
     }
-    if let Some(&(l, target)) = loans.iter().find(|(l, _)| !nested && l.kind == "reserved") {
+    if let Some(&(l, target)) = loans.iter().find(|(l, _)| !nested && l.kind == crate::facts::schema::LentKind::Reserved) {
         let call = table.loan(function, l.loan).and_then(|i| i.to_call.as_deref());
         if matches!(target, Part | Ancestor | NestedReferent) {
             let place = place_label(l.loan).map_or_else(
@@ -1344,7 +1345,7 @@ pub(crate) fn reference_segment(
         }
         return (partial, title);
     }
-    if !nested && loans.iter().any(|(l, target)| l.kind == "shared" && *target == Referent) {
+    if !nested && loans.iter().any(|(l, target)| l.kind == crate::facts::schema::LentKind::Shared && *target == Referent) {
         let title = if may_lend {
             format!("{held}. The borrow checker allows only shared access through {styled} while the borrow may be live")
         } else {
@@ -1355,7 +1356,7 @@ pub(crate) fn reference_segment(
     if !loans.is_empty() {
         let parts: Vec<_> = loans
             .iter()
-            .filter_map(|(l, _)| Some((place_label(l.loan)?.clone(), matches!(l.kind, "mut" | "unique"))))
+            .filter_map(|(l, _)| Some((place_label(l.loan)?.clone(), l.kind.is_exclusive())))
             .collect();
         let kinds = |kind| {
             parts
@@ -1413,7 +1414,7 @@ pub(crate) fn reference_segment(
         };
         let payload = loans
             .iter()
-            .any(|(loan, target)| *target == VariantPayload && matches!(loan.kind, "mut" | "unique"));
+            .any(|(loan, target)| *target == VariantPayload && loan.kind.is_exclusive());
         return if payload {
             (
                 revoked(),
@@ -1614,7 +1615,7 @@ pub(crate) fn partly_moved_cell_title<'a>(
                 .iter()
                 .any(|moved| moved.trim_start_matches('*') == field || covers(field, moved))
                 || retained.iter().any(|(name, cell)| {
-                    name.as_str() == field && cell.lent.iter().all(|l| matches!(l.kind, "shared" | "reserved"))
+                    name.as_str() == field && cell.lent.iter().all(|l| matches!(l.kind, crate::facts::schema::LentKind::Shared | crate::facts::schema::LentKind::Reserved))
                 })
         });
     let mut title = hover_messages::state_table_partly_moved_hedged(
@@ -1756,134 +1757,4 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
             }
         }
     }
-}
-
-/// D20: the one join every single-renderer tooltip goes through. A
-/// tooltip is its notes, one per line (`&lt;br&gt;`); each note is a
-/// sentence:
-/// - it starts with a capital ("the value being prepared …" → "The …");
-/// - in a tooltip of several notes, it ends with a period, so no note runs
-///   into the next;
-/// - a clause continued after a comma starts lowercase ("On this path, the
-///   value …"), except a code identifier in code font or a type name;
-/// - a doubled period ("scope.. Any") is one.
-///
-/// Code spans are left as they are. Applied once to the panel's SVG
-/// (`sentence_tooltips`), so no producer builds its own join.
-pub(crate) fn sentences(tooltip: &str) -> String {
-    const BR: &str = "&lt;br&gt;";
-    // (lfE: each fact once, `tooltip_merge`.)
-    let lines: Vec<String> = super::tooltip_merge::consolidate(super::tooltip_merge::without_panic_legs(tooltip.split(BR).map(str::to_owned).collect()));
-    let notes = lines.iter().filter(|l| !l.trim().is_empty()).count() > 1;
-    lines.iter().map(|line| sentence(line, notes)).collect::<Vec<_>>().join(BR)
-}
-
-/// One note of `sentences`.
-fn sentence(line: &str, terminate: bool) -> String {
-    const SPAN_OPEN: &str = "&lt;span";
-    const SPAN_CLOSE: &str = "&lt;/span&gt;";
-    // (Words a clause starts with that read as a new sentence after a
-    // comma; never a type or variant name such as `String` or `Some`.)
-    const STARTERS: [&str; 14] = ["The", "A", "An", "Any", "If", "On", "This", "Its", "No", "When", "Move", "Copy", "Each", "Nothing"];
-    let lead = line.len() - line.trim_start().len();
-    let (indent, body) = line.split_at(lead);
-    let (bullet, body) = match body.strip_prefix("• ") { Some(rest) => ("• ", rest), None => ("", body) };
-    // The note as plain-text runs and code spans (opaque).
-    let mut parts: Vec<(bool, String)> = Vec::new();
-    let mut rest = body;
-    while let Some(i) = rest.find(SPAN_OPEN) {
-        let Some(j) = rest[i..].find(SPAN_CLOSE).map(|j| i + j + SPAN_CLOSE.len()) else { break };
-        if i > 0 { parts.push((false, rest[..i].to_owned())); }
-        parts.push((true, rest[i..j].to_owned()));
-        rest = &rest[j..];
-    }
-    if !rest.is_empty() { parts.push((false, rest.to_owned())); }
-    for (k, (code, text)) in parts.iter_mut().enumerate() {
-        // (Code font is left as written, also a label set in it whole.)
-        if *code { continue; }
-        // A doubled period (not an ellipsis, not a range `[1..3]`, not a
-        // pattern's rest `P { a, .. }` or `(x, ..)`: a sentence's period
-        // follows a word, cn2).
-        let mut from = 0;
-        while let Some(i) = text[from..].find("..").map(|i| from + i) {
-            let run = text[i..].chars().take_while(|&c| c == '.').count();
-            let after = text[i + run..].chars().next();
-            if run == 2 && after.is_none_or(|c| c == ' ') && !text[..i].ends_with(|c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '(' | '[' | '{' | ',')) {
-                text.replace_range(i..i + 2, ".");
-            }
-            from = i + run.min(2).max(1);
-        }
-        // A clause continued after a comma.
-        for word in STARTERS {
-            let comma = format!(", {word} ");
-            while let Some(i) = text.find(&comma) {
-                let lower = format!(", {}{} ", word[..1].to_lowercase(), &word[1..]);
-                text.replace_range(i..i + comma.len(), &lower);
-            }
-        }
-        // (lfO: a field's name is code, "field `active` of `user1`", as the
-        // producers that style it write it; also a tuple field's index.)
-        *text = code_field_names(text);
-        // The note's first word.
-        if k == 0 {
-            for word in ["the ", "a ", "an "] {
-                if text.starts_with(word) { text.replace_range(0..1, &word[..1].to_uppercase()); break; }
-            }
-        }
-    }
-    let mut out: String = parts.into_iter().map(|(_, t)| t).collect();
-    if terminate {
-        let trimmed = out.trim_end().len();
-        out.truncate(trimmed);
-        // (A parenthesized sentence, "(RustViz draws one pass ….)", is one.)
-        let closed = out.strip_suffix(')').is_some_and(|inner| inner.ends_with(['.', '!', '?']));
-        if !out.is_empty() && !closed && !out.ends_with(['.', '!', '?', ':']) { out.push('.'); }
-    }
-    format!("{indent}{bullet}{out}")
-}
-
-/// lfO: `field NAME` in plain text ("field active of user1", "for field
-/// active, …") with `NAME` (an identifier or a tuple index) set in code
-/// font, as the producers that style it write it.
-fn code_field_names(text: &str) -> String {
-    const WORD: &str = "field ";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find(WORD) {
-        let boundary = rest[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        let after = &rest[i + WORD.len()..];
-        let name_len = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len());
-        let name = &after[..name_len];
-        let named = !name.is_empty() && !matches!(name, "of" | "it" | "its" | "that" | "this" | "is" | "the" | "a" | "an" | "and" | "or" | "in"
-                | "to" | "was" | "has" | "by" | "from" | "with" | "which" | "names" | "values" | "value" | "holds" | "keeps" | "gets" | "stays")
-            && (name.chars().all(|c| c.is_ascii_digit()) || name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
-        let tail = &after[name_len..];
-        let ends = tail.is_empty() || [" of ", ",", " and ", ".", ")", ";", ":"].iter().any(|t| tail.starts_with(t));
-        if boundary && named && ends {
-            out.push_str(&rest[..i + WORD.len()]);
-            out.push_str(&styled_name_html(name));
-            rest = &after[name_len..];
-        } else {
-            out.push_str(&rest[..i + WORD.len()]);
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// D20: `sentences` for every tooltip in a rendered panel.
-pub(crate) fn sentence_tooltips(svg: &str) -> String {
-    const ATTR: &str = "data-tooltip-text=\"";
-    let mut out = String::with_capacity(svg.len());
-    let mut rest = svg;
-    while let Some(i) = rest.find(ATTR) {
-        let start = i + ATTR.len();
-        out.push_str(&rest[..start]);
-        let end = rest[start..].find('"').map_or(rest.len(), |j| start + j);
-        out.push_str(&sentences(&rest[start..end]));
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    out
 }

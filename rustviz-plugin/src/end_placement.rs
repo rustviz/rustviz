@@ -146,7 +146,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let borrowed_place = self.bwf.borrow_set.location_map().get_index(loan)
       .map(|(_, borrow)| borrow.borrowed_place())
       .or_else(|| {
-        if info.source == "caller" {
+        if info.source == crate::facts::schema::LoanSource::Caller {
           return Some(self.tcx.mk_place_deref(Place::from(info.lender_local?)));
         }
         let at = info.issue?;
@@ -164,7 +164,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       Some((loan_kind_word(info)?, place))
     });
     let legacy_release = lender_column.is_some_and(|owner| !owner.is_ref())
-      && (iter.borrows_collection || iter.moves_references) && info.source == "borrow" && release_title.is_some();
+      && (iter.borrows_collection || iter.moves_references) && info.source == crate::facts::schema::LoanSource::Borrow && release_title.is_some();
     if !legacy_release && !collection_stops { return None; }
     // The item template can be retired only when its releases have a
     // replacement. An adapter can carry the collection loan without
@@ -249,7 +249,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         format!(". {holder}'s shared borrow still prevents writes to {place}.")
       }).unwrap_or_default();
       if exhausted {
-        let title = if iter.moves_references || info.source == "caller" {
+        let title = if iter.moves_references || info.source == crate::facts::schema::LoanSource::Caller {
           format!("When the iterator runs out of items, the borrow checker no longer restricts access to {place} through this iterator.")
         } else {
           format!("When the iterator runs out of items, the `for` loop's borrow of {place} ends.{access}{other_borrow}")
@@ -459,8 +459,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       return None;
     }
     let facts = self.body_facts?;
-    let info = facts.loans.iter().find(|info| info.loan == loan && info.kind == "shared" && info.source == "untracked")?;
-    if !info.made_through.iter().any(|parent| facts.loans.iter().any(|l| l.loan == *parent && l.source == "caller")) {
+    let info = facts.loans.iter().find(|info| info.loan == loan && info.kind == crate::facts::schema::FactBorrowKind::Shared && info.source == crate::facts::schema::LoanSource::Untracked)?;
+    if !info.made_through.iter().any(|parent| facts.loans.iter().any(|l| l.loan == *parent && l.source == crate::facts::schema::LoanSource::Caller)) {
       return None;
     }
     let [store] = info.holder_stores.as_slice() else { return None };
@@ -764,7 +764,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // A later overwrite in an arm may have emitted the end of an
           // earlier copy from the caller. The transfer chain names the
           // copied slot and its true edge precedes the fork.
-          let caller_copy = matches!(to, ResourceTy::Caller) && info.source == "caller"
+          let caller_copy = matches!(to, ResourceTy::Caller) && info.source == crate::facts::schema::LoanSource::Caller
             && edge.transfer_paths.iter().any(|path| path.len() > 1 && path.last().is_some_and(|step| self.raps.get(&holder)
               .is_some_and(|binding| from.extract_rap() == Some(&binding.rap) && binding.local.is_some_and(|l| l.index() == step.place.local))))
             && origin.first().and_then(|(id, _)| switches.get(id)).is_some_and(|at|
@@ -831,7 +831,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               };
               if let Some(place) = borrowed_place(info) {
                 ends_before_new_borrow |= facts.loans.iter().any(|other| {
-                  other.kind == "shared" && borrowed_place(other).is_some_and(|shared| {
+                  other.kind == crate::facts::schema::FactBorrowKind::Shared && borrowed_place(other).is_some_and(|shared| {
                     shared.local == place.local && (shared.projection.starts_with(place.projection)
                       || place.projection.starts_with(shared.projection))
                   })
@@ -1759,7 +1759,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let bindings: Vec<_> = patterns.iter().copied().filter(|&(_, local)| {
           facts.binding_loans.get(&local).is_some_and(|inits| inits.values().any(|loans| loans.contains(&loan.loan)))
         }).collect();
-        if loan.source != "borrow" || bindings.is_empty() {
+        if loan.source != crate::facts::schema::LoanSource::Borrow || bindings.is_empty() {
           continue;
         }
         let taken_is_drawn = bindings.iter().any(|(arm, _)| represented.arm_loans.contains(&(id, *arm, loan.loan)));
@@ -1877,7 +1877,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           let to = ResourceTy::Value(lender.clone());
           let id_ev = *self.unique_id;
           *self.unique_id += 1;
-          let event = if loan.kind == "mut" {
+          let event = if loan.kind == crate::facts::schema::FactBorrowKind::Mut {
             ExternalEvent::MutableDie {
               slot: id_ev,
               from: from.clone(),
@@ -1999,7 +1999,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let Some(els) = branches[0].source else { continue };
       path.push((id, 0));
       for loan in facts.loans.iter().filter(|loan| !self.release_owners.releases(loan.loan)) {
-        if loan.source != "borrow" || !loan.holders.iter().any(|h| vars.contains(h)) {
+        if loan.source != crate::facts::schema::LoanSource::Borrow || !loan.holders.iter().any(|h| vars.contains(h)) {
           continue;
         }
         // An inline borrow depicted only by a matched pattern binding
@@ -2064,7 +2064,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             self.end_loans.insert(id, vec![loan.loan]);
             self.drawn_references.ends.insert(id, vec![Boundary { loan: loan.loan, fact: ev, release: true, row: row.line }]);
             let to = ResourceTy::Value(lender.clone());
-            let end = if loan.kind == "mut" {
+            let end = if loan.kind == crate::facts::schema::FactBorrowKind::Mut {
               ExternalEvent::MutableDie { slot: id, from, to, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() }
             } else {
               ExternalEvent::StaticDie { slot: id, from, to, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() }

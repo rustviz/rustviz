@@ -237,6 +237,133 @@ impl BodyBindings {
     }
 }
 
+/// CR72: kind of a MIR body in `BodyFacts`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyKind {
+    Fn,
+    Closure,
+}
+
+/// CR72: ownership/reference kind of a variable in `VarInfo`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum VarKind {
+    Owner,
+    SharedRef,
+    MutRef,
+}
+
+/// CR72: how a closure captures a variable from its enclosing body.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureKind {
+    ByValue,
+    ByRef,
+    ByMutRef,
+    ByUniqueRef,
+}
+
+/// CR72: kind of a displayed column in `ColumnInfo`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnKind {
+    Var,
+    Field,
+    BoxPayload,
+}
+
+/// CR72: provenance of a loan in `LoanInfo`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum LoanSource {
+    Borrow,
+    Caller,
+    Static,
+    Temporary,
+    Untracked,
+}
+
+/// CR72: mutability/uniqueness of a borrow in `LoanInfo`, `HolderStore`, and `Fact::Borrow`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum FactBorrowKind {
+    Shared,
+    Mut,
+    Unique,
+}
+
+impl FactBorrowKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Mut => "mut",
+            Self::Unique => "unique",
+        }
+    }
+
+    pub fn is_exclusive(self) -> bool {
+        matches!(self, Self::Mut | Self::Unique)
+    }
+}
+
+/// CR72: state of a loan restricting a place in `Lent`.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum LentKind {
+    #[default]
+    Shared,
+    Mut,
+    Unique,
+    Reserved,
+}
+
+impl LentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Mut => "mut",
+            Self::Unique => "unique",
+            Self::Reserved => "reserved",
+        }
+    }
+
+    pub fn is_exclusive(self) -> bool {
+        matches!(self, Self::Mut | Self::Unique)
+    }
+}
+
+impl From<FactBorrowKind> for LentKind {
+    fn from(k: FactBorrowKind) -> Self {
+        match k {
+            FactBorrowKind::Shared => Self::Shared,
+            FactBorrowKind::Mut => Self::Mut,
+            FactBorrowKind::Unique => Self::Unique,
+        }
+    }
+}
+
+/// CR72: elaborated drop outcome in `Fact::Drop`, `ReplacementDrop`, `ResidualDrop`, and `DropRecord`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum DropHow {
+    Drops,
+    DropsIfInit,
+    DropsRest,
+    NothingToDrop,
+}
+
+impl DropHow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Drops => "drops",
+            Self::DropsIfInit => "drops_if_init",
+            Self::DropsRest => "drops_rest",
+            Self::NothingToDrop => "nothing_to_drop",
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct BodyFacts {
     /// The MIR result can carry a non-static lifetime back to the caller.
@@ -409,8 +536,8 @@ pub struct BodyFacts {
     pub skipped_closure_returns: BTreeMap<BasicBlock, Option<Location>>,
     /// `main`, `Foo::bar`, `main::{closure#0}`.
     pub func: String,
-    /// "fn" or "closure".
-    pub kind: &'static str,
+    /// `BodyKind::Fn` ("fn") or `BodyKind::Closure` ("closure").
+    pub kind: BodyKind,
     /// For a closure: the body it is defined in.
     pub parent: Option<String>,
     pub first_line: usize,
@@ -672,7 +799,7 @@ pub(crate) struct WriteColumn {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReplacementDrop {
-    pub how: &'static str,
+    pub how: DropHow,
     pub empty: bool,
     pub flag: bool,
     pub may_have_moved: bool,
@@ -685,7 +812,7 @@ pub(crate) struct ReplacementDrop {
     pub partial: Option<PartialDrop>,
     pub fields: Vec<ReplacementField>,
     /// RHS values reaching a shared replacement, sampled after evaluation.
-    pub inputs: Vec<(rustc_span::Span, &'static str)>,
+    pub inputs: Vec<(rustc_span::Span, DropHow)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -699,8 +826,8 @@ pub(crate) struct ReplacementField {
 }
 
 impl ReplacementDrop {
-    pub(crate) fn on_input(&self, site: rustc_span::Span) -> Option<&'static str> {
-        if self.how != "drops_if_init" { return Some(self.how); }
+    pub(crate) fn on_input(&self, site: rustc_span::Span) -> Option<DropHow> {
+        if self.how != DropHow::DropsIfInit { return Some(self.how); }
         let mut kinds = self.inputs.iter().filter(|(span, _)| site.contains(*span)).map(|(_, how)| *how);
         let first = kinds.next()?;
         Some(if kinds.all(|how| first == how) { first } else { self.how })
@@ -1023,13 +1150,13 @@ pub struct VarInfo {
     pub local: usize,
     pub decl_line: usize,
     /// "owner" | "shared_ref" | "mut_ref"
-    pub kind: &'static str,
+    pub kind: VarKind,
     pub copy: bool,
     pub needs_drop: bool,
     pub ty: String,
     /// In a closure body: a captured variable of the enclosing body
     /// ("by_value" | "by_ref" | "by_mut_ref"); None for its own locals.
-    pub capture: Option<&'static str>,
+    pub capture: Option<CaptureKind>,
 }
 
 #[derive(Serialize)]
@@ -1046,7 +1173,7 @@ pub struct ColumnInfo {
     /// The variable it belongs to.
     pub root: String,
     /// "var" | "field" | "box_payload"
-    pub kind: &'static str,
+    pub kind: ColumnKind,
     pub copy: bool,
     pub needs_drop: bool,
     #[serde(skip)]
@@ -1085,7 +1212,7 @@ impl BodyFacts {
     /// cell but shares its Box's drawn column; its owned fields may have
     /// columns of their own.
     pub(crate) fn drawn_column(&self, place: &PlaceId) -> Option<&ColumnInfo> {
-        self.columns.iter().filter(|column| column.kind != "box_payload" && column.place.contains(place))
+        self.columns.iter().filter(|column| column.kind != ColumnKind::BoxPayload && column.place.contains(place))
             .max_by_key(|column| column.place.projection.len())
     }
 }
@@ -1234,7 +1361,7 @@ pub struct LoanInfo {
     ///   conflict with it: a shared reborrow through a shared reference
     ///   (`&*r`, `&r.f`, the auto-ref of `r.len()`), or a borrow of an
     ///   immutable parameter that is never moved.
-    pub source: &'static str,
+    pub source: LoanSource,
     pub line: usize,
     pub col: usize,
     /// The borrowed place as the source writes it (`s`, `p.a`, `v[_]`,
@@ -1277,7 +1404,7 @@ pub struct LoanInfo {
     pub part_of: BTreeSet<PlaceId>,
     /// "shared" | "mut" | "unique" (a closure's unique immutable
     /// capture: the closure may not mutate it, but nobody else may use it)
-    pub kind: &'static str,
+    pub kind: FactBorrowKind,
     /// A two-phase borrow (`v.push(v.len())`: reserved first, activated
     /// at the call).
     pub two_phase: bool,
@@ -1393,7 +1520,7 @@ impl LoanInfo {
     /// lender for it and no borrow of it ends. The one test every renderer
     /// and contract filter uses.
     pub(crate) fn is_constant(&self) -> bool {
-        self.source == "static"
+        self.source == LoanSource::Static
     }
 
     pub(crate) fn target_for(&self, places: &[PlaceId]) -> super::semantics::BorrowTarget {
@@ -1427,7 +1554,7 @@ pub struct Lent {
     /// "shared" | "mut" | "unique" (a closure's unique immutable capture)
     /// | "reserved" (a two-phase `&mut` before its activation: the place
     /// can still be read, as in `v.push(v.len())`).
-    pub kind: &'static str,
+    pub kind: LentKind,
     /// The variable whose value holds the loan on this row (`r`, or `h`
     /// for a field `h.r`; `s` once `let s = r;` ran), or the call / macro
     /// it was passed to.
@@ -1487,7 +1614,7 @@ pub struct ResidualDrop {
     pub local: rustc_middle::mir::Local,
     pub site: rustc_span::Span,
     pub path: Option<String>,
-    pub how: &'static str,
+    pub how: DropHow,
     /// The initialized paths come from assignments and no move can
     /// explain why the drop is conditional.
     pub only_assigned: bool,
@@ -1823,13 +1950,12 @@ impl ScopeDrop {
         matches!(self, Self::Whole | Self::Conditional | Self::Remaining | Self::ByPath)
     }
 
-    pub(super) fn from_how(how: &str) -> Self {
+    pub(super) fn from_how(how: DropHow) -> Self {
         match how {
-            "drops" => Self::Whole,
-            "drops_if_init" => Self::Conditional,
-            "drops_rest" => Self::Remaining,
-            "nothing_to_drop" => Self::Empty,
-            _ => unreachable!("unexpected drop kind {how}"),
+            DropHow::Drops => Self::Whole,
+            DropHow::DropsIfInit => Self::Conditional,
+            DropHow::DropsRest => Self::Remaining,
+            DropHow::NothingToDrop => Self::Empty,
         }
     }
 }
@@ -2214,7 +2340,7 @@ pub struct HolderStore {
     #[serde(flatten)]
     pub place: EndPlace,
     pub occurrence: Occurrence,
-    pub kind: &'static str,
+    pub kind: FactBorrowKind,
     /// Every reaching source of the stored reference was identified.
     pub complete: bool,
 }
@@ -2429,7 +2555,7 @@ pub enum Fact {
     /// argument), `<return>`, or `<temp>`.
     Move { path: String, to: String, in_macro: Option<String> },
     Copy { path: String, to: String, in_macro: Option<String> },
-    Borrow { loan: usize, lender: String, kind: &'static str, holder: String },
+    Borrow { loan: usize, lender: String, kind: FactBorrowKind, holder: String },
     /// The loan is no longer in scope for rustc's borrowck after this
     /// row, on the CFG edge to `to_line` (the next row of that path, past
     /// temporaries' drops) at source column `to_col` (one event per edge:
@@ -2473,7 +2599,7 @@ pub enum Fact {
     /// this drop (its MIR span is the scope's `}`); `also_on_exits`: rows
     /// of exits sharing this MIR drop. Each exit that drops a value has
     /// its own event with the arm and drop kind for that path.
-    Drop { path: String, how: &'static str, at_reassign: bool, early_exit: Option<usize>, also_on_exits: Vec<usize> },
+    Drop { path: String, how: DropHow, at_reassign: bool, early_exit: Option<usize>, also_on_exits: Vec<usize> },
     /// `StorageDead` of a variable with nothing to drop.
     ScopeEnd { path: String, note: &'static str },
     /// A temporary holding a value that needs drop is dropped. `extended`:

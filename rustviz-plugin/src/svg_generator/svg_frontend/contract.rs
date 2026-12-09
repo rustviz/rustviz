@@ -504,16 +504,16 @@ pub(crate) fn take() -> Option<serde_json::Value> {
             let modeled = out.identity.iter().any(|i| i.body == ix.body_name);
             for (row, ev) in &ix.drops {
                 use crate::facts::draw_model::{EffectId, EffectSlot, EffectKind};
-                use crate::facts::schema::TempValue;
+                use crate::facts::schema::{DropHow, TempValue};
                 let (label, how, slot) = match &ev.fact {
                     Fact::Drop { path, how, .. } => (crate::expr_visitor_utils::display_text(path), *how, ev.place.clone()),
                     Fact::TempDrop { place, what, remainder, .. } => (format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), match remainder.value {
-                        TempValue::Whole => "drops", TempValue::Remaining => "drops_rest",
-                        TempValue::Conditional => "drops_if_init", TempValue::Empty => "nothing_to_drop",
+                        TempValue::Whole => DropHow::Drops, TempValue::Remaining => DropHow::DropsRest,
+                        TempValue::Conditional => DropHow::DropsIfInit, TempValue::Empty => DropHow::NothingToDrop,
                     }, Some(place.clone())),
                     _ => continue,
                 };
-                let no_op = how == "nothing_to_drop";
+                let no_op = how == DropHow::NothingToDrop;
                 let route = if ev.drop_route == crate::facts::schema::DropRoute::Unwind { "unwind" } else { "normal" };
                 let effect = EffectId { body: crate::facts::draw_model::BodyId::new(ix.def_id, ix.body_name.clone()), occurrence: ev.occurrence,
                     slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role: if matches!(ev.fact, Fact::TempDrop { .. }) { EffectKind::TempDrop } else { EffectKind::Drop } };
@@ -528,7 +528,7 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                 // (F8, D46.3: a closure body's drop stated in the enclosing
                 // body, on the closure expression's row: checked there.)
                 let homed = (!modeled && !no_op && !optional).then(|| out.drop_targets.get(&effect).cloned()).flatten();
-                let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how, route, if homed.is_some() { "" } else { &label }, ""]));
+                let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how.as_str(), route, if homed.is_some() { "" } else { &label }, ""]));
                 let targets = homed.as_ref().map(|(var, line, home)| FoldTarget { var: var.clone(), line: Some(*line), facts: required.iter().cloned().collect(), mark: None, home: home.clone() }).into_iter().collect();
                 let no_home = homed.is_none() && out.no_home_drops.contains(&effect);
                 let disposition = if no_op { "proven_no_op".to_owned() } else if not_runtime { "exempt:not_runtime".to_owned() }
@@ -798,9 +798,9 @@ fn part_words(path: &str) -> String {
 /// a constant or a temporary (`LoanInfo.source`).
 fn lender_words(info: &LoanInfo) -> String {
     match info.source {
-        "caller" => "<caller>".to_owned(),
-        "static" => "<static>".to_owned(),
-        "temporary" => "<temporary>".to_owned(),
+        crate::facts::schema::LoanSource::Caller => "<caller>".to_owned(),
+        crate::facts::schema::LoanSource::Static => "<static>".to_owned(),
+        crate::facts::schema::LoanSource::Temporary => "<temporary>".to_owned(),
         _ => crate::expr_visitor_utils::display_text(&root_of(&info.lender)),
     }
 }
@@ -1308,13 +1308,13 @@ pub(super) fn dot(
                     let kind = "dot:reassign";
                     m.kinds.push(kind);
                     m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
-                    let hows: Vec<&'static str> = facts.iter().filter_map(|(f, _, _)| match f { Fact::Drop { path, how, at_reassign: true, .. } if *path == name || is_part_of(path, &name) => Some(*how), _ => None }).collect();
-                    let drop = hows.iter().find(|h| **h != "nothing_to_drop").or(hows.first()).copied();
+                    let hows: Vec<crate::facts::schema::DropHow> = facts.iter().filter_map(|(f, _, _)| match f { Fact::Drop { path, how, at_reassign: true, .. } if *path == name || is_part_of(path, &name) => Some(*how), _ => None }).collect();
+                    let drop = hows.iter().find(|h| **h != crate::facts::schema::DropHow::NothingToDrop).or(hows.first()).copied();
                     if k.needs_drop && !k.reference {
                         match drop {
                             Some(how) => {
-                                m.required.push(req("REASSIGN.R2", kind, "dropped", &[how]));
-                                if how == "nothing_to_drop" { m.forbidden.push(req("REASSIGN.F2", kind, "prev_dropped", &[])); }
+                                m.required.push(req("REASSIGN.R2", kind, "dropped", &[how.as_str()]));
+                                if how == crate::facts::schema::DropHow::NothingToDrop { m.forbidden.push(req("REASSIGN.F2", kind, "prev_dropped", &[])); }
                             }
                             None => m.info.push("REASSIGN.R2: no drop fact at the reassignment".to_owned()),
                         }
@@ -1438,7 +1438,7 @@ pub(super) fn dot(
                 let kind = "dot:borrow";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 // (A closure's unique capture excludes other code, as `mut` does: E0501.)
-                let exclusive = crate::facts::semantics::LoanKind::from_fact(lk).exclusive();
+                let exclusive = crate::facts::semantics::LoanKind::from(*lk).exclusive();
                 let lk = if exclusive { "mut" } else { "shared" };
                 if *holder == name {
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
@@ -1522,10 +1522,10 @@ pub(super) fn dot(
                 // (Of several drops on the row, one per path, a dot states
                 // the one that drops something; a field is dropped whole
                 // with its variable.)
-                let drops_something = facts.iter().any(|(f, _, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == &name || whole(p)) && *h != "nothing_to_drop"));
-                let how = if whole(path) && *how != "nothing_to_drop" { "drops" } else { how };
-                if k.needs_drop && !k.reference && (how != "nothing_to_drop" || !drops_something) {
-                    m.required.push(req("DROP.R2", kind, "dropped", &[how]));
+                let drops_something = facts.iter().any(|(f, _, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == &name || whole(p)) && *h != crate::facts::schema::DropHow::NothingToDrop));
+                let how = if whole(path) && *how != crate::facts::schema::DropHow::NothingToDrop { crate::facts::schema::DropHow::Drops } else { *how };
+                if k.needs_drop && !k.reference && (how != crate::facts::schema::DropHow::NothingToDrop || !drops_something) {
+                    m.required.push(req("DROP.R2", kind, "dropped", &[how.as_str()]));
                 }
                 // D10: an exit path's drop on a line that goes on (the
                 // column isn't divided there), or a row with several exits.
@@ -1559,7 +1559,7 @@ pub(super) fn dot(
         .flat_map(|(_, end)| {
             let mut allowed = Vec::new();
             // (The renderer's own path qualifier for this end, G3.)
-            let qualifier = super::on_end_path(ctx.body, ctx.table, end, m.line, "");
+            let (qualifier, _) = super::on_end_path(ctx.body, ctx.table, end, m.line, "");
             if !qualifier.is_empty() { allowed.push(qualifier); }
             if let Some(info) = ctx.table.loan(ctx.body.function, end.loan) {
                 // A qualifier identifies the resolved borrowed place, not
@@ -2697,6 +2697,33 @@ pub(super) fn retarget_drops(var: &str, from: usize, to: &dyn Fn(&crate::facts::
     });
 }
 
+/// S4: when an unreachable loop closing-brace dot (`from`) has all of its
+/// exit clauses stated on the exits above (`keep.is_empty()` and `!was_dropped`),
+/// move any stale `DROP.R2` requirement attached to the closing brace onto the
+/// exit drop dot (`to_line`) that actually drops the binding.
+pub(super) fn retarget_unreachable_brace_drop(var: &str, from: usize, to_line: usize) {
+    if !enabled() || from == to_line { return; }
+    let var = crate::expr_visitor_utils::display_text(var);
+    OUT.with(|cell| {
+        let mut out = cell.borrow_mut();
+        let mut moved = Vec::new();
+        for m in out.marks.iter_mut().filter(|m| m.elem == rv_attrs::DOT && m.var == var && m.line == from) {
+            let mut rest = Vec::with_capacity(m.required.len());
+            for q in m.required.drain(..) {
+                if q.rule == "DROP.R2" { moved.push(q); } else { rest.push(q); }
+            }
+            m.required = rest;
+        }
+        if moved.is_empty() { return; }
+        for m in out.marks.iter_mut().filter(|m| m.elem == rv_attrs::DOT && m.var == var && m.line == to_line && m.kinds.contains(&"dot:drop")) {
+            for q in &moved {
+                if !m.required.contains(q) { m.required.push(q.clone()); }
+            }
+            m.required.sort();
+        }
+    });
+}
+
 /// D46: a note with no column beside it went to `home`.
 pub(super) fn note_home(fn_line: usize, kind: &'static str, home: Home) {
     if enabled() { OUT.with(|cell| cell.borrow_mut().note_homes.push((fn_line, kind, home))); }
@@ -2722,16 +2749,16 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
     }) else { return };
     for drop in &body.model.drop_records {
         let target = OUT.with(|cell| cell.borrow().drop_targets.get(&drop.id).cloned());
-        let no_op = drop.how == "nothing_to_drop";
+        let no_op = drop.how == crate::facts::schema::DropHow::NothingToDrop;
         let route = if drop.route == crate::facts::schema::DropRoute::Unwind { "unwind" } else { "normal" };
         let label = if drop.scope.is_some() || body.teaching.guard_drops.contains_key(&drop.id.occurrence.at) { "".to_owned() }
             else { crate::expr_visitor_utils::display_text(&drop.label).split_whitespace().collect::<Vec<_>>().join(" ") };
         // A scope fold states its refined outcome. Moving a no-glue field
         // can leave the raw fact partial while every droppable field remains.
         let how = drop.scope.as_ref().map_or(drop.how, |end| match end.effect {
-            crate::facts::schema::ScopeDrop::Whole => "drops",
-            crate::facts::schema::ScopeDrop::Remaining => "drops_rest",
-            crate::facts::schema::ScopeDrop::Conditional | crate::facts::schema::ScopeDrop::ByPath => "drops_if_init",
+            crate::facts::schema::ScopeDrop::Whole => crate::facts::schema::DropHow::Drops,
+            crate::facts::schema::ScopeDrop::Remaining => crate::facts::schema::DropHow::DropsRest,
+            crate::facts::schema::ScopeDrop::Conditional | crate::facts::schema::ScopeDrop::ByPath => crate::facts::schema::DropHow::DropsIfInit,
             _ => drop.how,
         });
         // D41: a drop only an unwind reaches is an optional note, off by
@@ -2742,7 +2769,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             .is_some_and(|(_, panics, checked)| *panics && checked.is_none());
         let optional = drop.route == crate::facts::schema::DropRoute::Unwind && !written_panic && !super::single::unwind_notes();
         let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome",
-            &[how, route, &label, if drop.frees_box { "box" } else { "" }]));
+            &[how.as_str(), route, &label, if drop.frees_box { "box" } else { "" }]));
         let targets = target.as_ref().map(|(var, line, home)| FoldTarget {
             var: var.clone(), line: Some(*line), facts: required.iter().cloned().collect(), mark: None, home: home.clone(),
         }).into_iter().collect();
