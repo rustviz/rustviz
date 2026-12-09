@@ -2587,6 +2587,12 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                                             rhs.kind,
                                             ExprKind::Path(QPath::Resolved(_, rp)) if matches!(rp.res, Res::Local(_))
                                         );
+                                        // (#1068, cx-rv3-smallx probe: lifted, `r = q` and the
+                                        // loop forms draw r's lane on the path that falls
+                                        // through a failed guard or condition as "a shared
+                                        // reference to s" alone, where r can still hold its
+                                        // old reference; the `r = &s` forms drawn today print
+                                        // the same, a follow-up. Kept until that is fixed.)
                                         if self.in_loop || rhs_is_ref_var {
                                             let name = self.tcx.hir_name(id).to_string();
                                             let line = span_to_line(&e.span, &self.tcx);
