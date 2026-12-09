@@ -1637,19 +1637,8 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
     /// The flag means the value is inside a vector element. Its fields
     /// aren't fields of the column that owns the vector.
     fn destination(&self, place: Place<'tcx>, loc: Location, depth: usize) -> (String, bool, Option<Place<'tcx>>) {
-        let (name, element, dest, _) = self.destination_part(place, loc, depth, None, false);
+        let (name, element, dest, _, _) = self.destination_part(place, loc, depth, None, false);
         (name, element, dest)
-    }
-
-    /// The holder a loan's reference goes to as it is taken: `destination`,
-    /// where a part of a temporary aggregate goes only where that field goes
-    /// (`let (a, b) = (&x, &y)`: a, not `a.0`; `match (&mut x, y)`: the
-    /// match, not the binding of another field).
-    fn holder_name(&self, place: Place<'tcx>, loc: Location) -> String {
-        match self.destination_part(place, loc, 0, None, true) {
-            (name, true, ..) if name == "<temp>" => "<temporary Vec>".into(),
-            (name, ..) => name,
-        }
     }
 
     /// `destination` of one field `part` of a temporary aggregate (the
@@ -1657,15 +1646,90 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
     /// temporary (`c = move (_t.1)` for a loan in `_t.0`) is not where this
     /// part goes. The flag says the use took exactly this field, so the
     /// name is the part's own (`c`, not `c.0`).
-    fn destination_part(&self, place: Place<'tcx>, loc: Location, depth: usize, part: Option<rustc_abi::FieldIdx>, holder: bool) -> (String, bool, Option<Place<'tcx>>, bool) {
+    /// When a temporary borrow feeds an implicit autoderef (`Deref::deref` / `DerefMut::deref_mut`)
+    /// generated for a method call (`self.a.iter_mut()`, `s.trim()`, `grid.iter()`),
+    /// advance to that consuming MIR `Call` location using MIR dataflow and the enclosing
+    /// `ExprKind::MethodCall` `HirId`.
+    fn resolve_autoderef_call(&self, at: Location, func: &Operand<'tcx>, dest: Place<'tcx>) -> Location {
+        if super::draw_model::occurrence_protocol(self.tcx, self.body, at) != Some("deref")
+            || super::draw_model::call_protocol(self.tcx, func) != Some("deref")
+        {
+            return at;
+        }
+        let hid = rustc_utils::BodyExt::location_to_hir_id(self.body, at);
+        // An explicit `*x` is a written dereference, not an implicit autoderef.
+        if matches!(self.tcx.hir_node(hid), rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Unary(rustc_hir::UnOp::Deref, _))) {
+            return at;
+        }
+        let method_hid = match self.tcx.hir_node(hid) {
+            rustc_hir::Node::Expr(e) if !e.span.from_expansion() && matches!(e.kind, rustc_hir::ExprKind::MethodCall(..)) => Some(hid),
+            _ => match self.tcx.parent_hir_node(hid) {
+                rustc_hir::Node::Expr(e)
+                    if !e.span.from_expansion()
+                        && matches!(e.kind, rustc_hir::ExprKind::MethodCall(_, receiver, ..) if receiver.hir_id == hid) =>
+                {
+                    Some(e.hir_id)
+                }
+                _ => None,
+            },
+        };
+        let Some(method_hid) = method_hid else { return at; };
+        let mut cur_local = dest.local;
+        let mut cur_at = at;
+        for _ in 0..8 {
+            let prev_local = cur_local;
+            let mut next: Option<(Location, bool, Local)> = None;
+            for (bb, data) in self.body.basic_blocks.iter_enumerated() {
+                if data.is_cleanup { continue; }
+                for st in &data.statements {
+                    if let StatementKind::Assign(a) = &st.kind {
+                        let uses_cur = match &a.1 {
+                            Rvalue::Use(Operand::Move(p) | Operand::Copy(p))
+                            | Rvalue::Ref(_, _, p)
+                            | Rvalue::Cast(_, Operand::Move(p) | Operand::Copy(p), _) => p.local == cur_local,
+                            _ => false,
+                        };
+                        if uses_cur && a.0.projection.is_empty() && !self.body.local_decls[a.0.local].is_user_variable() {
+                            cur_local = a.0.local;
+                        }
+                    }
+                }
+                if let TerminatorKind::Call { args, func: next_func, destination: next_dest, .. } = &data.terminator().kind {
+                    let next_at = Location { block: bb, statement_index: data.statements.len() };
+                    if next_at != cur_at
+                        && args.iter().any(|a| matches!(&a.node, Operand::Move(p) | Operand::Copy(p) if p.local == cur_local))
+                    {
+                        let is_deref = super::draw_model::call_protocol(self.tcx, next_func) == Some("deref");
+                        let next_hid = rustc_utils::BodyExt::location_to_hir_id(self.body, next_at);
+                        if !is_deref && next_hid == method_hid {
+                            return next_at;
+                        }
+                        if is_deref {
+                            next = Some((next_at, true, next_dest.local));
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some((next_at, true, next_local)) = next {
+                cur_at = next_at;
+                cur_local = next_local;
+            } else if cur_local == prev_local {
+                break;
+            }
+        }
+        at
+    }
+
+    fn destination_part(&self, place: Place<'tcx>, loc: Location, depth: usize, part: Option<rustc_abi::FieldIdx>, holder: bool) -> (String, bool, Option<Place<'tcx>>, bool, FactDest) {
         if let Some(n) = self.name(place) {
-            return (n, false, Some(place), false);
+            return (n, false, Some(place), false, FactDest::Place(PlaceId::new(self.tcx, place)));
         }
         if place.local == RETURN_PLACE {
-            return ("<return>".into(), false, None, false);
+            return ("<return>".into(), false, None, false, FactDest::Return);
         }
         if depth > 6 || !place.projection.is_empty() {
-            return ("<temp>".into(), false, None, false);
+            return ("<temp>".into(), false, None, false, FactDest::Temporary(PlaceId::new(self.tcx, place)));
         }
         // A MIR temporary is assigned once and used once: follow it to
         // that use (whatever the rows in between).
@@ -1680,7 +1744,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         let scrutinee = (single && part.is_some()).then(|| self.body.basic_blocks.iter().flat_map(|data| &data.statements)
             .find(|st| matches!(&st.kind, StatementKind::PlaceMention(p) if p.as_local() == Some(tmp)))
             .and_then(|st| self.scrutinee_holder(st.source_info.span))).flatten();
-        let mut best = None;
+        let mut best: Option<(String, bool, Option<Place<'tcx>>, FactDest)> = None;
         let mut took_part = false;
         for &bb in self.body.basic_blocks.reverse_postorder() {
             let data = &self.body.basic_blocks[bb];
@@ -1722,8 +1786,8 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     if let Some((f, exact)) = field_read(o) {
                         if f != part || !self.runs.contains(&bb) { continue; }
                         if exact && best.is_none() {
-                            let (d, element, dest) = self.destination(*lhs, here, depth + 1);
-                            best = Some((d, element, dest));
+                            let (d, element, dest, _, fact_dest) = self.destination_part(*lhs, here, depth + 1, None, false);
+                            best = Some((d, element, dest, fact_dest));
                             took_part = true;
                             continue;
                         }
@@ -1737,7 +1801,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     _ => false,
                 };
                 if operand {
-                    best = Some(("<operand>".into(), false, None));
+                    best = Some(("<operand>".into(), false, None, FactDest::Operand(here)));
                     continue;
                 }
                 let field = match rv {
@@ -1762,8 +1826,8 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     .find(|st| matches!(&st.kind, StatementKind::PlaceMention(p) if p.as_local() == Some(tmp)))
                     .and_then(|st| self.scrutinee_holder(st.source_info.span));
                 if single && matches!(rv, Rvalue::Ref(..)) && !self.reaches_without_branch(loc, here) && self.row_of(here) != self.row_of(loc) {
-                    if let Some(construct) = construct() {
-                        if best.is_none() { best = Some((construct.into(), false, None)); }
+                    if let Some((construct_name, kind)) = construct() {
+                        if best.is_none() { best = Some((construct_name.into(), false, None, FactDest::Scrutinee(kind))); }
                         continue;
                     }
                 }
@@ -1777,17 +1841,18 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 if matches!(rv, Rvalue::Aggregate(k, _) if matches!(**k, AggregateKind::Array(_))) {
                     if let Some(&(call, result)) = self.vec_results.get(&st.source_info.span.ctxt().outer_expn()) {
                         return if self.row_of(loc) == self.row_of(call) && !self.replaces_after_call(call) && self.reaches_without_branch(loc, here) {
-                            let (name, _, dest) = self.destination(result, call, depth + 1);
-                            (name, true, dest, false)
+                            let (name, _, dest, _, fact_dest) = self.destination_part(result, call, depth + 1, None, false);
+                            let fact_dest = if dest.is_none() && name == "<temp>" { FactDest::Operand(call) } else { fact_dest };
+                            (name, true, dest, false, fact_dest)
                         } else {
-                            ("<temp>".into(), false, None, false)
+                            ("<temp>".into(), false, None, false, FactDest::Temporary(PlaceId::new(self.tcx, place)))
                         };
                     }
                 }
                 let tuple_member = field.filter(|(k, _)| matches!(k, AggregateKind::Tuple | AggregateKind::Adt(..))).map(|(_, f)| f);
-                let (d, element, dest, inner_took) = self.destination_part(*lhs, here, depth + 1, tuple_member, holder);
+                let (d, element, dest, inner_took, inner_fact_dest) = self.destination_part(*lhs, here, depth + 1, tuple_member, holder);
                 if inner_took {
-                    best = Some((d, element, dest));
+                    best = Some((d, element, dest, inner_fact_dest));
                     continue;
                 }
                 let closure = matches!(rv, Rvalue::Aggregate(k, _) if matches!(**k, AggregateKind::Closure(..)));
@@ -1796,6 +1861,22 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     dest.and_then(|p| direct_holders::operand_place(self.tcx, self.body, p, kind, field))
                 } else {
                     dest
+                };
+                let fact_dest = if closure {
+                    match inner_fact_dest {
+                        FactDest::Call(at) => FactDest::ClosureCall(at),
+                        FactDest::Place(p) => FactDest::ClosurePlace(p),
+                        other => other,
+                    }
+                } else if member.is_some() {
+                    match dest {
+                        Some(p) => FactDest::Place(PlaceId::new(self.tcx, p)),
+                        None if !holder && matches!(inner_fact_dest, FactDest::Place(_)) =>
+                            FactDest::Temporary(PlaceId::new(self.tcx, place)),
+                        None => inner_fact_dest,
+                    }
+                } else {
+                    inner_fact_dest
                 };
                 let name = match field {
                     _ if closure => format!("closure {d}"),
@@ -1823,7 +1904,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     }
                     _ => d,
                 };
-                best = Some((name, element, dest));
+                best = Some((name, element, dest, fact_dest));
             }
             if let TerminatorKind::Call { args, fn_span, func, destination, .. } = &data.terminator().kind {
                 if best.is_none() && args.iter().any(|a| matches!(&a.node, Operand::Move(p) | Operand::Copy(p) if p.local == tmp)) {
@@ -1837,46 +1918,48 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                         let count = args.get(1).and_then(|a| a.node.constant()).and_then(|c|
                             c.const_.try_eval_target_usize(self.tcx, self.body.typing_env(self.tcx)));
                         if repeat && (count.is_none_or(|n| n == 0) || self.row_of(loc) != self.row_of(at) || self.replaces_after_call(at) || !self.reaches_without_branch(loc, at)) {
-                            ("<temp>".into(), false, None)
+                            ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place)))
                         } else {
-                            let (name, _, dest) = self.destination(*destination, at, depth + 1);
-                            (name, true, dest)
+                            let (name, _, dest, _, fact_dest) = self.destination_part(*destination, at, depth + 1, None, false);
+                            let fact_dest = if dest.is_none() && name == "<temp>" { FactDest::Operand(at) } else { fact_dest };
+                            (name, true, dest, fact_dest)
                         }
                     } else {
-                        (format!("{}()", self.call_name(*fn_span, func, at)), false, None)
+                        let call_at = self.resolve_autoderef_call(at, func, *destination);
+                        (format!("{}()", self.call_name(*fn_span, func, at)), false, None, FactDest::Call(call_at))
                     });
                 }
             }
         }
         // (A part of a `match`'s scrutinee no one binding takes as it is:
         // the match holds it, whatever one arm binds.)
-        if let Some(construct) = scrutinee.filter(|_| !took_part) {
-            return (construct.into(), false, None, false);
+        if let Some((construct_name, kind)) = scrutinee.filter(|_| !took_part) {
+            return (construct_name.into(), false, None, false, FactDest::Scrutinee(kind));
         }
-        let (name, element, dest) = best.unwrap_or_else(|| ("<temp>".into(), false, None));
-        (name, element, dest, took_part)
+        let (name, element, dest, fact_dest) = best.unwrap_or_else(|| ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place))));
+        (name, element, dest, took_part, fact_dest)
     }
 
     /// The written construct whose scrutinee an expression is, as a holder
     /// token the renderer words (`holder_text`): a `match`, an `if let`, a
     /// `while let`. None for any other (a `let` statement's pattern, a
     /// desugaring).
-    fn scrutinee_holder(&self, span: rustc_span::Span) -> Option<&'static str> {
+    fn scrutinee_holder(&self, span: rustc_span::Span) -> Option<(&'static str, ScrutineeKind)> {
         if span.from_expansion() || span.desugaring_kind().is_some() { return None; }
         let tcx = self.tcx;
         let mut found = None;
-        struct Find<'a, 'tcx> { tcx: TyCtxt<'tcx>, span: rustc_span::Span, found: &'a mut Option<&'static str> }
+        struct Find<'a, 'tcx> { tcx: TyCtxt<'tcx>, span: rustc_span::Span, found: &'a mut Option<(&'static str, ScrutineeKind)> }
         impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Find<'_, 'tcx> {
             type NestedFilter = rustc_middle::hir::nested_filter::OnlyBodies;
             fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
             fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
                 use rustc_hir::{ExprKind, MatchSource};
                 match e.kind {
-                    ExprKind::Match(scrutinee, _, MatchSource::Normal) if scrutinee.span == self.span => *self.found = Some("<match>"),
+                    ExprKind::Match(scrutinee, _, MatchSource::Normal) if scrutinee.span == self.span => *self.found = Some(("<match>", ScrutineeKind::Match)),
                     ExprKind::Let(l) if l.init.span == self.span => {
                         let looped = self.tcx.hir_parent_iter(e.hir_id).take(4).any(|(_, n)| matches!(n,
                             rustc_hir::Node::Expr(rustc_hir::Expr { kind: ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _), .. })));
-                        *self.found = Some(if looped { "<while let>" } else { "<if let>" });
+                        *self.found = Some(if looped { ("<while let>", ScrutineeKind::WhileLet) } else { ("<if let>", ScrutineeKind::IfLet) });
                     }
                     _ => {}
                 }
@@ -1935,9 +2018,17 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         event.1.place = Some(PlaceId::new(self.tcx, place));
         if matches!(event.1.fact, Fact::Move { .. } | Fact::Copy { .. }) {
             if let Some(StatementKind::Assign(a)) = self.body[l.block].statements.get(l.statement_index).map(|s| &s.kind) {
-                if !matches!(a.1, Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..)) {
-                    event.1.destination = self.destination(a.0, l, 0).2.map(|p| PlaceId::new(self.tcx, p));
+                if matches!(a.1, Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..)) {
+                    event.1.dest = Some(FactDest::Operand(l));
+                } else {
+                    let (_, _, dest_place, _, fact_dest) = self.destination_part(a.0, l, 0, None, false);
+                    event.1.destination = dest_place.map(|p| PlaceId::new(self.tcx, p));
+                    event.1.dest = Some(fact_dest);
                 }
+            } else if l.statement_index == self.body[l.block].statements.len()
+                && matches!(self.body[l.block].terminator().kind, TerminatorKind::Call { .. })
+            {
+                event.1.dest = Some(FactDest::Call(l));
             }
         }
         event
@@ -1951,7 +2042,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { destination: None, loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -3247,13 +3338,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let two_phase = two_phase && !matches!(bd.activation_location(), TwoPhaseActivation::NotTwoPhase);
         let bp = bd.borrowed_place();
         let in_macro = cx.macro_at(*loc);
-        let mut direct = cx.holder_name(bd.assigned_place(), *loc);
+        let (mut direct, direct_elem, direct_place, _, mut direct_dest) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
+        if direct_elem && direct == "<temp>" {
+            direct = "<temporary Vec>".into();
+        }
         if direct.starts_with('<') {
             if let Some(m) = &in_macro {
                 direct = format!("{}()", m);
+                direct_dest = FactDest::Macro(*loc);
             }
         }
-        let initial_holder = cx.destination_part(bd.assigned_place(), *loc, 0, None, true).2.map(|p| PlaceId::new(tcx, p));
+        let initial_holder = direct_place.map(|p| PlaceId::new(tcx, p));
         let mut holders: BTreeSet<PlaceId> = initial_holder.iter().cloned().collect();
         if let Some(t) = table {
             let next = loc.successor_within_block();
@@ -3351,6 +3446,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if runs.contains(&loc.block) {
             let mut event = cx.place_ev(*loc, bp, Fact::Borrow { loan: idx, lender: lender.clone(), kind, holder });
             event.1.loan_holders = issued_holders;
+            event.1.dest = Some(direct_dest);
             push(&mut evs, event);
         }
         let assigned = bd.assigned_place();
@@ -3444,12 +3540,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for (i, u) in untracked.iter().enumerate() {
         let id = base + i;
         let bi = BorrowIndex::from_usize(id);
-        let (direct, in_macro) = match (u.param, u.at) {
-            (Some(p), _) => (cx.names.locals[&p].clone(), None),
-            (None, Some(loc)) => (cx.dest_name(u.assigned, loc, 0), cx.macro_at(loc)),
+        let (direct, in_macro, direct_place, direct_dest) = match (u.param, u.at) {
+            (Some(p), _) => (cx.names.locals[&p].clone(), None, Some(Place::from(p)), FactDest::Place(PlaceId::local(p))),
+            (None, Some(loc)) => {
+                let (mut name, elem, place, _, fact_dest) = cx.destination_part(u.assigned, loc, 0, None, false);
+                if elem && name == "<temp>" { name = "<temporary Vec>".into(); }
+                (name, cx.macro_at(loc), place, fact_dest)
+            }
             (None, None) => continue,
         };
-        let direct_place = u.param.map(Place::from).or_else(|| u.at.and_then(|at| cx.destination(u.assigned, at, 0).2));
         let initial_holder = direct_place.map(|p| PlaceId::new(tcx, p));
         let mut holders: BTreeSet<PlaceId> = initial_holder.iter().cloned().collect();
         if let (Some(t), Some(loc)) = (table, u.at) {
@@ -3472,6 +3571,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let mut event = cx.ev(loc, Fact::Borrow { loan: id, lender: u.lender.clone(), kind: u.kind, holder: at_issue });
                 event.1.place = u.place.map(|place| PlaceId::new(tcx, place));
                 event.1.loan_holders = issued_holders;
+                event.1.dest = Some(direct_dest);
                 push(&mut evs, event);
             }
         }

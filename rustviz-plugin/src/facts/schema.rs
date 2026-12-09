@@ -2230,6 +2230,34 @@ pub struct HolderEndProof {
     pub retains: bool,
 }
 
+/// Kind of scrutinee construct holding a borrow before an arm binds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrutineeKind {
+    Match,
+    IfLet,
+    WhileLet,
+}
+
+/// Compiler destination of a transfer or borrow fact, established while tracing
+/// MIR temporaries in `body_facts` (never parsed back from `Fact`'s strings).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FactDest {
+    Place(PlaceId),
+    Temporary(PlaceId),
+    Call(rustc_middle::mir::Location),
+    /// A borrow inside a macro expansion whose temporary does not resolve to a
+    /// single user place; keyed by the borrow statement's MIR location.
+    Macro(rustc_middle::mir::Location),
+    /// A closure aggregate passed directly to a call at this MIR location.
+    ClosureCall(rustc_middle::mir::Location),
+    /// A closure aggregate bound to a user place.
+    ClosurePlace(PlaceId),
+    Scrutinee(ScrutineeKind),
+    Operand(rustc_middle::mir::Location),
+    Return,
+}
+
 /// A fact with its position on the row.
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct Ev {
@@ -2237,6 +2265,9 @@ pub struct Ev {
     /// temporaries by the same MIR flow that supplies its wording.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destination: Option<PlaceId>,
+    /// Compiler destination of a transfer or borrow event (`Move`, `Copy`, `Borrow`).
+    #[serde(skip)]
+    pub(crate) dest: Option<FactDest>,
     /// Exact places named by a loan event's holder clause. Labels are display
     /// metadata; release planning consumes these identities.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -2360,6 +2391,7 @@ mod tests {
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
             destination: None,
+            dest: None,
             loan_holders: Default::default(),
             location: Location::START, display_location: Location::START, drop_route: DropRoute::Normal, place: None, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
             end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
@@ -2530,6 +2562,9 @@ pub struct TempInfo {
     /// assignment stores, directly or moved from the call's destination.
     #[serde(skip)]
     pub(crate) returned_by: Option<String>,
+    /// The MIR call terminator producing `returned_by` when unique.
+    #[serde(skip)]
+    pub(crate) returned_by_call: Option<rustc_middle::mir::Location>,
     /// Its lifetime is its enclosing statement's (the region scope tree's
     /// temporary scope is a statement): it is dropped where that ends.
     #[serde(skip)]

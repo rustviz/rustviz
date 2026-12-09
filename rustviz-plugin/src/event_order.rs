@@ -2785,6 +2785,11 @@ pub struct RowLayout {
     pub(crate) column_places: BTreeMap<u64, Vec<PlaceId>>,
     /// A presentation column backed by a compiler temporary or ABI place.
     pub(crate) synthetic_places: BTreeMap<u64, PlaceId>,
+    /// Function RAPs registered by the walk, keyed by compiler call identity
+    /// (never by display name).
+    pub(crate) call_raps: BTreeMap<((u32, u32), Location, bool), crate::svg_generator::data::ResourceAccessPoint>,
+    pub(crate) callee_raps: BTreeMap<((u32, u32), bool, Option<crate::svg_generator::data::RcCall>, bool), crate::svg_generator::data::ResourceAccessPoint>,
+    pub(crate) macro_raps: BTreeMap<(u32, u32), crate::svg_generator::data::ResourceAccessPoint>,
     pub(crate) temp_drop_flags: BTreeSet<usize>,
     pub(crate) temp_scope_ends: BTreeMap<usize, crate::facts::TempValue>,
     pub(crate) loop_scope_owns: BTreeSet<usize>,
@@ -2989,6 +2994,15 @@ impl RowLayout {
         self.column_locals.append(&mut other.column_locals);
         self.column_places.append(&mut other.column_places);
         self.synthetic_places.append(&mut other.synthetic_places);
+        for (k, v) in std::mem::take(&mut other.call_raps) {
+            self.call_raps.entry(k).and_modify(|e| if *v.hash() < *e.hash() { *e = v.clone(); }).or_insert(v);
+        }
+        for (k, v) in std::mem::take(&mut other.callee_raps) {
+            self.callee_raps.entry(k).and_modify(|e| if *v.hash() < *e.hash() { *e = v.clone(); }).or_insert(v);
+        }
+        for (k, v) in std::mem::take(&mut other.macro_raps) {
+            self.macro_raps.entry(k).and_modify(|e| if *v.hash() < *e.hash() { *e = v.clone(); }).or_insert(v);
+        }
         self.projected_reference_ends.append(&mut other.projected_reference_ends);
         self.reference_results.append(&mut other.reference_results);
         self.reference_result_stages.append(&mut other.reference_result_stages);
@@ -3280,6 +3294,7 @@ mod tests {
         let mut row = Row {
             facts: vec![Ev {
                 destination: None,
+                dest: None,
                 loan_holders: BTreeSet::new(),
                 location: Location::START,
                 display_location: Location::START,

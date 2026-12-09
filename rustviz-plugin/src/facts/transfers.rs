@@ -183,7 +183,7 @@ pub(crate) struct Construction {
     /// D42: operands moved or copied out of a drawn place into a field
     /// with a column of its own (`..user1` gives `user2.username` the
     /// value of `user1.username`): (the source's column, the field's).
-    pub fed: Vec<(String, String)>,
+    pub fed: Vec<(PlaceId, PlaceId)>,
     /// lfE: the field each of `parts` goes into, for a struct or enum
     /// variant built whole (the aggregate's operand order is its fields'
     /// declaration order); empty for a tuple, an array or an operand.
@@ -441,7 +441,7 @@ impl<'tcx> Labels<'_, 'tcx> {
     /// A constant operand as written (`2`, `"a"`), else as MIR prints it.
     /// D42: `FieldPrep`s of the struct or tuple literal built at `built`
     /// and stored in `place`.
-    fn field_preps(&self, place: Place<'tcx>, built: Location) -> (Vec<FieldPrep>, Vec<(String, String)>) {
+    fn field_preps(&self, place: Place<'tcx>, built: Location) -> (Vec<FieldPrep>, Vec<(PlaceId, PlaceId)>) {
         let tcx = self.tcx;
         let Some(StatementKind::Assign(a)) = self.body[built.block].statements.get(built.statement_index).map(|s| &s.kind) else { return Default::default() };
         let Rvalue::Aggregate(kind, ops) = &a.1 else { return Default::default() };
@@ -458,10 +458,11 @@ impl<'tcx> Labels<'_, 'tcx> {
         let mut fed = Vec::new();
         let prepared = ops.iter_enumerated().filter_map(|(f, op)| {
             let field = tcx.mk_place_field(place, f, op.ty(self.body, tcx));
-            let column = column_of_place(tcx, self.facts, field)?;
+            let col_info = self.facts.column(&PlaceId::new(tcx, field))?;
+            let column = col_info.name.clone();
             if let Operand::Move(p) | Operand::Copy(p) = op {
                 if self.stop.contains(&p.local) {
-                    if let Some(source) = column_of_place(tcx, self.facts, *p) { fed.push((source, column.clone())); }
+                    if let Some(source) = self.facts.column(&PlaceId::new(tcx, *p)) { fed.push((source.place.clone(), col_info.place.clone())); }
                 }
             }
             let (row, call, part) = match op {
@@ -888,7 +889,8 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 // on their fact's dot. Keep that established explanation.
                 ResultDestination::Return(path, _) if path.is_empty() && op.place().is_some_and(|p| p.as_local().is_some())
                     && facts.rows.iter().flat_map(|r| &r.facts).any(|ev| ev.occurrence.at == at
-                        && matches!(&ev.fact, Fact::Copy { to, .. } | Fact::Move { to, .. } if is_return(to))) => continue,
+                        && matches!(&ev.fact, Fact::Copy { .. } | Fact::Move { .. })
+                        && matches!(ev.dest, Some(crate::facts::schema::FactDest::Return))) => continue,
                 ResultDestination::Return(path, _) if !body.return_ty().is_unit() =>
                     (if path.is_empty() { "the caller".into() } else { place_wording::component("the return value for the caller", path) }, true),
                 ResultDestination::Binding(local, path, _) => {

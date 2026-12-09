@@ -349,7 +349,7 @@ pub enum TempPart {
 
 /// Which reference-counted pointer an `Owner` is (found by the std
 /// diagnostic items, not by name).
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum RcKind { Rc, Arc, RcWeak, ArcWeak }
 
 impl RcKind {
@@ -378,7 +378,7 @@ pub enum RcDrop {
 /// A call that makes another owner of the same shared value, recognised
 /// from the resolved callee (not its name): `<Rc<T> as Clone>::clone`
 /// (also `Arc`), and `Rc::downgrade` / `Arc::downgrade` (#373).
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum RcCall { Clone(RcKind), Downgrade(RcKind) }
 
 // when something is a struct member

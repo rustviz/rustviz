@@ -71267,8 +71267,11 @@ fn search_arrow_findings(err: &str) -> BTreeMap<(String, String), usize> {
 /// search counts are the checker's, line by line.
 #[test]
 fn geow1_the_arrow_search_counts_what_the_checker_finds() {
+    // (`testBorrow` used to be tangled only because base split `x * x` into
+    // duplicate `x>mul` and `x>*` arrows; CR62 typed endpoints coalesce them
+    // into the two operand copies, leaving `testBorrow` untangled.)
     let fixtures = ["edition2024/let_chain_use_before_end_1424", "repoint_review", "edition2024/two_ends_one_line_still_borrowed_1440",
-        "testBorrow", "aggregate_operand_loans_1657", "geometry_1907/rv3_1907_1127_12_arrow_along_leg", "return_tail_tied_params",
+        "borrow_stored_by_call", "aggregate_operand_loans_1657", "geometry_1907/rv3_1907_1127_12_arrow_along_leg", "return_tail_tied_params",
         "field_lenders_1354", "constructor_provenance_st2", "deferred_init_loop_break"];
     // (All the renders, the last one's too, run at once; read in order below.)
     plugin_env(); // (here, as the first render did, not in a worker)
@@ -72724,4 +72727,42 @@ fn release_endpoint_named_caller_is_a_local_column() {
     assert!(releases[0].attribute("data-rv-to-site").is_some(), "a local release ends at its compiler site");
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|text| text.contains("holder's shared borrow of caller ends. This borrow no longer restricts access to caller")));
+}
+
+/// CR62: typed `Endpoint` identity fixes four string-lookup / split-brain bugs
+/// verified against MIR and rustc:
+/// 1. `testBorrow` (`x * x`): MIR has one `Mul::mul` call with 2 operands, not
+///    4 arrows split between `mul()` and `*()`.
+/// 2. `aggregate_reborrow_1657` (`*r + h.unwrap().1`): `*r` and `*s` are
+///    operands of `Add::add`, never passed to `Option::unwrap`.
+/// 3. `aggregate_operand_loans_1657` (`let refs: [(&i32, &i32); 1] = [(&a, r)]`):
+///    `refs` is an array (`refs.0`/`refs.1` is E0609 in rustc); `a` is borrowed
+///    by `refs`.
+/// 4. `approx_method_chain_687` (`let len = v.len();`): local `len` shares a
+///    name with `Vec::len`, so the return arrow's source is the call, not the
+///    local's own column site.
+#[test]
+fn cr62_typed_endpoints_eliminate_string_identity_bugs() {
+    // 1. `testBorrow`: 2 copies into `*`, 0 duplicate `mul` arrows.
+    let svg = run_with_local_backend("testBorrow").timeline_panel_string();
+    assert!(rv_elements(&svg, "x>mul@L2:arrow:").is_empty(), "duplicate x>mul arrow must not exist");
+    assert_eq!(rv_elements(&svg, "x>*@L2:arrow:").len(), 2, "x * x has exactly 2 operand copies");
+
+    // 2. `aggregate_reborrow_1657`: no phantom `>unwrap` arrows.
+    let svg = run_with_local_backend("aggregate_reborrow_1657").timeline_panel_string();
+    assert!(rv_elements(&svg, "r>unwrap@").is_empty(), "phantom r>unwrap arrow must not exist");
+    assert!(rv_elements(&svg, "s>unwrap@").is_empty(), "phantom s>unwrap arrow must not exist");
+
+    // 3. `aggregate_operand_loans_1657`: no invalid `refs.0` / `refs.1` array field wording.
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(!tips.iter().any(|t| t.contains("refs.0") || t.contains("refs.1")), "array refs has no .0/.1 fields");
+    assert!(tips.iter().any(|t| t.contains("a's value is immutably borrowed by refs;")), "{tips:?}");
+
+    // 4. `approx_method_chain_687`: `len>len@L16:arrow:copy` source is `Vec::len`, not local `len`'s site.
+    let svg = run_with_local_backend("approx_method_chain_687").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let arrow = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("len>len@L16:arrow:copy"))
+        .expect("len>len@L16:arrow:copy arrow");
+    assert_eq!(arrow.attribute("data-rv-from-site"), None, "callee Vec::len must not inherit local len's site");
 }
