@@ -64286,6 +64286,7 @@ fn tr1_loop_tuple_component_has_source() {
 /// (C, loan ends) a role's names garbled in those statements, for a role no
 /// tagged dot's own column stands for. (E) A borrow dot's LEND.R2 holder,
 /// garbled in its tooltip, must turn that mark's requirement missing.
+/// S5e: and statement homes (I, J, K below).
 #[test]
 fn contract_checker_catches_dropped_and_garbled_statements_s5() {
     const KEY: &str = " data-rv-stmt=\"";
@@ -64511,8 +64512,76 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
             }
         }
     }
+    // S5e: statement homes. The checker finds where a statement went by its
+    // tag (`data-rv-stmt`), and what the drawing left out on purpose by the
+    // SVG's declaration (`data-rv-unplaced`). (I) A transport's statement
+    // (CENSUS.STORE) credited by its tag: deleted (I1, text and tag), its tag
+    // corrupted (I2) or its destination garbled (I3), it turns missing. (J)
+    // A call result's own statement (D46's home, `result:` tag) credited
+    // for a call-to-call result: deleted, it turns missing. (K) The
+    // declaration removed: an item excused as `no_home` turns missing.
+    for fixture in ["borrow_wording_1909", "rv3_call_holders", "ctor_scrutinee_807", "p4_iterator_review", "for_head_moved_1129_1164", "code_panel_colours_1189_1190"] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let contract = rv.facts().unwrap()["contract"].clone();
+        let mut tried_i = 0;
+        for c in contract["census"].as_array().unwrap() {
+            let one = serde_json::json!({"marks": contract["marks"], "census": [c]});
+            let judge = |svg: &str| common::contract::check(fixture, svg, &one).pop().unwrap();
+            let tags: Vec<String> = c["stmts"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect();
+            let carries = |t: &[String]| t.iter().any(|t| tags.contains(t));
+            let why = || format!("{fixture}: {c}");
+            let store = c["rule"] == "CENSUS.STORE" && c["disposition"] == "verify:tagged" && c["limitation"].is_null() && !tags.is_empty();
+            if store && tried_i < 12 {
+                let base = judge(&svg);
+                if !base.missing.is_empty() { continue; }
+                tried_i += 1;
+                let deleted = mutate(&svg, &|segs, lines| {
+                    let gone: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                    segs.retain(|(t, _, _)| !carries(t));
+                    lines.retain(|l| !gone.iter().any(|x| shows(l, x)));
+                });
+                tally("I1 delete (transport home)", !judge(&deleted).missing.is_empty(), &why);
+                let corrupted = mutate(&svg, &|segs, _| for (t, _, _) in segs.iter_mut() {
+                    for tok in t.iter_mut().filter(|tok| tags.contains(tok)) { *tok = tok.replacen("#transport:", "#transpose:", 1).replacen("#try:", "#trx:", 1); }
+                });
+                tally("I2 corrupt tag (transport home)", !judge(&corrupted).missing.is_empty(), &why);
+                let dest = c["required"]["args"][2].as_str().unwrap_or("").to_owned();
+                if dest.len() >= 2 && dest.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+                    let garbled = mutate(&svg, &|segs, lines| {
+                        let shown: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                        for l in lines.iter_mut().filter(|l| shown.iter().any(|x| shows(l, x))) { *l = garble(l, &dest); }
+                        for (t, q, x) in segs.iter_mut() { if carries(t) { *x = garble(x, &dest); *q = garble(q, &dest); } }
+                    });
+                    tally("I3 garble destination (transport home)", !judge(&garbled).missing.is_empty(), &why);
+                }
+            }
+            if c["rule"] == "CENSUS.RESULT" && !tags.is_empty() {
+                let base = judge(&svg);
+                if base.missing.is_empty() && base.info.iter().any(|i| i.starts_with("stated by its tagged statement@")) {
+                    let deleted = mutate(&svg, &|segs, lines| {
+                        let gone: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                        segs.retain(|(t, _, _)| !carries(t));
+                        lines.retain(|l| !gone.iter().any(|x| shows(l, x)));
+                    });
+                    tally("J delete (call result home)", !judge(&deleted).missing.is_empty(), &why);
+                }
+            }
+            if c["limitation"] == "no_home" {
+                let base = judge(&svg);
+                if !base.missing.is_empty() || !base.info.iter().any(|i| i == "limitation:no_home") { continue; }
+                // (The declaration, `data-rv-unplaced`, stripped from the timeline.)
+                let key = " data-rv-unplaced=\"";
+                let undeclared = match svg.find(key) {
+                    Some(i) => { let j = i + key.len() + svg[i + key.len()..].find('"').unwrap() + 1; format!("{}{}", &svg[..i], &svg[j..]) }
+                    None => svg.clone(),
+                };
+                tally("K declaration removed (no home)", !judge(&undeclared).missing.is_empty(), &why);
+            }
+        }
+    }
     eprintln!("S5 mutations (tried, caught): {counts:?}");
-    assert!(counts.len() == 15 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
+    assert!(counts.len() == 20 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
 }
 
 #[test]

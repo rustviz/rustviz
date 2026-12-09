@@ -20057,7 +20057,7 @@ fn render_with(
                 // its statement carries the binding's `scope:<local>` tag,
                 // which the contract check reads on the dot, `marks_from_svg`.)
                 let mut line_meta = line_meta;
-                if rctx.contract.enabled() { absorb_tokens(&mut line_meta.tokens, &[contract::scope_stmt(body.function.body.index.as_u32(), *local)]); }
+                if rctx.contract.enabled() { absorb_tokens(&mut line_meta.tokens, &[crate::facts::draw_model::sites::scope_stmt(body.function.body.index.as_u32(), *local)]); }
                 append_drop_note_meta(&mut pending_dots, index, &text, &identity, line_key, line_meta);
                 for (empty, emeta) in empties { append_drop_note_meta(&mut pending_dots, index, &empty, &identity, line_key, emeta); }
                 let d = &pending_dots[index];
@@ -20496,7 +20496,7 @@ fn render_with(
                 clause.transfer = Some(index);
                 // (S5e: its tag, kept when a clause of the same words absorbs
                 // it, `merge_from`.)
-                if rctx.contract.enabled() { absorb_tokens(&mut clause.meta.tokens, &[contract::transport_stmt(body, transfer_index)]); }
+                if rctx.contract.enabled() { absorb_tokens(&mut clause.meta.tokens, &[crate::facts::draw_model::sites::transport_stmt(body.function.body.index.as_u32(), transfer_index)]); }
                 margin.entry(transfer.row).or_default().push((transfer.destination.clone(), vec![clause], identity));
             } else {
                 for index in targets {
@@ -20510,7 +20510,7 @@ fn render_with(
                     // (S5e: the clause carries the transport's tag, for the
                     // contract check wherever it goes.)
                     let mut dmeta = dmeta;
-                    if rctx.contract.enabled() { absorb_tokens(&mut dmeta.tokens, &[contract::transport_stmt(body, transfer_index)]); }
+                    if rctx.contract.enabled() { absorb_tokens(&mut dmeta.tokens, &[crate::facts::draw_model::sites::transport_stmt(body.function.body.index.as_u32(), transfer_index)]); }
                     append_drop_note_meta(&mut pending_dots, index, &dtext, &identity, Some({ let (x, y) = body.model.exec_key(transfer.at); (x, y, 0) }), dmeta);
                     carried_receipt_gives_value(&mut pending_dots[index], transfer);
                 }
@@ -20687,12 +20687,12 @@ fn render_with(
                     // statement by them wherever it went.)
                     let stated_tokens: Vec<String> = if rctx.contract.enabled() {
                         let note = matches!(clause.kind, MarginKind::Unreachable | MarginKind::Loop | MarginKind::Checked)
-                            .then(|| contract::note_stmt(ix.as_u32(), clause.kind.as_str(), line));
+                            .then(|| crate::facts::draw_model::sites::note_stmt(ix.as_u32(), clause.kind.as_str(), line));
                         clause.drops.iter().chain(&clause.ends)
                             .map(crate::facts::draw_model::sites::effect_stmt).chain(wild_tokens.iter().cloned())
-                            .chain(clause.tries.iter().flat_map(|t| t.proof.effects.first()).map(|id| contract::try_stmt(body, id)))
-                            .chain(clause.transfer.map(|t| contract::transport_stmt(body, t)))
-                            .chain(clause.results.iter().filter_map(|a| contract::result_stmt(body, a)))
+                            .chain(clause.tries.iter().flat_map(|t| t.proof.effects.first()).map(|id| crate::facts::draw_model::sites::try_stmt(body.function.body.index.as_u32(), id)))
+                            .chain(clause.transfer.map(|t| crate::facts::draw_model::sites::transport_stmt(body.function.body.index.as_u32(), t)))
+                            .chain(clause.results.iter().filter_map(|a| crate::facts::draw_model::sites::result_stmt(body.function.body.index.as_u32(), &body.model.arrow_records, a)))
                             .chain(note).chain(clause.meta.tokens.iter().cloned()).collect()
                     } else { Vec::new() };
                     let home_tokens: Vec<String> = if rctx.contract.enabled() {

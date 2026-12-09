@@ -225,6 +225,24 @@ pub fn svg_statements_checked(svg: &str) -> (Vec<StmtLine>, usize) {
     (out, absent)
 }
 
+/// S5e: the final SVG's declaration of what it left out on purpose
+/// (`data-rv-unplaced` on the timeline, contract mode only): each tag a
+/// declared statement carries, with its modes (`nohome`, `implied`).
+pub fn svg_unplaced(svg: &str) -> HashMap<String, BTreeSet<String>> {
+    let mut out: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let Ok(doc) = roxmltree::Document::parse(svg) else { return out };
+    for v in doc.descendants().filter_map(|n| n.attribute("data-rv-unplaced")) {
+        for entry in v.split(' ').filter(|e| !e.is_empty()) {
+            let f: Vec<&str> = entry.split(';').collect();
+            let (Some(mode), Some(tokens)) = (f.first(), f.get(5)) else { continue };
+            for t in tokens.split(',').filter(|t| !t.is_empty()) {
+                out.entry(seg_decode(t)).or_default().insert((*mode).to_owned());
+            }
+        }
+    }
+    out
+}
+
 pub fn svg_statements(svg: &str) -> Vec<StmtLine> {
     svg_statements_checked(svg).0
 }
@@ -957,6 +975,19 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         (!texts.is_empty()).then(|| texts.join(" || "))
     };
     let tags_of = |v: &serde_json::Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect() };
+    // S5e: what the final SVG declares it left out on purpose, by tag
+    // (`data-rv-unplaced`: no home, D46.4, or implied by a caller's mark,
+    // D58.4). A census item's `no_home` limitation or `omitted:implied_by`
+    // disposition holds only where the SVG declares the tags it names
+    // (`unplaced_by`).
+    let unplaced = svg_unplaced(svg);
+    let declared = |c: &serde_json::Value, implied: bool| -> bool {
+        let tags = tags_of(&c["unplaced_by"]);
+        !tags.is_empty() && tags.iter().all(|t| unplaced.get(t).is_some_and(|modes| !implied || modes.contains("implied")))
+    };
+    let limitation_of = |c: &serde_json::Value| -> Option<String> {
+        c["limitation"].as_str().filter(|l| *l != "no_home" || declared(c, false)).map(str::to_owned)
+    };
     let records: Vec<&serde_json::Value> = contract["marks"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
     let mut by_key: HashMap<String, Vec<&serde_json::Value>> = HashMap::new();
     for r in &records {
@@ -1064,6 +1095,18 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             !states(fact, args, text)
         }).cloned().collect();
         let forbidden: Vec<_> = forbid.iter().filter_map(|(rule, kind, fact, args)| claims(fact, args, &text).map(|e| (rule.clone(), kind.clone(), fact.clone(), e))).collect();
+        // S5e (item 2, measured only): an event requirement read on just the
+        // clauses tagged with its effects, against the phrase reading of the
+        // mark and its neighbours. Reported, not judged.
+        for r in recs {
+            for (rule, tags) in r["stmts"].as_object().into_iter().flatten() {
+                let tags = tags_of(tags);
+                let Some((_, _, fact, args)) = required.iter().find(|q| q.0 == *rule) else { continue };
+                let phrase = !missing.iter().any(|q| q.0 == *rule);
+                let tagged = tagged_text(&tags).is_some_and(|t| states(fact, args, &t));
+                info.push(format!("structured:{rule}:{}", match (phrase, tagged) { (true, true) => "agree", (false, false) => "agree_missing", (true, false) => "tagged_misses", (false, true) => "tagged_finds" }));
+            }
+        }
         out.push(Judged {
             fixture: fixture.to_owned(), elem: m.elem.clone(), var: m.var.clone(), line: m.line, line_end: m.line_end,
             kinds, text, required, missing, forbidden, info,
@@ -1225,10 +1268,10 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             }
             // (D53: an unstated transfer of a listed limitation is reported
             // as that limitation, not as a missing statement.)
-            let limitation = c["limitation"].as_str().filter(|_| !drawn && stated_by.is_none());
+            let limitation = limitation_of(c).filter(|_| !drawn && stated_by.is_none());
             // (D58.4: left out as implied by the caller's mark for the call,
             // `omitted:implied_by <mark>`: that mark must be drawn.)
-            let omitted = c["disposition"].as_str().filter(|d| d.starts_with("omitted:implied_by")).filter(|_| home_text(&c["home"]).is_some());
+            let omitted = c["disposition"].as_str().filter(|d| d.starts_with("omitted:implied_by")).filter(|_| home_text(&c["home"]).is_some() && declared(c, true));
             // (A role-typed item's drawn arrow states it only through its
             // roles: an arrow to `*el` doesn't name refs, which keeps it.)
             let ok = (drawn && roles.is_empty()) || exempt || stated_by.is_some() || limitation.is_some() || omitted.is_some();
@@ -1237,7 +1280,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                 else { c["why"].as_str().map(|w| vec![format!("why: {w}")]).unwrap_or_default() };
             let omitted = omitted.filter(|_| stated_by.is_none());
             info.extend(stated_by);
-            info.extend(limitation.map(|l| format!("limitation:{l}")));
+            info.extend(limitation.as_ref().map(|l| format!("limitation:{l}")));
             info.extend(omitted.map(str::to_owned));
             if !ok && !missing_roles.is_empty() { info.push(format!("unnamed roles: {}", missing_roles.join(", "))); }
             if !ok && !targets.is_empty() {
@@ -1279,13 +1322,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // (S5: the statements of the final SVG tagged with the drop's
             // effect, wherever the drawing put them: a dot, a stroke across
             // the row, a call's logo, a header. No renderer record says where.)
-            let tagged = stmt_tags(c);
+            // (S5e: and a drop only exits run, by its exits' occurrences, `stmts`.)
+            let mut tagged = stmt_tags(c);
+            tagged.extend(tags_of(&c["stmts"]));
             let texts: Vec<&str> = stmt_lines.iter().filter(|l| l.tokens.iter().any(|t| tagged.contains(t))).map(|l| l.text.as_str()).collect();
             let text = texts.join(" || ");
             let stated = no_op || states(&q.2, &q.3, &text);
             // (D46.4: a drop whose statement has no home is listed as that
             // limitation, `no_home`, not as a missing statement.)
-            let limitation = c["limitation"].as_str().filter(|_| !stated).map(|l| format!("limitation:{l}"));
+            let limitation = limitation_of(c).filter(|_| !stated).map(|l| format!("limitation:{l}"));
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None,
                 kinds: vec!["census:drop".to_owned()], text,
@@ -1312,7 +1357,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         // (D58.4: a store left out as implied by the caller's mark for the
         // call, `omitted:implied_by <mark>`: that mark must be drawn.)
         if rule == "CENSUS.STORE" && c["disposition"].as_str().is_some_and(|d| d.starts_with("omitted:implied_by")) {
-            let by = home_text(&c["home"]);
+            let by = home_text(&c["home"]).filter(|_| declared(c, true));
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None,
                 kinds: vec![q.1.clone()], text: by.clone().unwrap_or_default(), required: vec![q.clone()],
@@ -1338,7 +1383,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         let text = match tagged_text(&tags) { Some(home) => format!("{text} || {home}"), None => text };
         let stated = states(&q.2, &q.3, &text);
         // (D46.4: a statement with no home, the `no_home` limitation.)
-        let limitation = c["limitation"].as_str().filter(|_| !stated).map(|l| format!("limitation:{l}"));
+        let limitation = limitation_of(c).filter(|_| !stated).map(|l| format!("limitation:{l}"));
         out.push(Judged {
             fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: lines.last().copied().filter(|&l| l != line),
             kinds: vec![q.1.clone()], text, required: vec![q.clone()], missing: if stated || limitation.is_some() { Vec::new() } else { vec![q] },
@@ -1376,6 +1421,9 @@ pub struct Tally {
     /// `borrow`, `end`, `param`) and outcome (`drawn`, `stated`,
     /// `exempt:<why>`, `unstated`).
     pub transfer_classes: BTreeMap<(String, String), usize>,
+    /// S5e: the structured reading of event requirements, by rule and
+    /// outcome (`structured:<rule>:<outcome>` in a mark's info).
+    pub structured: BTreeMap<String, usize>,
 }
 
 impl Tally {
@@ -1395,6 +1443,7 @@ impl Tally {
             let e = self.rules.entry((book, r.0.clone())).or_default();
             e.0 += 1;
         }
+        for i in j.info.iter().filter_map(|i| i.strip_prefix("structured:")) { *self.structured.entry(i.to_owned()).or_default() += 1; }
         if j.elem == "census" && j.kinds.iter().any(|k| k == "census:transfer") {
             let (class, status) = j.text.split_once(' ').unwrap_or((j.text.as_str(), ""));
             let outcome = if !j.missing.is_empty() { "unstated".to_owned() }
@@ -1453,6 +1502,7 @@ impl Tally {
         }
         let carrying = self.carrying.values().fold((0, 0), |(m, r), c| (m + c.0, r + c.1));
         s.push_str(&format!("\ncontract-carrying: marks {} required {}\n", carrying.0, carrying.1));
+        s.push_str(&format!("\nstructured reading (S5e, measured only): {:?}\n", self.structured));
         s.push_str(&format!("\n{}\n", self.summary_line()));
         s
     }

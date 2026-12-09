@@ -287,6 +287,17 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                         .filter(|e| !e.is_empty() && !matches!(*e, "runs_no_further" | "exits_only")).collect();
                     let at: BTreeSet<Location> = at.into_iter().collect();
                     self.dot(&ctx, &leg, row, line, hash, &events, &at, &members);
+                    // (S5e, item 2: each event requirement's effect tags.)
+                    let first_new = self.out.marks.len().saturating_sub(1);
+                    if let Some(m) = self.out.marks.get_mut(first_new).filter(|_| first_new >= first) {
+                        for (rule, role) in [("MOVE.R1", Fx::Move), ("COPY.R1", Fx::Copy), ("LEND.R1", Fx::Borrow), ("DROP.R2", Fx::Drop), ("REL.R1", Fx::BorrowEnd)] {
+                            if !m.required.iter().any(|q| q.rule == rule) { continue; }
+                            let tags: Vec<String> = body.model.effect_ids.iter().map(|(e, _)| e).filter(|e| e.role == role && at.contains(&e.occurrence.at)
+                                && match &e.slot { crate::facts::draw_model::EffectSlot::Place(p) => place.locals.contains(&p.local), _ => true })
+                                .map(crate::facts::draw_model::sites::effect_stmt).collect();
+                            if !tags.is_empty() { m.stmts.insert(rule, tags); }
+                        }
+                    }
                     // (S5e: what its statements carry, `data-rv-stmt`. A scope
                     // note on it, tagged `scope:<local>` with a local of its
                     // column, states the binding's scope end: it owes "goes
@@ -295,8 +306,20 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                     let tags = stmt_tags(el.get("data-rv-stmt").unwrap_or(""));
                     let scope_note = place.locals.iter().any(|l| tags.contains(&scope_stmt(body_u32, *l)));
                     let carried: Vec<Req> = all_transports(body).into_iter().filter(|(t, x)| tags.contains(t) && transport_runs(body, x)).map(|(_, t)| transport_req(body, &t)).collect();
+                    // (S5e: nor does it claim a scope end falsely where one of
+                    // its statements is tagged with a scope end of its column's
+                    // binding, a drop that isn't a reassignment's or a
+                    // `ScopeEnd`: an exit fold's "If the loop goes on through the
+                    // `continue` at L52, o goes out of scope here", whose drop
+                    // MIR places at the loop body's `}`.)
+                    let scope_end_tagged = body.model.effect_ids.iter().map(|(e, _)| e)
+                        .filter(|e| matches!(e.role, Fx::Drop | Fx::ScopeEnd) && matches!(&e.slot, crate::facts::draw_model::EffectSlot::Place(p) if place.locals.contains(&p.local)))
+                        .filter(|e| tags.contains(&crate::facts::draw_model::sites::effect_stmt(e)))
+                        .any(|e| self.with_index(body.function.body, |ix| ix.facts.values().flatten().any(|(f, occ, _)| occ.at == e.occurrence.at
+                            && matches!(f, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. }))).unwrap_or(false));
                     if let Some(m) = self.out.marks.last_mut() {
                         if scope_note { scope_end_owed(m); }
+                        if scope_end_tagged { m.forbidden.retain(|q| !(q.rule == "DROP.F2" && q.fact == "out_of_scope")); }
                         for q in carried { if !m.required.contains(&q) { m.required.push(q); } }
                     }
                 }
@@ -484,7 +507,7 @@ fn homes_from_svg(&mut self, svg: &str, bodies: &[SingleBody], dot_lines: &BTree
         let stmt = c.stmt.clone().unwrap_or_default();
         match c.rule {
             // (D46.4: an implied statement's drop has no home either.)
-            "CENSUS.DROP" if unplaced_tag(&stmt) && c.limitation.is_none() => c.limitation = Some("no_home"),
+            "CENSUS.DROP" if unplaced_tag(&stmt) && c.limitation.is_none() => { c.limitation = Some("no_home"); c.unplaced_by.push(stmt.clone()); }
             "CENSUS.TRANSFER" => {
                 // (A transfer folded only into transports none of which was
                 // placed reads as it did with none.)
@@ -497,9 +520,11 @@ fn homes_from_svg(&mut self, svg: &str, bodies: &[SingleBody], dot_lines: &BTree
                     if let Some(by) = implied.get(&stmt) {
                         c.disposition = Some(by.implied_by());
                         c.home = Some((*by).clone());
-                    } else if no_home.contains(&stmt) { c.limitation = Some("no_home"); }
+                        c.unplaced_by.push(stmt.clone());
+                    } else if no_home.contains(&stmt) { c.limitation = Some("no_home"); c.unplaced_by.push(stmt.clone()); }
                 } else if c.status.as_deref().is_some_and(|s| s.starts_with("end ")) && c.limitation.is_none() && unplaced_tag(&stmt) {
                     c.limitation = Some("no_home");
+                    c.unplaced_by.push(stmt.clone());
                 }
                 // (tr2: a drawn arrow names its ends on the line the final
                 // SVG draws it, a `let`'s staged value at the `let`'s finish.)
@@ -519,7 +544,8 @@ fn homes_from_svg(&mut self, svg: &str, bodies: &[SingleBody], dot_lines: &BTree
                 if let Some(by) = implied.get(&tag) {
                     if c.disposition.as_deref() != Some("exempt:not_runtime") { c.disposition = Some(by.implied_by()); }
                     c.home = Some((*by).clone());
-                } else if no_home.contains(&tag) { c.limitation = Some("no_home"); }
+                    c.unplaced_by.push(tag.clone());
+                } else if no_home.contains(&tag) { c.limitation = Some("no_home"); c.unplaced_by.push(tag.clone()); }
             }
             "CENSUS.RESULT" => {
                 // (Its receipts: the producer's transports, those placed.)
@@ -535,17 +561,20 @@ fn homes_from_svg(&mut self, svg: &str, bodies: &[SingleBody], dot_lines: &BTree
                 let exempt = matches!(status, "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try" | "folded:pattern");
                 // (D58.4: the receipt it folds into is left out, implied by
                 // the caller's mark for the call: so is it, by that mark.)
-                if let Some(by) = receipts.iter().find_map(|t| implied.get(t)).filter(|_| !homed && !exempt)
+                if let Some((t, by)) = receipts.iter().find_map(|t| implied.get(t).map(|by| (t, by))).filter(|_| !homed && !exempt)
                     .filter(|_| !c.disposition.as_deref().is_some_and(|d| d.starts_with("unresolved:fold_target"))) {
                     c.disposition = Some(by.implied_by());
                     c.home = Some((*by).clone());
+                    c.unplaced_by.push(t.clone());
                 }
                 // (D46.4: it, or the receipt it folds into, has no home.)
-                if own.as_ref().is_some_and(unplaced_tag) || receipts.iter().any(|t| no_home.contains(t)) { c.limitation = Some("no_home"); }
+                let why: Vec<String> = own.iter().filter(|t| unplaced_tag(t)).chain(receipts.iter().filter(|t| no_home.contains(t))).cloned().collect();
+                if !why.is_empty() { c.limitation = Some("no_home"); c.unplaced_by.extend(why); }
             }
             "NOTE.UNREACHABLE" | "NOTE.LOOP" | "NOTE.CHECKED" if !c.stmts.is_empty() => {
                 let homed = c.stmts.iter().any(|t| present.contains(t));
-                if !homed && c.stmts.iter().any(|t| no_home.contains(t)) { c.limitation = Some("no_home"); }
+                let why: Vec<String> = c.stmts.iter().filter(|t| no_home.contains(t)).cloned().collect();
+                if !homed && !why.is_empty() { c.limitation = Some("no_home"); c.unplaced_by.extend(why); }
                 if let Some(lp) = c.loop_home.take().filter(|_| !homed) {
                     let silent = lp.silent_rows.is_some_and(|rows| !rows.iter().any(|l| dot_lines.contains(&(lp.body, *l))));
                     if silent { c.disposition = Some("exempt:draws_nothing".to_owned()); }

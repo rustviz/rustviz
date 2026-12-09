@@ -200,6 +200,13 @@ pub(crate) struct Mark {
     /// clause may describe, for every continuing-loan rule.
     #[serde(skip)]
     pub end_args: Vec<String>,
+    /// S5e (item 2, measured only): for an event requirement of a dot
+    /// (MOVE.R1, COPY.R1, LEND.R1, DROP.R2, REL.R1), the statement tags of
+    /// the model effects it is about (the dot's own MIR locations, its
+    /// column's locals, the event's role). The checker reports how a reading
+    /// of only the clauses carrying them compares with the phrase reading.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stmts: BTreeMap<&'static str, Vec<String>>,
 }
 
 /// A model-side census item (answer 5): a fact some mark must state
@@ -278,6 +285,12 @@ pub(crate) struct Census {
     /// was placed. `homes_from_svg` picks one.
     #[serde(skip)]
     pub fallback: Option<Box<Census>>,
+    /// S5e: the tags of the final SVG's `data-rv-unplaced` declaration that
+    /// made this item's `no_home` limitation or `omitted:implied_by`
+    /// disposition (`homes_from_svg`): the checker confirms the SVG declares
+    /// them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unplaced_by: Vec<String>,
     /// S5e: a loop's exemptions, decided once the final SVG shows whether
     /// its note went anywhere (`homes_from_svg`).
     #[serde(skip)]
@@ -566,11 +579,11 @@ pub(crate) fn take(&mut self) -> Option<serde_json::Value> {
                     required, from: None, to: None, status: None, why: Some(format!("route:{route};no selected drop record")), targets,
                     effect: Some(effect), disposition: Some(disposition),
                     target: None, producer: None, home: None,
-                    stmt: Some(stmt), token: Some(token),
+                    stmt: Some(stmt.clone()), token: Some(token),
                     // (D46.4: whether its statement has no home in the
                     // enclosing body is read from the final SVG,
                     // `homes_from_svg`.)
-                    limitation: no_home.then_some("no_home"), fold_dest: None, roles: Vec::new(), ..Default::default() });
+                    limitation: no_home.then_some("no_home"), fold_dest: None, roles: Vec::new(), unplaced_by: if no_home { vec![stmt.clone()] } else { Vec::new() }, ..Default::default() });
             }
         }
     }
@@ -2660,35 +2673,21 @@ fn stored_keepers(body: &SingleBody, row: usize, to: &str, loan: Option<usize>) 
     out
 }
 
-/// S5e: the statement tags of a body that aren't a fact effect's, written
-/// on the statements in the final SVG (`data-rv-stmt`, contract mode only)
-/// and read by the checker wherever the drawing put them: a transport's
-/// (`transport:<index into BodyModel::transfers>`), a call result's
-/// (`result:<index of its arrow's first record>`), a note's
-/// (`note:<kind>@<panel line>`) and a binding's scope note
-/// (`scope:<local>`).
+/// S5e: the statement tags (`sites::transport_stmt` and its siblings) as
+/// the census and the renderer spell them for a body.
 pub(crate) fn transport_stmt(body: &SingleBody, index: usize) -> String {
-    crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("transport:{index}"))
+    crate::facts::draw_model::sites::transport_stmt(body.function.body.index.as_u32(), index)
 }
 
-/// A `?` success value's transport (`super::try_transports`), by its fact
-/// effect: `try:<effect token>`.
-pub(crate) fn try_stmt(body: &SingleBody, id: &crate::facts::draw_model::EffectId) -> String {
-    crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("try:{}", crate::facts::draw_model::sites::effect_token(id)))
+fn try_stmt(body: &SingleBody, id: &crate::facts::draw_model::EffectId) -> String {
+    crate::facts::draw_model::sites::try_stmt(body.function.body.index.as_u32(), id)
 }
 
-pub(crate) fn result_stmt(body: &SingleBody, arrow: &Arrow) -> Option<String> {
-    let i = body.model.arrow_records.iter().position(|r| r.arrow == *arrow)?;
-    Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("result:{i}")))
+fn result_stmt(body: &SingleBody, arrow: &Arrow) -> Option<String> {
+    crate::facts::draw_model::sites::result_stmt(body.function.body.index.as_u32(), &body.model.arrow_records, arrow)
 }
 
-pub(crate) fn note_stmt(body: u32, kind: &str, line: usize) -> String {
-    crate::facts::draw_model::sites::body_stmt(body, &format!("{kind}@{line}"))
-}
-
-pub(crate) fn scope_stmt(body: u32, local: rustc_middle::mir::Local) -> String {
-    crate::facts::draw_model::sites::body_stmt(body, &format!("scope:{}", local.as_usize()))
-}
+use crate::facts::draw_model::sites::{note_stmt, scope_stmt};
 
 /// D46.2: whether a transport runs (a store in code that never runs, or
 /// past a call that never returns, is no runtime transfer), by its fact
@@ -2789,8 +2788,16 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
         let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome",
             &[how.as_str(), route, &label, if drop.frees_box { "box" } else { "" }]));
         // (S5: where the drawing states it is no record of the renderer's:
-        // the check finds the statements tagged with the drop's effect.)
+        // the check finds the statements tagged with the drop's effect.
+        // S5e: a drop only exits run, `ExitOnly`, the fact layer's drop at
+        // the function's end that each early exit reaches, is stated by its
+        // exits' own occurrences of that drop, as their exit dots say it.)
         let targets = Vec::new();
+        let exit_stmts: Vec<String> = if drop.route == crate::facts::schema::DropRoute::ExitOnly {
+            body.model.effect_ids.iter().map(|(e, _)| e).filter(|e| e.role == drop.id.role && e.slot == drop.id.slot
+                && e.occurrence.at == drop.id.occurrence.at && e.occurrence.exit.is_some())
+                .map(crate::facts::draw_model::sites::effect_stmt).collect()
+        } else { Vec::new() };
         let disposition = if no_op { "proven_no_op".to_owned() }
             else if optional { "optional:unwind_note_off".to_owned() }
             else { "owed".to_owned() };
@@ -2799,7 +2806,7 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
             lines: panel_lines(vec![drop.row]), required, targets,
             from: None, to: None, status: None, effect: Some(drop.id.clone()),
             disposition: Some(disposition), why: Some(format!("route:{route};flag:{};projection:{:?}", drop.flag, drop.place.projection)), target: None, producer: None, home: None, stmt: None, token: None,
-            limitation: None, fold_dest: None, roles: Vec::new(), ..Default::default()
+            limitation: None, fold_dest: None, roles: Vec::new(), stmts: exit_stmts, ..Default::default()
             });
     }
     // Dead regions: each connected region of checked code that never runs,
