@@ -37779,14 +37779,17 @@ fn copying_out_of_a_let_chain_scrutinee_doesnt_branch_it() {
 #[test]
 fn a_let_chains_bindings_are_drawn_beside_their_sources_inline() {
     // (fixture, the line, its arrows between columns, columns left to
-    // right, the next line)
-    for (name, line, arrows, cols, next) in [
+    // right, the next line, expected row gap to the next line)
+    for (name, line, arrows, cols, next, next_gap) in [
         ("edition2024/while_let_chain_two_bindings", "while let Some(t) = v.pop() && let Some(u) = y {",
-         &["Partial copy from y to u"][..], ["v", "y", "u", "t"], "take(t);"),
+         &["Partial copy from y to u"][..], ["v", "y", "u", "t"], "take(t);", 30.0),
         ("edition2024/while_let_chain_two_sources", "while let Some(b) = y && let Some(c) = z {",
-         &["Partial copy from y to b", "Partial copy from z to c"][..], ["y", "b", "z", "c"], "take(b);"),
+         &["Partial copy from y to b", "Partial copy from z to c"][..], ["y", "b", "z", "c"], "take(b);", 30.0),
+        // geofix1: `x`'s fork arm dots sit 10 px below the row so `x -> a` dips
+        // to `row + 30` to clear `x`'s other arm dot; inserting one blank lane
+        // row keeps `x -> a` off `show(a);`'s row (`row + 60`).
         ("edition2024/if_let_chain_copy_first", "if let Some(b) = y && let Some(a) = &x {",
-         &["Partial copy from y to b", "Partial immutable borrow from x to a"][..], ["x", "a", "y", "b"], "show(a);"),
+         &["Partial copy from y to b", "Partial immutable borrow from x to a"][..], ["x", "a", "y", "b"], "show(a);", 60.0),
     ] {
         let rv = run_with_local_backend(name);
         let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
@@ -37808,7 +37811,7 @@ fn a_let_chains_bindings_are_drawn_beside_their_sources_inline() {
             .filter(|t| is_arrow_shaft(t) && attr(t, "d").is_some_and(|d| d.contains(" A ")))
             .collect();
         assert_eq!(hops, Vec::<&str>::new(), "{}: an arrow hops over a dot", name);
-        assert_eq!(code_row_y(&code, next), row + 30.0, "{}: a row is added below the line", name);
+        assert_eq!(code_row_y(&code, next), row + next_gap, "{}: unexpected row spacing below the line", name);
     }
 }
 
@@ -45628,7 +45631,9 @@ fn reassign_from_a_loop_drops_where_the_loop_ends() {
     for (assign, drop, rows) in [
         ("r = loop {", "r acquires ownership of a new resource; its previous resource is dropped", 3.0),
         ("s = loop {", "s acquires ownership of a new resource; its previous resource is dropped", 5.0),
-        ("t = loop {", "t acquires ownership of a new resource; its previous resource is dropped", 2.0),
+        // geofix1: L38 (`if c { break a; } else { break b; }`) inserts 1 blank lane row
+        // so `b -> t` clears the closing `};` row instead of running across it.
+        ("t = loop {", "t acquires ownership of a new resource; its previous resource is dropped", 3.0),
     ] {
         let want = code_row_y(&code, assign) + rows * 30.0;
         let var = &assign[..1];
@@ -71229,7 +71234,9 @@ fn geow1_more_probes_redraw_only_rows_that_ran_out() {
     // (lfO: or_pattern_nested_ref's L4 no longer runs out: with its ƒ on the
     // dot an arrow both lands on and leaves (D63), no raised icon is left to
     // hop. Its arrows are drawn as before.)
-    let cases = [("or_pattern_nested_ref", false), ("return_tail_tied_params", true), ("t2_result_targets", true),
+    // (geofix1: t2_result_targets no longer runs out of probes once its
+    // multi-arrow rows receive their blank lane rows.)
+    let cases = [("or_pattern_nested_ref", false), ("return_tail_tied_params", true), ("t2_result_targets", false),
         ("arrow_heads_1316", false), ("holder_moved", false), ("box_holds_mut_ref_1282", false)];
     // (Both renders of every fixture run at once; read in order below.)
     let runs: Vec<(&str, bool)> = cases.iter().flat_map(|(fixture, _)| [(*fixture, false), (*fixture, true)]).collect();
@@ -71289,9 +71296,12 @@ fn search_arrow_findings(err: &str) -> BTreeMap<(String, String), usize> {
 fn geow1_the_arrow_search_counts_what_the_checker_finds() {
     // (`testBorrow` used to be tangled only because base split `x * x` into
     // duplicate `x>mul` and `x>*` arrows; CR62 typed endpoints coalesce them
-    // into the two operand copies, leaving `testBorrow` untangled.)
+    // into the two operand copies, leaving `testBorrow` untangled.
+    // `borrow_stored_by_call` and `rv3_1907_1127_12_arrow_along_leg` are
+    // likewise untangled once their multi-arrow rows receive blank lane rows
+    // in geofix1.)
     let fixtures = ["edition2024/let_chain_use_before_end_1424", "repoint_review", "edition2024/two_ends_one_line_still_borrowed_1440",
-        "borrow_stored_by_call", "aggregate_operand_loans_1657", "geometry_1907/rv3_1907_1127_12_arrow_along_leg", "return_tail_tied_params",
+        "aggregate_operand_loans_1657", "return_tail_tied_params",
         "field_lenders_1354", "constructor_provenance_st2", "deferred_init_loop_break"];
     // (All the renders, the last one's too, run at once; read in order below.)
     plugin_env(); // (here, as the first render did, not in a worker)
@@ -73436,4 +73446,50 @@ fn s6fix1_class6_individual_regressions() {
     let tips = timeline_tooltips(&run_with_local_backend("shapes/cr_n11_ctor_call").timeline_panel_string());
     assert!(tips.iter().any(|t| t == "Immutable borrow from w.0 to r2.0: g's signature gives the struct it returns the same lifetime as its argument"), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("r2.0 isn't a reference, but its value holds one")), "{tips:#?}");
+}
+
+/// geofix1: model-driven arrow lane-row insertion (`plan_arrow_stack_rows`)
+/// reserves blank rows for every drawn arrow (including synthesized
+/// `part_arrows` field transfers, large release fan-outs, bundled field
+/// arrows, and arrows stacked under call logos) so arrows never dip into or
+/// past a later statement's row.
+#[test]
+fn geofix1_arrow_lane_rows_clear_later_statements() {
+    // 1. `book/c4_02_copy_tuple`: `let q = p;` draws `p -> q`, `p.0 -> q.0`,
+    //    `p.1 -> q.1` and reserves 2 blank lane rows before `println!`.
+    let rv = run_with_local_backend("book/c4_02_copy_tuple");
+    let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
+    let copy_y = code_row_y(&code, "let q = p;");
+    let print_y = code_row_y(&code, "println!(\"{:?} {:?}\", p, q);");
+    assert_eq!(print_y - copy_y, 90.0, "book/c4_02_copy_tuple needs 2 blank lane rows after `let q = p;`");
+    let doc = roxmltree::Document::parse(&tl).unwrap();
+    let invs = common::geometry::check(&common::geometry::parse(&doc));
+    assert!(invs.is_empty(), "book/c4_02_copy_tuple geometry violations: {invs:?}");
+
+    // 2. Representative regressions across all categories:
+    //    - `struct_copy_whole`: synthesized `part_arrows` (`p.x -> q.x`)
+    //    - `aggregate_operand_loans_1657`: 4-release fan-out (`either -> a/b/c/parent`)
+    //    - `rv3_issues/1718_field_two_writes_one_line`: bundled field borrows/releases
+    //    - `edition2024/rv3_1955_09`: stacked releases clearing L22's call logo
+    //    - `push_mut_refs`: `rows_back` top-to-bottom order keeps L6 straight
+    //    - `edition2024/progen_1906_2711_remaining_02`: half-row member arrow clearing raised `branch_join`
+    for name in [
+        "struct_copy_whole",
+        "aggregate_operand_loans_1657",
+        "rv3_issues/1718_field_two_writes_one_line",
+        "edition2024/rv3_1955_09",
+        "push_mut_refs",
+        "edition2024/progen_1906_2711_remaining_02",
+        "book/c8_15_vec_for_by_value",
+        "book/m_06_tuple_index",
+    ] {
+        let rv = run_with_local_backend(name);
+        let tl = rv.timeline_panel_string();
+        let doc = roxmltree::Document::parse(&tl).unwrap();
+        let past_row: Vec<_> = common::geometry::check(&common::geometry::parse(&doc))
+            .into_iter()
+            .filter(|(inv, _)| *inv == "arrow-past-later-row")
+            .collect();
+        assert!(past_row.is_empty(), "{name}: arrow-past-later-row violations: {past_row:?}");
+    }
 }

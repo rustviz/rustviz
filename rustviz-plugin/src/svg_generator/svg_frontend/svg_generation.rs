@@ -218,7 +218,8 @@ fn insert_blank_rows(
 }
 
 /// Reserve blank visual rows below source lines whose model arrows stack or
-/// form half-row bundles (`single::line_arrow_extra_rows`), absorbing into
+/// form half-row bundles (`timeline_panel::plan_arrow_stack_rows`) or spread
+/// one-line conditionals (`single::line_arm_gap_rows`), absorbing into
 /// pre-existing blank lines below and shifting `fn_start_lines` into visual-row
 /// space.
 fn compute_line_insertions(
@@ -228,6 +229,63 @@ fn compute_line_insertions(
     synthetic_blank_rows: &HashSet<usize>,
 ) -> HashMap<usize, usize> {
     let lines: Vec<&str> = source_rs_str.lines().collect();
+
+    // Pass 1: compute arm-gap rows for spread one-line conditionals and build a
+    // provisional `SvgRows` so `timeline_panel::plan_arrow_stack_rows` can plan
+    // the exact arrows `model_arrow_events` draws on each source line.
+    let mut arm_gap_by_src: std::collections::BTreeMap<usize, usize> =
+        std::collections::BTreeMap::new();
+    let mut provisional_row_lines: Vec<Option<usize>> = vec![None];
+    let mut provisional_extras: Vec<(usize, usize)> = Vec::new();
+    let mut real_idx: usize = 0;
+    for iter_idx in 1..=lines.len() {
+        if synthetic_blank_rows.contains(&iter_idx) {
+            provisional_row_lines.push(None);
+            continue;
+        }
+        let Some(&src_line) = visible_lines.get(real_idx) else {
+            provisional_row_lines.push(None);
+            continue;
+        };
+        real_idx += 1;
+        provisional_row_lines.push(Some(real_idx));
+        let arm_gap = timeline_panel::single::line_arm_gap_rows(visualization_data, src_line);
+        if arm_gap > 0 {
+            arm_gap_by_src.insert(src_line, arm_gap);
+            provisional_extras.push((iter_idx, arm_gap));
+            provisional_row_lines.extend(std::iter::repeat_n(None, arm_gap));
+        }
+    }
+
+    let orig_fn_start_lines = visualization_data.fn_start_lines.clone();
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::iter_over_hash_type,
+        reason = "updates each value on its own"
+    )]
+    for fn_line in visualization_data.fn_start_lines.values_mut() {
+        let extras_before: usize = provisional_extras
+            .iter()
+            .take_while(|&&(l, _)| l < *fn_line)
+            .map(|&(_, n)| n)
+            .sum();
+        *fn_line += extras_before;
+    }
+    visualization_data.rows = SvgRows::new(
+        provisional_row_lines
+            .iter()
+            .map(|line| {
+                line.and_then(|line| Some((ModelRow(*visible_lines.get(line - 1)?), PanelLine(line))))
+            })
+            .collect(),
+    );
+    let stack_rows_by_src = timeline_panel::plan_arrow_stack_rows(visualization_data);
+    visualization_data.rows = None;
+    visualization_data.fn_start_lines = orig_fn_start_lines;
+
+    // Pass 2: combine `arm_gap_rows` and exact `stack_rows`, absorbing
+    // `stack_rows` into pre-existing blank lines below and shifting
+    // `fn_start_lines` into final visual-row space.
     let mut line_insertion_map: HashMap<usize, usize> = HashMap::new();
     let mut extras_at_post_blank: Vec<(usize, usize)> = Vec::new();
     let mut visual_row: usize = 1;
@@ -243,8 +301,8 @@ fn compute_line_insertions(
             continue;
         };
         real_idx += 1;
-        let (stack_rows, arm_gap_rows) =
-            timeline_panel::single::line_arrow_extra_rows(visualization_data, src_line);
+        let stack_rows = stack_rows_by_src.get(&src_line).copied().unwrap_or(0);
+        let arm_gap_rows = arm_gap_by_src.get(&src_line).copied().unwrap_or(0);
         let to_insert = if stack_rows > 0 || arm_gap_rows > 0 {
             let trailing_blanks = lines[iter_idx..]
                 .iter()

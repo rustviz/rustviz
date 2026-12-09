@@ -136,6 +136,16 @@ impl SvgRows {
     pub fn panel_line_of(&self, model: ModelRow) -> Option<PanelLine> {
         self.rows.iter().flatten().find(|(m, _)| *m == model).map(|(_, p)| *p)
     }
+
+    /// The first SVG row strictly after `r` that displays a later source line.
+    pub fn next_numbered_after(&self, r: SvgRow) -> Option<SvgRow> {
+        let cur = self.panel_line(r);
+        self.rows
+            .iter()
+            .enumerate()
+            .skip(r.0.saturating_add(1))
+            .find_map(|(i, row)| row.filter(|(_, p)| *p > cur).map(|_| SvgRow(i)))
+    }
 }
 
 #[cfg(test)]

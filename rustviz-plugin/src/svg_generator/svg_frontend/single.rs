@@ -15875,44 +15875,24 @@ pub(crate) fn collapsed_branches(vd: &VisualizationData) -> Vec<(usize, usize)> 
     })
 }
 
-/// Model-driven extra blank rows needed below `source_line`: returns
-/// `(stack_rows, arm_gap_rows)`.
-/// - `stack_rows`: rows needed for stacked arrows and half-row bundles /
-///   struct-field tracks (absorbed by pre-existing blank lines below).
-/// - `arm_gap_rows`: rows needed for a spread one-line conditional whose arms
-///   disagree (Q1) or whose arrows overlap horizontally (`#1187`, `#1264`),
-///   reserved in addition to the collapsed diamond's blank row below.
-pub(crate) fn line_arrow_extra_rows(vd: &VisualizationData, source_line: usize) -> (usize, usize) {
-    use crate::facts::draw_model::Lender;
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum EndKey {
-        Col(u64),
-        Caller,
-    }
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Kind {
-        Transfer,
-        Borrow,
-        Release,
-    }
-    type ForkGroup = Option<(BranchId, Option<usize>)>;
+/// Extra blank rows needed below `source_line` for a spread one-line
+/// conditional whose arms disagree (Q1) or whose arrows overlap horizontally
+/// (`#1187`, `#1264`), reserved in addition to the collapsed diamond's blank
+/// row below. Stacked arrow lane rows are computed separately from the exact
+/// arrows `model_arrow_events` draws (`timeline_panel::plan_arrow_stack_rows`).
+pub(crate) fn line_arm_gap_rows(vd: &VisualizationData, source_line: usize) -> usize {
     let body_cols = BodyColumns::from_registration(vd);
     BODIES.with(|cell| {
         let bodies = cell.borrow();
-        // Parameter-arrival arrows on a function signature line never insert
-        // extra rows below the signature (`is_param_value_line`).
         if bodies.iter().any(|b| b.fn_line == source_line) {
-            return (0, 0);
+            return 0;
         }
 
-        let mut col_arrows: Vec<(EndKey, EndKey, Kind, ForkGroup)> = Vec::new();
-        let mut fn_into_touches: Vec<(u64, ForkGroup)> = Vec::new();
+        let mut var_arrows: Vec<(u64, u64)> = Vec::new();
         let mut collapsed_count = 0usize;
         let mut collapsed_disagrees = false;
 
         for body in bodies.iter() {
-            // Check for collapsed (one-line) conditionals on `source_line`
-            // (`why == "no rows for its arms"` and active on this line).
             let body_places: Vec<&crate::facts::draw_model::PlaceModel> = vd
                 .timelines
                 .iter()
@@ -15953,20 +15933,19 @@ pub(crate) fn line_arrow_extra_rows(vd: &VisualizationData, source_line: usize) 
             } else {
                 Vec::new()
             };
-            if !collapsed_here.is_empty() {
-                collapsed_count += collapsed_here.len();
-                // Check Q1: whether any column's arms disagree on exit state at this line.
-                if body_places.iter().any(|place| {
-                    collapsed_here.iter().any(|bid| {
-                        place.plan.branches.get(*bid).is_some_and(|pb| {
-                            pb.arms.windows(2).any(|w| w[0].exit != w[1].exit)
-                        })
-                    })
-                }) {
-                    collapsed_disagrees = true;
-                }
+            if collapsed_here.is_empty() {
+                continue;
             }
-
+            collapsed_count += collapsed_here.len();
+            if body_places.iter().any(|place| {
+                collapsed_here.iter().any(|bid| {
+                    place.plan.branches.get(*bid).is_some_and(|pb| {
+                        pb.arms.windows(2).any(|w| w[0].exit != w[1].exit)
+                    })
+                })
+            }) {
+                collapsed_disagrees = true;
+            }
             let resolve_ep = |ep: &Endpoint| -> Option<u64> {
                 match ep {
                     Endpoint::Place(_) | Endpoint::Temporary(_) => {
@@ -15983,184 +15962,35 @@ pub(crate) fn line_arrow_extra_rows(vd: &VisualizationData, source_line: usize) 
                     _ => None,
                 }
             };
-            let place_for_ep = |ep: &Endpoint| -> Option<&crate::facts::draw_model::PlaceModel> {
-                let hash = resolve_ep(ep)?;
-                body.model
-                    .column_place(
-                        vd.column_places.get(&hash).map_or(&[], Vec::as_slice),
-                        vd.synthetic_places.get(&hash),
-                    )
-                    .map(|(p, _)| p)
-            };
-            // Multi-line branches that actually fork (`pb.forks`) at `source_line`:
-            // an arrow whose endpoints fork at `bid` sits inside that branch's
-            // arm (`Some((bid, arm_ix))`), separate from an arrow on the
-            // branch's outer head (`None`, e.g. `if let Some(_n) = y && { r = &s; ... }`),
-            // and arrows in different arms of `bid` (`if c { break a; } else { break b; }`)
-            // sit in separate arm groups.
-            let fork_group = |instance: &crate::facts::draw_model::ArrowInstance,
-                              ep_a: Option<&Endpoint>,
-                              ep_b: Option<&Endpoint>,
-                              row: usize|
-             -> ForkGroup {
-                let rec = instance
-                    .records
-                    .first()
-                    .and_then(|&i| body.model.arrow_records.get(i));
-                let at = rec.and_then(|r| r.at);
-                for ep in [ep_a, ep_b].into_iter().flatten() {
-                    let Some(place) = place_for_ep(ep) else {
-                        continue;
-                    };
-                    if let Some((bid, _)) = place
-                        .plan
-                        .branches
-                        .iter()
-                        .find(|(_, pb)| pb.forks && pb.fork == Some(row))
-                    {
-                        let arm_ix = rec
-                            .and_then(|r| r.release_leg.as_ref())
-                            .or_else(|| {
-                                at.and_then(|loc| {
-                                    place
-                                        .boundaries
-                                        .iter()
-                                        .find(|b| b.at == Some(loc))
-                                        .map(|b| &b.leg)
-                                })
-                            })
-                            .or_else(|| {
-                                place
-                                    .boundaries
-                                    .iter()
-                                    .find(|b| b.row == row && !b.effects.is_empty())
-                                    .map(|b| &b.leg)
-                            })
-                            .and_then(|leg| {
-                                leg.0
-                                    .iter()
-                                    .rev()
-                                    .find_map(|(b, ix)| (b == bid).then_some(*ix))
-                            });
-                        return Some((bid.clone(), arm_ix));
-                    }
-                }
-                None
-            };
-            let mut releases = BTreeSet::new();
-            let mut seen_release_pairs: BTreeSet<(EndKey, EndKey, bool, ForkGroup)> =
-                BTreeSet::new();
             for instance in &body.model.arrow_instances {
                 let arrow = &body.model.arrows[instance.arrow];
-                // A staged-binding arrow (`let n = loop { break a; }`)
-                // draws on its `staged_binding` finish row, not on the break row.
-                let eff_row = {
-                    let raw = arrow_row(arrow);
-                    if matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. }) {
-                        let mut recs = body.model.records_of(arrow);
-                        if let Some(finish) = recs.next().and_then(|r| r.staged_binding).map(|sb| sb.row) {
-                            if recs.all(|r| r.staged_binding.is_some_and(|sb| sb.row == finish)) {
-                                finish
-                            } else {
-                                raw
-                            }
-                        } else {
-                            raw
-                        }
-                    } else {
-                        raw
-                    }
-                };
-                if eff_row != source_line {
+                if arrow_row(arrow) != source_line {
                     continue;
-                }
-                if let Arrow::Release {
-                    holder: Some(h),
-                    lender:
-                        Some(
-                            lender
-                            @ (Lender::Column(l @ Endpoint::Place(_))
-                            | Lender::Deref(l @ Endpoint::Place(_))),
-                        ),
-                    loan,
-                    ..
-                } = arrow
-                {
-                    let key = (
-                        body.model.endpoint_column(h),
-                        body.model.endpoint_column(l),
-                        matches!(lender, Lender::Deref(_)),
-                        body.loan_kinds.get(loan),
-                        instance.slot,
-                    );
-                    if !releases.insert(key) {
-                        continue;
-                    }
                 }
                 match arrow {
                     Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => {
-                        let grp = fork_group(instance, Some(from), Some(to), eff_row);
-                        match (resolve_ep(from), resolve_ep(to)) {
-                            (Some(f), Some(t)) if f != t => {
-                                col_arrows.push((EndKey::Col(f), EndKey::Col(t), Kind::Transfer, grp));
+                        if let (Some(f), Some(t)) = (resolve_ep(from), resolve_ep(to)) {
+                            if f != t {
+                                var_arrows.push((f, t));
                             }
-                            // Only a Move/Copy *into* a call (`take(s)`) stacks with
-                            // col-to-col arrows (#200); a call result (`from: Fn, to: Col`)
-                            // is a short logo beside the destination dot.
-                            (Some(f), None) if !matches!(to, Endpoint::Caller) => {
-                                fn_into_touches.push((f, grp));
-                            }
-                            (Some(f), None) if matches!(to, Endpoint::Caller) => {
-                                col_arrows.push((EndKey::Col(f), EndKey::Caller, Kind::Transfer, grp));
-                            }
-                            _ => {}
                         }
                     }
                     Arrow::Borrow { lender, holder, .. } => {
                         if let (Some(f), Some(t)) = (resolve_ep(lender), resolve_ep(holder)) {
                             if f != t {
-                                let grp = fork_group(instance, Some(lender), Some(holder), eff_row);
-                                col_arrows.push((EndKey::Col(f), EndKey::Col(t), Kind::Borrow, grp));
+                                var_arrows.push((f, t));
                             }
                         }
                     }
                     Arrow::Release {
                         holder: Some(h),
-                        lender: Some(lender),
-                        loan,
+                        lender: Some(crate::facts::draw_model::Lender::Column(l) | crate::facts::draw_model::Lender::Deref(l)),
                         ..
                     } => {
-                        if let Some(f) = resolve_ep(h) {
-                            let is_mut = body
-                                .loan_kinds
-                                .get(loan)
-                                .is_some_and(|k| matches!(k, LoanKind::Mutable));
-                            match lender {
-                                Lender::Column(Endpoint::Caller) => {
-                                    let grp = fork_group(instance, Some(h), None, eff_row);
-                                    let pair = (EndKey::Col(f), EndKey::Caller, is_mut, grp.clone());
-                                    if seen_release_pairs.insert(pair) {
-                                        col_arrows.push((EndKey::Col(f), EndKey::Caller, Kind::Release, grp));
-                                    }
-                                }
-                                Lender::Column(l) | Lender::Deref(l) => {
-                                    if let Some(t) = resolve_ep(l) {
-                                        if f != t {
-                                            let grp = fork_group(instance, Some(h), Some(l), eff_row);
-                                            let pair = (EndKey::Col(f), EndKey::Col(t), is_mut, grp.clone());
-                                            if seen_release_pairs.insert(pair) {
-                                                col_arrows.push((EndKey::Col(f), EndKey::Col(t), Kind::Release, grp));
-                                            }
-                                        }
-                                    }
-                                }
+                        if let (Some(f), Some(t)) = (resolve_ep(h), resolve_ep(l)) {
+                            if f != t {
+                                var_arrows.push((f, t));
                             }
-                        }
-                    }
-                    Arrow::Return { from, .. } => {
-                        if let Some(f) = resolve_ep(from) {
-                            let grp = fork_group(instance, Some(from), None, eff_row);
-                            col_arrows.push((EndKey::Col(f), EndKey::Caller, Kind::Transfer, grp));
                         }
                     }
                     _ => {}
@@ -16168,232 +15998,45 @@ pub(crate) fn line_arrow_extra_rows(vd: &VisualizationData, source_line: usize) 
             }
         }
 
-        // Compute `arm_gap_rows` for spread one-line conditionals (`#1187`, `#1264`, Q1).
-        let arm_gap_rows = if collapsed_count > 0 {
-            let mut has_overlap = collapsed_disagrees || collapsed_count >= 2;
-            if !has_overlap && col_arrows.len() >= 2 {
-                // Check if two variable-to-variable arrows on this one-line
-                // conditional overlap horizontally in column declaration order
-                // (adjusted by `binding_columns`; arrows to Caller are
-                // excluded, matching #1264).
-                let var_arrows: Vec<(u64, u64)> = col_arrows
-                    .iter()
-                    .filter_map(|&(a, b, _, _)| match (a, b) {
-                        (EndKey::Col(f), EndKey::Col(t)) => Some((f, t)),
-                        _ => None,
-                    })
-                    .collect();
-                if var_arrows.len() >= 2 {
-                    let mut order: Vec<u64> = var_arrows
-                        .iter()
-                        .flat_map(|&(a, b)| [a, b])
-                        .chain(vd.binding_columns.iter().flat_map(|&(f, t)| [f, t]))
-                        .collect();
-                    order.sort_unstable();
-                    order.dedup();
-                    for &(from, to) in &vd.binding_columns {
-                        if let (Some(_), Some(k)) = (
-                            order.iter().position(|&h| h == from),
-                            order.iter().position(|&h| h == to),
-                        ) {
-                            let to = order.remove(k);
-                            let i = order.iter().position(|&h| h == from).unwrap_or(k);
-                            order.insert(i + 1, to);
-                        }
-                    }
-                    let rank = |h: u64| order.iter().position(|&o| o == h).unwrap_or(0);
-                    let spans: Vec<(usize, usize)> = var_arrows
-                        .iter()
-                        .map(|&(a, b)| {
-                            let (ra, rb) = (rank(a), rank(b));
-                            (ra.min(rb), ra.max(rb))
-                        })
-                        .collect();
-                    has_overlap = spans.iter().enumerate().any(|(i, &(lo_i, hi_i))| {
-                        spans[i + 1..].iter().any(|&(lo_j, hi_j)| lo_i.max(lo_j) < hi_i.min(hi_j))
-                    });
-                }
-            }
-            if has_overlap {
-                2 * collapsed_count
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-
-        if col_arrows.is_empty() {
-            return (0, arm_gap_rows);
+        if collapsed_count == 0 {
+            return 0;
         }
-
-        // Group arrows by multi-line forking branch arm (`ForkGroup`) so arrows
-        // on the outer head vs inside a branch arm (or in separate arms of a
-        // multi-line fork) take the max stack depth across groups, while
-        // one-line conditionals keep all arrows together so multi-arm one-line
-        // matches reserve enough rows.
-        let mut by_group: BTreeMap<ForkGroup, (Vec<(EndKey, EndKey, Kind)>, Vec<u64>)> =
-            BTreeMap::new();
-        for (a, b, k, grp) in col_arrows {
-            by_group.entry(grp).or_default().0.push((a, b, k));
-        }
-        for (col, grp) in fn_into_touches {
-            by_group.entry(grp).or_default().1.push(col);
-        }
-
-        let is_member = |h: u64| {
-            vd.timelines
-                .get(&h)
-                .is_some_and(|tl| tl.resource_access_point.is_member())
-        };
-
-        let mut overall_deepest = 0usize;
-        for (_, (grp_arrows, grp_fn_touches)) in by_group {
-            if grp_arrows.is_empty() {
-                continue;
-            }
-            // Struct/tuple-field track sharing (`line_tracks`, #624): when every
-            // arrow on the line is between two variables and has a struct/tuple
-            // member at one end, same-kind arrows fanning out of or into one column
-            // share a track, and tracks sit half a row apart (`(n - 1) / 2`).
-            if grp_arrows.len() >= 2
-                && grp_fn_touches.is_empty()
-                && grp_arrows.iter().all(|&(a, b, _)| {
-                    matches!((a, b), (EndKey::Col(f), EndKey::Col(t)) if is_member(f) || is_member(t))
-                })
-            {
-                let share = |x: (EndKey, EndKey, Kind), y: (EndKey, EndKey, Kind)| {
-                    x.2 == y.2 && (x.0 == y.0 || x.1 == y.1)
-                };
-                let mut tracks: Vec<Vec<(EndKey, EndKey, Kind)>> = Vec::new();
-                for &ar in &grp_arrows {
-                    if let Some(t) = tracks
-                        .iter_mut()
-                        .find(|t| t.iter().all(|&o| share(o, ar)))
-                    {
-                        t.push(ar);
-                    } else {
-                        tracks.push(vec![ar]);
-                    }
-                }
-                overall_deepest = overall_deepest.max(tracks.len().saturating_sub(1) / 2);
-                continue;
-            }
-
-            // Large single-holder release fan-out (4+ release arrows all leaving
-            // one column, e.g. aggregate dropping 6 loans at once): arrows sit on
-            // half-row tracks `(n - 1) / 2` instead of inserting a full empty row
-            // per loan.
-            if grp_arrows.len() >= 4
-                && grp_fn_touches.is_empty()
-                && grp_arrows
-                    .iter()
-                    .all(|&(a, _, k)| k == Kind::Release && a == grp_arrows[0].0)
-            {
-                overall_deepest = overall_deepest.max(grp_arrows.len().saturating_sub(1) / 2);
-                continue;
-            }
-
-            // General bundle / stacked-arrow reach (D50, D59: a bundle of n arrows
-            // between the same two endpoints uses n half-row tracks: reach =
-            // (n - 1) / 2, height = ceil(n / 2)). Arrows whose horizontal column
-            // spans are completely disjoint sit side-by-side without stacking.
-            let mut col_order: Vec<u64> = grp_arrows
+        let mut has_overlap = collapsed_disagrees || collapsed_count >= 2;
+        if !has_overlap && var_arrows.len() >= 2 {
+            let mut order: Vec<u64> = var_arrows
                 .iter()
-                .flat_map(|&(a, b, _)| {
-                    [
-                        match a { EndKey::Col(h) => Some(h), EndKey::Caller => None },
-                        match b { EndKey::Col(h) => Some(h), EndKey::Caller => None },
-                    ]
-                })
-                .flatten()
+                .flat_map(|&(a, b)| [a, b])
                 .chain(vd.binding_columns.iter().flat_map(|&(f, t)| [f, t]))
                 .collect();
-            col_order.sort_unstable();
-            col_order.dedup();
+            order.sort_unstable();
+            order.dedup();
             for &(from, to) in &vd.binding_columns {
                 if let (Some(_), Some(k)) = (
-                    col_order.iter().position(|&h| h == from),
-                    col_order.iter().position(|&h| h == to),
+                    order.iter().position(|&h| h == from),
+                    order.iter().position(|&h| h == to),
                 ) {
-                    let to = col_order.remove(k);
-                    let i = col_order.iter().position(|&h| h == from).unwrap_or(k);
-                    col_order.insert(i + 1, to);
+                    let to = order.remove(k);
+                    let i = order.iter().position(|&h| h == from).unwrap_or(k);
+                    order.insert(i + 1, to);
                 }
             }
-            let rank_end = |k: EndKey| match k {
-                EndKey::Col(h) => col_order.iter().position(|&o| o == h).unwrap_or(0),
-                EndKey::Caller => col_order.len(),
-            };
-            let spans: Vec<(usize, usize)> = grp_arrows
+            let rank = |h: u64| order.iter().position(|&o| o == h).unwrap_or(0);
+            let spans: Vec<(usize, usize)> = var_arrows
                 .iter()
-                .map(|&(a, b, _)| {
-                    let (ra, rb) = (rank_end(a), rank_end(b));
+                .map(|&(a, b)| {
+                    let (ra, rb) = (rank(a), rank(b));
                     (ra.min(rb), ra.max(rb))
                 })
                 .collect();
-            let mut visited = vec![false; grp_arrows.len()];
-            for start in 0..grp_arrows.len() {
-                if visited[start] {
-                    continue;
-                }
-                let mut stack = vec![start];
-                visited[start] = true;
-                let mut comp: Vec<usize> = Vec::new();
-                while let Some(u) = stack.pop() {
-                    comp.push(u);
-                    let (lo_u, hi_u) = spans[u];
-                    for v in 0..grp_arrows.len() {
-                        if !visited[v] && lo_u <= spans[v].1 && spans[v].0 <= hi_u {
-                            visited[v] = true;
-                            stack.push(v);
-                        }
-                    }
-                }
-                comp.sort_unstable();
-                let mut pair_counts: BTreeMap<[EndKey; 2], usize> = BTreeMap::new();
-                let mut touched_cols: BTreeSet<u64> = BTreeSet::new();
-                for &idx in &comp {
-                    let (a, b, _) = grp_arrows[idx];
-                    let pair = if a < b { [a, b] } else { [b, a] };
-                    *pair_counts.entry(pair).or_insert(0) += 1;
-                    if let EndKey::Col(h) = a {
-                        touched_cols.insert(h);
-                    }
-                    if let EndKey::Col(h) = b {
-                        touched_cols.insert(h);
-                    }
-                }
-                let mut at = 0usize;
-                let mut deepest = 0usize;
-                let mut seen_bundles: BTreeSet<[EndKey; 2]> = BTreeSet::new();
-                for &idx in &comp {
-                    let (a, b, _) = grp_arrows[idx];
-                    let pair = if a < b { [a, b] } else { [b, a] };
-                    let count = pair_counts[&pair];
-                    let (reach, rows) = if count > 1 {
-                        if !seen_bundles.insert(pair) {
-                            continue;
-                        }
-                        (count.saturating_sub(1) / 2, count.div_ceil(2))
-                    } else {
-                        (0, 1)
-                    };
-                    deepest = deepest.max(at + reach);
-                    at += rows;
-                }
-                // A call-logo arrow (`take(s)`) sharing a column with a col-to-col
-                // arrow on the same row stacks with it in `arrow_order_of` (#200).
-                for &col in &grp_fn_touches {
-                    if touched_cols.contains(&col) {
-                        deepest = deepest.max(at);
-                        at += 1;
-                    }
-                }
-                overall_deepest = overall_deepest.max(deepest);
-            }
+            has_overlap = spans.iter().enumerate().any(|(i, &(lo_i, hi_i))| {
+                spans[i + 1..].iter().any(|&(lo_j, hi_j)| lo_i.max(lo_j) < hi_i.min(hi_j))
+            });
         }
-        (overall_deepest, arm_gap_rows)
+        if has_overlap {
+            2 * collapsed_count
+        } else {
+            0
+        }
     })
 }
 
@@ -16512,6 +16155,45 @@ pub(super) fn hidden_columns(vd: &VisualizationData) -> BTreeSet<u64> {
     })
 }
 
+/// The model's drawn arrows and dot positions from a side-effect-free pre-pass,
+/// used by `timeline_panel::plan_arrow_stack_rows` to compute exact blank-row
+/// insertions without running `untangle` or Handlebars rendering.
+pub(super) struct PlannedArrows {
+    pub(super) events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
+    pub(super) ends: BTreeMap<(usize, u64), i64>,
+    pub(super) end_ys: BTreeMap<(usize, u64), i64>,
+    pub(super) instances: BTreeMap<usize, InstanceKey>,
+    pub(super) dots: Vec<(u64, i64, i64, usize)>,
+}
+
+/// Plans the model's drawn arrows and dot positions on the current provisional
+/// `vd.rows`, with contract recording suppressed and no SVG/untangle output.
+pub(super) fn plan_arrows(
+    vd: &VisualizationData,
+    layout: &BTreeMap<u64, TimelineColumnData>,
+) -> Option<PlannedArrows> {
+    if vd.rows.is_none() {
+        return None;
+    }
+    let mut dummy_output = BTreeMap::new();
+    let dummy_registry = Handlebars::new();
+    let mut planned = None;
+    contract::without_recording(|| {
+        BODIES.with(|cell| {
+            render_with(
+                &cell.borrow(),
+                &mut dummy_output,
+                vd,
+                layout,
+                &dummy_registry,
+                0,
+                Some(&mut planned),
+            )
+        });
+    });
+    planned
+}
+
 /// Renders every column from its model. Returns `(lowest painted y, updated width)`.
 pub(super) fn render(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
@@ -16520,7 +16202,7 @@ pub(super) fn render(
     registry: &Handlebars,
     width: i32,
 ) -> (i64, i32) {
-    BODIES.with(|cell| render_with(&cell.borrow(), output, vd, layout, registry, width))
+    BODIES.with(|cell| render_with(&cell.borrow(), output, vd, layout, registry, width, None))
 }
 
 fn render_with(
@@ -16530,7 +16212,9 @@ fn render_with(
     layout: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
     width: i32,
+    plan_out: Option<&mut Option<PlannedArrows>>,
 ) -> (i64, i32) {
+    let plan_only = plan_out.is_some();
     // Source line -> display row (the first row showing it).
     let body_cols = BodyColumns::from_registration(vd);
     let svg_rows = vd.svg_rows();
@@ -18321,15 +18005,17 @@ fn render_with(
             let other = body.exits.get(&row).is_none_or(|e| e.is_empty()) && !(bare_exits.contains(lane) && body.panic_rows.contains(&row));
             let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
             if recording { contract::stop_bar(&ctx, svg_rows.panel_line(SvgRow(r)).0, hash); }
-            let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
-            let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
-            // (Its identity: the path ends the arm leaves by, on this row.)
-            let mut identity = MarkIdentity::default();
-            for b in place.boundaries.iter().filter(|b| b.structure == "fn_exit" && b.row == row && lane_at(&b.leg, b.row) == *lane) {
-                for s in &b.sites { identity.site(*s); }
+            if !plan_only {
+                let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
+                let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
+                // (Its identity: the path ends the arm leaves by, on this row.)
+                let mut identity = MarkIdentity::default();
+                for b in place.boundaries.iter().filter(|b| b.structure == "fn_exit" && b.row == row && lane_at(&b.leg, b.row) == *lane) {
+                    for s in &b.sites { identity.site(*s); }
+                }
+                if identity.sites.is_empty() { identity.origin("arm_exit"); }
+                panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title, &identity.attrs(body_ix)));
             }
-            if identity.sites.is_empty() { identity.origin("arm_exit"); }
-            panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title, &identity.attrs(body_ix)));
             painted.bars.push((anchors.x_of(lane), y as f64));
             bottom = bottom.max(y);
         }
@@ -18678,8 +18364,10 @@ fn render_with(
                 let rows = (source_line(r1), source_line(r2));
                 contract::stroke(&ctx, rv_attrs::BRACKET, &Leg::default(), rows.0, rows.1, None, &state, lines, hash, None);
             }
-            append_reference_bracket(output, registry, &mut painted.brackets, vd, rap, data, (r1, r2), (y1, y2), &state,
-                lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref(), &span_identity(body_ix, &sites));
+            if !plan_only {
+                append_reference_bracket(output, registry, &mut painted.brackets, vd, rap, data, (r1, r2), (y1, y2), &state,
+                    lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref(), &span_identity(body_ix, &sites));
+            }
         };
         for (r1, y1, r2, y2, state, rows, sites) in std::mem::take(&mut trunk_runs) {
             match &mut run {
@@ -18927,6 +18615,16 @@ fn render_with(
     // with no receiving mark on their row (`unhomed`) take D46's homes.
     // (Arrows end at dots and the columns' strokes, both drawn by now.)
     let mut arrows = model_arrow_events(bodies, vd, &layout_cols, &|row| y_of(row), &col_dots, &site_dots);
+    if let Some(slot) = plan_out {
+        *slot = Some(PlannedArrows {
+            events: arrows.events,
+            ends: arrows.ends,
+            end_ys: arrows.end_ys,
+            instances: arrows.instances,
+            dots: pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
+        });
+        return (0, width);
+    }
     let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
     // D58.1: the statements no mark of their function's row and no call's
     // ƒ there carries, for homes once every body's marks are placed.

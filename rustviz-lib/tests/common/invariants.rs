@@ -90,7 +90,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("vfix2_loop_cursor_insert", "line-starts-nowhere", 1966),
     ("loop_back_edge_move_992", "line-starts-nowhere", 1966),
     ("loop_break_join_1296", "line-ends-nowhere", 1966),
-    ("one_line_arm_rows_1187", "arrow-along-leg", 1966),
     // D50, D59 (geoW2): with identity (`arrow_cost::one_arrow`), 1888's two
     // loans of t on one row and their two ends were already this key and an
     // `arrows-overlap` (coincident shafts and heads) on the base; the bundle
@@ -191,6 +190,9 @@ pub const INVARIANTS: &[(&str, &str)] = &[
       (the head coming into a dot at about the leg's angle, or the shaft leaving one along it), or \
       its head along a column's vertical line (coming steeply up or down into a dot): the arrow \
       hides that stretch of the column"),
+    ("arrow-past-later-row",
+     "an arrow dips below both of its endpoints far enough to reach or cross a later statement's row: \
+      lane-row insertion missed blank rows needed for that line's arrows"),
 ];
 
 // ─── Reading a timeline ─────────────────────────────────────────────

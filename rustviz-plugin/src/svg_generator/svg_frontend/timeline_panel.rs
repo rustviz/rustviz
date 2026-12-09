@@ -1614,6 +1614,158 @@ pub(super) fn render_given_arrows(
     (painted, width)
 }
 
+/// Computes the number of extra blank visual rows needed below each source line
+/// from the exact arrows `single::plan_arrows` will draw and the exact track
+/// placement `ArrowLanes::resolve` assigns on each row.
+pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usize, usize> {
+    let mut out = BTreeMap::new();
+    if vd.rows.is_none() {
+        return out;
+    }
+    let _column_ids = rv_attrs::ColumnIdSession::begin(single::column_identities(vd));
+    let mut structs_info = StructsInfo { structs: Vec::new() };
+    let (layout, _width) = compute_column_layout(vd, &mut structs_info);
+    let Some(planned) = single::plan_arrows(vd, &layout) else {
+        return out;
+    };
+    if planned.events.is_empty() {
+        return out;
+    }
+
+    let mut line_map: BTreeMap<usize, Vec<GivenArrow>> = BTreeMap::new();
+    for (row, ev) in &planned.events {
+        line_map.entry(*row).or_default().push(ev.clone());
+    }
+    let bundles = Bundles::of(&line_map, &planned.instances);
+    ARROW_BUNDLES.with(|b| *b.borrow_mut() = bundles);
+    let line_map: &'static BTreeMap<usize, Vec<GivenArrow>> = Box::leak(Box::new(line_map));
+    let events: &'static [(usize, GivenArrow)] = Box::leak(planned.events.into_boxed_slice());
+    ARROW_EVENTS.with(|e| e.set(Some(events)));
+    ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
+    let ends: BTreeMap<(usize, u64), TimelineColumnData> = planned
+        .ends
+        .into_iter()
+        .filter_map(|((id, hash), x)| {
+            Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))
+        })
+        .collect();
+    ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
+    ARROW_END_YS.with(|t| *t.borrow_mut() = planned.end_ys);
+    ARROW_EXEC.with(|t| *t.borrow_mut() = planned.instances);
+    ARROW_ROW_DOTS.with(|t| {
+        let mut t = t.borrow_mut();
+        for &(hash, x, _, row) in &planned.dots {
+            t.entry(row).or_default().push((hash, x));
+        }
+    });
+
+    let mut registry = Handlebars::new();
+    prepare_registry(&mut registry);
+    let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
+    scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
+
+    let mut dots = DotLayer {
+        positions: planned.dots.iter().map(|&(_, x, y, _)| (x, y)).collect(),
+        dot_cols: planned
+            .dots
+            .iter()
+            .map(|&(hash, x, y, row)| ((x, y), (hash, vd.svg_rows().panel_line(SvgRow(row)).0)))
+            .collect(),
+        lanes: ArrowLanes {
+            recording: true,
+            rows: Some(vd.svg_rows().clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for &(row, ref ev) in arrow_events(vd) {
+        if let GivenArrow::PassByStaticReference { from, to, .. }
+        | GivenArrow::PassByMutableReference { from, to, .. } = ev
+        {
+            if let (Some(rap), ResourceTy::Value(ResourceAccessPoint::Function(_))) =
+                (from.extract_rap(), to)
+            {
+                if !rap.is_fn() && layout.contains_key(rap.hash()) {
+                    let x = fetch_timeline(rap.hash(), vd, &layout, ev.id()).x_val;
+                    dots.call_spots
+                        .insert((x, column_event_y(vd, rap.hash(), ev.id(), row)));
+                }
+            }
+        }
+    }
+    render_all_arrows(&mut scratch, vd, &layout, &mut dots, &registry);
+
+    let mut by_row: BTreeMap<usize, Vec<LaneItem>> = BTreeMap::new();
+    for item in std::mem::take(&mut dots.lanes.items) {
+        by_row.entry(item.key.1).or_default().push(item);
+    }
+    let mut dots_by_row: BTreeMap<usize, DotPositions> = BTreeMap::new();
+    for &(_, x, y, row) in &planned.dots {
+        dots_by_row.entry(row).or_default().insert((x, y));
+    }
+    let svg_rows = vd.svg_rows();
+    for (row, row_items) in by_row {
+        let src_line = svg_rows.model_row(SvgRow(row)).0;
+        if src_line == 0 {
+            continue;
+        }
+        let line_y = get_y_axis_pos(row);
+        let mut row_ends = HashMap::new();
+        for it in &row_items {
+            if let Some(&e) = dots.lanes.ends.get(&it.key) {
+                row_ends.insert(it.key, e);
+            }
+        }
+        let mut row_dots = dots_by_row.remove(&row).unwrap_or_default();
+        for &(_, x, y, dr) in &planned.dots {
+            if dr != row && y > line_y - LINE_SPACE && y < line_y + LINE_SPACE {
+                row_dots.insert((x, y));
+            }
+        }
+        let mut row_lanes = ArrowLanes {
+            recording: true,
+            items: row_items,
+            ends: row_ends,
+            rows: Some(svg_rows.clone()),
+            ..Default::default()
+        };
+        let placed = row_lanes.resolve(&row_dots);
+        let mut max_dy: i64 = 0;
+        for (key, y) in placed {
+            let dy = match row_lanes.ends.get(&key) {
+                Some(&((_, y1), (_, y2), _)) => {
+                    let same_row =
+                        (y1 - line_y).abs() < LINE_SPACE && (y2 - line_y).abs() < LINE_SPACE;
+                    if same_row {
+                        (y - line_y).max(0)
+                    } else if y > y1.max(y2) {
+                        y - y1.max(y2)
+                    } else {
+                        0
+                    }
+                }
+                None => (y - line_y).max(0),
+            };
+            max_dy = max_dy.max(dy);
+        }
+        let extra = (max_dy as usize) / (LINE_SPACE as usize);
+        if extra > 0 {
+            out.entry(src_line)
+                .and_modify(|e| *e = (*e).max(extra))
+                .or_insert(extra);
+        }
+    }
+
+    ARROW_EVENTS.with(|e| e.set(None));
+    ARROW_LINE_MAP.with(|m| m.set(None));
+    ARROW_ENDS.with(|e| e.set(None));
+    ARROW_END_YS.with(|t| t.borrow_mut().clear());
+    ARROW_EXEC.with(|t| t.borrow_mut().clear());
+    ARROW_ROW_DOTS.with(|t| t.borrow_mut().clear());
+    ARROW_BUNDLES.with(|b| *b.borrow_mut() = Bundles::default());
+    out
+}
+
 fn fetch_timeline<'a>(hash: &u64, _vd: &'a VisualizationData, ro_layout: & 'a BTreeMap<u64, TimelineColumnData>, id: usize) -> & 'a TimelineColumnData {
     ARROW_ENDS.with(|e| e.get()).and_then(|ends| ends.get(&(id, *hash))).unwrap_or(&ro_layout[hash])
 }
@@ -2003,8 +2155,9 @@ impl ArrowLanes {
         }
     }
 
-    /// Picks every arrow's track from what the first pass recorded.
-    fn resolve(&mut self, dots: &DotPositions) {
+    /// Picks every arrow's track from what the first pass recorded, returning
+    /// each placed item's `(key, resolved_y)`.
+    fn resolve(&mut self, dots: &DotPositions) -> Vec<(ArrowKey, i64)> {
         let mut items = std::mem::take(&mut self.items);
 
         // #1312: the arrows dipping whole rows below one line take their
@@ -2019,13 +2172,26 @@ impl ArrowLanes {
         // (Task E: and a given arrow drawn level on the line's row, the
         // first of the line's, which would otherwise run over the head's
         // dot of a narrower arrow dipping under it: `o` copied into `x` and
-        // `_y` on one row.)
+        // `_y` on one row. Include 2-member bundles starting on a whole-row
+        // dip of the same line so they nest by width with the other arrows
+        // instead of sending a narrower arrow's head through their shafts.)
         for (i, it) in items.iter().enumerate() {
             if matches!(it.kind, LaneKind::Movable { base, .. } if base == it.y) {
                 if let Some(group) = lines.get_mut(&(it.y, it.key.1)) { group.push(i); }
+            } else if let LaneKind::Bundled { base } = it.kind {
+                let d0 = it.y - base;
+                let is_two_bundle_first = bundle_of(it.key.0).is_some_and(|(_, rank)| rank == 0)
+                    && bundle_members(it.key.0).is_some_and(|(_, m)| m.len() == 2);
+                if is_two_bundle_first && d0 >= 0 && d0 % LINE_SPACE == 0 {
+                    if let Some(group) = lines.get_mut(&(base, it.key.1)) { group.push(i); }
+                }
             }
         }
-        let dip_of = |it: &LaneItem| match it.kind { LaneKind::WholeRows { dip, .. } => dip, _ => 0 };
+        let dip_of = |it: &LaneItem| match it.kind {
+            LaneKind::WholeRows { dip, .. } => dip,
+            LaneKind::Bundled { base } => (it.y - base).max(0),
+            _ => 0,
+        };
         // (Task E: given arrows that all point one way, among those that dip,
         // are crossed at a head, which then lies on the other's shaft, where
         // a deeper arrow's head comes up through a shallower one's track:
@@ -2065,6 +2231,17 @@ impl ArrowLanes {
                             self.dip.insert(items[i].key, dip);
                             items[i].y = base + dip;
                             items[i].kind = LaneKind::WholeRows { line_y: base, dip };
+                        }
+                        LaneKind::Bundled { base } if dip != items[i].y - base => {
+                            if let Some((_, members)) = bundle_members(items[i].key.0) {
+                                let line = items[i].key.1;
+                                for (rank, &m) in members.iter().enumerate() {
+                                    let y = base + dip + rank as i64 * LANE_STEP;
+                                    if let Some(it) = items.iter_mut().find(|it| it.key == (m, line)) {
+                                        it.y = y;
+                                    }
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -2209,6 +2386,7 @@ impl ArrowLanes {
         }
         self.spread_legs(&placed);
         self.recording = false;
+        placed.into_iter().map(|it| (it.key, it.y)).collect()
     }
 
     /// R9 (lfU): the lane of each arrow that the line's order stacked whole
@@ -2229,32 +2407,45 @@ impl ArrowLanes {
     fn rows_back(&mut self, items: &mut [LaneItem], dots: &DotPositions) {
         let mut order: Vec<usize> = (0..items.len()).filter(|&i| match items[i].kind {
             LaneKind::WholeRows { line_y, dip } => dip > 0 && self.ends.get(&items[i].key)
-                .is_some_and(|&((_, head_y), (_, tail_y), row)| row == line_y && head_y == line_y && tail_y == line_y),
+                .is_some_and(|&((_, head_y), (_, tail_y), row)| {
+                    row == line_y && head_y == tail_y && (head_y - line_y).abs() < LINE_SPACE
+                }),
             _ => false,
         }).collect();
-        order.sort_by(|&a, &b| (items[a].hi - items[a].lo).total_cmp(&(items[b].hi - items[b].lo)).then(items[a].order.cmp(&items[b].order)));
+        let row_of = |i: usize| match items[i].kind {
+            LaneKind::WholeRows { line_y, .. } => line_y,
+            _ => items[i].y,
+        };
+        order.sort_by(|&a, &b| {
+            row_of(a)
+                .cmp(&row_of(b))
+                .then((items[a].hi - items[a].lo).total_cmp(&(items[b].hi - items[b].lo)))
+                .then(items[a].order.cmp(&items[b].order))
+        });
         for i in order {
             let LaneKind::WholeRows { line_y, .. } = items[i].kind else { continue };
+            let target_y = self.ends.get(&items[i].key).map_or(line_y, |&((_, head_y), ..)| head_y);
             let it = &items[i];
             let Some((_, to, from)) = it.ends else { continue };
             let own_dot = |x: f64| (x - to).abs() < 0.5 || (x - from).abs() < 0.5;
             let in_way = items.iter().enumerate().any(|(j, o)| j != i && (
                 // (Along its stretch on the row, its dots' clearance included.)
-                o.y == line_y && o.lo < it.hi + DOT_CLEARANCE && o.hi > it.lo - DOT_CLEARANCE
+                (o.y - target_y).abs() < DOT_SHAFT_CLEARANCE.ceil() as i64
+                    && o.lo < it.hi + DOT_CLEARANCE && o.hi > it.lo - DOT_CLEARANCE
                 // (Or at one of its dots, wherever it runs.)
-                || o.ends.is_some_and(|(dot_y, oto, ofrom)| dot_y == line_y && (own_dot(oto) || own_dot(ofrom)))));
-            let hops = dots.iter().any(|&(dx, dy)| dy == line_y && (dx as f64) > it.lo + 0.5 && (dx as f64) < it.hi - 0.5 && !own_dot(dx as f64));
+                || o.ends.is_some_and(|(dot_y, oto, ofrom)| dot_y == target_y && (own_dot(oto) || own_dot(ofrom)))));
+            let hops = dots.iter().any(|&(dx, dy)| dy == target_y && (dx as f64) > it.lo + 0.5 && (dx as f64) < it.hi - 0.5 && !own_dot(dx as f64));
             // (Nor where another arrow of its line runs on a path exclusive
             // of its own, the other arm of a one-line conditional, `if c { a
             // = f } else { b = h }`: design Q1 gives each arm a row of its
             // own, and the dip is that row.)
             let other_arm = items.iter().any(|o| o.key != it.key && o.key.1 == it.key.1 && exclusive_paths(it.key.0, o.key.0));
-            if in_way || hops || other_arm || grazes_dot(it, line_y, dots) {
+            if in_way || hops || other_arm || grazes_dot(it, target_y, dots) {
                 continue;
             }
             self.dip.insert(items[i].key, 0);
-            items[i].y = line_y;
-            items[i].kind = LaneKind::Movable { base: line_y, die: false };
+            items[i].y = target_y;
+            items[i].kind = LaneKind::Movable { base: target_y, die: false };
         }
     }
 
@@ -2322,7 +2513,8 @@ impl ArrowLanes {
                 }
                 let level = !level.is_empty();
                 let angles: &[f64] = match (level, side.len()) {
-                    (true, _) => &[42.0, 84.0],
+                    (true, 1) => &[42.0],
+                    (true, _) => &[32.0, 65.0],
                     (false, 2) => &[28.0, 72.0],
                     _ => &[20.0, 55.0, 85.0],
                 };
@@ -2493,6 +2685,16 @@ impl ArrowLanes {
                 return out;
             }
             let width = (tx - fx).abs();
+            // Never dip onto or past the next statement's row when both
+            // endpoints sit above it (symmetric to the upper bound below).
+            let next_stmt_y = self
+                .rows
+                .as_ref()
+                .and_then(|rows| rows.next_numbered_after(SvgRow(key.1)))
+                .map(|r| get_y_axis_pos(r.0));
+            let past_next_row = |y: i64| {
+                next_stmt_y.is_some_and(|ny| ny > ty.max(fy) + 10 && y as f64 >= ny as f64 - SHAFT_HALF)
+            };
             // (A head coming in level, or nearly, is a last resort for a
             // head on another arrow's shaft, #1499: elsewhere it loops
             // round its dot for less.)
@@ -2513,7 +2715,7 @@ impl ArrowLanes {
                 let y0 = self.lane_y.get(&(members[0], key.1)).copied().unwrap_or(track.unwrap_or(ty) - rank * LANE_STEP);
                 let span = (members.len() as i64 - 1) * LANE_STEP;
                 for b0 in bundle_blocks(ty, y0, members.len()).into_iter().take(6) {
-                    if b0 == y0 || b0 < ys.0 || b0 + span > ys.1 {
+                    if b0 == y0 || b0 < ys.0 || b0 + span > ys.1 || past_next_row(b0 + span) {
                         continue;
                     }
                     let mut s = now.clone();
@@ -2578,8 +2780,9 @@ impl ArrowLanes {
             let mut seen = std::collections::HashSet::new();
             for y in cands {
                 // (Never more than half a row above its higher dot: it
-                // would run among the line above's marks.)
-                if y < ys.0 || y > ys.1 || y < ty.min(fy) - LANE_STEP || Some(y) == track || !seen.insert(y) {
+                // would run among the line above's marks; nor onto/past
+                // the next statement row below.)
+                if y < ys.0 || y > ys.1 || y < ty.min(fy) - LANE_STEP || past_next_row(y) || Some(y) == track || !seen.insert(y) {
                     continue;
                 }
                 // Level, on its own row: no track at all.
@@ -3156,14 +3359,50 @@ fn row_order(row: usize, evs: &[GivenArrow]) -> Vec<&GivenArrow> {
     out
 }
 
+/// `#624`: a row whose arrows (ignoring in-dot call-reference icons) are
+/// exactly two non-bundled column-to-column arrows, both touching a
+/// struct/tuple member, uses half-row tracks (`LANE_STEP`) instead of full rows.
+fn is_member_half_row_line(evs: &[GivenArrow]) -> bool {
+    let mut count = 0usize;
+    for e in evs {
+        if matches!(
+            e,
+            GivenArrow::PassByStaticReference { to, .. }
+                | GivenArrow::PassByMutableReference { to, .. }
+                if to.extract_rap().is_some_and(|r| r.is_fn())
+        ) {
+            continue;
+        }
+        let (ResourceTy::Value(from), ResourceTy::Value(to)) = e.endpoints() else {
+            return false;
+        };
+        if from.is_fn()
+            || to.is_fn()
+            || from.hash() == to.hash()
+            || !(from.is_member() || to.is_member())
+            || bundle_of(e.id()).is_some()
+        {
+            return false;
+        }
+        count += 1;
+    }
+    count == 2
+}
+
 fn arrow_dip_of(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> i64 {
-    if let Some(evs) = fetch_line_map(vd, ev.id()).get(&row).filter(|evs| GivenArrow::is_param_value_line(evs)) {
+    let line_evs = fetch_line_map(vd, ev.id()).get(&row);
+    if let Some(evs) = line_evs.filter(|evs| GivenArrow::is_param_value_line(evs)) {
         if evs.iter().any(|x| x == ev) {
             return if matches!(ev, GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. }) { LINE_SPACE / 2 } else { 0 };
         }
     }
     let arrow_order = arrow_order_of(vd, row, ev);
-    LINE_SPACE * arrow_order + given_track(ev.id()).map_or(0, |(track, _)| track * LANE_STEP)
+    let step = if line_evs.is_some_and(|evs| is_member_half_row_line(evs)) {
+        LANE_STEP
+    } else {
+        LINE_SPACE
+    };
+    step * arrow_order + given_track(ev.id()).map_or(0, |(track, _)| track * LANE_STEP)
 }
 
 fn returns_chain_on_row(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> bool {

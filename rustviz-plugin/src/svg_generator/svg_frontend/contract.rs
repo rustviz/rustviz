@@ -448,10 +448,26 @@ pub(crate) struct VarLite { pub name: String, pub local: usize, pub copy: bool, 
 thread_local! {
     static INDEX: RefCell<Vec<BodyIndex>> = const { RefCell::new(Vec::new()) };
     static OUT: RefCell<Output> = RefCell::new(Output::default());
+    static SUPPRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
+    !SUPPRESSED.with(std::cell::Cell::get)
+        && std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
+}
+
+/// Runs `f` with contract recording suppressed (for row-layout pre-passes
+/// that plan arrows without emitting final SVG marks).
+pub(crate) fn without_recording<R>(f: impl FnOnce() -> R) -> R {
+    struct Guard(bool);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SUPPRESSED.with(|c| c.set(self.0));
+        }
+    }
+    let prev = SUPPRESSED.with(|c| c.replace(true));
+    let _guard = Guard(prev);
+    f()
 }
 
 /// Indexes the crate's facts for the hooks (called once, before rendering).
