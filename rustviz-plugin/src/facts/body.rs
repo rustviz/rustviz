@@ -9719,6 +9719,17 @@ pub fn body_facts<'tcx>(
                 event.occurrence.successor.map(|to| SegmentPoint::Edge { from: at, to })]
                 .into_iter().flatten()
         }).collect::<BTreeSet<_>>();
+    // (rtfix1 F1: a two-phase borrow activates where MIR uses it, which
+    // can be later on the row than the row's last effect, `self.item.as_mut()`
+    // reserves at the reborrow and activates at the call. The line below
+    // the row starts after the activation, where the place is mutably
+    // borrowed, no longer only reserved.)
+    row_plan_points.extend(out_rows.iter().flat_map(|row| &row.facts)
+        .filter(|event| event.drop_route == DropRoute::Normal)
+        .filter_map(|event| match event.fact {
+            Fact::Borrow { loan, .. } => activation.get(&loan).map(|&at| SegmentPoint::After(at)),
+            _ => None,
+        }));
     row_plan_points.extend(storage_entries.iter().flat_map(|&at|
         [SegmentPoint::Before(at), SegmentPoint::After(at)]));
     row_plan_points.extend(scope_ends.inputs());

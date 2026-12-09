@@ -2514,10 +2514,23 @@ pub(crate) fn single_body<'tcx>(
             }
             out.into_iter().filter_map(|(l, d)| Some((l, d?))).collect()
         },
-        aggregate_reservations: bwf.borrow_set.location_map().iter().enumerate().filter_map(|(loan, (_, borrow))| {
+        aggregate_reservations: bwf.borrow_set.location_map().iter().enumerate().filter_map(|(loan, (&issue, borrow))| {
+            use rustc_middle::mir::{Location, StatementKind, TerminatorKind};
             let rustc_borrowck::consumers::TwoPhaseActivation::ActivatedAt(at) = borrow.activation_location() else { return None };
-            matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind),
-                Some(rustc_middle::mir::StatementKind::Assign(a)) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..))).then_some(loan)
+            let aggregate = matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind),
+                Some(StatementKind::Assign(a)) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)));
+            // (rtfix1 F2: only a reservation that something runs inside, the
+            // remaining operands, `Pair::Values(r, *r)`. `Some(w)` reborrows
+            // `*w` and builds the value at once: nothing can read in between.)
+            let doms = body.basic_blocks.dominators();
+            let runs_between = body.basic_blocks.iter_enumerated().any(|(block, data)| (0..=data.statements.len()).any(|statement_index| {
+                let loc = Location { block, statement_index };
+                loc != issue && issue.dominates(loc, doms) && !at.dominates(loc, doms) && match data.statements.get(statement_index) {
+                    Some(st) => matches!(st.kind, StatementKind::Assign(_)),
+                    None => matches!(data.terminator().kind, TerminatorKind::Call { .. }),
+                }
+            }));
+            (aggregate && runs_between).then_some(loan)
         }).collect(),
         returned_operand_loans: facts.returned_operand_loans.clone(),
         loan_kinds: loan_kinds(facts),

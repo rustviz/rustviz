@@ -29701,8 +29701,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
             "The value behind p is immutably borrowed by this branch's value, which is stored in the S payload of h after the branches join; the borrowed data can only be read through p while the borrow is live",
-            // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
-            "A mutable reborrow through p is reserved for the M payload of h. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value through points to is immutably borrowed by raw_pair through through"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from r to refs"
@@ -29729,6 +29727,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If this operand reaches the returned value, a mutable reference to *r, reborrowed through r, is returned to the caller; the data it points to is not copied",
         ],
         must_not_contain: &[
+            // rtfix1 F2: `Choice::M(p)` reborrows `*p` and builds the value at
+            // once (no other operand runs in between), so nothing can read
+            // during a reservation. agg7 had pinned this false sentence.
+            "A mutable reborrow through p is reserved for the M payload of h",
             "Mutable reborrow from p to h: Choice::S",
             "Mutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q",
             "reborrow from source to raw_pair",
@@ -32238,6 +32240,35 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q may have been assigned a new reference: when the condition assigns t to q and then turns out false, the body is skipped but the assignment has happened, so after the if q points to *t or to *s",
         ],
         must_not_contain: &["q points to the caller's value (initially *t) or to the caller's value (initially *s)"],
+    },
+    // rtfix1 F1 (red team rt16): `self.item.as_mut()` reserves the mutable
+    // borrow of `self.item` at the reborrow and activates it at the call
+    // (MIR `_2 = &mut (*_1).0; _0 = Option::as_mut(move _2)`), both on L7.
+    // Below L7 the borrow is active: a shared read of `self.item` there is
+    // E0502. The line said it was still only reserved.
+    TooltipExpect {
+        name: "rtfix1_rt16_method_option_mut_chain",
+        must_contain: &[
+            "self holds a mutable reference. The borrow checker treats self.item as exclusively borrowed here, so self.item can't be used directly while the borrow is live. self is a mutable reference to the caller's value (initially *self)",
+        ],
+        must_not_contain: &[
+            "A mutable borrow of self.item is reserved",
+            "Shared reads of self.item are allowed until the mutable borrow activates",
+        ],
+    },
+    // rtfix1 F2 (red team rt18): `target = Some(w)` reborrows `*w` and
+    // builds the `Some` at once (MIR `_29 = &mut (*_22); _28 =
+    // Option::Some(move _29)`): no other operand is evaluated in between,
+    // so nothing can read `*w` while the reborrow is only reserved.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &[
+            "The resource w points to is mutably borrowed by the Some payload of target through w; w can't be used while the borrow is live.",
+        ],
+        must_not_contain: &[
+            "Shared reads are allowed while the remaining operands are evaluated",
+            "is reserved for the Some payload of target",
+        ],
     },
 ];
 
