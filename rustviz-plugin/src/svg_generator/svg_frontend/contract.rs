@@ -2495,24 +2495,35 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     // the place whose use, store or drop ends it (`EndWhy`).
     let _ = (&ended, &home_target);
     let _ = &holders;
-    let mut holder_names: Vec<String> = ends.iter().flat_map(|&i| super::end_holder_names(body, table, &body.model.ends[i]))
-        .filter_map(|h| endpoint(&h)).collect();
-    if to.ends_with("()") || to.ends_with('!') {
+    // s4fix1 (Class 2): when every end at this occurrence is a pattern-failure
+    // `LenderOnly` end whose direct holder binding was never initialized on
+    // this path, do not require the tooltip to falsely name that unbound holder.
+    let all_unbound = !ends.is_empty()
+        && ends.iter().all(|&i| body.unbound_loan_ends.contains(&(body.model.ends[i].loan, body.model.ends[i].occurrence)));
+    let mut holder_names: Vec<String> = if all_unbound {
+        Vec::new()
+    } else {
+        ends.iter().flat_map(|&i| super::end_holder_names(body, table, &body.model.ends[i]))
+            .filter_map(|h| endpoint(&h)).collect()
+    };
+    if !all_unbound && (to.ends_with("()") || to.ends_with('!')) {
         holder_names.extend(endpoint(to));
         // (A call as written, `(w.f)()`.)
         holder_names.push(crate::expr_visitor_utils::display_text(to.trim_end_matches("()")));
     }
-    for &i in &ends {
-        use crate::facts::draw_model::EndWhy;
-        for why in &body.model.ends[i].why {
-            match why {
-                EndWhy::Region(h) => holder_names.extend(endpoint(h)),
-                EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
-                    | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) => holder_names.extend(endpoint(&h.name)),
-                EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
+    if !all_unbound {
+        for &i in &ends {
+            use crate::facts::draw_model::EndWhy;
+            for why in &body.model.ends[i].why {
+                match why {
+                    EndWhy::Region(h) => holder_names.extend(endpoint(h)),
+                    EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
+                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) => holder_names.extend(endpoint(&h.name)),
+                    EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
+                }
             }
+            if let Some(call) = &body.model.ends[i].call_return { holder_names.extend(endpoint(call)); }
         }
-        if let Some(call) = &body.model.ends[i].call_return { holder_names.extend(endpoint(call)); }
     }
     // (A loan a `for` loop's iterator keeps: the iterator holds it.)
     if loan.is_some_and(|l| table.loop_long_loans(body.function).contains(&l)) {

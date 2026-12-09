@@ -52,7 +52,7 @@ impl NoElseKind {
 /// Semantic kind of a non-arm path qualifier phrase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PhraseKind {
-    EarlyReturn { site: String },
+    EarlyReturn { site: String, on_path: bool },
     GuardFalse { test: String },
     ChainTest,
     BranchOn,
@@ -97,9 +97,9 @@ impl PathQualifier {
         PathQualifier::Arm { plain: raw.to_owned(), styled }
     }
 
-    pub(crate) fn early_return(site: impl Into<String>, text: impl Into<String>, comma: bool) -> Self {
+    pub(crate) fn early_return(site: impl Into<String>, text: impl Into<String>, comma: bool, on_path: bool) -> Self {
         let site = site.into();
-        PathQualifier::Phrase { plain_key: format!("early-return:{site}"), text: text.into(), comma, kind: PhraseKind::EarlyReturn { site } }
+        PathQualifier::Phrase { plain_key: format!("early-return:{site}"), text: text.into(), comma, kind: PhraseKind::EarlyReturn { site, on_path } }
     }
     pub(crate) fn guard_false(test: String) -> Self {
         PathQualifier::Phrase { text: format!("If the guard {test} is false"), plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test } }
@@ -117,13 +117,13 @@ impl PathQualifier {
         match self {
             PathQualifier::Arm { plain, .. } => format!("path:{plain}"),
             PathQualifier::NoElse(k) => k.key(),
-            PathQualifier::Phrase { kind: PhraseKind::EarlyReturn { site }, .. } => format!("early-return:{site}"),
+            PathQualifier::Phrase { kind: PhraseKind::EarlyReturn { site, .. }, .. } => format!("early-return:{site}"),
             PathQualifier::Phrase { plain_key, .. } => format!("phrase:{}", plain_key.to_lowercase()),
         }
     }
     pub(crate) fn is_arm(&self) -> bool { matches!(self, PathQualifier::Arm { .. } | PathQualifier::NoElse(_)) }
     pub(crate) fn is_on_mergeable(&self) -> bool {
-        matches!(self, PathQualifier::Arm { .. } | PathQualifier::NoElse(_) | PathQualifier::Phrase { kind: PhraseKind::BranchOn | PhraseKind::EarlyReturn { .. }, .. })
+        matches!(self, PathQualifier::Arm { .. } | PathQualifier::NoElse(_) | PathQualifier::Phrase { kind: PhraseKind::BranchOn | PhraseKind::EarlyReturn { on_path: true, .. }, .. })
     }
     pub(crate) fn guard_false_test(&self) -> Option<&str> {
         match self { PathQualifier::Phrase { kind: PhraseKind::GuardFalse { test }, .. } => Some(test), _ => None }

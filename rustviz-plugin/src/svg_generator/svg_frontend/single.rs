@@ -193,6 +193,21 @@ pub(crate) struct SingleBody {
     pub refcell_borrow_mut_calls: BTreeSet<CallArgKey>,
     /// MIR-typed reference locals whose pointee type has interior mutability.
     pub interior_mut_pointee_locals: BTreeSet<rustc_middle::mir::Local>,
+    /// s4fix1 (Class 1): for a pattern binding declared in a `let`-chain
+    /// condition or guarded `match` arm, `(words, is_guard_false)` naming when
+    /// the binding was bound and then left scope because a later test failed.
+    pub binding_chain_condition: BTreeMap<rustc_middle::mir::Local, (String, bool)>,
+    /// s4fix1 (Class 2): `(loan, end.occurrence)` for `LenderOnly` loan ends
+    /// whose single `direct_holder` is never assigned on any MIR path through
+    /// `end.occurrence` from `info.issue` (e.g. failed `if let` / `let-else`).
+    pub unbound_loan_ends: BTreeSet<(usize, crate::facts::schema::Occurrence)>,
+    /// s4fix1 (Class 5a): MIR locations inside a match arm's guard (`guarded_arm_attempt`),
+    /// and for each guarded arm `(branch, guard_arm_idx)`, the set of other arm
+    /// indices of `branch` that can be entered from the match's pattern switches
+    /// without ever running that guard (e.g. `_ => ()` in `0 | 1 if { ... } => ..., _ => ()`
+    /// when `n = 2`, but NOT `Some(c)` in `Some(c) if ... => ..., Some(c) => ..., None => {}`).
+    pub guard_arm: BTreeMap<Location, (BranchId, usize)>,
+    pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
     /// cx-rv3-lfL K2: an element store written `v[0] = &u`, by its row and
     /// the indexed variable: the place as written.
     pub index_stores: BTreeMap<(usize, String), String>,
@@ -1457,6 +1472,294 @@ fn guard_loans<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
     }).collect()
 }
 
+/// s4fix1 (Class 2): MIR reachability check for `LenderOnly` loan ends whose
+/// single `direct_holder` is never assigned on any MIR path from `info.issue`
+/// to `end.occurrence` (e.g. failed `if let Some(a) = &x` or `let-else`).
+fn unbound_loan_ends<'tcx>(
+    body: &rustc_middle::mir::Body<'tcx>,
+    facts: &crate::facts::BodyFacts,
+    ends: &[crate::facts::draw_model::EndOccurrence],
+) -> BTreeSet<(usize, crate::facts::schema::Occurrence)> {
+    use rustc_middle::mir::{BasicBlock, StatementKind, TerminatorKind};
+    let mut out = BTreeSet::new();
+    for end in ends {
+        if !matches!(end.endpoint, crate::facts::draw_model::EndEndpoint::LenderOnly)
+            || end.reason != crate::facts::draw_model::EndReason::LoanEnds
+        {
+            continue;
+        }
+        let Some(info) = facts.loans.iter().find(|i| i.loan == end.loan) else { continue };
+        let Some(issue) = info.issue else { continue };
+        let Some(holder) = info.direct_holders.first().filter(|one| info.direct_holders.len() == 1 && one.projection.is_empty()) else {
+            continue;
+        };
+        let target_local = holder.local;
+        let target_at = end.occurrence.at;
+        let target_succ = end.occurrence.successor;
+        let target_in_cleanup = body.basic_blocks[target_succ.unwrap_or(target_at).block].is_cleanup;
+
+        let mut seen: BTreeSet<(BasicBlock, bool)> = BTreeSet::new();
+        let mut queue: Vec<(BasicBlock, usize, bool)> = vec![(issue.block, issue.statement_index, false)];
+        let mut reached_written = false;
+
+        // First: is `target_local` written on a path from `issue` to `end.occurrence`?
+        'bfs: while let Some((bb, from_stmt, mut written)) = queue.pop() {
+            let data = &body.basic_blocks[bb];
+            for idx in from_stmt..data.statements.len() {
+                let loc = Location { block: bb, statement_index: idx };
+                if loc == issue && !(bb == issue.block && from_stmt == issue.statement_index) {
+                    continue 'bfs;
+                }
+                if matches!(&data.statements[idx].kind, StatementKind::Assign(a) if a.0.local == target_local) {
+                    written = true;
+                }
+                if loc == target_at && target_succ.is_none_or(|ts| ts.block == bb) {
+                    if written {
+                        reached_written = true;
+                        break 'bfs;
+                    }
+                    continue 'bfs;
+                }
+            }
+            let term_loc = Location { block: bb, statement_index: data.statements.len() };
+            if term_loc == issue && !(bb == issue.block && from_stmt == issue.statement_index) {
+                continue;
+            }
+            if target_succ.is_none() && term_loc == target_at {
+                if written {
+                    reached_written = true;
+                    break;
+                }
+                continue;
+            }
+            let term = data.terminator();
+            let call_writes_dest = matches!(&term.kind, TerminatorKind::Call { destination, .. } if destination.local == target_local);
+            let call_return_bb = match &term.kind {
+                TerminatorKind::Call { target, .. } => *target,
+                _ => None,
+            };
+            let succs: Vec<BasicBlock> = match &term.kind {
+                TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
+                TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
+                _ => term.successors().collect(),
+            };
+            for succ in succs {
+                if !target_in_cleanup && body.basic_blocks[succ].is_cleanup { continue; }
+                let edge_written = written || (call_writes_dest && call_return_bb == Some(succ));
+                if let Some(ts) = target_succ {
+                    if term_loc == target_at && ts.block == succ {
+                        if edge_written {
+                            reached_written = true;
+                            break 'bfs;
+                        }
+                        continue;
+                    }
+                }
+                if seen.insert((succ, edge_written)) {
+                    queue.push((succ, 0, edge_written));
+                }
+            }
+        }
+
+        // Second: for an unused direct binding (`let y = &x;`), borrowck can end
+        // the loan at `issue` itself before `y = move _tmp` executes right after.
+        // Check if `target_local` is written continuing forward from `end.occurrence`
+        // (without re-entering `issue`). On a failed `if let` / `let-else` path,
+        // the match arm's assignment is unreachable from the failure target.
+        if !reached_written {
+            let start = match target_succ {
+                Some(ts) => (ts.block, ts.statement_index),
+                None => (target_at.block, target_at.statement_index + 1),
+            };
+            let mut fseen: BTreeSet<BasicBlock> = BTreeSet::new();
+            let mut fqueue: Vec<(BasicBlock, usize)> = vec![start];
+            'fwd: while let Some((bb, from_stmt)) = fqueue.pop() {
+                let data = &body.basic_blocks[bb];
+                for idx in from_stmt..data.statements.len() {
+                    let loc = Location { block: bb, statement_index: idx };
+                    if loc == issue { continue 'fwd; }
+                    if matches!(&data.statements[idx].kind, StatementKind::Assign(a) if a.0.local == target_local) {
+                        reached_written = true;
+                        break 'fwd;
+                    }
+                }
+                let term_loc = Location { block: bb, statement_index: data.statements.len() };
+                if term_loc == issue { continue; }
+                let term = data.terminator();
+                if matches!(&term.kind, TerminatorKind::Call { destination, .. } if destination.local == target_local) {
+                    reached_written = true;
+                    break;
+                }
+                let succs: Vec<BasicBlock> = match &term.kind {
+                    TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
+                    TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
+                    _ => term.successors().collect(),
+                };
+                for succ in succs {
+                    if !target_in_cleanup && body.basic_blocks[succ].is_cleanup { continue; }
+                    if fseen.insert(succ) { fqueue.push((succ, 0)); }
+                }
+            }
+        }
+        if !reached_written {
+            out.insert((end.loan, end.occurrence));
+        }
+    }
+    out
+}
+
+/// s4fix1 (Class 5a): map each MIR location inside a match arm's guard to its
+/// `(BranchId, arm_index)`, and for each guarded arm find every other arm
+/// index of the same `match` that can be entered from the match's pattern
+/// switches without ever running that guard.
+fn guard_arm_info<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    body: &rustc_middle::mir::Body<'tcx>,
+    facts: &crate::facts::BodyFacts,
+) -> (BTreeMap<Location, (BranchId, usize)>, BTreeMap<(BranchId, usize), BTreeSet<usize>>) {
+    use rustc_middle::mir::{BasicBlock, TerminatorKind};
+    use rustc_utils::BodyExt;
+    let in_guard_expr = |id: rustc_hir::HirId, span: rustc_span::Span| -> bool {
+        if let rustc_hir::Node::Arm(a) = tcx.hir_node(id) {
+            if a.guard.is_some_and(|g| g.span.contains(span)) {
+                return true;
+            }
+        }
+        let mut child = id;
+        for (parent, node) in tcx.hir_parent_iter(id) {
+            match node {
+                rustc_hir::Node::Arm(a) => return a.guard.is_some_and(|g| g.hir_id == child),
+                rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Closure(..)) => return false,
+                _ => child = parent,
+            }
+        }
+        false
+    };
+    let arm_body_of = |id: rustc_hir::HirId, target_branch: rustc_hir::HirId| -> Option<usize> {
+        let mut child = id;
+        let mut arm_hir = None;
+        for (parent, node) in tcx.hir_parent_iter(id) {
+            match node {
+                rustc_hir::Node::Arm(a) if a.body.hir_id == child => arm_hir = Some(parent),
+                rustc_hir::Node::Arm(_) => arm_hir = None,
+                rustc_hir::Node::Expr(e) if parent == target_branch => {
+                    if let rustc_hir::ExprKind::Match(_, arms, _) = e.kind {
+                        return arm_hir.and_then(|ah| arms.iter().position(|a| a.hir_id == ah));
+                    }
+                    return None;
+                }
+                rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Closure(..)) => return None,
+                _ => {}
+            }
+            child = parent;
+        }
+        None
+    };
+    let mut guard_arm: BTreeMap<Location, (BranchId, usize)> = BTreeMap::new();
+    let mut guard_blocks: BTreeMap<(BranchId, usize), (rustc_hir::HirId, BTreeSet<BasicBlock>)> = BTreeMap::new();
+    let mut any_guard_switch: BTreeSet<BasicBlock> = BTreeSet::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        for idx in 0..=data.statements.len() {
+            let loc = Location { block: bb, statement_index: idx };
+            let hir = body.location_to_hir_id(loc);
+            let span = body.source_info(loc).span;
+            if let Some(arm) = crate::facts::guarded_arm_attempt(tcx, hir, span) {
+                let key = (crate::facts::draw_model::branch_key(arm.branch), arm.index);
+                guard_arm.insert(loc, key.clone());
+                if in_guard_expr(hir, span) {
+                    guard_blocks.entry(key).or_insert_with(|| (arm.branch, BTreeSet::new())).1.insert(bb);
+                    if idx == data.statements.len() {
+                        any_guard_switch.insert(bb);
+                    }
+                }
+            }
+        }
+    }
+    let real_succs = |bb: BasicBlock| -> Vec<BasicBlock> {
+        let term = body.basic_blocks[bb].terminator();
+        let raw: Vec<BasicBlock> = match &term.kind {
+            TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
+            TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
+            TerminatorKind::SwitchInt { discr, targets } => {
+                let exhaustive = {
+                    let discr_local = discr.place().and_then(|p| p.as_local());
+                    let discr_ty = discr.ty(&body.local_decls, tcx);
+                    let explicit = targets.iter().count();
+                    if discr_ty.is_bool() && explicit >= 2 {
+                        true
+                    } else if let Some(dl) = discr_local {
+                        body.basic_blocks[bb].statements.iter().rev().find_map(|st| {
+                            let rustc_middle::mir::StatementKind::Assign(a) = &st.kind else { return None };
+                            if a.0.local != dl { return None; }
+                            let rustc_middle::mir::Rvalue::Discriminant(src) = a.1 else { return None };
+                            let adt = src.ty(&body.local_decls, tcx).ty.ty_adt_def()?;
+                            Some(adt.is_enum() && adt.variants().len() <= explicit)
+                        }).unwrap_or(false)
+                    } else {
+                        false
+                    }
+                };
+                if exhaustive {
+                    targets.iter().map(|(_, t)| t).collect()
+                } else {
+                    term.successors().collect()
+                }
+            }
+            _ => term.successors().collect(),
+        };
+        raw.into_iter().filter(|&succ| {
+            !body.basic_blocks[succ].is_cleanup
+                && !matches!(body.basic_blocks[succ].terminator().kind, TerminatorKind::Unreachable)
+        }).collect()
+    };
+    let mut bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
+    for ((branch_key, arm_idx), (branch_hir, gblocks)) in &guard_blocks {
+        let switch_blocks: BTreeSet<BasicBlock> = facts.switches.iter()
+            .filter(|s| s.branch == Some(*branch_hir))
+            .map(|s| s.edge.switch.block)
+            .filter(|bb| !gblocks.contains(bb) && !any_guard_switch.contains(bb))
+            .collect();
+        if switch_blocks.is_empty() { continue; }
+        // Blocks reachable from this match's pattern switches without entering `gblocks`.
+        let mut avoid_guard: BTreeSet<BasicBlock> = BTreeSet::new();
+        let mut queue: Vec<BasicBlock> = switch_blocks.iter().copied().collect();
+        while let Some(bb) = queue.pop() {
+            if !avoid_guard.insert(bb) { continue; }
+            for succ in real_succs(bb) {
+                if !gblocks.contains(&succ) && !avoid_guard.contains(&succ) {
+                    queue.push(succ);
+                }
+            }
+        }
+        let mut others: BTreeSet<usize> = BTreeSet::new();
+        for s in &facts.switches {
+            if s.branch == Some(*branch_hir) && avoid_guard.contains(&s.edge.switch.block)
+                && avoid_guard.contains(&s.edge.successor)
+                && real_succs(s.edge.switch.block).contains(&s.edge.successor)
+            {
+                if let Some(other) = s.arm.filter(|&a| a != *arm_idx) {
+                    others.insert(other);
+                }
+            }
+        }
+        for &bb in &avoid_guard {
+            let data = &body.basic_blocks[bb];
+            for idx in 0..=data.statements.len() {
+                let loc = Location { block: bb, statement_index: idx };
+                if let Some(other) = arm_body_of(body.location_to_hir_id(loc), *branch_hir) {
+                    if other != *arm_idx {
+                        others.insert(other);
+                    }
+                }
+            }
+        }
+        if !others.is_empty() {
+            bypassed_arms.insert((branch_key.clone(), *arm_idx), others);
+        }
+    }
+    (guard_arm, bypassed_arms)
+}
+
 /// tr3: the MIR's `Deref` calls (`SingleBody::deref_calls`), from the
 /// resolved callee's trait and the call's result type.
 fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<Location, (bool, String)> {
@@ -2032,6 +2335,7 @@ pub(crate) fn single_body<'tcx>(
     let model = BodyModel::build(tcx, body, bwf, facts, table, function, shared);
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (crate::facts::draw_model::branch_key(b), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
+    let (guard_arm, guard_bypassed_arms) = guard_arm_info(tcx, body, facts);
     let mut out = SingleBody {
         drops: scope::DropFacts::new(tcx, body, facts, &model.never_returning),
         fn_line,
@@ -2109,6 +2413,21 @@ pub(crate) fn single_body<'tcx>(
         take_calls: mir_take_calls(body, facts),
         refcell_borrow_mut_calls: mir_refcell_borrow_mut_calls(tcx, body),
         interior_mut_pointee_locals: mir_interior_mut_pointee_locals(tcx, body),
+        binding_chain_condition: {
+            let mut decls: Vec<(rustc_hir::HirId, rustc_middle::mir::Local)> = Vec::new();
+            #[expect(clippy::iter_over_hash_type, reason = "entries are sorted before building the BTreeMap")]
+            for (&h, &l) in &facts.bindings.declarations {
+                decls.push((h, l));
+            }
+            decls.sort_by_key(|(h, l)| (l.as_usize(), h.local_id.as_usize()));
+            decls.into_iter().filter_map(|(hir, local)| {
+                let cond = crate::facts::draw_model::release_ends::binding_chain_condition(tcx, hir)?;
+                Some((local, cond))
+            }).collect()
+        },
+        unbound_loan_ends: unbound_loan_ends(body, facts, &model.ends),
+        guard_arm,
+        guard_bypassed_arms,
         arg_stores: {
             let mut out: BTreeMap<(usize, CallId), Option<(PlaceId, crate::svg_generator::data::StoreDestination)>> = BTreeMap::new();
             for (call, st) in facts.call_relationships.calls.iter().filter_map(|c| {
@@ -2669,6 +2988,9 @@ struct LineMeta {
     depending_on_path: bool,
     kind: StmtKind,
     clauses: Vec<Clause>,
+    /// Additional `LineKey`s from identical deduplicated lines (e.g. duplicated
+    /// or-pattern guard copies) so `contract::statement` credits every copy's effects.
+    extra_keys: Vec<LineKey>,
 }
 
 impl LineMeta {
@@ -2681,6 +3003,8 @@ impl LineMeta {
         self.qualifiers.clear();
         self.suffix_qualifier = false;
         self.clauses.clear();
+        self.kind = StmtKind::Plain;
+        self.acquire_kind = None;
     }
 }
 
@@ -2777,7 +3101,13 @@ impl DotEntry {
                 }
             }
         }
-        if !self.lines.iter().zip(&self.metas).any(|(l, m)| rendered_line(l, m) == rendered) {
+        if let Some(pos) = self.lines.iter().zip(&self.metas).position(|(l, m)| rendered_line(l, m) == rendered) {
+            if let Some(k) = key {
+                if self.keys.get(pos).copied().flatten() != Some(k) && !self.metas[pos].extra_keys.contains(&k) {
+                    self.metas[pos].extra_keys.push(k);
+                }
+            }
+        } else {
             self.lines.push(line); self.keys.push(key); self.metas.push(meta);
         }
     }
@@ -2794,7 +3124,13 @@ impl DotEntry {
         let label = |set: &BTreeSet<usize>| set.iter().next().and_then(|&l| position(l));
         let same: Vec<usize> = (0..self.loan_lines.len()).filter(|&i| self.loan_lines[i].0 == rendered).collect();
         if same.is_empty() {
-            if !self.lines.iter().zip(&self.metas).any(|(l, m)| rendered_line(l, m) == rendered) {
+            if let Some(pos) = self.lines.iter().zip(&self.metas).position(|(l, m)| rendered_line(l, m) == rendered) {
+                if let Some(k) = key {
+                    if self.keys.get(pos).copied().flatten() != Some(k) && !self.metas[pos].extra_keys.contains(&k) {
+                        self.metas[pos].extra_keys.push(k);
+                    }
+                }
+            } else {
                 self.loan_lines.push((rendered, loans.clone()));
                 self.lines.push(line);
                 self.keys.push(key);
@@ -2804,7 +3140,14 @@ impl DotEntry {
         }
         let Some(new) = label(loans) else { return };
         let others: Vec<Option<String>> = same.iter().map(|&i| label(&self.loan_lines[i].1)).collect();
-        if others.iter().any(|o| o.as_ref().is_none_or(|o| *o == new)) || same.iter().any(|&i| !self.loan_lines[i].1.is_disjoint(loans)) { return; }
+        if others.iter().any(|o| o.as_ref().is_none_or(|o| *o == new)) || same.iter().any(|&i| !self.loan_lines[i].1.is_disjoint(loans)) {
+            if let (Some(k), Some(pos)) = (key, self.lines.iter().zip(&self.metas).position(|(l, m)| rendered_line(l, m) == rendered)) {
+                if self.keys.get(pos).copied().flatten() != Some(k) && !self.metas[pos].extra_keys.contains(&k) {
+                    self.metas[pos].extra_keys.push(k);
+                }
+            }
+            return;
+        }
         // (Only loans that one holder takes in turn: where another holder
         // is the other loan's, the text is not about both.)
         if same.iter().any(|&i| !same_holders(&self.loan_lines[i].1, loans)) { return; }
@@ -3241,6 +3584,9 @@ fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccu
     let path = end.path.as_ref()?;
     let leg: Vec<(BranchId, String)> = leg_arms(&end.leg).into_iter()
         .filter_map(|(branch, arm)| Some((branch.clone(), body.path_labels.get(&branch)?.get(arm)?.clone()))).collect();
+    let leg_labels: Vec<String> = leg.iter().enumerate()
+        .filter(|(i, (branch, _))| !leg[i + 1..].iter().any(|(b, _)| b == branch))
+        .map(|(_, (_, l))| l.clone()).collect();
     let esc = crate::svg_generator::hover_messages::escape_tooltip_name;
     let on = |labels: &[String]| crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), esc);
     if path.kind == PathKind::Arm { return end_arm_labels(body, end, row).map(|labels| PathQualifier::from_arm_label(&labels, esc)); }
@@ -3248,10 +3594,10 @@ fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccu
         PathKind::LoopExit => ("On the path that leaves the loop", "where it leaves the loop", true),
         PathKind::LoopPass => ("On the path that runs the loop's body", "where it runs the loop's body", true),
         PathKind::LetElseMatches => ("If the pattern matches", "if the pattern matches", false),
-        PathKind::LetElseFails if leg.last().is_none() => return Some(PathQualifier::NoElse(NoElseKind::PatternNoMatch)),
+        PathKind::LetElseFails if leg_labels.is_empty() => return Some(PathQualifier::NoElse(NoElseKind::PatternNoMatch)),
         PathKind::LetElseFails => ("If the pattern doesn't match", "if the pattern doesn't match", false),
         PathKind::InMacro if on_panic_leg(body, end) => ("On the path inside this macro invocation that panics", "on the path inside this macro invocation that panics", true),
-        PathKind::InMacro => return leg.last().map(|(_, label)| PathQualifier::from_arm_label(label, esc)),
+        PathKind::InMacro => return (!leg_labels.is_empty()).then(|| PathQualifier::from_arm_label(&leg_labels.join(" / "), esc)),
         PathKind::Chain | PathKind::TestFails | PathKind::LoopBreak => {
             let w = path.words.as_deref()?;
             if let Some(test) = w.strip_prefix("the guard ").and_then(|r| r.strip_suffix(" is false")) {
@@ -3261,14 +3607,15 @@ fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccu
         }
         PathKind::Arm => return None,
     };
-    Some(match leg.last() {
-        Some((_, label)) => {
-            let text = format!("{}, {after}", on(std::slice::from_ref(label)));
-            let plain = format!("{}, {after}", crate::svg_generator::hover_messages::on_arm_path(label, |s| s.to_owned()));
-            if plain.starts_with("On ") { PathQualifier::branch_on(text, plain, false) } else { PathQualifier::phrase(text, plain, false) }
-        }
-        None if is_branch_on => PathQualifier::branch_on(alone, alone, false),
-        None => PathQualifier::phrase(alone, alone, false),
+    Some(if !leg_labels.is_empty() {
+        let joined = leg_labels.join(" / ");
+        let text = format!("{}, {after}", on(&leg_labels));
+        let plain = format!("{}, {after}", crate::svg_generator::hover_messages::on_arm_path(&joined, |s| s.to_owned()));
+        if plain.starts_with("On ") { PathQualifier::branch_on(text, plain, false) } else { PathQualifier::phrase(text, plain, false) }
+    } else if is_branch_on {
+        PathQualifier::branch_on(alone, alone, false)
+    } else {
+        PathQualifier::phrase(alone, alone, false)
     })
 }
 
@@ -9989,7 +10336,7 @@ impl<'a> Ctx<'a> {
         }
         match exit.filter(|_| !qualified) {
             Some((Exit::Return, exit_text)) => (upper_first(&text), LineMeta::qual(PathQualifier::phrase(exit_text.clone(), exit_text, true))),
-            Some((Exit::Try, exit_text)) => (upper_first(&text), LineMeta::qual(PathQualifier::early_return(early_return_site(&exit_text), exit_text, true))),
+            Some((Exit::Try, exit_text)) => (upper_first(&text), LineMeta::qual(PathQualifier::early_return(early_return_site(&exit_text), exit_text, true, false))),
             Some((_, exit_text)) => (format!("{exit_text}, {text}"), LineMeta::default()),
             None => (upper_first(&text), LineMeta::default()),
         }
@@ -12574,12 +12921,16 @@ impl<'a> Ctx<'a> {
                         !legs.is_empty() && !all_boundaries().filter(|o| o.leg == b.leg).any(|o| in_block(&o))
                             && (!borrow || self.place.boundaries.iter().any(|o| o.row == b.row && legs.contains(&o.leg) && o.effects.contains(&Fx::Borrow)))
                     };
+                    let other_borrow_block = |at: &Location| own_at.is_some_and(|oa| at.block != oa.block
+                        && self.body.chain_parts.get(at) != self.body.chain_parts.get(&oa))
+                        && self.place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Borrow)
+                            && o.at.is_some_and(|l| l.block == at.block));
                     let elsewhere = |a: &&Arrow| own_at.is_some() && {
                         let ats: Vec<&Location> = self.body.model.arrow_records.iter().filter(|r| r.arrow == **a).filter_map(|r| r.at.as_ref()).collect();
                         let other = |at: &Location, borrow: bool| self.place.boundaries.iter().any(|o|
                             (!borrow || o.effects.contains(&Fx::Borrow)) && o.at.is_some_and(|l| l == *at));
-                        !ats.is_empty() && ats.iter().all(|at| Some(*at) != own_at.as_ref() && (other(at, false) || sibling_block(at, false)))
-                            && ats.iter().any(|at| other(at, true) || sibling_block(at, true))
+                        !ats.is_empty() && ats.iter().all(|at| Some(*at) != own_at.as_ref() && (other(at, false) || sibling_block(at, false) || other_borrow_block(at)))
+                            && ats.iter().any(|at| other(at, true) || sibling_block(at, true) || other_borrow_block(at))
                     };
                     let mut row_arrows: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| !elsewhere(a)).collect();
                     // (tr3: a part's loan is first said as lent to the call it
@@ -12707,8 +13058,8 @@ impl<'a> Ctx<'a> {
                         // `println!("{}", *p)`: the call borrows what p points
                         // to, which that loan's clauses state; p itself is
                         // only read.)
-                        if self.rap.is_ref() && lend_loans.is_empty() && target != BorrowTarget::Referent
-                            && lends.iter().any(|(_, k, t, _, _, loans)| *k == kind && *t == BorrowTarget::Referent && !loans.is_empty()) { continue; }
+                        if self.rap.is_ref() && lend_loans.is_empty() && !matches!(target, BorrowTarget::Referent | BorrowTarget::Projected)
+                            && lends.iter().any(|(_, k, t, _, _, loans)| *k == kind && matches!(*t, BorrowTarget::Referent | BorrowTarget::Projected) && !loans.is_empty()) { continue; }
                         if lend_key.is_some() { checkpoints.push((lines.len(), lend_key)); }
                         let mutable = kind.exclusive();
                         let through = target == BorrowTarget::Referent;
@@ -13166,7 +13517,8 @@ impl<'a> Ctx<'a> {
                                 let line = hm::event_dot_lend_typed(name, &by, kind, target, value_type, false, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref());
                                 let by_plain = by.to_plain();
                                 let call_name = (!by_plain.contains(' ') && !by_plain.is_empty()).then_some(by_plain);
-                                push_meta(&mut lines, &mut metas, line, LineMeta::kind(StmtKind::LendTo { place: name.clone(), call: call_name, through: false }));
+                                let place_key = part_phrase.as_ref().map(PlacePhrase::to_plain).unwrap_or_else(|| name.clone());
+                                push_meta(&mut lines, &mut metas, line, LineMeta::kind(StmtKind::LendTo { place: place_key, call: call_name, through: false }));
                             } else if let Some(deep) = through.then(|| self.deeper_through(self.body.model.arrow_records.iter()
                                 .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                                     if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
@@ -13414,14 +13766,19 @@ impl<'a> Ctx<'a> {
                             for ing in &ann.ingredients {
                                 if let Ingredient::Implicit(imp) = ing {
                                     match imp {
-                                        crate::svg_generator::data::ImplicitRef::FormatArg { .. } => {
+                                        crate::svg_generator::data::ImplicitRef::FormatArg { place } => {
                                             if let Some(m) = &callee {
-                                                // (lfN: through the reference, what is
-                                                // formatted is `*p`, as the call site says.)
-                                                let plain_place = if self.rap.is_ref() && through { format!("*{name}") } else { name.clone() };
-                                                let n = if self.rap.is_ref() && through { styled_name_html(&plain_place) } else { n.clone() };
+                                                // s4fix1 (Class 4): name the formatted operand's actual place
+                                                // (`**b`, `saved[0]`, `bytes[0]`, `*p`, etc.) rather than the
+                                                // container/reference column itself.
+                                                let operand_phrase = place.as_deref()
+                                                    .map(PlacePhrase::code)
+                                                    .or_else(|| lend_part(&holder, kind))
+                                                    .unwrap_or_else(|| PlacePhrase::code(if self.rap.is_ref() && through { format!("*{name}") } else { name.clone() }));
+                                                let plain_place = operand_phrase.to_plain();
+                                                let operand_html = operand_phrase.to_html();
                                                 push_meta(&mut lines, &mut metas,
-                                                    format!("{} borrows {n} for formatting through an implicit shared reference, so {n} isn't moved", styled_name_html(m)),
+                                                    format!("{} borrows {operand_html} for formatting through an implicit shared reference, so {operand_html} isn't moved", styled_name_html(m)),
                                                     LineMeta::kind(StmtKind::FormattingBorrow { call: crate::expr_visitor_utils::display_text(m), place: plain_place, }));
                                             }
                                         }
@@ -13449,9 +13806,17 @@ impl<'a> Ctx<'a> {
                                                     // element `pair[0]` or the Box's contents `*b`, not the
                                                     // whole column. Only those exact forms of the column's
                                                     // own name: any other operand text keeps the column.)
-                                                    let receiver_plain = place.as_deref().filter(|p| *p == format!("*{name}")
+                                                    fn strip_parens(mut s: &str) -> &str {
+                                                        while let Some(inner) = s.strip_prefix('(').and_then(|r| r.strip_suffix(')')) { s = inner; }
+                                                        s
+                                                    }
+                                                    let receiver_plain = place.as_deref().map(strip_parens).filter(|p|
+                                                        (p.starts_with('*') && p.trim_start_matches('*') == name.as_str())
                                                         || p.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('[') && rest.ends_with(']')))
-                                                        .map(str::to_owned).unwrap_or_else(|| name.clone());
+                                                        .map(str::to_owned)
+                                                        .or_else(|| lend_part(&holder, kind).map(|pp| pp.to_plain()).filter(|p|
+                                                            p.starts_with('*') && p.trim_start_matches('*') == name.as_str()))
+                                                        .unwrap_or_else(|| name.clone());
                                                     let receiver = styled_name_html(&receiver_plain);
                                                     (format!("{receiver} is passed to {} by {how} reference (as self, implicitly borrowed)", styled_name_html(c)),
                                                         StmtKind::MethodPass { place: receiver_plain, call: crate::expr_visitor_utils::display_text(c), through: false })
@@ -14328,8 +14693,9 @@ impl<'a> Ctx<'a> {
                                     EndEndpoint::Holder(p) => Some(p.name.clone()),
                                     // (A binding as written: a field name the facts give
                                     // an enum's payload, `y.0`, isn't one, G1.)
-                                    EndEndpoint::LenderOnly => info.and_then(|i| i.direct_holders.first().filter(|one| i.direct_holders.len() == 1 && one.projection.is_empty())
-                                        .and_then(|one| i.place_wording(one)).map(str::to_owned)),
+                                    EndEndpoint::LenderOnly => (!self.body.unbound_loan_ends.contains(&(end.loan, end.occurrence))).then(||
+                                        info.and_then(|i| i.direct_holders.first().filter(|one| i.direct_holders.len() == 1 && one.projection.is_empty())
+                                            .and_then(|one| i.place_wording(one)).map(str::to_owned))).flatten(),
                                 };
                                 if let Some(h) = holder.filter(|h| h != name && shown(h).is_some()) {
                                     push_end_plain(&mut end_lines, if acting { format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h)) }
@@ -14346,7 +14712,8 @@ impl<'a> Ctx<'a> {
                                 shown_held.dedup();
                                 let named = |(l, _): &(String, LineMeta)| shown_held.iter().any(|h| l.contains(&styled_name_html(h)))
                                     || l.contains("returns") || l.contains("has been evaluated") || l.contains("took") || l.contains("iterator");
-                                if !shown_held.is_empty() && !end_lines.iter().any(named) {
+                                if !shown_held.is_empty() && !end_lines.iter().any(named)
+                                    && !self.body.unbound_loan_ends.contains(&(end.loan, end.occurrence)) {
                                     let who = shown_held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
                                     push_end_plain(&mut end_lines, format!("{who} held this borrow."));
                                 } else if shown_held.is_empty() && !end_lines.iter().any(named) && loop_long.contains(&end.loan)
@@ -14884,7 +15251,11 @@ impl<'a> Ctx<'a> {
                             // drops what the earlier one stored.)
                             let earlier = self.place.boundaries.iter().position(|o| std::ptr::eq(o, b)).is_some_and(|ix|
                                 self.place.boundaries[..ix].iter().any(|o| o.row == b.row && o.leg == b.leg && o.at != b.at
-                                    && o.effects.contains(&Fx::Drop) && o.drops.iter().any(|d| d.at_reassign && d.how != DropHow::NothingToDrop)));
+                                    && o.effects.contains(&Fx::Drop) && o.drops.iter().any(|d| d.at_reassign && d.how != DropHow::NothingToDrop)
+                                    && match (self.body.model.boundary_pos(o), self.body.model.boundary_pos(b)) {
+                                        (Some(op), Some(bp)) => self.body.model.exec_order.strictly_acyclic_reaches(op, bp),
+                                        _ => true,
+                                    }));
                             if earlier {
                                 lines.push(hm::event_dot_owner_drop_at_second_reassign(name, &self.drop_note_for(local)));
                             } else {
@@ -15596,7 +15967,7 @@ impl<'a> Ctx<'a> {
                 // `split` above.)
                 let cond = self.body.with_exit_test(cond_text.clone(), end, split);
                 let exit_qual = if let Some(site) = &try_site {
-                    Some(if cond == cond_text { PathQualifier::early_return(site.clone(), cond.clone(), true) } else { PathQualifier::phrase(cond.clone(), cond.clone(), true) })
+                    Some(if cond == cond_text { PathQualifier::early_return(site.clone(), cond.clone(), true, true) } else { PathQualifier::phrase(cond.clone(), cond.clone(), true) })
                 } else if matches!(self.body.exits.get(&end.row).map(Vec::as_slice), Some([Exit::Return])) {
                     Some(PathQualifier::phrase(cond.clone(), cond.clone(), true))
                 } else { None };
@@ -16767,13 +17138,63 @@ fn render_with(
                 let all_chain = !b.occurrences.is_empty() && b.occurrences.iter().all(|o| body.chain_parts.contains_key(&o.id.occurrence.at));
                 let chain_phrase = chain.iter().next().filter(|_| all_chain && chain.len() == 1)
                     .map(|words| with_code_spans(&format!("if {words}")));
-                let leg_qual = path_qualifier(body, &b.leg);
+                let guard_only_arm: Option<((BranchId, usize), &BTreeSet<usize>)> = (!b.occurrences.is_empty()
+                    && b.occurrences.iter().all(|o| body.guard_arm.contains_key(&o.id.occurrence.at)))
+                    .then(|| {
+                        let arms: BTreeSet<&(BranchId, usize)> = b.occurrences.iter().filter_map(|o| body.guard_arm.get(&o.id.occurrence.at)).collect();
+                        (arms.len() == 1).then(|| (*arms.iter().next().unwrap()).clone())
+                    }).flatten()
+                    .and_then(|key| body.guard_bypassed_arms.get(&key).map(|bypassed| (key, bypassed)));
+                let leg_qual = if let Some(((ref gbr, gidx), bypassed)) = guard_only_arm {
+                    let arms = leg_arms(&b.leg);
+                    let mut fixed: Vec<(BranchId, usize)> = Vec::new();
+                    for (br, idx) in arms {
+                        let next = if br == *gbr && bypassed.contains(&idx) { (br, gidx) } else { (br, idx) };
+                        if !fixed.contains(&next) { fixed.push(next); }
+                    }
+                    let labels: Vec<_> = fixed.iter().enumerate()
+                        .filter(|(i, (branch, _))| !fixed[i + 1..].iter().any(|(b, _)| b == branch))
+                        .filter_map(|(_, (branch, arm))| body.path_labels.get(branch)?.get(*arm).cloned()).collect();
+                    if labels.is_empty() { None } else { Some(PathQualifier::from_arm_label(&labels.join(" / "), styled_name_html)) }
+                } else { path_qualifier(body, &b.leg) };
+                // s4fix1 (Class 1): a pattern binding's scope end on a failing
+                // condition/guard leg where the binding was never initialized
+                // must never be attributed to `Else` / `_` / whole-condition-false;
+                // qualify it by the condition under which the binding was bound.
+                let is_scope_drop_only = b.effects.iter().all(|e| matches!(e,
+                    crate::facts::draw_model::EffectKind::Drop
+                    | crate::facts::draw_model::EffectKind::ScopeEnd
+                    | crate::facts::draw_model::EffectKind::StorageDead))
+                    && !b.drops.iter().any(|d| d.at_reassign);
+                let place_typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
+                let bound_on_leg = !is_scope_drop_only
+                    || place_typed.is_empty()
+                    || place_typed.iter().any(|p| bound_place_on_path(body, p, &b.leg));
+                let unbound_scope_qual = (!bound_on_leg).then(|| {
+                    if let Some((words, is_guard)) = place.locals.iter().find_map(|l| body.binding_chain_condition.get(l)) {
+                        if *is_guard { PathQualifier::guard_false(with_code_spans(words)) }
+                        else { cond_part_qual(words) }
+                    } else {
+                        let plain = format!("If {} was bound and the condition is false", rap.name());
+                        let styled = format!("If {} was bound and the condition is false", styled_name_html(rap.name()));
+                        PathQualifier::chain_test(styled, plain)
+                    }
+                });
                 metas.resize(lines.len(), LineMeta::default());
                 for (line, meta) in lines.iter_mut().zip(&mut metas) {
                     if meta.qualifiers.iter().any(PathQualifier::is_arm)
                         || (all_chain && (line.starts_with("If ") || meta.qualifiers.iter().any(|q| matches!(q, PathQualifier::Phrase { plain_key, .. } if plain_key.starts_with("If ")))))
                     { continue; }
-                    if let Some(phrase) = &chain_phrase {
+                    if let Some(q) = &unbound_scope_qual {
+                        if meta.qualifiers.is_empty() {
+                            meta.qualifiers.push(q.clone());
+                            meta.suffix_qualifier = false;
+                        } else {
+                            let base = rendered_line(line, meta);
+                            meta.flatten_into(line, base);
+                            meta.qualifiers.push(q.clone());
+                        }
+                    } else if let Some(phrase) = &chain_phrase {
                         let base = rendered_line(line, meta);
                         meta.flatten_into(line, format!("{} ({phrase})", base.trim_end_matches('.')));
                     } else if meta.qualifiers.is_empty() {
@@ -16788,7 +17209,6 @@ fn render_with(
                         let base = rendered_line(line, meta);
                         meta.flatten_into(line, format!("{} (on {})", base.trim_end_matches('.'), path_phrase(body, &b.leg)));
                     }
-                    meta.acquire_kind = None;
                 }
             }
             // CR23: the effects of a part of an `if`'s condition that runs
@@ -17056,7 +17476,7 @@ fn render_with(
                 (ReleaseCondition::MacroAlternative, _) => (Some(PathQualifier::branch_on("On an alternative path inside this macro invocation", "On an alternative path inside this macro invocation", true)), None),
                 (ReleaseCondition::Alternative, Some(Some(words))) if paths.len() == 1 => {
                     if let Some(site) = words.strip_prefix("On the early-return ") {
-                        (Some(PathQualifier::early_return(early_return_site(site), words.clone(), true)), None)
+                        (Some(PathQualifier::early_return(early_return_site(site), words.clone(), true, true)), None)
                     } else {
                         (None, Some(words.clone()))
                     }
@@ -18735,9 +19155,11 @@ fn render_with(
             // own path (G3), by its leg's arm.
             if scope_legs.iter().map(|(l, _)| l).collect::<BTreeSet<_>>().len() > 1 && scope_legs.iter().all(|(l, _)| !l.is_empty()) {
                 metas.resize(lines.len(), LineMeta::default());
+                let place_typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
                 for (leg, own) in &scope_legs {
+                    let bound = place_typed.is_empty() || place_typed.iter().any(|p| bound_place_on_path(body, p, leg));
                     let label = leg_arms(leg).into_iter().rev().find_map(|(branch, arm)| body.arm_labels.get(&branch)?.get(arm).cloned());
-                    let Some(label) = label else { continue };
+                    if bound && label.is_none() { continue; }
                     for text in own {
                         let shared = scope_legs.iter().any(|(other, theirs)| other != leg && theirs.contains(text));
                         if shared || text.starts_with("If ") || text.starts_with("On ") { continue; }
@@ -18747,10 +19169,21 @@ fn render_with(
                             // qualifier would say it twice.)
                             metas[i].qualifiers.clear();
                             metas[i].suffix_qualifier = false;
-                            let bare = text.rsplit_once(" (on ").filter(|(_, tail)| tail.ends_with(')')).map_or(text.as_str(), |(head, _)| head);
-                            lines[i] = format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(&label, crate::svg_generator::hover_messages::escape_tooltip_name), lower_first(bare));
-                            if !metas[i].clauses.is_empty() {
-                                metas[i].clauses[0].text = format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(&label, crate::svg_generator::hover_messages::escape_tooltip_name), lower_first(&metas[i].clauses[0].text));
+                            if !bound {
+                                let q = if let Some((words, is_guard)) = place.locals.iter().find_map(|l| body.binding_chain_condition.get(l)) {
+                                    if *is_guard { PathQualifier::guard_false(with_code_spans(words)) } else { cond_part_qual(words) }
+                                } else {
+                                    let plain = format!("If {} was bound and the condition is false", rap.name());
+                                    let styled = format!("If {} was bound and the condition is false", styled_name_html(rap.name()));
+                                    PathQualifier::chain_test(styled, plain)
+                                };
+                                metas[i].qualifiers.push(q);
+                            } else if let Some(label) = &label {
+                                let bare = text.rsplit_once(" (on ").filter(|(_, tail)| tail.ends_with(')')).map_or(text.as_str(), |(head, _)| head);
+                                lines[i] = format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(label, crate::svg_generator::hover_messages::escape_tooltip_name), lower_first(bare));
+                                if !metas[i].clauses.is_empty() {
+                                    metas[i].clauses[0].text = format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(label, crate::svg_generator::hover_messages::escape_tooltip_name), lower_first(&metas[i].clauses[0].text));
+                                }
                             }
                         }
                     }
@@ -19172,8 +19605,8 @@ fn render_with(
             if normal {
                 match drop.id.occurrence.exit.and_then(|_| body.exits.get(&drop.row)).map(Vec::as_slice) {
                     Some([Exit::Try]) => match body.drops.exit_position_of(drop.id.occurrence) {
-                        Some((row, col)) => drop_qualifiers.push(PathQualifier::early_return(format!("L{row}:C{col}"), format!("On the early-return `?` at L{row}:C{col} path"), true,)),
-                        None => drop_qualifiers.push(PathQualifier::early_return("", "On an early-return path through `?`", true,)),
+                        Some((row, col)) => drop_qualifiers.push(PathQualifier::early_return(format!("L{row}:C{col}"), format!("On the early-return `?` at L{row}:C{col} path"), true, true)),
+                        None => drop_qualifiers.push(PathQualifier::early_return("", "On an early-return path through `?`", true, true)),
                     },
                     Some([exit]) => {
                         let ec = body.exit_condition(*exit, drop.row, body.drops.exit_position_of(drop.id.occurrence),
@@ -20535,6 +20968,13 @@ fn render_with(
             let arrival = dot.identity.origins.contains(&"argument").then(|| format!("param:{}", crate::expr_visitor_utils::display_text(&dot.var)));
             for (i, text) in dot.lines.iter().enumerate() {
                 let mut tokens = line_tokens(&dot.identity.effects, dot.keys.get(i).copied().flatten(), keys);
+                if let Some(meta) = dot.metas.get(i) {
+                    for &ek in &meta.extra_keys {
+                        for t in line_tokens(&dot.identity.effects, Some(ek), keys) {
+                            if !tokens.contains(&t) { tokens.push(t); }
+                        }
+                    }
+                }
                 tokens.extend(arrival.clone());
                 let rendered = rendered_line(text, dot.metas.get(i).unwrap_or(&LineMeta::default()));
                 contract::statement(body.fn_line, "dot", &dot.var, line, tokens, &rendered);

@@ -103,6 +103,7 @@ fn subsume(notes: &mut Vec<Statement>) {
         }
         if let Some(j) = find_same(notes, &gone, i, &key, &|s| matches!(&s.kind, StmtKind::LendTo { place: p, call: Some(c), through: false } if *p == place && *c == call)) {
             join_stmts(notes, &mut gone, j, i);
+            if notes[j].suffix_qualifier { notes[j].suffix_qualifier = false; }
         }
     }
 

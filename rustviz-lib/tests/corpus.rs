@@ -32276,10 +32276,13 @@ fn progen_6607_projected_reborrow_and_payload_marks() {
     assert!(moved.contains("(the Some payload of o) is moved to x2"), "{moved}");
     assert!(payload.contains("Part of o may have been moved out on a path that reaches this point"), "{payload}");
     let dropped = tooltip_of_id(&svg, "x2@L12:dot:").expect("x2's scope end");
-    // str4b: `x2: String` is dropped on both the `Else` (when `Some(x2)` matched and `x2.len() <= 1`)
-    // and `If` paths; structural `tooltip_merge` merges both paths instead of old
-    // `drop_repeated_sentences` stripping `"Its resource is dropped."` from the `If` bullet.
-    assert!(dropped.contains("On the Else and If paths: x2 goes out of scope. Its resource is dropped"), "{dropped}");
+    // s4fix1 (Class 1): `x2: String` is only bound when `s6.len() > 1` is true and
+    // `o` matches `Some(x2)` (never on the `Else` path when `s6.len() <= 1` or `o`
+    // is `None`); it drops at the end of `If` and when `x2.len() > 1` fails.
+    assert!(
+        dropped.contains("On the If path and the path where s6.len() > 1 is true and o matches Some(x2) and a later part of the condition is false: x2 goes out of scope. Its resource is dropped"),
+        "{dropped}"
+    );
 }
 
 #[test]
@@ -66711,9 +66714,12 @@ fn single_terminal_clauses_bind_their_exit() {
     // control: "drop a" without "consume" when the test fails). Each is
     // stated on its own path, not as two contradicting unconditional ends.
     // (D71.3: a chain without `else` says "If the condition is false".)
-    for (fixture, row, call, other) in [("edition2024/if_let_chain_no_else_move", 12, 11, "If let Some(a) = x && a.len() > 0 is false"), ("edition2024/if_let_chain_else_move", 16, 15, "On the Else path")] {
+    // s4fix1 (Class 1): `a` is only bound when `x` matches `Some(a)`, never on
+    // `Else` / whole-condition-false when `x` is `None`. When `a.len() > 0`
+    // fails after `a` is bound, `a` drops; on `If`, `a` was moved into `consume`.
+    for (fixture, row, call) in [("edition2024/if_let_chain_no_else_move", 12, 11), ("edition2024/if_let_chain_else_move", 16, 15)] {
         let marks = dot_clauses(&svg(fixture), "a", row);
-        assert!(any(&marks, &format!("{other}, a goes out of scope. Its resource is dropped.")), "{fixture}: {marks:?}");
+        assert!(any(&marks, "If x matches Some(a) and a later part of the condition is false: a goes out of scope. Its resource is dropped."), "{fixture}: {marks:?}");
         assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume at L{call}.")), "{fixture}: {marks:?}");
         assert!(!any(&marks, "a goes out of scope. Its resource is dropped."), "{fixture}: an unconditional drop contradicts the move: {marks:?}");
     }
@@ -73046,30 +73052,34 @@ fn str4_no_starters_panic_bullet_or_field_stopword_corruption() {
     );
 }
 
-/// str4b (Items 1–2): structural `PathQualifier` merging removes the old
-/// English parser's arbitrary 60-character label cap (`is_label`) and its
-/// cross-path sentence stripping (`drop_repeated_sentences`):
-/// - `edition2024/assignment_review_p4`: a >60-char match-guard arm label merges
-///   with `_` into a shared `"On the ... and _ paths:"` header;
-/// - `edition2024/chain_assign_then_move_603`: `a` is moved into `z` at L8 before
-///   branching, so `Else` and `If` merge into one statement keeping the true
+/// str4b + s4fix1: structural `PathQualifier` merging handles >60-character arm
+/// labels without the old `is_label` cap and preserves repeated true clauses:
+/// - `edition2024/assignment_review_p4`: a >60-char match-guard arm label stays
+///   scoped to its own arm (not merged with `_`, which skips the guard when
+///   `n` is neither `0` nor `1`);
+/// - `edition2024/chain_assign_then_move_603`: `a` is bound only when `y`
+///   matches `Some(a)` (not on `Else` when `y` is `None`), keeping the true
 ///   `"No resource is dropped: its value was moved to z at L8."` clause.
 #[test]
 fn str4b_structural_path_merge_long_label_and_shared_drop() {
     let long_svg = run_with_local_backend("edition2024/assignment_review_p4").timeline_panel_string();
     let long_tips = timeline_tooltips(&long_svg);
-    let merged_header = "On the 0 | 1 if {guarded = String::from(\"new\"); !guarded.is_empty()} and _ paths:";
+    let long_label = "(on the 0 | 1 if {guarded = String::from(\"new\"); !guarded.is_empty()} path).";
     assert!(
-        long_tips.iter().any(|t| t.contains(merged_header)),
-        "missing merged >60-char arm header `{merged_header}` in {long_tips:#?}"
+        long_tips.iter().any(|t| t.contains(long_label)),
+        "missing >60-char arm label `{long_label}` in {long_tips:#?}"
+    );
+    assert!(
+        !long_tips.iter().any(|t| t.contains("0 | 1 if {guarded = String::from(\"new\"); !guarded.is_empty()} and _ paths")),
+        "guard arm must not claim it runs on `_` when n is neither 0 nor 1"
     );
 
     let chain_svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
     let chain_tips = timeline_tooltips(&chain_svg);
-    let merged_drop = "On the Else and If paths: a goes out of scope. No resource is dropped: its value was moved to z at L8.";
+    let merged_drop = "On the If path and the path where y matches Some(a) and a later part of the condition is false: a goes out of scope. No resource is dropped: its value was moved to z at L8.";
     assert!(
         chain_tips.iter().any(|t| t == merged_drop),
-        "missing merged path drop `{merged_drop}` in {chain_tips:#?}"
+        "missing bound-path drop `{merged_drop}` in {chain_tips:#?}"
     );
 }
 
@@ -73118,5 +73128,204 @@ fn str4b_place_phrase_styles_code_tokens_only() {
     assert!(
         cons_svg.contains(&format!("immutably borrowed by {span}cur{end} or {span}next{end}")),
         "missing separate code spans for `cur` and `next`"
+    );
+}
+
+/// s4fix1 (Class 1): pattern bindings of `if let` chains are never in scope on
+/// the `Else` / whole-condition-false path when the pattern did not match; their
+/// scope end is qualified only with the paths where the binding was bound.
+#[test]
+fn s4fix1_class1_binding_scope_end_only_on_bound_paths() {
+    let tips = timeline_tooltips(&run_with_local_backend("edition2024/chain_assigns_moved_603").timeline_panel_string());
+    assert!(
+        tips.iter().any(|t| t == "On the If path and the path where y matches Some(a) and a later part of the condition is false: a goes out of scope. No resource is dropped: its value was moved to z at L5."),
+        "missing bound-path scope end for `with_else`: {tips:#?}"
+    );
+    assert!(
+        tips.iter().any(|t| t == "On the If path and the path where y matches Some(a) and a later part of the condition is false: a goes out of scope. No resource is dropped: its value was moved to w at L16."),
+        "missing bound-path scope end for `without_else`: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("On the Else and If paths: a goes out of scope")),
+        "false Else-path scope end still present: {tips:#?}"
+    );
+    assert!(
+        !tips.iter().any(|t| t.contains("where let Some(a) = y && { w = a; w.len() > 5 } is false: a goes out of scope")),
+        "false whole-condition-false scope end still present: {tips:#?}"
+    );
+
+    let shadow_tips = timeline_tooltips(&run_with_local_backend("edition2024/if_let_chain_shadowing_binding").timeline_panel_string());
+    assert!(
+        shadow_tips.iter().any(|t| t == "On the If path and the path where p matches Some(a) and a later part of the condition is false: a₂ goes out of scope. Its resource is dropped."),
+        "missing bound-path drop for `a₂`: {shadow_tips:#?}"
+    );
+    assert!(
+        !shadow_tips.iter().any(|t| t.contains("On the Else and If paths: a₂ goes out of scope")),
+        "false Else-path scope end for `a₂`: {shadow_tips:#?}"
+    );
+}
+
+/// s4fix1 (Class 2): on a pattern-match failure path (`if let Some(a) = &x` or
+/// `let Some(x2) = &o else { return; }`), the pattern binding was never bound
+/// and never took a borrow; only the scrutinee borrow ends.
+#[test]
+fn s4fix1_class2_no_binding_borrow_end_on_pattern_failure() {
+    let chain_tips = timeline_tooltips(&run_with_local_backend("edition2024/if_let_chain_cond_reads_x").timeline_panel_string());
+    assert!(
+        chain_tips.iter().any(|t| t.contains("If &x doesn't match Some(a): x's resource is no longer immutably borrowed")),
+        "missing scrutinee borrow end: {chain_tips:#?}"
+    );
+    assert!(
+        !chain_tips.iter().any(|t| t.contains("This is the end of the borrow a took")),
+        "false `a took` on failure path: {chain_tips:#?}"
+    );
+
+    let let_else_tips = timeline_tooltips(&run_with_local_backend("nested_let_else_1935").timeline_panel_string());
+    assert!(
+        let_else_tips.iter().any(|t| t.contains("On the Else path, if the pattern doesn't match: o's resource is no longer immutably borrowed")),
+        "missing let-else scrutinee borrow end: {let_else_tips:#?}"
+    );
+    assert!(
+        !let_else_tips.iter().any(|t| t.contains("This is the end of the borrow x2 took")),
+        "false `x2 took` on let-else failure path: {let_else_tips:#?}"
+    );
+
+    let branch_tips = timeline_tooltips(&run_with_local_backend("branch_destructure_lenders_1405").timeline_panel_string());
+    assert!(
+        branch_tips.iter().any(|t| t.contains("If the pattern doesn't match: w1's resource is no longer immutably borrowed")),
+        "missing branch let-else scrutinee end: {branch_tips:#?}"
+    );
+    assert!(
+        !branch_tips.iter().any(|t| t.contains("This is the end of the borrow y took") || t.contains("y held this borrow")),
+        "false `y` holder claim on failure path: {branch_tips:#?}"
+    );
+}
+
+/// s4fix1 (Class 3): flattening a path qualifier into text must clear `StmtKind`
+/// so statements with different flattened qualifiers do not masquerade as
+/// unqualified statements and drop or mangle path-qualified ref-param notes.
+#[test]
+fn s4fix1_class3_flattened_qualifiers_preserve_ref_param_and_return_notes() {
+    let slice_tips = timeline_tooltips(&run_with_local_backend("crfix2_slice_from_end").timeline_panel_string());
+    for expected in [
+        "This is the last use of this reference in v on this path (on this control-flow path).",
+        "v stops using its shared reference; the caller's value stays borrowed (on this control-flow path).",
+        "The loan continues through another holder (on this control-flow path).",
+    ] {
+        assert!(slice_tips.iter().any(|t| t == expected), "missing `{expected}` in {slice_tips:#?}");
+    }
+
+    let let_else_tips = timeline_tooltips(&run_with_local_backend("let_else_borrow_ends_in_else_1573").timeline_panel_string());
+    for expected in [
+        "If the function returns through the `return` at L104, this is the last use of this reference in s on this path (on this control-flow path).",
+        "If the function returns through the `return` at L104, s stops using its mutable reference; the caller's value stays borrowed (on this control-flow path).",
+    ] {
+        assert!(let_else_tips.iter().any(|t| t == expected), "missing `{expected}` in {let_else_tips:#?}");
+    }
+    assert!(
+        !let_else_tips.iter().any(|t| t.matches("If the function returns through the `return` at L104,").count() > 1),
+        "flattened early-return prefix duplicated inside one bullet: {let_else_tips:#?}"
+    );
+}
+
+/// s4fix1 (Class 4): formatting borrows name the formatted operand (`**b`,
+/// `saved[0]`, `bytes[0]`, `l[0]`) rather than the container or reference
+/// variable, do not emit bogus whole-reference borrows alongside projected
+/// element loans, and keep guard vs arm-body borrows separated.
+#[test]
+fn s4fix1_class4_formatting_borrows_name_formatted_operand() {
+    let alias_tips = timeline_tooltips(&run_with_local_backend("aliasing2").timeline_panel_string());
+    assert!(
+        alias_tips.iter().any(|t| t.contains("println! borrows **b for formatting through an implicit shared reference, so **b isn't moved.")),
+        "missing `**b` formatting borrow: {alias_tips:#?}"
+    );
+    assert!(
+        !alias_tips.iter().any(|t| t.contains("println! borrows b for formatting")),
+        "false `println! borrows b` still present: {alias_tips:#?}"
+    );
+
+    let iter_tips = timeline_tooltips(&run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string());
+    assert!(
+        iter_tips.iter().any(|t| t.contains("println! borrows saved[0] for formatting through an implicit shared reference, so saved[0] isn't moved.")),
+        "missing `saved[0]` formatting borrow: {iter_tips:#?}"
+    );
+    assert!(
+        !iter_tips.iter().any(|t| t.contains("println! borrows saved for formatting")),
+        "false `println! borrows saved` still present: {iter_tips:#?}"
+    );
+    assert!(
+        !iter_tips.iter().any(|t| t.starts_with("saved is immutably borrowed by println!")),
+        "false whole-ref borrow `saved is immutably borrowed by println!` still present: {iter_tips:#?}"
+    );
+
+    let guard_tips = timeline_tooltips(&run_with_local_backend("edition2024/match_if_let_guard_moves_247").timeline_panel_string());
+    assert!(
+        guard_tips.iter().any(|t| t == "On the Some(_) if let Some(a) = x && a.len() > 3 path: a's resource is immutably borrowed by println!; a is read-only while the borrow is live. println! borrows a for formatting through an implicit shared reference, so a isn't moved."),
+        "missing properly qualified arm-body println! borrow: {guard_tips:#?}"
+    );
+    assert!(
+        !guard_tips.iter().any(|t| t.contains("immutably borrowed by println!; a is read-only while the borrow is live (if x matches Some(a))")),
+        "arm-body println! leaked onto guard path: {guard_tips:#?}"
+    );
+    assert!(
+        !guard_tips.iter().any(|t| t.contains("On the _ path, a goes out of scope")),
+        "false `_` path scope end for guard binding `a`: {guard_tips:#?}"
+    );
+}
+
+/// s4fix1 (Class 5): one-off structural fixes verified against MIR:
+/// - `assignment_review_p4`: non-exhaustive `0 | 1 if { ... } => ..., _ => ()`
+///   guard does not claim to run on `_` and drops duplicate plain acquire;
+/// - `progen_1906_2711_remaining_01`: nested `else if` reports `Else / If`, not `If`;
+/// - `1736_try_call_arguments`: two sequential `?` early returns are not joined with `and if`;
+/// - `reference_arm_privileges_1962`: `(**slot).len()` names `**slot` as receiver, not `slot`.
+#[test]
+fn s4fix1_class5_one_offs_guard_else_if_try_and_deref_receiver() {
+    let guard_tips = timeline_tooltips(&run_with_local_backend("edition2024/assignment_review_p4").timeline_panel_string());
+    assert!(
+        guard_tips.iter().any(|t| t == "guarded acquires ownership of a new resource; its previous resource is dropped (on the 0 | 1 if {guarded = String::from(\"new\"); !guarded.is_empty()} path)."),
+        "missing guard-only reassignment for `guarded`: {guard_tips:#?}"
+    );
+    assert!(
+        !guard_tips.iter().any(|t| t.contains("0 | 1 if {guarded = String::from(\"new\"); !guarded.is_empty()} and _ paths")),
+        "false `_` path claim on `duplicate_guard`: {guard_tips:#?}"
+    );
+    assert!(
+        !guard_tips.iter().any(|t| t.contains("guarded acquires ownership of a resource")),
+        "contradictory plain acquire beside reassignment on `guarded`: {guard_tips:#?}"
+    );
+
+    let nested_tips = timeline_tooltips(&run_with_local_backend("edition2024/progen_1906_2711_remaining_01").timeline_panel_string());
+    assert!(
+        nested_tips.iter().any(|t| t.contains("On the Else / If path, if the pattern doesn't match")),
+        "missing `Else / If` path qualifier: {nested_tips:#?}"
+    );
+    assert!(
+        !nested_tips.iter().any(|t| t.contains("On the If path, if the pattern doesn't match")),
+        "misleading `On the If path` for `else if`: {nested_tips:#?}"
+    );
+
+    let try_tips = timeline_tooltips(&run_with_local_backend("known_bugs/1736_try_call_arguments").timeline_panel_string());
+    assert!(
+        try_tips.iter().any(|t| t.contains("If the `?` at L34:C9 returns early, (temporary)")),
+        "missing L34:C9 early-return bullet: {try_tips:#?}"
+    );
+    assert!(
+        try_tips.iter().any(|t| t.contains("If the `?` at L34:C13 returns early, (temporary)")),
+        "missing L34:C13 early-return bullet: {try_tips:#?}"
+    );
+    assert!(
+        !try_tips.iter().any(|t| t.contains("returns early, and if the `?` at L34:C13 returns early")),
+        "impossible `and if` conjunction of two `?` early returns: {try_tips:#?}"
+    );
+
+    let deref_tips = timeline_tooltips(&run_with_local_backend("reference_arm_privileges_1962").timeline_panel_string());
+    assert!(
+        deref_tips.iter().any(|t| t == "**slot is immutably borrowed by len; the borrowed place is read-only while the borrow is live. **slot is passed to len by shared reference (as self, implicitly borrowed)."),
+        "missing `**slot` receiver pass: {deref_tips:#?}"
+    );
+    assert!(
+        !deref_tips.iter().any(|t| t.contains("live. slot is passed to len by shared reference")),
+        "false `slot is passed to len` without `**`: {deref_tips:#?}"
     );
 }
