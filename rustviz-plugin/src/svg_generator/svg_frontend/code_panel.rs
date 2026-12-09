@@ -1,6 +1,6 @@
 extern crate handlebars;
 
-use crate::svg_generator::data::{ExternalEvent, FIRST_ROW_Y, LINE_SPACE};
+use crate::svg_generator::data::{FIRST_ROW_Y, LINE_SPACE};
 use crate::svg_generator::svg_frontend::{rv_attrs, syntax};
 use handlebars::Handlebars;
 use std::{cmp::max, collections::{BTreeMap, HashMap, HashSet}};
@@ -9,7 +9,6 @@ pub fn render_code_panel(
     annotated_lines: std::str::Lines,
     lines: std::str::Lines,
     max_x_space: &mut i64,
-    _event_line_map: &BTreeMap<usize, Vec<ExternalEvent>>,
     l_map: &HashMap<usize, usize>,
     // Visual-row positions (1-indexed in the post-fn-blank-pass
     // sequence) where svg_generation injected a synthetic blank line

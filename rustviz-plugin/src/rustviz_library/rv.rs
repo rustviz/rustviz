@@ -4,7 +4,7 @@ use crate::svg_generator::{
 };
 use anyhow::Result;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The rendered visualization. This is also the plugin's output format:
 /// it is printed to stdout as one JSON object and read back by
@@ -31,7 +31,6 @@ impl Rustviz {
     fn_source_lines: HashMap<u64, crate::facts::table::FunctionStart>,
     shadow_notes: HashMap<u64, ShadowNote>,
     binding_columns: Vec<(u64, u64)>,
-    moves_out_first: Vec<usize>,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
     state_table: crate::facts::table::StateTable,
@@ -44,7 +43,7 @@ impl Rustviz {
     let fn_start_lines = fn_source_lines.iter().map(|(&hash, start)| (hash, start.line)).collect();
     let mut vd = VisualizationData {
       timelines: BTreeMap::new(),
-      external_events: Vec::new(),
+      function_raps: BTreeMap::new(),
       preprocess_external_events: p_evts,
       row_layout,
       event_line_map: ev_map,
@@ -52,14 +51,9 @@ impl Rustviz {
       fn_source_lines,
       shadow_notes,
       binding_columns,
-      moves_out_first: moves_out_first.into_iter().collect(),
-      arrow_tracks: HashMap::new(),
-      field_lenders: HashMap::new(),
       approx_notes,
       rows: None,
       raised_headers: HashSet::new(),
-      fork_above: HashSet::new(),
-      exits_at_split: BTreeSet::new(),
       state_table,
     };
     /* ******************************************

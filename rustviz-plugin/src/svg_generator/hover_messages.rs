@@ -402,39 +402,6 @@ pub fn event_dot_ref_init_from_caller(my_name: &String, is_mut: bool) -> String 
     }
 }
 
-pub(crate) fn after_index_check(title: &str) -> String {
-    format!("{}. This effect occurs only if indexing succeeds. An out-of-bounds index panics first", title.trim_end_matches('.'))
-}
-
-pub(crate) fn indexed_assignment_arrow(event: &ExternalEvent, from: &ResourceTy, to: &ResourceTy, title: &str) -> String {
-    let source = styled_name_html(&from.name());
-    let destination = styled_name_html(&to.name());
-    let store = format!("The replacement is stored at {destination} only if indexing succeeds. An out-of-bounds index panics before the store");
-    match event {
-        ExternalEvent::Move { .. } if matches!(from, ResourceTy::Value(r) if r.is_fn()) =>
-            format!("The result of {source} is evaluated before indexing. {store}"),
-        ExternalEvent::Move { .. } => format!("{source} is moved into a temporary before indexing. {store}"),
-        ExternalEvent::Copy { .. } => {
-            let copy = if from.extract_rap().is_some_and(|rap| rap.is_fn()) {
-                "the copy".into()
-            } else {
-                format!("the copy of {source}")
-            };
-            format!("The replacement is evaluated before indexing. If indexing succeeds, {copy} is stored at {destination}. An out-of-bounds index panics before the store")
-        }
-        ExternalEvent::StaticBorrow { is_reborrow, .. } | ExternalEvent::MutableBorrow { is_reborrow, .. } => {
-            let kind = if matches!(event, ExternalEvent::MutableBorrow { .. }) { "mutable" } else { "shared" };
-            let created = if *is_reborrow {
-                format!("A {kind} reference is reborrowed through {source}")
-            } else {
-                format!("A {kind} reference to {source} is formed")
-            };
-            format!("{created} before indexing. It is stored in the indexed destination only if indexing succeeds. An out-of-bounds index panics before the store")
-        }
-        _ => after_index_check(title),
-    }
-}
-
 pub fn event_dot_owner_drop_at_reassign(my_name: &String, note: &str) -> String {
     let my_name_fmt = styled_name_html(my_name);
     let (holds, rest) = split_drop_note(note);
@@ -1446,17 +1413,6 @@ pub fn still_borrowed_with_lend<'a>(still: &'a str, lend: &'a str) -> Option<Str
     })
 }
 
-pub fn event_dot_skipped_field_use(field: &str, until: Option<&(String, String)>) -> String {
-    let field = styled_name_html(field);
-    let restriction = if let Some((lender, holder)) = until {
-        format!("The borrow checker keeps {} borrowed until the last use of {}.",
-            styled_name_html(lender), styled_name_html(holder))
-    } else {
-        "The borrow checker still keeps the loan active.".to_owned()
-    };
-    format!("This path has no further use of {field}. {restriction}")
-}
-
 // 0   1
 //     |
 // o<--o
@@ -1876,23 +1832,6 @@ pub fn event_dot_copy_through_deref_field(ref_name: &String, place: &String, tar
         styled_name_html(target_name),
         held(pointee_copy)
     )
-}
-
-/// "the reference inside the Option get() returns": where a `&`
-/// sub-pattern on a call's result finds its reference (#874). `shown` is
-/// the callee as displayed (styled or not), `callee` its plain name.
-fn reference_inside_call(shown: &str, callee: &str, inside: Option<&str>, is_call: bool, constructor: bool) -> String {
-    if constructor {
-        return format!("the reference inside {}", ctor_value_phrase(callee));
-    }
-    if !is_call {
-        return "a reference inside this value".to_owned();
-    }
-    match inside {
-        Some(w @ ("Ok" | "Some")) => format!("the reference inside the {} that {}() returns", w, shown),
-        Some(w) if !w.is_empty() => format!("the reference inside the {} {}() returns", w, shown),
-        _ => format!("a reference inside the value {}() returns", shown),
-    }
 }
 
 // A Copy-typed variable initialized by a call's result: `let n = v.len();`
@@ -4680,7 +4619,7 @@ pub fn event_dot_closure_go_out_of_scope_maybe_moved(my_name: &String, count: us
  * geometry; the words live here, so every message can be checked
  * against Rust's semantics in one file. */
 
-use crate::svg_generator::data::{DeepPlace, ExternalEvent, FieldLenders, Function, LoopHead, ImplicitRef, ResourceTy, StoredIn, rc_call_of, returned_closure};
+use crate::svg_generator::data::{DeepPlace, Function, LoopHead, ImplicitRef, ResourceTy, StoredIn, rc_call_of, returned_closure};
 
 // set style for code string
 pub(crate) static SPAN_BEGIN : &'static str = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
@@ -4855,12 +4794,10 @@ fn is_fn_rap(r: &ResourceTy) -> bool {
     r.extract_rap().is_some_and(|rap| rap.is_fn())
 }
 
-pub fn arrow_title(e: &ExternalEvent) -> String {
+pub fn arrow_title(e: &crate::svg_generator::data::GivenArrow) -> String {
+    use crate::svg_generator::data::GivenArrow;
     match e {
-        ExternalEvent::Bind{ .. } => {
-            String::from("Bind")
-        },
-        ExternalEvent::Copy{ is_partial, from, to, closure_value, .. } => {
+        GivenArrow::Copy{ is_partial, from, to, closure_value, .. } => {
             if *is_partial { String::from("Partial copy") }
             // `let g = keep(|| s.len());`: the call returns the closure
             // (#686); nothing is captured from `keep`.
@@ -4873,13 +4810,13 @@ pub fn arrow_title(e: &ExternalEvent) -> String {
         // (in render_arrow, via `arrow_full_title`) reads e.g. "Closure capture (move)" as
         // "Closure capture (move) from s to f", which scans more
         // clearly than a bare "Move" arrow into a closure.
-        ExternalEvent::Move{ is_partial, from, to, closure_value, .. } => {
+        GivenArrow::Move{ is_partial, from, to, closure_value, .. } => {
             if *is_partial { String::from("Partial move") }
             else if to.is_closure() && is_fn_rap(from) { String::from("Closure returned") }
             else if to.is_closure() && !*closure_value { String::from("Closure capture (move)") }
             else { String::from("Move") }
         },
-        ExternalEvent::StaticBorrow{ is_partial, is_reborrow, to, via, .. } => {
+        GivenArrow::StaticBorrow{ is_partial, is_reborrow, to, via, .. } => {
             if *is_partial { String::from("Partial immutable borrow") }
             // A closure capturing `*r` through a reference r (#277).
             // A closure a call returned keeps the borrow (#686); its
@@ -4889,7 +4826,7 @@ pub fn arrow_title(e: &ExternalEvent) -> String {
             else if *is_reborrow { String::from("Immutable reborrow") }
             else { String::from("Immutable borrow") }
         },
-        ExternalEvent::MutableBorrow{ is_partial, is_reborrow, to, via, .. } => {
+        GivenArrow::MutableBorrow{ is_partial, is_reborrow, to, via, .. } => {
             if *is_partial { String::from("Partial mutable borrow") }
             else if to.is_closure() && *is_reborrow && !returned_closure(via) { String::from("Closure capture (mutable reborrow)") }
             else if to.is_closure() && !returned_closure(via) { String::from("Closure capture (mutable borrow)") }
@@ -4907,13 +4844,13 @@ pub fn arrow_title(e: &ExternalEvent) -> String {
         // wording here: whether `g(r)` reborrows or moves `r` depends
         // on the callee's parameter type, which this event doesn't
         // carry for the closure case, and passing a `&T` is a copy.
-        ExternalEvent::PassByMutableReference{ .. } => {
+        GivenArrow::PassByMutableReference{ .. } => {
             String::from("Pass by mutable reference")
         },
-        ExternalEvent::PassByStaticReference{ .. } => {
+        GivenArrow::PassByStaticReference{ .. } => {
             String::from("Pass by immutable reference")
         },
-        _ => panic!("internal state: external event has no pass-by-reference title"),
+        _ => panic!("internal state: given arrow has no pass-by-reference title"),
     }
 }
 
@@ -5186,21 +5123,22 @@ pub(crate) fn continuing_loans(
 /// where it comes from and goes to, then the special cases (a returned
 /// call result, an `Rc` call, a borrow ending, a `break` alternative, a
 /// borrow a call result keeps).
-pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &ResourceTy, option_ref: bool, borrow_intro: Option<&String>) -> String {
-    if let ExternalEvent::Move { carried_with: Some((parent, dest)), .. } = external_event {
+pub fn arrow_full_title(arrow: &crate::svg_generator::data::GivenArrow, from: &ResourceTy, to: &ResourceTy, option_ref: bool) -> String {
+    use crate::svg_generator::data::GivenArrow;
+    if let GivenArrow::Move { carried_with: Some((parent, dest)), .. } = arrow {
         if !matches!(to, ResourceTy::Caller | ResourceTy::Anonymous) {
             return field_carried_with(&from.name(), &to.name(), parent, dest);
         }
     }
-    let mut title = arrow_title(external_event);
+    let mut title = arrow_title(arrow);
     // complete title
     let styled_from_string = styled_name_html(&from.name());
     title = format!("{} from {}", title, styled_from_string);
     let styled_to_string = styled_name_html(&to.name());
     // A by-value capture of a closure literal passed to a call
     // goes into the closure, which is then passed to the callee.
-    let into_closure = matches!(external_event,
-        ExternalEvent::Move { into_closure: true, .. } | ExternalEvent::Copy { into_closure: true, .. });
+    let into_closure = matches!(arrow,
+        GivenArrow::Move { into_closure: true, .. } | GivenArrow::Copy { into_closure: true, .. });
     title = if into_closure {
         format!("{} into the closure passed to {}", title, styled_to_string)
     } else {
@@ -5208,20 +5146,20 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
     };
     // `for w in words`: the arrow into the loop variable moves one
     // element out of the collection, not the collection (#850).
-    if let ExternalEvent::Move { loop_head: LoopHead::Collection, .. } = external_event {
+    if let GivenArrow::Move { loop_head: LoopHead::Collection, .. } = arrow {
         title = format!("Move of each element of {} to {}", styled_from_string, styled_to_string);
     }
     // `for y in ys` with Copy elements: each is copied (#1372).
-    if let ExternalEvent::Move { loop_head: LoopHead::CollectionCopy, .. } = external_event {
+    if let GivenArrow::Move { loop_head: LoopHead::CollectionCopy, .. } = arrow {
         title = format!("Copy of each element of {} to {}", styled_from_string, styled_to_string);
     }
     // `for (s, k) in names`: one arrow per binding, for the part of each
     // element it gets (#1390).
-    if let ExternalEvent::Move { loop_head: LoopHead::Part { path, copy, .. }, .. } = external_event {
+    if let GivenArrow::Move { loop_head: LoopHead::Part { path, copy, .. }, .. } = arrow {
         let what = if *copy { "Copy" } else { "Move" };
         title = format!("{} of {} to {}", what, element_part("each element", path, &styled_from_string), styled_to_string);
     }
-    if let (ExternalEvent::Move { .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
+    if let (GivenArrow::Move { .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (arrow, from) {
         if f.mir_result && f.callable_result && !to.is_closure() {
             title = arrow_callable_result(f, &styled_to_string);
         } else if !into_closure && title.starts_with("Move from ") && f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()
@@ -5238,18 +5176,7 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
     // source is the call's result, not a variable (or anything)
     // named like the callee (#737). Constructors (`Some(5)`) and
     // macros keep the plain label.
-    // `if let Some(&x) = v.get(0)`: what x gets is the value the
-    // returned reference points to (#874), from a call or a constructor.
-    if let (ExternalEvent::Copy { into_closure: false, pointee: Some(part), .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
-        let what = if *part { "a value inside the value" } else { "the value" };
-        title = format!("Copy of {} pointed to by {} to {}", what,
-            match (&f.written, f.inside.as_deref()) {
-                (Some(_), Some(w)) if f.mir_result && !w.is_empty() => call_returns(f, &format!("the reference inside the {w}")),
-                (Some(_), _) if f.mir_result => call_returns(f, "a reference inside the value"),
-                _ => reference_inside_call(&styled_from_string, &f.name, f.inside.as_deref(), f.mir_result, f.mir_constructor),
-            }, styled_to_string);
-    }
-    if let (ExternalEvent::Copy { into_closure: false, .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
+    if let (GivenArrow::Copy { into_closure: false, .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (arrow, from) {
         let is_call = f.call_kind.map_or(f.mir_result || !f.mir_constructor && !f.name.ends_with('!'),
             |kind| kind == crate::facts::semantics::CallKind::Function);
         if is_call && title.starts_with("Copy from ") {
@@ -5259,8 +5186,8 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
             let inside = f.inside.as_deref();
             // `let x = Some(one());`: the value goes into a Some value
             // that x holds (#1183).
-            let wrapped = match external_event {
-                ExternalEvent::Copy { into_ctor: Some(c), .. } => Some(ctor_value_phrase(c)),
+            let wrapped = match arrow {
+                GivenArrow::Copy { into_ctor: Some(c), .. } => Some(ctor_value_phrase(c)),
                 _ => None,
             };
             let value = function_result_value(f);
@@ -5285,7 +5212,7 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
     // `Rc::clone(&a)` / `a.clone()` / `Rc::downgrade(&a)` make
     // another owner of the same value; the value isn't moved
     // or copied (#373).
-    if matches!(external_event, ExternalEvent::Move { .. }) {
+    if matches!(arrow, GivenArrow::Move { .. }) {
         if let Some(f) = from.callable_result() {
             let acquired = match to {
                 ResourceTy::Value(binding) if !binding.is_fn() && !binding.is_ref() && !binding.is_copy_owner() =>
@@ -5297,18 +5224,17 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
             title = arrow_rc_call(&from.name(), &to.name(), call);
         }
     }
-    if let Some(intro) = borrow_intro { title.clone_from(intro); }
-    if let ExternalEvent::Move { break_alt: Some(alt), .. }
-         | ExternalEvent::Copy { break_alt: Some(alt), .. }
-         | ExternalEvent::StaticBorrow { break_alt: Some(alt), .. }
-         | ExternalEvent::MutableBorrow { break_alt: Some(alt), .. } = external_event {
+    if let GivenArrow::Move { break_alt: Some(alt), .. }
+         | GivenArrow::Copy { break_alt: Some(alt), .. }
+         | GivenArrow::StaticBorrow { break_alt: Some(alt), .. }
+         | GivenArrow::MutableBorrow { break_alt: Some(alt), .. } = arrow {
         if let Some(skipped) = skipped_break_alt(alt) {
             return skipped;
         }
         title.push_str(&break_alt_if_suffix(alt));
     }
-    if let ExternalEvent::StaticBorrow { via: Some(via), .. }
-         | ExternalEvent::MutableBorrow { via: Some(via), .. } = external_event {
+    if let GivenArrow::StaticBorrow { via: Some(via), .. }
+         | GivenArrow::MutableBorrow { via: Some(via), .. } = arrow {
         title.push_str(&arrow_borrow_via_call_suffix(&to.name(), &via.func, &via.lenders, via.also_unnamed, &via.tie, via.carrier, &via.passed_on, option_ref));
     }
     title
@@ -5333,41 +5259,6 @@ pub fn arrow_callable_result(f: &Function, destination: &str) -> String {
     }
 }
 
-/// The one arrow drawn for a reference field's borrows from, or borrow
-/// ends to, several lenders on one row (#1354, `FieldLenders`): the
-/// field holds one reference, which may point into any of `lenders`,
-/// and the borrow checker keeps all of them borrowed while it is in use.
-/// The end names the possible lenders and releases this borrow on each.
-pub fn arrow_field_lenders_title(external_event: &ExternalEvent, from: &ResourceTy, to: &ResourceTy, group: &FieldLenders, previous: bool, option_ref: bool) -> String {
-    let lenders = &group.lenders;
-    let all = if lenders.len() == 2 { "both" } else { "all of them" };
-    if group.end {
-        if group.constraint_end {
-            return field_constraint_end(&from.name(), lenders);
-        }
-        let field = styled_name_html(&from.name());
-        let places = or_list(lenders);
-        let which = if previous { "The earlier reference" } else { "The reference" };
-        format!("{which} in {field} no longer keeps {places} borrowed. The borrow checker can still restrict {all} through other references")
-    } else {
-        let title = arrow_full_title(external_event, from, to, option_ref, None);
-        let field = styled_name_html(&to.name());
-        let title = title.replacen(&format!(" from {}", styled_name_html(&from.name())), &format!(" from {}", or_list(lenders)), 1);
-        // A call's result says why already (`arrow_borrow_via_call_suffix`).
-        if matches!(external_event, ExternalEvent::StaticBorrow { via: Some(_), .. } | ExternalEvent::MutableBorrow { via: Some(_), .. }) {
-            title
-        } else {
-            format!("{title}: the borrow checker keeps {all} borrowed while {field} is in use")
-        }
-    }
-}
-
-pub(crate) fn field_constraint_end(name: &str, lenders: &[String]) -> String {
-    let field = styled_name_html(name);
-    let places = lenders.iter().map(|lender| styled_name_html(lender)).collect::<Vec<_>>();
-    format!("The borrow checker stops tracking the borrows of {} through {field}. Other references can still keep those places borrowed.", join_names(&places))
-}
-
 pub(crate) fn call_slot_loan_end(slot: &str, lender: &str, mutable: bool, of_ref_var: bool) -> String {
     let slot = styled_name_html(slot);
     let lender = styled_name_html(lender);
@@ -5379,8 +5270,8 @@ pub(crate) fn call_slot_loan_end(slot: &str, lender: &str, mutable: bool, of_ref
 /// The title of the call icon on the dot of an argument passed by
 /// reference (`f(&s)`, `f(&mut s)`): `from_variable` is lent to
 /// `function`.
-pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, from_variable: &ResourceTy,
-    by_value: Option<(bool, bool, bool)>, projected: Option<&str>) -> String {
+pub fn arrow_call_title(arrow: &crate::svg_generator::data::GivenArrow, function: &Function, from_variable: &ResourceTy) -> String {
+    use crate::svg_generator::data::GivenArrow;
     let styled_from_name = styled_name_html(&from_variable.name());
     if function.call_receiver == Some(true) {
         let call = mutable_receiver_call(function);
@@ -5400,43 +5291,29 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
     };
     // `k[0].push('!')` with k an array of `&mut String` (#1319): push
     // writes through the reference in k[0], not through k's value.
-    let styled_via = match external_event {
-        ExternalEvent::PassByMutableReference { deep: Some(d @ DeepPlace { elem: Some(_), .. }), .. }
-        | ExternalEvent::PassByStaticReference { deep: Some(d @ DeepPlace { elem: Some(_), .. }), .. } =>
+    let styled_via = match arrow {
+        GivenArrow::PassByMutableReference { deep: Some(d @ DeepPlace { elem: Some(_), .. }), .. }
+        | GivenArrow::PassByStaticReference { deep: Some(d @ DeepPlace { elem: Some(_), .. }), .. } =>
             styled_name_html(&d.via(&from_variable.name())),
         _ => styled_from_name.clone(),
     };
 
-        let (implicit, of_ref_var, mutable, reborrow) = match external_event {
-            ExternalEvent::PassByStaticReference { implicit, of_ref_var, .. } => (implicit, *of_ref_var, false, false),
-            ExternalEvent::PassByMutableReference { implicit, of_ref_var, is_reborrow, .. } => (implicit, *of_ref_var, true, *is_reborrow),
-            _ => unreachable!("expected a pass-by-reference event"),
+        let (implicit, of_ref_var, mutable, reborrow) = match arrow {
+            GivenArrow::PassByStaticReference { implicit, of_ref_var, .. } => (implicit, *of_ref_var, false, false),
+            GivenArrow::PassByMutableReference { implicit, of_ref_var, is_reborrow, .. } => (implicit, *of_ref_var, true, *is_reborrow),
+            _ => unreachable!("expected a pass-by-reference arrow"),
         };
-        // Reborrow note for the call-dot tooltip. `f(r)`
-        // with r: `&mut T` and f taking `&mut T` is
-        // compiler-rewritten to `f(&mut *r)`: r isn't
-        // moved, it's unusable while the reborrow is live
-        // and usable again afterwards. When f's result
-        // can't carry a borrow, the reborrow ends when f
-        // returns; otherwise (`let w = first(r);`) it can
-        // last as long as the result, so don't promise
-        // "until f returns". No note for `&T` arguments:
-        // passing a shared reference copies it, and r is
-        // read-only before, during and after the call.
-        let reborrow_suffix: String = match external_event {
-            ExternalEvent::PassByMutableReference { is_reborrow: true, terminal: Some(_), .. } => format!(
-                " (mutable reborrow — {} cannot be used while the reborrow is live)", styled_from_name,
-            ),
+        let reborrow_suffix: String = match arrow {
             // (D19: an operator's expression doesn't return; it is evaluated.)
-            ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } if function.operator || function.operator_phrase.is_some() => format!(
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } if function.operator || function.operator_phrase.is_some() => format!(
                 " (mutable reborrow — {} can't be used until {} has been evaluated)",
                 styled_from_name, styled_fn_name,
             ),
-            ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } => format!(
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } => format!(
                 " (mutable reborrow — {} can't be used until {} returns)",
                 styled_from_name, styled_fn_name,
             ),
-            ExternalEvent::PassByMutableReference { is_reborrow: true, ends_at_call: false, .. } => format!(
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: false, .. } => format!(
                 " (mutable reborrow — {} can't be used while the reborrow is live)",
                 styled_from_name,
             ),
@@ -5447,17 +5324,17 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
         // `m.lock()`, atomics): the borrow checker sees a
         // shared borrow, but the value inside can change,
         // so "reads from" would be false (#203).
-        let interior_mut = matches!(external_event, ExternalEvent::PassByStaticReference { implicit: ImplicitRef::No | ImplicitRef::Autoref | ImplicitRef::Receiver { .. }, .. })
+        let interior_mut = matches!(arrow, GivenArrow::PassByStaticReference { implicit: ImplicitRef::No | ImplicitRef::Autoref | ImplicitRef::Receiver { .. }, .. })
             && from_variable.extract_rap().map_or(false, |r| r.has_interior_mut());
         // The same through a shared reference to such a value (`r.set(2)`
         // with `r: &Cell<i32>`, #1149).
-        let interior_mut_through_ref = matches!(external_event, ExternalEvent::PassByStaticReference { pointee_interior_mut: true, .. });
+        let interior_mut_through_ref = matches!(arrow, GivenArrow::PassByStaticReference { pointee_interior_mut: true, .. });
         // The callee's signature lets it store the reference
         // (`point(&mut hold, &t)`, #513): the borrow lasts past
         // the call, until the borrow checker ends it.
-        let stored_suffix: String = match external_event {
-            ExternalEvent::PassByStaticReference { stored_in: StoredIn(Some(place), moved_to, copied_to, alternatives, cloned_to, moves_of_clone, made_to), .. }
-            | ExternalEvent::PassByMutableReference { stored_in: StoredIn(Some(place), moved_to, copied_to, alternatives, cloned_to, moves_of_clone, made_to), .. } => {
+        let stored_suffix: String = match arrow {
+            GivenArrow::PassByStaticReference { stored_in: StoredIn(Some(place), moved_to, copied_to, alternatives, cloned_to, moves_of_clone, made_to), .. }
+            | GivenArrow::PassByMutableReference { stored_in: StoredIn(Some(place), moved_to, copied_to, alternatives, cloned_to, moves_of_clone, made_to), .. } => {
                 let styled_place = styled_name_html(&place.slot);
                 let holder = styled_name_html(&place.holder);
                 // The place's value moves on while the borrow is live
@@ -5534,27 +5411,21 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
         // break rb; } })`, #662): passed only if that `break`
         // ended the loop. Said right after the argument, as
         // the reborrow note holds whichever `break` ran.
-        let alt = match external_event {
-            ExternalEvent::PassByStaticReference { break_alt: Some(alt), .. }
-            | ExternalEvent::PassByMutableReference { break_alt: Some(alt), .. } => Some(alt),
+        let alt = match arrow {
+            GivenArrow::PassByStaticReference { break_alt: Some(alt), .. }
+            | GivenArrow::PassByMutableReference { break_alt: Some(alt), .. } => Some(alt),
             _ => None,
         };
         let alt_suffix = alt.map_or(String::new(), break_alt_if_suffix);
-        if let Some((mutable, through, reads)) = by_value {
-            let kind = if mutable { "mutable" } else { "shared" };
-            let place = projected.unwrap_or(&styled_via);
-            let how = if projected.is_none() && through { "through" } else { "to" };
-            let read = if reads { format!(". {fn_subject} may read it") } else { String::new() };
-            format!("A {kind} reference {how} {place} is passed by value to {styled_fn_name}{read}{alt_suffix}{reborrow_suffix}{stored_suffix}")
-        } else if interior_mut_through_ref {
+        if interior_mut_through_ref {
             let msg = fn_dot_shared_ref_interior_mut(
                 &function.name, &from_variable.name(),
-                matches!(external_event, ExternalEvent::PassByStaticReference { refcell_borrow_mut: true, .. }));
+                matches!(arrow, GivenArrow::PassByStaticReference { refcell_borrow_mut: true, .. }));
             alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix
         } else if interior_mut {
             let msg = fn_dot_shared_borrow_interior_mut(
                 &function.name, &from_variable.name(),
-                matches!(external_event, ExternalEvent::PassByStaticReference { refcell_borrow_mut: true, .. }));
+                matches!(arrow, GivenArrow::PassByStaticReference { refcell_borrow_mut: true, .. }));
             alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix
         } else {
             let kind = if mutable { "mutable" } else { "shared" };
@@ -5565,10 +5436,8 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
                 _ => "",
             };
             let access = if mutable { "read or write" } else { "read" };
-            let call = if matches!(external_event, ExternalEvent::PassByMutableReference { manually_takes: true, .. }) {
+            let call = if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
                 format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}")
-            } else if matches!(external_event, ExternalEvent::PassByMutableReference { terminal: Some(crate::facts::TerminalArgument::Formatted), .. }) {
-                format!("A mutable reference through {styled_via} is passed to {styled_fn_name}{alt_suffix}. {fn_subject} passes a shared reference to its parameter to the panic formatter")
             } else if let ImplicitRef::Capture { place, unique, interior_mut } = implicit {
                 let how = if *unique { "unique immutable reference" } else if mutable { "mutable reference" } else { "reference" };
                 let access = if *interior_mut && !mutable && !unique { ". Its contents can change even through a shared borrow" } else { "" };
@@ -5607,7 +5476,6 @@ pub(crate) fn mem_transfer(effect: crate::facts::call_wording::ReferenceArgument
         (Take, true) => "The call stores the type's default value in the borrowed place and returns the old value to ",
         (Take, false) => "The call stores the type's default value in the borrowed place and returns the old value.",
         (Swap, _) => "The values in the two borrowed places exchange places.",
-        (ByValue { .. }, _) => "",
     }
 }
 

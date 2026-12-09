@@ -252,6 +252,10 @@ pub struct BodyFacts {
     /// Mutable call operands whose own loan ends on the normal return edge.
     #[serde(skip)]
     pub short_call_borrows: BTreeSet<(rustc_span::Span, usize)>,
+    /// Mutable call operands (`(call_loc, arg_index)`) whose own loan remains
+    /// in scope on the normal return edge (borrowck `Borrows` dataflow).
+    #[serde(skip)]
+    pub kept_call_borrows: BTreeSet<(Location, usize)>,
     /// Executable ends of named locals and their owned field columns, including
     /// storage with no drop glue. Each binding keeps its own MIR identity.
     #[serde(skip)]
@@ -881,6 +885,7 @@ pub struct JoinEdge {
     pub arm: Option<usize>,
     pub state: BTreeMap<String, &'static str>,
     #[serde(skip)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) synthetic: SyntheticCells,
 }
 

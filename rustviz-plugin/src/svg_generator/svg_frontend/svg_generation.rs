@@ -1,6 +1,6 @@
 extern crate handlebars;
 
-use crate::svg_generator::data::{branch_is_collapsed, is_param_value_line, note_member_borrows, returned_closure, ExtBranchData, ExternalEvent, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, StaticLender, Visualizable, VisualizationData, FIRST_ROW_Y, OLD_FIRST_ROW_Y, LINE_SPACE};
+use crate::svg_generator::data::{branch_is_collapsed, is_param_value_line, returned_closure, ExtBranchData, ExternalEvent, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, StaticLender, Visualizable, VisualizationData, FIRST_ROW_Y, OLD_FIRST_ROW_Y, LINE_SPACE};
 use crate::svg_generator::svg_frontend::{code_panel, rv_attrs, timeline_panel};
 use crate::row_space::{ModelRow, PanelLine, SvgRows};
 use handlebars::Handlebars;
@@ -27,25 +27,6 @@ struct SvgData {
 
 /// Empty space kept below the last code line's text baseline, in px.
 const BOTTOM_MARGIN: i32 = 25;
-
-fn sort_branch_external_events(b_data: & mut ExtBranchData) {
-    // sort first,
-    for (_, event_vec) in b_data.line_map.iter_mut() {
-        event_vec.sort_by(by_rap_hashes);
-    }
-    
-    // then recurse
-    for (_, ev) in b_data.e_data.iter_mut() {
-        match ev {
-            ExternalEvent::Branch { branches, ..} => {
-                for branch in branches {
-                    sort_branch_external_events(branch);
-                }
-            }
-            _ => {}
-        }
-    }
-}
 
 /// The order `sort_line_map_events` / `sort_branch_external_events` draw
 /// one line's stacked arrows in: by the hashes of their target, then their
@@ -1139,7 +1120,7 @@ impl OneLineArmGaps {
         // copies of everything `mutate_branch_lines` changes.
         let stacks = || branches.iter().zip(&spans).any(|(b, &(start, _))| {
             mutate_branch_lines(&mut b.clone(), &mut l_map.clone(), 0, (line_num, start),
-                &mut binding_columns.to_vec(), &mut arrow_tracks.clone(), false, None, one_row_per_arm, &mut HashSet::new(), row_layout) > 0
+                &mut binding_columns.to_vec(), &mut arrow_tracks.clone(), false, None, one_row_per_arm, row_layout) > 0
         });
         let stacked: Vec<bool> = (0..spans.len())
             .map(|j| shares_row(j) && branches[..=j].iter().any(|b| stacks_on(b, spans[j].0)))
@@ -1208,9 +1189,9 @@ impl OneLineArmGaps {
 /// states (the state table's per-arm cells): each arm gets a row of its
 /// own (`OneLineArmGaps`). Arms that agree stay on one row. Read while
 /// the events' lines are still source lines.
-fn one_row_layout(visualization_data: &mut VisualizationData) -> BTreeSet<usize> {
+fn one_row_layout(visualization_data: &VisualizationData) -> BTreeSet<usize> {
     fn walk(events: &[(usize, ExternalEvent)], table: &crate::facts::table::StateTable,
-        out: &mut BTreeSet<usize>, exits: &mut BTreeSet<(usize, usize)>, places: &BTreeMap<u64, Vec<crate::facts::PlaceId>>) {
+        out: &mut BTreeSet<usize>, places: &BTreeMap<u64, Vec<crate::facts::PlaceId>>) {
         for (_, e) in events {
             if let ExternalEvent::Branch { body, branches, split_point, merge_point, live_vars, id, .. } = e {
                 if branch_is_collapsed(*split_point, *merge_point) {
@@ -1222,21 +1203,16 @@ fn one_row_layout(visualization_data: &mut VisualizationData) -> BTreeSet<usize>
                     if table.arms_disagree(*body, *split_point, &names, &sources) {
                         out.insert(*id);
                     }
-                    for (i, arm) in branches.iter().enumerate() {
-                        if arm.diverges && arm.source.is_some_and(|source| table.arm_has_exit(*body, *split_point, source)) {
-                            exits.insert((*id, i));
-                        }
-                    }
                 }
                 for b in branches {
-                    walk(&b.e_data, table, out, exits, places);
+                    walk(&b.e_data, table, out, places);
                 }
             }
         }
     }
     let mut out = BTreeSet::new();
     walk(&visualization_data.preprocess_external_events, &visualization_data.state_table,
-        &mut out, &mut visualization_data.exits_at_split, &visualization_data.row_layout.column_places);
+        &mut out, &visualization_data.row_layout.column_places);
     out
 }
 
@@ -1285,7 +1261,6 @@ pub fn mutate_branch_lines(
     in_spread_arm: bool,
     enclosing_fork: Option<(usize, bool)>,
     one_row_per_arm: &BTreeSet<usize>,
-    fork_above: &mut HashSet<usize>,
     row_layout: &crate::event_order::RowLayout,
 ) -> usize {
     let mut stacked_stores = BTreeSet::new();
@@ -1369,7 +1344,7 @@ pub fn mutate_branch_lines(
                     }
                     let pattern_lines = (line_num, *start);
                     *start += arm_start_shift(*start, line_num, before_gap, extra_lines);
-                    let b = mutate_branch_lines(branch, l_map, extra_lines, pattern_lines, binding_columns, arrow_tracks, gaps.spread(), Some((fork_row, gaps.fork_above)), one_row_per_arm, fork_above, row_layout);
+                    let b = mutate_branch_lines(branch, l_map, extra_lines, pattern_lines, binding_columns, arrow_tracks, gaps.spread(), Some((fork_row, gaps.fork_above)), one_row_per_arm, row_layout);
                     extra_lines += b;
                     *end += extra_lines;
                 }
@@ -1388,9 +1363,6 @@ pub fn mutate_branch_lines(
                 *l_map.entry(merge_row).or_default() += late_rows;
                 extra_lines += late_rows;
                 *merge_point += extra_lines + usize::from(gaps.join_past_inner);
-                if gaps.fork_above && !branch_is_collapsed(*split_point, *merge_point) {
-                    fork_above.insert(*id);
-                }
             }
             _ => {
                 // add extra lines if we need to
@@ -1898,6 +1870,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
     // each dot in the body's semantic order, including off-map call uses.
     let sequence: HashMap<_, _> = visualization_data.preprocess_external_events.iter()
         .enumerate().map(|(i, (_, e))| (e.get_id(), i)).collect();
+    let mut arrow_tracks: HashMap<usize, usize> = HashMap::new();
     let mut placed = Vec::new();
     let mut stacked_stores = BTreeSet::new();
     let mut i: usize = 0;
@@ -2007,7 +1980,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                 split_rows = (*merge_point > *split_point).then_some((*split_point, extra_lines));
                 *split_point += extra_lines;
                 branch_line = *line_num + extra_lines;
-                let gaps = OneLineArmGaps::of(branches, branch_type, *merge_point, *line_num, live_vars, &line_insertion_map, &visualization_data.binding_columns, &visualization_data.arrow_tracks, false, one_row_per_arm.contains(id), one_row_per_arm, &visualization_data.row_layout);
+                let gaps = OneLineArmGaps::of(branches, branch_type, *merge_point, *line_num, live_vars, &line_insertion_map, &visualization_data.binding_columns, &arrow_tracks, false, one_row_per_arm.contains(id), one_row_per_arm, &visualization_data.row_layout);
                 let extra_before = extra_lines;
                 let fork_row = *split_point - usize::from(gaps.fork_above);
                 for (j, branch) in branches.iter_mut().enumerate() {
@@ -2020,7 +1993,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                     let pattern_lines = (*line_num, *start);
                     *start += arm_start_shift(*start, *line_num, before_gap, extra_lines);
                     // recurse into the branch
-                    let b = mutate_branch_lines(branch, &mut line_insertion_map, extra_lines, pattern_lines, &mut visualization_data.binding_columns, &mut visualization_data.arrow_tracks, gaps.spread(), Some((fork_row, gaps.fork_above)), one_row_per_arm, &mut visualization_data.fork_above, &visualization_data.row_layout);
+                    let b = mutate_branch_lines(branch, &mut line_insertion_map, extra_lines, pattern_lines, &mut visualization_data.binding_columns, &mut arrow_tracks, gaps.spread(), Some((fork_row, gaps.fork_above)), one_row_per_arm, &visualization_data.row_layout);
                     extra_lines += b;
                     *end += extra_lines;
                 }
@@ -2039,9 +2012,6 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                 *line_insertion_map.entry(merge_row).or_default() += late_rows;
                 extra_lines += late_rows;
                 *merge_point += extra_lines + usize::from(gaps.join_past_inner);
-                if gaps.fork_above && !branch_is_collapsed(*split_point, *merge_point) {
-                    visualization_data.fork_above.insert(*id);
-                }
                 if extra_lines > extra_before {
                     branch_extras.push((*line_num, extra_lines - extra_before));
                 }
@@ -2334,7 +2304,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                     // own on top, which produces an awkward double gap.
                     let mut needed = if back.is_empty() { stacked_arrow_rows(&front, true, line_num) } else { split_stack_rows(&ev, true, line_num) };
                     if let Some((tracks, n)) = line_tracks(&front).filter(|_| back.is_empty()) {
-                        visualization_data.arrow_tracks.extend(track_firsts(&tracks));
+                        arrow_tracks.extend(track_firsts(&tracks));
                         needed = half_row_tracks_extra_rows(n);
                     }
                     if is_param_value_line(&ev) {
@@ -2415,17 +2385,16 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
     visualization_data.row_layout.align_field_handoffs(&mut placed);
     crate::event_order::replay(&mut placed, &sequence, &visualization_data.row_layout);
     visualization_data.row_layout.align_store_events(&mut placed, &stacked_stores);
+    if log::log_enabled!(log::Level::Info) {
+        let mut logged = placed.clone();
+        logged.sort_by(|(l, _), (l1, _)| l.cmp(l1));
+        info!("insert line map {:#?}", line_insertion_map);
+        info!("processed events {:#?}", logged);
+    }
     for (row, event) in placed {
         visualization_data.append_processed_external_event(event, row);
     }
 
-    for timeline in visualization_data.timelines.values_mut() {
-        visualization_data.row_layout.project(&mut timeline.history);
-    }
-
-    info!("insert line map {:#?}", line_insertion_map);
-    visualization_data.external_events.sort_by(|(l, _), (l1, _)| l.cmp(l1));
-    info!("processed events {:#?}", visualization_data.external_events);
     visualization_data.event_line_map = event_line_map_replace;
 
     // Convert each fn_start_line from a source line number to the
@@ -2448,50 +2417,6 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
         *src_line += extras_before;
     }
     line_insertion_map
-}
-
-/// Sort the events of each line (and of each branch's lines) into the order
-/// they are drawn in.
-fn sort_line_map_events(visualization_data: &mut VisualizationData) {
-    //------------------------sort HashMap<usize, Vec<ExternalEvent>>----------------------
-    // We need to sort the event line map (the data structure that holds the events that produce arrows between timelines) by hash 
-    // because when rendering the arrow we need some way to determine the direction of the arrow
-    //
-    // We have to sort after appending events because the order by which events are added to the processed external events matter
-    // For example: say at line x: [StaticDie(a, b), StaticDie(b, c)]
-    // but because of sorting the order gets switched such that at line x: [StaticDie(b, c), StaticDie(a, b)]
-    // then (due to how events are appended above) b will return it's resource to c before reacquiring it from b which messes up its state
-    for (_, event_vec) in &mut visualization_data.event_line_map {
-        event_vec.sort_by(by_rap_hashes);
-    }
-    // A move into a call goes first: it sits on the line's own row, and
-    // the line's other arrows (a borrow's return) stack below it (#200).
-    for (_, event_vec) in &mut visualization_data.event_line_map {
-        event_vec.sort_by_key(|e| !moves_into_fn(e));
-        ends_after_own_borrows(event_vec);
-        // When a previous loan ends before a capture on this dot, the
-        // capture and its closure binding still share an endpoint. Keep
-        // the incoming captures on the shallower tracks at that endpoint.
-        for captures in visualization_data.row_layout.closure_captures.values() {
-            if captures.len() > 1 && event_vec.iter().any(|e| ended_ref(e).is_some() &&
-                event_vec.iter().any(|b| captures.contains(&b.get_id()) &&
-                    visualization_data.row_layout.precedes(e.get_id(), b.get_id()) &&
-                    ResourceAccessPoint_extract(e).1 == ResourceAccessPoint_extract(b).0)) {
-                event_vec.sort_by_key(|e| !captures.contains(&e.get_id()));
-            }
-        }
-    }
-    // sort all the line maps in the branch events
-    for (_, e) in visualization_data.preprocess_external_events.iter_mut() {
-        match e {
-            ExternalEvent::Branch { branches, .. } => {
-                for b in branches.iter_mut() {
-                    sort_branch_external_events(b);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 pub fn render_svg(
@@ -2524,8 +2449,6 @@ pub fn render_svg(
     let source_rs_str: &str = new_s_str.as_str();
 
     let line_insertion_map = place_external_events(source_rs_str, visualization_data, &one_row_per_arm);
-
-    sort_line_map_events(visualization_data);
     info!("processed line map {:#?}", visualization_data.event_line_map);
 
     let svg_code_template = CODE_PANEL_TEMPLATE;
@@ -2549,7 +2472,7 @@ pub fn render_svg(
     // data for code panel
     let mut max_x_space: i64 = 0;
     let (output, line_of_code, row_lines) =
-            code_panel::render_code_panel(a_lines, s_lines, &mut max_x_space, &visualization_data.event_line_map, &line_insertion_map, &synthetic_blank_rows);
+            code_panel::render_code_panel(a_lines, s_lines, &mut max_x_space, &line_insertion_map, &synthetic_blank_rows);
     let code_panel_string = output;
     let num_lines = line_of_code;
 
@@ -2557,9 +2480,6 @@ pub fn render_svg(
     visualization_data.rows = SvgRows::new(row_lines.iter()
         .map(|line| line.and_then(|line| Some((ModelRow(*visible_lines.get(line - 1)?), PanelLine(line)))))
         .collect());
-    visualization_data.populate_arm_boundaries();
-    note_member_borrows(visualization_data);
-    visualization_data.field_lenders = timeline_panel::field_lender_groups(visualization_data);
     // (With no row showing a line of the source, `// rustviz: hide` having
     // hidden them all, there is no code to draw a timeline beside.)
     let (timeline_panel_string, max_width, min_height) = if visualization_data.rows.is_some() {
@@ -2569,7 +2489,7 @@ pub fn render_svg(
     };
     // Each element's `data-rv-id`, and its rows as code-panel lines.
     let timeline_panel_string = rv_attrs::finalize(&timeline_panel_string, visualization_data.rows.as_ref());
-    let mut tl_rv = rv_attrs::fact_boundaries_attr(visualization_data, visualization_data.rows.as_ref());
+    let mut tl_rv = String::new();
     let unreachable = visualization_data.state_table.unreachable_rows()
         .filter_map(|((line, col), row)| {
             let line = visible_lines.binary_search(&line).ok()? + 1;
@@ -2660,7 +2580,7 @@ mod tests {
 
     fn place_arm(arm: &mut ExtBranchData, insertions: &mut HashMap<usize, usize>, extra: usize) -> usize {
         mutate_branch_lines(arm, insertions, extra, (1, 1), &mut vec![], &mut HashMap::new(),
-            false, None, &BTreeSet::new(), &mut HashSet::new(), &Default::default())
+            false, None, &BTreeSet::new(), &Default::default())
     }
 
     #[test]
@@ -2717,10 +2637,8 @@ mod tests {
         let mut layout = crate::event_order::RowLayout::default();
         layout.end_before_fork.insert(2, 3);
         layout.assignment_order.extend([(1, (1, 0)), (2, (1, 1))]);
-        let mut raised = HashSet::new();
         mutate_branch_lines(&mut outer, &mut HashMap::new(), 0, (1, 1), &mut vec![], &mut HashMap::new(),
-            false, None, &BTreeSet::from([3]), &mut raised, &layout);
-        assert!(raised.contains(&3));
+            false, None, &BTreeSet::from([3]), &layout);
         let release = outer.e_data.iter().find(|(_, event)| event.get_id() == 2).unwrap().0;
         let fork = outer.e_data.iter().find(|(_, event)| event.get_id() == 3).unwrap().0 - 1;
         assert!(release <= fork, "release row {release}, fork row {fork}");

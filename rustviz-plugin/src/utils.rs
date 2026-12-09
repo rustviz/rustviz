@@ -251,12 +251,13 @@ impl RV1Helper {
     fn_start_lines: HashMap<u64, crate::facts::table::FunctionStart>,
     shadow_notes: HashMap<u64, ShadowNote>,
     binding_columns: Vec<(u64, u64)>,
-    moves_out_first: Vec<usize>,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
     write_to_cwd: bool,
     facts: Option<serde_json::Value>,
-    state_table: crate::facts::table::StateTable, row_layout: crate::event_order::RowLayout) -> Result<()> {
+    state_table: crate::facts::table::StateTable,
+    row_layout: crate::event_order::RowLayout,
+  ) -> Result<()> {
     let mut keys_to_remove: Vec<usize> = Vec::new();
     for (k, v) in line_map.iter() {
       if v.is_empty() {
@@ -273,7 +274,7 @@ impl RV1Helper {
 
 
     // send stuff to RV1
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, fn_start_lines, shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, state_table, row_layout)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, fn_start_lines, shadow_notes, binding_columns, hidden_source_lines, approx_notes, state_table, row_layout)?;
     // RV3_CONTRACT: the coverage check's records, beside the facts.
     let mut facts = facts;
     if let (Some(contract), Some(serde_json::Value::Object(f))) =

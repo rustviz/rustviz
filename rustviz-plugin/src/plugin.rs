@@ -165,9 +165,6 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   let mut ids: usize = 0;
   // Let-chain bindings drawn beside their sources (#583, #584).
   let mut binding_columns: Vec<(u64, u64)> = Vec::new();
-  // Moves of destructuring-assignment cycles drawn before the source's
-  // new value (#1343).
-  let mut moves_out_first: Vec<usize> = Vec::new();
   // RustViz 3 fact layer: computed first, since the borrow ends come from
   // it (`emit_borrow_ends`); it also feeds the state table and, if
   // `RV3_FACTS` asks for them, the JSON dump.
@@ -319,15 +316,16 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     }
     visitor.emit_borrow_ends();
     visitor.mark_temp_moves(0);
-    visitor.collect_approx_notes(hir_body);
-    if let Some(facts) = facts { visitor.raps.record_places(facts, &mut visitor.row_layout); }
-    approx_notes.append(&mut visitor.approx_notes);
+    if let Some(facts) = facts {
+      visitor.raps.record_places(facts, &mut visitor.row_layout);
+      let col_lookup = visitor.raps.column_lookup(&visitor.row_layout);
+      approx_notes.extend(crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup));
+    }
     rap_hash_num = visitor.rap_hashes;
     visitor.record_assignment_order(&mut row_layout.assignment_order);
     row_layout.append(&mut visitor.row_layout);
     state_table.end_loans.append(&mut visitor.end_loans);
     binding_columns.append(&mut visitor.binding_columns);
-    moves_out_first.append(&mut visitor.moves_out_first);
     columns.add_body(tcx, rustc_hir::OwnerId { def_id }, fn_start_line, visitor.raps);
     pre_events.append(&mut fn_events);
   }
@@ -396,7 +394,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // Pass information to svg-generator
   crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
   crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
-  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout) {
+  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, columns.start_lines, columns.shadow_notes, binding_columns, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout) {
     Ok(_) => {}
     Err(e) => {
       eprintln!("{}", e);

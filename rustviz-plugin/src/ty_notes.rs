@@ -219,3 +219,54 @@ fn enum_holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
   Some(format!("{det} {list} it holds{tail}"))
 }
 
+/// Whether a value of type `ty` has interior mutability (`UnsafeCell` inline
+/// or reachable through non-`Freeze` fields).
+pub fn ty_has_interior_mut<'tcx>(
+  tcx: TyCtxt<'tcx>,
+  env: rustc_middle::ty::TypingEnv<'tcx>,
+  ty: Ty<'tcx>,
+) -> crate::svg_generator::data::InteriorMut {
+  use std::collections::HashSet;
+  use rustc_middle::ty::TyKind;
+  use crate::svg_generator::data::InteriorMut;
+  fn any(parts: impl Iterator<Item = InteriorMut>) -> InteriorMut {
+    let mut out = InteriorMut::No;
+    for p in parts {
+      match p {
+        InteriorMut::Yes => return InteriorMut::Yes,
+        InteriorMut::Unknown => out = InteriorMut::Unknown,
+        InteriorMut::No => {}
+      }
+    }
+    out
+  }
+  fn go<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    env: rustc_middle::ty::TypingEnv<'tcx>,
+    ty: Ty<'tcx>,
+    depth: usize,
+    seen: &mut HashSet<Ty<'tcx>>,
+  ) -> InteriorMut {
+    if depth > 8 || !seen.insert(ty) { return InteriorMut::No; }
+    match ty.kind() {
+      TyKind::Adt(def, args) => {
+        if def.is_unsafe_cell() { return InteriorMut::Yes; }
+        let mut parts: Vec<Ty<'tcx>> = args.types().collect();
+        if def.did().is_local() || !ty.is_freeze(tcx, env) {
+          parts.extend(def.all_fields().map(|f| f.ty(tcx, args)));
+        }
+        any(parts.into_iter().map(|t| go(tcx, env, t, depth + 1, seen)))
+      }
+      TyKind::Ref(_, t, _) | TyKind::Array(t, _) | TyKind::Slice(t) => go(tcx, env, *t, depth + 1, seen),
+      TyKind::Tuple(ts) => any(ts.iter().map(|t| go(tcx, env, t, depth + 1, seen))),
+      TyKind::Closure(_, args) => go(tcx, env, args.as_closure().tupled_upvars_ty(), depth + 1, seen),
+      TyKind::Dynamic(..) | TyKind::Param(_) | TyKind::Alias(..) | TyKind::Foreign(_)
+      | TyKind::Placeholder(_) | TyKind::Bound(..) | TyKind::Infer(_) | TyKind::Error(_)
+      | TyKind::Coroutine(..) | TyKind::CoroutineClosure(..) | TyKind::CoroutineWitness(..) => InteriorMut::Unknown,
+      _ => InteriorMut::No,
+    }
+  }
+  let ty = tcx.erase_and_anonymize_regions(ty);
+  go(tcx, env, ty, 0, &mut HashSet::new())
+}
+

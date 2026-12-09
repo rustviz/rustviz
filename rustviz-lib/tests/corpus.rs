@@ -23686,8 +23686,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
              its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "set takes a shared borrow through rc. The borrowed value has interior mutability, so its contents can change",
             "add_one takes a shared borrow through rc. The borrowed value has interior mutability, so its contents can change",
-            "set takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change",
-            // D57 (agg1): migrated; the fact is stated in current words; was "get takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change"
+            // MIR-typed `pointee_interior_mut` restores the interior-mutability
+            // clause on `k.get()` (the earlier bullet on line 10); `tooltip_merge`
+            // keeps that shared sentence once on `get` and keeps `set`'s bullet.
+            "get takes a shared borrow through k. The borrowed value has interior mutability, so its contents can change",
+            "set takes a shared borrow through k",
             "The value k points to is immutably borrowed by get",
         ],
         must_not_contain: &[

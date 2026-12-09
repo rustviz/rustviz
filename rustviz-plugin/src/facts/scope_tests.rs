@@ -673,15 +673,14 @@ fn issue_1966_synthetic_cleanup_keeps_each_incoming_edge() {
 }
 
 fn check_owner_arm_join(name: &str, arm: usize, expected: crate::facts::table::Init) {
-    use crate::svg_generator::data::Event;
+    use crate::svg_generator::data::ExternalEvent;
 
     with_fixture_layout("arm_join_boundaries_1966", name, "value", move |vd, hash| {
-        let timeline = &vd.timelines[&hash];
-        let event = timeline.history.iter().map(|(_, event)| event)
-            .find(|event| matches!(event, Event::Branch { .. })).expect("a fork on the owner's column");
-        let Event::Branch { branch_history, .. } = event else { unreachable!() };
+        let ExternalEvent::Branch { branches, .. } = vd.preprocess_external_events.iter().map(|(_, ev)| ev)
+            .find(|ev| matches!(ev, ExternalEvent::Branch { .. })).expect("a fork on the owner's column")
+        else { unreachable!() };
         let cell = vd.state_table.executable_arm_join_cell(vd.fn_source_lines[&hash],
-            branch_history[arm].source.unwrap(), &vd.row_layout.column_places[&hash][0]).unwrap();
+            branches[arm].source.unwrap(), &vd.row_layout.column_places[&hash][0]).unwrap();
         assert_eq!(cell.init, expected);
         assert!(cell.lent.is_empty());
     });
@@ -1007,8 +1006,10 @@ fn note_review_match_ergonomics_inserts_a_field_borrow() {
 #[test]
 fn note_review_nested_for_uses_its_own_iterator_binding() {
     with_fixture_visitor("p4_note_review", "nested_iter", |visitor| {
-        visitor.collect_approx_notes(visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local()));
-        let heads: Vec<_> = visitor.approx_notes.iter().filter_map(|note| {
+        let hir = visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local());
+        let cols = visitor.raps.column_lookup(&visitor.row_layout);
+        let notes = crate::approx_notes::collect_loop_notes(visitor.tcx, visitor.mir_body, hir, visitor.body_facts.unwrap(), &cols);
+        let heads: Vec<_> = notes.iter().filter_map(|note| {
             let ApproxNote::Loop { head_cols, .. } = note else { return None };
             Some(head_cols.as_slice())
         }).collect();
@@ -1023,42 +1024,33 @@ fn note_review_nested_for_uses_its_own_iterator_binding() {
 #[test]
 fn note_review_guard_ignores_a_deref_event_with_the_same_receiver_span() {
     with_fixture_visitor("p4_note_review", "guarded", |visitor| {
-        let (line, mut deref_event) = visitor.preprocessed_events.iter().find(|(_, ev)| {
-            matches!(ev, ExternalEvent::PassByStaticReference { to, .. } if to.name() == "borrow_mut")
-        }).cloned().unwrap();
-        let at = visitor.mir_body.basic_blocks.iter().find_map(|bb| {
-            let term = bb.terminator();
-            let TerminatorKind::Call { func, args, .. } = &term.kind else { return None };
-            let (def, _) = func.const_fn_def()?;
-            (visitor.tcx.trait_of_assoc(def) == visitor.tcx.lang_items().deref_trait())
-                .then(|| (def, args.first().unwrap().span))
-        }).unwrap();
-        let ExternalEvent::PassByStaticReference { id, to: ResourceTy::Value(ResourceAccessPoint::Function(callee)), .. } = &mut deref_event else {
-            unreachable!()
-        };
-        let guard_id = *id;
-        // Picture the real compiler-inserted Deref alongside the guard
-        // call. Both use the same source receiver, but only one locks.
-        *id = *visitor.unique_id;
-        visitor.event_spans.insert(*id, at.1);
-        callee.name = visitor.tcx.item_name(at.0).to_string();
-        visitor.preprocessed_events.push((line, deref_event));
-        visitor.collect_approx_notes(visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local()));
-        let ids: Vec<_> = visitor.approx_notes.iter().filter_map(|note| {
-            let ApproxNote::Operation { id, .. } = note else { return None };
-            Some(*id)
+        let hir = visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local());
+        let cols = visitor.raps.column_lookup(&visitor.row_layout);
+        let notes = crate::approx_notes::collect(visitor.tcx, visitor.mir_body, hir, visitor.body_facts.unwrap(), &cols);
+        let ops: Vec<_> = notes.iter().filter_map(|note| {
+            let ApproxNote::Operation { at, .. } = note else { return None };
+            *at
         }).collect();
-        assert_eq!(ids, [guard_id]);
+        // Only the resolved RefCell::borrow_mut receiver borrow gets a runtime
+        // lock note; the compiler-inserted Deref call with the same span does not.
+        assert_eq!(ops.len(), 1, "expected 1 runtime lock operation note, got {ops:?}");
     });
 }
 
 fn check_extended_temporary_fallback(body: &str, temporary: &'static str) {
     with_fixture_visitor("p4_note_review", body, move |visitor| {
+        let hir = visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local());
+        let facts = visitor.body_facts.unwrap();
         // Exercise the fallback with compiler facts intact and
         // without the mapping to the pictured temporary.
-        visitor.branch_temp_names.clear();
-        visitor.collect_approx_notes(visitor.tcx.hir_body_owned_by(visitor.mir_body.source.def_id().expect_local()));
-        let notes: Vec<_> = visitor.approx_notes.iter().filter_map(|note| {
+        let mut cols = visitor.raps.column_lookup(&visitor.row_layout);
+        for t in &facts.temps {
+            if t.conditional {
+                cols.by_local.remove(&t.local);
+            }
+        }
+        let approx_notes = crate::approx_notes::collect(visitor.tcx, visitor.mir_body, hir, facts, &cols);
+        let notes: Vec<_> = approx_notes.iter().filter_map(|note| {
             let ApproxNote::SourceRow { hash, event: crate::svg_generator::data::NoteEvent::ScopeEnd, text, .. } = note else {
                 return None;
             };
@@ -1221,4 +1213,106 @@ fn typed_routes_keep_the_compilers_nested_branch_and_arm_ids() {
         }
         assert!(nested, "the fixture must exercise a nested compiler route");
     });
+}
+
+/// CR42: two `RefCell::borrow_mut()` calls writing into the same MIR local
+/// must keep both receivers' guard effects. On the base
+/// (`guards: BTreeMap<Local, (Location, String)>`), the second call overwrote
+/// the first entry for that `Local`, dropping `c1`'s write.
+#[test]
+fn cr42_refcell_guard_same_local_keeps_both_receivers() {
+    let source = r#"
+use std::cell::RefCell;
+
+pub fn reassigned_guard() {
+    let c1 = RefCell::new(1);
+    let c2 = RefCell::new(2);
+    let mut g = c1.borrow_mut();
+    *g = 10;
+    drop(g);
+    g = c2.borrow_mut();
+    *g = 20;
+    drop(g);
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("rv3-cr42-pin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cr42.rs");
+    std::fs::write(&path, source).unwrap();
+    struct Check;
+    impl rustc_driver::Callbacks for Check {
+        fn config(&mut self, cfg: &mut rustc_interface::Config) {
+            cfg.override_queries = Some(|session, providers| {
+                crate::portable::override_queries(session, providers);
+                providers.queries.mir_promoted = |tcx, id| {
+                    let (mir, promoted) = (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_promoted)(tcx, id);
+                    if tcx.def_path_str(id) != "reassigned_guard" { return (mir, promoted); }
+                    let mut body = mir.steal();
+                    // Retarget the second `borrow_mut()` call directly into the
+                    // already-moved guard local (removing its temp copy), so
+                    // both calls share one destination local in valid MIR.
+                    let mut calls = Vec::new();
+                    for (bb, data) in body.basic_blocks.iter_enumerated() {
+                        if data.is_cleanup { continue; }
+                        if let TerminatorKind::Call { func, destination, target: Some(next), .. } = &data.terminator().kind {
+                            if func.const_fn_def().is_some_and(|(def, _)| tcx.item_name(def).as_str() == "borrow_mut") {
+                                calls.push((bb, destination.local, *next));
+                            }
+                        }
+                    }
+                    if let [(_, first_local, _), (second_bb, second_temp, next_bb)] = calls.as_slice() {
+                        // `g = c2.borrow_mut()` lowers to `_t = c2.borrow_mut() -> next_bb; drop(g) -> assign_bb; g = move _t;`.
+                        // Since `drop(g)` already moved `g`, retarget the call directly into `g` and bypass the redundant drop/copy.
+                        if let TerminatorKind::Call { destination, .. } = &mut body.basic_blocks_mut()[*second_bb].terminator_mut().kind {
+                            *destination = rustc_middle::mir::Place::from(*first_local);
+                        }
+                        let assign_bb = match body.basic_blocks[*next_bb].terminator().kind {
+                            TerminatorKind::Drop { place, target, .. } if place.as_local() == Some(*first_local) => {
+                                body.basic_blocks_mut()[*next_bb].terminator_mut().kind = TerminatorKind::Goto { target };
+                                target
+                            }
+                            _ => *next_bb,
+                        };
+                        body.basic_blocks_mut()[assign_bb].statements.retain(|stmt| {
+                            !matches!(&stmt.kind, rustc_middle::mir::StatementKind::Assign(a)
+                                if a.0.as_local() == Some(*first_local)
+                                    && matches!(a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(p)) if p.as_local() == Some(*second_temp)))
+                        });
+                    }
+                    (tcx.alloc_steal_mir(body), promoted)
+                };
+            });
+        }
+        fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
+            let id = tcx.hir_body_owners().find(|id| tcx.def_path_str(*id) == "reassigned_guard").unwrap();
+            let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
+            let body = &bwf.body;
+            let mut dest_locals = Vec::new();
+            for data in body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
+                if let TerminatorKind::Call { func, destination, .. } = &data.terminator().kind {
+                    if let Some((def, _)) = func.const_fn_def() {
+                        if tcx.item_name(def).as_str() == "borrow_mut" {
+                            dest_locals.push(destination.local);
+                        }
+                    }
+                }
+            }
+            assert_eq!(dest_locals.len(), 2, "expected two borrow_mut calls: {dest_locals:?}");
+            assert_eq!(dest_locals[0], dest_locals[1], "both borrow_mut calls must target the same local");
+            let facts = body::body_facts(tcx, bwf, "reassigned_guard".into());
+            let effects = teaching::collect(tcx, body, &facts);
+            let writes: BTreeSet<&str> = effects.guards.iter()
+                .filter(|(_, _, kind)| *kind == teaching::GuardEffect::Write)
+                .map(|(col, _, _)| col.as_str())
+                .collect();
+            assert!(writes.contains("c1"), "missing c1 write guard effect: {:?}", effects.guards);
+            assert!(writes.contains("c2"), "missing c2 write guard effect: {:?}", effects.guards);
+            rustc_driver::Compilation::Stop
+        }
+    }
+    let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+    let args = ["rustc", path.to_str().unwrap(), "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
+        "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
+    rustc_driver::run_compiler(&args, &mut Check);
+    let _ = std::fs::remove_dir_all(&dir);
 }

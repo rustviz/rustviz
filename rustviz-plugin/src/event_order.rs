@@ -66,15 +66,6 @@ struct Order<'a, 'tcx> {
     arm_bindings: &'a BTreeMap<usize, Vec<(usize, rustc_middle::mir::Local)>>,
 }
 
-#[derive(Debug)]
-pub(crate) struct MemberBorrow {
-    pub(crate) local: rustc_middle::mir::Local,
-    pub(crate) fields: BTreeSet<String>,
-    pub(crate) mutable: bool,
-    /// A named holder's release has its own drawing mark.
-    pub(crate) loan: Option<usize>,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct DirectReferenceEnd {
     pub(crate) slot: PlaceId,
@@ -124,11 +115,6 @@ impl<'tcx> Order<'_, 'tcx> {
         let Some(holder) = from.extract_rap() else { return };
         let name = styled_name_html(holder.name());
         let ends = self.references.ends.get(&id).map(Vec::as_slice).unwrap_or_default();
-        let releases: BTreeSet<_> = ends.iter().filter(|end| end.release)
-            .map(|end| end.loan).collect();
-        if !releases.is_empty() {
-            layout.member_releases.insert(id, releases);
-        }
         let hold_end = matches!(event, E::RefDie { .. });
         let kind = |id| self.loan(id).map(|loan| loan.kind);
         if hold_end {
@@ -248,66 +234,6 @@ impl<'tcx> Order<'_, 'tcx> {
         let StatementKind::Assign(assignment) = &statement.kind else { return None };
         let Rvalue::Ref(_, _, place) = assignment.1 else { return None };
         Some(place)
-    }
-
-    /// Identify a whole-place borrow and the affected initialized fields.
-    /// An inline call includes its release. A named holder releases the
-    /// borrow at a separate mark that may share the same dot.
-    fn transient_member_borrow(&self, event: &E) -> Option<MemberBorrow> {
-        let (parent, kind, holder) = match event {
-            E::PassByStaticReference { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), stored_in, result_keeps_borrow: false, .. }
-                if stored_in.0.is_none() => (parent, "shared", None),
-            E::PassByMutableReference { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), stored_in, result_keeps_borrow: false, .. }
-                if stored_in.0.is_none() => (parent, "mut", None),
-            E::StaticBorrow { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), to, via: None, .. } =>
-                (parent, "shared", Some(to.extract_rap()?.ref_local()?)),
-            E::MutableBorrow { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), to, via: None, .. } =>
-                (parent, "mut", Some(to.extract_rap()?.ref_local()?)),
-            _ => return None,
-        };
-        let local = parent.owner_local()?;
-        let span = self.spans.get(&event.get_id())?.with_parent(None);
-        let overlaps_expression = |other: Span| span.contains(other) || other.contains(span);
-        let mut loans = self.facts.loans.iter().filter(|loan| loan.lender_local == Some(local)
-            && loan.kind == kind && parent.fact_place(self.facts).is_some_and(|p| loan.whole.contains(p))).filter_map(|loan| {
-            let issue = loan.issue?;
-            let issued = self.body.source_info(issue).span.with_parent(None);
-            if let Some(holder) = holder {
-                return (loan.direct_locals.contains(&holder) && overlaps_expression(issued))
-                    .then_some((loan, issue));
-            }
-            let macro_site = loan.in_macro.as_ref().map(|_| issued.source_callsite().with_parent(None));
-            let mut ends = self.reference_facts.ends(loan.loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal);
-            let matches = |end: crate::facts::repoints::Boundary<'_>| {
-                let at = end.fact.occurrence.at;
-                let ended = self.body.source_info(at).span.with_parent(None);
-                if let Some(site) = macro_site {
-                    // Formatting may carry the loan through an intermediate
-                    // argument, so it can end in another call of the expansion.
-                    let expansion = ended.source_callsite().with_parent(None);
-                    let drawing = span.source_callsite().with_parent(None);
-                    if site == expansion && site == drawing
-                        || overlaps_expression(site) && expansion.contains(site) && expansion.contains(drawing) {
-                        return true;
-                    }
-                }
-                if at != self.body.terminator_loc(at.block) { return false; }
-                let TerminatorKind::Call { args, target: Some(target), .. } = &self.body[at.block].terminator().kind else { return false };
-                end.fact.occurrence.successor == Some(target.start_location()) && overlaps_expression(ended)
-                    && (overlaps_expression(issued) || args.iter().any(|arg| arg.node.place().is_some_and(|arg| {
-                        crate::facts::call_wording::operand_borrow(self.body, at, arg).is_some_and(|(origin, _)| origin == issue)
-                    })))
-            };
-            (ends.next().is_some_and(matches) && ends.all(matches)).then_some((loan, issue))
-        });
-        let (loan, issue) = loans.next().filter(|_| loans.next().is_none())?;
-        let state = self.facts.segment_points.get(&SegmentPoint::Before(issue))?;
-        let parent_place = parent.fact_place(self.facts)?;
-        let fields = loan.whole.iter().filter(|p| *p != parent_place && parent_place.contains(p))
-            .filter_map(|p| self.facts.column(p)).filter(|c|
-                state.locals.get(&c.name) == Some(&Some(c.local)) && state.state.get(&c.name) == Some(&"own"))
-            .map(|c| c.name.clone()).collect();
-        Some(MemberBorrow { local, fields, mutable: kind == "mut", loan: holder.map(|_| loan.loan) })
     }
 
     fn matches(&self, ev: &E, f: &Ev) -> bool {
@@ -2325,9 +2251,6 @@ impl<'tcx> Order<'_, 'tcx> {
                         layout.direct_reference_ends.insert(event.get_id(), end);
                     }
                 }
-                if let Some(call) = self.transient_member_borrow(event) {
-                    layout.member_borrows.insert(event.get_id(), call);
-                }
                 if let Some(site) = self.aggregate_move(event).filter(|(point, row)|
                     *row > line && self.facts.segment_points.contains_key(point))
                 {
@@ -2799,8 +2722,6 @@ pub struct RowLayout {
     pub(crate) whole_parameter_drops: BTreeSet<u64>,
     /// Lexical boundaries for locals whose storage never becomes live.
     pub(crate) unreachable_scope_ends: BTreeMap<usize, bool>,
-    /// Whether non-executing storage is still present in borrowck MIR.
-    pub(crate) unreachable_bindings: BTreeMap<(u64, rustc_middle::mir::Local), bool>,
     pub(crate) unreachable_arms: BTreeSet<(usize, usize)>,
     pub(crate) unreachable_events: BTreeSet<usize>,
     /// Statement span of a MIR local initialized only on a let-else's success edge.
@@ -2834,9 +2755,6 @@ pub struct RowLayout {
     pub(crate) returned_call_titles: BTreeMap<usize, String>,
     /// Projected moves into `?` whose residual edge drops the remaining Box.
     pub(crate) try_box_drops: BTreeSet<usize>,
-    pub(crate) call_store_notes: BTreeMap<usize, String>,
-    pub(crate) reference_arguments: BTreeMap<usize, crate::facts::call_wording::ReferenceArgument>,
-    pub(crate) mem_transfers: BTreeMap<usize, String>,
     pub(crate) checked_index_stores: BTreeSet<usize>,
     /// A proved holder, or a possibly different reaching value of a
     /// holder that previously carried the loan.
@@ -2901,9 +2819,6 @@ pub struct RowLayout {
     pub(crate) segment_points: BTreeMap<usize, SegmentPoint>,
     /// Exact field effects whose marks precede the effect's source row.
     pub(crate) shifted_projected_points: BTreeMap<(usize, SegmentPoint), usize>,
-    /// MIR-backed affected fields for whole-place borrows.
-    pub(crate) member_borrows: BTreeMap<usize, MemberBorrow>,
-    pub(crate) member_releases: BTreeMap<usize, BTreeSet<usize>>,
     /// A release on the outgoing edge of a copy from a MIR projection.
     pub(crate) projected_copy_releases: BTreeSet<usize>,
     /// A previous field loan ending after the reference in the field changed.
@@ -2973,8 +2888,6 @@ impl RowLayout {
         self.end_before_fork.append(&mut other.end_before_fork);
         self.segment_points.append(&mut other.segment_points);
         self.shifted_projected_points.append(&mut other.shifted_projected_points);
-        self.member_borrows.append(&mut other.member_borrows);
-        self.member_releases.append(&mut other.member_releases);
         self.projected_copy_releases.append(&mut other.projected_copy_releases);
         self.lender_only_field_releases.append(&mut other.lender_only_field_releases);
         self.alternative_reference_results.append(&mut other.alternative_reference_results);
@@ -3018,7 +2931,6 @@ impl RowLayout {
         self.terminal_scope_points.append(&mut other.terminal_scope_points);
         self.temp_moves.append(&mut other.temp_moves);
         self.unreachable_scope_ends.append(&mut other.unreachable_scope_ends);
-        self.unreachable_bindings.append(&mut other.unreachable_bindings);
         self.unreachable_arms.append(&mut other.unreachable_arms);
         self.unreachable_events.append(&mut other.unreachable_events);
         self.let_else_bindings.append(&mut other.let_else_bindings);
@@ -3036,9 +2948,6 @@ impl RowLayout {
         self.shadowed_borrow_lenders.append(&mut other.shadowed_borrow_lenders);
         self.returned_call_titles.append(&mut other.returned_call_titles);
         self.try_box_drops.append(&mut other.try_box_drops);
-        self.call_store_notes.append(&mut other.call_store_notes);
-        self.reference_arguments.append(&mut other.reference_arguments);
-        self.mem_transfers.append(&mut other.mem_transfers);
         self.checked_index_stores.append(&mut other.checked_index_stores);
         self.named_loan_ends.append(&mut other.named_loan_ends);
         self.argument_results.append(&mut other.argument_results);
@@ -3096,13 +3005,6 @@ impl RowLayout {
         self.arm_points.contains_key(&id)
     }
 
-    pub(crate) fn arrow_mark(&self, id: usize, column: u64) -> usize {
-        match self.reacquire_holders.get(&id) {
-            Some(&(holder, mark)) if holder == column => mark,
-            _ => id,
-        }
-    }
-
     pub(crate) fn record_reference_mark<'a>(&mut self, id: usize, slot: PlaceId,
         end: crate::facts::Occurrence, proofs: impl Iterator<Item = &'a crate::facts::HolderEndProof>,
     ) {
@@ -3112,26 +3014,6 @@ impl RowLayout {
         }).collect();
         if !definitions.is_empty() {
             self.direct_reference_ends.insert(id, DirectReferenceEnd { slot, definitions, end });
-        }
-    }
-
-    pub(crate) fn project(&self, history: &mut [(usize, crate::svg_generator::data::Event)]) {
-        if self.projected.is_empty() {
-            return;
-        }
-        let mut by_row: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (i, (row, _)) in history.iter().enumerate() {
-            by_row.entry(*row).or_default().push(i);
-        }
-        for indices in by_row.values().filter(|indices| indices.len() > 1) {
-            let ids: Vec<_> = indices.iter().map(|&i| history[i].1.get_id()).collect();
-            let order = dependency_order(indices.len(), |i, j| self.projected.contains(&(ids[i], ids[j])));
-            if order.iter().copied().ne(0..order.len()) {
-                let values: Vec<_> = order.iter().map(|&i| history[indices[i]].1.clone()).collect();
-                for (&i, event) in indices.iter().zip(values) {
-                    history[i].1 = event;
-                }
-            }
         }
     }
 

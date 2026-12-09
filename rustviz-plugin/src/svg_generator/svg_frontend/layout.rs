@@ -36,7 +36,7 @@ use crate::row_space::SvgRows;
 use handlebars::Handlebars;
 use serde::Serialize;
 
-use crate::svg_generator::data::{branch_is_collapsed, ResourceAccessPoint, State, LineState, FIRST_ROW_Y, LINE_SPACE};
+use crate::svg_generator::data::{ResourceAccessPoint, State, LineState, FIRST_ROW_Y, LINE_SPACE};
 use crate::svg_generator::hover_messages;
 use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_styles, OwnerLine};
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
@@ -192,89 +192,6 @@ pub(crate) fn arm_xs(branch: &BranchTree, parent_x: i64) -> Vec<i64> {
 
 /// The rows where a borrow of a field of what the `&mut` reference
 /// `rap` points to starts or ends (`self.items` in `for e in
-/// self.items.iter_mut()`; #1073), sorted. Empty for anything else.
-/// How far above its first row / below its last row the split and the
-/// join of a conditional whose branches share lines are drawn: one row,
-/// onto the blank rows `render_svg` puts around it (see
-/// `render_branches`).
-pub(crate) const COLLAPSED_APEX: i64 = 30;
-
-/// How far above its row the split dot of an `if let` is drawn when the
-/// pattern binds from the column on that row (see `binds_at_split`):
-/// half a row (`LINE_SPACE` is 30), into the gap above, so no row is
-/// added.
-const PATTERN_SPLIT_RISE: i64 = 15;
-
-/// One conditional's fork on a column, with its placement decisions made.
-pub(crate) struct ForkInput {
-    pub split: usize,
-    pub merge: usize,
-    /// A one-line conditional whose arms got rows of their own (Q9).
-    pub fork_above: bool,
-    /// The arms fork from a dot raised above the split row, because the
-    /// first thing an arm does there is an event of this column (an `if
-    /// let` pattern's binding, #382) or for `fork_above`.
-    pub binds_at_split: bool,
-    /// The conditional the first arm starts with on the split row, if any:
-    /// a raised inner fork pushes this one further up (#1287, #1306).
-    pub lead: Option<Box<ForkInput>>,
-}
-
-impl ForkInput {
-    fn collapsed(&self) -> bool {
-        branch_is_collapsed(self.split, self.merge)
-    }
-
-    /// How far above its row the split dot is raised (`binds_at_split`):
-    /// `PATTERN_SPLIT_RISE`, or that above the raised fork of the
-    /// conditional its first arm starts with (`lead_rise`).
-    pub(crate) fn rise(&self) -> i64 {
-        // A one-line conditional whose arms got rows of their own: on the
-        // blank row above its line, its first arm on the line's row (Q9).
-        if self.fork_above {
-            COLLAPSED_APEX
-        } else {
-            self.lead.as_deref().and_then(ForkInput::lead_rise).unwrap_or(0) + PATTERN_SPLIT_RISE
-        }
-    }
-
-    /// How far above the split line this fork, the one a parent's first
-    /// arm starts with, is drawn, when it is raised above the line: one
-    /// whose arms share that line, like the one-line `if` in a let-chain's
-    /// block (`if let Some(a) = y && { if a > 2 { take(s); } … } {`,
-    /// #1287), is a row up (`COLLAPSED_APEX`); one whose first arm starts
-    /// on the line with an event of this column (`binds_at_split`), like
-    /// the inner `if` of `if c { if d { take(f) } else { take(g) } } else {
-    /// take(h) }` with its arms on rows of their own (#1306), is half a
-    /// row up. The outer fork goes above that, and the first arm's leg
-    /// ends at it.
-    fn lead_rise(&self) -> Option<i64> {
-        if self.collapsed() {
-            Some(COLLAPSED_APEX)
-        } else {
-            self.binds_at_split.then(|| self.rise())
-        }
-    }
-}
-
-/// The offset from its row of an event's dot: on the split dot of a
-/// collapsed conditional that splits on its row after it
-/// (`before_collapsed_split`), on the raised split dot of one whose fork
-/// rises `raised_fork_rise` above the row, or on the join dot of a
-/// collapsed conditional that merged on its row before it
-/// (`after_collapsed_join`).
-pub(crate) fn event_offset(before_collapsed_split: bool, raised_fork_rise: Option<i64>, after_collapsed_join: bool) -> i64 {
-    if before_collapsed_split {
-        -COLLAPSED_APEX
-    } else if let Some(rise) = raised_fork_rise {
-        -rise
-    } else if after_collapsed_join {
-        COLLAPSED_APEX
-    } else {
-        0
-    }
-}
-
 // ── An arm's geometry and its painted runs ─────────────────────────
 
 

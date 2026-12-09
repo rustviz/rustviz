@@ -395,6 +395,52 @@ pub struct BodyRaps {
 }
 
 impl BodyRaps {
+  pub fn column_lookup(&self, layout: &crate::event_order::RowLayout) -> crate::approx_notes::ColumnLookup {
+    let mut out = crate::approx_notes::ColumnLookup::default();
+    #[expect(clippy::iter_over_hash_type, reason = "collected into maps queried only by HirId/Local key")]
+    for (&hir, &local) in &self.bindings.declarations {
+      if let Some(rd) = self.binding(hir) {
+        if !rd.rap.is_fn() {
+          out.by_hir.insert(hir, (*rd.rap.hash(), rd.rap.name().to_owned()));
+          out.by_local.insert(local, (*rd.rap.hash(), rd.rap.name().to_owned()));
+        }
+      }
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "collected into BTreeMaps keyed by HirId, Local, and column name")]
+    for (&hir, name) in &self.parameters {
+      if let Some(rd) = self.columns.get(name) {
+        if !rd.rap.is_fn() {
+          out.by_hir.entry(hir).or_insert_with(|| (*rd.rap.hash(), rd.rap.name().to_owned()));
+        }
+      }
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "collected into BTreeMaps keyed by Local and column name")]
+    for (name, rd) in &self.columns {
+      if !rd.rap.is_fn() {
+        out.by_name.insert(name.clone(), *rd.rap.hash());
+        if let Some(local) = rd.local.or_else(|| rd.rap.scope_local()).or_else(|| rd.rap.owner_local()) {
+          out.by_local.entry(local).or_insert_with(|| (*rd.rap.hash(), rd.rap.name().to_owned()));
+        }
+      }
+    }
+    for (&hash, places) in &layout.column_places {
+      if let Some(name) = self.column_names.get(&hash) {
+        for place in places {
+          if place.projection.is_empty() {
+            out.by_local.entry(place.local).or_insert_with(|| (hash, name.clone()));
+          }
+        }
+      }
+    }
+    for (&hash, place) in &layout.synthetic_places {
+      if place.projection.is_empty() {
+        let name = self.column_names.get(&hash).cloned().unwrap_or_default();
+        out.by_local.entry(place.local).or_insert((hash, name));
+      }
+    }
+    out
+  }
+
   pub fn binding(&self, id: rustc_hir::HirId) -> Option<&RapData> {
     if let Some(local) = self.bindings.declarations.get(&id) {
       return self.place(*local, self.bindings.locals.get(local)?);
@@ -1178,11 +1224,6 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// its column (#1343); handed to `VisualizationData::moves_out_first`.
   pub moves_out_first: Vec<usize>,
 
-  // Notes on dots saying what the figure simplifies (a loop drawn as one
-  // pass, #853); handed to the renderer's
-  // `VisualizationData::approx_notes`.
-  pub approx_notes: Vec<ApproxNote>,
-
   // `r?` with `r` a non-`Copy` place moves `r` (#652). Set while
   // `match_rhs` draws that move into the variable `r?` is bound to;
   // the Move events made meanwhile carry it.
@@ -1520,7 +1561,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       live_tuples: Vec::new(),
       binding_columns: Vec::new(),
       moves_out_first: Vec::new(),
-      approx_notes: Vec::new(),
       break_binds: Vec::new(),
       deferred_breaks: Vec::new(),
       line_override: None,
@@ -1744,42 +1784,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// may or may not hold one (`Vec<Box<dyn Fn()>>` was said to have
   /// interior mutability because `dyn Fn()` isn't `Freeze`; #706).
   pub fn ty_has_interior_mut(&self, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> InteriorMut {
-    fn any(parts: impl Iterator<Item = InteriorMut>) -> InteriorMut {
-      let mut out = InteriorMut::No;
-      for p in parts {
-        match p {
-          InteriorMut::Yes => return InteriorMut::Yes,
-          InteriorMut::Unknown => out = InteriorMut::Unknown,
-          InteriorMut::No => {}
-        }
-      }
-      out
-    }
-    fn go<'tcx>(tcx: TyCtxt<'tcx>, env: rustc_middle::ty::TypingEnv<'tcx>, ty: Ty<'tcx>,
-                depth: usize, seen: &mut HashSet<Ty<'tcx>>) -> InteriorMut {
-      if depth > 8 || !seen.insert(ty) { return InteriorMut::No; }
-      match ty.kind() {
-        TyKind::Adt(def, args) => {
-          if def.is_unsafe_cell() { return InteriorMut::Yes; }
-          let mut parts: Vec<Ty<'tcx>> = args.types().collect();
-          if def.did().is_local() || !ty.is_freeze(tcx, env) {
-            parts.extend(def.all_fields().map(|f| f.ty(tcx, args)));
-          }
-          any(parts.into_iter().map(|t| go(tcx, env, t, depth + 1, seen)))
-        }
-        TyKind::Ref(_, t, _) | TyKind::Array(t, _) | TyKind::Slice(t) => go(tcx, env, *t, depth + 1, seen),
-        TyKind::Tuple(ts) => any(ts.iter().map(|t| go(tcx, env, t, depth + 1, seen))),
-        // A closure holds what it captures.
-        TyKind::Closure(_, args) => go(tcx, env, args.as_closure().tupled_upvars_ty(), depth + 1, seen),
-        // Opaque: what's inside isn't known here.
-        TyKind::Dynamic(..) | TyKind::Param(_) | TyKind::Alias(..) | TyKind::Foreign(_)
-        | TyKind::Placeholder(_) | TyKind::Bound(..) | TyKind::Infer(_) | TyKind::Error(_)
-        | TyKind::Coroutine(..) | TyKind::CoroutineClosure(..) | TyKind::CoroutineWitness(..) => InteriorMut::Unknown,
-        _ => InteriorMut::No,
-      }
-    }
-    let env = typing_env(self.tcx, owner);
-    go(self.tcx, env, ty, 0, &mut HashSet::new())
+    crate::ty_notes::ty_has_interior_mut(self.tcx, typing_env(self.tcx, owner), ty)
   }
 
   // Adds an owner RAP
@@ -6013,37 +6018,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let moved_whole = matches!(kind, Evt::Move) && matches!(src, ResourceTy::Value(_))
       && matches!(&to, ResourceTy::Value(r) if !r.is_fn() && !r.is_temporary() && !r.is_closure());
     if let Some(rap) = src.extract_rap() { self.update_rap(&rap, row); }
-    if let Some((b, call)) = self.body_facts.and_then(|b| b.skipped_closure_returns.get(&location.block).map(|call| (b, *call))) {
-      let endpoints: Vec<_> = [src.extract_rap(), to.extract_rap()].into_iter().flatten().collect();
-      let mut scope_ends = Vec::new();
-      let mut unwind_drop = None;
-      for r in &b.rows {
-        for ev in &r.facts {
-          let crate::facts::Fact::Drop { path, how, at_reassign: false, early_exit: None, .. } = &ev.fact else { continue };
-          if ev.drop_route == crate::facts::DropRoute::Unwind {
-            if Some(ev.location) == call && path == &src.name() { unwind_drop = Some(*how); }
-            continue;
-          }
-          if let Some(rap) = endpoints.iter().find(|rap| rap.name() == path) {
-            if b.skipped_closure_returns.contains_key(&ev.location.block) {
-              scope_ends.push((*rap.hash(), r.line));
-            }
-          }
-        }
-      }
-      self.approx_notes.push(ApproxNote::UnreachedTransfer { id: *self.unique_id, scope_ends, unwind_drop });
-    }
-    let staged = dest == "<temp>";
-    let residual_drop = self.body_facts.filter(|_| staged).and_then(|b|
-      crate::facts::staged_residual_drop(self.tcx, self.mir_body, b, location));
-    let mut expansions = self.tcx.hir_parent_iter(elem.hir_id).filter_map(|(_, n)| match n {
-      rustc_hir::Node::Expr(e) => Some(e),
-      _ => None,
-    }).take_while(|e| crate::facts::is_vec_expansion(self.tcx, e.span.ctxt().outer_expn()));
-    let first = expansions.next();
-    let repeat = first.is_some_and(|e| matches!(e.kind, ExprKind::Call(_, args) if args.first().is_some_and(|a| a.hir_id == elem.hir_id)));
-    let nested = first.is_some_and(|inner| expansions.any(|outer| inner.span.ctxt() != outer.span.ctxt()));
-    self.approx_notes.push(ApproxNote::VecElement { id: *self.unique_id, staged, residual_drop, repeat, nested });
+    let _ = location;
     self.add_ev(row, kind, to.clone(), src, false);
     if moved_whole {
       self.move_struct_fields_away(row, path, path);
@@ -6754,8 +6729,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     {
       let argument_loan = self.argument_loan(arg.span);
       let projected = argument_loan.and_then(|loan| Some((loan.loan, loan.projected.clone()?)));
-      let reference_argument = slots.span.and_then(|span|
-        crate::facts::call_wording::reference_argument(self.tcx, self.mir_body, span, slots.index));
       // `point(&mut hold, &t)` where point's signature lets it store
       // `&t` in `hold`: t stays borrowed past the call (#513).
       // `store(&mut r, b.as_str())`: the reference a call returns,
@@ -6764,9 +6737,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       for (from_ro, place, destination, end_line, loan, replaces, holder, returned_at) in stored.iter().cloned() {
         let mutable = arg_mut == Mutability::Mut;
         let id = *self.unique_id;
-        if let Some((effect, _)) = reference_argument {
-          self.row_layout.reference_arguments.insert(id, effect);
-        }
         let loans = vec![loan];
         self.stored_borrows.push(StoredBorrow {
           holder, at: line_num, until: end_line, lender: from_ro.real_name(), is_mut: mutable, id, loans, returned_at,
@@ -6861,33 +6831,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       if let Some((call, _)) = borrowed_argument {
         self.note_call_borrow_return(call, line_num);
       }
-      if let Some((effect, at)) = reference_argument {
-        use crate::facts::call_wording::{self, ReferenceArgument};
-        self.row_layout.reference_arguments.insert(id, effect);
-        let destination = match self.mir_body[at.block].terminator().kind {
-          rustc_middle::mir::TerminatorKind::Call { destination, .. }
-            if matches!(effect, ReferenceArgument::Replace | ReferenceArgument::Take) =>
-              call_wording::binding_place(self.mir_body, &self.raps.bindings, destination).or_else(|| {
-                use crate::facts::value_flow::ReturnPart;
-                let (local, path) = self.body_facts?.value_flow.direct_result_binding(at)?;
-                let mut name = self.raps.bindings.locals.get(&local)?.clone();
-                for part in path {
-                  use std::fmt::Write;
-                  match part {
-                    ReturnPart::Array(i) => write!(name, "[{i}]").ok()?,
-                    ReturnPart::Tuple(i) => write!(name, ".{i}").ok()?,
-                    ReturnPart::Field(_, _, field) => write!(name, ".{field}").ok()?,
-                    ReturnPart::Variant(..) => break,
-                  }
-                }
-                Some(name)
-              }),
-          _ => None,
-        };
-        if let Some(destination) = destination {
-          self.row_layout.mem_transfers.insert(id, destination);
-        }
-      }
       if let Some(slot) = joined_argument {
         self.argument_slots.insert(id, slot);
       }
@@ -6903,9 +6846,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         Mutability::Mut => {
           let ends_at_call = self.call_argument_site(arg).is_some_and(|key| self.facts.is_some_and(|b| b.short_call_borrows.contains(&key)));
           self.add_pass_by_mref_ev_deep(line_num, to_ro, from_ro.clone(), is_reborrow, ends_at_call, ImplicitRef::No, of_ref_var, deep);
-          if let Some(note) = self.through_argument_store_note(arg, &fn_name) {
-            self.row_layout.call_store_notes.insert(id, note);
-          }
           // `grow(&mut r.name)` with `r = &mut p`: the call can modify
           // p.name, drawn on its column too (#1216).
           self.write_field_behind_ref(&from_ro, arg, line_num);
@@ -6935,23 +6875,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     {
       self.row_layout.call_borrow_returns.insert(*self.unique_id, point);
     }
-  }
-
-  /// The call transferred the reference already in this slot.
-  fn through_argument_store_note(&self, arg: &Expr<'tcx>, call_name: &str) -> Option<String> {
-    let (call, argument) = self.enclosing_call_argument(arg)?;
-    let holders = self.call_relationship(call)?.holders.as_ref()?;
-    let mut stores = holders.stores.iter().filter(|s|
-      s.argument == argument && s.replaces && s.through_source && s.reference_value);
-    let store = stores.next().filter(|_| stores.next().is_none())?;
-    let source = &store.source;
-    let destination = &store.destination;
-    if source.name.is_empty() || destination.name.is_empty() { return None; }
-    let facts = self.body_facts?;
-    let lender = store.effective_loan.and_then(|id| facts.loans.iter().find(|loan| loan.loan == id))
-      .filter(|loan| loan.through.is_none() && self.raps.place(loan.lender_local.unwrap_or(rustc_middle::mir::RETURN_PLACE), &loan.lender).is_some())
-      .map(|loan| loan.lender.as_str());
-    Some(crate::svg_generator::hover_messages::reference_slot_transfer(call_name, &source.name, &destination.name, lender))
   }
 
   /// `get_ref_data` plus, when the lender has no column, the
@@ -9550,7 +9473,6 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             let boundary = facts.scope_ends.boundaries[&local].source_callsite();
             line = self.tcx.end_row_of(boundary).0;
             self.row_layout.unreachable_scope_ends.insert(id, checked);
-            self.row_layout.unreachable_bindings.insert((*ro.hash(), local), checked);
             *self.unique_id += 1;
             return Some((line, ExternalEvent::GoOutOfScope { ro, id, exit_site, early: None }));
         }
@@ -10911,7 +10833,6 @@ pub fn addr_of_scrutinee_borrow(&mut self, scrutinee: &'tcx Expr<'tcx>, pat: &'t
     rd.borrow_span = Some(span);
     self.ref_var_borrows.insert(span);
     self.pattern_loans.insert(*binding.hash(), loan);
-    self.approx_notes.push(ApproxNote::PatternReference { holder: *binding.hash() });
   }
   Some(if loan.kind == "mut" { Evt::MBorrow } else { Evt::SBorrow })
 }
@@ -10922,14 +10843,6 @@ pub fn addr_of_scrutinee_borrow(&mut self, scrutinee: &'tcx Expr<'tcx>, pat: &'t
 pub fn retarget_tuple_borrow(&mut self, scrutinee: &'tcx Expr<'tcx>, binding: &ResourceAccessPoint, evt: &Evt, from: ResourceTy) -> ResourceTy {
   let lender = self.tuple_elem_lender(scrutinee, evt, from.clone());
   if lender != from {
-    // The tuple has no column, so no arrow shows the borrow: the
-    // binding's first dot says what it borrows (#1363).
-    if let (Some(x), Some(local)) = (from.extract_rap(), binding.ref_local()) {
-      let tuple = self.tuple_scrutinee_text(scrutinee);
-      let text = crate::svg_generator::hover_messages::approx_note_tuple_elem_borrow(binding.name(), x.name(), &tuple, matches!(evt, Evt::MBorrow));
-      let line = span_to_line(&self.mir_body.local_decls[local].source_info.span, &self.tcx);
-      self.approx_notes.push(ApproxNote::SourceRow { hash: *binding.hash(), line, event: crate::svg_generator::data::NoteEvent::Borrow, text });
-    }
     self.tuple_temp_refs.insert(binding.name().to_string());
     if let Some(rd) = self.borrow_map.get_mut(binding.name()) {
       if rd.lender == from {
@@ -11439,19 +11352,7 @@ pub fn match_rhs(&mut self, lhs: ResourceTy, rhs:&'tcx Expr, evt: Evt){
     // `vec![s, t]` / `vec![x; n]`: the elements the user wrote are
     // moved (or copied) into the new Vec, like an array literal's.
     if let Some(elems) = vec_macro_elems(self.tcx, rhs) {
-      // Earlier elements may already have moved into MIR temporaries. The
-      // assignment itself never happens if an element returns or diverges.
       let Some(row) = self.body_facts.and_then(|b| b.constructed_vecs.get(&rhs.span.ctxt().outer_expn())) else { return };
-      if let Some((b, rap, local)) = self.body_facts.zip(lhs.extract_rap()).and_then(|(b, rap)| {
-        let local = rap.owner_local()?;
-        b.vars.iter().any(|v| v.local == local.index() && v.local > self.mir_body.arg_count && v.capture.is_none()).then_some((b, rap, local))
-      }) {
-        let mut inits = b.rows.iter().flat_map(|r| &r.facts)
-          .filter(|e| e.changed_local() == Some(local) && matches!(&e.fact, crate::facts::Fact::Init { .. })).peekable();
-        if inits.peek().is_some() && inits.all(|e| b.skipped_closure_returns.contains_key(&e.location.block)) {
-          self.approx_notes.push(ApproxNote::UnreachedValue { hash: *rap.hash() });
-        }
-      }
       self.draw_literal_parts(lhs, elems.iter().collect(), *row, true);
       return;
     }

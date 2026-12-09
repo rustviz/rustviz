@@ -14,8 +14,8 @@
 //! (`code_line_attrs`).
 
 use crate::expr_visitor_utils::display_text;
-use crate::svg_generator::data::{AltRuntime, Event, ExternalEvent, LineState, MaybeMovedAt, ResourceAccessPoint, ResourceTy, State, VisualizationData};
-use crate::row_space::{PanelLine, SvgRow, SvgRows};
+use crate::svg_generator::data::{AltRuntime, ExternalEvent, LineState, MaybeMovedAt, ResourceAccessPoint, ResourceTy, State};
+use crate::row_space::{SvgRow, SvgRows};
 use std::collections::{BTreeMap, HashMap};
 
 thread_local! {
@@ -277,6 +277,24 @@ pub const SKIPPED_EXIT: &str = "skipped_exit";
 
 /// `data-rv-event` of an arrow, call icon or function logo: the
 /// `ExternalEvent` variant, in snake_case.
+pub fn given_arrow_event_name(e: &crate::svg_generator::data::GivenArrow) -> &'static str {
+    use crate::svg_generator::data::GivenArrow;
+    match e {
+        GivenArrow::Move { break_alt, .. } | GivenArrow::Copy { break_alt, .. }
+        | GivenArrow::StaticBorrow { break_alt, .. } | GivenArrow::MutableBorrow { break_alt, .. }
+            if break_alt.as_ref().is_some_and(|alt| alt.runtime == AltRuntime::Skipped) => SKIPPED_EXIT,
+        GivenArrow::InitParam { .. } => "init_ref_param",
+        GivenArrow::Copy { .. } => "copy",
+        GivenArrow::Move { .. } => MOVE,
+        GivenArrow::StaticBorrow { .. } => "static_borrow",
+        GivenArrow::MutableBorrow { .. } => "mutable_borrow",
+        GivenArrow::StaticDie { .. } => "static_die",
+        GivenArrow::MutableDie { .. } => "mutable_die",
+        GivenArrow::PassByStaticReference { .. } => "pass_by_static_reference",
+        GivenArrow::PassByMutableReference { .. } => "pass_by_mutable_reference",
+    }
+}
+
 pub fn external_event_name(e: &ExternalEvent) -> &'static str {
     match e {
         ExternalEvent::Move { break_alt, .. } | ExternalEvent::Copy { break_alt, .. }
@@ -487,61 +505,6 @@ pub fn finalize(svg: &str, rows: Option<&SvgRows>) -> String {
     out
 }
 
-/// Report an exact receipt or transfer whose recorded MIR point cannot
-/// resolve the pictured place in the table. Ambiguous marks carry no
-/// exact link and make no claim under this check.
-pub fn fact_boundaries_attr(vd: &VisualizationData, rows: Option<&SvgRows>) -> String {
-    fn walk(vd: &VisualizationData, rap: &ResourceAccessPoint, history: &[(usize, Event)],
-        rows: Option<&SvgRows>, out: &mut Vec<String>,
-    ) {
-        let Some(&function) = vd.fn_source_lines.get(rap.hash()) else { return };
-        let synthetic = vd.row_layout.synthetic_places.get(rap.hash());
-        for (row, event) in history {
-            if let Event::Branch { branch_history, .. } = event {
-                for arm in branch_history {
-                    walk(vd, rap, &arm.e_data, rows, out);
-                }
-                continue;
-            }
-            let id = event.get_id();
-            let boundary = match event {
-                Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. }
-                | Event::MutableBorrow { .. } => vd.row_layout.direct_receipts.get(&id)
-                    .map(|&point| ("receipt", point,
-                        event.boundary_place().and_then(ResourceAccessPoint::scope_local))),
-                Event::Move { .. } => vd.row_layout.direct_moves.get(&id)
-                    .map(|&(local, point)| ("transfer", point, Some(local))),
-                _ => None,
-            };
-            let Some((kind, point, local)) = boundary else { continue };
-            let found = if let Some(place) = synthetic {
-                vd.state_table.synthetic_point_cell(function, place, point).is_some()
-            } else {
-                vd.row_layout.column_places.get(rap.hash()).into_iter().flatten().any(|place|
-                    vd.state_table.segment_point_cell(function, place, point)
-                        .is_some_and(|cell| local.is_none_or(|local| cell.local == Some(local))))
-            };
-            if !found {
-                if let Some(PanelLine(line)) = rows.map(|rows| rows.panel_line(SvgRow(*row))) {
-                    let name = escape(&display_text(rap.name()));
-                    out.push(format!("{name}@L{line}:{kind}"));
-                }
-            }
-        }
-    }
-    let mut missing = Vec::new();
-    for timeline in vd.timelines.values().filter(|t| !t.resource_access_point.is_fn()) {
-        walk(vd, &timeline.resource_access_point, &timeline.history, rows, &mut missing);
-    }
-    missing.sort();
-    missing.dedup();
-    if missing.is_empty() {
-        String::new()
-    } else {
-        format!(" data-rv-fact-boundary=\"{}\"", missing.join(" "))
-    }
-}
-
 /// Longest `data-rv-id` before the `#n` and `/part` suffixes, so that an
 /// id stays within 128 characters (a telemetry event's `element_id`).
 /// Longer ones are cut; making ids unique comes after, so a cut id is
@@ -551,7 +514,7 @@ const BASE_MAX: usize = 112;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::row_space::ModelRow;
+    use crate::row_space::{ModelRow, PanelLine};
 
     fn test_rows(lines: &[Option<usize>]) -> Option<SvgRows> {
         SvgRows::new(lines.iter().map(|l| l.map(|l| (ModelRow(l), PanelLine(l)))).collect())

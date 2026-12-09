@@ -649,8 +649,10 @@ struct LoopCells {
 
 #[derive(Debug)]
 struct SyntheticJoin {
+    #[cfg(test)]
     entry: SyntheticCells,
     joined: SyntheticCells,
+    #[cfg(test)]
     executable: Vec<SyntheticCells>,
 }
 
@@ -705,6 +707,9 @@ pub struct StateTable {
     /// Borrow-end event IDs are unique across the drawing. Loan indices
     /// are local to the event's body.
     pub end_loans: BTreeMap<usize, Vec<usize>>,
+    /// Unreachable bindings per `(body, local)`: whether non-executing storage
+    /// is still present in borrowck MIR (`ScopeEnds::unreachable`).
+    pub unreachable_bindings: FxIndexMap<DefId, BTreeMap<Local, bool>>,
     bodies: FxIndexMap<DefId, BodyTable>,
     drop_wording: FxIndexMap<DefId, DropWording>,
     joins: FxIndexMap<DefId, BodyJoins>,
@@ -718,7 +723,11 @@ impl StateTable {
             .map(|b| (b.def_id, DropWording::from_body(b))).collect();
         let joins = facts.bodies.iter().filter(|b| !b.joins.is_empty())
             .map(|b| (b.def_id, body_joins(b))).collect();
-        StateTable { bodies, drop_wording, joins, ..Default::default() }
+        let unreachable_bindings = facts.bodies.iter()
+            .filter(|b| !b.scope_ends.unreachable.is_empty())
+            .map(|b| (b.def_id, b.scope_ends.unreachable.clone()))
+            .collect();
+        StateTable { bodies, drop_wording, joins, unreachable_bindings, ..Default::default() }
     }
 
     /// The state of `column` of the MIR body `function` after `row`,
@@ -781,10 +790,6 @@ impl StateTable {
         Some(cell)
     }
 
-    pub(crate) fn segment_point_cell(&self, function: FunctionStart, column: &PlaceId, point: SegmentPoint) -> Option<&Cell> {
-        self.bodies.get(&function.body)?.segment_points.get(&point)?.get(column)
-    }
-
     pub(crate) fn row_plan_cell(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, point: SegmentPoint,
     ) -> Option<ObservedCell<'_>> {
@@ -842,6 +847,7 @@ impl StateTable {
         Some(row.leg_snapshot(leg, true)?.select(column)?.cell)
     }
 
+    #[cfg(test)]
     pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &PlaceId,
         point: SegmentPoint,
     ) -> Option<&SyntheticCell> {
@@ -919,6 +925,7 @@ impl StateTable {
 
     /// Every executable input either made this value or left its slot
     /// untouched. A checked-only path does not count as a runtime choice.
+    #[cfg(test)]
     pub(crate) fn synthetic_join_maybe_assigned(&self, body: DefId, branch: rustc_hir::HirId,
         place: &PlaceId,
     ) -> bool {
@@ -1552,8 +1559,10 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let synthetic_joins = b.joins.iter().filter_map(|(&id, join)| {
         let entry = &b.branch_entries.get(&id)?.synthetic;
         (!entry.is_empty()).then(|| (id, SyntheticJoin {
+            #[cfg(test)]
             entry: entry.clone(),
             joined: join.state.synthetic.clone(),
+            #[cfg(test)]
             executable: join.incoming.iter().filter(|edge| edge.runs).map(|edge| edge.synthetic.clone()).collect(),
         }))
     }).collect();
@@ -1645,6 +1654,7 @@ mod tests {
             residual_drops: Vec::new(),
             skipped_residuals: BTreeSet::new(),
             short_call_borrows: Default::default(),
+            kept_call_borrows: Default::default(),
             drop_holders: Default::default(),
             reassign_drop_loans: Default::default(),
             drop_moves: Default::default(),

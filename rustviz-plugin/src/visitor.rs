@@ -1426,7 +1426,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                   let rcvr_ty = self.tcx.typeck(rcvr.hir_id.owner).node_type(rcvr.hir_id);
                   let pointee_interior_mut = rcvr_rap.is_ref() && !of_ref_var && matches!(rcvr_rty, ResourceTy::Value(_))
                     && rcvr_ty.builtin_deref(true).is_some_and(|t| self.ty_has_interior_mut(t, rcvr.hir_id.owner) == InteriorMut::Yes);
-                  self.runtime_lock_note(expr, *self.unique_id);
                   self.add_pass_by_sref_ev_full(line_num, ResourceTy::Value(fn_rap.clone()), rcvr_rty.clone(), autoref.clone(), refcell_borrow_mut, pointee_interior_mut, of_ref_var, deep.clone());
                 }
                 _ => {}
@@ -9238,7 +9237,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               *e = if rd.ref_mutability { Evt::MBorrow } else { Evt::SBorrow };
               // As `addr_of_scrutinee_borrow` records for a `match &r { s => .. }`.
               self.pattern_loans.insert(*r.hash(), l);
-              self.approx_notes.push(ApproxNote::PatternReference { holder: *r.hash() });
             }
           } else if let Some(b) = self.addr_of_scrutinee_borrow(guard_expr, arm_pat, r, e, from) {
             *e = b;
@@ -11252,7 +11250,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // Variables moved into the temporary (`vec![s];`, #570; the fields
     // `P { n: 1, ..p }` takes from p, #574).
     for (src, src_line) in into {
-      if iterator_binding.is_some() { self.approx_notes.push(ApproxNote::IteratorElement { id: *self.unique_id }); }
+      let _ = iterator_binding;
       self.update_rap(&src, line);
       self.add_ev(src_line, Evt::Move, ResourceTy::Value(tmp.clone()), ResourceTy::Value(src), false);
     }
@@ -12932,7 +12930,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// of the block.
   fn declare_branch_temps(&mut self, init: &'tcx Expr<'tcx>) -> Vec<String> {
     let mut names = Vec::new();
-    let borrows = self.branch_extended_temps(init);
+    let borrows = crate::approx_notes::branch_extended_temps(self.tcx, self.body_facts, init);
     let (scope, inside_branch, frames_at) = (self.current_scope, self.inside_branch, self.exit_frames.len());
     for (tmp, b, _) in borrows {
       let ExprKind::AddrOf(_, borrow_mut, _) = b.kind else { continue };

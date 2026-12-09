@@ -7,17 +7,12 @@
 //! we should use when rendering it's respective timeline in the frontend).
 
 
-use std::collections::{HashMap, HashSet, BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet, BTreeMap};
 use std::vec::Vec;
-use std::fmt::{Formatter, Result, Display};
+use std::fmt::Result;
 use std::hash::{Hash, Hasher};
 use crate::facts::JoinAssignment;
-use crate::facts::SyntheticCell;
-use crate::facts::table::{Cell, Init};
-use crate::svg_generator::{
-  svg_frontend::timeline_panel::TimelineColumnData,
-  hover_messages,
-};
+use crate::svg_generator::hover_messages;
 /*
  * Basic Data Structure Needed by Lifetime Visualization
  */
@@ -53,27 +48,14 @@ pub fn branch_column_rows(split_point: usize, merge_point: usize) -> (usize, usi
 
 // Top level Api that the Timeline object supports
 pub trait Visualizable {
-    // Appends Events to RAPs that were declared inside of branches
-    fn append_decl_branch_events(&mut self, b_history: &Vec<(usize, ExternalEvent)>);
-
-    // Appends Events to RAPs that are live inside of branches
-    fn append_branch_event(&self, event: &ExternalEvent, line_number: usize, is: &ResourceTy, b_history: &mut Vec<(usize, Event)>);
-
-    // Appends Events to 
-    fn event_of_external_event(&self, line_num: usize, ext_ev: &ExternalEvent, to_o: bool) -> Vec<(usize, Event)>;
-
     // returns None if the hash does not exist
     fn get_name_from_hash(&self, hash: &u64) -> Option<String>;
 
-    fn _append_event(&mut self, resource_access_point: &ResourceAccessPoint, event: Event, line_number: &usize);
-    
     // add an event to the Visualizable data structure
     fn append_processed_external_event(&mut self, event: ExternalEvent, line_number: usize);
-    
-    // if resource_access_point with hash is mutable
-    fn is_mut(&self, hash: &u64 ) -> bool;
-    // if resource_access_point with hash is a function
 
+    // if resource_access_point with hash is mutable
+    fn is_mut(&self, hash: &u64) -> bool;
 }
 
 
@@ -750,80 +732,6 @@ fn release_lender(event: &ExternalEvent) -> Option<&ResourceAccessPoint> {
 /// `v.last_mut().unwrap().n = 5` (the call's events end its borrow of v,
 /// "v's resource is no longer mutably borrowed", as one event), and x
 /// in `*x += 1` as x's last use.
-/// A borrow end with no arrow (`RefDie`) of a reference declared in
-/// an arm belongs on the reference's column there, as at the top level (#1277).
-/// `append_branch_event` leaves RefDies out (`ResourceAccessPoint_extract`
-/// names neither side of one).
-/// A shared reference can hold an exclusive loan (#1571). Use the loan
-/// at this boundary when MIR identifies it.
-fn append_decl_ref_die(vd: &VisualizationData, e: &ExternalEvent, line: usize, var: &ResourceAccessPoint, b_history: &mut Vec<(usize, Event)>) {
-    if let ExternalEvent::RefDie { from: from_ro @ ResourceTy::Value(r), id, .. } = e {
-        if r == var {
-            if !r.is_mutref() && holder_end_is_mutable(vd, *id, r, b_history, line) {
-                b_history.push((line, Event::MutableDie { to: ResourceTy::Anonymous, is: from_ro.clone(), id: *id, skip_note: None }));
-            } else {
-                b_history.extend(vd.event_of_external_event(line, e, false));
-            }
-        }
-    }
-}
-
-fn append_arm_ref_die(vd: &VisualizationData, ev: &ExternalEvent, line: usize, var: &ResourceAccessPoint,
-    draw: bool, hold: Option<&SkippedHold>, history: &mut Vec<(usize, Event)>) {
-    if vd.row_layout.iterator_item_stops.contains(&ev.get_id())
-        && history.iter().any(|(_, event)| event.get_id() == ev.get_id()) {
-        return;
-    }
-    if let Some(hold) = hold.filter(|h| h.event == Some(ev.get_id())) {
-        let title = hover_messages::event_dot_skipped_field_use(var.name(),
-            hold.loans.values().next().filter(|_| hold.loans.len() == 1).and_then(Option::as_ref));
-        let at = history.len();
-        append_decl_ref_die(vd, ev, line, var, history);
-        if let Some((_, Event::StaticDie { skip_note, .. } | Event::MutableDie { skip_note, .. })) = history.get_mut(at) {
-            *skip_note = Some(title);
-        }
-    } else if draw {
-        append_decl_ref_die(vd, ev, line, var, history);
-    }
-}
-
-fn push_history_event(history: &mut Vec<(usize, Event)>, line: usize, event: Event) {
-    if let Event::Acquire { is: ResourceTy::Index(_, place, _), .. } = &event {
-        let place = split_alternatives(place).0;
-        let ends_through = |e: &Event| match e {
-            Event::MutableReacquire { from: ResourceTy::Value(f), .. } if f.is_fn() =>
-                place.contains(&format!(".{}(", f.name())),
-            Event::MutableReacquire { from: ResourceTy::Value(r), .. } if r.is_mutref() =>
-                place.trim_start_matches('*') == r.name(),
-            _ => false,
-        };
-        // The borrow ends recorded last on this line (another borrow of
-        // v ending there too, `it` for `first` from `it.next()`, is
-        // drawn after the write as well).
-        let run = history.iter().rev()
-            .take_while(|(l, e)| *l == line && matches!(e, Event::MutableReacquire { .. }))
-            .count();
-        let start = history.len() - run;
-        if history[start..].iter().any(|(_, e)| ends_through(e)) {
-            history.insert(start, (line, event));
-            return;
-        }
-    }
-    history.push((line, event));
-}
-
-fn move_before_staged_arrival(history: &mut Vec<(usize, Event)>, row: usize, staged: &BTreeSet<usize>) -> bool {
-    if !matches!(history.last(), Some((line, Event::Move { .. })) if *line == row) {
-        return false;
-    }
-    let Some(arrival) = history.iter().position(|(line, event)| {
-        *line == row && matches!(event, Event::Acquire { id, .. } if staged.contains(id))
-    }) else { return false };
-    let moved = history.pop().unwrap();
-    history.insert(arrival, moved);
-    true
-}
-
 /// Column label of the n-th (1-based) temporary in a fn that a `let`
 /// borrows and so keeps alive to the end of the block (#400):
 /// `(temporary)`, then `(temporary 2)`, … Not a Rust identifier, so it
@@ -842,6 +750,138 @@ pub fn temporary_label(n: usize) -> String {
 /// Not a Rust identifier, like `temporary_label`.
 pub fn parameter_label(n: usize) -> String {
     format!("(parameter {n})")
+}
+
+/// A model-driven arrow passed from `single::model_arrow_events` directly to
+/// `timeline_panel::render_given_arrows`, decoupled from the 2.x walk's
+/// `ExternalEvent`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GivenArrow {
+    InitParam {
+        param: ResourceAccessPoint,
+        id: usize,
+    },
+    Copy {
+        from: ResourceTy,
+        to: ResourceTy,
+        is_partial: bool,
+        into_closure: bool,
+        closure_value: bool,
+        into_ctor: Option<String>,
+        break_alt: Option<BreakAlt>,
+        id: usize,
+    },
+    Move {
+        carried_with: Option<(String, String)>,
+        from: ResourceTy,
+        to: ResourceTy,
+        is_partial: bool,
+        into_closure: bool,
+        loop_head: LoopHead,
+        via_try: Option<TryMove>,
+        break_alt: Option<BreakAlt>,
+        closure_value: bool,
+        id: usize,
+    },
+    StaticBorrow {
+        from: ResourceTy,
+        to: ResourceTy,
+        is_partial: bool,
+        is_reborrow: bool,
+        break_alt: Option<BreakAlt>,
+        via: Option<BorrowVia>,
+        id: usize,
+    },
+    MutableBorrow {
+        from: ResourceTy,
+        to: ResourceTy,
+        is_partial: bool,
+        is_reborrow: bool,
+        break_alt: Option<BreakAlt>,
+        via: Option<BorrowVia>,
+        id: usize,
+    },
+    PassByStaticReference {
+        from: ResourceTy,
+        to: ResourceTy,
+        implicit: ImplicitRef,
+        refcell_borrow_mut: bool,
+        pointee_interior_mut: bool,
+        stored_in: StoredIn,
+        break_alt: Option<BreakAlt>,
+        of_ref_var: bool,
+        deep: Option<DeepPlace>,
+        id: usize,
+    },
+    PassByMutableReference {
+        manually_takes: bool,
+        from: ResourceTy,
+        to: ResourceTy,
+        is_reborrow: bool,
+        ends_at_call: bool,
+        implicit: ImplicitRef,
+        stored_in: StoredIn,
+        break_alt: Option<BreakAlt>,
+        of_ref_var: bool,
+        deep: Option<DeepPlace>,
+        id: usize,
+    },
+    StaticDie {
+        from: ResourceTy,
+        to: ResourceTy,
+        of_ref_var: bool,
+        id: usize,
+    },
+    MutableDie {
+        from: ResourceTy,
+        to: ResourceTy,
+        of_ref_var: bool,
+        id: usize,
+    },
+}
+
+impl GivenArrow {
+    pub fn id(&self) -> usize {
+        match self {
+            Self::InitParam { id, .. }
+            | Self::Copy { id, .. }
+            | Self::Move { id, .. }
+            | Self::StaticBorrow { id, .. }
+            | Self::MutableBorrow { id, .. }
+            | Self::PassByStaticReference { id, .. }
+            | Self::PassByMutableReference { id, .. }
+            | Self::StaticDie { id, .. }
+            | Self::MutableDie { id, .. } => *id,
+        }
+    }
+
+    pub fn endpoints(&self) -> (&ResourceTy, &ResourceTy) {
+        match self {
+            Self::Copy { from, to, .. }
+            | Self::Move { from, to, .. }
+            | Self::StaticBorrow { from, to, .. }
+            | Self::MutableBorrow { from, to, .. }
+            | Self::PassByStaticReference { from, to, .. }
+            | Self::PassByMutableReference { from, to, .. }
+            | Self::StaticDie { from, to, .. }
+            | Self::MutableDie { from, to, .. } => (from, to),
+            Self::InitParam { .. } => (&ResourceTy::Anonymous, &ResourceTy::Anonymous),
+        }
+    }
+
+    pub fn is_param_value_line(arrows: &[GivenArrow]) -> bool {
+        let evs: Vec<&GivenArrow> = arrows.iter().filter(|e| !matches!(e, Self::InitParam { .. })
+            && !matches!(e.endpoints().1, ResourceTy::Value(r) if r.is_fn())).collect();
+        !evs.is_empty() && evs.iter().all(|e| {
+            matches!(e, Self::StaticBorrow { .. } | Self::MutableBorrow { .. }
+                | Self::StaticDie { .. } | Self::MutableDie { .. })
+                && {
+                    let (from, to) = e.endpoints();
+                    let is_col = |t: &ResourceTy| matches!(t, ResourceTy::Value(r) if matches!(r, ResourceAccessPoint::Owner(_)) && r.name().starts_with("(parameter"));
+                    is_col(from) || is_col(to)
+                }
+        })
+    }
 }
 
 /// Is `evs` a line of arrows that all run between a `(parameter)` column
@@ -2746,21 +2786,6 @@ impl ExternalEvent {
         plain(from) && plain(to)
     }
 
-    /// The column events of an `OrAltBorrow` (#565): the place's, and
-    /// the reference's when the event carries it (`first`).
-    pub fn or_alt_borrow_events(&self) -> (Event, Option<Event>) {
-        let ExternalEvent::OrAltBorrow { ro, into, from, mutable, end, first, chain, id } = self else {
-            panic!("internal state: or_alt_borrow_events of another event");
-        };
-        let lend = Event::OrAltLend {
-            into: into.clone(), is: ResourceTy::Value(ro.clone()), sources: from.clone(), mutable: *mutable, end: *end, chain: chain.clone(),
-        };
-        let borrow = first.then(|| Event::OrAltBorrow {
-            is: ResourceTy::Value(into.clone()), sources: from.clone(), mutable: *mutable, end: *end, chain: chain.clone(), id: *id,
-        });
-        (lend, borrow)
-    }
-
     pub fn is_gos_ev(&self) -> Option<&ResourceAccessPoint> {
         match self {
             ExternalEvent::GoOutOfScope { ro, .. } | ExternalEvent::TemporaryDrop { ro, .. } => Some(ro),
@@ -2807,345 +2832,6 @@ impl ExternalEvent {
             &ExternalEvent::InitRefParam { id, .. } | &ExternalEvent::ClosureCall { id, .. } => id
         }
     }
-}
-
-// Each branch has a history of events (e_data)
-// and timeline data (where the x-axis is)
-// as well as the state changes
-#[derive(Debug, Clone)]
-pub struct BranchData {
-  pub source: Option<crate::facts::SourceArm>,
-    pub source_span: Option<crate::facts::table::ArmSpan>,
-  pub imaginary: Option<crate::facts::ImaginaryEdgeId>,
-  pub t_data: TimelineColumnData,
-  pub e_data: Vec<(usize, Event)>,
-  pub exit_state: Option<State>,
-  // See ExtBranchData::diverges.
-  pub diverges: bool,
-  // See ExtBranchData::exits.
-  pub exits: Vec<BranchExit>,
-  // Checked state at this fork, as carried into this arm.
-  pub entry_state: Option<State>,
-}
-
-
-/// What the receiver of a Copy got (#866).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum CopyOf {
-    /// A copy of all of `from` (`let y = x;`).
-    #[default]
-    Whole,
-    /// A copy of a value inside `from`, bound by a pattern (`if let
-    /// Some(x) = opt`, `Fruit::Apple(z) =>` on `match x`): the
-    /// ExternalEvent's `is_partial`.
-    Inside,
-    /// `from` was copied into a value this constructor builds, which
-    /// the receiver holds (`y = Fruit::Apple(z)`): ExternalEvent's
-    /// `into_ctor`.
-    IntoCtor(String),
-    /// A `&` sub-pattern copied the value a reference stored inside
-    /// `from` points to (`let Some(&y) = orr`, #874); `part` when the
-    /// receiver got only a value inside it (`Some(&(a, b))`):
-    /// ExternalEvent's `pointee`.
-    Pointee { part: bool },
-    /// A copy of the constant named here (`let m = MAX;`, #690): the
-    /// ExternalEvent's `of_const`. Its `from` is `Anonymous`.
-    Const(String),
-}
-
-/// What the source of a copy says was copied out of it: a constructor's
-/// argument (`IntoCtor`) is copied whole, as before #866.
-fn source_copy_of(of: CopyOf) -> CopyOf {
-    match of {
-        CopyOf::IntoCtor(_) => CopyOf::Whole,
-        of => of,
-    }
-}
-
-impl CopyOf {
-    fn of(is_partial: bool, into_ctor: &Option<String>, pointee: Option<bool>, of_const: &Option<String>) -> CopyOf {
-        if let Some(c) = of_const {
-            return CopyOf::Const(c.clone());
-        }
-        match (into_ctor, pointee) {
-            (Some(c), _) => CopyOf::IntoCtor(c.clone()),
-            (None, Some(part)) => CopyOf::Pointee { part },
-            (None, None) if is_partial => CopyOf::Inside,
-            (None, None) => CopyOf::Whole,
-        }
-    }
-}
-
-// An Event describes the acquisition or release of a
-// resource ownership by a Owner on any given line.
-// There are six types of them.
-#[derive(Debug, Clone)]
-pub enum Event {
-    // this happens when a variable is initiated, it should obtain
-    // its resource from either another variable or from a
-    // contructor.
-    //
-    // E.g. in the case of
-    //      let x = Vec::new();
-    // x obtained the resource from global resource allocator,
-    // the Acquire Event's "from" variable is None.
-    // in the case of
-    //      let y = x;
-    // y obtained its value from x, which means that the Acquire
-    // Event's "from" variable is x.
-    // TODO do we need mut/static_acquire for get_state?
-    // `via_try`: see ExternalEvent::Move.
-    // `break_alt` (also on Duplicate, Copy and Move): the event is a
-    // `break` value reaching the loop's receiver, one of several (see
-    // BreakAlt).
-    // `loop_head`: `Collection` when `is` is the variable of a `for` loop
-    // over a collection moved into the loop, which takes one element
-    // out of it per iteration (`for w in words`, #850).
-    Acquire {
-        from: ResourceTy,
-        is: ResourceTy,
-        via_try: Option<TryMove>,
-        id: usize,
-        break_alt: Option<BreakAlt>,
-        loop_head: LoopHead,
-    },
-    // this happens when a ResourceAccessPoint implements copy trait or
-    // explicitly calls .clone() function
-    // to another ResourceAccessPoint, or a function.
-    //
-    // e.g.
-    // 1. x: i32 = y + 15;              here y duplicate to + op, and x acquire from +
-    //                                  at this point, we treat it as y duplicates to None
-    // 2. x: MyStruct = y.clone();      here y duplicates to x.
-    // `of`: what was copied out of `is` when it isn't all of it: a
-    // value inside it (`if let Some(x) = opt`, #866), or the value a
-    // reference inside it points to (`if let Some(&x) = orr`, #874).
-    Duplicate {
-        to: ResourceTy,
-        is: ResourceTy,
-        into_closure: bool,
-        of: CopyOf,
-        id: usize,
-        break_alt: Option<BreakAlt>,
-    },
-    // this happens when a ResourceAccessPoint transfers a copy of its contents
-    // to another ResourceAccessPoint.
-    // Typically, this occurs when a resource owner implements the Copy trait.
-    // `of`: what `is` got a copy of, when it isn't all of `from` (#866).
-    Copy {
-        from: ResourceTy,
-        is: ResourceTy,
-        of: CopyOf,
-        id: usize,
-        break_alt: Option<BreakAlt>,
-    },
-    // this happens when a ResourceAccessPoint transfer the ownership of its resource
-    // to another ResourceAccessPoint, or if it is no longer used after this line.
-    // Typically, this happens at one of the following two cases:
-    //
-    // 1. variable is not used after this line.
-    // 2. variable's resource has the move trait, and it transfered
-    //    its ownership on this line. This includes tranfering its
-    //    ownership to a function as well.
-    // `break_out`: see ExternalEvent::Move.
-    Move {
-        carried_with: Option<(String, String)>,
-        to: ResourceTy,
-        is: ResourceTy,
-        into_closure: bool,
-        loop_head: LoopHead,
-        via_try: Option<TryMove>,
-        id: usize,
-        break_alt: Option<BreakAlt>,
-        break_out: bool,
-        // A move out of a split scrutinee temporary that leaves nothing
-        // that needs drop in it (#1386).
-        temp_after: Option<TempMoveDisplay>,
-    },
-
-    // Mirrors the ExternalEvent Branch
-    Branch {
-      join: Option<std::rc::Rc<crate::facts::table::JoinCell>>,
-      join_row: Option<usize>,
-      synthetic_maybe_init: bool,
-      is: ResourceTy,
-      branch_history: Vec<BranchData>,
-      ty: BranchType,
-      split_point: usize,
-      merge_point: usize,
-      // This column is a `let x;` local initialized in only some of the
-      // branches that reach the merge (#244).
-      maybe_init: bool,
-      // A loop this conditional is inside, and that this column was
-      // declared before, gives it a new value somewhere in its body
-      // (#1026): when the loop comes back round, that assignment drops
-      // what the join leaves it holding.
-      loop_assigned: bool,
-      // This column is one of the ExternalEvent's `maybe_held` (#1034).
-      maybe_held: bool,
-      // A one-line conditional whose arms got rows of their own
-      // (`VisualizationData::fork_above`): it forks a row above its line.
-      fork_above: bool,
-      on_exhaustion: Option<(usize, IteratorExhaustion)>,
-      skipped_hold: bool,
-      id: usize
-    },
-
-    // `of_ref_var` (on MutableLend, MutableBorrow, MutableReacquire): see
-    // ExternalEvent::MutableBorrow. The lender is a reference variable
-    // borrowed itself (`&mut r`), not reborrowed through (#914).
-    MutableLend {
-        to: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        of_ref_var: bool,
-    },
-    MutableBorrow {
-        from: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        of_ref_var: bool,
-    },
-    MutableDie {
-        to: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        skip_note: Option<String>,
-    },
-    // `still_borrowed_by`: see ExternalEvent::StaticDie. Non-empty,
-    // the borrower gave back its part of a borrow these values still
-    // hold, and the state doesn't change (#575).
-    MutableReacquire {
-        from: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        still_borrowed_by: Vec<String>,
-        of_ref_var: bool,
-    },
-    // `of_ref_var` (on StaticLend, StaticBorrow, StaticReacquire): the
-    // lender is a reference variable borrowed itself (`&r`), not
-    // reborrowed through (#925); see MutableLend.
-    StaticLend {
-        to: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        of_ref_var: bool,
-    },
-    StaticBorrow {
-        from: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        of_ref_var: bool,
-    },
-    StaticDie {
-        to: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        skip_note: Option<String>,
-    },
-    StaticReacquire {
-        from: ResourceTy,
-        is: ResourceTy,
-        id: usize,
-        still_borrowed_by: Vec<String>,
-        of_ref_var: bool,
-    },
-
-    RefDie {
-      from: ResourceTy,
-      is: ResourceTy,
-      num_curr_borrowers: usize,
-      id: usize
-    },
-    // this happens when a owner is returned this line,
-    // or if this owner's scope ends at this line. The data must be dropped.
-    // `holds`, `early`: the ExternalEvent's.
-    OwnerGoOutOfScope { ro: ResourceAccessPoint, exit_site: Option<rustc_span::Span>, early: Option<EarlyReturns>, id: usize },
-    // this happens when a vairable that is not an owner goes out of scope.
-    // The data is not dropped in this case
-    RefGoOutOfScope { local: Option<rustc_middle::mir::Local>, early: Option<EarlyReturns>, id: usize },
-    // The previously-held resource is dropped at a reassignment
-    // (`y = x` or `*p = x`). The owner stays alive — its state is
-    // unchanged across this event because the matching Acquire from
-    // rhs lands on the same line and immediately re-establishes
-    // FullPrivilege. `maybe_moved`: see ExternalEvent::OwnerDropAtReassign.
-    // `maybe_init`: see ExternalEvent::OwnerDropAtReassign.
-    // `payload`, `loop_head`: see ExternalEvent::OwnerDropAtReassign.
-    OwnerDropAtReassign { id: usize, maybe_moved: bool, by_cond: bool, loop_head: bool, parts: Option<ReassignParts>, maybe_init: Option<InitBy>, payload: bool, contents_gone: bool, flag: bool, skipped: bool },
-    // `ManuallyDrop::drop(&mut md)`: the value inside is dropped by
-    // hand. The owner is left in a moved-out-like state.
-    ManuallyDropByHand,
-    // An unbound temporary is dropped (see ExternalEvent).
-    TemporaryDrop { id: usize, ty: Option<String>, when: String, literal: bool, early: bool, part: Option<TempPart>, assign: bool, flag: bool },
-    // See ExternalEvent::LoopIteratorDrop.
-    LoopIteratorDrop { left: LoopLeft, early: Vec<usize>, after_item: Option<String> },
-    // See ExternalEvent::LoopMaybeInit.
-    LoopMaybeInit { before_loop: Option<bool>, nested: bool, prior_assignment: bool, always_assigned: bool },
-    // See ExternalEvent::LoopExitKept.
-    LoopExitKept { reassigned: bool },
-    // See ExternalEvent::LoopExitMove.
-    LoopExitMove { definite: bool, at: MaybeMovedAt },
-    // The owner's resource is dropped here only if the `?` returns
-    // early (#430). The owner's state is unchanged.
-    OwnerDropIfTryReturns { local: Option<rustc_middle::mir::Local>, span: rustc_span::Span, flag: bool, staged: bool },
-    // See ExternalEvent::OwnerDropUnlessReturned.
-    OwnerDropUnlessReturned { is_break: bool },
-    // See ExternalEvent::TupleTempDrop.
-    TupleTempDrop { tuple: String, at: TupleDropAt, with: Vec<TupleLeft> },
-    // See ExternalEvent::OrAltMove. `value`: the place holds a value
-    // with nothing to drop, not a resource (#484).
-    OrAltMove { source: String, others: crate::facts::OtherBindings, into: String, sources: Vec<String>, tuple: Option<String>, part_of: Option<(String, String)>, value: bool, in_let: bool },
-    // The place's side of an ExternalEvent::OrAltBorrow: it may be
-    // borrowed by `into` (`end: false`), or that borrow ends (`end:
-    // true`). Changes the place's state like a StaticLend / MutableLend
-    // and StaticReacquire / MutableReacquire would.
-    // `chain`: see ExternalEvent::OrAltBorrow (#603).
-    OrAltLend { into: ResourceAccessPoint, is: ResourceTy, sources: Vec<String>, mutable: bool, end: bool, chain: Option<ChainRef> },
-    // The reference's side of an ExternalEvent::OrAltBorrow: its borrow
-    // of one of `sources` starts or ends. Changes its state like a
-    // StaticBorrow / MutableBorrow and StaticDie / MutableDie would.
-    OrAltBorrow { is: ResourceTy, sources: Vec<String>, mutable: bool, end: bool, chain: Option<ChainRef>, id: usize },
-    // See ExternalEvent::ChainFailAssign. `rc`: the variable's
-    // `rc_drop()`, for what dropping the old value does.
-    ChainFailAssign { place: Option<String>, drops_old: bool, rc: Option<RcDrop>, path: FailPath },
-    // See ExternalEvent::ChainFailUse. `is_ref`: the column is a
-    // reference, so what was lent is the resource it points to.
-    ChainFailUse { uses: Vec<ChainUse>, definite: bool, path: FailPath, is_ref: bool, pointee_value: bool },
-    // See ExternalEvent::TiedParamNote.
-    TiedParamNote { lifetime: String, inputs: TiedInputs },
-    // See ExternalEvent::ReslicedInPlace.
-    ReslicedInPlace { lender: String, mutable: bool, part: bool },
-    AssignmentJoin { assignment: JoinAssignment, drops: bool, input: Option<(rustc_middle::mir::Location, rustc_middle::mir::Location)> },
-    // See ExternalEvent::DeadElseNote.
-    DeadElseNote,
-    // See ExternalEvent::PassRestDrop.
-    PassRestDrop { parts: Vec<String> },
-    // A struct's field while the struct is borrowed as a whole by a call
-    // on this row (`c.reset()`, `inc(&mut c)`, `show(&c)`; #1311): the
-    // field is borrowed with it, and the borrow ends on the row. Added to
-    // the field's column by `note_member_borrows` (a column-only
-    // note: no state change). `to`: who borrows the struct.
-    LentWithParent { parent: String, to: String, mutable: bool },
-    // See ExternalEvent::DeadLoanNote.
-    DeadLoanNote { lender: String, borrower: String, repoint: Option<(usize, bool)> },
-    // SPECIAL CASE: use only to initialize a fn's paramter
-    // Requires param to be Owner, StaticRef, or MutRef (cannot be Function)
-    // (`own_param`, `in_pattern`: see ExternalEvent::InitRefParam)
-    InitRefParam {
-        param: ResourceAccessPoint,
-        id: usize,
-        own_param: Option<OwnParam>,
-        in_pattern: Option<String>,
-        rest: Option<ParamRest>,
-    },
-    // `f()` of an `FnOnce` closure `is`: `is` is moved into the call
-    // (ExternalEvent::ClosureCall).
-    ClosureCall {
-        is: ResourceTy,
-        timing: CallTiming,
-        fates: Option<Vec<CapturedFate>>,
-        id: usize
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -3369,221 +3055,9 @@ pub enum InitBy {
     FirstPass,
 }
 
-/// A whole-place call's member dots show the fields initialized at the
-/// call. The issuing loan supplies the affected projections and its normal
-/// release supplies the "ends here" clause.
-pub(crate) fn note_member_borrows(vd: &mut VisualizationData) {
-    fn visit(
-        history: &[(usize, Event)],
-        path: &mut Vec<(usize, usize)>,
-        call: &mut impl FnMut(usize, usize, &ResourceTy, &[(usize, usize)], &[(usize, Event)]),
-    ) {
-        for (i, (row, event)) in history.iter().enumerate() {
-            match event {
-                Event::MutableLend { id, to, .. } | Event::StaticLend { id, to, .. } =>
-                    call(*row, *id, to, path, &history[i + 1..]),
-                Event::Branch { id, branch_history, .. } => {
-                    for (index, arm) in branch_history.iter().enumerate() {
-                        path.push((*id, index));
-                        visit(&arm.e_data, path, call);
-                        path.pop();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn add_note(history: &mut Vec<(usize, Event)>, row: usize, path: &[(usize, usize)], note: Event) {
-        for (index, (id, arm)) in path.iter().enumerate() {
-            if let Some(Event::Branch { branch_history, .. }) = history.iter_mut()
-                .find_map(|(_, event)| (event.get_id() == *id).then_some(event))
-            {
-                if let Some(leg) = branch_history.get_mut(*arm) {
-                    add_note(&mut leg.e_data, row, &path[index + 1..], note);
-                }
-                return;
-            }
-        }
-        // An existing mark on this column speaks for the field. A fork
-        // over this range puts its marks on the legs, off this column.
-        if history.iter().any(|(at, event)| *at == row || matches!(event, Event::Branch { split_point, merge_point, .. }
-            if *split_point <= row && row <= *merge_point)) {
-            return;
-        }
-        let at = history.partition_point(|(at, _)| *at < row);
-        history.insert(at, (row, note));
-    }
-
-    let mut notes = Vec::new();
-    for (hash, timeline) in &vd.timelines {
-        let parent = &timeline.resource_access_point;
-        let Some(&function) = vd.fn_source_lines.get(hash) else { continue };
-        visit(&timeline.history, &mut Vec::new(), &mut |row, id, to, path, later| {
-            let Some(call) = vd.row_layout.member_borrows.get(&id) else { return };
-            if call.loan.is_some_and(|loan| !later.iter().take_while(|(other, event)| {
-                *other == row && !matches!(event, Event::Branch { .. })
-            }).any(|(_, event)| {
-                matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. })
-                    && vd.row_layout.member_releases.get(&event.get_id()).is_some_and(|ids| ids.contains(&loan))
-            })) {
-                return;
-            }
-            for (hash, member) in &vd.timelines {
-                let rap = &member.resource_access_point;
-                if matches!(rap, ResourceAccessPoint::Struct(Struct { is_member: true, .. }))
-                    && vd.fn_source_lines.get(hash).is_some_and(|start| start.body == function.body)
-                    && rap.scope_local() == Some(call.local) && call.fields.contains(rap.name())
-                {
-                    notes.push((*hash, row, path.to_vec(), Event::LentWithParent {
-                        parent: parent.name().clone(), to: to.name(), mutable: call.mutable,
-                    }));
-                }
-            }
-        });
-    }
-    for (hash, row, path, note) in notes {
-        add_note(&mut vd.timelines.get_mut(&hash).unwrap().history, row, &path, note);
-    }
-}
-
-// provide string output for usages like format!("{}", eventA)
-impl Display for Event {
-    fn fmt(&self, f: &mut Formatter) -> Result {       
-        match self {
-            Event::Acquire{ from , ..} => { write!(f, "Acquiring resource from {}", from.name()) },
-            Event::Duplicate{ to , ..} => { write!(f, "Duplicating resource to {}", to.name())},
-            Event::Copy{ from , ..} => { write!(f, "Copying resource from {}", from.name())},
-            Event::Move{ to , ..} => {write!(f, "Moving resource to {}", to.name())},
-            Event::MutableLend{ to , ..} => {write!(f, "Mutable lend to {}", to.name())},
-            Event::MutableBorrow{ from , ..} => { write!(f, "Fully borrows resource from {}", from.name())},
-            Event::MutableDie{ to , ..} => { write!(f, "Fully returns resource to {}", to.name())},
-            Event::MutableReacquire{ from, .. } => {write!(f, "Fully reacquires resource from {}", from.name())},
-            Event::StaticLend{ to , ..} => {write!(f, "Partially lends resource to {}", to.name())},
-            Event::StaticBorrow{ from , ..} => { write!(f, "Partially borrows resource from {}", from.name())},
-            Event::StaticDie{ to , ..} => { write!(f, "Partially returns resource to {}", to.name())},
-            Event::StaticReacquire{ from , ..} => { write!(f, "Partially acquires resource from {}", from.name()) },
-            Event::InitRefParam{ param: _ , ..} => { write!(f, "Function parameter is initialized") },
-            Event::ClosureCall{ is, .. } => { write!(f, "{} is moved into the call", is.name()) },
-            Event::OwnerGoOutOfScope { .. } => {
-                write!(f, "Goes out of Scope as an owner of resource" ) }
-            Event::RefGoOutOfScope { .. } => {
-                write!(f, "Goes out of Scope as a reference to resource")
-            },
-            Event::OwnerDropAtReassign { .. } => {
-                write!(f, "Previous resource is dropped at reassignment")
-            },
-            Event::ManuallyDropByHand => {
-                write!(f, "Value is dropped by hand")
-            },
-            Event::TemporaryDrop { ty, when, .. } => {
-                write!(f, "Temporary {} is dropped {}", ty.as_deref().unwrap_or("(let-borrowed)"), when)
-            },
-            Event::LoopIteratorDrop { .. } => {
-                write!(f, "The for loop's iterator is dropped")
-            },
-            Event::LoopMaybeInit { .. } => {
-                write!(f, "May have no value when the loop ends")
-            },
-            Event::LoopExitKept { .. } => {
-                write!(f, "Owns a value when the loop ends")
-            },
-            Event::LoopExitMove { .. } => {
-                write!(f, "May have been moved when the loop ends")
-            },
-            Event::OwnerDropIfTryReturns { .. } => {
-                write!(f, "Resource is dropped if the `?` returns early")
-            },
-            Event::OwnerDropUnlessReturned { is_break } => {
-                if *is_break { write!(f, "Resource is dropped unless it becomes the break value") }
-                else { write!(f, "Resource is dropped unless the `return` hands it to the caller") }
-            },
-            Event::TupleTempDrop { tuple, .. } => {
-                write!(f, "Temporary tuple {} is dropped", tuple)
-            },
-            Event::OrAltMove { into, .. } => {
-                write!(f, "May have been moved into {}", into)
-            },
-            Event::OrAltLend { into, end, .. } => {
-                if *end { write!(f, "May have been borrowed by {} until here", into.name()) }
-                else { write!(f, "May be borrowed by {}", into.name()) }
-            },
-            Event::OrAltBorrow { end, .. } => {
-                if *end { write!(f, "Borrow of one of several places ends") }
-                else { write!(f, "Borrows one of several places") }
-            },
-            Event::ChainFailAssign { .. } => {
-                write!(f, "May have been assigned by the condition")
-            },
-            Event::ChainFailUse { .. } => {
-                write!(f, "May have been borrowed by the condition")
-            },
-            Event::TiedParamNote { .. } => {
-                write!(f, "Input tied to the result lifetime at the caller")
-            },
-            Event::ReslicedInPlace { .. } => {
-                write!(f, "Points to part of what it pointed to; its borrow goes on")
-            },
-            Event::AssignmentJoin { .. } => write!(f, "Paths meet after an assignment"),
-            Event::DeadElseNote => {
-                write!(f, "This else branch never runs")
-            },
-            Event::PassRestDrop { .. } => {
-                write!(f, "What the pattern leaves of each element is dropped")
-            },
-            Event::LentWithParent { parent, .. } => {
-                write!(f, "Borrowed along with {}", parent)
-            },
-            Event::DeadLoanNote { .. } => {
-                write!(f, "Written where the borrow is already over on this path")
-            },
-            Event::RefDie { from, .. } => {
-              write!(f, "{} reference dies", from.name())
-            }
-            Event::Branch { is, .. } => {
-              write!(f, "{} branch occuring ", is.real_name())
-            }
-        }
-    }
-}
-
-impl Event {
-    /// The actual place carried by a mark. Sibling bindings can share a
-    /// column, so its representative RAP need not be this binding.
-    pub(crate) fn boundary_place(&self) -> Option<&ResourceAccessPoint> {
-        match self {
-            Event::Acquire { is, .. } | Event::Copy { is, .. } | Event::Move { is, .. }
-            | Event::StaticBorrow { is, .. } | Event::MutableBorrow { is, .. }
-            | Event::StaticLend { is, .. } | Event::MutableLend { is, .. }
-            | Event::StaticReacquire { is, .. } | Event::MutableReacquire { is, .. }
-            | Event::StaticDie { is, .. } | Event::MutableDie { is, .. } => is.extract_rap(),
-            Event::InitRefParam { param, .. } => Some(param),
-            _ => None,
-        }
-    }
-
-    pub fn get_id(&self) -> usize {
-        match self {
-            Event::Duplicate {id: x , ..} | Event::Move {id: x, ..} | Event::StaticLend {id : x, ..} |
-            Event::MutableLend {id: x, ..} | Event::MutableDie {id: x, ..} | Event::StaticDie {id: x, ..} |
-            Event::Acquire { id: x, .. } | Event::Copy { id: x, .. } | Event::MutableBorrow { id: x, .. } |
-            Event::StaticBorrow { id: x, .. } | Event::StaticReacquire { id: x, .. } | Event::MutableReacquire {id: x, ..}
-            | Event::OwnerGoOutOfScope { id: x, .. } | Event::RefGoOutOfScope { id: x, .. }
-            | Event::Branch { id: x, .. } | Event::InitRefParam { id: x, .. } | Event::ClosureCall { id: x, .. } => {
-                *x
-            }
-            _ => 1000000000
-        }
-    }
-
-}
-
 #[derive(Debug, Clone)]
 pub struct Timeline {
-    pub resource_access_point: ResourceAccessPoint, 
-
-    // List of events associated with this RAP
-    pub history: Vec<(usize, Event)>,
+    pub resource_access_point: ResourceAccessPoint,
 }
 
 // a vector of structs information
@@ -3593,25 +3067,6 @@ pub struct StructsInfo {
     // member, half header-label width of the owner and of the rightmost
     // member
     pub structs: Vec<(i64, i64, i64, i64, i64)>,
-}
-
-/// A field's borrows from, or borrow ends to, several lenders on one row
-/// (`let d = two(&s1, &s2);` with `Two<'a> { a: &'a str, b: &'a str }`,
-/// or the end of a field a conditional's arms pointed at different
-/// lenders): a field holds one reference, so it points into one of them,
-/// and the borrow checker keeps all of them borrowed while it is in use.
-/// One arrow is drawn per field (#1354), from or to the first lender in
-/// source order, and its tooltip names all of them.
-#[derive(Clone, Debug)]
-pub struct FieldLenders {
-    /// Every lender, in source order.
-    pub lenders: Vec<String>,
-    /// This event's arrow is the one drawn (the others are left out).
-    pub drawn: bool,
-    /// The group is the field's borrow ending, not starting.
-    pub end: bool,
-    /// A proved store replaced the earlier referent before these loans ended.
-    pub constraint_end: bool,
 }
 
 // VisualizationData supplies all the information we need in the frontend,
@@ -3626,7 +3081,8 @@ pub struct VisualizationData {
     //      the Variable's Timeline.
     pub timelines: BTreeMap<u64, Timeline>,
 
-    pub external_events: Vec<(usize, ExternalEvent)>,
+    /// Function RAPs referenced by walk events, keyed by name (first hash wins).
+    pub function_raps: BTreeMap<String, ResourceAccessPoint>,
     //temp container for external_events
     pub row_layout: crate::event_order::RowLayout,
     pub preprocess_external_events: Vec<(usize, ExternalEvent)>,
@@ -3652,28 +3108,6 @@ pub struct VisualizationData {
     /// #583, #584); `render_svg` adds the arms' pattern bindings.
     pub binding_columns: Vec<(u64, u64)>,
 
-    /// Ids of moves out of a place that the place's column draws before
-    /// the new value it gets on the same line, though the plugin
-    /// emitted the new value first: a destructuring assignment's cycle
-    /// (`(a, b) = (b, a)`) reads every part before assigning any, so a
-    /// gives its value to b before it gets b's (#1343). Also the ids of
-    /// the plugin's re-acquire `Bind`s for those places, which aren't
-    /// drawn.
-    pub moves_out_first: HashSet<usize>,
-
-
-    /// Arrows of a struct write that share a track (#624): event id ->
-    /// the id of its track's first arrow. Filled in by `render_svg` (see
-    /// `line_tracks`); the renderer draws a line's tracks half a
-    /// row apart instead of a whole row per arrow.
-    pub arrow_tracks: HashMap<usize, usize>,
-
-    /// The borrows into, and ends out of, a reference field that may
-    /// point into any of several lenders (#1354): event id -> the
-    /// lenders and whether that event's arrow is the one drawn. Filled
-    /// in by `render_svg` (`timeline_panel::field_lender_groups`).
-    pub field_lenders: HashMap<usize, FieldLenders>,
-
     /// Notes on dots saying what is simplified (`ApproxNote`), in the
     /// order the plugin found them.
     pub approx_notes: Vec<ApproxNote>,
@@ -3688,18 +3122,9 @@ pub struct VisualizationData {
     /// sit on (#1342).
     pub raised_headers: HashSet<u64>,
 
-    /// The conditionals (their events' ids) written on one line whose arms
-    /// got rows of their own (`OneLineArmGaps`), set by `render_svg`.
-    /// Every column forks on the row above its first arm (design Q9).
-    pub fork_above: HashSet<usize>,
-    /// Branch event id and arm index with a reachable exit on its split row.
-    pub exits_at_split: BTreeSet<(usize, usize)>,
-
-
     /// RustViz 3: each column's state on each row, from MIR
     /// (`crate::facts::table`). Struct columns' line text is drawn from it.
     pub state_table: crate::facts::table::StateTable,
-
 }
 
 impl VisualizationData {
@@ -3709,58 +3134,6 @@ impl VisualizationData {
     /// without them, so every drawing step has them.
     pub fn svg_rows(&self) -> &crate::row_space::SvgRows {
         self.rows.as_ref().expect("the timeline is drawn after the code panel is laid out")
-    }
-
-    pub(crate) fn populate_arm_boundaries(&mut self) {
-        let mut timelines = std::mem::take(&mut self.timelines);
-        for timeline in timelines.values_mut() {
-            self.summarize_arms(&timeline.resource_access_point, &mut timeline.history);
-        }
-        self.timelines = timelines;
-    }
-
-    fn summarize_arms(&self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)]) {
-        use crate::svg_generator::svg_frontend::row_plan::arm_cell;
-        for (_, event) in history {
-            let Event::Branch { branch_history, .. } = event else { continue };
-            for arm in branch_history {
-                arm.entry_state = arm_cell(self, rap, arm, false).map(|cell| cell.state());
-                arm.exit_state = arm_cell(self, rap, arm, true).map(|cell| cell.state());
-                self.summarize_arms(rap, &mut arm.e_data);
-            }
-        }
-    }
-
-
-}
-
-pub(crate) fn display_cell(cell: &Cell) -> State {
-    let state = display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable), cell.reference_live());
-    if cell.manually_taken.is_some() && cell.init.has_value() {
-        State::ManuallyTaken { wrapper: Box::new(state) }
-    } else {
-        state
-    }
-}
-
-pub(crate) fn display_synthetic_cell(cell: &SyntheticCell) -> State {
-    display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable),
-        cell.reference_type.map(|_| !cell.holds.is_empty()))
-}
-
-fn display_access(init: Init, lent: &[crate::facts::schema::Lent], allows_write: bool, reference_live: Option<bool>) -> State {
-    let full = State::FullPrivilege { s: LineState::Full };
-    match init {
-        Init::Unassigned | Init::Maybe => State::FullPrivilege { s: LineState::Uninit },
-        Init::Moved => State::ResourceMoved {
-            move_at_line: 0, move_to: ResourceTy::Anonymous, dropped_by_hand: false,
-        },
-        _ if reference_live == Some(false) => State::OutOfScope,
-        _ if lent.iter().any(|loan| matches!(loan.kind, "mut" | "unique")) => State::RevokedPrivilege {
-            to: ResourceTy::Anonymous, borrow_to: ResourceTy::Anonymous, prev_state: Box::new(full),
-        },
-        _ if !allows_write || !lent.is_empty() => State::PartialPrivilege { s: LineState::Full },
-        _ => full,
     }
 }
 
@@ -3774,25 +3147,13 @@ pub enum ApproxNote {
     /// A compiler-derived display row for an operation or binding that
     /// has a single pictured dot in this column.
     SourceRow { hash: u64, line: usize, event: NoteEvent, text: String },
-    /// A compiler-backed operation matched to the event that pictures it
-    /// (`id`, the walk's event), and the operation's MIR location (`at`),
-    /// which the single renderer's dots carry instead.
-    Operation { hash: u64, id: usize, at: Option<rustc_middle::mir::Location>, text: String },
+    /// A compiler-backed operation matched by its MIR location (`at`).
+    Operation { hash: u64, at: Option<rustc_middle::mir::Location>, text: String },
     /// rustc checks this transfer after a closure call whose body cannot return.
-    UnreachedTransfer { id: usize, scope_ends: Vec<(u64, usize)>, unwind_drop: Option<&'static str> },
+    UnreachedTransfer { scope_ends: Vec<(u64, usize)> },
     UnreachedValue { hash: u64 },
-    VecElement { id: usize, staged: bool, residual_drop: Option<crate::facts::StagedDrop>, repeat: bool, nested: bool },
-    IteratorElement { id: usize },
-    PatternReference { holder: u64 },
-    /// A loop whose first line is `head`. It gets one note, on its
-    /// first event dot in source order (then leftmost) that is drawn for
-    /// a pass: on a line in `pass` (inclusive), or on `head` for a
-    /// column in `head_cols` (a `for` loop's pattern). Only columns the
-    /// loop declares (`locals`) or that have a dot before `head` count:
-    /// a column first given a value inside the loop is the loop's
-    /// receiver (`let n = loop { … break v; }`, bound once) or a
-    /// temporary. Dots on the lines of a loop inside it (`nested`) don't
-    /// count: a loop with no other dot gets no note.
+    /// Retained only for unit tests (`note_review_nested_for_uses_its_own_iterator_binding`).
+    #[cfg(test)]
     Loop {
         head: usize,
         pass: (usize, usize),
@@ -3819,11 +3180,12 @@ impl ApproxNote {
     /// the figure removed before it).
     pub fn map_lines(&mut self, f: impl Fn(usize) -> usize) {
         match self {
-            ApproxNote::Operation { .. } | ApproxNote::PatternReference { .. } | ApproxNote::VecElement { .. } | ApproxNote::IteratorElement { .. } | ApproxNote::UnreachedValue { .. } => {}
-            ApproxNote::UnreachedTransfer { scope_ends, .. } => {
+            ApproxNote::Operation { .. } | ApproxNote::UnreachedValue { .. } => {}
+            ApproxNote::UnreachedTransfer { scope_ends } => {
                 for (_, end) in scope_ends { *end = f(*end); }
             }
             ApproxNote::SourceRow { line, .. } => *line = f(*line),
+            #[cfg(test)]
             ApproxNote::Loop { head, pass, nested, .. } => {
                 *head = f(*head);
                 *pass = (f(pass.0), f(pass.1));
@@ -3906,560 +3268,150 @@ pub fn returned_closure(via: &Option<BorrowVia>) -> bool {
 
 // fulfills the promise that we can support all the methods that a
 // frontend would need.
-impl Visualizable for VisualizationData {
-    fn get_name_from_hash(&self, hash: &u64) -> Option<String> {
-        match self.timelines.get(hash) {
-            Some(timeline) => Some(timeline.resource_access_point.name().to_owned()),
-            _ => None
+impl VisualizationData {
+    fn register_rap(&mut self, rap: &ResourceAccessPoint) {
+        self.timelines.entry(*rap.hash()).or_insert_with(|| Timeline {
+            resource_access_point: rap.clone(),
+        });
+    }
+
+    fn register_rty(&mut self, rty: &ResourceTy) {
+        if let Some(rap) = rty.extract_rap() {
+            self.register_rap(rap);
         }
     }
 
-    // if the ResourceAccessPoint is declared mutable
-    fn is_mut(&self, hash: &u64) -> bool {
-        self.timelines[hash].resource_access_point.is_mut()
-    }
-
-    fn _append_event(&mut self, resource_access_point: &ResourceAccessPoint, event: Event, line_number: &usize) {
-        let hash = &resource_access_point.hash();
-        // if this event belongs to a new ResourceAccessPoint hash,
-        // create a new Timeline first, thenResourceAccessPoint bind it to the corresponding hash.
-        match self.timelines.get(hash) {
-            None => {
-                let timeline = Timeline {
-                    resource_access_point: resource_access_point.clone(),
-                    history: Vec::new(),
-                };
-                self.timelines.insert(**hash, timeline);
-            },
-            _ => {}
-        }
-
-        // append the event to the end of the timeline of the corresponding hash
-        match self.timelines.get_mut(hash) {
-            Some(timeline) => {
-                push_history_event(&mut timeline.history, *line_number, event);
-            },
-            _ => {
-                panic!("internal state: timeline #{} vanished right after it was created", hash);
-            }
-        }
-    }
-
-    // Just a function to get the respective Events that should be appended to a given RAP's timeline given
-    // an ExternalEvent and whether or not the RAP is the receiver of the action
-    fn event_of_external_event(&self, line_num: usize, ext_ev: &ExternalEvent, to_o: bool) -> Vec<(usize, Event)> {
-      match ext_ev {
-        ExternalEvent::Bind { from, to, id, break_alt } => {
-          if to_o { vec![(line_num,  Event::Acquire{from : from.to_owned(), is: to.clone(), via_try: None, id: *id, break_alt: break_alt.clone(), loop_head: LoopHead::No})] }
-          else { vec![(line_num, Event::Duplicate{to : to.to_owned(), is: from.clone(), into_closure: false, of: CopyOf::Whole, id: *id, break_alt: break_alt.clone()})] }
-        },
-        ExternalEvent::Copy{from: from_ro, to: to_ro, id, into_closure, break_alt, is_partial, into_ctor, pointee, of_const, ..} => {
-          let of = CopyOf::of(*is_partial, into_ctor, *pointee, of_const);
-          if to_o { vec![(line_num,  Event::Copy{from : from_ro.to_owned(), is: to_ro.clone(), of, id: *id, break_alt: break_alt.clone()})] }
-          else { vec![(line_num, Event::Duplicate{to : to_ro.to_owned(), is: from_ro.clone(), into_closure: *into_closure, of: source_copy_of(of), id: *id, break_alt: break_alt.clone()})] }
-        },
-        ExternalEvent::Move{from: from_ro, to: to_ro, id, into_closure, loop_head, break_alt, break_out, via_try, carried_with, ..} => {
-          if to_o { vec![(line_num,  Event::Acquire{from : from_ro.to_owned(), is: to_ro.clone(), via_try: *via_try, id: *id, break_alt: break_alt.clone(), loop_head: loop_head.clone()})] }
-          // A destructuring `for` head borrowed by the loop: a value
-          // inside it is copied (#1390).
-          else if matches!(loop_head, LoopHead::Part { moved: false, .. }) { vec![(line_num, Event::Duplicate{to : to_ro.to_owned(), is: from_ro.clone(), into_closure: false, of: CopyOf::Inside, id: *id, break_alt: break_alt.clone()})] }
-          else { vec![(line_num, Event::Move{carried_with: carried_with.clone(), to : to_ro.to_owned(), is: from_ro.clone(), into_closure: *into_closure, loop_head: loop_head.clone(), via_try: *via_try, id: *id, break_alt: break_alt.clone(), break_out: *break_out, temp_after: self.row_layout.temp_moves.get(id).cloned()})] }
-        },
-        ExternalEvent::StaticBorrow{from: from_ro, to: to_ro, id, of_ref_var, ..} => {
-          if to_o { vec![(line_num,  Event::StaticBorrow{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, of_ref_var: *of_ref_var})] }
-          else { vec![(line_num, Event::StaticLend{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, of_ref_var: *of_ref_var})] }
-        },
-        ExternalEvent::StaticDie{from: from_ro, to: to_ro, id, still_borrowed_by, of_ref_var, ..} => {
-          if to_o && !from_ro.is_same_underlying(&to_ro){ 
-            vec![(line_num,  Event::StaticReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, still_borrowed_by: still_borrowed_by.clone(), of_ref_var: *of_ref_var})] 
-          }
-          else if self.row_layout.reacquire_holders.contains_key(id) || self.row_layout.lender_only_field_releases.contains(id) { vec![] }
-          else { vec![(line_num, Event::StaticDie{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, skip_note: None })] }
-        },
-        ExternalEvent::MutableBorrow{from: from_ro, to: to_ro, id, of_ref_var, ..} => {
-          if to_o { vec![(line_num,  Event::MutableBorrow{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, of_ref_var: *of_ref_var})] }
-          else { vec![(line_num, Event::MutableLend{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, of_ref_var: *of_ref_var})] }
-        },
-        ExternalEvent::MutableDie{from: from_ro, to: to_ro, id, still_borrowed_by, of_ref_var, ..} => {
-          if to_o && !from_ro.is_same_underlying(&to_ro){ 
-            vec![(line_num,  Event::MutableReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, still_borrowed_by: still_borrowed_by.clone(), of_ref_var: *of_ref_var})] 
-          }
-          else if self.row_layout.reacquire_holders.contains_key(id) || self.row_layout.lender_only_field_releases.contains(id) { vec![] }
-          else { vec![(line_num, Event::MutableDie{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, skip_note: None })] }
-        },
-        ExternalEvent::RefDie { from: from_ro, to: to_ro, id ,..} => {
-          match from_ro.clone() {
-              ResourceTy::Deref(ro_is) | ResourceTy::Value(ro_is) => {
-                  if self.holder_end_is_mutable(*id, &ro_is) && !to_o {
-                    vec![(line_num, Event::MutableDie {to: ResourceTy::Anonymous, is: from_ro.clone(), id: *id, skip_note: None })]
-                  }
-                  else {
-                    if to_o { vec![] }
-                    else { vec![(line_num, Event::StaticDie{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, skip_note: None })] }
-                  }
-              }
-              _ => panic!("internal state: a RefDie event whose source is not a reference")
-          }
-        },
-        // A reference the call may store (`StoredIn`) is given back
-        // later, by its own StaticDie / MutableDie.
-        ExternalEvent::PassByStaticReference{from: from_ro, to: to_ro, id, stored_in, result_keeps_borrow, still_borrowed_by, of_ref_var, ..} => {
-          if to_o { 
-            vec![(line_num,  Event::StaticBorrow{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, of_ref_var: *of_ref_var}),
-            (line_num,  Event::StaticDie{to : from_ro.to_owned(), is: to_ro.clone(), id: *id, skip_note: None })]
-          }
-          else if stored_in.0.is_some() || *result_keeps_borrow {
-            vec![(line_num, Event::StaticLend{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, of_ref_var: *of_ref_var})]
-          }
-          else { 
-            vec![(line_num, Event::StaticLend{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, of_ref_var: *of_ref_var}),
-            (line_num,  Event::StaticReacquire{from : to_ro.to_owned(), is: from_ro.clone(), id: *id, still_borrowed_by: still_borrowed_by.clone(), of_ref_var: *of_ref_var})]
-          }
-        },
-        ExternalEvent::PassByMutableReference{from: from_ro, to: to_ro, id, stored_in, result_keeps_borrow, of_ref_var, ..} => {
-          if to_o { 
-            vec![(line_num,  Event::MutableBorrow{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, of_ref_var: *of_ref_var}),
-            (line_num,  Event::MutableDie{to : from_ro.to_owned(), is: to_ro.clone(), id: *id, skip_note: None })]
-          }
-          else if stored_in.0.is_some() || *result_keeps_borrow {
-            vec![(line_num, Event::MutableLend{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, of_ref_var: *of_ref_var})]
-          }
-          else { 
-            vec![(line_num, Event::MutableLend{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, of_ref_var: *of_ref_var}),
-            (line_num,  Event::MutableReacquire{from : to_ro.to_owned(), is: from_ro.clone(), id: *id, still_borrowed_by: Vec::new(), of_ref_var: *of_ref_var})]
-          }
-        },
-        ExternalEvent::InitRefParam{param: ro, id, own_param, in_pattern, rest} => {
-          vec![(line_num, Event::InitRefParam{param : ro.to_owned(), id: *id, own_param: own_param.clone(), in_pattern: in_pattern.clone(), rest: rest.clone()})]
-        },
-        ExternalEvent::GoOutOfScope{ro, early, id, exit_site} => {
-          match ro {
-            ResourceAccessPoint::Owner(..) | ResourceAccessPoint::Struct(..) => {
-              vec![(line_num, Event::OwnerGoOutOfScope { ro: ro.clone(), exit_site: *exit_site, early: early.clone(), id: *id })]
-            },
-            ResourceAccessPoint::MutRef(..) | ResourceAccessPoint::StaticRef(..)=> {
-              vec![(line_num, Event::RefGoOutOfScope { local: ro.scope_local(), early: early.clone(), id: *id })]
-            },
-            ResourceAccessPoint::Function(func) => {
-              panic!(
-                  "internal state: function \"{}\" went out of scope, but functions never do",
-                  func.name
-              );
-            }
-          }
-        },
-        ExternalEvent::OwnerDropAtReassign{ id, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, .. } => {
-          vec![(line_num, Event::OwnerDropAtReassign { id: *id, maybe_moved: *maybe_moved, by_cond: *by_cond, loop_head: *loop_head, parts: parts.clone(), maybe_init: *maybe_init, payload: *payload, contents_gone: *contents_gone, flag: *flag, skipped: *skipped })]
-        },
-        ExternalEvent::ManuallyDropByHand{..} => {
-          vec![(line_num, Event::ManuallyDropByHand)]
-        },
-        ExternalEvent::TemporaryDrop{ ro, ty, when, literal, early, part, id } => {
-          vec![(line_num, Event::TemporaryDrop { id: *id, ty: ty.clone(), when: when.clone(), literal: *literal, early: *early, part: part.clone(), assign: ro.is_assign_literal_temporary(), flag: self.row_layout.temp_drop_flags.contains(id) })]
-        },
-        ExternalEvent::LoopIteratorDrop{ left, early, after_item, .. } => {
-          vec![(line_num, Event::LoopIteratorDrop { left: *left, early: early.clone(), after_item: after_item.clone() })]
-        },
-        ExternalEvent::LoopMaybeInit{ before_loop, nested, prior_assignment, always_assigned, .. } => {
-          vec![(line_num, Event::LoopMaybeInit { before_loop: *before_loop, nested: *nested, prior_assignment: *prior_assignment, always_assigned: *always_assigned })]
-        },
-        ExternalEvent::LoopExitKept{ reassigned, .. } => {
-          vec![(line_num, Event::LoopExitKept { reassigned: *reassigned })]
-        },
-        ExternalEvent::LoopExitMove{definite, at, ..} => {
-          vec![(line_num, Event::LoopExitMove { definite: *definite, at: at.clone() })]
-        },
-        ExternalEvent::OwnerDropIfTryReturns { ro, span, staged, id } => {
-          vec![(line_num, Event::OwnerDropIfTryReturns { local: ro.owner_local(), span: *span, flag: self.row_layout.temp_drop_flags.contains(id), staged: *staged })]
-        },
-        ExternalEvent::OwnerDropUnlessReturned{is_break, ..} => {
-          vec![(line_num, Event::OwnerDropUnlessReturned { is_break: *is_break })]
-        },
-        ExternalEvent::TupleTempDrop{ tuple, at, with, .. } => {
-          vec![(line_num, Event::TupleTempDrop { tuple: tuple.clone(), at: *at, with: with.clone() })]
-          },
-        ExternalEvent::OrAltMove{ro, into, from, tuple, part_of, in_let, source, others, ..} => {
-          vec![(line_num, Event::OrAltMove { source: source.clone(), others: others.clone(), into: into.clone(), sources: from.clone(), tuple: tuple.clone(), part_of: part_of.clone(), value: ro.holds_value(), in_let: *in_let })]
-        },
-        ExternalEvent::ChainFailAssign{ro, place, drops_old, path, ..} => {
-          let rc = if place.is_some() { None } else { ro.rc_drop() };
-          vec![(line_num, Event::ChainFailAssign { place: place.clone(), drops_old: *drops_old, rc, path: *path })]
-        },
-        ExternalEvent::AssignmentJoin { ro, assignment, input, .. } => {
-          vec![(line_num, Event::AssignmentJoin { assignment: *assignment, drops: !ro.drops_nothing(), input: *input })]
-        }
-        ExternalEvent::DeadElseNote{ .. } => {
-          vec![(line_num, Event::DeadElseNote)]
-        },
-        ExternalEvent::PassRestDrop{ parts, .. } => {
-          vec![(line_num, Event::PassRestDrop { parts: parts.clone() })]
-        },
-        ExternalEvent::TiedParamNote{ lifetime, inputs, .. } => {
-          vec![(line_num, Event::TiedParamNote { lifetime: lifetime.clone(), inputs: *inputs })]
-        },
-        ExternalEvent::ReslicedInPlace{ lender, mutable, part, .. } => {
-          vec![(line_num, Event::ReslicedInPlace { lender: lender.clone(), mutable: *mutable, part: *part })]
-        },
-        ExternalEvent::DeadLoanNote{ lender, borrower, repoint, .. } => {
-          vec![(line_num, Event::DeadLoanNote { lender: lender.clone(), borrower: borrower.clone(), repoint: *repoint })]
-        },
-        ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {
-          vec![(line_num, Event::ChainFailUse { uses: uses.clone(), definite: *definite, path: *path, is_ref: ro.is_ref(), pointee_value: ro.points_to_copy() })]
-        },
-
-        _ => panic!("internal state: a branch event reached the per-variable event expansion")
-      }
-    }
-
-    // Invariant: 
-    // Events in branches can only occur between two different types of owners: 
-    // owners that are 'live' inside the conditional branch (ie defined outside it but used inside it)
-    // and owners that are declared inside the branch itself. This means that we can append each 'side' (from/to) of the event 
-    // seperately. 
-    fn append_branch_event(&self, event: &ExternalEvent, line_number: usize, is: &ResourceTy, b_history: &mut Vec<(usize, Event)>) {
-        let rap = is.extract_rap().unwrap();
+    /// Whether `event` touches `var` in a branch arm (matching which arm-local
+    /// declarations receive a timeline column).
+    fn branch_event_touches(&self, event: &ExternalEvent, var: &ResourceAccessPoint) -> bool {
         match event {
-            ExternalEvent::Branch { body, join_id, live_vars, branches, branch_type, split_point, merge_point, maybe_init, loop_assigned, maybe_held, skipped_holds, on_exhaustion, id, .. } => {
-                if live_vars.contains(rap) {
-                    let mut new_branches: Vec<BranchData> = Vec::new();
-                    for b in branches.iter() {
-                        let mut new_b_history: Vec<(usize, Event)> = Vec::new();
-                        for (l, e) in b.e_data.iter() {
-                            self.append_branch_event(e, *l, is, & mut new_b_history);
-                            // rap's own borrow end with no arrow in a
-                            // nested arm (a copy ending while another
-                            // reference holds the loan, Q7): on its column
-                            // here, as in a top-level arm.
-                            let on_leg = self.row_layout.has_arm_point(e.get_id()) || !matches!(branch_type, BranchType::Loop(..));
-                            append_arm_ref_die(self, e, *l, rap, on_leg,
-                                skipped_holds.get(rap.hash()), &mut new_b_history);
-                        }
-                        new_branches.push(BranchData { source: b.source, source_span: b.source_span, imaginary: b.imaginary, t_data: TimelineColumnData { // produce some dummy timeline data for now
-                            name: "".to_owned(),
-                            x_val: -1,
-                            title: "".to_owned(),
-                            is_ref: false,
-                            is_struct_group: false,
-                            is_member: false, 
-                            owner: 0
-                          }, e_data: new_b_history, exit_state: None, diverges: b.diverges, entry_state: None,
-                            exits: b.exits.clone() });
-                    }
-
-                    b_history.push((line_number,  
-                        Event::Branch {
-                                        join: join_id.and_then(|id| self.state_table.join_cell(*body, id, self.row_layout.column_places.get(rap.hash()).map_or(&[], Vec::as_slice))).cloned().map(std::rc::Rc::new),
-                                        join_row: join_id.and_then(|id| self.state_table.join_row(*body, id)),
-                                        synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(rap.hash()))
-                                            .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(*body, join, place)),
-                                        is: is.clone(),
-                                        branch_history: new_branches, 
-                                        ty: branch_type.clone(), 
-                                        split_point: *split_point, 
-                                        merge_point: *merge_point,
-                                        maybe_init: maybe_init.contains(rap),
-                                        loop_assigned: loop_assigned.contains(rap),
-                                        maybe_held: maybe_held.contains(rap),
-                                        on_exhaustion: on_exhaustion.get(rap.hash()).copied(),
-                                        skipped_hold: skipped_holds.contains_key(rap.hash()),
-                                        fork_above: self.fork_above.contains(id),
-                                        id: *id}));
+            ExternalEvent::Branch { live_vars, branches, .. } => {
+                if live_vars.contains(var) {
+                    return true;
                 }
-                // rap has no column in this conditional, but the end of
-                // a borrow of it may have moved into one of its arms,
-                // the one declaring the reference (#1277): `if let Some(_x) = v.first() { .. }` nested in
-                // an arm where v is live. It is rap's "no longer
-                // borrowed" on its column here, as for a conditional at
-                // the top level (`append_processed_external_event`);
-                // without it the end's arrow had no dot on rap (#1418).
-                else {
-                    fn ends_of(branches: &[ExtBranchData], rap: &ResourceAccessPoint, out: &mut Vec<(usize, ExternalEvent)>) {
-                        // (Not in an arm that declares rap, nor in the
-                        // conditionals nested there: rap's own column in
-                        // that arm draws them, `append_decl_branch_events`.
-                        // Collected here too, they were drawn a second
-                        // time, ahead of rap's declaration, #1522.)
-                        for b in branches.iter().filter(|b| !b.decl_vars.contains(rap)) {
-                            for (l, e) in &b.e_data {
-                                match e {
-                                    ExternalEvent::Branch { branches, .. } => ends_of(branches, rap, out),
-                                    _ if release_lender(e) == Some(rap) => out.push((*l, e.clone())),
-                                    _ => {}
-                                }
-                            }
-                        }
-                    }
-                    let mut ends = Vec::new();
-                    ends_of(branches, rap, &mut ends);
-                    for (l, e) in ends {
-                        b_history.extend(self.event_of_external_event(l, &e, true));
-                    }
+                fn has_outside_end(branches: &[ExtBranchData], rap: &ResourceAccessPoint) -> bool {
+                    branches.iter().filter(|b| !b.decl_vars.contains(rap)).any(|b| {
+                        b.e_data.iter().any(|(_, e)| match e {
+                            ExternalEvent::Branch { branches, .. } => has_outside_end(branches, rap),
+                            _ => release_lender(e) == Some(rap),
+                        })
+                    })
                 }
+                has_outside_end(branches, var)
             }
+            ExternalEvent::RefDie { from: ResourceTy::Value(r), .. } => r == var,
             ExternalEvent::LoopExitMove { ro, .. } | ExternalEvent::TupleTempDrop { ro, .. } | ExternalEvent::OrAltMove { ro, .. } | ExternalEvent::LoopIteratorDrop { ro, .. }
             | ExternalEvent::LoopMaybeInit { ro, .. } | ExternalEvent::LoopExitKept { ro, .. }
             | ExternalEvent::ChainFailAssign { ro, .. } | ExternalEvent::ChainFailUse { ro, .. } | ExternalEvent::TiedParamNote { ro, .. }
             | ExternalEvent::ReslicedInPlace { ro, .. }
             | ExternalEvent::AssignmentJoin { ro, .. } | ExternalEvent::DeadElseNote { ro, .. } | ExternalEvent::DeadLoanNote { ro, .. }
-            | ExternalEvent::PassRestDrop { ro, .. } => {
-                if ro == rap {
-                    b_history.extend(self.event_of_external_event(line_number, event, true));
-                }
-            }
-            ExternalEvent::OrAltBorrow { ro, into, .. } => {
-                let (lend, borrow) = event.or_alt_borrow_events();
-                if ro == rap {
-                    b_history.push((line_number, lend));
-                }
-                if into == rap {
-                    b_history.extend(borrow.map(|e| (line_number, e)));
-                }
-            }
-            ExternalEvent::ClosureCall { closure, fates, timing, id } => {
-                if closure.extract_rap() == Some(rap) {
-                    b_history.push((line_number, Event::ClosureCall { is: closure.clone(), fates: fates.clone(), timing: *timing, id: *id }));
-                }
-            }
+            | ExternalEvent::PassRestDrop { ro, .. } => ro == var,
+            ExternalEvent::OrAltBorrow { ro, into, first, .. } => ro == var || (*first && into == var),
+            ExternalEvent::ClosureCall { closure, .. } => closure.extract_rap() == Some(var),
+            ExternalEvent::InitRefParam { param, .. } => param == var,
+            ExternalEvent::OwnerDropAtReassign { ro, .. } | ExternalEvent::OwnerDropIfTryReturns { ro, .. } | ExternalEvent::OwnerDropUnlessReturned { ro, .. } => ro.hash() == var.hash(),
             _ => {
-                // `*rap` and `rap.f` (rap a reference) are drawn on
-                // rap's own column too.
-                let through_rap = |r: &ResourceTy| r.deref_rap() == Some(rap);
                 let (from, to) = ResourceAccessPoint_extract(event);
-                // An element write (`v[i] = x`) lands on v's column.
-                // (A borrow stored in an element, `v[0] = &u`, stays
-                // off v's column: #282.)
-                let to_elem = matches!(to, ResourceTy::Index(r, _, _) if r == rap)
-                    && !matches!(event, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. });
-                // ... and a read through an element (`*slots[0]`) leaves it.
-                let from_elem = matches!(from, ResourceTy::Index(r, _, _) if r == rap);
-                if *from == *is || through_rap(from) || from_elem {
-                    b_history.extend(self.event_of_external_event(line_number, event, false));
-                    if self.moves_out_first.contains(&event.get_id()) {
-                        move_before_staged_arrival(b_history, line_number, &self.row_layout.staged_replacements);
-                    }
-                    // `p.a` in `p = Pair { a: p.a, .. }` (#1508): moved out
-                    // by the right-hand side and back with the new value,
-                    // as outside a branch (#1411).
-                    if matches!(event, ExternalEvent::Move { id, .. }
-                        if *to == *is || (through_rap(to) && self.moves_out_first.contains(id))) {
-                        for (l, e) in self.event_of_external_event(line_number, event, true) {
-                            push_history_event(b_history, l, e);
-                        }
-                    }
-                }
-                else if *to == *is || through_rap(to) || to_elem {
-                    for (l, e) in self.event_of_external_event(line_number, event, true) {
-                        push_history_event(b_history, l, e);
-                    }
-                }
-                else if let Some(r) = event.is_gos_ev() {
-                    if *r.name() == is.real_name() {
-                        b_history.extend(self.event_of_external_event(line_number, event, true));
-                    }
-                }
-                // A reference field of a struct bound by a pattern
-                // (`if let Some(x) = o`, `x.part`) is initialized in
-                // the branch (#352); `ResourceAccessPoint_extract`
-                // doesn't name it.
-                else if let ExternalEvent::InitRefParam { param, .. } = event {
-                    if param == rap {
-                        b_history.extend(self.event_of_external_event(line_number, event, true));
-                    }
-                }
-                // `x = …` / `*r = …` inside a branch drops the value the
-                // variable (or r's lender) held before. The event names
-                // that variable in `ro`, not in from/to (#267).
-                else if let ExternalEvent::OwnerDropAtReassign { ro, .. } = event {
-                    if ro.hash() == rap.hash() {
-                        b_history.extend(self.event_of_external_event(line_number, event, true));
-                    }
-                }
-                // Likewise the drop a `?` in the branch causes if it
-                // returns early (#430, #636).
-                else if let ExternalEvent::OwnerDropIfTryReturns { ro, .. } | ExternalEvent::OwnerDropUnlessReturned { ro, .. } = event {
-                    if ro.hash() == rap.hash() {
-                        b_history.extend(self.event_of_external_event(line_number, event, true));
-                    }
-                }
+                let is_var = |r: &ResourceTy| r.extract_rap() == Some(var);
+                let from_match = is_var(from)
+                    && !(matches!(event, ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. })
+                        && (matches!(from, ResourceTy::Index(..)) || self.row_layout.reacquire_holders.contains_key(&event.get_id())));
+                let to_match = is_var(to)
+                    && !(matches!(event, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. })
+                        && matches!(to, ResourceTy::Index(..)))
+                    && !(matches!(event, ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. })
+                        && from.is_same_underlying(to));
+                from_match || to_match || event.is_gos_ev().is_some_and(|r| r.name() == var.name())
             }
         }
     }
 
-    // need to recurse down the tree and add events that belong to variables declared in subtrees
-    fn append_decl_branch_events(&mut self, b_history: &Vec<(usize, ExternalEvent)>) {
-        for (_l, e) in b_history {   
-            match e {
-                ExternalEvent::Branch { branches, .. } => {
-                    for branch in branches.iter() {
-                        // visit node
-                        for var in in_decl_order(&branch.decl_vars) {
-                            let mut b_history: Vec<(usize, Event)> = Vec::new();
-                            let is = &ResourceTy::Value(var.clone());
-                            for (l, e) in branch.e_data.iter() {
-                                self.append_branch_event(e, *l, is, & mut b_history);
-                                append_decl_ref_die(self, e, *l, var, &mut b_history);
-                            }
-                            for (l, e) in b_history {
-                                self._append_event(var, e, &l);
-                            }
-                        }
-                        // then recurse
-                        self.append_decl_branch_events(&branch.e_data);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-
-    // This function does 2 things: 
-    // 1. It appends an external event at a (possibly different) line number. Due to line shifting
-    // 2. It takes that 1 external event and appends the respective Events to the resource owners involved,
-    //    Essentially splitting the external event. For example say we have the ExternalEvent:
-    //    Move {From: x, to: y, ..} at line 14
-    //    Then we should append Event::Aquire {from: x} to y's history
-    //    and Event::Move{to: y} to x's history
-    // Branches are slightly more complicated, and we need to recurse down the tree to append all the events 
-    // inside of them.
-    fn append_processed_external_event(&mut self, event: ExternalEvent, line_number: usize) {
-        // The plugin's own record that a cycle's destination owns again
-        // (#1343): its reordered move already ends with the acquire.
-        if let ExternalEvent::Bind { id, .. } = &event {
-            if self.moves_out_first.contains(id) {
-                return;
-            }
-        }
-        self.external_events.push((line_number, event.clone()));        
-        // append_event to timelines unless interacting with an anonymous owner
-        // Eventually we should collect these interactions with anonymous owners and display them in the code panel
-        fn maybe_append_event (vd: & mut VisualizationData, resource_ty: &ResourceTy, event: Event, line_number: usize){
-          match resource_ty {
-            ResourceTy::Anonymous | ResourceTy::Caller | ResourceTy::Temporary { .. } => {}
-            ResourceTy::Deref(r) | ResourceTy::Value(r) | ResourceTy::Index(r, _, _) | ResourceTy::DerefField(r, _, _, _) => {
-                vd._append_event(&r, event, &line_number);
-            }
-          }
-        }
-
-        match event {
-            // eg let ro_to = String::from("");
-            ExternalEvent::Move{from: from_ro, to: to_ro, id, into_closure, loop_head, break_alt, break_out, via_try, carried_with, ..} => {
-                maybe_append_event(self, &to_ro.clone(), Event::Acquire{from : from_ro.to_owned(), is: to_ro.clone(), via_try, id: id, break_alt: break_alt.clone(), loop_head: loop_head.clone()}, line_number);
-                let out_first = self.moves_out_first.contains(&id);
-                let source = from_ro.extract_rap().map(|r| *r.hash());
-                // A destructuring `for` head borrowed by the loop: a value
-                // inside it is copied (#1390).
-                if matches!(loop_head, LoopHead::Part { moved: false, .. }) {
-                    maybe_append_event(self, &from_ro.clone(), Event::Duplicate{to : to_ro.to_owned(), is: from_ro, into_closure: false, of: CopyOf::Inside, id: id, break_alt}, line_number);
-                } else {
-                    maybe_append_event(self, &from_ro.clone(), Event::Move{carried_with, to : to_ro.to_owned(), is: from_ro, into_closure, loop_head, via_try, id: id, break_alt, break_out, temp_after: self.row_layout.temp_moves.get(&id).cloned()}, line_number);
-                }
-                // A destructuring assignment's cycle (#1343): the source's
-                // move goes before the new value it got on this line.
-                if let (true, Some(h)) = (out_first, source) {
-                    if let Some(t) = self.timelines.get_mut(&h) {
-                        if move_before_staged_arrival(&mut t.history, line_number, &self.row_layout.staged_replacements) {
-                            return;
-                        }
-                        let n = t.history.len();
-                        let first_new = t.history.iter().rposition(|(l, e)| *l == line_number
-                            && matches!(e, Event::Acquire { .. } | Event::Copy { .. }));
-                        if let Some(i) = first_new.filter(|&i| i + 1 < n) {
-                            let mv = t.history.remove(n - 1);
-                            t.history.insert(i, mv);
-                        }
-                    }
-                }
-            },
-            // eg: let ro_to = 5;
-            ExternalEvent::Bind{from: from_ro, to: to_ro, id, break_alt} => {
-                maybe_append_event(self, &to_ro.clone(), Event::Acquire{from : from_ro.to_owned(), is: to_ro.clone(), via_try: None, id: id, break_alt: break_alt.clone(), loop_head: LoopHead::No}, line_number);
-                maybe_append_event(self, &from_ro.clone(), Event::Duplicate{to : to_ro.to_owned(), is: from_ro, into_closure: false, of: CopyOf::Whole, id: id, break_alt}, line_number);
-            },
-            // eg: let x : i64 = y as i64;
-            ExternalEvent::Copy{from: from_ro, to: to_ro, id, into_closure, break_alt, is_partial, into_ctor, pointee, of_const, ..} => {
-                let of = CopyOf::of(is_partial, &into_ctor, pointee, &of_const);
-                let source_of = source_copy_of(of.clone());
-                maybe_append_event(self, &to_ro.clone(), Event::Copy{from : from_ro.to_owned(), is: to_ro.clone(), of, id: id, break_alt: break_alt.clone()}, line_number);
-                maybe_append_event(self, &from_ro.clone(), Event::Duplicate{to : to_ro.to_owned(), is: from_ro, into_closure, of: source_of, id: id, break_alt}, line_number);
-            },
-            ExternalEvent::Branch { body, join_id, live_vars, branches, branch_type, split_point, merge_point, maybe_init, loop_assigned, maybe_held, skipped_holds, on_exhaustion, id, .. } => {
-                // need to add events with more granularity for Branches
-                for var in in_decl_order(&live_vars) { // for all the live variables in the branch (declaration order, #211)
-                    let is = ResourceTy::Value(var.clone());
-                    let mut branch_history: Vec<BranchData> = Vec::new();
-                    for (i, branch) in branches.iter().enumerate() { // for each branch
-                        let mut b_history: Vec<(usize, Event)> = Vec::new();
-                        let (lo, hi) = branch_type.get_start_end(i);
-                        for (l, ev) in branch.e_data.iter() { // for each event in each branch
-                            self.append_branch_event(ev, *l, &is, & mut b_history);
-                            // The end with no arrow of a reference declared
-                            // before the conditional, on a line of this arm
-                            // (its re-pointing's new loan, never read while
-                            // another reference holds the lender, #1524):
-                            // drawn as for one the arm declares. (Top-level
-                            // conditionals only, not a loop's body; the plugin
-                            // leaves out one whose reference is read after the
-                            // conditional, `drop_arm_ref_ends_live_after`.)
-                            // A compiler edge can end this copy at the
-                            // decision, before the first arm instruction.
-                            let on_arm = self.row_layout.has_arm_point(ev.get_id()) || lo <= *l && *l <= hi;
-                            let on_leg = self.row_layout.has_arm_point(ev.get_id())
-                                || on_arm && !matches!(branch_type, BranchType::Loop(..));
-                            append_arm_ref_die(self, ev, *l, var, on_leg,
-                                skipped_holds.get(var.hash()), &mut b_history);
-                        }
-
-                        branch_history.push(BranchData { source: branch.source, source_span: branch.source_span, imaginary: branch.imaginary, t_data: TimelineColumnData { // produce some dummy timeline data for now
-                            name: "".to_owned(),
-                            x_val: -1,
-                            title: "".to_owned(),
-                            is_ref: false,
-                            is_struct_group: false,
-                            is_member: false, 
-                            owner: 0
-                        }, e_data: b_history, exit_state: None, diverges: branch.diverges, entry_state: None,
-                            exits: branch.exits.clone() });
-                    }
-                    maybe_append_event(self, &is.clone(), Event::Branch { 
-                                        join: join_id.and_then(|id| self.state_table.join_cell(body, id, self.row_layout.column_places.get(var.hash()).map_or(&[], Vec::as_slice))).cloned().map(std::rc::Rc::new),
-                                        join_row: join_id.and_then(|id| self.state_table.join_row(body, id)),
-                                        synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(var.hash()))
-                                            .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(body, join, place)),
-                                        is,
-                                        branch_history: branch_history, 
-                                        ty: branch_type.clone(), 
-                                        split_point: split_point, 
-                                        merge_point: merge_point, 
-                                        maybe_init: maybe_init.contains(var),
-                                        loop_assigned: loop_assigned.contains(var),
-                                        maybe_held: maybe_held.contains(var),
-                                        on_exhaustion: on_exhaustion.get(var.hash()).copied(),
-                                        skipped_hold: skipped_holds.contains_key(var.hash()),
-                                        fork_above: self.fork_above.contains(&id),
-                                        id: id}, line_number);
-                }
-
-                // have to append events for variables declared inside the block
-                for branch in branches.iter() {
+    fn register_decl_branch_raps(&mut self, events: &[(usize, ExternalEvent)]) {
+        for (_, e) in events {
+            if let ExternalEvent::Branch { branches, .. } = e {
+                for branch in branches {
                     for var in in_decl_order(&branch.decl_vars) {
-                        let mut b_history: Vec<(usize, Event)> = Vec::new();
-                        let is = &ResourceTy::Value(var.clone());
-                        for (l, e) in branch.e_data.iter() {
-                            self.append_branch_event(e, *l, is, & mut b_history);
-                            append_decl_ref_die(self, e, *l, var, &mut b_history);
-                        }
-                        for (l, e) in b_history {
-                            self._append_event(var, e, &l);
+                        if branch.e_data.iter().any(|(_, ev)| self.branch_event_touches(ev, var)) {
+                            self.register_rap(var);
                         }
                     }
-                    self.append_decl_branch_events(&branch.e_data);
+                    self.register_decl_branch_raps(&branch.e_data);
                 }
+            }
+        }
+    }
 
-                // A borrow end in the arm declaring its reference (#1277) whose lender
-                // has no column in the conditional: the lender gets its
-                // "no longer borrowed" on its own column, at the end's row.
+    fn collect_function_raps(&mut self, event: &ExternalEvent) {
+        if let ExternalEvent::Branch { branches, .. } = event {
+            for branch in branches {
+                for (_, ev) in &branch.e_data {
+                    self.collect_function_raps(ev);
+                }
+            }
+        }
+        let (from, to) = ResourceAccessPoint_extract(event);
+        for ty in [from, to] {
+            if let Some(rap @ ResourceAccessPoint::Function(_)) = ty.extract_rap() {
+                self.function_raps.entry(rap.name().clone()).or_insert_with(|| rap.clone());
+            }
+        }
+    }
+}
+
+impl Visualizable for VisualizationData {
+    fn get_name_from_hash(&self, hash: &u64) -> Option<String> {
+        self.timelines.get(hash).map(|t| t.resource_access_point.name().clone())
+    }
+
+    fn is_mut(&self, hash: &u64) -> bool {
+        self.timelines[hash].resource_access_point.is_mut()
+    }
+
+    fn append_processed_external_event(&mut self, event: ExternalEvent, _line_number: usize) {
+        self.collect_function_raps(&event);
+        match event {
+            ExternalEvent::Move { from, to, .. }
+            | ExternalEvent::Bind { from, to, .. }
+            | ExternalEvent::Copy { from, to, .. }
+            | ExternalEvent::PassByStaticReference { from, to, .. }
+            | ExternalEvent::PassByMutableReference { from, to, .. } => {
+                self.register_rty(&to);
+                self.register_rty(&from);
+            }
+            ExternalEvent::StaticBorrow { from, to, .. }
+            | ExternalEvent::MutableBorrow { from, to, .. } => {
+                self.register_rty(&from);
+                if !matches!(to, ResourceTy::Index(..)) {
+                    self.register_rty(&to);
+                }
+            }
+            ExternalEvent::StaticDie { from, to, id, .. }
+            | ExternalEvent::MutableDie { from, to, id, .. } => {
+                if !from.is_same_underlying(&to) {
+                    self.register_rty(&to);
+                }
+                if !matches!(from, ResourceTy::Index(..)) && !self.row_layout.reacquire_holders.contains_key(&id) {
+                    self.register_rty(&from);
+                }
+            }
+            ExternalEvent::RefDie { from, .. } => {
+                match from {
+                    ResourceTy::Deref(_) | ResourceTy::Value(_) => self.register_rty(&from),
+                    _ => panic!("internal state: a RefDie event whose source is not a reference"),
+                }
+            }
+            ExternalEvent::Branch { live_vars, branches, .. } => {
+                for var in in_decl_order(&live_vars) {
+                    self.register_rap(var);
+                }
+                for branch in &branches {
+                    for var in in_decl_order(&branch.decl_vars) {
+                        if branch.e_data.iter().any(|(_, ev)| self.branch_event_touches(ev, var)) {
+                            self.register_rap(var);
+                        }
+                    }
+                    self.register_decl_branch_raps(&branch.e_data);
+                }
                 let mut decls: Vec<ResourceAccessPoint> = Vec::new();
                 fn all_decls(branches: &[ExtBranchData], out: &mut Vec<ResourceAccessPoint>) {
                     for b in branches {
@@ -4470,251 +3422,56 @@ impl Visualizable for VisualizationData {
                     }
                 }
                 all_decls(&branches, &mut decls);
-                fn outside_ends(branches: &[ExtBranchData], skip: &dyn Fn(&ResourceAccessPoint) -> bool, out: &mut Vec<(usize, ExternalEvent)>) {
+                fn outside_ends<'a>(branches: &'a [ExtBranchData], skip: &dyn Fn(&ResourceAccessPoint) -> bool, out: &mut Vec<&'a ResourceAccessPoint>) {
                     for b in branches {
-                        for (l, e) in &b.e_data {
+                        for (_, e) in &b.e_data {
                             match e {
                                 ExternalEvent::Branch { branches, .. } => outside_ends(branches, skip, out),
-                                _ if release_lender(e).is_some_and(|lender| !skip(lender)) => out.push((*l, e.clone())),
-                                _ => {}
+                                _ => if let Some(lender) = release_lender(e).filter(|l| !skip(l)) { out.push(lender); }
                             }
                         }
                     }
                 }
                 let mut ends = Vec::new();
                 outside_ends(&branches, &|r| live_vars.contains(r) || decls.contains(r), &mut ends);
-                for (l, e) in ends {
-                    let Some(lender) = release_lender(&e) else { continue };
-                    for (ln, ev) in self.event_of_external_event(l, &e, true) {
-                        self._append_event(lender, ev, &ln);
-                    }
+                for lender in ends {
+                    self.register_rap(lender);
                 }
             }
-            // A borrow stored in an element (`v[0] = &u`) has the
-            // element as borrower: only the lender's column shows it
-            // (#282), so the `Index` side gets no event.
-            ExternalEvent::StaticBorrow{from: from_ro, to: to_ro, id, of_ref_var, ..} => {
-                maybe_append_event(self, &from_ro, Event::StaticLend{to : to_ro.to_owned(), is: from_ro.clone(), id: id, of_ref_var}, line_number);
-                if !matches!(to_ro, ResourceTy::Index(..)) {
-                    maybe_append_event(self, &to_ro.clone(), Event::StaticBorrow{from : from_ro.to_owned(), is: to_ro, id: id, of_ref_var}, line_number);
+            ExternalEvent::ClosureCall { closure, .. } => self.register_rty(&closure),
+            ExternalEvent::InitRefParam { param, .. } => self.register_rap(&param),
+            ExternalEvent::GoOutOfScope { ro, .. } => match ro {
+                ResourceAccessPoint::Function(func) => panic!(
+                    "internal state: function \"{}\" went out of scope, but functions never do",
+                    func.name
+                ),
+                _ => self.register_rap(&ro),
+            },
+            ExternalEvent::OrAltBorrow { ro, into, first, .. } => {
+                self.register_rap(&ro);
+                if first {
+                    self.register_rap(&into);
                 }
-
-            },
-            ExternalEvent::StaticDie{from: from_ro, to: to_ro, id, still_borrowed_by, of_ref_var, ..} => {
-              // this catches when StaticDie(s to s*) to avoid duplicate events
-                if !from_ro.is_same_underlying(&to_ro) {
-                  maybe_append_event(self, &to_ro.clone(), Event::StaticReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: id, still_borrowed_by, of_ref_var}, line_number);
-                }
-                if !matches!(from_ro, ResourceTy::Index(..)) && !self.row_layout.reacquire_holders.contains_key(&id) {
-                    maybe_append_event(self, &from_ro.clone(), Event::StaticDie{to : to_ro.to_owned(), is: from_ro, id: id, skip_note: None }, line_number);
-                }
-            },
-            ExternalEvent::MutableBorrow{from: from_ro, to: to_ro, id, of_ref_var, ..} => {
-                maybe_append_event(self, &from_ro, Event::MutableLend{to : to_ro.to_owned(), is: from_ro.clone(), id: id, of_ref_var}, line_number);
-                if !matches!(to_ro, ResourceTy::Index(..)) {
-                    maybe_append_event(self, &to_ro.clone(), Event::MutableBorrow{from : from_ro.to_owned(), is: to_ro, id: id, of_ref_var}, line_number);
-                }
-
-            },
-            ExternalEvent::MutableDie{from: from_ro, to: to_ro, id, still_borrowed_by, of_ref_var, ..} => {
-                // this catches when MutableDie(s to s*) to avoid duplicate events
-                if !from_ro.is_same_underlying(&to_ro) {
-                  maybe_append_event(self, &to_ro.clone(), Event::MutableReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: id, still_borrowed_by, of_ref_var}, line_number);
-                }
-                if !matches!(from_ro, ResourceTy::Index(..)) && !self.row_layout.reacquire_holders.contains_key(&id) {
-                    maybe_append_event(self, &from_ro.clone(), Event::MutableDie{to : to_ro.to_owned(), is: from_ro, id: id, skip_note: None }, line_number);
-                }
-            },
-            // don't need to append an event to the to resource since a RefDie doesn't change the state of the to ro
-            ExternalEvent::RefDie { from: from_ro, to: _, id, ..} => { // need Ref Event to avoid drawing redundant arrows when rendering timelines
-                match from_ro.clone() {
-                    ResourceTy::Deref(ro_is) | ResourceTy::Value(ro_is) => {
-                        if self.holder_end_is_mutable(id, &ro_is) {
-                            maybe_append_event(self, &from_ro.clone(), Event::MutableDie { to: ResourceTy::Anonymous, is: from_ro.clone(), id: id, skip_note: None }, line_number);
-                            //maybe_append_event(self, &to_ro.clone(), Event::MutableReacquire { from: from_ro, is: to_ro }, &line_number);
-                        }
-                        else {
-                            maybe_append_event(self, &from_ro.clone(), Event::StaticDie { to: ResourceTy::Anonymous, is: from_ro.clone(), id: id, skip_note: None }, line_number);
-                            //maybe_append_event(self, &to_ro.clone(), Event::RefDie { from: from_ro, is: to_ro, num_curr_borrowers, id: id}, line_number);
-                        }
-                    }
-                    _ => panic!("internal state: a RefDie event whose source is not a reference")
-                }
-            },
-
-            // Technically appending individual events for PassByRef events is not necessary since
-            // they do not change the state of either variable - however - it's useful to have when 
-            // With `result_keeps_borrow` the lender isn't given back its
-            // resource here either: the call's result still borrows it,
-            // and the end of that borrow gives it back (#171).
-            // A reference the call may store (`StoredIn`, #513) is given
-            // back to `from` later, by its own StaticDie / MutableDie.
-            ExternalEvent::PassByStaticReference{from: from_ro, to: to_ro, id, stored_in, result_keeps_borrow, still_borrowed_by, of_ref_var, ..} => {
-                maybe_append_event(self, &from_ro.to_owned(), Event::StaticLend{to : to_ro.to_owned(), is: from_ro.clone(), id: id, of_ref_var}, line_number);
-                maybe_append_event(self, &to_ro.to_owned(), Event::StaticBorrow{from : from_ro.to_owned(), is: to_ro.clone(), id: id, of_ref_var}, line_number);
-                if stored_in.0.is_none() && !result_keeps_borrow {
-                    maybe_append_event(self, &from_ro, Event::StaticReacquire{from : to_ro.to_owned(), is: from_ro.clone(), id: id, still_borrowed_by, of_ref_var}, line_number);
-                }
-                maybe_append_event(self, &to_ro.clone(), Event::StaticDie{to : from_ro.to_owned(), is: to_ro, id: id, skip_note: None }, line_number);
-            },
-            ExternalEvent::PassByMutableReference{from: from_ro, to: to_ro, id, stored_in, result_keeps_borrow, of_ref_var, ..} => {
-                maybe_append_event(self, &from_ro.clone(), Event::MutableLend{to : to_ro.to_owned(), is: from_ro.clone(), id: id, of_ref_var}, line_number);
-                maybe_append_event(self, &to_ro.clone(), Event::MutableBorrow{from : from_ro.to_owned(), is: to_ro.clone(), id: id, of_ref_var}, line_number);
-                if stored_in.0.is_none() && !result_keeps_borrow {
-                    maybe_append_event(self, &from_ro.clone(), Event::MutableReacquire{from : to_ro.to_owned(), is: from_ro.clone(), id: id, still_borrowed_by: Vec::new(), of_ref_var}, line_number);
-                }
-                maybe_append_event(self, &to_ro.clone(), Event::MutableDie{to : from_ro.to_owned(), is: to_ro, id: id, skip_note: None }, line_number);
-            },
-            ExternalEvent::ClosureCall { closure, fates, timing, id } => {
-                maybe_append_event(self, &closure, Event::ClosureCall { is: closure.clone(), timing, fates, id }, line_number);
-            },
-            ExternalEvent::InitRefParam{param: ro, id, own_param, in_pattern, rest} => {
-                maybe_append_event(self, &ResourceTy::Value(ro.clone()), Event::InitRefParam{param : ro.to_owned(), id: id, own_param, in_pattern, rest}, line_number);
-            },
-            ExternalEvent::GoOutOfScope{ro, early, id, exit_site} => {
-                match ro {
-                    ResourceAccessPoint::Owner(..) | ResourceAccessPoint::Struct(..) => {
-                        maybe_append_event(self, &ResourceTy::Value(ro.clone()), Event::OwnerGoOutOfScope { ro, early, id, exit_site }, line_number);
-                    },
-                    ResourceAccessPoint::MutRef(..) | ResourceAccessPoint::StaticRef(..)=> {
-                        let local = ro.scope_local();
-                        maybe_append_event(self, &ResourceTy::Value(ro), Event::RefGoOutOfScope { local, early, id }, line_number);
-                    },
-                    ResourceAccessPoint::Function(func) => {
-                        panic!(
-                            "internal state: function \"{}\" went out of scope, but functions never do",
-                            func.name
-                        );
-                    }
-                }
-            },
-            ExternalEvent::OwnerDropAtReassign{ro, id, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::OwnerDropAtReassign { id, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped }, line_number);
-            },
-            ExternalEvent::ManuallyDropByHand{ro, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::ManuallyDropByHand, line_number);
-            },
-            ExternalEvent::TemporaryDrop{ro, ty, when, literal, early, part, id} => {
-                let assign = ro.is_assign_literal_temporary();
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::TemporaryDrop { id, ty, when, literal, early, part, assign, flag: self.row_layout.temp_drop_flags.contains(&id) }, line_number);
-            },
-            ExternalEvent::LoopIteratorDrop{ro, left, early, after_item, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::LoopIteratorDrop { left, early, after_item }, line_number);
-            },
-            ExternalEvent::LoopMaybeInit{ro, before_loop, nested, prior_assignment, always_assigned, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::LoopMaybeInit { before_loop, nested, prior_assignment, always_assigned }, line_number);
-            },
-            ExternalEvent::LoopExitKept{ro, reassigned, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::LoopExitKept { reassigned }, line_number);
-            },
-            ExternalEvent::LoopExitMove{ro, definite, at, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::LoopExitMove { definite, at }, line_number);
-            },
-            ExternalEvent::OwnerDropIfTryReturns { ro, span, staged, id } => {
-                let event = Event::OwnerDropIfTryReturns { local: ro.owner_local(), span, flag: self.row_layout.temp_drop_flags.contains(&id), staged };
-                maybe_append_event(self, &ResourceTy::Value(ro), event, line_number);
-            },
-            ExternalEvent::OwnerDropUnlessReturned{ro, is_break, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::OwnerDropUnlessReturned { is_break }, line_number);
-            },
-            ExternalEvent::TupleTempDrop{ro, tuple, at, with, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::TupleTempDrop { tuple, at, with }, line_number);
-            },
-            ExternalEvent::OrAltMove{ro, into, from, tuple, part_of, in_let, source, others, ..} => {
-                let value = ro.holds_value();
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::OrAltMove { source, others, into, sources: from, tuple, part_of, value, in_let }, line_number);
-            },
-            ExternalEvent::OrAltBorrow{ref ro, ref into, ..} => {
-                let (lend, borrow) = event.or_alt_borrow_events();
-                maybe_append_event(self, &ResourceTy::Value(ro.clone()), lend, line_number);
-                if let Some(b) = borrow {
-                    maybe_append_event(self, &ResourceTy::Value(into.clone()), b, line_number);
-                }
-            },
-            ExternalEvent::ChainFailAssign{ro, place, drops_old, path, ..} => {
-                let rc = if place.is_some() { None } else { ro.rc_drop() };
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::ChainFailAssign { place, drops_old, rc, path }, line_number);
-            },
-            ExternalEvent::TiedParamNote{ro, lifetime, inputs, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::TiedParamNote { lifetime, inputs }, line_number);
-            },
-            ExternalEvent::ReslicedInPlace{ro, lender, mutable, part, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::ReslicedInPlace { lender, mutable, part }, line_number);
-            },
-            ExternalEvent::AssignmentJoin { ro, assignment, input, .. } => {
-                let drops = !ro.drops_nothing();
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::AssignmentJoin { assignment, drops, input }, line_number);
             }
-            ExternalEvent::DeadElseNote{ro, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::DeadElseNote, line_number);
-            },
-            ExternalEvent::PassRestDrop{ro, parts, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::PassRestDrop { parts }, line_number);
-            },
-            ExternalEvent::DeadLoanNote{ro, lender, borrower, repoint, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::DeadLoanNote { lender, borrower, repoint }, line_number);
-            },
-            ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {
-                let (is_ref, pointee_value) = (ro.is_ref(), ro.points_to_copy());
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::ChainFailUse { uses, definite, path, is_ref, pointee_value }, line_number);
-            },
+            ExternalEvent::OwnerDropAtReassign { ro, .. }
+            | ExternalEvent::ManuallyDropByHand { ro, .. }
+            | ExternalEvent::TemporaryDrop { ro, .. }
+            | ExternalEvent::LoopIteratorDrop { ro, .. }
+            | ExternalEvent::LoopMaybeInit { ro, .. }
+            | ExternalEvent::LoopExitKept { ro, .. }
+            | ExternalEvent::LoopExitMove { ro, .. }
+            | ExternalEvent::OwnerDropIfTryReturns { ro, .. }
+            | ExternalEvent::OwnerDropUnlessReturned { ro, .. }
+            | ExternalEvent::TupleTempDrop { ro, .. }
+            | ExternalEvent::OrAltMove { ro, .. }
+            | ExternalEvent::ChainFailAssign { ro, .. }
+            | ExternalEvent::TiedParamNote { ro, .. }
+            | ExternalEvent::ReslicedInPlace { ro, .. }
+            | ExternalEvent::AssignmentJoin { ro, .. }
+            | ExternalEvent::DeadElseNote { ro, .. }
+            | ExternalEvent::PassRestDrop { ro, .. }
+            | ExternalEvent::DeadLoanNote { ro, .. }
+            | ExternalEvent::ChainFailUse { ro, .. } => self.register_rap(&ro),
         }
     }
-}
-/// A value that holds a borrow without being a reference (`let it =
-/// r.iter_mut();`) whose borrow is a mutable one: its column drew a
-/// mutable borrow. Its end then says "mutable" too (#1152).
-///
-/// So does a shared reference whose value came last from a mutable
-/// borrow (`let r2 = id(r);` with `r = downgrade(&mut s)`, #1510): its
-/// column drew "made from a mutable borrow", and the end that gives
-/// nothing back (another reference still holds the loan) ended it as an
-/// immutable one.
-impl VisualizationData {
-    fn holder_end_is_mutable(&self, id: usize, rap: &ResourceAccessPoint) -> bool {
-        let history = self.timelines.get(rap.hash()).map_or(&[][..], |t| t.history.as_slice());
-        holder_end_is_mutable(self, id, rap, history, usize::MAX)
-    }
-}
-
-fn holder_end_is_mutable(vd: &VisualizationData, id: usize, rap: &ResourceAccessPoint, history: &[(usize, Event)], line: usize) -> bool {
-    vd.row_layout.holder_end_mutability.get(&id).copied()
-        .unwrap_or_else(|| rap.is_mutref() || history_holds_mut_borrow(vd, history, rap, line, 4))
-}
-
-/// Whether `ro` holds a mutable borrow as of line `by`. A copy of another
-/// reference (`h.r = r4;`, `let Holder { r: r4, .. } = h;` with h.r from
-/// `holder(downgrade(&mut s4))`) holds that reference's loan, so its kind
-/// is the source's as of the copy (the checker's rule, #1521); `depth`
-/// bounds the walk along copies.
-fn holds_mut_borrow_by(vd: &VisualizationData, ro: &ResourceAccessPoint, by: usize, depth: usize) -> bool {
-    let Some(t) = vd.timelines.get(ro.hash()) else { return false };
-    history_holds_mut_borrow(vd, &t.history, ro, by, depth)
-}
-
-/// `holds_mut_borrow_by` with `ro`'s events so far in `history`: a
-/// reference declared in an arm has its events collected there before
-/// they reach its column (`append_decl_branch_events`), so its end,
-/// collected with them, can't look at the column (#1571).
-fn history_holds_mut_borrow(vd: &VisualizationData, history: &[(usize, Event)], ro: &ResourceAccessPoint, by: usize, depth: usize) -> bool {
-    if ro.is_ref() {
-        // (A copy of another reference re-points it; a call's result
-        // copied in, `n` in `if let Some(n) = Some(id(r))`, comes with the
-        // borrow drawn into it.)
-        let from_column = |f: &ResourceTy| f.extract_rap().is_some_and(|r| !r.is_fn());
-        return history.iter().rev()
-            .filter(|(l, _)| *l <= by)
-            .find(|(_, e)| match e {
-                Event::MutableBorrow { .. } | Event::StaticBorrow { .. } | Event::Acquire { .. } => true,
-                Event::Copy { from, .. } => from_column(from),
-                _ => false,
-            })
-            .is_some_and(|(l, e)| match e {
-                Event::MutableBorrow { .. } => true,
-                Event::Copy { from, .. } => depth > 0 && from.extract_rap()
-                    .is_some_and(|src| src.hash() != ro.hash() && holds_mut_borrow_by(vd, src, *l, depth - 1)),
-                _ => false,
-            });
-    }
-    ro.holds_borrow() && history.iter().any(|(_, e)| matches!(e, Event::MutableBorrow { .. }))
 }

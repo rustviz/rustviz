@@ -33,7 +33,7 @@ pub(crate) struct TeachingEffects {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CaptureWrite { Value, Reference, ThroughValue }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum GuardEffect { Write, Drop, ConditionalDrop }
 
 /// A unique reaching definition, stopping at merges and writes to the slot.
@@ -236,7 +236,9 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         }
     }
     // Associate each standard RefCell::borrow_mut result with its receiver by
-    // typed MIR operands. Its drop comes from the ElaborateDrops-backed facts.
+    // typed MIR operands, keyed by `(destination.local, call_location)` so a
+    // local overwritten by a second `borrow_mut()` keeps both guards (CR42).
+    // Its drop comes from the ElaborateDrops-backed facts.
     let mut guards = BTreeMap::new();
     for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup) {
         let TerminatorKind::Call { func, args, destination, .. } = &data.terminator().kind else { continue };
@@ -249,7 +251,7 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         let Some(arg) = args.first().and_then(|a| a.node.place()) else { continue };
         let at = body.terminator_loc(bb);
         if let Some(column) = receiver_column(tcx, body, &names, at, arg, true) {
-            guards.insert(destination.local, (at, column));
+            guards.insert((destination.local, at), column);
         }
     }
     for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup) {
@@ -259,8 +261,9 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         let at = body.terminator_loc(bb);
         let Some(arg) = args.first().and_then(|a| a.node.place()) else { continue };
         let Some((borrow, guard)) = super::call_wording::operand_borrow(body, at, arg) else { continue };
-        let Some((created, column)) = guards.get(&guard.local) else { continue };
-        if guard.as_local().is_none() || definition(body, borrow, guard) != Some(*created) { continue; }
+        if guard.as_local().is_none() { continue; }
+        let Some(created) = definition(body, borrow, guard) else { continue };
+        let Some(column) = guards.get(&(guard.local, created)) else { continue };
         for (wb, block) in body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup) {
             for (i, stmt) in block.statements.iter().enumerate() {
                 let StatementKind::Assign(a) = &stmt.kind else { continue };
@@ -275,11 +278,11 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
         for ev in &r.facts {
             if ev.drop_route == DropRoute::Unwind { continue; }
             let Fact::TempDrop { place, remainder, early_exit, .. } = &ev.fact else { continue };
-            let Some((created, column)) = guards.get(&place.local) else { continue };
             if !place.projection.is_empty() || remainder.value == TempValue::Empty { continue; }
-            // A later definition could be a different guard. Require the same
+            // A later definition could be a different guard. Require the exact
             // reaching constructor at the destructor's original MIR location.
-            if definition(body, ev.occurrence.at, Place::from(place.local)) != Some(*created) { continue; }
+            let Some(created) = definition(body, ev.occurrence.at, Place::from(place.local)) else { continue };
+            let Some(column) = guards.get(&(place.local, created)) else { continue };
             let how = if remainder.value == TempValue::Conditional { GuardEffect::ConditionalDrop } else { GuardEffect::Drop };
             out.guards.insert((column.clone(), early_exit.unwrap_or(r.line), how));
             out.guard_drops.insert(ev.occurrence.at, (column.clone(), early_exit.unwrap_or(r.line)));

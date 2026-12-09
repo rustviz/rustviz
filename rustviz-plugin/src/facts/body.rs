@@ -801,22 +801,6 @@ impl BodyFacts {
     }
 }
 
-/// A staged operand is destroyed on the early-return edge of `?` when
-/// the residual conversion dominates the drop of that exact MIR temporary.
-pub(crate) fn staged_residual_drop<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, assignment: Location) -> Option<StagedDrop> {
-    let st = body.basic_blocks[assignment.block].statements.get(assignment.statement_index)?;
-    let StatementKind::Assign(a) = &st.kind else { return None };
-    let drops = facts.rows.iter().flat_map(|row| &row.facts).any(|event| {
-        event.drop_route != DropRoute::Unwind
-            && matches!(&event.fact, Fact::TempDrop { place, .. } if *place == PlaceId::new(tcx, a.0)) &&
-            preceding_call(body, event.occurrence.at, |f| is_residual_conversion(tcx, f)).is_some_and(|call|
-                !facts.skipped_residuals.contains(&body.source_info(call).span.with_parent(None))
-                    && !facts.skipped_closure_returns.contains_key(&call.block))
-    });
-    let env = TypingEnv::post_analysis(tcx, body.source.def_id());
-    drops.then(|| staged_drop_kind(tcx, a.0.ty(&body.local_decls, tcx).ty, env))
-}
-
 /// A MIR Drop of the whole value can dispatch to a variant with no drop
 /// glue. Use the instantiated place type to describe what it can drop.
 fn staged_drop_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: TypingEnv<'tcx>) -> StagedDrop {
@@ -2653,16 +2637,21 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let borrows = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set);
     let mut inscope = borrows.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
     let mut short_call_borrows = BTreeSet::new();
+    let mut kept_call_borrows = BTreeSet::new();
     let mut other_sites = BTreeSet::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         let term = data.terminator();
         let TerminatorKind::Call { args, target: Some(target), .. } = &term.kind else { continue };
+        let call_loc = body.terminator_loc(bb);
         inscope.seek_before_primary_effect(Location { block: *target, statement_index: 0 });
         for (i, arg) in args.iter().enumerate() {
             if arg.node.ty(&body.local_decls, tcx).ref_mutability() != Some(rustc_hir::Mutability::Mut) { continue; }
-            let issue = arg.node.place().and_then(|p| super::call_wording::operand_borrow(body, body.terminator_loc(bb), p));
-            let short = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc))
-                .is_some_and(|idx| !inscope.get().contains(BorrowIndex::from_usize(idx)));
+            let issue = arg.node.place().and_then(|p| super::call_wording::operand_borrow(body, call_loc, p));
+            let borrow_idx = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc));
+            let short = borrow_idx.is_some_and(|idx| !inscope.get().contains(BorrowIndex::from_usize(idx)));
+            if borrow_idx.is_some_and(|idx| inscope.get().contains(BorrowIndex::from_usize(idx))) {
+                kept_call_borrows.insert((call_loc, i));
+            }
             let site = (term.source_info.span.with_parent(None), i);
             if short {
                 short_call_borrows.insert(site);
@@ -10762,6 +10751,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         residual_drops,
         skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),
         short_call_borrows,
+        kept_call_borrows,
         drop_holders,
         reassign_drop_loans,
         drop_moves,

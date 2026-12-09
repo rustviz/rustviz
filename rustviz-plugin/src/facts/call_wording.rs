@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReferenceArgument {
-    ByValue { mutable: bool, through: bool, reads: bool },
     Replace,
     Swap,
     Take,
@@ -30,48 +29,6 @@ pub(crate) fn mem_operation(tcx: TyCtxt<'_>, def: rustc_hir::def_id::DefId) -> O
     } else {
         None
     }
-}
-
-/// Use the definition's parameter type before substituting the call's
-/// type arguments. A reference-typed operand can instantiate a by-value T.
-pub(crate) fn reference_argument<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    span: Span,
-    index: usize,
-) -> Option<(ReferenceArgument, Location)> {
-    use rustc_span::Symbol;
-    let (at, place) = call_operand(body, span, index)?;
-    let reference = place.ty(&body.local_decls, tcx).ty.ref_mutability()?;
-    let TerminatorKind::Call { func, .. } = &body[at.block].terminator().kind else { return None };
-    let (def, args) = func.const_fn_def()?;
-    let implementation = if tcx.trait_of_assoc(def).is_some() && !super::call_relationships::kind(tcx, Some(def)).is_callable() {
-        let args = tcx.erase_and_anonymize_regions(args);
-        rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, args)
-            .ok().flatten().map_or(def, |instance| instance.def_id())
-    } else {
-        def
-    };
-    let sig = tcx.fn_sig(implementation).instantiate_identity().skip_binder();
-    let param = sig.inputs().get(index)?;
-    let effect = if !param.is_ref() {
-        let through = operand_borrow(body, at, place).is_some_and(|(_, borrowed)| {
-            let borrowed = super::body::resolve_temp_deref(tcx, body, borrowed);
-            let local = &body.local_decls[borrowed.local];
-            !borrowed.projection.is_empty() && borrowed.projection.iter().all(|step| step == ProjectionElem::Deref)
-                && local.ty.is_ref() && local.is_user_variable()
-        });
-        // The standard str search reads the text of its string pattern.
-        // A generic parameter alone gives no such proof.
-        let reads = index == 1 && tcx.item_name(def) == Symbol::intern("contains")
-            && tcx.inherent_impl_of_assoc(def).is_some_and(|imp| tcx.type_of(imp).instantiate_identity().skip_norm_wip().is_str())
-            && place.ty(&body.local_decls, tcx).ty.builtin_deref(true).is_some_and(|ty|
-                ty.is_str() || ty.ty_adt_def().is_some_and(|adt| tcx.is_lang_item(adt.did(), rustc_hir::LangItem::String)));
-        ReferenceArgument::ByValue { mutable: reference.is_mut(), through, reads }
-    } else {
-        mem_operation(tcx, def).filter(|op| index == 0 || *op == ReferenceArgument::Swap && index == 1)?
-    };
-    Some((effect, at))
 }
 
 /// The call's operand, before any renderer column mapping. A nested call

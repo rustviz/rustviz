@@ -1681,11 +1681,9 @@ pub(crate) fn with_approx_notes(title: String, notes: &[DotNote]) -> String {
 /// Mutable view of one pending dot for [`apply_approx_notes`].
 pub(crate) trait ApproxDot {
     fn hash(&self) -> u64;
-    fn x(&self) -> i64;
     fn row(&self) -> usize;
     fn is_event(&self) -> bool;
     fn events(&self) -> &[&'static str];
-    fn operation_ids(&self) -> &[usize];
     fn projected_access(&self) -> bool;
     fn push_note(&mut self, note: DotNote);
     fn mark_never_initialized(&mut self);
@@ -1718,37 +1716,6 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
         }
     };
     for note in notes {
-        let ApproxNote::Loop { head, pass: (lo, hi), head_cols, locals, nested, text } = note else {
-            continue;
-        };
-        let mut best: Option<(usize, i64, usize)> = None;
-        for (hash, col) in &by_col {
-            if !locals.contains(hash) && !col.iter().any(|(l, _)| l < head) {
-                continue;
-            }
-            for &(line, i) in col {
-                let in_pass = (*lo..=*hi).contains(&line) || (line == *head && head_cols.contains(hash));
-                if !in_pass || nested.iter().any(|(h, e)| (*h..=*e).contains(&line)) {
-                    continue;
-                }
-                let key = (dots[i].row(), dots[i].x(), i);
-                if best.is_none_or(|b| key < b) {
-                    best = Some(key);
-                }
-            }
-        }
-        if let Some((.., i)) = best {
-            add(dots, vec![i], DotNote::Loop(text.clone()));
-        }
-    }
-    for note in notes {
-        if let ApproxNote::Operation { hash, id, text, .. } = note {
-            for dot in dots.iter_mut() {
-                if dot.hash() == *hash && dot.operation_ids().contains(id) {
-                    dot.push_note(DotNote::Other(text.clone()));
-                }
-            }
-        }
         if let ApproxNote::UnreachedValue { hash } = note {
             for dot in dots.iter_mut() {
                 if dot.hash() == *hash {
@@ -1756,7 +1723,7 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
                 }
             }
         }
-        if let ApproxNote::UnreachedTransfer { scope_ends, .. } = note {
+        if let ApproxNote::UnreachedTransfer { scope_ends } = note {
             for (hash, end) in scope_ends {
                 if let Some(col) = by_col.get(hash) {
                     add(dots, first_in(col, *end, *end), DotNote::UnreachedScopeExit);
