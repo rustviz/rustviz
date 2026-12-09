@@ -2983,17 +2983,22 @@ impl SiteLayout {
             for (arm, (x, sub)) in branch.arms.iter().zip(xs.into_iter().zip(&node.arms)) {
                 let label = arm_lane(lane, key, arm.index);
                 self.x.insert(label.clone(), x as f64);
+                // (An arm whose path leaves the branch never reaches the
+                // join: its column goes on past the join's row.)
+                let leaves = arm.leaves_branch() || join.is_none();
                 let (column_top, column_bottom) = match (fork, join) {
                     (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (Some(fork + SLANT), Some(join - SLANT)),
+                    // (geo7a, D47/D48: an arm that leaves on its fork's own row,
+                    // `if c { return s; }` on one line, slants down from the fork
+                    // to its exit as a `?`'s arm does: its exit is a point below
+                    // the fork, never level with the join the other arm meets.)
+                    (Some(fork), Some(_)) if arm.leaves_branch() => (Some(fork + SLANT), before),
                     (Some(fork), Some(join)) => (Some((fork + join) / 2), Some((fork + join) / 2)),
                     (Some(fork), None) => (Some(fork + SLANT), before),
                     _ => (after, before),
                 };
                 if let Some(t) = column_top { self.top.insert(label.clone(), t); }
                 if let Some(b) = column_bottom { self.bottom.insert(label.clone(), b); }
-                // (An arm whose path leaves the branch never reaches the
-                // join: its column goes on past the join's row.)
-                let leaves = arm.leaves_branch() || join.is_none();
                 if leaves { self.open.insert(label.clone()); }
                 self.place(plan, &label, &sub.nested, (column_top, if leaves { before } else { column_bottom }), y);
             }

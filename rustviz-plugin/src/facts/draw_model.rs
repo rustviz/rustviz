@@ -4221,6 +4221,25 @@ pub(crate) fn plan_branches(
         let exit_departs = arms.iter().any(|&i| boundaries.iter().any(|b| leg_arm_list(&b.leg).last() == Some(&(key.clone(), i))
             && (exit_drops(b) || boundaries.iter().any(|x| x.structure == "fn_exit" && x.leg == b.leg && x.row == b.row && leaves(x, &key))
                 && b.effects.iter().any(|e| matches!(e, EffectKind::Drop | EffectKind::Move)))));
+        // (And a path that doesn't leave goes on past the fork's row holding a
+        // value: with none, `return if c { s } else { t };`, the place's line
+        // ends on that row whichever arm runs, and nothing is divided.)
+        // (Only a path from the leg the branch leaves: past an enclosing arm
+        // that returns too, `if c { return if b { p } else { q }; }`, the
+        // place's paths beside the enclosing branch don't go on from this one.)
+        let branch_parent = legs.keys().find_map(|l| {
+            let arms = leg_arm_list(l);
+            let at = arms.iter().position(|(b, _)| *b == key)?;
+            Some(Leg(arms[..at].to_vec()))
+        }).unwrap_or_default();
+        // (Nor where the arm that goes on acts on the place on that row too,
+        // `let Some(t) = opt else { return; };`'s move out of opt: its effect
+        // would sit on a level stub, not on the line that goes on.)
+        let on_row_acts = boundaries.iter().any(|b| !structural(b) && b.structure != "fn_exit" && Some(b.row) == fork && !b.effects.is_empty()
+            && leg_arm_list(&b.leg).iter().any(|(br, i)| *br == key && !leaving(*i) && !departures.contains(&(key.clone(), *i))));
+        let continues_past = fork.is_some_and(|f| legs.iter().any(|(leg, ivs)| leg.starts_with(&branch_parent) && !leg_arm_list(leg).iter()
+            .any(|(b, i)| *b == key && (leaving(*i) || departures.contains(&(key.clone(), *i))))
+            && ivs.iter().any(|iv| iv.to > f + 1 && live_value(&iv.state))));
         let acts_in = departs || boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
             && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || attached(b)
                 || moved_with_parent(b) && arms_seen > 1 || exit_drops(b)));
@@ -4286,7 +4305,7 @@ pub(crate) fn plan_branches(
             // on the fork's own row, `if c { return s; }` on one line or a `?`
             // whose branch joins on its row, still divides it: the exit's
             // lane is a stub on that row, as a `?`'s is.)
-            else if fork == join && !arms_after && !(departs || exit_departs) { (false, "no rows for its arms") }
+            else if fork == join && !arms_after && !((departs || exit_departs) && arms.iter().any(|&i| leaving(i) && arm_cells.get(&(key.clone(), i)).is_none_or(|(_, exit)| exit.is_none())) && continues_past && !on_row_acts) { (false, "no rows for its arms") }
             // (lfN: by the branch as well as by its join's row, which another
             // branch's join can share: a `?` inside a loop ends on the
             // loop's closing row.)
@@ -13034,7 +13053,10 @@ impl BodyModel {
                     .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
                 // (geo7a, D48: the exit's path drops the place, which holds a
                 // value there: its arm departs in another state.)
-                let exit_drops = exit_at.is_some_and(|at| Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.exit_drops.contains(&(at, l))));
+                // (Not a compiler temporary's column: its samples in the arms
+                // are on the leg the branch leaves, so lanes of its own would be
+                // drawn empty; see the geo7a report.)
+                let exit_drops = column.synthetic.is_none() && exit_at.is_some_and(|at| Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.exit_drops.contains(&(at, l))));
                 boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, call, never_returns,
                     exit_drops, sites: vec![site], ..Default::default() });
             }
@@ -13132,7 +13154,7 @@ impl BodyModel {
             // departs with the place dropped, though no sample of the place's
             // runs in the branch.)
             let has_value = |point: &SegmentPoint| table.row_plan_cell(function, column, *point).is_some_and(|c| Drawn::of(c.cell).has_value());
-            let exit_drops = |arm: &SourceArm| terminals.iter().any(|(_, leg, point)| leg.contains(arm)
+            let exit_drops = |arm: &SourceArm| column.synthetic.is_none() && terminals.iter().any(|(_, leg, point)| leg.contains(arm)
                 && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.exit_drops.contains(&(at, l)))) && has_value(point));
             if exits.iter().all(Option::is_none) && !boundary_legs.iter().any(|leg| leg.contains(branch)) && !arms.iter().any(exit_drops) { continue; }
             // (A variable declared before the branch and assigned in some
