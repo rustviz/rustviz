@@ -8130,7 +8130,13 @@ fn stroke_cell<'a>(
     let moved_inside = body.branches.iter().filter(|(key, (fork, join))| {
         let (Some(fork), Some(join)) = (*fork, *join) else { return false };
         fork <= row && row < join && !leg_arms(leg).iter().any(|(b, _)| b == *key)
-            && parts.iter().any(|p| p.boundaries.iter().any(|o| o.row > fork && o.row < join && o.row <= row && o.effects.contains(&Fx::Move)))
+            && parts.iter().any(|p| p.boundaries.iter().any(|o| o.row > fork && o.row < join && o.row <= row && o.effects.contains(&Fx::Move)
+                // (A move in a conditional nested in this one is that one's:
+                // this join would add the outer paths' states to it.)
+                && !body.branches.values().any(|(f2, j2)| f2.zip(*j2).is_some_and(|(f2, j2)| f2 > fork && j2 <= join && f2 <= o.row && o.row < j2))))
+            // (Not where an arm still moves a part further down: the join
+            // would state that move before it runs.)
+            && !parts.iter().any(|p| p.boundaries.iter().any(|o| o.row > row && o.row < join && o.effects.contains(&Fx::Move)))
     })
         .filter_map(|(key, _)| body.branch_hirs.get(key))
         .find_map(|&branch| table.row_plan_join(body.function, col, branch).filter(|&o| matches_state(o)));
