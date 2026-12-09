@@ -9,7 +9,7 @@
 
 use super::statement::{
     and_list, no_period, render_clauses, render_qualifiers_head, upper_first_plain, Clause,
-    ClauseTag, PathQualifier, Statement, StmtKind,
+    ClauseTag, PathQualifier, Seg, Statement, StmtKind, StmtTokens,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,15 +18,15 @@ fn norm_body(stmt: &Statement) -> String { upper_first_plain(no_period(&stmt.ren
 
 #[cfg(test)]
 pub(crate) fn consolidate(notes: Vec<Statement>) -> Vec<String> {
-    consolidate_tagged(notes).into_iter().map(|(line, _)| line).collect()
+    consolidate_tagged(notes).0
 }
 
-/// S5: `consolidate`, with the tokens (`StmtTokens`) of every statement each
-/// line comes from: a statement merged into another, or subsumed by it,
-/// is stated by that one's line.
-pub(crate) fn consolidate_tagged(mut notes: Vec<Statement>) -> Vec<(String, Vec<String>)> {
+/// S5: `consolidate`, with each kept clause as a `Seg`: the tokens
+/// (`StmtTokens`) it carries, and those of any statement it subsumed or
+/// whose words it took over.
+pub(crate) fn consolidate_tagged(mut notes: Vec<Statement>) -> (Vec<String>, Vec<Seg>) {
     notes.retain(|n| n.clauses.iter().any(|c| !c.text.trim().is_empty()));
-    if notes.is_empty() { return Vec::new(); }
+    if notes.is_empty() { return (Vec::new(), Vec::new()); }
     let before = notes.len();
     subsume(&mut notes);
     join_element_copies(&mut notes);
@@ -35,17 +35,35 @@ pub(crate) fn consolidate_tagged(mut notes: Vec<Statement>) -> Vec<(String, Vec<
     collapse_roles(&mut notes);
     if before > 1 && notes.len() == 1 && notes[0].bullet { notes[0].bullet = false; }
     // (bkfix2 5, Book c10_01 item@L6: hoist a shared single path lead-in.)
+    let segs: Vec<Seg> = notes.iter().flat_map(|n| {
+        let qualifier = if n.qualifiers.is_empty() { String::new() } else { render_qualifiers_head(&n.qualifiers) };
+        n.clauses.iter().map(move |c| {
+            let mut tokens = c.tokens.clone();
+            tokens.absorb(&n.tokens);
+            Seg { tokens: tokens.0, qualifier: qualifier.clone(), text: c.text.clone() }
+        })
+    }).collect();
     let hoist = notes.len() > 1 && notes.iter().all(|n| n.bullet && !n.suffix_qualifier && !n.qualifiers.is_empty() && n.qualifier_key() == notes[0].qualifier_key());
     let lead = hoist.then(|| {
         let head = render_qualifiers_head(&notes[0].qualifiers);
         for n in &mut notes { n.qualifiers.clear(); }
         format!("{head}:")
     });
-    lead.map(|l| (l, Vec::new())).into_iter().chain(notes.iter().map(|n| (n.render_line(), n.tokens.0.clone()))).collect()
+    (lead.into_iter().chain(notes.iter().map(Statement::render_line)).collect(), segs)
 }
 
-/// S5: `from`'s tokens go to `into` (merged into it, or subsumed by it).
+/// S5: `from` is subsumed by `into`, which states what `from` did: its
+/// clauses' tokens and its own go to `into` (each of `into`'s clauses).
 fn absorb(notes: &mut [Statement], into: usize, from: usize) {
+    if into == from { return; }
+    let mut t = notes[from].tokens.clone();
+    for c in &notes[from].clauses { t.absorb(&c.tokens); }
+    notes[into].tokens.absorb(&t);
+}
+
+/// S5: `from`'s clauses moved into `into` with their tokens; what `from`
+/// had subsumed goes with them.
+fn absorb_subsumed(notes: &mut [Statement], into: usize, from: usize) {
     if into == from { return; }
     let t = notes[from].tokens.clone();
     notes[into].tokens.absorb(&t);
@@ -68,7 +86,7 @@ fn join_stmts(notes: &mut [Statement], gone: &mut [bool], keep: usize, other: us
     let mut merged = notes[first].clauses.clone();
     merged.extend(notes[second].clauses.clone());
     notes[keep].clauses = merged;
-    absorb(notes, keep, other);
+    absorb_subsumed(notes, keep, other);
     gone[other] = true;
 }
 
@@ -151,8 +169,9 @@ fn subsume(notes: &mut Vec<Statement>) {
         if let Some(j) = find_same(notes, &gone, i, &key, &|s| matches!(&s.kind, StmtKind::RefPassedToCaller { holder: h, .. } if *h == holder)) {
             let StmtKind::RefPassedToCaller { tail, .. } = &notes[j].kind else { unreachable!() };
             let head = upper_first_plain(no_period(&render_clauses(&notes[i].clauses)));
-            notes[i].clauses = vec![Clause::new(format!("{head}; {}.", no_period(tail)))];
-            absorb(notes, i, j);
+            let made = Clause::made_from(format!("{head}; {}.", no_period(tail)), notes[i].clauses.iter().chain(&notes[j].clauses));
+            notes[i].clauses = vec![made];
+            absorb_subsumed(notes, i, j);
             gone[j] = true;
         }
     }
@@ -205,8 +224,9 @@ fn subsume(notes: &mut Vec<Statement>) {
         if let Some(j) = find_same(notes, &gone, i, &key, &|s| s.clauses.len() == 1 && matches!(&s.kind, StmtKind::WriteThroughRef { holder: h, .. } if *h == holder)) {
             let StmtKind::WriteThroughRef { lead, tail, .. } = &notes[j].kind else { unreachable!() };
             let subject = if lead.is_empty() { upper_first_plain(&target_html) } else { target_html };
-            notes[j].clauses = vec![Clause::new(format!("{lead}{subject}{tail}."))];
-            absorb(notes, j, i);
+            let made = Clause::made_from(format!("{lead}{subject}{tail}."), notes[j].clauses.iter().chain(&notes[i].clauses));
+            notes[j].clauses = vec![made];
+            absorb_subsumed(notes, j, i);
             gone[i] = true;
         }
     }
@@ -231,9 +251,9 @@ fn join_element_copies(notes: &mut Vec<Statement>) {
         }
         if sources.len() >= 3 {
             let items: Vec<_> = sources.iter().enumerate().map(|(k, s)| format!("{s} to element {} of {to_html}", start + k)).collect();
-            notes[i].clauses = vec![Clause::new(format!("Copy from {}.", and_list(&items)))];
+            notes[i].clauses = vec![Clause::made_from(format!("Copy from {}.", and_list(&items)), notes[i..j].iter().flat_map(|n| &n.clauses))];
             notes[i].kind = StmtKind::Plain;
-            for k in i + 1..j { absorb(notes, i, k); }
+            for k in i + 1..j { absorb_subsumed(notes, i, k); }
             notes.drain(i + 1..j);
         }
         i += 1;
@@ -247,8 +267,8 @@ fn drop_repeated_sentences(notes: &mut Vec<Statement>) {
     let everywhere: Vec<(String, usize)> = notes.iter().enumerate().filter(|(_, n)| n.qualifiers.is_empty())
         .flat_map(|(i, n)| n.clauses.iter().map(move |c| (norm_clause(&c.text), i))).collect();
     let said_everywhere = |n: &str| everywhere.iter().find(|(t, _)| t == n).map(|(_, i)| *i);
-    // (S5: a note left with no clause is stated by the note that said them.)
-    let mut by: Vec<Option<usize>> = vec![None; notes.len()];
+    // (S5: a dropped clause is stated by the note that said it.)
+    let mut by: Vec<(usize, usize, StmtTokens)> = Vec::new();
 
     for (i, note) in notes.iter_mut().enumerate() {
         let (key, arms, test) = (note.qualifier_key(), arms_only(note), chain_test_only(note));
@@ -259,15 +279,18 @@ fn drop_repeated_sentences(notes: &mut Vec<Statement>) {
                 else if payload_gone.is_some() && matches!(clause.tag, ClauseTag::NoResourceDropped | ClauseTag::NoValueInsideRemains) { payload_gone }
                 else if moved_payload.is_some() && (clause.tag == ClauseTag::ValueInsideMovedOut || nothing_dropped.is_some() && clause.tag == ClauseTag::NoValueInsideRemains) { moved_payload }
                 else { said.iter().find(|(k, t, _)| (k.is_empty() && arms || *k == key) && *t == n).map(|(_, _, j)| *j) };
-            if let Some(j) = covered { by[i] = by[i].or(Some(j)); continue; }
+            if let Some(j) = covered { if j != i { by.push((i, j, clause.tokens.clone())); } continue; }
             said.push((key.clone(), n, i));
             kept.push(clause);
         }
         note.clauses = kept;
     }
-    for i in 0..notes.len() {
-        if let Some(j) = by[i].filter(|_| !notes[i].clauses.iter().any(|c| !c.text.trim().is_empty())) { absorb(notes, j, i); }
-    }
+    // (A note left with no clause: what it had subsumed goes there too.)
+    let emptied: Vec<(usize, StmtTokens)> = notes.iter().enumerate()
+        .filter(|(_, n)| !n.clauses.iter().any(|c| !c.text.trim().is_empty()))
+        .filter_map(|(i, n)| by.iter().find(|(from, _, _)| *from == i).map(|(_, j, _)| (*j, n.tokens.clone()))).collect();
+    for (_, j, t) in by { notes[j].tokens.absorb(&t); }
+    for (j, t) in emptied { notes[j].tokens.absorb(&t); }
     notes.retain(|n| n.clauses.iter().any(|c| !c.text.trim().is_empty()));
 }
 
@@ -286,12 +309,19 @@ fn merge_paths(notes: &mut Vec<Statement>) {
             || arms_only(p) && arms_only(&note)
             || guard_edge(p, &note).is_some() || guard_edge(&note, p).is_some()
         )) {
+            // (S5: the same body on another path: clause for clause, what
+            // the merged note's clauses stated.)
             prev.tokens.absorb(&note.tokens);
+            if prev.clauses.len() == note.clauses.len() {
+                for (p, n) in prev.clauses.iter_mut().zip(&note.clauses) { p.tokens.absorb(&n.tokens); }
+            } else {
+                for n in &note.clauses { prev.tokens.absorb(&n.tokens); }
+            }
             if let Some(test) = guard_edge(prev, &note).or_else(|| guard_edge(&note, prev)) {
                 prev.qualifiers.clear();
                 prev.suffix_qualifier = false;
                 let base = no_period(&render_clauses(&prev.clauses)).to_owned();
-                prev.clauses = vec![Clause::new(format!("{base} on either path out of the guard {test}."))];
+                prev.clauses = vec![Clause::made_from(format!("{base} on either path out of the guard {test}."), prev.clauses.iter())];
                 continue;
             }
             if prev.qualifier_key() != note.qualifier_key() && prev.suffix_qualifier {
@@ -372,7 +402,7 @@ fn collapse_roles(notes: &mut Vec<Statement>) {
             if !last.text.trim_end().ends_with(['.', '?', '!']) { last.text = format!("{}.", last.text.trim_end()); }
         }
         notes[first].clauses = combined;
-        for &m in &members { if m != first { gone[m] = true; absorb(notes, first, m); } }
+        for &m in &members { if m != first { gone[m] = true; absorb_subsumed(notes, first, m); } }
     }
     let mut k = 0;
     notes.retain(|_| { let keep = !gone[k]; k += 1; keep });

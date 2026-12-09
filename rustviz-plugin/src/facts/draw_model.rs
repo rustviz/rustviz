@@ -3177,6 +3177,10 @@ impl BodyId {
     pub(crate) fn new(def: rustc_hir::def_id::DefId, label: String) -> Self { Self { def, label } }
 
     fn key(&self) -> (u32, u32) { (self.def.krate.as_u32(), self.def.index.as_u32()) }
+
+    /// S5: the body's def index, the prefix of its statement tags
+    /// (`sites::effect_stmt`).
+    pub(crate) fn def_index(&self) -> u32 { self.def.index.as_u32() }
 }
 
 impl PartialEq for BodyId {

@@ -327,6 +327,19 @@ impl SiteArena {
     }
 }
 
+/// S5: an effect as the contract check finds it in the SVG's
+/// `data-rv-stmt` and in its census item (`stmt`): its body's def index and
+/// its `effect_token`.
+pub(crate) fn effect_stmt(id: &EffectId) -> String {
+    body_stmt(id.body.def_index(), &effect_token(id))
+}
+
+/// S5: a census token of a body with no fact effect (`param:x`, `wild:1`),
+/// tagged with that body's def index.
+pub(crate) fn body_stmt(def_index: u32, token: &str) -> String {
+    format!("{def_index}#{token}")
+}
+
 /// An `EffectId` as an attribute token, without its body (the mark's
 /// column names the body): `{role}@{location}[~{successor}][^{exit}]/{slot}`,
 /// e.g. `Move@bb3[4]/_2` or `BorrowEnd@bb5[0]~bb6[0]/loan3`.

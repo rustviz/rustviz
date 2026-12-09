@@ -83,21 +83,22 @@ pub struct Rv {
 /// writes none.
 pub const IDENTITY_ATTRS: [&str; 9] = ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt"];
 
-/// S5 (`RV3_CONTRACT=1` only): adds statement tokens to an element's
-/// `data-rv-stmt` in a ready attribute string (a stroke's, whose notes are
-/// one line: one entry), creating it if absent.
-pub fn add_stmt_tokens(attrs: &mut String, tokens: &[String]) {
-    if tokens.is_empty() || !super::timeline_panel::single::contract::enabled() { return; }
+/// S5 (`RV3_CONTRACT=1` only): adds statement segments (`statement::Seg`)
+/// to an element's `data-rv-stmt` in a ready attribute string (a stroke's),
+/// creating it if absent.
+pub fn add_stmt_segs(attrs: &mut String, segs: &[super::statement::Seg]) {
+    let add = super::statement::stmt_attr(segs);
+    if add.is_empty() || !super::timeline_panel::single::contract::enabled() { return; }
     const KEY: &str = " data-rv-stmt=\"";
     match attrs.find(KEY) {
         Some(i) => {
             let start = i + KEY.len();
             let end = attrs[start..].find('"').map_or(attrs.len(), |j| start + j);
             let mut have: Vec<String> = attrs[start..end].split(' ').filter(|t| !t.is_empty()).map(str::to_owned).collect();
-            for t in tokens { let t = escape(&super::statement::stmt_token(t)); if !have.contains(&t) { have.push(t); } }
+            for t in add.split(' ').map(escape) { if !have.contains(&t) { have.push(t); } }
             attrs.replace_range(start..end, &have.join(" "));
         }
-        None => attrs.push_str(&format!("{KEY}{}\"", escape(&tokens.iter().map(|t| super::statement::stmt_token(t)).collect::<Vec<_>>().join(" ")))),
+        None => attrs.push_str(&format!("{KEY}{}\"", escape(&add))),
     }
 }
 
@@ -232,8 +233,8 @@ impl Rv {
     /// S5 (`RV3_CONTRACT=1` only): what each serialized tooltip line states
     /// (`statement::stmt_attr`), as `data-rv-stmt`, for the contract check.
     /// Nothing without contract recording, so the drawing is unchanged.
-    pub fn stmts(mut self, lines: &[Vec<String>]) -> Self {
-        let value = super::statement::stmt_attr(lines);
+    pub fn stmts(mut self, segs: &[super::statement::Seg]) -> Self {
+        let value = super::statement::stmt_attr(segs);
         if !value.is_empty() && super::timeline_panel::single::contract::enabled() {
             self.identity.push_str(&format!(" data-rv-stmt=\"{}\"", escape(&value)));
         }

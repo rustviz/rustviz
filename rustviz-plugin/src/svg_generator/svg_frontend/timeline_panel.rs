@@ -625,12 +625,17 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     let hidden = single::hidden_columns(visualization_data);
     let mut labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().filter(|(h, _)| !hidden.contains(h)).map(|(h, c)| (*h, c.clone())).collect();
     // (lfM, D62: a never-runs note whose function draws only these columns.)
+    // (S5: each note's statement segment, for the header's `data-rv-stmt`.)
+    let mut header_segs: BTreeMap<u64, Vec<super::statement::Seg>> = BTreeMap::new();
     for (hash, notes) in single::take_header_notes() {
         if let Some(column) = labelled.get_mut(&hash) {
-            for note in notes { column.title = format!("{}. {note}", column.title.trim_end_matches('.')); }
+            for (note, tokens) in notes {
+                column.title = format!("{}. {note}", column.title.trim_end_matches('.'));
+                header_segs.entry(hash).or_default().push(super::statement::Seg { tokens, qualifier: String::new(), text: note });
+            }
         }
     }
-    render_labels_string(&mut output, &labelled, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
+    render_labels_string(&mut output, &labelled, &header_segs, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
     let mut output_string = String::new();
     for (hash, (timelinepanel, member_timelinepanel)) in output {
@@ -978,6 +983,7 @@ fn header_rows_up(raised_headers: &HashSet<u64>, hash: u64) -> i64 {
 fn render_labels_string(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
+    header_segs: &BTreeMap<u64, Vec<super::statement::Seg>>,
     fn_start_lines: &HashMap<u64, usize>,
     raised_headers: &HashSet<u64>,
     registry: &Handlebars
@@ -1004,7 +1010,7 @@ fn render_labels_string(
             hash: hash.to_string(),
             name: column_data.name.clone(),
             title: super::statement::serialize_plain(&column_data.title),
-            rv: Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name).attrs(),
+            rv: Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name).stmts(header_segs.get(hash).map_or(&[][..], Vec::as_slice)).attrs(),
         };
 
         if column_data.is_ref {
@@ -1185,14 +1191,11 @@ pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<super::statement::
 /// row's statements that have no mark of their function there. (D46.4: a
 /// statement about another row, "At L<n>: …", is a sentence of its own;
 /// D58.1: so is one about a function that draws nothing, "Inside `f`: …".)
-/// S5: what a call's logo's notes state (`LogoNote::tokens`), as one
-/// `data-rv-stmt` entry: the logo's title is one line.
-fn logo_stmts(id: usize) -> Vec<Vec<String>> {
-    let mut tokens: Vec<String> = Vec::new();
-    ARROW_LOGO_NOTES.with(|t| for n in t.borrow().get(&id).into_iter().flatten() {
-        for tok in &n.tokens { if !tokens.contains(tok) { tokens.push(tok.clone()); } }
-    });
-    vec![tokens]
+/// S5: what a call's logo's notes state (`LogoNote::tokens`), each note
+/// its own segment.
+fn logo_stmts(id: usize) -> Vec<super::statement::Seg> {
+    ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).into_iter().flatten()
+        .map(|n| super::statement::Seg { tokens: n.tokens.clone(), qualifier: String::new(), text: n.text.clone() }).collect())
 }
 
 fn with_logo_notes(title: String, id: usize) -> String {

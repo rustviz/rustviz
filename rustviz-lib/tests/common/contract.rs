@@ -137,49 +137,98 @@ pub fn svg_homes(svg: &str) -> Vec<String> {
         .filter_map(|n| n.attribute("data-tooltip-text").map(clean)).collect()
 }
 
-/// S5: one serialized tooltip line and what it states: the effect tokens
-/// its `data-rv-stmt` entry gives it (`fn_line#token`), read from the final
-/// SVG after every merge, never from the plugin's own records.
+/// S5: one tagged statement of the final SVG: an element's `data-rv-stmt`
+/// segment (the effects a clause states, its path qualifier and its text)
+/// whose text is in that element's tooltip as the student reads it. A
+/// segment whose text isn't there states nothing.
 #[derive(Clone, Debug)]
 pub struct StmtLine {
     pub elem: String,
     pub var: String,
+    /// The column's own label where it has one (`data-rv-label`).
+    pub label: String,
     pub line: usize,
+    /// The qualifier and the clause, as the tooltip shows them.
     pub text: String,
     pub tokens: Vec<String>,
 }
 
-/// S5: every tagged tooltip line in the SVG (any element: dots, strokes,
-/// calls' logos and icons, notes). A dot's entries are one per `<br>` line;
-/// an element whose notes form one line (a stroke, a logo) has one entry
-/// for its whole text. A lead-in line ("On the If path:") qualifies the
-/// bullets after it and is read with each.
-pub fn svg_statements(svg: &str) -> Vec<StmtLine> {
-    let Ok(doc) = roxmltree::Document::parse(svg) else { return Vec::new() };
+/// A text as compared for containment: as the student reads it
+/// (`clean`, twice: a clause's own markup is escaped once more than the
+/// tooltip's), without code-span backticks, case or repeated periods.
+pub fn stmt_norm(text: &str) -> String {
+    let t = clean(&clean(text)).replace('`', "").to_lowercase();
+    let mut out = String::with_capacity(t.len());
+    for c in t.chars() { if !(c == '.' && out.ends_with('.')) { out.push(c); } }
+    out.trim().trim_end_matches('.').trim().to_owned()
+}
+
+/// A segment's text as its element's tooltip attribute reads once the SVG
+/// is parsed: a clause is written into the tooltip with its entities as they
+/// are (`Box&lt;i32&gt;`, `&lt;span…`), one level more escaped than the
+/// parsed attribute.
+pub fn seg_text_decoded(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+fn seg_decode(field: &str) -> String {
+    field.replace("%20", " ").replace("%2C", ",").replace("%3B", ";").replace("%7C", "|").replace("%25", "%")
+}
+
+/// S5: an element's `data-rv-stmt` segments: (tokens, qualifier, text).
+pub fn stmt_segments(attr: &str) -> Vec<(Vec<String>, String, String)> {
+    attr.split(' ').filter(|s| !s.is_empty()).filter_map(|seg| {
+        let mut parts = seg.splitn(3, ';');
+        let (tokens, qualifier, text) = (parts.next()?, parts.next()?, parts.next()?);
+        Some((tokens.split(',').filter(|t| !t.is_empty()).map(seg_decode).collect(), seg_decode(qualifier), seg_decode(text)))
+    }).collect()
+}
+
+/// S5: every tagged statement in the SVG whose texts are in its element's
+/// tooltip (any element: dots, strokes, calls' logos, headers, notes), and
+/// the number of segments whose texts aren't (they state nothing).
+pub fn svg_statements_checked(svg: &str) -> (Vec<StmtLine>, usize) {
+    let Ok(doc) = roxmltree::Document::parse(svg) else { return (Vec::new(), 0) };
     let mut out = Vec::new();
+    let mut absent = 0;
     for n in doc.descendants() {
         let (Some(raw), Some(stmt)) = (n.attribute("data-tooltip-text"), n.attribute("data-rv-stmt")) else { continue };
-        let entries: Vec<Vec<String>> = stmt.split('|').map(|e| e.split(' ').filter(|t| !t.is_empty()).map(str::to_owned).collect()).collect();
-        let lines: Vec<&str> = raw.split("<br>").collect();
+        let tip = stmt_norm(raw);
         let elem = n.attribute("data-rv-kind").unwrap_or("-").to_owned();
-        let var = n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or("").to_owned();
+        // (The column as the census names it, `data-rv-var`: a dot's own
+        // column is the subject of its sentences.)
+        let var = n.attribute("data-rv-var").unwrap_or("").to_owned();
+        let label = n.attribute("data-rv-label").unwrap_or("").to_owned();
         let line = n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0);
-        let mut push = |text: String, tokens: Vec<String>| if !tokens.is_empty() {
-            out.push(StmtLine { elem: elem.clone(), var: var.clone(), line, text, tokens });
-        };
-        if entries.len() == lines.len() {
-            let lead = (lines.len() > 1 && entries[0].is_empty() && clean(lines[0]).ends_with(':')).then(|| clean(lines[0]));
-            for (l, tokens) in lines.iter().zip(entries) {
-                let text = clean(l);
-                push(match &lead { Some(h) if *h != text => format!("{h} {text}"), _ => text }, tokens);
-            }
-        } else {
-            // (One entry for the element's whole text; any other count is
-            // read the same way, every entry's tokens on the whole text.)
-            push(clean(raw), entries.into_iter().flatten().collect());
+        for (tokens, qualifier, text) in stmt_segments(stmt) {
+            let (text, qualifier) = (seg_text_decoded(&text), seg_text_decoded(&qualifier));
+            let shown = |t: &str| { let t = stmt_norm(t); t.is_empty() || tip.contains(&t) };
+            if !shown(&text) { absent += 1; continue; }
+            // (A qualifier the tooltip words otherwise, a suffix "(on the
+            // path where …)" or a hoisted lead-in it shares, isn't read.)
+            let qualifier = if shown(&qualifier) { qualifier } else { String::new() };
+            // (Read as the tooltip's own text is, `clean` once: generics such
+            // as `Vec<_>` and comparisons such as `a < b` stay.)
+            let text = if qualifier.is_empty() { clean(&text) } else { format!("{}: {}", clean(&qualifier), clean(&text)) };
+            out.push(StmtLine { elem: elem.clone(), var: var.clone(), label: label.clone(), line, text, tokens });
         }
     }
-    out
+    (out, absent)
+}
+
+pub fn svg_statements(svg: &str) -> Vec<StmtLine> {
+    svg_statements_checked(svg).0
+}
+
+/// S5: the `data-rv-stmt` tags a census item's statement may carry: its
+/// own (`stmt`), and for a loan's end its holder's end at the same
+/// occurrence (`HoldEnd`).
+fn stmt_tags(c: &serde_json::Value) -> Vec<String> {
+    c["stmt"].as_str().map(|t| {
+        let mut v = vec![t.to_owned()];
+        if t.contains("#BorrowEnd@") { v.push(t.replacen("#BorrowEnd@", "#HoldEnd@", 1)); }
+        v
+    }).unwrap_or_default()
 }
 
 /// tr2, S5: whether a tagged line names a role's place (or call, or
@@ -344,7 +393,10 @@ fn dropped(lc: &str, how: &str) -> bool {
             // (An enum whose selected variant has no fields, cn2 N4.)
             "no payload remains to drop"]),
         "drops_rest" => drop && any(lc, &["rest", "remaining", "other field", "still-owned", "initialized part", "field", "parts", "what's left", "allocation",
-            "so only", "values that are still there"]),
+            "so only", "values that are still there",
+            // (S5b: read per clause, a parent's own drop sentence that says
+            // a part may have moved out and what is dropped states the rest.)
+            "moved out"]),
         "drops_if_init" => drop && any(lc, &["if ", "only", "still", "whether", "flag", "may", "on the path", "path"]),
         _ => drop,
     }
@@ -1070,21 +1122,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             }
             // tr2, S5: a transfer typed by effect identity and role: each
             // role its census item lists (`roles`) is named by a line of the
-            // final SVG whose `data-rv-stmt` entry carries the effect's token
-            // in its body (`fn_line#token`; a loan's end also as its holder's
+            // final SVG whose `data-rv-stmt` segment carries the effect's tag
+            // (`stmt`, the body's def index and the token; a loan's end also as its holder's
             // end, `HoldEnd`), with that name in the line's text, or, on a
             // dot, the dot's own column ("This borrow ends here" on m's dot
             // is m's); or by the effect's own drawn arrow.
             let roles: Vec<&serde_json::Value> = c["roles"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
             let mut missing_roles: Vec<String> = Vec::new();
             if !roles.is_empty() {
-                // (`data-rv-stmt` writes a token's spaces and bars `%20`, `%7C`.)
-                let spelt = |t: &str| t.replace(' ', "%20").replace('|', "%7C");
-                let tagged: Vec<String> = c["token"].as_str().map(|t| {
-                    let mut v = vec![format!("{fn_line}#{}", spelt(t))];
-                    v.extend(t.strip_prefix("BorrowEnd@").map(|rest| format!("{fn_line}#HoldEnd@{}", spelt(rest))));
-                    v
-                }).unwrap_or_default();
+                let tagged = stmt_tags(c);
                 let lines: Vec<&StmtLine> = stmt_lines.iter().filter(|l| l.tokens.iter().any(|t| tagged.contains(t))).collect();
                 let mut by: Vec<String> = Vec::new();
                 for r in &roles {
@@ -1094,8 +1140,8 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                         let (elem, var, at, name) = (st[0].as_str()?, st[1].as_str()?, st[2].as_u64()? as usize, st[3].as_str()?);
                         (elem == "arrow" && drawn).then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))
                     }).or_else(|| lines.iter().find_map(|l| names_of.iter().find(|n|
-                        names_role(&l.text, n) || l.elem == "dot" && l.var == **n)
-                        .map(|n| format!("{role_name} named by {} {}@L{} ({n})", l.elem, l.var, l.line))));
+                        names_role(&l.text, n) || l.elem == "dot" && (l.var == **n || l.label == **n))
+                        .map(|n| format!("{role_name} named by {} {}@L{} ({n})", l.elem, if l.label.is_empty() { &l.var } else { &l.label }, l.line))));
                     match verified {
                         Some(v) => by.push(v),
                         None => missing_roles.push(format!("{role_name} ({})", r["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect::<Vec<_>>().join(" | "))),
@@ -1177,22 +1223,11 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         if rule == "CENSUS.DROP" && (c["required"]["fact"] == "drop_outcome" || c["disposition"] == "proven_no_op" || optional) {
             let no_op = c["disposition"] == "proven_no_op" || optional;
             let q = req_of(&c["required"]);
-            // (cx-rv3-mf8, D41: an unwind note, when the option is on, adds no
-            // mark: it is tooltip text on the column's existing mark across
-            // the row, a stroke where no dot is drawn.)
-            let unwind = c["why"].as_str().is_some_and(|w| w.starts_with("route:unwind"));
-            let mut texts = Vec::new();
-            for target in c["targets"].as_array().into_iter().flatten() {
-                // (D46: a drop stated away from its place's marks, where it went.)
-                if let Some(text) = home_text(&target["home"]) { texts.push(text); continue; }
-                let var = target["var"].as_str().unwrap_or("");
-                let line = target["line"].as_u64().unwrap_or(0) as usize;
-                let across = |m: &&SvgMark| unwind && matches!(m.elem.as_str(), "line" | "branch_line")
-                    && m.line <= line && line <= m.line_end.unwrap_or(m.line);
-                for m in marks.iter().filter(|m| m.var == var && (m.line == line && matches!(m.elem.as_str(), "dot" | "note") || across(m))) {
-                    texts.push(format!("{} || {}", m.text, neighbours(var, line, false)));
-                }
-            }
+            // (S5: the statements of the final SVG tagged with the drop's
+            // effect, wherever the drawing put them: a dot, a stroke across
+            // the row, a call's logo, a header. No renderer record says where.)
+            let tagged = stmt_tags(c);
+            let texts: Vec<&str> = stmt_lines.iter().filter(|l| l.tokens.iter().any(|t| tagged.contains(t))).map(|l| l.text.as_str()).collect();
             let text = texts.join(" || ");
             let stated = no_op || states(&q.2, &q.3, &text);
             // (D46.4: a drop whose statement has no home is listed as that
@@ -1393,13 +1428,14 @@ fn s5_role_names_and_tagged_lines() {
     assert!(!names_role("h's resource is no longer mutably borrowed", "s"));
     assert!(!names_role("The value returned by k.r.len is returned", "len"));
     assert!(names_role("This borrow ends when `inspect` returns", "inspect"));
-    let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="m" data-rv-line="3" data-tooltip-text="On the If path:&lt;br&gt;• m's borrow of s ends&lt;br&gt;• m is moved" data-rv-stmt="|1#BorrowEnd@bb1[0]/loan0|1#Move@bb1[1]/_2 1#param:(parameter%201)"/><line data-rv-kind="line" data-rv-var="s" data-rv-line="2" data-tooltip-text="s is the owner. At L3: x" data-rv-stmt="1#Drop@bb2[0]/_1"/></svg>"#;
-    let lines = svg_statements(svg);
-    assert_eq!(lines.len(), 3, "{lines:#?}");
-    assert_eq!(lines[0].text, "On the If path: • m's borrow of s ends");
-    assert_eq!(lines[0].tokens, ["1#BorrowEnd@bb1[0]/loan0"]);
-    assert_eq!(lines[1].tokens, ["1#Move@bb1[1]/_2", "1#param:(parameter%201)"]);
-    assert_eq!((lines[2].elem.as_str(), lines[2].text.as_str()), ("line", "s is the owner. At L3: x"));
+    // (Two clauses merged into one line keep their own segments; a segment
+    // whose text the tooltip doesn't show states nothing.)
+    let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="m" data-rv-line="3" data-tooltip-text="On the If path:&lt;br&gt;• m's borrow of s ends. M is moved" data-rv-stmt="4#BorrowEnd@bb1[0]/loan0;On%20the%20If%20path;m's%20borrow%20of%20s%20ends 4#Move@bb1[1]/_2,4#param:(parameter%201);;m%20is%20moved 4#Drop@bb2[0]/_1;;m%20is%20dropped"/></svg>"#;
+    let (lines, absent) = svg_statements_checked(svg);
+    assert_eq!((lines.len(), absent), (2, 1), "{lines:#?}");
+    assert_eq!(lines[0].text, "On the If path: m's borrow of s ends");
+    assert_eq!(lines[0].tokens, ["4#BorrowEnd@bb1[0]/loan0"]);
+    assert_eq!(lines[1].tokens, ["4#Move@bb1[1]/_2", "4#param:(parameter 1)"]);
 }
 
 #[test]
