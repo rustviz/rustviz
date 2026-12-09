@@ -36,7 +36,6 @@ pub(crate) struct Source {
     pub string_data: bool,
     pub string_data_field: bool,
     pub raw_pointer: bool,
-    stages: BTreeSet<Local>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,12 +51,6 @@ pub(crate) struct Site {
     pub operand: usize,
     pub row: usize,
     pub result: bool,
-}
-
-impl Site {
-    pub fn order(self, rank: usize) -> (usize, usize, i8, usize) {
-        (rank, self.at.statement_index, i8::from(self.result), self.operand)
-    }
 }
 
 /// A returned operand's position, ordered from the enclosing value inward.
@@ -78,7 +71,6 @@ pub(crate) enum ResultDestination {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Destination {
-    Constructor(Location, usize),
     Argument(Location, usize, Option<usize>),
     Binding(Local, Vec<ReturnPart>, Location),
     Return(Vec<ReturnPart>, Location),
@@ -89,19 +81,6 @@ pub(crate) struct Read {
     pub site: Site,
     pub exact: bool,
     pub effect: OperandEffect,
-    runs: bool,
-    destinations: BTreeSet<Destination>,
-    staging: Option<Local>,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct CallSlots {
-    pub span: Option<Span>,
-    pub callee: Option<DefId>,
-    pub index: usize,
-    pub constructor: bool,
-    pub projected_literal: Option<rustc_hir::HirId>,
-    pub callable: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -109,60 +88,16 @@ pub(crate) struct Call {
     pub site: Option<Site>,
     pub callee: Option<DefId>,
     pub has_result: bool,
-    pub returns_reference: bool,
-    pub returns_unit: bool,
     pub copyable: bool,
-    pub result_is_resource: bool,
-    pub result_needs_drop: bool,
-    pub drops_arg: bool,
-    pub try_branch: bool,
-    pub callable_result: bool,
-    result_try_kind: TryMove,
-    reads_referent: [bool; 2],
     pub std_ref_adapter: bool,
 }
 
 #[derive(Default)]
 struct Operands {
-    reads: HashMap<Span, Vec<Read>>,
     calls: HashMap<Span, Vec<Call>>,
-    constructors: HashMap<Span, Vec<Site>>,
 }
 
 impl Operands {
-    fn slot_matches(&self, slots: CallSlots, dest: &Destination) -> bool {
-        let Some(span) = slots.span.map(|span| span.with_parent(None)) else { return false };
-        match *dest {
-            Destination::Argument(at, i, part) if !slots.constructor
-                && if slots.callable { i == 1 && part == Some(slots.index) } else { i == slots.index } =>
-                self.calls.get(&span).into_iter().flatten().any(|call|
-                    call.callee == slots.callee && call.site.is_some_and(|site| site.at == at)),
-            Destination::Constructor(at, i) if slots.constructor && i == slots.index =>
-                self.constructors.get(&span).into_iter().flatten().any(|site| site.at == at),
-            _ => false,
-        }
-    }
-
-    fn argument_reads(&self, span: Span, slots: CallSlots) -> impl Iterator<Item = &Read> {
-        self.reads.get(&span.with_parent(None)).into_iter().flatten()
-            .filter(move |read| read.destinations.iter().any(|dest| self.slot_matches(slots, dest)))
-    }
-
-    fn common_read<'a>(mut reads: impl Iterator<Item = &'a Read>) -> Option<Read> {
-        let mut first = reads.next()?.clone();
-        for other in reads {
-            // Separate MIR blocks can evaluate the same guard on different
-            // alternatives. Show their common effect without a single site.
-            if first.effect != other.effect || first.site.row != other.site.row
-                || first.site.at.block == other.site.at.block
-            {
-                return None;
-            }
-            first.exact = false;
-        }
-        Some(first)
-    }
-
     fn call(&self, span: Span, callee: Option<DefId>) -> Option<Call> {
         let mut calls = self.calls.get(&span.with_parent(None))?.iter().filter(|call| call.callee == callee);
         let mut first = *calls.next()?;
@@ -173,7 +108,6 @@ impl Operands {
                 return None;
             }
             first.site = None;
-            first.reads_referent = std::array::from_fn(|i| first.reads_referent[i] && other.reads_referent[i]);
             first.std_ref_adapter &= other.std_ref_adapter;
         }
         Some(first)
@@ -199,13 +133,9 @@ pub(crate) struct ValueFlow {
     /// the path where the `?` succeeds.
     pub(crate) try_keepers: BTreeSet<Local>,
     operands: Operands,
-    // Only argument drawing can use operands on borrowck-only paths.
-    imaginary: Operands,
     try_inputs: HashMap<Span, Vec<(Read, TryMove)>>,
-    owned_parameter_borrows: BTreeMap<Local, PlaceId>,
     results: BTreeMap<Location, BTreeSet<Destination>>,
     try_outputs: BTreeMap<Location, BTreeSet<Destination>>,
-    try_returns: HashMap<Span, Vec<Option<Vec<ReturnPart>>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -238,87 +168,6 @@ pub(crate) struct ReferenceWrite {
 }
 
 impl ValueFlow {
-    pub fn read(&self, span: Span) -> Option<Read> {
-        Operands::common_read(self.operands.reads.get(&span.with_parent(None))?.iter())
-    }
-
-    /// Executable MIR occurrences of an expression that may lower more than once.
-    pub fn read_sites(&self, span: Span) -> impl Iterator<Item = Site> + '_ {
-        self.operands.reads.get(&span.with_parent(None)).into_iter().flatten().map(|read| read.site)
-    }
-
-    pub fn returned_read(&self, span: Span) -> Option<Read> {
-        let reads = self.operands.reads.get(&span.with_parent(None))?.iter();
-        Operands::common_read(reads.filter(|read| returned_part(&read.destinations).is_some()))
-    }
-
-    pub fn argument_read(&self, span: Span, slots: CallSlots) -> Option<Read> {
-        let mut executable = self.operands.argument_reads(span, slots).peekable();
-        if executable.peek().is_some() {
-            Operands::common_read(executable)
-        } else {
-            Operands::common_read(self.imaginary.argument_reads(span, slots))
-        }
-    }
-
-    /// Follow the implicit receiver's own operand to slot zero of this
-    /// invocation. Ordinary closure arguments are fields of slot one.
-    pub fn call_receiver(&self, span: Span, callee: DefId, receiver: Span) -> Option<(Read, Vec<Location>, bool)> {
-        let slots = CallSlots { span: Some(span), callee: Some(callee), ..CallSlots::default() };
-        let operands = &self.operands;
-        let calls: BTreeSet<_> = operands.calls.get(&span.with_parent(None)).into_iter().flatten()
-            .filter(|call| call.callee == Some(callee)).filter_map(|call| call.site.map(|site| site.at)).collect();
-        if !calls.is_empty() {
-            let reads = || operands.argument_reads(receiver, slots);
-            let read = Operands::common_read(reads())?;
-            let mut matched = BTreeSet::new();
-            let mut staged = false;
-            for operand in reads() {
-                let (at, _) = self.unique_argument(operand, slots)?;
-                staged |= at.block != operand.site.at.block;
-                matched.insert(at);
-            }
-            return (calls == matched).then(|| (read, matched.into_iter().collect(), staged));
-        }
-        // A call whose arguments diverge can still stage its receiver.
-        // The compiler provided a resolved FnOnce method but no call
-        // terminator. Keep only an unforwarded transfer into a temporary.
-        let read = self.read(receiver)?;
-        (read.staging.is_some() && read.destinations.is_empty() && read.exact).then_some((read, Vec::new(), true))
-    }
-
-    pub fn drops_argument(&self, read: &Read, slots: CallSlots) -> bool {
-        let operands = if read.runs { &self.operands } else { &self.imaginary };
-        slots.span.and_then(|span| operands.call(span, slots.callee)).is_some_and(|call| call.drops_arg)
-    }
-
-    pub fn reads_argument_referent(&self, read: &Read, slots: CallSlots) -> bool {
-        read.runs && slots.span.and_then(|span| self.call(span, slots.callee))
-            .is_some_and(|call| call.reads_referent.get(slots.index) == Some(&true))
-    }
-
-    pub fn result_passes_to(&self, call: Call, slots: CallSlots) -> bool {
-        call.site.and_then(|site| self.results.get(&site.at))
-            .is_some_and(|destinations| destinations.iter().any(|d| self.operands.slot_matches(slots, d)))
-    }
-
-    pub fn returned_result(&self, call: Call) -> Option<&[ReturnPart]> {
-        let site = call.site?;
-        let destinations = if call.callable_result {
-            self.result_destinations(site)
-        } else {
-            self.results.get(&site.at)
-        };
-        returned_part(destinations?)
-    }
-
-    pub fn stored_result(&self, site: Site, local: Local) -> Option<&[ReturnPart]> {
-        unique(self.result_destinations(site)?.iter().filter_map(|destination| match destination {
-            Destination::Binding(binding, path, _) if *binding == local => Some(path.as_slice()),
-            _ => None,
-        }))
-    }
-
     pub fn direct_result_binding(&self, at: Location) -> Option<(Local, &[ReturnPart])> {
         unique(self.results.get(&at)?.iter().filter_map(|destination| match destination {
             Destination::Binding(binding, path, _) => Some((*binding, path.as_slice())),
@@ -335,23 +184,13 @@ impl ValueFlow {
     }
 
     /// All traced destinations of a call's return value (bindings, outer call
-    /// arguments, and function returns), ignoring synthetic constructor markers.
+    /// arguments, and function returns).
     pub(crate) fn call_result_destinations(&self, at: Location) -> Vec<ResultDestination> {
-        self.results.get(&at).into_iter().flatten().filter_map(|destination| match destination {
-            Destination::Binding(local, path, store) => Some(ResultDestination::Binding(*local, path.clone(), *store)),
-            Destination::Argument(call, arg, field) => Some(ResultDestination::Argument(*call, *arg, *field)),
-            Destination::Return(path, at) => Some(ResultDestination::Return(path.clone(), *at)),
-            Destination::Constructor(..) => None,
+        self.results.get(&at).into_iter().flatten().map(|destination| match destination {
+            Destination::Binding(local, path, store) => ResultDestination::Binding(*local, path.clone(), *store),
+            Destination::Argument(call, arg, field) => ResultDestination::Argument(*call, *arg, *field),
+            Destination::Return(path, at) => ResultDestination::Return(path.clone(), *at),
         }).collect()
-    }
-
-    /// A call may return into a temporary and only later install the
-    /// result in the pictured local. Follow the operand to that store.
-    pub fn whole_result_store(&self, site: Site, local: Local) -> Option<Location> {
-        unique(self.result_destinations(site)?.iter().filter_map(|destination| match destination {
-            Destination::Binding(binding, path, at) if *binding == local && path.is_empty() => Some(*at),
-            _ => None,
-        }))
     }
 
     fn try_output(&self, destinations: &BTreeSet<Destination>) -> Option<&BTreeSet<Destination>> {
@@ -361,75 +200,12 @@ impl ValueFlow {
         }))
     }
 
-    fn result_destinations(&self, site: Site) -> Option<&BTreeSet<Destination>> {
-        let destinations = self.results.get(&site.at)?;
-        Some(self.try_output(destinations).unwrap_or(destinations))
-    }
-
-    pub fn result_used_by_try(&self, call: Call) -> Option<TryMove> {
-        self.try_output(self.results.get(&call.site?.at)?)?;
-        Some(call.result_try_kind)
-    }
-
-    pub fn try_result_passes_to(&self, call: Call, slots: CallSlots) -> bool {
-        call.site.and_then(|site| self.try_output(self.results.get(&site.at)?))
-            .is_some_and(|output| output.iter().any(|d| self.operands.slot_matches(slots, d)))
-    }
-
-    pub fn callable_result_within(&self, span: Span, binding: Option<Local>) -> bool {
-        #[expect(clippy::disallowed_methods, reason = "an existence query has no iteration order")]
-        self.operands.calls.iter().any(|(&call_span, calls)| span.contains(call_span)
-            && calls.iter().any(|&call| call.callable_result && match binding {
-                Some(local) => call.site.and_then(|site| self.stored_result(site, local)).is_some(),
-                None => self.returned_result(call).is_some(),
-            }))
-    }
-
-    pub fn returned_try(&self, span: Span) -> Option<&[ReturnPart]> {
-        let parts = self.try_returns.get(&span.source_callsite().with_parent(None))?;
-        let first = parts.first()?;
-        parts.iter().all(|path| path == first).then_some(first.as_deref()).flatten()
-    }
-
-    pub fn unique_argument(&self, read: &Read, slots: CallSlots) -> Option<(Location, usize)> {
-        if !read.runs {
-            return None;
-        }
-        unique(read.destinations.iter().filter(|dest| self.operands.slot_matches(slots, dest)).filter_map(|dest| {
-            match dest {
-                Destination::Argument(at, index, _) => Some((*at, *index)),
-                _ => None,
-            }
-        }))
-    }
-
     pub fn call(&self, span: Span, callee: Option<DefId>) -> Option<Call> {
         self.operands.call(span, callee)
     }
 
-    pub fn call_sites(&self, span: Span, callee: DefId) -> impl Iterator<Item = Site> + '_ {
-        self.operands.calls.get(&span.with_parent(None)).into_iter().flatten()
-            .filter(move |call| call.callee == Some(callee)).filter_map(|call| call.site)
-    }
-
-    pub fn constructor(&self, span: Span) -> bool {
-        self.operands.constructors.contains_key(&span.with_parent(None))
-    }
-
-    pub fn constructor_site(&self, span: Span) -> Option<Location> {
-        let [site] = self.operands.constructors.get(&span.with_parent(None))?.as_slice() else { return None };
-        Some(site.at)
-    }
-
-    pub fn argument_constructor(&self, span: Span) -> bool {
-        self.constructor(span) || self.imaginary.constructors.contains_key(&span.with_parent(None))
-    }
-
     pub fn try_input(&self, span: Span) -> Option<&(Read, TryMove)> {
         unique(self.try_inputs.get(&span.source_callsite().with_parent(None))?.iter())
-    }
-    pub fn own_parameter_place(&self, binding: Local, parameter: Local) -> Option<&PlaceId> {
-        self.owned_parameter_borrows.get(&binding).filter(|place| place.local == parameter)
     }
 }
 
@@ -566,25 +342,6 @@ fn aggregate_path<'tcx>(body: &Body<'tcx>, place: Place<'tcx>) -> Option<Vec<Ret
     Some(path)
 }
 
-pub(super) fn collect<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    names: &Names<'tcx>,
-    runs: &BTreeSet<BasicBlock>,
-    checked: &BTreeSet<BasicBlock>,
-    rows: &BTreeMap<Location, usize>,
-) -> ValueFlow {
-    let mut flow = collect_blocks(tcx, body, names, runs, rows, true);
-    // Preserve the older drawing of calls reached only by borrowck. A
-    // separate view of the same MIR keeps their writes and staged reads
-    // out of the executable graph. No imaginary sites reach event ordering.
-    let imaginary: BTreeSet<_> = checked.difference(runs).copied().collect();
-    if !imaginary.is_empty() {
-        flow.imaginary = collect_blocks(tcx, body, names, &imaginary, rows, false).operands;
-    }
-    flow
-}
-
 /// Resolve a reference at this store, not from all assignments sharing a
 /// source name or lifetime: the value-flow service's one definite referent
 /// (M0). Alternatives, address-taken reference slots and cycles are
@@ -596,13 +353,12 @@ fn write_referent<'tcx>(flow: &super::flow::Flow<'_, 'tcx>, place: Place<'tcx>, 
     }
 }
 
-fn collect_blocks<'tcx>(
+pub(super) fn collect<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
     names: &Names<'tcx>,
     blocks: &BTreeSet<BasicBlock>,
     rows: &BTreeMap<Location, usize>,
-    runs: bool,
 ) -> ValueFlow {
     let mut out = ValueFlow::default();
     let flow = super::flow::Flow::over(tcx, body, Some(blocks));
@@ -738,12 +494,12 @@ fn collect_blocks<'tcx>(
             place = base.project_deeper(rest, tcx);
             projection_at = *defined;
         }
-        (place, indexed, through_element, seen, string_data)
+        (place, indexed, through_element, string_data)
     };
     let source = |place: Place<'tcx>, at| {
         let ty = place.ty(&body.local_decls, tcx).ty;
         let guard = body.local_decls[place.local].is_ref_for_guard();
-        let (place, indexed, through_element, stages, string_data) = normalize(place, at);
+        let (place, indexed, through_element, string_data) = normalize(place, at);
         let static_item = match body.local_decls[place.local].local_info() { LocalInfo::StaticRef { def_id, .. } => Some(*def_id), _ => None };
         let raw_pointer = place.projection.iter().enumerate().any(|(i, elem)| {
             elem == ProjectionElem::Deref && !(static_item.is_some() && i == 0)
@@ -791,7 +547,7 @@ fn collect_blocks<'tcx>(
             column,
             is_ref: ty.is_ref(),
             needs_drop: tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, env),
-            stages, guard, static_item, string_data, raw_pointer,
+            guard, static_item, string_data, raw_pointer,
             string_data_field: string_data && matches!(projection.last(), Some(ProjectionElem::Field(..))),
             downcast: projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))),
         })
@@ -800,7 +556,7 @@ fn collect_blocks<'tcx>(
         let written = source(destination, at)?;
         if written.raw_pointer { return None; }
         let reference = written.through?;
-        let (normalized, indexed, _, _, _) = normalize(destination, at);
+        let (normalized, indexed, _, _) = normalize(destination, at);
         // IndexMut's result denotes one element; normalization names its
         // receiver. Do not invent suffixes for more complex projections.
         if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
@@ -929,7 +685,6 @@ fn collect_blocks<'tcx>(
                 element: false,
                 is_ref: false,
                 needs_drop: false,
-                stages: BTreeSet::new(),
                 guard: false, downcast: false, static_item: None, string_data: false,
                 string_data_field: false, raw_pointer: false,
                 temporary: Some(*span),
@@ -940,7 +695,7 @@ fn collect_blocks<'tcx>(
             Operand::Move(_) => OperandEffect::Move(src),
             _ => return None,
         };
-        Some(Read { site: site(at, operand), exact: runs, effect, runs, destinations: BTreeSet::new(), staging: None })
+        Some(Read { site: site(at, operand), exact: true, effect })
     };
 
     for &bb in blocks {
@@ -953,7 +708,6 @@ fn collect_blocks<'tcx>(
                 continue;
             };
             let at = Location { block: bb, statement_index };
-            let span = span_at(at);
             out.reference_writes.extend(reference_write(a.0, at));
             if matches!(a.1, Rvalue::Use(Operand::Copy(_))) {
                 if let Some(name) = names.name(tcx, body, a.0) {
@@ -971,56 +725,33 @@ fn collect_blocks<'tcx>(
                     if let Some(place) = op.place() {
                         record_use(place, at, target.clone());
                     }
-                    if let Some(mut read) = read(op, at, 0) {
-                        if matches!(a.1, Rvalue::Use(_)) && temporary(a.0) {
-                            read.staging = a.0.as_local();
-                        }
-                        staged.push((span, read, vec![target]));
+                    if let Some(read) = read(op, at, 0) {
+                        staged.push((read, vec![target]));
                     }
                 }
                 Rvalue::Ref(_, kind, p) => {
                     if p.projection.is_empty() || p.projection.first() == Some(&ProjectionElem::Deref) {
                         record_use(Place::from(p.local), at, target.clone());
                     }
-                    if body.args_iter().any(|local| local == p.local)
-                        && !p.projection.iter().enumerate().any(|(i, projection)| {
-                            projection == ProjectionElem::Deref
-                                && rustc_middle::mir::PlaceRef { local: p.local, projection: &p.projection[..i] }
-                                    .ty(&body.local_decls, tcx)
-                                    .ty
-                                    .is_ref()
-                        })
-                    {
-                        if let Some(binding) = a.0.as_local().filter(|l| names.locals.contains_key(l)) {
-                            out.owned_parameter_borrows.insert(binding, PlaceId::new(tcx, *p));
-                        }
-                    }
                     if let Some(source) = source(*p, at) {
                         let of_ref_slot = source.is_ref && source.through.is_none();
                         let mutable = matches!(kind, BorrowKind::Mut { .. });
                         let effect = OperandEffect::Borrow { source, mutable, of_ref_slot };
-                        staged.push((span, Read { site: site(at, 0), exact: runs, effect, runs, destinations: BTreeSet::new(), staging: a.0.as_local() }, vec![target]));
+                        staged.push((Read { site: site(at, 0), exact: true, effect }, vec![target]));
                     }
                 }
                 Rvalue::Aggregate(kind, ops) => {
-                    let ctor = matches!(&**kind, AggregateKind::Adt(..));
-                    if ctor {
-                        out.operands.constructors.entry(span).or_default().push(site(at, 0));
-                    }
                     for (index, op) in ops.iter().enumerate() {
                         let mut targets = Vec::new();
                         if let Some(field) = aggregate_field(tcx, kind, a.0, index, op.ty(&body.local_decls, tcx), ops.len()) {
                             targets.push(Target::Store(field));
-                        }
-                        if ctor {
-                            targets.push(Target::End(Destination::Constructor(at, index)));
                         }
                         if let Some(place) = op.place() {
                             for target in &targets {
                                 record_use(place, at, target.clone());
                             }
                         }
-                        staged.extend(read(op, at, index).map(|read| (span, read, targets)));
+                        staged.extend(read(op, at, index).map(|read| (read, targets)));
                     }
                 }
                 _ => {}
@@ -1041,13 +772,6 @@ fn collect_blocks<'tcx>(
         let try_branch = def.is_some_and(|id| tcx.lang_items().branch_fn() == Some(id));
         let trait_id = def.and_then(|id| tcx.trait_of_assoc(id));
         let lang = tcx.lang_items();
-        let arithmetic = trait_id.is_some() && [
-            lang.add_trait(), lang.sub_trait(), lang.mul_trait(), lang.div_trait(), lang.rem_trait(),
-            lang.bitand_trait(), lang.bitor_trait(), lang.bitxor_trait(), lang.shl_trait(), lang.shr_trait(),
-            lang.add_assign_trait(), lang.sub_assign_trait(), lang.mul_assign_trait(), lang.div_assign_trait(),
-            lang.rem_assign_trait(), lang.bitand_assign_trait(), lang.bitor_assign_trait(),
-            lang.bitxor_assign_trait(), lang.shl_assign_trait(), lang.shr_assign_trait(),
-        ].contains(&trait_id);
         let adapter = def.is_some_and(|id| trait_id == lang.iterator_trait()
             && matches!(tcx.item_name(id).as_str(), "zip" | "chain"))
             && args.get(1).is_some_and(|arg| {
@@ -1056,53 +780,14 @@ fn collect_blocks<'tcx>(
                 !mutability.is_mut() && (matches!(pointee.kind(), rustc_middle::ty::Slice(_) | rustc_middle::ty::Array(..))
                     || pointee.ty_adt_def().is_some_and(|adt| tcx.is_diagnostic_item(sym::Vec, adt.did())))
             });
-        let instance = (arithmetic || adapter).then(|| func.and_then(|(def, args)| {
+        let instance = adapter.then(|| func.and_then(|(def, args)| {
             rustc_middle::ty::Instance::try_resolve(tcx, env, def, tcx.erase_and_anonymize_regions(args)).ok().flatten()
         })).flatten();
-        let mut reads_referent = [false; 2];
-        if let Some(instance) = instance.filter(|i| arithmetic && !i.def_id().is_local() && tcx.is_mir_available(i.def_id())) {
-            // Standard forwarding operators load primitive operands through
-            // their reference parameters before performing the arithmetic.
-            let implementation = tcx.optimized_mir(instance.def_id());
-            let mut record = |operand: &Operand<'tcx>| {
-                if let Some(place) = operand.place().filter(|p| p.projection.as_slice() == [ProjectionElem::Deref]) {
-                    if let Some(slot) = place.local.index().checked_sub(1).and_then(|i| reads_referent.get_mut(i)) {
-                        *slot = true;
-                    }
-                }
-            };
-            for statement in &implementation[Location::START.block].statements {
-                if let StatementKind::Assign(a) = &statement.kind {
-                    match &a.1 {
-                        Rvalue::Use(op) => record(op),
-                        Rvalue::BinaryOp(_, ops) => {
-                            record(&ops.0);
-                            record(&ops.1);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        let copyable = copyable(ty);
-        let callable_result = trait_id.is_some() && (
-            [lang.fn_once_trait(), lang.fn_mut_trait()].contains(&trait_id)
-                || (trait_id == lang.fn_trait() && !copyable && !ty.is_ref())
-        );
         let call = Call {
             site: Some(Site { result: true, ..site(at, 0) }),
             callee: def,
             has_result: target.is_some(),
-            returns_reference: ty.is_ref(),
-            returns_unit: ty.is_unit(),
-            copyable,
-            result_is_resource: type_owns_resource(tcx, ty),
-            result_needs_drop: ty.needs_drop(tcx, body.typing_env(tcx)),
-            drops_arg: def.is_some_and(|id| tcx.is_diagnostic_item(sym::mem_drop, id)),
-            try_branch,
-            callable_result,
-            result_try_kind: try_kind(ty),
-            reads_referent,
+            copyable: copyable(ty),
             std_ref_adapter: adapter && instance.is_some_and(|i| Some(i.def_id()) == def),
         };
         out.operands.calls.entry(span_at(at)).or_default().push(call);
@@ -1121,7 +806,6 @@ fn collect_blocks<'tcx>(
 
         }
         for (i, arg) in args.iter().enumerate() {
-            let span = arg.span.with_parent(None);
             let receives = Target::End(Destination::Argument(at, i, None));
             if let Some(place) = arg.node.place() {
                 record_use(place, at, receives.clone());
@@ -1142,7 +826,7 @@ fn collect_blocks<'tcx>(
                         .push((input, kind));
                 }
             }
-            staged.extend(direct.map(|read| (span, read, vec![receives])));
+            staged.extend(direct.map(|read| (read, vec![receives])));
         }
     }
     let reaches_use = |at: Location, next: Option<BasicBlock>, place: Place<'tcx>, use_at: Location| {
@@ -1175,8 +859,7 @@ fn collect_blocks<'tcx>(
                 return true;
             }
             if kill.is_none() {
-                work.extend(super::rows::real_successor_blocks(body, block).into_iter()
-                    .filter(|bb| runs || blocks.contains(bb)).map(|bb| (bb, 0)));
+                work.extend(super::rows::real_successor_blocks(body, block).into_iter().map(|bb| (bb, 0)));
             }
         }
         false
@@ -1242,7 +925,7 @@ fn collect_blocks<'tcx>(
         }
         found
     };
-    for (span, mut read, targets) in staged {
+    for (read, targets) in staged {
         if matches!(read.effect, OperandEffect::Copy(_)) {
             for destination in trace(read.site.at, None, targets.clone(), false, true, false) {
                 if let Destination::Binding(local, parts, _) = destination {
@@ -1253,65 +936,20 @@ fn collect_blocks<'tcx>(
                 }
             }
         }
-        let destinations = trace(read.site.at, None, targets.clone(), matches!(read.effect, OperandEffect::Borrow { .. }), true, true)
-            .into_iter().filter_map(|d| match d {
-                Destination::Binding(local, path, at) => Some(ResultDestination::Binding(local, path, at)),
-                Destination::Return(path, at) => Some(ResultDestination::Return(path, at)),
-                Destination::Argument(at, arg, part) => Some(ResultDestination::Argument(at, arg, part)),
-                _ => None,
+        let destinations = trace(read.site.at, None, targets, matches!(read.effect, OperandEffect::Borrow { .. }), true, true)
+            .into_iter().map(|d| match d {
+                Destination::Binding(local, path, at) => ResultDestination::Binding(local, path, at),
+                Destination::Return(path, at) => ResultDestination::Return(path, at),
+                Destination::Argument(at, arg, part) => ResultDestination::Argument(at, arg, part),
             }).collect::<Vec<_>>();
-        if runs && !destinations.is_empty() { out.transfers.push((read.clone(), destinations)); }
-        read.destinations = trace(read.site.at, None, targets, matches!(read.effect, OperandEffect::Borrow { .. }), false, false);
-        out.operands.reads.entry(span).or_default().push(read);
+        if !destinations.is_empty() { out.transfers.push((read, destinations)); }
     }
     for (at, next, place) in results {
         out.results.insert(at, trace(at, Some(next), vec![Target::Store(place)], false, true, false));
     }
-    for (span, at, next, place) in try_results {
+    for (_, at, next, place) in try_results {
         let destinations = trace(at, Some(next), vec![Target::Store(place)], false, true, false);
-        out.try_returns.entry(span).or_default().push(returned_part(&destinations).map(<[_]>::to_vec));
         out.try_outputs.insert(at, destinations);
     }
-
-    // When the compiler stages a reborrow through a reference just
-    // created at the same source expression, display the reference
-    // actually passed on. Retain unrelated occurrences at that span.
-    #[expect(
-        clippy::disallowed_methods,
-        clippy::iter_over_hash_type,
-        reason = "each span's operand list is independent"
-    )]
-    for reads in out.operands.reads.values_mut() {
-        let intermediate: BTreeSet<_> = reads
-            .iter()
-            .filter_map(|read| match &read.effect {
-                OperandEffect::Borrow { source, .. } => Some(&source.stages),
-                _ => None,
-            })
-            .flatten()
-            .copied()
-            .collect();
-        reads.retain(|read| {
-            !matches!(
-                (&read.effect, read.staging),
-                (OperandEffect::Borrow { .. }, Some(local)) if intermediate.contains(&local)
-            )
-        });
-    }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn same_instruction_operands_precede_call_result_in_slot_order() {
-        let at = Location::START;
-        let first = Site { at, operand: 0, row: 1, result: false };
-        let second = Site { operand: 1, ..first };
-        let arrival = Site { result: true, ..first };
-        assert!(first.order(0) < second.order(0));
-        assert!(second.order(0) < arrival.order(0));
-    }
 }

@@ -44,10 +44,6 @@ pub struct ArmSpec {
     pub parent: Option<usize>,
     pub locs: BTreeSet<Location>,
     pub exits: Vec<Location>,
-    /// Exits with a successor, excluding paths known to leave the function.
-    /// Loop exits are included conservatively: a break can rejoin an arm
-    /// after leaving a loop inside it.
-    pub continuing: Vec<Location>,
     pub col_lo: usize,
     pub col_hi: usize,
 }
@@ -1113,13 +1109,8 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 if lo == usize::MAX {
                     lo = 0;
                 }
-                let continuing = arm_exits.iter().copied().filter(|&l| {
-                    self.exit_kind(l) != Some(true)
-                        && origin.get(&l).is_none_or(|from| from.is_empty() || from.iter().any(|&r| r >= LOOP_EXIT))
-                        && self.real_succs(l).iter().any(|s| !through.contains(s))
-                }).collect();
                 specs.push(ArmSpec { edge, branch: 0, arm: i, parent: None, locs, exits: arm_exits,
-                    continuing, col_lo: lo, col_hi: hi });
+                    col_lo: lo, col_hi: hi });
             }
             if specs.len() >= 2 {
                 arms.entry(r).or_default().extend(specs);

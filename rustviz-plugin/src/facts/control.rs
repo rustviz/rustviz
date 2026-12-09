@@ -18,42 +18,6 @@ pub struct SourceArm {
     pub index: usize,
 }
 
-/// Once the CFG has selected an arm, use the compiler's transfer target
-/// to distinguish a return (including a residual) from loop exhaustion.
-pub(super) fn entry_boundary(tcx: TyCtxt<'_>, arm: SourceArm) -> super::legs::Boundary {
-    use super::legs::Boundary;
-    if arm.index == 1 && matches!(tcx.hir_node(arm.branch), Node::Expr(expr) if matches!(expr.kind, ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _))) {
-        return Boundary::LoopExit(arm);
-    }
-    if let Node::Expr(expr) = tcx.hir_node(arm.branch) {
-        let body = match expr.kind {
-            ExprKind::Match(_, arms, _) => arms.get(arm.index).map(|a| a.body),
-            ExprKind::If(_, then, els) => if arm.index == 0 { Some(then) } else { els },
-            _ => None,
-        };
-        // A braced transfer may lower as the sole semicolon statement.
-        let direct = body.and_then(|body| match body.kind {
-            ExprKind::Block(block, _) => match (block.stmts, block.expr) {
-                ([], tail) => tail,
-                ([stmt], None) => match stmt.kind {
-                    rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => Some(body),
-        });
-        if direct.is_some_and(|body| matches!(body.kind, ExprKind::Break(..)))
-            && matches!(expr.kind, ExprKind::Match(_, _, rustc_hir::MatchSource::ForLoopDesugar)) {
-            return Boundary::LoopExit(arm);
-        }
-        if direct.is_some_and(|body| matches!(body.kind, ExprKind::Ret(_) | ExprKind::Break(..))) {
-            return Boundary::ExitRoute(arm);
-        }
-    }
-    Boundary::ArmEntry(arm)
-}
-
 /// The synthetic if in a while loop tests whether that loop iterates.
 fn enclosing_while(tcx: TyCtxt<'_>, decision: HirId) -> Option<HirId> {
     let Node::Expr(expr) = tcx.hir_node(decision) else { return None };
@@ -776,34 +740,6 @@ impl super::BodyFacts {
         }
         let key = SwitchEdge { switch: at, successor: to.block };
         entered(&self.switches, key)
-    }
-
-    /// A loan used by a pattern comparison can die on return from the
-    /// call, before the guard or either arm body has executed.
-    pub(crate) fn compared_pattern(&self, body: &Body<'_>, at: Location, to: Option<Location>) -> Option<SourceArm> {
-        if at != body.terminator_loc(at.block) { return None; }
-        let TerminatorKind::Call { call_source: rustc_middle::mir::CallSource::MatchCmp, target: Some(target), .. }
-            = body[at.block].terminator().kind else { return None };
-        let switch = body.terminator_loc(target);
-        if to != Some(switch) { return None; }
-        let i = self.switches.partition_point(|e| e.edge.switch < switch);
-        let exit = self.switches.get(i).filter(|e| e.edge.switch == switch)?;
-        Some(SourceArm { branch: exit.branch?, index: exit.tested_pattern? })
-    }
-
-    pub(crate) fn tests_of(&self, owner: HirId) -> BTreeSet<Location> {
-        self.switches.iter().filter(|e| e.branch == Some(owner)).map(|e| e.edge.switch).collect()
-    }
-
-    pub(crate) fn release_on_arm(&self, tcx: TyCtxt<'_>, body: &Body<'_>, arm: SourceArm,
-        at: super::Occurrence,
-    ) -> bool {
-        let Some(to) = at.successor else { return false };
-        let edge = SwitchEdge { switch: at.at, successor: to.block };
-        if self.switches.iter().any(|switch| switch.edge == edge && switch.branch == Some(arm.branch)) {
-            return entered(&self.switches, edge) == Some(arm);
-        }
-        enclosing_arms(tcx, body.location_to_hir_id(at.at), false).contains(&arm)
     }
 }
 

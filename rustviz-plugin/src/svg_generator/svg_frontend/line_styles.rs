@@ -30,7 +30,7 @@ pub(crate) fn determine_owner_line_styles(
         (State::PartialPrivilege{..}, _) => OwnerLine::Hollow,
         // Mutably lent out (#722): a faint dotted line, so the events
         // during and at the end of the lend sit on the column.
-        (State::RevokedPrivilege{..}, _) => OwnerLine::Dotted,
+        (State::RevokedPrivilege, _) => OwnerLine::Dotted,
         _ => OwnerLine::Empty,
     }
 }

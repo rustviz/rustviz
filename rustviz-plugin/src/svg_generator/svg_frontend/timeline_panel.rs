@@ -3250,7 +3250,7 @@ fn render_generic_arrow(
             let to_places = endpoint_places(to);
             let named_end = ARROW_NAMED_ENDS.with(|m| m.borrow().get(&id).copied());
             if named_end == Some(false) {
-                let mut t = hover_messages::arrow_end_title(from, to, None, *of_ref_var, None, kind,
+                let mut t = hover_messages::arrow_end_title(from, to, *of_ref_var, None, kind,
                     None, Some(false), &from_places, &to_places);
                 if !*of_ref_var && loan.is_some_and(|l| l.runs && to_places.iter().any(|p| l.whole.contains(p))) {
                     let value = if crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
@@ -3258,7 +3258,7 @@ fn render_generic_arrow(
                 }
                 t
             } else {
-                hover_messages::arrow_end_title(from, to, None, *of_ref_var, loan, kind,
+                hover_messages::arrow_end_title(from, to, *of_ref_var, loan, kind,
                     None, named_end, &from_places, &to_places)
             }
         }
@@ -3721,20 +3721,6 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
                 hover_messages::event_dot_copy_field_returned(rap.name(), parent),
             GivenArrow::Move { via_try: Some(kind), .. } =>
                 hover_messages::event_dot_move_into_try(rap.name(), Some("the caller"), *kind, rap.holds_value(), false),
-            GivenArrow::Copy { from: ResourceTy::DerefField(r, place, _, _), .. } if place.starts_with('&') =>
-                hover_messages::event_dot_reborrow_to_caller(r.name(), place),
-            GivenArrow::Copy { from: ResourceTy::DerefField(r, place, _, _), .. } if place.starts_with('*') =>
-                hover_messages::event_dot_copy_deref_to_caller(r.name(), place),
-            GivenArrow::Copy { from: ResourceTy::DerefField(r, place, _, _), .. } =>
-                hover_messages::event_dot_copy_through_deref_field(
-                    r.name(), place, &"the caller".to_string(), r.points_to_copy()),
-            GivenArrow::Copy { from: ResourceTy::Index(r, place, _), .. } if place.starts_with('&') =>
-                hover_messages::event_dot_static_ref_to_caller(r.name(), place),
-            GivenArrow::Copy { from: ResourceTy::Index(r, place, _), .. } =>
-                hover_messages::event_dot_copy_element_to_caller(
-                    r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_copy() } else { r.holds_value() }),
-            GivenArrow::Move { from: ResourceTy::Deref(r), .. } | GivenArrow::Copy { from: ResourceTy::Deref(r), .. } =>
-                message(&format!("*{}", r.name())),
             _ => message(&rap.name().to_string()),
         };
 
@@ -3806,13 +3792,9 @@ fn caller_l_blocked(cx: f64, cy: f64, side: f64, dots: &DotLayer) -> bool {
 /// to or from an anonymous value, fn to fn, an element's borrow ...).
 fn arrow_is_undrawn(arrow: &GivenArrow, from: &ResourceTy, to: &ResourceTy) -> bool {
     match (from, to) {
-        (ResourceTy::Anonymous, _) | (_, ResourceTy::Caller) | (_, ResourceTy::Anonymous) | (_, ResourceTy::Temporary { .. })
+        (ResourceTy::Anonymous, _) | (_, ResourceTy::Caller) | (_, ResourceTy::Anonymous)
         | (ResourceTy::Value(ResourceAccessPoint::Function(_)), ResourceTy::Value(ResourceAccessPoint::Function(_))) => return true,
-        (ResourceTy::Index(..), _)
-            if matches!(arrow, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. }) => return true,
         (ResourceTy::Caller, _)
-            if matches!(arrow, GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. }) => return true,
-        (_, ResourceTy::Index(..))
             if matches!(arrow, GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. }) => return true,
         _ => {}
     }
@@ -5412,14 +5394,9 @@ fn create_reference_line_string(
             let hollow_line_data = data.clone();
             registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5)).unwrap()
         },
-        (State::ResourceMoved{ .. }, true) => {
-            data.line_class = String::from("extend");
-            registry.render("vertical_line_template", &data).unwrap()
-        }
         // Mutably reborrowed (`let r2 = &mut *r;`) or, for a `&T`
         // binding, itself borrowed `&mut` (#722).
-        (State::RevokedPrivilege{ .. }, _) => lent_line_string(data),
-        // do nothing when the case is (OutofScope, _), (ResourceMoved, false)
+        (State::RevokedPrivilege, _) => lent_line_string(data),
         _ => "".to_owned(),
     }
 }
@@ -5844,20 +5821,6 @@ mod tests {
         assert_eq!(level_in_bend(Some(0), 1, (340, 1115), (960, 1115), 1145, 20), Some([(366, 1115), (386, 1145)]));
         assert_eq!(level_in_bend(None, 1, (340, 1115), (960, 1115), 1145, 20), None);
         assert_eq!(level_in_bend(Some(0), -1, (30, 1115), (960, 1115), 1145, 20), None);
-    }
-
-    // The state after `ManuallyDrop::drop(&mut md)` isn't drawn (like
-    // any moved-out state, it has no line), so check its text here.
-    #[test]
-    fn dropped_by_hand_state_message() {
-        let st = State::ResourceMoved {
-            move_to: ResourceTy::Anonymous,
-            move_at_line: 3,
-            dropped_by_hand: true,
-        };
-        let msg = st.print_message_with_name(&"md".to_owned());
-        assert!(msg.contains("'s value was dropped by hand; it must not be used again"), "{msg}");
-        assert!(!msg.contains("moved"), "{msg}");
     }
 }
 

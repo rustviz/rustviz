@@ -36,14 +36,12 @@ pub(crate) mod call_relationships;
 mod call_stores;
 pub(crate) mod call_wording;
 mod holder_path;
-mod indexed;
 mod iterators;
 pub(crate) mod legs;
 mod liveness;
 pub(crate) mod notes;
 pub(crate) mod place_wording;
 pub(crate) mod places;
-pub(crate) mod polonius_share;
 pub(crate) mod repoints;
 mod direct_holders;
 mod rows;
@@ -58,7 +56,6 @@ use rustc_hir::def::DefKind;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 pub use schema::*;
-pub(crate) use rows::real_successor_blocks;
 pub(crate) use body::{callee_divergence, scope_at_call, Divergence, loop_enters_pattern, reference_argument_source, resolve_temp_deref, component_dests, ComponentDest};
 
 pub(crate) fn is_vec_expansion(tcx: TyCtxt<'_>, expansion: rustc_span::hygiene::ExpnId) -> bool {

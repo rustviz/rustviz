@@ -1,168 +1,11 @@
-//! Reference stores and releases in one borrowck body. A source expression
-//! selects a store once, when the visitor emits its arrow. After that, even
-//! identical arrows use the MIR destination and occurrence of that store.
-use super::{BodyFacts, DropRoute, Ev, Fact, Occurrence};
+//! Incoming reference stores in one borrowck body.
+use super::Occurrence;
 use rustc_middle::mir::{Body, Local, Location, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
-use rustc_span::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Clone, Copy)]
-pub(crate) struct Store<'a, 'tcx> {
-    pub row: usize,
-    pub fact: &'a Ev,
-    pub destination: Place<'tcx>,
-    pub incoming: Option<&'a [usize]>,
-    pub installed: &'a [usize],
-    pub prior: Option<Occurrence>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Boundary<'a> {
-    pub loan: usize,
-    pub fact: &'a Ev,
-    pub release: bool,
-    pub row: usize,
-}
-
-impl Boundary<'_> {
-    pub fn key(&self) -> (usize, Occurrence) {
-        (self.loan, self.fact.occurrence)
-    }
-}
-
-/// Span lookup is only the bridge from an emitting HIR assignment. It must
-/// denote one MIR store. In particular a duplicated lowering of an expression
-/// cannot select one of its executions by taking the first match.
-#[derive(Default)]
-pub(crate) struct ReferenceEffects<'a, 'tcx> {
-    pub(crate) stores: BTreeMap<Occurrence, Store<'a, 'tcx>>,
-    pub(crate) consecutive: BTreeSet<Occurrence>,
-    assignments: HashMap<Span, Vec<Store<'a, 'tcx>>>,
-    calls: HashMap<Span, BTreeSet<Location>>,
-    boundaries: BTreeMap<usize, Vec<Boundary<'a>>>,
-    hold_ends: BTreeMap<Occurrence, Vec<Boundary<'a>>>,
-}
-
-#[derive(Default)]
-pub(crate) struct ContinuingLoans {
-    pub possible: BTreeSet<usize>,
-    pub definite: BTreeSet<usize>,
-}
-
-impl<'a, 'tcx> ReferenceEffects<'a, 'tcx> {
-    pub fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: Option<&'a BodyFacts>) -> Self {
-        let mut effects = Self::default();
-        let Some(facts) = facts else { return effects };
-        for (row, fact) in facts
-            .rows
-            .iter()
-            .flat_map(|row| row.facts.iter().map(move |e| (row.line, e)))
-            .chain(facts.inline_holder_ends.iter().map(|(line, e)| (*line, e)))
-        {
-            if fact.drop_route == DropRoute::Unwind {
-                continue;
-            }
-            let at = fact.occurrence.at;
-            match &fact.fact {
-                Fact::Repoint { reaching, definitions, maybe_uninitialized, new, .. } => {
-                    let Some(stmt) = body[at.block].statements.get(at.statement_index) else { continue };
-                    let StatementKind::Assign(pair) = &stmt.kind else { continue };
-                    let store = Store {
-                        row,
-                        fact,
-                        destination: tcx.erase_and_anonymize_regions(pair.0),
-                        incoming: reaching.as_deref(),
-                        installed: new,
-                        prior: match definitions.as_slice() {
-                            [site] if reaching.is_some() && !maybe_uninitialized => Some(*site),
-                            _ => None,
-                        },
-                    };
-                    effects.stores.insert(fact.occurrence, store);
-                    effects.assignments.entry(stmt.source_info.span.with_parent(None)).or_default().push(store);
-                }
-                Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => {
-                    let boundary = Boundary {
-                        row,
-                        loan: *loan,
-                        fact,
-                        release: matches!(fact.fact, Fact::BorrowEnd { .. }),
-                    };
-                    effects.boundaries.entry(*loan).or_default().push(boundary);
-                    if !boundary.release {
-                        effects.hold_ends.entry(fact.occurrence).or_default().push(boundary);
-                    }
-                }
-                _ => {}
-            }
-        }
-        for (&occurrence, store) in &effects.stores {
-            let Some(prior) = store.prior else { continue };
-            if effects.stores.get(&prior).is_some_and(|p| {
-                p.row == store.row && p.destination == store.destination && precedes(body, p.fact, store.fact)
-            }) {
-                effects.consecutive.extend([prior, occurrence]);
-            }
-        }
-        // Argument events carry the operand span while implicit receiver
-        // events carry the call span. Both come from this one terminator.
-        if !effects.assignments.is_empty() {
-            for (bb, data) in body.basic_blocks.iter_enumerated() {
-                let term = data.terminator();
-                let TerminatorKind::Call { args, .. } = &term.kind else { continue };
-                if data.is_cleanup {
-                    continue;
-                }
-                let at = body.terminator_loc(bb);
-                for span in std::iter::once(term.source_info.span).chain(args.iter().map(|arg| arg.span)) {
-                    effects.calls.entry(span.with_parent(None)).or_default().insert(at);
-                }
-            }
-        }
-        effects
-    }
-
-    pub fn assignment(&self, lhs: Span, assignment: Span) -> Option<Store<'a, 'tcx>> {
-        let mut sites = [lhs, assignment]
-            .into_iter()
-            .flat_map(|span| self.assignments.get(&span.with_parent(None)).into_iter().flatten().copied());
-        let first = sites.next()?;
-        sites.all(|s| s.fact.occurrence == first.fact.occurrence).then_some(first)
-    }
-
-    pub fn call(&self, span: Span) -> Option<Location> {
-        let sites = self.calls.get(&span.with_parent(None))?;
-        if sites.len() == 1 { sites.first().copied() } else { None }
-    }
-
-    pub fn ends(&self, loan: usize) -> impl Iterator<Item = Boundary<'a>> + '_ {
-        self.boundaries.get(&loan).into_iter().flatten().copied()
-    }
-
-    /// A HoldEnd proves the restriction continues. The value origins of
-    /// the ending slots separately establish which references reached it.
-    pub fn loans_outliving_place(
-        &self, facts: &BodyFacts, edge: Occurrence, local: usize, projection: &[super::EndProjection],
-    ) -> ContinuingLoans {
-        let mut loans = ContinuingLoans::default();
-        for end in self.hold_ends.get(&edge).into_iter().flatten() {
-            let definite = facts.definite_hold_origins.get(&(edge, end.loan)).is_some_and(|slots| {
-                slots.iter().any(|p| p.local.index() == local && p.projection.starts_with(projection))
-            });
-            if definite {
-                loans.definite.insert(end.loan);
-            }
-            if definite || end.fact.end_places.iter().any(|p| p.local == local && p.projection.starts_with(projection)) {
-                loans.possible.insert(end.loan);
-            }
-        }
-        loans
-    }
-}
 
 /// An indirect write can replace a slot even when an explicit store
 /// intervenes between taking its address and using the pointer.
@@ -229,7 +72,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                 let at = Location { block, statement_index };
                 preds.entry(at.successor_within_block()).or_default().push(at);
             }
-            for next in super::real_successor_blocks(body, block).into_iter().filter(|b| runs.contains(b)) {
+            for next in super::rows::real_successor_blocks(body, block).into_iter().filter(|b| runs.contains(b)) {
                 preds.entry(next.start_location()).or_default().push(terminator);
             }
         }
@@ -251,29 +94,6 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
             super::places::place_under(slot, dst)
                 .then(|| src.project_deeper(&slot.projection[dst.projection.len()..], self.tcx))
         })
-    }
-
-    /// Follow only value-preserving transfers back to the issuing borrow.
-    /// The signature of a call cannot identify which reference it returned.
-    pub fn direct_borrow(&self, mut before: Location, mut slot: Place<'tcx>) -> Option<Location> {
-        use rustc_middle::mir::{Operand, ProjectionElem, Rvalue};
-        let mut seen = std::collections::HashSet::new();
-        while seen.insert((before, slot)) {
-            let defs = self.definitions(before, slot);
-            if defs.unknown || defs.uninitialized || defs.argument || defs.sites.len() != 1 { return None; }
-            let site = defs.sites.first()?;
-            let st = self.body[site.at.block].statements.get(site.at.statement_index)?;
-            let StatementKind::Assign(write) = &st.kind else { return None };
-            if write.0.as_local()? != slot.as_local()? { return None; }
-            before = site.at;
-            slot = match write.1 {
-                Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) => p,
-                Rvalue::Ref(_, _, p) if p.projection.as_slice() == [ProjectionElem::Deref] => p.local.into(),
-                Rvalue::Ref(..) => return Some(before),
-                _ => return None,
-            };
-        }
-        None
     }
 
     /// Normalize fixed array coordinates, including indices whose reaching
@@ -504,70 +324,4 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
         }
         false
     }
-}
-
-/// A loan can end at the exit from an instruction, on just one successor.
-/// Plain RPO is a display order and gives no ordering between sibling arms.
-pub(crate) fn precedes(body: &Body<'_>, a: &Ev, b: &Ev) -> bool {
-    if a.order >= b.order {
-        return false;
-    }
-    occurrence_precedes(body, a.occurrence, b.occurrence.at)
-}
-
-pub(crate) fn occurrence_precedes(body: &Body<'_>, occurrence: Occurrence, target: Location) -> bool {
-    let dom = body.basic_blocks.dominators();
-    let dominates = |x: Location| x == target || x.dominates(target, dom);
-    if !dominates(occurrence.at) || occurrence.exit.is_some_and(|exit| !dominates(exit)) {
-        return false;
-    }
-    let Some(next) = occurrence.successor else { return true };
-    if next == occurrence.at.successor_within_block() {
-        return dominates(next);
-    }
-    // A back edge enters another iteration. It cannot order the first
-    // execution of the target, including an exit from a self-loop.
-    if dom.dominates(next.block, occurrence.at.block) {
-        return false;
-    }
-    // At a join the target block can dominate a later use even if this
-    // particular incoming edge never ran. Prove the edge was required.
-    dominates(next)
-        && (super::real_successor_blocks(body, occurrence.at.block).iter().all(|&bb| bb == next.block)
-            || super::rows::real_predecessors(body, next.block).iter().all(|&bb| bb == occurrence.at.block))
-}
-
-/// A reference store can receive a call's result through staging copies or
-/// a reborrow. Follow the actual operand back to the normal call destination.
-pub(crate) fn receives_call_result(body: &Body<'_>, at: Location, end: Occurrence) -> bool {
-    let call = end.at;
-    if call != body.terminator_loc(call.block) { return false; }
-    let TerminatorKind::Call { destination, target: Some(target), .. } = body[call.block].terminator().kind
-        else { return false };
-    if end.successor != Some(target.start_location()) || at.block != target
-        || !destination.as_local().is_some_and(|local| body.local_decls[local].ty.is_ref())
-    {
-        return false;
-    }
-    let source = |value: &Rvalue<'_>| match value {
-        Rvalue::Use(operand) => operand.place().and_then(|place| place.as_local()),
-        Rvalue::Ref(_, _, place) if place.projection.as_slice() == [ProjectionElem::Deref] => Some(place.local),
-        _ => None,
-    };
-    let statements = &body[at.block].statements;
-    let Some(StatementKind::Assign(write)) = statements.get(at.statement_index).map(|stmt| &stmt.kind)
-        else { return false };
-    let Some(mut input) = source(&write.1) else { return false };
-    for stmt in statements[..at.statement_index].iter().rev() {
-        match &stmt.kind {
-            StatementKind::Assign(stage) if stage.0.local == input => {
-                if stage.0.as_local().is_none() { return false; }
-                let Some(previous) = source(&stage.1) else { return false };
-                input = previous;
-            }
-            StatementKind::StorageLive(local) | StatementKind::StorageDead(local) if *local == input => return false,
-            _ => {}
-        }
-    }
-    destination.as_local() == Some(input)
 }

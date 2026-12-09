@@ -8,7 +8,7 @@
 
 use crate::expr_visitor_utils::{body_binding_names, binding_name};
 use super::schema::BodyBindings;
-use rustc_middle::mir::{BasicBlock, Body, Local, Location, Place, PlaceElem, ProjectionElem, Rvalue, StatementKind, VarDebugInfoContents};
+use rustc_middle::mir::{BasicBlock, Body, Local, Location, Place, PlaceElem, ProjectionElem, StatementKind, VarDebugInfoContents};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
 
 /// How a closure body sees a captured variable.
@@ -29,28 +29,6 @@ pub struct Names<'tcx> {
     /// Variables that live at a projection of a local: a closure's
     /// captures (`(*_1).0`, or `*((*_1).0)` for a capture by reference).
     pub aliases: Vec<(Place<'tcx>, String, Capture)>,
-}
-
-/// Find the enum payload moved into this binding. Several alternative
-/// definitions may share a binding, so require agreement on the projection.
-pub(crate) fn variant_pattern_move<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bindings: &BodyBindings, source: Local, dest: Local,
-) -> Option<super::ProjectedPlace> {
-    if !bindings.locals.contains_key(&dest) {
-        return None;
-    }
-    let mut definitions = body.basic_blocks.iter().filter(|bb| !bb.is_cleanup)
-        .flat_map(|bb| &bb.statements).filter_map(|stmt| {
-            let StatementKind::Assign(assign) = &stmt.kind else { return None };
-            (assign.0.as_local() == Some(dest)).then_some(&assign.1)
-        });
-    let Rvalue::Use(rustc_middle::mir::Operand::Move(place)) = *definitions.next()? else { return None };
-    if place.local != source || !definitions.all(|value|
-        matches!(*value, Rvalue::Use(rustc_middle::mir::Operand::Move(other)) if other == place))
-    {
-        return None;
-    }
-    Names::new(tcx, body).payload(tcx, body, place)
 }
 
 impl std::ops::Deref for Names<'_> {

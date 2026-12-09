@@ -435,7 +435,7 @@ pub(super) fn exit_text(name: &str, res: &str, note: &str, end: &crate::facts::S
             None => format!("{scope}; no {res} is dropped because its value was moved out"),
         }, ScopeDetail::WithSemicolon, false, false),
         ScopeDrop::Empty => (format!("{scope}; no payload remains to drop"), ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::Storage | ScopeDrop::ExitStorage => (scope, ScopeDetail::Bare, false, false),
+        ScopeDrop::Storage => (scope, ScopeDetail::Bare, false, false),
     };
     ExitText { text: detail, drops: end.effect.runs(), scope_here: true, scope_detail, definite_drop_here, has_drop_flag }
 }

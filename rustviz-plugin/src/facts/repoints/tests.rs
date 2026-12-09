@@ -30,10 +30,6 @@ fn a_caller_reference_is_a_reaching_definition_at_the_join() {
                 else { panic!("expected the unconditional assignment") };
             let incoming = stores.definitions(at, write.0);
             assert!(incoming.argument && incoming.sites.len() == 1 && !incoming.unknown && !incoming.uninitialized);
-            assert_eq!(stores.direct_borrow(at, write.0), None,
-                "the explicit assignment is only one of the incoming definitions");
-            assert!(stores.direct_borrow(at.successor_within_block(), write.0).is_some(),
-                "the unconditional assignment supplies a single definition");
             rustc_driver::Compilation::Stop
         }
     }

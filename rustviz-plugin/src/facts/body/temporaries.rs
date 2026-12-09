@@ -215,9 +215,9 @@ fn extension(cx: &Cx<'_, '_>, scope: rustc_middle::middle::region::Scope) -> Opt
 
 pub(super) fn collect<'tcx>(
     cx: &Cx<'_, 'tcx>, rt: &mut Flow<'_, '_, 'tcx>, runtime_sites: impl Fn(Location) -> Vec<Location>,
-    promoted: &[Body<'tcx>], conditional_creation: impl Fn(HirId, &[Location]) -> bool,
+    conditional_creation: impl Fn(HirId, &[Location]) -> bool,
     mut holders: BTreeMap<Local, Vec<String>>, for_iter: impl Fn(Local) -> bool,
-) -> (BTreeMap<Local, TempInfo>, rustc_data_structures::fx::FxHashSet<HirId>) {
+) -> BTreeMap<Local, TempInfo> {
     let body = cx.body;
     let tcx = cx.tcx;
     let mut expressions = Expressions::default();
@@ -447,18 +447,7 @@ pub(super) fn collect<'tcx>(
         }
     }
     temps.retain(|_, t| !t.created_at.is_empty() || !t.moves.is_empty());
-    let mut promoted_operands = rustc_data_structures::fx::FxHashSet::default();
-    for decl in promoted.iter().flat_map(|body| body.local_decls.iter().skip(1)) {
-        let span = decl.source_info.span.with_parent(None);
-        let ty = tcx.erase_and_anonymize_regions(decl.ty);
-        for expr in expressions.at.get(&span).into_iter().flatten() {
-            if tcx.typeck(expr.hir_id.owner).expr_ty_opt(expr)
-                .is_some_and(|t| tcx.erase_and_anonymize_regions(t) == ty) {
-                promoted_operands.insert(expr.hir_id);
-            }
-        }
-    }
-    (temps, promoted_operands)
+    temps
 }
 
 /// A downcast move selects its active variant. Untracked siblings inherit the parent's init bit.

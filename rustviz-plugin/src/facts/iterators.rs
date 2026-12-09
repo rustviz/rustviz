@@ -126,7 +126,7 @@ pub(super) fn collect<'tcx>(
             borrows_collection: (collection && input_ty.is_ref()) || slice_traversal || collection_input.is_some_and(|ty| ty.is_ref()),
             moves_references: collection && !input_ty.is_ref() && bindings.iter().any(|b|
                 b.access == IteratorInput::Move && body.local_decls[b.local].ty.ref_mutability().is_some_and(|m| m.is_mut())),
-            identity, collection, slice_iter, direct_items, consumed_collection, arguments: Vec::new(), opaque_item_loans: BTreeSet::new(), bindings, drops: Vec::new(), loans: BTreeSet::new(),
+            identity, collection, slice_iter, direct_items, consumed_collection, opaque_item_loans: BTreeSet::new(), bindings, drops: Vec::new(), loans: BTreeSet::new(),
         });
     }
     loops

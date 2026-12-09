@@ -2202,7 +2202,7 @@ fn decided_sample(sample: &Sample, decided: &[rustc_hir::HirId]) -> Sample {
     sample.leg.retain(|arm| decided.contains(&arm.branch));
     let undecided = |arm: SourceArm| !decided.contains(&arm.branch);
     match sample.boundary {
-        LegBoundary::ArmEntry(arm) | LegBoundary::ExitRoute(arm) | LegBoundary::LoopExit(arm) | LegBoundary::ArmExit(arm) if undecided(arm) =>
+        LegBoundary::ArmEntry(arm) | LegBoundary::ArmExit(arm) if undecided(arm) =>
             sample.boundary = LegBoundary::Row(sample.row),
         LegBoundary::Join(branch) if !decided.contains(&branch) => sample.boundary = LegBoundary::Row(sample.row),
         _ => {}
@@ -6300,8 +6300,6 @@ fn effect_point(occurrence: Occurrence) -> SegmentPoint {
 fn structure(boundary: LegBoundary) -> &'static str {
     match boundary {
         LegBoundary::ArmEntry(_) => "arm_entry",
-        LegBoundary::ExitRoute(_) => "exit_route",
-        LegBoundary::LoopExit(_) => "loop_exit",
         LegBoundary::Row(_) => "row",
         LegBoundary::ArmExit(_) => "arm_exit",
         LegBoundary::Join(_) => "join",
@@ -12647,17 +12645,6 @@ impl BodyModel {
                     }
                 }
             }
-            // A loop has no join: the leg it leaves continues from the state
-            // where the selected successor leaves the loop.
-            if let LegBoundary::LoopExit(arm) = sample.boundary {
-                if let Some(depth) = sample_leg.iter().position(|a| *a == arm) {
-                    let parent = leg_label(&sample_leg[..depth]);
-                    let route = arena.route(sample_leg[..depth].iter().map(arm_id).collect(), &parent);
-                    let site = arena.derived(place_ix, "loop_exit", Some(out_site), route, row);
-                    loop_exits.push((parent, row, after.clone(), point_locations(sample.output).first().copied(), site));
-                    seam_tags.push((leg_label(&sample_leg[..depth]), row, "loop_exit"));
-                }
-            }
             let key_changed = match (input, output) {
                 (Some(a), Some(b)) => DrawKey::of(a.cell) != DrawKey::of(b.cell),
                 (None, None) => false,
@@ -14043,7 +14030,6 @@ mod tests {
                         for name in facts.projected_columns.values_mut() { *name = label.into(); }
                         facts.bindings = std::rc::Rc::new(super::super::schema::BodyBindings {
                             locals: facts.bindings.locals.keys().map(|&local| (local, label.to_owned())).collect(),
-                            arrays: facts.bindings.arrays.clone(), emptied_boxes: facts.bindings.emptied_boxes.clone(),
                             declarations: facts.bindings.declarations.clone(), columns: facts.bindings.columns.clone(),
                         });
                         assert_eq!(endpoint_columns(tcx, &bwf.body, facts), columns);

@@ -278,12 +278,8 @@ pub struct JoinCell {
     pub(crate) branch: rustc_hir::HirId,
     pub cell: Cell,
     pub change: JoinChange,
-    pub maybe_empty_box: bool,
     /// The same shared reference value is present at entry and at the join.
     pub shared_ref_unchanged: Option<SharedReferenceJoin>,
-    pub checked_only: bool,
-    pub empty_at_runtime: bool,
-    pub checked_path_owns: bool,
     /// All executable predecessors have the same initialization state.
     /// A checked-only join or a missing input supplies no runtime proof.
     pub runtime_init: Option<Init>,
@@ -296,24 +292,10 @@ type Cells = BTreeMap<PlaceId, Cell>;
 type LegStates = Vec<(Vec<SourceArm>, (Cells, SyntheticCells))>;
 type EdgeStates = Vec<(Vec<SourceArm>, Vec<SourceArm>, Cells, SyntheticCells)>;
 
-/// Source bounds of a drawn leg for layout, in 1-based character positions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ArmSpan {
-    pub start: (usize, usize),
-    pub end: (usize, usize),
-}
-
 /// An arm of a one-line branch on a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArmInfo {
-    pub runs: bool,
-    runs_at_runtime: bool,
-    pub parent: Option<usize>,
     edge: SwitchEdge,
-    source: Option<SourceArm>,
-    branch: Option<rustc_hir::HirId>,
-    has_exit: bool,
-    continuing: Option<Cells>,
 }
 
 #[derive(Debug, Default)]
@@ -495,20 +477,6 @@ impl RowCells {
     /// to that block. Its event is stored only once on the row.
     fn same_target(&self, a: usize, b: usize) -> bool {
         self.arms.get(a).zip(self.arms.get(b)).is_some_and(|((a, _), (b, _))| a.edge.successor == b.edge.successor)
-    }
-
-    fn indices(&self, source: SourceArm) -> impl Iterator<Item = usize> + '_ {
-        self.arms.iter().enumerate().filter_map(move |(i, (a, _))| (a.source == Some(source)).then_some(i))
-    }
-
-    fn siblings(&self, sources: &[Option<SourceArm>]) -> Option<Vec<Vec<usize>>> {
-        let branch = sources.first().copied().flatten()?.branch;
-        sources.iter().map(|&s| {
-            let source = s?;
-            let indices: Vec<_> = self.indices(source).collect();
-            (source.branch == branch && !indices.is_empty() && !self.arms.iter().any(|(a, _)|
-                a.branch != Some(branch) && a.parent.is_some_and(|p| indices.contains(&p)))).then_some(indices)
-        }).collect()
     }
 }
 
@@ -1183,44 +1151,6 @@ impl StateTable {
             .map_or(Vec::new(), |r| r.arms.iter().map(|(a, _)| a.clone()).collect())
     }
 
-    /// A one-line conditional gets separate rows when its own exits disagree.
-    /// Compare sibling exits of a single decision. A guard can commit to the
-    /// same body on several edges, and a nested branch has a separate join.
-    pub fn arms_disagree(&self, function: DefId, row: usize, columns: &BTreeSet<PlaceId>, sources: &[Option<SourceArm>]) -> bool {
-        type Key = (Init, Vec<(LentKind, Option<PlaceId>, BTreeSet<PlaceId>)>, Option<Parts>, BTreeSet<PlaceId>);
-        self.bodies.get(&function).is_some_and(|b| {
-            let key = |c: &Cell, ends: &BTreeSet<usize>| -> Key {
-                let mut lent: Vec<_> = c.lent.iter().filter(|l| !ends.contains(&l.loan))
-                    .map(|l| (l.kind, l.holder_place.clone(), l.current_places.clone())).collect();
-                lent.sort_unstable();
-                lent.dedup();
-                let holds = c.holds.iter().filter(|l| !ends.contains(l))
-                    .filter_map(|l| b.loans.get(l)).filter(|i| i.columns.iter().any(|p| b.columns.contains_key(p)))
-                    .filter_map(|i| i.lender_place.clone()).collect();
-                (c.init, lent, c.parts.clone(), holds)
-            };
-            let Some(r) = b.rows.get(&row) else { return false };
-            let Some(arms) = r.siblings(sources) else { return false };
-            let ends = |i| r.why.values().flatten().filter_map(|(a, w)| match w {
-                Why::LoanEnded { loan, .. } if a.is_some_and(|j| r.same_target(i, j)) => Some(*loan),
-                _ => None,
-            }).collect();
-            columns.iter().any(|col| {
-                let states = arms.iter().map(|group| agreed(group.iter().map(|&i|
-                    r.arms[i].1.get(col).map(|c| key(c, &ends(i)))))).collect::<Option<Vec<_>>>();
-                states.is_some_and(|s| s.windows(2).any(|w| w[0] != w[1]))
-            })
-        })
-    }
-
-    pub fn arm_has_exit(&self, function: DefId, row: usize, source: SourceArm) -> bool {
-        self.bodies.get(&function).and_then(|b| b.rows.get(&row))
-            .and_then(|r| agreed(r.indices(source).map(|i| r.arms[i].0.has_exit))) == Some(true)
-    }
-
-    /// The borrow checker's state on entering an arm that never runs.
-
-
     /// Source rows the borrow checker sees but the function body cannot execute.
     pub fn unreachable_rows(&self) -> impl Iterator<Item = ((usize, usize), usize)> + '_ {
         self.bodies.values().filter_map(|b| Some((b.function_body_start?, &b.dead_lines)))
@@ -1430,12 +1360,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             .filter_map(|(column, state)| Some((state.places.get(column)?.clone(), cells_of(state)))).collect();
         rc.synthetic = r.after.synthetic.clone();
         for a in &r.arms {
-            let exit = b.switches.binary_search_by_key(&a.edge, |e| e.edge).ok().map(|i| &b.switches[i]);
-            let branch = exit.and_then(|e| e.branch);
-            let source = exit.and_then(|e| Some(SourceArm { branch: branch?, index: e.arm? }));
-            let info = ArmInfo { edge: a.edge, branch, source, runs: a.runs, runs_at_runtime: a.runs_at_runtime,
-                parent: a.parent, has_exit: a.has_exit, continuing: a.continuing.as_ref().map(cells_of) };
-            rc.arms.push((info, cells_of(&a.after)));
+            rc.arms.push((ArmInfo { edge: a.edge }, cells_of(&a.after)));
         }
         for ev in &r.facts {
             let arm = ev.arm;
@@ -1582,14 +1507,11 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
         let places = cells_of(&join.state).into_iter().filter_map(|(place, cell)| {
             let name = join.state.places.iter().find(|(_, id)| **id == place).map(|(name, _)| name)?;
             let change = join.changes.get(name).copied().unwrap_or_default();
-            let maybe_empty_box = join.state.maybe_empty_box.contains(name);
             let shared_ref_unchanged = cell.local.and_then(|local| join.unchanged_shared_refs.get(&local).copied());
-            let empty_at_runtime = join.empty_at_runtime.contains(name);
-            let checked_path_owns = join.incoming.iter().any(|edge| !edge.runs && edge.state.get(name) == Some(&"own"));
             let runtime_init = agreed(join.incoming.iter().filter(|edge| edge.runs)
                 .map(|edge| edge.state.get(name).and_then(|state| Init::parse(state)))).flatten();
             let leaving_moves = join.diverging.iter().filter(|edge| edge.moved.contains(name)).map(|edge| edge.returns).collect();
-            Some((place, JoinCell { leaving_moves, has_leaving_paths: !join.diverging.is_empty(), branch: id, cell, change, maybe_empty_box, shared_ref_unchanged, checked_only: join.checked_only, empty_at_runtime, checked_path_owns, runtime_init }))
+            Some((place, JoinCell { leaving_moves, has_leaving_paths: !join.diverging.is_empty(), branch: id, cell, change, shared_ref_unchanged, runtime_init }))
         }).collect();
         (id, places)
     }).collect();
@@ -1638,42 +1560,24 @@ mod tests {
             scope_ends: Default::default(),
             call_relationships: Default::default(),
             value_flow: Default::default(),
-            joined_argument_loans: Default::default(),
-            exact_reborrow_parents: Default::default(),
-            usable_after_release: Default::default(),
             segment_points: Default::default(),
             row_plan_points: Default::default(),
             legs: Default::default(),
             leg_census: None,
             synthetic_cleanup: Default::default(),
-            window_only_points: Default::default(),
             projected_columns: Default::default(),
             residual_drops: Vec::new(),
             skipped_residuals: BTreeSet::new(),
-            short_call_borrows: Default::default(),
             drop_holders: Default::default(),
-            reassign_drop_loans: Default::default(),
-            drop_moves: Default::default(),
             short_circuit_branches: Default::default(),
-            explicit_drop_ends: Default::default(),
             switches: vec![],
             loops: Default::default(),
             returned_reference_loans: Default::default(),
             closure_result_loans: Default::default(),
             variant_constructions: Default::default(),
             bindings: Default::default(),
-            indexed_reads: BTreeMap::new(),
-            aggregate_loans: Default::default(),
-            issued_operand_loans: Default::default(),
             returned_operand_loans: Default::default(),
-            conditional_ends: Default::default(),
-            restored_reborrows: Default::default(), direct_releases: Default::default(),
-            inline_holder_ends: vec![],
             never_return_drops: Default::default(),
-            definite_hold_origins: Default::default(),
-            definite_reborrow_sources: Default::default(),
-            evaluated_spans: Vec::new(),
-            implicit_mut_reborrows: Default::default(),
             effect_sites: Default::default(),
             drop_flags: Default::default(),
             drop_part_flags: Default::default(),
@@ -1701,7 +1605,6 @@ mod tests {
             payload_holders: Default::default(),
             iterators: Vec::new(),
             binding_loans: BTreeMap::new(),
-            swapped_holder_bindings: BTreeMap::new(),
             loans: vec![LoanInfo {
                 place_words: Default::default(),
                 borrowed_type: None, borrow_target: None,
@@ -1729,7 +1632,6 @@ mod tests {
                 columns: BTreeSet::from([PlaceId::local(Local::from_usize(1))]),
                 whole: BTreeSet::from([PlaceId::local(Local::from_usize(1))]),
                 direct_holder: Some(PlaceId::local(Local::from_usize(2))),
-                holds_ref_slot: false,
                 part_of: BTreeSet::new(),
                 runs: true,
                 kind: FactBorrowKind::Shared,
@@ -1758,7 +1660,6 @@ mod tests {
             }],
             rows,
             temps: Vec::new(),
-            promoted_operands: Default::default(),
             notes: Vec::new(),
             binding_sources: Vec::new(),
             joins: Default::default(),
@@ -1773,8 +1674,6 @@ mod tests {
             normal_end_dead: false,
             let_else_stores: Vec::new(),
             dead_arms: Default::default(),
-            dead_guarded_bodies: Default::default(),
-            imaginary_edges: Vec::new(),
         }
     }
 
@@ -1782,10 +1681,10 @@ mod tests {
         let mut one_line = row(8, &[("s", "maybe")], &[], vec![(Some(0), Fact::Move { path: "s".into(), to: "f()".into(), in_macro: None })]);
         one_line.after.cause.insert("s".into(), "moved");
         one_line.arms = vec![
-            Arm { runs: true, runs_at_runtime: true, branch: 0, arm: 0, parent: None, col_lo: 10, col_hi: 20, has_exit: true,
-                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(1) }, continuing: None, after: state(&[("s", "moved")], &[]) },
-            Arm { runs: true, runs_at_runtime: true, branch: 0, arm: 1, parent: None, col_lo: 30, col_hi: 40, has_exit: true,
-                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(2) }, continuing: None, after: state(&[("s", "own")], &[]) },
+            Arm { branch: 0, arm: 0, parent: None, col_lo: 10, col_hi: 20,
+                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(1) }, after: state(&[("s", "moved")], &[]) },
+            Arm { branch: 0, arm: 1, parent: None, col_lo: 30, col_hi: 40,
+                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(2) }, after: state(&[("s", "own")], &[]) },
         ];
         body("main", 1, &["s", "p", "p.a"], vec![
             row(2, &[("s", "own")], &[], vec![(None, Fact::Init { path: "s".into(), from: "<value>".into(), reassign: false, maybe_had: false })]),
@@ -1848,12 +1747,8 @@ mod tests {
             cells: moved.clone(),
             arm_paths: vec![vec![outer, nested(0)], vec![outer, nested(1)]],
             arms: (0..2).map(|i| {
-                let source = nested(i);
                 let edge = SwitchEdge { switch: Location::START, successor: BasicBlock::from_usize(i + 1) };
-                (ArmInfo {
-                    runs: true, runs_at_runtime: true, parent: None, edge, source: Some(source),
-                    branch: Some(source.branch), has_exit: true, continuing: None,
-                }, moved.clone())
+                (ArmInfo { edge }, moved.clone())
             }).collect(),
             ..Default::default()
         });

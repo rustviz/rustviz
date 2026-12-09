@@ -48,8 +48,6 @@ pub const BRANCH_LINE: &str = "branch_line";
 pub const STOP_BAR: &str = "stop_bar";
 pub const BRACKET: &str = "bracket";
 pub const CODE_LINE: &str = "code_line";
-/// A margin note (◆) where no column carries the statement.
-pub const NOTE: &str = "note";
 
 /// The structured description of one hoverable SVG node.
 #[derive(Clone, Default)]
@@ -263,14 +261,7 @@ pub(super) fn escape(s: &str) -> String {
     out
 }
 
-/// The join dot of a conditional (`Event::Branch`'s merge point); its
-/// split dot is `branch`.
-pub const BRANCH_JOIN: &str = "branch_join";
-
 pub const MOVE: &str = "move";
-
-/// An arm note about a value already moved by the conditional's test.
-pub const SCRUTINEE_TRANSFER: &str = "scrutinee_transfer";
 
 /// A note on a transfer belonging to an exit the runtime skips.
 pub const SKIPPED_EXIT: &str = "skipped_exit";
@@ -300,22 +291,18 @@ pub fn given_arrow_event_name(e: &crate::svg_generator::data::GivenArrow) -> &'s
 /// running on these rows, drawn dashed) or `_uninit` (no value yet).
 pub fn state_name(s: &State) -> String {
     let (name, ls) = match s {
-        State::OutOfScope => ("out_of_scope", None),
-        State::ResourceMoved { .. } => ("resource_moved", None),
         State::FullPrivilege { s } => ("full_privilege", Some(s)),
         State::PartialPrivilege { s } => ("partial_privilege", Some(s)),
-        State::RevokedPrivilege { .. } => ("revoked_privilege", None),
+        State::RevokedPrivilege => ("revoked_privilege", None),
         State::ManuallyTaken { wrapper } => return match wrapper.as_ref() {
             State::PartialPrivilege { .. } => "manually_taken_shared",
-            State::RevokedPrivilege { .. } => "manually_taken_mut",
+            State::RevokedPrivilege => "manually_taken_mut",
             _ => "manually_taken",
         }.to_owned(),
     };
     match ls {
-        Some(LineState::ConditionalRemainder) => "conditional_remainder".to_owned(),
         Some(LineState::Gray) => format!("{}_gray", name),
         Some(LineState::Uninit) => format!("{}_uninit", name),
-        Some(LineState::ReferenceEnded) => "reference_ended".to_owned(),
         Some(LineState::Full) | None => name.to_owned(),
     }
 }
@@ -324,10 +311,9 @@ pub fn state_name(s: &State) -> String {
 /// for the function's caller, `temp` for a value with no column.
 pub fn party_name(r: &ResourceTy) -> String {
     match r {
-        ResourceTy::Value(rap) | ResourceTy::Deref(rap)
-        | ResourceTy::Index(rap, _, _) | ResourceTy::DerefField(rap, _, _, _) => rap_name(rap),
+        ResourceTy::Value(rap) => rap_name(rap),
         ResourceTy::Caller => "caller".to_owned(),
-        ResourceTy::Anonymous | ResourceTy::Temporary { .. } => "temp".to_owned(),
+        ResourceTy::Anonymous => "temp".to_owned(),
     }
 }
 

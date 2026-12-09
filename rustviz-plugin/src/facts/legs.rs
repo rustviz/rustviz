@@ -1,13 +1,18 @@
 //! MIR edges and observations used by the row planner. A drawn arm uses
 //! its selected successor even when that successor is also a join block.
 
-use super::schema::{location, DropRoute, Fact, LoanInfo, Occurrence, Row, ScopeEnds, SegmentPoint, PlaceId};
+use super::schema::{location, DropRoute, Fact, LoanInfo, Occurrence, Row, SegmentPoint, PlaceId};
+#[cfg(test)]
+use super::schema::ScopeEnds;
+#[cfg(test)]
 use super::rows::real_predecessors;
 use super::SourceArm;
 use rustc_data_structures::fx::FxIndexMap;
 use rustc_hir::HirId;
 use rustc_middle::mir::visit::{NonMutatingUseContext, PlaceContext, Visitor};
-use rustc_middle::mir::{BasicBlock, Body, Local, Location, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+#[cfg(test)]
+use rustc_middle::mir::TerminatorKind;
+use rustc_middle::mir::{BasicBlock, Body, Local, Location, Operand, Place, Rvalue, StatementKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An opt-in inventory of facts without a drawing boundary. Compiler
@@ -35,8 +40,6 @@ impl Census {
             Ok(Boundary::Row(_)) => "row",
             Ok(Boundary::ArmExit(_)) => "arm_exit",
             Ok(Boundary::Join(_)) => "join",
-            Ok(Boundary::ExitRoute(_)) => "exit_route",
-            Ok(Boundary::LoopExit(_)) => "loop_exit",
             Ok(Boundary::Cleanup(_)) => "cleanup",
             Err(reason) => {
                 self.unmapped.push(Unmapped { kind, reason, at: effect.at, successor: effect.successor });
@@ -50,23 +53,10 @@ impl Census {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Boundary {
     ArmEntry(SourceArm),
-    /// The selected successor transfers control out of this scope.
-    ExitRoute(SourceArm),
-    /// The selected successor leaves the loop through its condition.
-    LoopExit(SourceArm),
     Row(usize),
     ArmExit(SourceArm),
     Join(HirId),
     Cleanup(Location),
-}
-
-impl Boundary {
-    pub(crate) fn entered(self) -> Option<SourceArm> {
-        match self {
-            Self::ArmEntry(arm) | Self::ExitRoute(arm) | Self::LoopExit(arm) => Some(arm),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +91,7 @@ pub(crate) struct LegMap<C> {
     pub(super) incoming: BTreeMap<BasicBlock, SharedTarget>,
     flow: LegFlow,
     pub cleanup: BTreeMap<Location, Vec<Cleanup<C>>>,
+    #[cfg(test)]
     pub(super) cleanup_releases: BTreeMap<(Local, SegmentPoint), SegmentPoint>,
 }
 
@@ -109,7 +100,9 @@ impl<C> Default for LegMap<C> {
         Self {
             branches: Default::default(), samples: Vec::new(), terminals: Vec::new(),
             incoming: BTreeMap::new(), flow: LegFlow::default(),
-            cleanup: BTreeMap::new(), cleanup_releases: BTreeMap::new(),
+            cleanup: BTreeMap::new(),
+            #[cfg(test)]
+            cleanup_releases: BTreeMap::new(),
         }
     }
 }
@@ -236,81 +229,20 @@ pub(super) fn on_arm(mut leg: Vec<SourceArm>, selected: SourceArm) -> Vec<Source
 }
 
 impl<C> LegMap<C> {
-    pub(crate) fn executes_edge(&self, from: Location, to: Location) -> bool {
-        to.statement_index == 0 && self.flow.predecessors.get(&to.block)
-            .is_some_and(|predecessors| predecessors.contains(&from))
-    }
-
-    /// A conditional needs a visible fork only if at least two of its
-    /// arms have executable inputs. A checked arm can have entries too.
-    pub(crate) fn has_executable_fork(&self, branch: HirId) -> bool {
-        self.branches.get(&branch).is_some_and(|branch| {
-            branch.arms.values().filter(|arm| arm.entries.iter().any(|entry| {
-                matches!(*entry, SegmentPoint::Edge { from, to } if self.executes_edge(from, to))
-            })).nth(1).is_some()
-        })
-    }
-
-    /// A candidate can commit on its real edge. If it was already
-    /// selected by a switch, the candidate edge inherits that choice.
-    pub(crate) fn release_boundary(
-        &self, tcx: rustc_middle::ty::TyCtxt<'_>, body: &Body<'_>, facts: &super::BodyFacts,
-        occurrence: Occurrence,
-    ) -> Option<Boundary> {
-        let from = occurrence.at;
-        let to = occurrence.successor?;
-        if !self.executes_edge(from, to) { return None; }
-        if let Some(arm) = facts.entered(from, Some(to)) {
-            return Some(super::control::entry_boundary(tcx, arm));
-        }
-        if !matches!(body[from.block].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
-            if real_target == to.block)
-        {
-            return None;
-        }
-        super::control::candidate(tcx, body, from).or_else(|| {
-            let entry = from.block.start_location();
-            let mut incoming = self.flow.predecessors.get(&from.block)?.iter()
-                .map(|&pred| facts.entered(pred, Some(entry)));
-            let arm = incoming.next()??;
-            incoming.all(|other| other == Some(arm)).then_some(arm)
-        }).map(|arm| super::control::entry_boundary(tcx, arm))
-    }
-
-    /// A binding installed before every executable decision is already
-    /// present when either leg opens. A later binding in a refutable
-    /// chain must stay on the path that actually initialized it.
-    pub(crate) fn holder_before_fork(&self, body: &Body<'_>, facts: &super::BodyFacts,
-        branch: HirId, local: Local,
-    ) -> bool {
-        let Some(stores) = facts.binding_loans.get(&local) else { return false };
-        let mut writes = stores.keys();
-        let Some(&store) = writes.next().filter(|_| writes.next().is_none()) else { return false };
-        let tests = facts.switches.iter().filter(|s| s.branch == Some(branch)
-            && self.executes_edge(s.edge.switch, s.edge.successor.start_location()));
-        let dom = body.basic_blocks.dominators();
-        tests.clone().next().is_some() && tests.into_iter().all(|s| store != s.edge.switch && store.dominates(s.edge.switch, dom))
-    }
-
-    /// The only normal executable target of a folded switch.
-    pub(crate) fn only_target(&self, from: Location) -> Option<Location> {
-        let mut targets = self.flow.predecessors.iter()
-            .filter_map(|(&block, predecessors)| predecessors.contains(&from).then_some(block.start_location()));
-        targets.next().filter(|_| targets.next().is_none())
-    }
-
-    pub(crate) fn followed_by_reference_cleanup(&self, local: Local, release: SegmentPoint) -> bool {
-        self.cleanup_releases.iter().any(|(&(slot, _), &edge)| slot == local && edge == release)
+    /// Record executable CFG flow for leg analysis.
+    pub(super) fn record_flow(
+        &mut self, body: &Body<'_>, executes: impl Fn(Location, Location) -> bool,
+    ) {
+        self.flow.record(body, &executes);
     }
 
     /// Link a cleanup input to the last release when a single normal
     /// route connects the two with no intervening change to the slot.
+    #[cfg(test)]
     pub(super) fn record_cleanup_releases(
         &mut self, body: &Body<'_>, rows: &[Row], scopes: &ScopeEnds,
         executes: impl Fn(Location, Location) -> bool,
     ) {
-        // The cleanup links and leg flow use the same executable CFG.
-        self.flow.record(body, &executes);
         let mut releases = BTreeSet::new();
         for event in rows.iter().flat_map(|row| &row.facts) {
             if !matches!(event.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) { continue; }
@@ -413,7 +345,9 @@ impl<C> LegMap<C> {
         flow.finish(self.incoming.keys().copied());
         LegMap {
             branches: self.branches.clone(), samples: self.samples.clone(), terminals: self.terminals.clone(),
-            incoming: self.incoming.clone(), flow, cleanup_releases: self.cleanup_releases.clone(),
+            incoming: self.incoming.clone(), flow,
+            #[cfg(test)]
+            cleanup_releases: self.cleanup_releases.clone(),
             cleanup: self.cleanup.iter().map(|(&at, inputs)| {
                 (at, inputs.iter().map(|input| Cleanup {
                     place: input.place.clone(), effect: input.effect, incoming: input.incoming,

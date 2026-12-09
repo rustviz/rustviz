@@ -17,7 +17,7 @@ use rustc_middle::ty::{AdtKind, Mutability, Ty, TyCtxt, TyKind};
 
 use crate::approx_notes::ColumnLookup;
 use crate::expr_visitor_utils::{
-    binding_name, binding_names, display_text, fn_key, hirid_to_var_name,
+    binding_name, binding_names, fn_key, hirid_to_var_name,
     overloaded_by_value_binop, overloaded_comparison, path_name, span_to_line,
     static_of_path, ty_is_special_owner, typing_env,
 };
@@ -26,7 +26,7 @@ use crate::facts::semantics::CallKind;
 use crate::facts::table::FunctionStart;
 use crate::facts::{BodyFacts, PlaceId};
 use crate::svg_generator::data::{
-    Function, InteriorMut, MutRef, Owner, PlaceWrite, RcCall, RefBinding, ResourceAccessPoint,
+    Function, InteriorMut, MutRef, Owner, RcCall, RefBinding, ResourceAccessPoint,
     ShadowNote, StaticRef, Struct, Timeline, parameter_label, temporary_label,
 };
 use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
@@ -93,8 +93,6 @@ pub struct BodyColumnIndex {
     pub skip_raps: HashSet<String>,
     /// Body-local `BodyBindings` declarations map (decl HirId -> MIR Local).
     pub declarations: HashMap<HirId, Local>,
-    /// Body-local `BodyBindings` locals map (MIR Local -> column name).
-    pub locals: BTreeMap<Local, String>,
     /// Column hashes that are struct groups or struct members.
     pub struct_or_member: HashSet<u64>,
     /// Skipped locals `(local, col_name, is_mut)` kept in case a non-skipped
@@ -479,7 +477,6 @@ pub fn register_body<'tcx>(
         by_static: HashMap::new(),
         skip_raps: HashSet::new(),
         declarations: facts.bindings.declarations.clone(),
-        locals: facts.bindings.locals.clone(),
         struct_or_member: HashSet::new(),
         skipped_locals: Vec::new(),
         temp_counter: 0,
@@ -823,7 +820,6 @@ pub fn register_body<'tcx>(
         let interior_mut = ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty);
         let is_mut = matches!(tcx.static_mutability(def), Some(Mutability::Mut));
         let rap = ResourceAccessPoint::Owner(Owner {
-            column_place: None,
             local: None,
             name: name.clone(),
             hash,
@@ -903,22 +899,18 @@ fn register_local_column<'tcx>(
             match &mut tl.resource_access_point {
                 ResourceAccessPoint::Owner(o) => {
                     o.local = None;
-                    o.column_place = None;
                     o.is_mut |= is_mut;
                 }
                 ResourceAccessPoint::Struct(s) => {
                     s.local = None;
-                    s.column_place = None;
                     s.is_mut |= is_mut;
                 }
                 ResourceAccessPoint::StaticRef(r) => {
                     r.binding.local = None;
-                    r.column_place = None;
                     r.is_mut |= is_mut;
                 }
                 ResourceAccessPoint::MutRef(r) => {
                     r.binding.local = None;
-                    r.column_place = None;
                     r.is_mut |= is_mut;
                 }
                 ResourceAccessPoint::Function(_) => {}
@@ -942,39 +934,21 @@ fn register_local_column<'tcx>(
 
     let rap = if let TyKind::Ref(_, _, m) = ty.kind() {
         let pointee_copy = crate::expr_visitor_utils::ref_pointee_is_copy(tcx, ty, owner_id);
-        let slice_item = mir_body.local_decls[local].mutability.is_not()
-            && facts.iterators.iter().any(|it| {
-                it.slice_iter
-                    && it.bindings.iter().any(|b| {
-                        b.local == local
-                            && b.part.as_deref() == Some("")
-                            && b.derefs == 0
-                            && matches!(
-                                b.access,
-                                crate::facts::IteratorInput::Move
-                                    | crate::facts::IteratorInput::Copy
-                            )
-                    })
-            });
         let binding = RefBinding {
             scope_owner: None,
             local: Some(local),
-            slice_item,
         };
         if m.is_mut() {
             ResourceAccessPoint::MutRef(MutRef {
-                column_place: column_place.clone(),
                 binding,
                 name: name.to_owned(),
                 hash,
                 is_mut,
                 pointee_copy,
                 member_of: None,
-                write: PlaceWrite::default(),
             })
         } else {
             ResourceAccessPoint::StaticRef(StaticRef {
-                column_place: column_place.clone(),
                 binding,
                 name: name.to_owned(),
                 hash,
@@ -995,7 +969,6 @@ fn register_local_column<'tcx>(
         };
         idx.struct_or_member.insert(hash);
         ResourceAccessPoint::Struct(Struct {
-            column_place: column_place.clone(),
             local: Some(local),
             name: name.to_owned(),
             hash,
@@ -1047,10 +1020,7 @@ fn register_local_column<'tcx>(
                             || (l.via_call.iter().any(|p| p.local == local)
                                 && !stored_via_arg_call(l.loan)))
                 }));
-        let box_contents_moved = facts.bindings.emptied_boxes.contains(&local);
-        let elems_left = facts.bindings.arrays.get(&local).cloned();
         ResourceAccessPoint::Owner(Owner {
-            column_place: column_place.clone(),
             local: Some(local),
             name: name.to_owned(),
             hash,
@@ -1067,8 +1037,6 @@ fn register_local_column<'tcx>(
             rc: rc_kind(tcx, ty),
             rc_inside: rc_inside_kind(tcx, ty),
             holds: holds_phrase(tcx, ty),
-            box_contents_moved,
-            elems_left,
             ..Default::default()
         })
     };
@@ -1164,17 +1132,14 @@ fn register_member_columns<'tcx>(
                 match &mut tl.resource_access_point {
                     ResourceAccessPoint::Struct(s) => {
                         s.local = None;
-                        s.column_place = None;
                         s.is_mut |= is_mut;
                     }
                     ResourceAccessPoint::StaticRef(r) => {
                         r.binding.scope_owner = None;
-                        r.column_place = None;
                         r.is_mut |= is_mut;
                     }
                     ResourceAccessPoint::MutRef(r) => {
                         r.binding.scope_owner = None;
-                        r.column_place = None;
                         r.is_mut |= is_mut;
                     }
                     _ => {}
@@ -1195,22 +1160,18 @@ fn register_member_columns<'tcx>(
             let binding = RefBinding {
                 scope_owner: Some(root_local),
                 local: None,
-                slice_item: false,
             };
             if m.is_mut() {
                 ResourceAccessPoint::MutRef(MutRef {
-                    column_place: column_place.clone(),
                     binding,
                     name: field_name.clone(),
                     hash,
                     is_mut,
                     pointee_copy,
                     member_of: Some(top_owner_hash),
-                    write: PlaceWrite::default(),
                 })
             } else {
                 ResourceAccessPoint::StaticRef(StaticRef {
-                    column_place: column_place.clone(),
                     binding,
                     name: field_name.clone(),
                     hash,
@@ -1252,7 +1213,6 @@ fn register_member_columns<'tcx>(
                         })
                     }));
             ResourceAccessPoint::Struct(Struct {
-                column_place: column_place.clone(),
                 local: Some(root_local),
                 name: field_name.clone(),
                 hash,
@@ -1331,22 +1291,18 @@ fn register_temp_member_columns<'tcx>(
             let binding = RefBinding {
                 scope_owner: Some(parent_place.local),
                 local: None,
-                slice_item: false,
             };
             if m.is_mut() {
                 ResourceAccessPoint::MutRef(MutRef {
-                    column_place: Some(field_place.clone()),
                     binding,
                     name: field_name.clone(),
                     hash,
                     is_mut: false,
                     pointee_copy,
                     member_of: Some(top_owner_hash),
-                    write: PlaceWrite::default(),
                 })
             } else {
                 ResourceAccessPoint::StaticRef(StaticRef {
-                    column_place: Some(field_place.clone()),
                     binding,
                     name: field_name.clone(),
                     hash,
@@ -1358,7 +1314,6 @@ fn register_temp_member_columns<'tcx>(
         } else {
             let (is_union, union_drop) = ty_union_info(tcx, field_ty);
             ResourceAccessPoint::Struct(Struct {
-                column_place: Some(field_place.clone()),
                 local: Some(parent_place.local),
                 name: field_name.clone(),
                 hash,
@@ -1427,7 +1382,6 @@ fn register_temp_column<'tcx>(
     let ty = mir_body.local_decls[place.local].ty;
     let ti = facts.temporary(place.local);
     let extended = ti.is_some_and(|t| t.extended || t.extension.is_some());
-    let loop_iterator = ti.is_some_and(|t| t.iterator_binding.is_some());
     let (is_union, union_drop) = ty_union_info(tcx, ty);
     let is_mut = facts
         .loans
@@ -1437,7 +1391,6 @@ fn register_temp_column<'tcx>(
     let rap = if is_struct_temp {
         idx.struct_or_member.insert(hash);
         ResourceAccessPoint::Struct(Struct {
-            column_place: Some(place.clone()),
             local: Some(place.local),
             name: label.clone(),
             hash,
@@ -1460,7 +1413,6 @@ fn register_temp_column<'tcx>(
         })
     } else {
         ResourceAccessPoint::Owner(Owner {
-            column_place: Some(place.clone()),
             local: Some(place.local),
             name: label.clone(),
             hash,
@@ -1473,8 +1425,6 @@ fn register_temp_column<'tcx>(
             union_drop,
             is_manually_drop: ty_is_manually_drop(tcx, ty),
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
-            unbound_temp: !extended,
-            loop_iterator,
             rc: rc_kind(tcx, ty),
             rc_inside: rc_inside_kind(tcx, ty),
             holds: holds_phrase(tcx, ty),
@@ -1865,7 +1815,6 @@ fn register_model_call_raps<'tcx>(
             result_try: None,
             name: name.clone(),
             hash,
-            drops_arg: Default::default(),
             rc_call: rc,
             cast_to: None,
             inside: None,
@@ -2429,12 +2378,6 @@ fn expr_is_drawn_temp<'tcx>(
         }
         _ => false,
     }
-}
-
-/// Format a display name without scope marks (helper re-export).
-#[allow(dead_code)]
-pub(crate) fn clean_name(s: &str) -> String {
-    display_text(s)
 }
 
 /// Refuse the small set of language constructs RustViz explicitly declines to

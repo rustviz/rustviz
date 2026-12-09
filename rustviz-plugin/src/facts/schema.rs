@@ -58,8 +58,6 @@ pub(crate) struct VariantConstruction {
     pub destination: EndPlace,
     pub variant: usize,
     pub fields: Vec<VariantField>,
-    #[serde(skip)]
-    pub operands: Vec<AggregateLoan>,
 }
 
 #[derive(Serialize)]
@@ -132,9 +130,6 @@ pub(crate) struct CallStore {
     /// A single incoming loan proved by the reaching definition.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_loan: Option<usize>,
-    /// First instruction on the call's normal return edge.
-    #[serde(skip)]
-    pub returned_at: Location,
 }
 
 #[derive(Default, Serialize)]
@@ -181,12 +176,6 @@ pub(crate) struct ReceiverHolds {
     pub operands: Vec<AggregateLoan>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TerminalArgument {
-    Borrowed,
-    Formatted,
-}
-
 /// A HIR call can lower to multiple MIR call sites. Preserve each occurrence.
 pub(crate) type ClosureResults = rustc_data_structures::fx::FxIndexMap<
     rustc_hir::HirId, BTreeMap<rustc_middle::mir::Local, Vec<Option<ClosureResultLoans>>>,
@@ -223,8 +212,6 @@ pub struct ClosureResultHolder {
 #[derive(Debug, Default)]
 pub struct BodyBindings {
     pub locals: BTreeMap<rustc_middle::mir::Local, String>,
-    pub arrays: BTreeMap<rustc_middle::mir::Local, crate::svg_generator::data::ElemsLeft>,
-    pub emptied_boxes: BTreeSet<rustc_middle::mir::Local>,
     pub declarations: std::collections::HashMap<rustc_hir::HirId, rustc_middle::mir::Local>,
     pub columns: BTreeSet<PlaceId>,
 }
@@ -376,25 +363,12 @@ pub struct BodyFacts {
     /// Resolved invocations and environment construction at distinct MIR sites.
     #[serde(skip_serializing_if = "super::call_relationships::CallRelationships::is_empty")]
     pub(crate) call_relationships: super::call_relationships::CallRelationships,
-    /// Mutable call operands whose own loan ends on the normal return edge.
-    #[serde(skip)]
-    pub short_call_borrows: BTreeSet<(rustc_span::Span, usize)>,
     /// Executable ends of named locals and their owned field columns, including
     /// storage with no drop glue. Each binding keeps its own MIR identity.
     #[serde(skip)]
     pub(crate) scope_ends: ScopeEnds,
     #[serde(skip)]
     pub(crate) value_flow: super::value_flow::ValueFlow,
-    /// Complete sources of a joined reference operand, keyed by its MIR call
-    /// and argument index. Missing entries include opaque or unknown sources.
-    #[serde(skip)]
-    pub(crate) joined_argument_loans: BTreeMap<(Location, usize), BTreeSet<usize>>,
-    /// The one loan that supplied the whole reference at reborrow issuance.
-    #[serde(skip)]
-    pub(crate) exact_reborrow_parents: BTreeMap<usize, usize>,
-    /// Normal loan ends that leave the initialized lender unrestricted.
-    #[serde(skip)]
-    pub(crate) usable_after_release: BTreeSet<(usize, Occurrence)>,
     /// Number of owned resource fields in the binding's closure type.
     #[serde(skip)]
     pub closure_captures: BTreeMap<PlaceId, usize>,
@@ -418,10 +392,6 @@ pub struct BodyFacts {
     pub(crate) legs: super::legs::LegMap<State>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) leg_census: Option<super::legs::Census>,
-    /// Additional boundaries for marks with individually identified MIR
-    /// effects. The source-row layout need not split at these points.
-    #[serde(skip)]
-    pub(crate) window_only_points: BTreeSet<SegmentPoint>,
     /// Executable inputs to a shared destructor, keyed by the dropped
     /// place and the compiler edge that enters its common cleanup (read by
     /// the shared-cleanup unit test, `scope_tests`).
@@ -434,26 +404,10 @@ pub struct BodyFacts {
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
     pub drop_holders: BTreeMap<usize, BTreeSet<PlaceId>>,
-    /// Old loans kept alive by drop-use at an assignment's destructor.
-    #[serde(skip)]
-    pub(crate) reassign_drop_loans: BTreeMap<Location, BTreeSet<usize>>,
-    /// Reference fields taken by moves into `std::mem::drop` in a
-    /// short-circuit operand, keyed by the instruction moving the place.
-    #[serde(skip)]
-    pub(crate) drop_moves: BTreeMap<Location, DropMove>,
     #[serde(skip)]
     pub(crate) short_circuit_branches: rustc_data_structures::fx::FxHashSet<rustc_hir::HirId>,
-    /// Named source fields proven to carry a loan into an explicit drop.
-    #[serde(skip)]
-    pub(crate) explicit_drop_ends: BTreeMap<(Location, usize), BTreeSet<EndPlace>>,
     #[serde(skip)]
     pub bindings: std::rc::Rc<BodyBindings>,
-    /// Copies of references from indexed MIR places, keyed by source span.
-    #[serde(skip)]
-    pub(crate) indexed_reads: BTreeMap<rustc_span::Span, IndexedRead>,
-    /// Loans carried by the operands of this MIR aggregate, in operand order.
-    #[serde(skip)]
-    pub aggregate_loans: std::collections::HashMap<rustc_span::Span, Vec<AggregateLoan>>,
     /// Loans in the outer reference origin on this call's normal return edge.
     #[serde(skip)]
     pub(crate) returned_reference_loans: BTreeMap<Location, BTreeSet<usize>>,
@@ -462,33 +416,12 @@ pub struct BodyFacts {
     /// Loans from a closure operand that reach the named call destination.
     #[serde(serialize_with = "closure_calls", skip_serializing_if = "ClosureResults::is_empty")]
     pub(crate) closure_result_loans: ClosureResults,
-    /// A single proven source for this holder at release. True when its whole owner is also usable.
-    #[serde(skip)]
-    pub(crate) direct_releases: BTreeMap<(usize, Occurrence), bool>,
-    /// A reborrow end after which no loan still restricts its parent on this CFG edge.
-    #[serde(skip)]
-    pub restored_reborrows: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Location, usize)>,
-    /// Holder ends absorbed into a give-back on the same row. The edge still
-    /// identifies where this individual copy stopped carrying its loan.
-    #[serde(skip)]
-    pub inline_holder_ends: Vec<(usize, Ev)>,
     /// rgap2 (D29): at a call that never returns and can't unwind
     /// (`process::exit`, `spin()` of `fn spin() -> ! { loop {} }`), the
     /// program's places that still hold something to drop there: what its
     /// never-taken cleanup edge would drop. None of it is ever dropped.
     #[serde(skip)]
     pub never_return_drops: BTreeSet<(Location, rustc_middle::mir::Local)>,
-    /// Slots that carry this loan on every path to the holder end.
-    #[serde(skip)]
-    pub(crate) definite_hold_origins: BTreeMap<(Occurrence, usize), BTreeSet<PlaceId>>,
-    /// A whole-pointee reborrow's one proven reference origin at issuance.
-    #[serde(skip)]
-    pub(crate) definite_reborrow_sources: BTreeMap<usize, usize>,
-    #[serde(skip)]
-    pub evaluated_spans: Vec<rustc_span::Span>,
-    /// Mutable reborrows of a whole referent at the operand's MIR source span.
-    #[serde(skip)]
-    pub implicit_mut_reborrows: BTreeSet<(rustc_span::Span, rustc_middle::mir::Local)>,
     /// Assignment and call sites, with their reachability on the runtime CFG.
     #[serde(skip)]
     pub effect_sites: BTreeMap<rustc_span::Span, Vec<(rustc_middle::mir::BasicBlock, bool)>>,
@@ -511,17 +444,9 @@ pub struct BodyFacts {
     /// `v.first().unwrap_or(&0)`), which no loan records.
     #[serde(skip)]
     pub constant_ref_holders: BTreeSet<PlaceId>,
-    /// Borrow issues whose references are staged directly in an aggregate.
-    #[serde(skip)]
-    pub issued_operand_loans: BTreeSet<usize>,
     /// Loans whose references themselves reach an aggregate assigned to the return place.
     #[serde(skip)]
     pub returned_operand_loans: BTreeSet<usize>,
-    /// A path reaching an end of this loan can bypass the borrow altogether.
-    #[serde(skip)]
-    pub conditional_ends: BTreeSet<usize>,
-    #[serde(skip)]
-    pub imaginary_edges: Vec<ImaginaryEdge>,
     /// Standard vec! constructions that can complete on the body's normal CFG.
     #[serde(skip)]
     pub constructed_vecs: std::collections::HashMap<rustc_span::hygiene::ExpnId, usize>,
@@ -561,23 +486,17 @@ pub struct BodyFacts {
     /// Borrowck loans at MIR assignments to pattern bindings.
     #[serde(skip)]
     pub binding_loans: BTreeMap<rustc_middle::mir::Local, BTreeMap<rustc_middle::mir::Location, Vec<usize>>>,
-    /// The reaching reference of a single-slot holder initialized from a
-    /// swapped value. `None` means that a lender could not be proved.
-    #[serde(skip)]
-    pub(crate) swapped_holder_bindings: BTreeMap<(rustc_middle::mir::Location, rustc_middle::mir::Local), Option<usize>>,
     pub rows: Vec<Row>,
     /// Drop elaboration at individual residual edges, including named
     /// fields covered by a whole-place drop and unnamed temporaries.
     #[serde(skip)]
     pub residual_drops: Vec<ResidualDrop>,
     /// Residual conversions that borrowck checks but cannot execute.
+    #[cfg(test)]
     #[serde(skip)]
     pub skipped_residuals: BTreeSet<rustc_span::Span>,
     /// Temporaries that hold a value needing drop.
     pub temps: Vec<TempInfo>,
-    /// Source anchors of typed operands rustc lifted into promoted MIR.
-    #[serde(skip)]
-    pub(crate) promoted_operands: rustc_data_structures::fx::FxHashSet<rustc_hir::HirId>,
     pub notes: Vec<String>,
     /// Source lines whose code borrowck checks but that never runs.
     /// Their rows' states are those of the checked path.
@@ -625,9 +544,6 @@ pub struct BodyFacts {
     /// Source arms for which none of the MIR entry edges executes.
     #[serde(skip)]
     pub(crate) dead_arms: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
-    /// Guarded arms whose guards can run but whose bodies have no runtime entry.
-    #[serde(skip)]
-    pub(crate) dead_guarded_bodies: rustc_data_structures::fx::FxHashSet<rustc_hir::HirId>,
     /// Binding assignments on both checked and executable MIR paths.
     #[serde(skip)]
     pub binding_sources: Vec<BindingSource>,
@@ -643,24 +559,6 @@ pub struct BodyFacts {
     /// States at the normal entry and continuing edges of drawn arms.
     #[serde(skip)]
     pub arm_boundaries: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeMap<usize, ArmBoundaries>>,
-}
-
-pub(crate) struct IndexedRead {
-    pub at: Location,
-    /// The displayed prefix, which may name a binding leading to the storage.
-    pub source: Option<String>,
-    pub through_element: bool,
-    pub trait_index: bool,
-    /// A named storage place and the loans its drop may use.
-    pub container: Option<(EndPlace, BTreeSet<usize>)>,
-    pub destination: Option<EndPlace>,
-    pub destination_drop: BTreeSet<usize>,
-    /// Referents in every slot of a fixed-size array, when all are proved.
-    pub stored_referents: Option<BTreeSet<usize>>,
-    /// Complete set of reaching referent loans, when the MIR walk can prove it.
-    pub candidates: Option<BTreeSet<usize>>,
-    /// Loans carried by the copied reference's region at the read.
-    pub restrictions: BTreeSet<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -700,8 +598,6 @@ pub struct IteratorHandoff {
     pub loan: usize,
     pub occurrence: Occurrence,
     pub next_on_all_paths: bool,
-    #[serde(skip)]
-    pub(crate) row: usize,
 }
 
 #[derive(Serialize)]
@@ -728,8 +624,6 @@ pub struct IteratorStorage {
     /// A standard slice traversal or an explicit library collection conversion.
     pub direct_items: bool,
     pub consumed_collection: Option<EndPlace>,
-    #[serde(skip)]
-    pub arguments: Vec<IteratorArgument>,
     /// Calls with unknown item provenance, even when their signature carries a loan.
     pub opaque_item_loans: BTreeSet<usize>,
     pub loans: BTreeSet<usize>,
@@ -737,30 +631,9 @@ pub struct IteratorStorage {
     pub drops: Vec<IteratorDrop>,
 }
 
-impl IteratorStorage {
-    pub(crate) fn after_item_on_exit(&self, span: rustc_span::Span) -> Option<&str> {
-        let mut paths = self.drops.iter().filter(|d| d.exit_span.is_some_and(|s| s.source_equal(span)));
-        let name = paths.next()?.after_item.as_deref()?;
-        paths.all(|d| d.after_item.as_deref() == Some(name)).then_some(name)
-    }
-}
-
-/// A head call operand whose loan reaches that call's result.
-pub struct IteratorArgument {
-    pub reaches_storage: bool,
-    pub ends_after_call: Option<String>,
-    pub site: rustc_span::Span,
-    pub operand: rustc_span::Span,
-    pub call: String,
-    pub input: Option<IteratorHead>,
-    pub loans: BTreeSet<usize>,
-}
-
 #[derive(Serialize)]
 pub struct IteratorDrop {
     pub occurrence: Occurrence,
-    #[serde(skip)]
-    pub exit_span: Option<rustc_span::Span>,
     /// A definite item destructor on this same cleanup path, before storage.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_item: Option<String>,
@@ -775,16 +648,12 @@ pub(crate) enum PreviousOption {
 #[derive(Clone, Debug)]
 pub(crate) struct AssignmentWrite {
     pub at: rustc_middle::mir::Location,
-    pub checked_index: bool,
-    pub previous_option: Option<PreviousOption>,
     pub row: usize,
     pub runs: bool,
-    pub skipped: bool,
     pub copy: bool,
     pub direct: bool,
     pub dest: Option<WriteColumn>,
-    pub staged_move: Option<WriteColumn>,
-    pub self_assignment: bool,
+    #[cfg(test)]
     pub drop_at: Option<rustc_middle::mir::Location>,
     pub replacing: Option<ReplacementDrop>,
 }
@@ -792,51 +661,16 @@ pub(crate) struct AssignmentWrite {
 /// A drawn place or the payload drawn on a Box's own column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WriteColumn {
-    pub local: rustc_middle::mir::Local,
     pub name: String,
+    #[cfg(test)]
     pub payload: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReplacementDrop {
     pub how: DropHow,
-    pub empty: bool,
-    pub flag: bool,
-    pub may_have_moved: bool,
-    pub may_be_refilled: bool,
-    pub moved_columns: Vec<WriteColumn>,
-    pub box_parts: bool,
-    pub box_has_allocation: bool,
-    pub box_payload_maybe_moved: bool,
-    pub contents_gone: bool,
-    pub partial: Option<PartialDrop>,
-    pub fields: Vec<ReplacementField>,
-    /// RHS values reaching a shared replacement, sampled after evaluation.
-    pub inputs: Vec<(rustc_span::Span, DropHow)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReplacementField {
-    pub column: WriteColumn,
-    pub conditional: bool,
-    pub flag: bool,
-    pub may_have_moved: bool,
-    pub partial: Option<PartialDrop>,
-    pub contents_gone: bool,
-}
-
-impl ReplacementDrop {
-    pub(crate) fn on_input(&self, site: rustc_span::Span) -> Option<DropHow> {
-        if self.how != DropHow::DropsIfInit { return Some(self.how); }
-        let mut kinds = self.inputs.iter().filter(|(span, _)| site.contains(*span)).map(|(_, how)| *how);
-        let first = kinds.next()?;
-        Some(if kinds.all(|how| first == how) { first } else { self.how })
-    }
-}
-
-pub(crate) struct DropMove {
-    pub local: Local,
-    pub fields: Vec<String>,
+    #[cfg(test)]
+    pub fields: Vec<WriteColumn>,
 }
 
 fn loop_states<S: serde::Serializer>(
@@ -920,14 +754,12 @@ pub struct LoopEdge {
 #[derive(Default)]
 pub struct LoopChange {
     pub moved: bool,
-    pub moved_part: bool,
     pub entry_empty_at_runtime: bool,
     pub wrote: bool,
     pub writes_on_all_exits: bool,
     pub carried: bool,
     pub moved_away: bool,
     pub wrote_away: bool,
-    pub changes_next_iteration: bool,
     pub moved_at_break: bool,
     pub branch_move: bool,
     pub moved_at_exhaustion: bool,
@@ -972,10 +804,6 @@ pub struct Join {
     pub diverging: Vec<JoinDiverging>,
     #[serde(skip)]
     pub checked_only: bool,
-    /// A checked-only join flows straight to an executable continuation
-    /// where these places hold nothing on every path.
-    #[serde(skip)]
-    pub empty_at_runtime: BTreeSet<String>,
     /// Effects within the conditional on paths that reach its join.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub changes: BTreeMap<String, JoinChange>,
@@ -987,8 +815,6 @@ pub struct Join {
     /// Shared reference bindings that keep their existing value.
     #[serde(skip)]
     pub unchanged_shared_refs: BTreeMap<rustc_middle::mir::Local, SharedReferenceJoin>,
-    #[serde(skip)]
-    pub dead_implicit_else: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1007,8 +833,8 @@ pub struct JoinEdge {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arm: Option<usize>,
     pub state: BTreeMap<String, &'static str>,
+    #[cfg(test)]
     #[serde(skip)]
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) synthetic: SyntheticCells,
 }
 
@@ -1060,8 +886,6 @@ pub enum JoinAssignment {
 }
 
 pub struct BindingSource {
-    /// Source local, pictured column, and the part taken by the binding.
-    pub projected_move: Option<(rustc_middle::mir::Local, String, String)>,
     /// A fixed array slot used as the operand of a shared reference copy.
     pub(crate) fixed_array_copy: Option<(rustc_middle::mir::Local, String, String)>,
     pub location: rustc_middle::mir::Location,
@@ -1069,78 +893,6 @@ pub struct BindingSource {
     pub runs: bool,
     pub declaration: rustc_middle::mir::Local,
     pub site: rustc_span::Span,
-    pub into: String,
-    pub from: Option<String>,
-    /// The source's named enclosing fields and its named subplaces.
-    pub parents: Vec<String>,
-    pub covers: Vec<String>,
-    pub moves: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OtherBindings {
-    pub moves: BTreeSet<(String, String)>,
-    pub retained: bool,
-    /// Some sibling takes an unpictured projection, such as an enum payload.
-    pub unpictured_move: bool,
-}
-
-impl OtherBindings {
-    /// Compare complete sets of simultaneous MIR pattern bindings. A move
-    /// of an enclosing place carries its fields; a field move takes only
-    /// that field out of the enclosing place.
-    pub fn for_place(sites: &[&BindingSource], declaration: rustc_middle::mir::Local, place: &str) -> Self {
-        let mut result = Self::default();
-        let declarations: BTreeSet<_> = sites.iter().map(|s| s.declaration).collect();
-        let mut groups = BTreeMap::<_, Vec<_>>::new();
-        for &s in sites { groups.entry(s.location.block).or_default().push(s); }
-        for group in groups.values() {
-            let mut touched = false;
-            for s in group.iter().filter(|s| s.moves) {
-                if s.covers.iter().chain(&s.parents).any(|p| p == place) {
-                    touched = true;
-                    if s.declaration != declaration {
-                        if let Some(from) = &s.from {
-                            result.moves.insert((from.clone(), s.into.clone()));
-                        } else {
-                            result.unpictured_move = true;
-                        }
-                    }
-                }
-            }
-            if !touched && group.iter().all(|s| !s.moves || !s.covers.is_empty())
-                && group.iter().map(|s| s.declaration).collect::<BTreeSet<_>>() == declarations {
-                result.retained = true;
-            }
-        }
-        result
-    }
-}
-
-/// The source span of an arm that only the borrow checker reaches.
-#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
-pub struct ImaginaryEdgeId(pub rustc_span::Span);
-
-pub struct ImaginaryEdge {
-    pub id: ImaginaryEdgeId,
-    pub entry: State,
-    /// Borrow-checker states after this arm's written code on each row.
-    pub after: BTreeMap<usize, State>,
-    /// Borrow-checker state where this arm would rejoin executable code.
-    pub join: State,
-    /// Changes written on the dead arm, with runtime overlap marked.
-    pub changes: BTreeMap<String, ImaginaryChange>,
-    /// Places emptied while evaluating the scrutinee before matching.
-    pub scrutinee_moves: BTreeSet<String>,
-    /// Columns with live storage whose binding enters scope after its initializer.
-    pub initializer_bindings: BTreeMap<String, String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ImaginaryChange {
-    Move,
-    Assign,
-    AlsoChangesAtRuntime,
 }
 
 #[derive(Serialize)]
@@ -1392,9 +1144,6 @@ pub struct LoanInfo {
     pub whole: BTreeSet<PlaceId>,
     #[serde(skip)]
     pub direct_holder: Option<PlaceId>,
-    /// The direct destination keeps a reference to the borrowed reference slot.
-    #[serde(skip)]
-    pub holds_ref_slot: bool,
     #[serde(skip)]
     pub runs: bool,
     /// Conflicting columns for which the borrowed MIR place selects a field
@@ -1620,10 +1369,6 @@ pub struct ResidualDrop {
     pub site: rustc_span::Span,
     pub path: Option<String>,
     pub how: DropHow,
-    /// The initialized paths come from assignments and no move can
-    /// explain why the drop is conditional.
-    pub only_assigned: bool,
-    pub flag: bool,
     /// A temporary contains a value previously moved from this place.
     pub staged: Option<(ResidualStaging, StagedDrop)>,
     /// cx-rv3-lfL K5: for a staged drop, the MIR temporary the residual
@@ -1792,9 +1537,6 @@ pub struct State {
     /// counts a path that holds a value (a write only a dead path reaches).
     #[serde(skip)]
     pub borrowck_maybe: BTreeSet<String>,
-    /// Places proved empty by an explicitly supplied executable continuation.
-    #[serde(skip)]
-    pub runtime_empty: BTreeSet<(rustc_middle::mir::Local, String)>,
     /// A partial value whose remaining fields have no destructor to run.
     #[serde(skip)]
     pub partial_without_drop: BTreeSet<String>,
@@ -1817,9 +1559,6 @@ pub struct State {
     /// was moved out on some paths only (`parts` can't list it).
     #[serde(skip)]
     pub unnamed_maybe: BTreeSet<String>,
-    /// A Box whose payload is missing on some incoming paths.
-    #[serde(skip)]
-    pub maybe_empty_box: BTreeSet<String>,
     /// Named values whose origins contain a live loan at this boundary.
     #[serde(skip)]
     pub holder_sources: BTreeMap<String, BTreeSet<usize>>,
@@ -1869,16 +1608,15 @@ pub struct Row {
     /// which their storage may be live. Each state describes one column.
     #[serde(skip)]
     pub(crate) before_scope_end: BTreeMap<String, State>,
-    /// Whether any of this row's forward incoming edges can execute.
-    #[serde(skip)]
-    pub runtime_entry: Option<bool>,
     /// Bindings initialized by a labeled-block result on this row,
     /// at the end of the row on paths through MIR's completed-binding read.
+    #[cfg(test)]
     #[serde(skip)]
     pub completed_bindings: Vec<State>,
     #[serde(skip)]
     pub block_end: bool,
     /// Snapshot at the MIR read of a completed statement binding.
+    #[cfg(test)]
     #[serde(skip)]
     pub completed_let: bool,
     /// The row's code that runs leaves it only by jumps past the next row
@@ -1942,7 +1680,6 @@ pub struct SwitchExit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScopeDrop {
     Storage,
-    ExitStorage,
     ByPath,
     Empty,
     Whole,
@@ -2051,11 +1788,6 @@ pub(crate) enum ScopeInput {
 }
 
 impl ScopeEnd {
-    #[cfg(test)]
-    pub(crate) fn is_exact_initialized_normal(&self) -> bool {
-        self.has_initialized_input() && self.normal_effect().is_some()
-    }
-
     fn has_initialized_input(&self) -> bool {
         self.definitely_initialized
             && matches!(self.effect, ScopeDrop::Storage | ScopeDrop::Whole)
@@ -2171,6 +1903,14 @@ impl ScopeEnds {
         self.located_inputs().map(|(_, point)| point)
     }
 
+    #[cfg(test)]
+    pub(crate) fn at_exit(&self, site: rustc_span::Span) -> impl Iterator<Item = (rustc_middle::mir::Local, &str, ScopeEnd)> {
+        self.places.iter().flat_map(move |(&local, paths)| paths.iter().filter_map(move |(name, ends)| {
+            let incoming: Vec<_> = ends.iter().filter(|end| end.site == Some(site)).collect();
+            Some((local, name.as_str(), ScopeEnd::across(&incoming)?))
+        }))
+    }
+
     pub(super) fn located_inputs(&self) -> impl Iterator<Item = (Local, SegmentPoint)> + '_ {
         self.places.iter().flat_map(|(&local, paths)| paths.values().flatten()
             .filter_map(move |end| Some((local, end.input()?))))
@@ -2179,13 +1919,6 @@ impl ScopeEnds {
     pub(super) fn normal_inputs(&self) -> impl Iterator<Item = (&PlaceId, usize, SegmentPoint)> + '_ {
         self.places.values().flat_map(|paths| paths.values().flatten())
             .filter_map(|end| Some((&end.place, end.row, SegmentPoint::Before(end.normal_effect()?.at))))
-    }
-
-    pub(crate) fn at_exit(&self, site: rustc_span::Span) -> impl Iterator<Item = (rustc_middle::mir::Local, &str, ScopeEnd)> {
-        self.places.iter().flat_map(move |(&local, paths)| paths.iter().filter_map(move |(name, ends)| {
-            let incoming: Vec<_> = ends.iter().filter(|end| end.site == Some(site)).collect();
-            Some((local, name.as_str(), ScopeEnd::across(&incoming)?))
-        }))
     }
 }
 
@@ -2209,10 +1942,6 @@ impl Occurrence {
 #[derive(Serialize)]
 pub struct Arm {
     pub edge: SwitchEdge,
-    #[serde(skip)]
-    pub runs: bool,
-    #[serde(skip)]
-    pub runs_at_runtime: bool,
     /// Index of the branch on this row (one per `SwitchInt` with arms
     /// here), and of the arm within it (MIR successor order).
     pub branch: usize,
@@ -2223,13 +1952,6 @@ pub struct Arm {
     /// Source columns (1-based, chars) the arm's code spans on the row.
     pub col_lo: usize,
     pub col_hi: usize,
-    /// A reachable MIR edge leaves the arm's locations on this row, or
-    /// one of those locations terminates execution in this body.
-    #[serde(skip)]
-    pub has_exit: bool,
-    /// State on the continuing exits of an arm with a nested switch.
-    #[serde(skip)]
-    pub continuing: Option<State>,
     #[serde(flatten)]
     pub after: State,
 }

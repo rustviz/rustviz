@@ -725,8 +725,6 @@ pub(crate) fn collect_loop_notes<'tcx>(
     let pass = (from, end.saturating_sub(1));
     let mut bindings = Bindings(Vec::new());
     bindings.visit_block(block);
-    let declares = !bindings.0.is_empty();
-    let mut locals: Vec<u64> = Vec::new();
     let mut head_cols: Vec<u64> = Vec::new();
     let storage = if matches!(source, LoopSource::ForLoop) {
       tcx.hir_parent_iter(l.hir_id).find_map(|(_, node)| {
@@ -744,9 +742,6 @@ pub(crate) fn collect_loop_notes<'tcx>(
     };
     for p in &bindings.0 {
       let Some(&(hash, _)) = cols.by_hir.get(&p.hir_id) else { continue };
-      if !locals.contains(&hash) {
-        locals.push(hash);
-      }
       if facts.bindings.declarations.get(&p.hir_id).is_some_and(|local| {
           storage.is_some_and(|it| it.bindings.iter().any(|b| b.local == *local))
         })
@@ -760,10 +755,7 @@ pub(crate) fn collect_loop_notes<'tcx>(
       .filter(|(o, ..)| o.hir_id != l.hir_id && l.span.contains(o.span))
       .map(|&(_, h, e)| (h, e))
       .collect();
-    let constant_pruned_backedge = facts.loops.get(&l.hir_id)
-      .is_some_and(|boundary| boundary.constant_pruned_backedge);
-    let text = hover_messages::approx_note_loop(declares, at_most_once, constant_pruned_backedge);
-    notes.push(ApproxNote::Loop { head, pass, head_cols, locals, nested, text });
+    notes.push(ApproxNote::Loop { head, pass, head_cols, nested });
   }
   notes
 }

@@ -8,7 +8,7 @@ use rustc_middle::mir::Local;
 use crate::facts::schema::{DropLoanHolder, HolderType, Lent};
 use crate::facts::table::{Cell, FunctionStart, Init, RowCell, StateTable};
 use crate::svg_generator::data::{
-    ApproxNote, LineState, MutRef, NoteEvent, ResourceAccessPoint, ResourceTy, State,
+    ApproxNote, LineState, MutRef, NoteEvent, ResourceAccessPoint, State,
     StaticRef, Struct,
 };
 use crate::svg_generator::hover_messages::{self, styled_name_html};
@@ -66,10 +66,10 @@ pub(crate) fn model_owner_fallback_title(
     closure_move_captures: usize,
     cell: Option<&Cell>,
 ) -> String {
-    if let State::FullPrivilege { s: LineState::Uninit | LineState::ConditionalRemainder } = state {
+    if let State::FullPrivilege { s: LineState::Uninit } = state {
         return state.print_message_with_name(rap.name());
     }
-    if matches!(state, State::RevokedPrivilege { .. }) && !rap.is_ref() {
+    if matches!(state, State::RevokedPrivilege) && !rap.is_ref() {
         return hover_messages::state_lent_out(
             rap.name(),
             hover_messages::LentTo::Unknown,
@@ -111,10 +111,7 @@ pub(crate) fn model_owner_fallback_title(
         match state {
             State::FullPrivilege { .. } => return hover_messages::state_full_privilege_value(rap.name()),
             State::PartialPrivilege { .. } => return hover_messages::state_partial_privilege(rap.name(), true),
-            State::ResourceMoved { dropped_by_hand: false, .. } => {
-                return hover_messages::state_value_moved(rap.name(), rap.is_mut())
-            }
-            State::RevokedPrivilege { .. } => return hover_messages::state_value_revoked(rap.name()),
+            State::RevokedPrivilege => return hover_messages::state_value_revoked(rap.name()),
             _ => {}
         }
     }
@@ -164,10 +161,6 @@ pub(crate) fn planned_segment<'a>(
     side: &SideFacts<'_>,
     cell_for: &impl Fn(&crate::facts::PlaceId) -> Option<&'a Cell>,
 ) -> Option<(State, String)> {
-    if matches!(state, State::FullPrivilege { s: LineState::ReferenceEnded }) {
-        let title = state.print_message_with_name(rap.name());
-        return Some((state, title));
-    }
     match cell {
         Ok(cell) if rap.is_ref() && cell.init == Init::Maybe => {
             Some((state, hover_messages::state_maybe_init(rap.name(), cell)))
@@ -559,14 +552,9 @@ pub(crate) fn owner_loan_title(
     side: &SideFacts<'_>,
 ) -> (State, String, bool, bool) {
     let name = rap.name();
-    let full = State::FullPrivilege { s: LineState::Full };
     let exclusive = cell.lent.iter().any(|l| l.kind.is_exclusive());
     let mut state = if exclusive {
-        State::RevokedPrivilege {
-            to: ResourceTy::Anonymous,
-            borrow_to: ResourceTy::Anonymous,
-            prev_state: Box::new(full),
-        }
+        State::RevokedPrivilege
     } else {
         State::PartialPrivilege { s: LineState::Full }
     };
@@ -674,7 +662,7 @@ pub(crate) fn owner_loan_title(
                 || i.lender_local == rap.owner_local() && columns.places(fn_line.body, rap).iter().any(|p| i.private_fields.contains(p))
         })
     });
-    if !whole && !frozen && !matches!(layout, State::ResourceMoved { .. }) {
+    if !whole && !frozen {
         state = layout.clone();
     }
     if cell.manually_taken.is_some() {
@@ -912,7 +900,7 @@ pub(crate) fn part_loan_state<'a>(
     let s = match state {
         State::FullPrivilege { s: LineState::Full }
         | State::PartialPrivilege { s: LineState::Full }
-        | State::RevokedPrivilege { .. } => LineState::Full,
+        | State::RevokedPrivilege => LineState::Full,
         _ => return None,
     };
     let col = rap.name();
@@ -1024,11 +1012,7 @@ pub(crate) fn part_loan_state<'a>(
         title.push_str(&hover_messages::state_through(&r));
     }
     let st = if strongest == 2 {
-        State::RevokedPrivilege {
-            to: ResourceTy::Anonymous,
-            borrow_to: ResourceTy::Anonymous,
-            prev_state: Box::new(State::FullPrivilege { s }),
-        }
+        State::RevokedPrivilege
     } else {
         State::PartialPrivilege { s }
     };
@@ -1066,8 +1050,6 @@ pub(crate) fn reference_segment(
         layout,
         State::FullPrivilege { s: LineState::Gray | LineState::Uninit }
             | State::PartialPrivilege { s: LineState::Gray }
-            | State::ResourceMoved { .. }
-            | State::OutOfScope
     );
     let facts = function
         .zip(cell)
@@ -1106,7 +1088,6 @@ pub(crate) fn reference_segment(
             layout.clone(),
             match layout {
                 State::FullPrivilege { s: LineState::Uninit } => hover_messages::state_uninitialized(name),
-                State::ResourceMoved { .. } => moved(),
                 State::FullPrivilege { s: LineState::Full } if mutable => readable(),
                 State::PartialPrivilege { s: LineState::Full } if !mutable => readable(),
                 _ => held.clone(),
@@ -1130,11 +1111,7 @@ pub(crate) fn reference_segment(
     }
     let full = State::FullPrivilege { s: LineState::Full };
     let partial = State::PartialPrivilege { s: LineState::Full };
-    let revoked = || State::RevokedPrivilege {
-        to: ResourceTy::Anonymous,
-        borrow_to: ResourceTy::Anonymous,
-        prev_state: Box::new(full.clone()),
-    };
+    let revoked = || State::RevokedPrivilege;
     let unrestricted = readable();
     let loans: Vec<_> = cell
         .lent

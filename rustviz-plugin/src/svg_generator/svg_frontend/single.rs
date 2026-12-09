@@ -1704,11 +1704,10 @@ fn line_is_visible(rap: &ResourceAccessPoint, state: &State) -> bool {
         ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) =>
             !matches!(determine_owner_line_styles(rap, state), OwnerLine::Empty),
         ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_) => matches!(
-            (state, rap.is_mut()),
-            (State::FullPrivilege { .. }, _)
-                | (State::PartialPrivilege { .. }, _)
-                | (State::ResourceMoved { .. }, true)
-                | (State::RevokedPrivilege { .. }, _)
+            state,
+            State::FullPrivilege { .. }
+                | State::PartialPrivilege { .. }
+                | State::RevokedPrivilege
         ),
     }
 }
@@ -4357,7 +4356,7 @@ fn model_arrow_events(
                 return Some(ResourceTy::Value(ResourceAccessPoint::Function(crate::svg_generator::data::Function {
                     call_kind: Some(crate::facts::semantics::CallKind::Unknown), mir_result: false, mir_constructor: false, operator: false, call_receiver: None,
                     receiver_has_empty_args: false, inline_closure: true, callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None,
-                    name: INLINE_CLOSURE.to_owned(), hash, drops_arg: Default::default(), rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None,
+                    name: INLINE_CLOSURE.to_owned(), hash, rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None,
                     // (intR9: lfN's D22 field; an inline closure call is no method chain.)
                     chained_method: false,
                 })));
@@ -4406,7 +4405,7 @@ fn model_arrow_events(
                 ResourceAccessPoint::Function(crate::svg_generator::data::Function {
                     call_kind: Some(identity), mir_result: is_result && named_call, mir_constructor: identity == crate::facts::semantics::CallKind::Constructor, operator: info.operator, call_receiver: None, receiver_has_empty_args: false,
                     inline_closure: false, callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None,
-                    name, hash, drops_arg: Default::default(), rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None, chained_method: false,
+                    name, hash, rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None, chained_method: false,
                 })
             });
             if let ResourceAccessPoint::Function(ref mut f) = rap {
@@ -7093,7 +7092,7 @@ fn state_of(rap: &ResourceAccessPoint, p: &Permission) -> State {
     if p.init == "maybe" {
         State::FullPrivilege { s: LineState::Uninit }
     } else if p.mutable {
-        State::RevokedPrivilege { to: ResourceTy::Anonymous, borrow_to: ResourceTy::Anonymous, prev_state: Box::new(State::FullPrivilege { s: LineState::Full }) }
+        State::RevokedPrivilege
     } else if p.shared || p.reserved || matches!(rap, ResourceAccessPoint::StaticRef(_)) {
         // Lent shared, or a shared reference: read-only. (K7, lfH: so is a
         // place reserved for a two-phase mutable borrow, until the call

@@ -268,7 +268,7 @@ pub(crate) fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_
 fn state_is_dashed(state: &State) -> bool {
     matches!(
         state,
-        State::FullPrivilege { s: LineState::Gray | LineState::Uninit | LineState::ReferenceEnded }
+        State::FullPrivilege { s: LineState::Gray | LineState::Uninit }
         | State::PartialPrivilege { s: LineState::Gray }
     )
 }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use rustc_hir::Mutability;
 use crate::svg_generator::data::{ShadowNote, RcCall, RcKind};
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
-use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, AutoBorrowMutability, DerefAdjustKind};
+use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, DerefAdjustKind};
 use rustc_span::Span;
 use rustc_hir::{Expr, ExprKind, Path, def::{CtorOf, DefKind, Res}, Pat, PatKind, QPath, HirId, UnOp};
 
@@ -497,156 +497,11 @@ pub fn path_name(p: &Path, tcx: &TyCtxt) -> String {
   }
 }
 
-/// The `static` item a path names, if it names one.
-/// Serialization key at the legacy HIR registry boundary, derived only from DefId.
-pub(crate) fn static_key(def: rustc_hir::def_id::DefId) -> String {
-  format!("static {}:{}", def.krate.as_u32(), def.index.as_u32())
-}
-
 pub fn static_of_path(p: &Path) -> Option<rustc_hir::def_id::DefId> {
   match p.res {
     Res::Def(rustc_hir::def::DefKind::Static { .. }, def_id) => Some(def_id),
     _ => None,
   }
-}
-
-/// The `static` items the code of `e` names (not inside a closure's
-/// body or a macro's own code), once each, in the order a depth-first
-/// walk meets them. Each gets a column in the function (#690).
-pub fn statics_in<'tcx>(e: &'tcx Expr<'tcx>) -> Vec<rustc_hir::def_id::DefId> {
-  use rustc_hir::intravisit::{self, Visitor};
-  struct Find(Vec<rustc_hir::def_id::DefId>);
-  impl<'tcx> Visitor<'tcx> for Find {
-    fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
-      if let ExprKind::Path(QPath::Resolved(_, p)) = e.kind {
-        if let Some(id) = static_of_path(p).filter(|id| !e.span.from_expansion() && !self.0.contains(id)) {
-          self.0.push(id);
-        }
-      }
-      intravisit::walk_expr(self, e);
-    }
-  }
-  let mut f = Find(Vec::new());
-  f.visit_expr(e);
-  f.0
-}
-
-/// The closure literal a call's callee names (`f()` with `let f = || …;`),
-/// if the callee is a local bound by a plain `let` to one.
-pub fn local_closure_of<'tcx>(tcx: &TyCtxt<'tcx>, callee: &Expr<'tcx>) -> Option<&'tcx rustc_hir::Closure<'tcx>> {
-  let ExprKind::Path(QPath::Resolved(None, p)) = callee.kind else { return None };
-  let Res::Local(hid) = p.res else { return None };
-  let rustc_hir::Node::LetStmt(l) = tcx.parent_hir_node(hid) else { return None };
-  if l.pat.hir_id != hid {
-    return None;
-  }
-  match l.init?.kind {
-    ExprKind::Closure(c) => Some(c),
-    _ => None,
-  }
-}
-
-/// The `static` items the body of `closure` assigns to (`COUNT = 9`,
-/// `COUNT += 1`), once each, in source order (#1203). A closure doesn't
-/// capture a static: it names the item, so the write happens when the
-/// closure is called.
-pub fn statics_written_in_closure<'tcx>(tcx: &TyCtxt<'tcx>, closure: &rustc_hir::Closure<'tcx>) -> Vec<rustc_hir::def_id::DefId> {
-  use rustc_hir::intravisit::{self, Visitor};
-  struct Find(Vec<rustc_hir::def_id::DefId>);
-  impl<'tcx> Visitor<'tcx> for Find {
-    fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
-      if let ExprKind::Assign(lhs, _, _) | ExprKind::AssignOp(_, lhs, _) = e.kind {
-        if let ExprKind::Path(QPath::Resolved(_, p)) = lhs.kind {
-          if let Some(id) = static_of_path(p).filter(|id| !lhs.span.from_expansion() && !self.0.contains(id)) {
-            self.0.push(id);
-          }
-        }
-      }
-      intravisit::walk_expr(self, e);
-    }
-  }
-  let mut f = Find(Vec::new());
-  f.visit_expr(tcx.hir_body(closure.body).value);
-  f.0
-}
-
-/// The statics written by the local closures `e` calls (`f()` with
-/// `let f = || unsafe { COUNT = 9; };`, #1203), once each.
-pub fn statics_written_by_called_closures<'tcx>(tcx: &TyCtxt<'tcx>, e: &'tcx Expr<'tcx>) -> Vec<rustc_hir::def_id::DefId> {
-  use rustc_hir::intravisit::{self, Visitor};
-  struct Find<'a, 'tcx>(&'a TyCtxt<'tcx>, Vec<rustc_hir::def_id::DefId>);
-  impl<'a, 'tcx> Visitor<'tcx> for Find<'a, 'tcx> {
-    fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
-      if let ExprKind::Call(callee, _) = e.kind {
-        if let Some(c) = local_closure_of(self.0, callee) {
-          for id in statics_written_in_closure(self.0, c) {
-            if !self.1.contains(&id) {
-              self.1.push(id);
-            }
-          }
-        }
-      }
-      intravisit::walk_expr(self, e);
-    }
-  }
-  let mut f = Find(tcx, Vec::new());
-  f.visit_expr(e);
-  f.1
-}
-
-/// For a place reached through an index projection (`v[0]`,
-/// `ps[0].r`, `grid[1][2]`), the collection that is indexed first:
-/// `v`, `ps`, `grid`. None for places without an index (`p.r`, `r`).
-pub fn index_base<'a, 'tcx>(expr: &'a Expr<'tcx>) -> Option<&'a Expr<'tcx>> {
-  match expr.kind {
-    ExprKind::Index(recv, _, _) => Some(index_base(recv).unwrap_or(recv)),
-    ExprKind::Field(inner, _) => index_base(inner),
-    _ => None,
-  }
-}
-
-/// Walk a chain of `Path` / `Field` / `AddrOf` / `Unary` / `DropTemps`
-/// expressions and produce the qualified RAP name, e.g. `r`, `r.s`,
-/// `r.a.b`, or `self.n`. Returns `None` for anything outside that
-/// chain — calls, blocks, literals, etc. — since those don't have a
-/// stable RAP name to look up.
-///
-/// Rationale: the visitor used to inline a one-arm match for
-/// `Field(Path(...), ident)` everywhere it needed a struct-field RAP
-/// name and `panic!("unexpected field expr")` on every other shape.
-/// That panicked on `r.a.b` (nested), `(&r).s` (field through a
-/// reference), `self.field` (in impl methods where `self.field`
-/// isn't a registered RAP), and the receiver of `r.s.method()`.
-/// Centralizing the walk lets us return `None` instead, which the
-/// callers map to "skip this event" / "Anonymous resource" rather
-/// than crashing the plugin.
-pub fn expr_to_rap_name(expr: &Expr, tcx: &TyCtxt) -> Option<String> {
-  map_place_name(expr, &|p| Some(path_name(p, tcx)))
-}
-
-pub(crate) fn map_place_name(expr: &Expr, root: &impl Fn(&Path) -> Option<String>) -> Option<String> {
-  match expr.kind {
-    ExprKind::Path(QPath::Resolved(_, p)) => root(p),
-    ExprKind::Field(inner, ident) => {
-      let base = map_place_name(inner, root)?;
-      Some(format!("{}.{}", base, ident.as_str()))
-    }
-    ExprKind::AddrOf(_, _, inner)
-    | ExprKind::Unary(_, inner)
-    | ExprKind::DropTemps(inner) => map_place_name(inner, root),
-    // `v[..]` / `s[i]`: attribute the slice/element to the receiver's
-    // RAP, the same way we treat `&v` directly. RustViz doesn't render
-    // a separate column per index/slice, so collapsing onto the
-    // receiver matches how fields share their parent's column.
-    ExprKind::Index(recv, _, _) => map_place_name(recv, root),
-    _ => None,
-  }
-}
-
-/// An inline closure's definition distinguishes even identical expressions.
-pub(crate) fn inline_closure_key(callee: &Expr<'_>) -> Option<String> {
-  let ExprKind::Closure(closure) = callee.kind else { return None };
-  Some(format!("<closure {}>", closure.def_id.local_def_index.as_u32()))
 }
 
 /// Key of a Function RAP in a `raps` map. Functions live in their own
@@ -657,42 +512,6 @@ pub(crate) fn inline_closure_key(callee: &Expr<'_>) -> Option<String> {
 pub fn fn_key(name: &str) -> String {
   format!("fn {}", name)
 }
-
-/// The `raps` key for a path expression: the variable it names if the
-/// path resolves to a local binding (`path_name`), and the name of its
-/// first segment among the functions otherwise (fn items, tuple-struct
-/// and unit constructors such as `None`).
-pub fn path_key(p: &Path, tcx: &TyCtxt) -> String {
-  match p.res {
-    // A local's own name, `s₂` for a second `let s` (`binding_name`).
-    // A static's column is keyed like a variable (#690).
-    Res::Local(_) => path_name(p, tcx),
-    Res::Def(rustc_hir::def::DefKind::Static { .. }, def) => static_key(def),
-    _ => fn_key(&path_name(p, tcx)),
-  }
-}
-
-/// The local a path expression names (`x` resolving to a `let` or
-/// pattern binding), if it is one.
-pub fn local_of_path(expr: &Expr) -> Option<HirId> {
-  match expr.kind {
-    ExprKind::Path(QPath::Resolved(None, p)) => match p.res {
-      Res::Local(hid) => Some(hid),
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-pub fn bool_of_mut (m: Mutability) -> bool {
-  match m {
-    Mutability::Not => {
-      false
-    }
-    _ => { true }
-  }
-}
-
 
 /// Line (in the user's file) where `span` starts. Spans produced by a
 /// macro expansion (`println!(..)`, `vec![..]`, ..) point into the
@@ -707,35 +526,6 @@ pub fn span_to_line(span:&Span, tcx: &TyCtxt) -> usize{
 /// Line (in the user's file) where `span` ends; see `span_to_line`.
 pub fn span_end_line(span:&Span, tcx: &TyCtxt) -> usize{
   tcx.end_row_of(span.source_callsite()).0
-}
-
-pub fn expr_to_line(expr:&Expr, tcx: &TyCtxt) -> usize{
-  span_to_line(&expr.span, tcx)
-}
-
-/// `&mut arr as &mut [i32]`, `&s as &dyn Display`, `r as &dyn Display`:
-/// a cast from a reference to a reference borrows (or reborrows) the
-/// same place its operand does; `as` only changes the pointee type
-/// (#1175). Returns the operand, through any number of such casts, or
-/// `expr` itself. Casts to or from raw pointers or numbers are kept.
-pub fn peel_ref_casts<'a, 'tcx>(mut expr: &'a Expr<'tcx>, typeck: &TypeckResults<'tcx>) -> &'a Expr<'tcx> {
-  while let ExprKind::Cast(inner, _) = expr.kind {
-    if expr.span.from_expansion()
-      || !typeck.expr_ty_opt(expr).is_some_and(|t| t.is_ref())
-      || !typeck.expr_ty_opt(inner).is_some_and(|t| t.is_ref())
-    {
-      break;
-    }
-    expr = inner;
-  }
-  expr
-}
-
-pub fn is_addr(expr: &Expr) -> bool { // todo, probably a better way to do this using the typechecker
-  match expr.kind {
-    ExprKind::AddrOf(..) => true,
-    _ => false
-  }
 }
 
 // Render an ADT as a single owning column (like a primitive) rather
@@ -759,97 +549,6 @@ pub fn ty_is_special_owner<'tcx>(t: &Ty<'tcx>) -> bool {
   false
 }
 
-// Get a string representation of a Path - usually used as a name for a RAP
-pub fn string_of_path(p: &Path, tcx: &TyCtxt) -> String {
-  match p.res {
-    Res::Def(rustc_hir::def::DefKind::Ctor(_, _), _) => {
-      let mut name = String::new();
-      for (i, segment) in p.segments.iter().enumerate() {
-        name.push_str(tcx.hir_name(segment.hir_id).as_str());
-        if i < p.segments.len() - 1 {
-          name.push_str("::");
-        }
-      }
-      name
-    }
-    _ => { // technically this is incomplete - there are more cases to cover
-      path_name(p, tcx)
-    }
-  }
-}
-
-// Get the name of a pattern
-// used for getting names of arms of Match expr
-pub fn get_name_of_pat(pat: &Pat, tcx: &TyCtxt) -> String {
-  match pat.kind {
-    PatKind::Binding(_, _, ident, _) => ident.to_string(),
-    PatKind::TupleStruct(QPath::Resolved(_, p), _, _) => {
-      string_of_path(&p, tcx)
-    }
-    PatKind::Expr(rustc_hir::PatExpr { kind: rustc_hir::PatExprKind::Path(QPath::Resolved(_, p)), .. }) => {
-      string_of_path(&p, tcx)
-    }
-    // Literal-pattern arms (`true =>`, `0 =>`). Prefer the source
-    // form via span_to_snippet so the user sees `0` / `true` instead
-    // of the debug-printed AST (`Int(Pu128(0), Unsuffixed)` /
-    // `Bool(true)`). Fall back to the debug print when the pattern
-    // came from macro expansion (no source-text view) — chiefly
-    // `assert!(cond)`, which lowers to `match cond { true => {}, _ =>
-    // panic!() }` with synthetic arms.
-    PatKind::Expr(rustc_hir::PatExpr { kind: rustc_hir::PatExprKind::Lit { lit, .. }, .. }) => {
-      if pat.span.from_expansion() {
-        format!("{:?}", lit.node)
-      } else {
-        tcx.sess.source_map().span_to_snippet(pat.span)
-          .unwrap_or_else(|_| format!("{:?}", lit.node))
-      }
-    }
-    PatKind::Wild => {
-      String::from("_")
-    }
-    PatKind::Tuple(pat_list, _) => {
-      let mut res = String::from("(");
-      for (i, p) in pat_list.iter().enumerate() {
-        res.push_str(&get_name_of_pat(p, tcx));
-        if i < pat_list.len() - 1{
-          res.push_str(", ");
-        }
-        else {
-          res.push(')');
-        }
-      }
-      res
-    }
-    // Anything else — slice patterns, struct patterns, or-patterns,
-    // ranges, refs/box/deref, etc. We're rendering this purely as a
-    // human-readable arm label, so the source span is the right
-    // fallback. If span_to_snippet fails (synthetic spans on macro-
-    // expanded patterns we haven't classified above), drop a generic
-    // placeholder rather than panic.
-    _ => {
-      tcx.sess.source_map().span_to_snippet(pat.span)
-        .unwrap_or_else(|_| String::from("<pat>"))
-    }
-  }
-}
-
-pub fn num_derefs(expr: &Expr) -> usize{
-  match expr.kind {
-    ExprKind::Unary(UnOp::Deref, exp) => {
-      1 + num_derefs(exp)
-    }
-    _ => 0
-  }
-}
-
-
-
-// LIVENESS + DECLARATION FUNCTIONS
-// Functions used for getting variables that are live inside of blocks
-// As well as variables that are declared inside of blocks
-
-/// Walk every `PatKind::Binding` reachable inside `pat` and accumulate
-/// the corresponding RAPs into `out`. Mirror of `bind_walk` in
 /// Whether `pat` is irrefutable (matches every value of its type).
 pub(crate) fn pat_is_irrefutable(pat: &Pat, typeck: &rustc_middle::ty::TypeckResults) -> bool {
   let is_struct = |qpath: &QPath| matches!(typeck.qpath_res(qpath, pat.hir_id),
@@ -894,76 +593,6 @@ pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::Owne
     && !ty.is_closure()
     && !ty.ty_adt_def().map_or(false, |d| d.is_manually_drop())
     && !ty.is_ref()
-}
-
-/// The span of `expr` if it is a borrow expression (`&x`, `&mut x`),
-/// also through a `DropTemps` wrapper.
-pub fn borrow_span_of(expr: &Expr) -> Option<rustc_span::Span> {
-  match expr.kind {
-    ExprKind::AddrOf(..) => Some(expr.span),
-    ExprKind::DropTemps(inner) => borrow_span_of(inner),
-    _ => None,
-  }
-}
-
-/// `line` when `expr` is a call (`id(&p)`, `v.first()`).
-pub fn call_loan_line(expr: &Expr, line: usize) -> Option<usize> {
-  match expr.kind {
-    ExprKind::Call(..) | ExprKind::MethodCall(..) => Some(line),
-    ExprKind::DropTemps(inner) => call_loan_line(inner, line),
-    _ => None,
-  }
-}
-
-// REBORROW HELPERS
-//
-// "Reborrow" here means borrowing *through* an existing reference:
-// `&mut *r` / `&*r` with `r: &mut T` / `&T`. It is decided from the
-// syntax (explicit `*` under the `&`) or from rustc's adjustments
-// (implicit `Deref` + `Borrow` that the compiler inserts at coercion
-// sites and method receivers), never from the source RAP's kind alone:
-// `&mut r` with `r: &mut T` is a fresh borrow of the variable `r`
-// (type `&mut &mut T`), not a reborrow, and `take(r)` into a generic
-// `T` parameter moves `r` rather than reborrowing it.
-
-/// Strip nested `&` / `&mut` wrappers: for `&&mut *r` returns `*r`.
-pub fn innermost_addr_of_operand<'tcx>(expr: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
-  match expr.kind {
-    ExprKind::AddrOf(_, _, inner) => innermost_addr_of_operand(inner),
-    _ => expr,
-  }
-}
-
-/// True iff `addr_of` is `&mut r` / `&r` with `r` a local reference
-/// variable that stays borrowed as itself: the result is a `&mut &mut T`
-/// / `&mut &T` / `&&T` / `&&mut T` pointing to r, not a reborrow of what
-/// r points to (#914, #925). Also when the result is unsized to a trait
-/// object (`let d: &dyn Debug = &x;`): that derefs once and borrows x
-/// itself, the `dyn Debug` being x's `&T` (#947). Not when rustc coerces
-/// the result through r (`let s: &mut String = &mut m;` / `let s:
-/// &String = &x;` derefs twice and reborrows `*m` / `*x`, see
-/// `is_coerced_ref_var_reborrow`), so this looks at the adjustments, not
-/// at the adjusted type.
-pub fn ref_var_borrow(addr_of: &Expr, typeck: &TypeckResults) -> bool {
-  let ExprKind::AddrOf(rustc_hir::BorrowKind::Ref, _, inner) = addr_of.kind else { return false };
-  matches!(inner.kind, ExprKind::Path(QPath::Resolved(_, Path { res: Res::Local(_), .. })))
-    && typeck.expr_ty(inner).is_ref()
-    && typeck.expr_adjustments(addr_of).iter().filter(|a| matches!(a.kind, Adjust::Deref(_))).count() < 2
-}
-
-/// True iff `addr_of` is `&mut r` / `&r` with `r` a local reference
-/// variable that rustc coerces through r (`let s: &mut String = &mut
-/// m;`, `let s: &String = &x;`, `f(&mut m)` with `f(s: &mut String)`,
-/// `f(&x)` with `f(s: &String)`): the adjustments deref twice and
-/// borrow `*m` / `*x`, so this is the reborrow `&mut *m` / `&*x` (#926,
-/// #939). Not `&x` unsized to a `&dyn Trait`: that derefs once and
-/// borrows x itself (the trait object is x's `&T`).
-pub fn is_coerced_ref_var_reborrow(addr_of: &Expr, typeck: &TypeckResults) -> bool {
-  let ExprKind::AddrOf(rustc_hir::BorrowKind::Ref, _, inner) = addr_of.kind else { return false };
-  matches!(inner.kind, ExprKind::Path(QPath::Resolved(_, Path { res: Res::Local(_), .. })))
-    && typeck.expr_ty(inner).is_ref()
-    && !typeck.expr_ty_adjusted(addr_of).builtin_deref(true).is_some_and(|t| t.is_ref())
-    && typeck.expr_adjustments(addr_of).iter().filter(|a| matches!(a.kind, Adjust::Deref(_))).count() >= 2
 }
 
 /// How many references a method call's receiver or a call's argument
@@ -1108,73 +737,6 @@ pub fn ref_var_receiver_borrow(rcvr: &Expr, typeck: &TypeckResults) -> bool {
     && matches!(adjs.last().map(|a| &a.kind), Some(Adjust::Borrow(AutoBorrow::Ref(..))))
 }
 
-/// True iff `operand` (the expression under a `&` / `&mut`, or a
-/// method receiver) is a place reached through a reference, so that
-/// borrowing it is a reborrow:
-/// - `*e` with `e` a reference (`&mut *r`). `*b` for a `Box` or `*s`
-///   via an overloaded `Deref` impl is not.
-/// - an index or field whose base is a reference, which rustc
-///   auto-dereferences (#407): `&mut rv[0]` is
-///   `IndexMut::index_mut(&mut *rv, 0)`, `&r[1..]` borrows through r,
-///   and `&p.name` is `&(*p).name`. Also when the base is itself such
-///   a place (`&mut rv[0].name`, `&(*r).name`).
-/// `&mut v[0]` / `&s.name` on an owner `v` / `s` are plain borrows, and
-/// so is `&(&r).s`: the reference there is a temporary made on the
-/// spot, so the borrow is of r.s itself, not through a reference
-/// variable.
-pub fn is_explicit_reborrow(operand: &Expr, typeck: &TypeckResults) -> bool {
-  match operand.kind {
-    ExprKind::Unary(UnOp::Deref, inner) => typeck.expr_ty(inner).is_ref(),
-    ExprKind::Index(base, _, _) | ExprKind::Field(base, _) => {
-      let base_is_ref_place = typeck.expr_ty(base).is_ref() && matches!(
-        base.kind,
-        ExprKind::Path(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Unary(UnOp::Deref, _)
-      );
-      base_is_ref_place || is_explicit_reborrow(base, typeck)
-    }
-    _ => false,
-  }
-}
-
-/// True iff rustc implicitly mutably reborrowed `expr` (a `&mut T`
-/// value): its adjustments start with a deref of the reference and
-/// include a `&mut` autoborrow — `f(r)` becoming `f(&mut *r)`, or
-/// `r.push_str(..)` becoming `String::push_str(&mut *r, ..)`.
-pub fn is_implicit_mut_reborrow(expr: &Expr, typeck: &TypeckResults) -> bool {
-  if !typeck.expr_ty(expr).is_ref() {
-    return false;
-  }
-  let adjs = typeck.expr_adjustments(expr);
-  matches!(adjs.first().map(|a| &a.kind), Some(Adjust::Deref(_)))
-    && adjs.iter().any(|a| matches!(
-      a.kind,
-      Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Mut { .. }))
-    ))
-}
-
-/// True iff rustc coerced `expr`, a `&mut T` value, to a shared `&T`
-/// by reborrowing it: its adjustments start with a deref of the
-/// reference and include a shared autoborrow. `look(r)` with
-/// `look(x: &i32)` becomes `look(&*r)`, as does `let s: &i32 = r;`, a
-/// `&T` struct field `V { r }` or `Some(r)` where an `Option<&T>` is
-/// expected (#1329). r isn't moved: it can be read while the reborrow
-/// is live and used as before once it ends.
-pub fn is_implicit_shared_reborrow_of_mut(expr: &Expr, typeck: &TypeckResults) -> bool {
-  if typeck.expr_ty(expr).ref_mutability() != Some(Mutability::Mut) {
-    return false;
-  }
-  let adjs = typeck.expr_adjustments(expr);
-  matches!(adjs.first().map(|a| &a.kind), Some(Adjust::Deref(_)))
-    && adjs.iter().any(|a| matches!(a.kind, Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not))))
-}
-
-/// True iff rustc reborrowed `expr`, a `&mut T` value used where a
-/// reference is expected, instead of moving it: `is_implicit_mut_reborrow`
-/// or `is_implicit_shared_reborrow_of_mut`.
-pub fn is_implicit_reborrow(expr: &Expr, typeck: &TypeckResults) -> bool {
-  is_implicit_mut_reborrow(expr, typeck) || is_implicit_shared_reborrow_of_mut(expr, typeck)
-}
-
 /// True iff rustc auto-referenced the method receiver `rcvr` in place:
 /// `s.len()` is `String::len(&s)`, `s.push_str(t)` is
 /// `String::push_str(&mut s, t)`, `v.iter()` is `<[T]>::iter(&*v)`. The
@@ -1200,45 +762,6 @@ pub fn is_method_autoref(rcvr: &Expr, typeck: &TypeckResults) -> bool {
   typeck.expr_adjustments(rcvr).iter().any(|a| matches!(a.kind, Adjust::Borrow(AutoBorrow::Ref(..))))
 }
 
-/// True iff the type of `call` (a call / method-call expression)
-/// mentions a lifetime, so the call's result may carry a borrow that
-/// outlives the call itself (`let w = first(r);` keeps `r` unusable
-/// until `w`'s last use, not just until `first` returns).
-pub fn call_result_has_lifetime(call: &Expr, typeck: &TypeckResults) -> bool {
-  typeck.expr_ty(call).walk().any(|arg| arg.as_region().is_some())
-}
-
-// Fetch the mutability of the borrow
-pub fn fetch_mutability(expr: & Expr) -> Option<Mutability> {
-  match expr.kind {
-    ExprKind::Block(b, _) => {
-      match b.expr {
-        Some(expr) => fetch_mutability(expr),
-        // An empty block (`&{}`) has no inner expression to derive
-        // mutability from — propagate None so the outer `AddrOf` arm
-        // falls back to its own declared mutability. Borrowing a
-        // unit-valued empty block is valid Rust, so this branch is
-        // reachable on real user code; don't panic. (#146)
-        None => None,
-      }
-    }
-    ExprKind::AddrOf(_, mutability, expr) => {
-      match fetch_mutability(&expr) {
-        None => Some(mutability),
-        Some(m) => Some(m)
-      }
-    }
-    _ => None
-  }
-}
-
-
-// FETCHING RAP HELPERS
-// Gonna be honest these functions are poorly named and are all very similar but subtly different
-
-// Gets the RAP associated with an expr where we expect expr to resolve to a singular RAP
-// For example, it will return the RAp/ResourceTy associated with a function/variable/etc
-// depending on how its used
 /// `a <op> b` where `<op>` is an overloaded operator whose trait method
 /// takes its operands by value (`String + &str` calls
 /// `<String as Add<&str>>::add(self, rhs)`). Returns the operator's
@@ -1250,26 +773,6 @@ pub fn overloaded_by_value_binop<'tcx>(expr: &Expr<'tcx>, tcx: &TyCtxt<'tcx>) ->
     ExprKind::Binary(op, ..)
       if op.node.is_by_value() && tcx.typeck(expr.hir_id.owner).is_method_call(expr) =>
         Some(op.node.as_str()),
-    _ => None,
-  }
-}
-
-/// An overloaded operator whose result is a new value the trait method
-/// returns: a by-value binary one (`s + "!"` is `Add::add(s, "!")`) or
-/// `-x` / `!x` (`Neg::neg(x)`). Like a call's result, it goes from the
-/// operator to wherever the expression is bound or returned (#1351).
-/// Only a result that isn't `Copy`: `x + 1` with `x: &i32` is a call
-/// to `<&i32 as Add<i32>>::add` too, but its result is a plain number,
-/// as for `*x + 1` (#908).
-pub fn overloaded_value_op<'tcx>(expr: &Expr<'tcx>, tcx: &TyCtxt<'tcx>) -> Option<&'static str> {
-  let typeck = tcx.typeck(expr.hir_id.owner);
-  if expr.span.from_expansion() || !typeck.is_method_call(expr)
-    || tcx.type_is_copy_modulo_regions(typing_env(*tcx, expr.hir_id.owner), typeck.expr_ty(expr)) {
-    return None;
-  }
-  match expr.kind {
-    ExprKind::Binary(op, ..) if op.node.is_by_value() => Some(op.node.as_str()),
-    ExprKind::Unary(op @ (UnOp::Neg | UnOp::Not), _) => Some(op.as_str()),
     _ => None,
   }
 }
@@ -1295,13 +798,6 @@ pub fn overloaded_comparison<'tcx>(
   Some((op.node.as_str(), operands))
 }
 
-/// True iff rustc inserted a shared borrow (`&`) of `e` (an autoref
-/// adjustment), as it does for the operands of an overloaded
-/// comparison.
-pub fn is_auto_borrowed(e: &Expr, typeck: &TypeckResults) -> bool {
-  typeck.expr_adjustments(e).iter().any(|a| matches!(a.kind, Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not))))
-}
-
 /// Which `Rc` / `Arc` / `Weak` kind `ty` is, by std diagnostic item.
 fn rc_kind_of_ty(tcx: &TyCtxt, ty: rustc_middle::ty::Ty) -> Option<RcKind> {
   use rustc_span::sym;
@@ -1313,29 +809,9 @@ fn rc_kind_of_ty(tcx: &TyCtxt, ty: rustc_middle::ty::Ty) -> Option<RcKind> {
   else { None }
 }
 
-/// Is the call `call` (a `Call` or `MethodCall`) to `<Rc<T> as
-/// Clone>::clone` / `<Arc<T> as Clone>::clone`, or to `Rc::downgrade` /
-/// `Arc::downgrade`? Decided from the resolved callee and its `Self`
-/// type, not from the name written (#373): a user's own `clone` method,
-/// or `String::clone`, is not one.
-pub fn rc_call_of_expr(call: &Expr, tcx: &TyCtxt) -> Option<RcCall> {
-  let typeck = tcx.typeck(call.hir_id.owner);
-  let (callee_id, def_id) = match call.kind {
-    ExprKind::MethodCall(..) => (call.hir_id, typeck.type_dependent_def_id(call.hir_id)?),
-    ExprKind::Call(fn_expr, _) => {
-      let ExprKind::Path(ref qpath) = fn_expr.kind else { return None };
-      match typeck.qpath_res(qpath, fn_expr.hir_id) {
-        rustc_hir::def::Res::Def(_, def_id) => (fn_expr.hir_id, def_id),
-        _ => return None,
-      }
-    }
-    _ => return None,
-  };
-  rc_call_of_def(tcx, def_id, typeck.node_args(callee_id))
-}
-
-/// `rc_call_of_expr`'s rule for a resolved callee and its generic args (a
-/// MIR `Call` terminator's `func` has both).
+/// Whether a resolved callee and its generic args (a MIR `Call` terminator's
+/// `func` has both) is `<Rc<T> as Clone>::clone`, `<Arc<T> as Clone>::clone`,
+/// `Rc::downgrade`, or `Arc::downgrade`.
 pub fn rc_call_of_def<'tcx>(tcx: &TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId, args: rustc_middle::ty::GenericArgsRef<'tcx>) -> Option<RcCall> {
   if tcx.lang_items().clone_fn() == Some(def_id) {
     // The trait method `Clone::clone`; its `Self` is the first generic arg.
@@ -1351,15 +827,6 @@ pub fn rc_call_of_def<'tcx>(tcx: &TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId
   None
 }
 
-/// `make_p().name`, `v.pop().unwrap().0.name`: the call or method call
-/// whose result a field projection reads from, if that's what it is.
-pub fn field_call_root<'a, 'tcx>(expr: &'a Expr<'tcx>) -> Option<&'a Expr<'tcx>> {
-  let ExprKind::Field(mut e, _) = expr.kind else { return None };
-  while let ExprKind::Field(base, _) = e.kind {
-    e = base;
-  }
-  matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..)).then_some(e)
-}
 /// For an expression expanded from `vec![…]`, the elements the user
 /// wrote: `vec![s, t]` (an array literal inside the expansion) gives
 /// `[s, t]`, `vec![x; n]` (`from_elem(x, n)`) gives `[x]`. `None` for
@@ -1411,132 +878,6 @@ pub fn needs_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::Owner
 /// `is_copy`).
 pub fn needs_drop_in<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: rustc_middle::ty::TypingEnv<'tcx>) -> bool {
   ty.needs_drop(tcx, env)
-}
-
-/// The `break`s inside `loop_expr` (a `loop`, or any expression that can
-/// be a `break` target, such as a labelled block) that target it, as the
-/// `break` expression and the value it carries (`break value`), in source
-/// order. Nested loops' own `break`s aren't included (they target the
-/// nested loop). A `break` can't cross a closure boundary (rustc rejects
-/// it), and a closure's body isn't visited anyway.
-pub fn breaks_to<'tcx>(loop_expr: &'tcx Expr<'tcx>) -> Vec<(&'tcx Expr<'tcx>, Option<&'tcx Expr<'tcx>>)> {
-  breaks_to_id(loop_expr, loop_expr.hir_id)
-}
-
-/// `breaks_to` for the target `id`: a labeled block's `break`s target
-/// its block's HirId, not the block expression's (#1134).
-pub fn breaks_to_id<'tcx>(loop_expr: &'tcx Expr<'tcx>, id: HirId) -> Vec<(&'tcx Expr<'tcx>, Option<&'tcx Expr<'tcx>>)> {
-  use rustc_hir::intravisit::{self, Visitor};
-  struct Find<'tcx> { id: HirId, out: Vec<(&'tcx Expr<'tcx>, Option<&'tcx Expr<'tcx>>)> }
-  impl<'tcx> Visitor<'tcx> for Find<'tcx> {
-    fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
-      if let ExprKind::Break(dest, value) = e.kind {
-        if dest.target_id == Ok(self.id) {
-          self.out.push((e, value));
-        }
-      }
-      intravisit::walk_expr(self, e);
-    }
-  }
-  let mut f = Find { id, out: Vec::new() };
-  intravisit::walk_expr(&mut f, loop_expr);
-  f.out
-}
-
-/// Whether something in `loop_expr`'s body before `at` (a span in it)
-/// can leave the loop (#1467): a `break` to it or to something outside
-/// it, a `return`, a `?`. Not a `break` to a loop or labeled block
-/// inside it.
-pub fn exits_loop_before<'tcx>(loop_expr: &'tcx Expr<'tcx>, at: rustc_span::Span) -> bool {
-  use rustc_hir::intravisit::{self, Visitor};
-  struct Find { outer: HirId, inner: Vec<HirId>, at: rustc_span::Span, found: bool }
-  impl<'tcx> Visitor<'tcx> for Find {
-    fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
-      match e.kind {
-        ExprKind::Loop(..) if e.hir_id != self.outer => self.inner.push(e.hir_id),
-        ExprKind::Block(b, Some(_)) => self.inner.push(b.hir_id),
-        ExprKind::Break(dest, _) if e.span.hi() <= self.at.lo()
-          && !dest.target_id.is_ok_and(|t| self.inner.contains(&t)) => self.found = true,
-        ExprKind::Ret(_) if e.span.hi() <= self.at.lo() => self.found = true,
-        _ => {}
-      }
-      intravisit::walk_expr(self, e);
-    }
-  }
-  let mut f = Find { outer: loop_expr.hir_id, inner: Vec::new(), at, found: false };
-  intravisit::walk_expr(&mut f, loop_expr);
-  f.found
-}
-
-/// What `locals_in` does with a closure it meets. A closure's body is a
-/// different function and is never walked; the question is whether the
-/// closure itself counts as mentioning the locals it captures.
-#[derive(Clone, Copy)]
-pub enum ClosureLocals<'tcx> {
-  /// A closure mentions nothing.
-  Skip,
-  /// A closure mentions each local it captures (`upvars_mentioned`).
-  Captures(TyCtxt<'tcx>),
-}
-
-/// One mention of a local variable found by `locals_in`.
-pub struct LocalMention<'tcx> {
-  /// The local's binding.
-  pub id: HirId,
-  /// The path expression that names it; `None` for a local a closure
-  /// captures (`ClosureLocals::Captures`).
-  pub expr: Option<&'tcx Expr<'tcx>>,
-  /// The closure expression that captures it, for a capture
-  /// (`ClosureLocals::Captures`); `None` for a path.
-  pub closure: Option<&'tcx Expr<'tcx>>,
-}
-
-/// Every mention of a local variable in `e` (the path expressions naming
-/// a `let` / pattern binding, as `local_of_path` sees them), in the order
-/// a depth-first walk meets them, `e` itself first.
-pub fn locals_in<'tcx>(e: &'tcx Expr<'tcx>, closures: ClosureLocals<'tcx>) -> Vec<LocalMention<'tcx>> {
-  use rustc_hir::intravisit::{self, Visitor};
-  struct Find<'tcx> { closures: ClosureLocals<'tcx>, out: Vec<LocalMention<'tcx>> }
-  impl<'tcx> Visitor<'tcx> for Find<'tcx> {
-    fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
-      if let Some(id) = local_of_path(e) {
-        self.out.push(LocalMention { id, expr: Some(e), closure: None });
-      }
-      if let (ExprKind::Closure(c), ClosureLocals::Captures(tcx)) = (e.kind, self.closures) {
-        if let Some(upvars) = tcx.upvars_mentioned(c.def_id) {
-          for id in upvars.keys() {
-            self.out.push(LocalMention { id: *id, expr: None, closure: Some(e) });
-          }
-        }
-      }
-      intravisit::walk_expr(self, e);
-    }
-  }
-  let mut f = Find { closures, out: Vec::new() };
-  f.visit_expr(e);
-  f.out
-}
-
-/// The last expression of a plain block `{ ..; tail }` (no label, not
-/// `unsafe`, not from a macro): the block's value, which a `let` whose
-/// initializer it is extends like the initializer itself (#1383).
-pub fn plain_block_tail<'a, 'tcx>(e: &'a Expr<'tcx>) -> Option<&'a Expr<'tcx>> {
-  match e.kind {
-    ExprKind::Block(b, None) if b.rules == rustc_hir::BlockCheckMode::DefaultBlock && !e.span.from_expansion() => b.expr,
-    _ => None,
-  }
-}
-
-/// The `in_scope` entry a `let x;` local (or a temporary a `let` extends
-/// through a branch), `id`, holds from its `let` until its block ends
-/// (`ExprVisitor::deferred_slots`, #1436). Never a column's name.
-pub fn deferred_slot(id: HirId) -> String {
-  format!("\u{0}let {}.{}", id.owner.def_id.local_def_index.as_u32(), id.local_id.as_u32())
-}
-
-/// Whether the `in_scope` entry `n` is a `deferred_slot`.
-pub fn is_deferred_slot(n: &str) -> bool {
-  n.starts_with('\u{0}')
 }
 
 /// `printed`, rustc's rendering of `ty`, with each closure, coroutine or

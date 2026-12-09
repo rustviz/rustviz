@@ -3,7 +3,7 @@ use crate::svg_generator::data::{LoopExits, ResourceAccessPoint, IF_LET_ARM};
 
 /* Event Dot messages: shows up when someone hovers over a dot */
 
-use crate::svg_generator::data::{AltRuntime, ArgTie, BorrowVia, ChainUse, FailPath, RcCall, RcDrop, StaticLender, TryMove, TiedInputs, ViaCarrier};
+use crate::svg_generator::data::{AltRuntime, ArgTie, ChainUse, FailPath, RcCall, RcDrop, TryMove, TiedInputs, ViaCarrier};
 /// Escape a name (`s`, `p.x`, or an operator such as `<` or `&`) for a
 /// tooltip. A tooltip is HTML stored in an SVG attribute that is written
 /// without escaping (the span markup around names is already in its
@@ -253,15 +253,6 @@ pub fn state_manually_taken(name: &String, inner: &str, maybe: bool, copyable: b
     )
 }
 
-// State of a `ManuallyDrop` after `ManuallyDrop::drop`: it holds no
-// resource, and using it again is undefined behaviour.
-pub fn state_dropped_by_hand(my_name: &String) -> String {
-    format!(
-        "{0}'s value was dropped by hand; it must not be used again",
-        styled_name_html(my_name)
-    )
-}
-
 // An owned (non-ref) function parameter receives its resource from
 // whatever the caller passed. The L-shaped arrow on the param's
 // timeline visually anchors that "from outside this scope" origin;
@@ -380,13 +371,6 @@ pub fn approx_note_tuple_elem_borrow(name: &str, var: &str, tuple: &str, mutable
         "({0} {1} borrows the part of {2} that holds {3}'s value; the tuple has no column, so no arrow shows this borrow.)",
         styled_name_html(name), if mutable { "mutably" } else { "immutably" }, tuple, styled_name_html(var)
     )
-}
-
-// The move out of such a temporary, on its column.
-// `empties`: a pattern's bindings took everything in it that needs drop
-// (this move is the last of them, #1386).
-pub fn temporary_alternative_remainder(name: &String) -> String {
-    format!("Depending on which alternative matched, {} either has nothing left to drop or still owns part of its value", styled_name_html(name))
 }
 
 pub fn reassign_to_none(name: &str, title: String) -> String {
@@ -551,15 +535,6 @@ pub(crate) fn returned_value_containing(path: &[crate::facts::value_flow::Return
     payload
 }
 
-pub(crate) fn returned_call_value(f: &crate::svg_generator::data::Function, path: &[crate::facts::value_flow::ReturnPart]) -> String {
-    if f.result_try.is_some() {
-        return callable_result_at("the caller", f, path, None);
-    }
-    let value = function_result_in_path(f, path);
-    let returned = returned_value_containing(path, value);
-    format!("The caller receives {returned}")
-}
-
 pub(crate) fn callable_result(receiver: &str, f: &Function, acquired: Option<bool>) -> String {
     callable_result_at(receiver, f, &f.result_path, acquired)
 }
@@ -592,52 +567,6 @@ fn callable_result_at(receiver: &str, f: &Function, path: &[crate::facts::value_
         None => function_result_in_path(f, path),
     };
     format!("{receiver} {verb} {}", returned_value_containing(path, value))
-}
-
-pub(crate) fn event_dot_try_into_returned_ctor(
-    name: &str, kind: TryMove, path: &[crate::facts::value_flow::ReturnPart], value: bool,
-) -> String {
-    let (outcome, payload, early) = match kind {
-        TryMove::Result => ("is `Ok`", "the value inside it", "is `Err`"),
-        TryMove::Option => ("is `Some`", "the value inside it", "is `None`"),
-        TryMove::Other => ("produces an output value", "that output", "produces a residual"),
-    };
-    let name = styled_name_html(name);
-    let what = if value { "value" } else { "resource" };
-    let returned = returned_value_containing(path, payload.into());
-    format!("{name}'s {what} is moved into the `?`. If {name} {outcome}, the returned value can be {returned} if execution reaches that construction. If {name} {early}, the `?` returns early.")
-}
-
-pub(crate) fn copied_operator_reference(name: &str, operator: &str) -> String {
-    let name = styled_name_html(name);
-    let op = styled_name_html(operator);
-    format!("Copy from {name} to {op}. The operator reads the value {name} points to through the copied reference")
-}
-
-pub(crate) fn copied_custom_try(binding: &str, input: &str) -> String {
-    let binding = styled_name_html(binding);
-    let input = styled_name_html(input);
-    format!("The `?` takes a copy of {input}. If it produces an output value, {binding} is initialized with that output. Otherwise the `?` returns early.")
-}
-
-pub(crate) fn returned_borrow_of(place: &str, through: Option<&str>, string_data: bool, field: Option<&str>, raw: bool, mutable: bool) -> String {
-    let reference = if mutable { "a mutable reference" } else { "a reference" };
-    let target = if string_data {
-        match (field, through) {
-            (Some(field), Some(holder)) => format!("the string data in {}, reborrowed through {},",
-                styled_name_html(field), styled_name_html(holder)),
-            (Some(field), None) => format!("the string data in {}", styled_name_html(field)),
-            (None, Some(holder)) => format!("the string data borrowed through {}", styled_name_html(holder)),
-            (None, None) => "the data of a borrowed String".to_owned(),
-        }
-    } else {
-        styled_name_html(place.strip_prefix("&mut ").or_else(|| place.strip_prefix('&')).unwrap_or(place))
-    };
-    let mut title = format!("{reference} to {target} is returned to the caller; the data it points to is not copied");
-    if raw {
-        title.push_str(". The pointee must stay valid for the lifetime of the returned reference");
-    }
-    title
 }
 
 // A dot that says more than the drop at a `?` (#1151): "If the `?`
@@ -1352,52 +1281,6 @@ pub fn event_dot_mut_return(my_name: &String) -> String {
    ... from <Resource Owner 1>
  */
 
-// Copy of one element out of a resource: `let first = v[0];`. The
-// element is copied; `holder` (or, when it is a reference, the resource
-// it points to) still has all of its contents.
-pub fn event_dot_copy_out_of_element(holder: &String, place: &String, holder_is_ref: bool, holds_value: bool) -> String {
-    // `holds_value`: the holder (or the referent) needs no drop, so it
-    // is a "value", not a "resource" (#484): `[[i32; 2]; 2]` is a value,
-    // a `Vec<i32>` is a resource.
-    if holder_is_ref {
-        format!(
-            "{0} is copied out of the {2} {1} points to",
-            styled_name_html(place),
-            styled_name_html(holder),
-            held(holds_value)
-        )
-    } else {
-        format!(
-            "{0} is copied out of {1}'s {2}",
-            styled_name_html(place),
-            styled_name_html(holder),
-            held(holds_value)
-        )
-    }
-}
-
-// `v[0]` / `ORIGIN.x` returned (#1052): only that element or field is
-// copied to the caller; `holder` keeps all of its contents.
-pub fn event_dot_copy_element_to_caller(holder: &String, place: &String, holder_is_ref: bool, holds_value: bool) -> String {
-    format!("{} and returned to the caller", event_dot_copy_out_of_element(holder, place, holder_is_ref, holds_value))
-}
-
-// `&PRIMES` / `&mut TOTAL` / `&PRIMES[0]` returned (#1053): a reference to
-// (part of) the static `holder` goes to the caller. Nothing is copied,
-// and the borrow doesn't end in this function. `place` is the expression
-// as written, with its `&` / `&mut `.
-pub fn event_dot_static_ref_to_caller(holder: &String, place: &String) -> String {
-    let (what, target) = match place.strip_prefix("&mut ") {
-        Some(t) => ("a mutable reference", t),
-        None => ("a reference", place.strip_prefix('&').unwrap_or(place)),
-    };
-    format!(
-        "{what} to {0} is returned to the caller; the data it points to is not copied. {1} is a static, so the borrow can last for the whole program",
-        styled_name_html(&target.trim().to_owned()),
-        styled_name_html(holder)
-    )
-}
-
 // 1   0        1   0
 // |            |   
 // o-->*   or   o-->*     the star event
@@ -1493,13 +1376,6 @@ pub fn event_dot_copyable_assign_copy(my_name: &String, from_name: &String) -> S
         styled_name_html(my_name),
         styled_name_html(from_name)
     )
-}
-
-pub(crate) fn event_dot_shared_field_reborrow(dest: &ResourceAccessPoint, src: &ResourceAccessPoint) -> String {
-    let field = styled_name_html(dest.name());
-    let source = styled_name_html(src.name());
-    let holds = state_static_ref_full_privilege(dest.name(), dest.points_to_copy());
-    format!("{field} is assigned a shared reborrow through {source}. {holds}")
 }
 
 // What a reference that may point into any of several variables'
@@ -1603,40 +1479,6 @@ pub fn event_dot_write_through_deref(ref_name: &String, deref_name: &String, poi
     )
 }
 
-// `*r` returned with r a reference (`r: &i32`): the caller gets a copy
-// of the value r points to, not a reference to it (#670). `**y` reads
-// the value behind the reference y points to.
-// `&self.s` / `&mut p.items[0]` returned (#784): a new reference to a
-// place reached through the reference `r`. `place` is the expression as
-// written, with its `&` / `&mut`. The data isn't copied, and `r`'s
-// borrow goes on with the reference.
-// `place` can also be one of the forms below (#1078).
-pub fn event_dot_reborrow_to_caller(ref_name: &String, place: &String) -> String {
-    let (what, target) = match place.strip_prefix("&mut ") {
-        Some(t) => ("a mutable reference", t),
-        None => ("a reference", place.strip_prefix('&').unwrap_or(place)),
-    };
-    let tail = "is returned to the caller; the data it points to is not copied";
-    if let Some(call) = target.strip_prefix(REBORROW_VIA_CALL) {
-        let (method, into) = call.split_once(REBORROW_THROUGH).unwrap_or((call, ref_name));
-        return format!(
-            "{what} into {0} (from {1}), reborrowed through {2}, {tail}",
-            styled_name_html(&into.to_owned()),
-            styled_name_html(&method.to_owned()),
-            styled_name_html(ref_name)
-        );
-    }
-    let (target, through) = match target.split_once(REBORROW_THROUGH) {
-        Some((t, through)) => (t, through.to_owned()),
-        None => (target, ref_name.to_owned()),
-    };
-    format!(
-        "{what} to {0}, reborrowed through {1}, {tail}",
-        styled_name_html(&target.trim().to_owned()),
-        styled_name_html(&through)
-    )
-}
-
 pub fn aggregate_reference_return(direct: Option<(&String, &String)>, mutable: bool) -> String {
     let what = if mutable { "a mutable reference" } else { "a reference" };
     let reference = match direct {
@@ -1649,104 +1491,6 @@ pub fn aggregate_reference_return(direct: Option<(&String, &String)>, mutable: b
 pub fn aggregate_reservation(through: &String, holder: &String) -> String {
     format!("A mutable reborrow through {} is reserved for {}. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
         styled_name_html(through), styled_name_html(holder))
-}
-
-pub fn aggregate_arm_borrow(lender: &str, holder: &String, mutable: bool, conditional: bool) -> String {
-    let path = if conditional { "If this operand is selected, " } else { "" };
-    let kind = if mutable { "mutable" } else { "shared" };
-    format!("{path}{} holds a {kind} borrow of {}. The borrow checker keeps the borrowed place restricted while {} is in use",
-        styled_name_html(holder), lender, styled_name_html(holder))
-}
-
-pub fn closure_result_borrow(lender: &str, holder: &str, call: Option<&str>, mutable: bool, of_ref_var: bool) -> String {
-    let lender = styled_name_html(lender);
-    let holder = styled_name_html(holder);
-    let call = call.map_or_else(|| "the call".to_owned(), styled_name_html);
-    let place = if of_ref_var { format!("the binding {lender}") } else { lender };
-    let kind = if mutable { "mutable" } else { "shared" };
-    format!("After {call} returns, {holder} may hold a reference from the closure argument. The borrow checker keeps the {kind} borrow of {place} live while {holder} is in use")
-}
-
-pub(crate) fn conditional_loan_end(holder: &str, place: &str, kind: &str) -> String {
-    let holder = styled_name_html(holder);
-    format!("If {holder} holds a {kind} borrow affecting {place}, that borrow ends here. It no longer restricts access to {place}")
-}
-
-pub fn conditional_aggregate_end(holder: &String, lender: &str) -> String {
-    format!("If {} holds the borrow of {}, that borrow ends here", styled_name_html(holder), lender)
-}
-
-/// Marks, in the place of a returned reborrow (`DerefField`), a
-/// reference a call returned rather than a place written out.
-const REBORROW_VIA_CALL: char = '\u{1e}';
-/// Separates, in the place of a returned reborrow, the place from the
-/// reference it is reborrowed through when that isn't the column's own.
-const REBORROW_THROUGH: char = '\u{1f}';
-
-/// `v.get_mut(0).unwrap()` returned with `v` a reference: the place
-/// `event_dot_reborrow_to_caller` reads as "a mutable reference into
-/// v (from get_mut), reborrowed through v" (#1078). `into` is the
-/// place the call borrows (`v`, `self.items`).
-pub fn reborrow_place_via_call(is_mut: bool, method: &str, into: &str) -> String {
-    format!("{}{REBORROW_VIA_CALL}{method}{REBORROW_THROUGH}{into}", if is_mut { "&mut " } else { "&" })
-}
-
-/// A place `reborrow_place_via_call` / `reborrow_place_through` made, as
-/// a tooltip names it: the reference a call returned (`Some(id(r))` in
-/// an `if let`'s scrutinee, `Some(x.trim())`) is "the reference id
-/// returns", not the encoded place, whose separators aren't even valid
-/// XML characters (#1563). Any other place is itself.
-pub fn displayed_place(place: &str) -> String {
-    if let Some((_, call)) = place.split_once(REBORROW_VIA_CALL) {
-        let method = call.split(REBORROW_THROUGH).next().unwrap_or(call);
-        return format!("the reference {} returns", method);
-    }
-    place.split(REBORROW_THROUGH).next().unwrap_or(place).to_owned()
-}
-
-/// `&v[0][1]` returned with `v[0]` a reference stored in what `v`
-/// points to: `place` (`&v[0][1]`, with its `&`) is reborrowed through
-/// `through` (`v[0]`), not through the column's own reference (#1078).
-pub fn reborrow_place_through(place: &str, through: &str) -> String {
-    format!("{place}{REBORROW_THROUGH}{through}")
-}
-
-pub fn event_dot_copy_deref_to_caller(ref_name: &String, place: &String) -> String {
-    let depth = place.chars().take_while(|c| *c == '*').count();
-    match depth {
-        0 | 1 => format!(
-            "a copy of the value {0} points to is returned to the caller",
-            styled_name_html(ref_name)
-        ),
-        2 => format!(
-            "a copy of {0}, the value behind the reference {1} points to, is returned to the caller",
-            styled_name_html(place),
-            styled_name_html(ref_name)
-        ),
-        _ => format!(
-            "a copy of {0}, the value reached by following {1}'s references, is returned to the caller",
-            styled_name_html(place),
-            styled_name_html(ref_name)
-        ),
-    }
-}
-
-// Copy out of a field reached through a reference: `let a = p.x;`
-// with p: &P. The value is read from what p points to (which p
-// doesn't own), so it's phrased like the write case above, including
-// "value" when p points to a Copy type (#312).
-pub fn event_dot_copy_through_deref_field(ref_name: &String, place: &String, target_name: &String, pointee_copy: bool) -> String {
-    let place = &displayed_place(place);
-    if place.starts_with("**") {
-        return format!("{}'s value is copied to {}", styled_name_html(place), styled_name_html(target_name));
-    }
-    format!(
-        "the {3} {0} points to is read through {1} (copied to {2})",
-        styled_name_html(ref_name),
-        styled_name_html(place),
-        styled_name_html(target_name),
-        held(pointee_copy)
-    )
 }
 
 // A Copy-typed variable initialized by a call's result: `let n = v.len();`
@@ -1849,16 +1593,6 @@ pub fn event_dot_mut_borrow(my_name: &String, holds_value: bool) -> String {
     )
 }
 
-// `let first = &*r;` with `r = &mut a`, then `r = &mut b;` while first is
-// still used (#1182): first's own borrow is immutable, but its use keeps
-// r's old mutable loan of a alive, so its end gives a back.
-pub fn event_dot_reborrow_kept_mut_loan(my_name: &String, through: &str, lender: &str) -> String {
-    format!(
-        "{0}'s immutable borrow ends. {0} was made through {1}'s mutable borrow of {2}, which lasts as long as {0} is used, so {2} is mutably borrowed until here",
-        styled_name_html(my_name), styled_name_html(&through.to_owned()), styled_name_html(&lender.to_owned())
-    )
-}
-
 // 0   1
 //     |
 // *<--o   the star event (&)
@@ -1951,31 +1685,6 @@ pub(crate) fn reference_slot_transfer(call: &str, source: &str, destination: &st
 /// In a `BorrowVia`'s `passed_on`, the `?` operator (`v.first()?`,
 /// #1352), which passes the borrow on like `unwrap`.
 pub const TRY_PASSES_ON: &str = "\u{1d}?";
-
-pub(crate) fn call_constraint_borrow(via: &BorrowVia, from: &ResourceTy, to: &ResourceTy,
-    mutable: bool, projected: Option<&str>,
-) -> String {
-    let lender = projected.map_or_else(|| styled_name_html(&from.name()), str::to_owned);
-    let holder = styled_name_html(&to.name());
-    let call = styled_name_html(&via.func);
-    let kind = if mutable { "mutable" } else { "shared" };
-    let mut title = format!("The borrow checker tracks a {kind} borrow of {lender} through {holder}");
-    if via.carrier == ViaCarrier::StoredBy {
-        title.push_str(&format!(" ({holder} isn't a reference itself). The signature of {call} can keep this loan active through {holder}."));
-    } else {
-        title.push_str(&arrow_borrow_via_call_suffix(&to.name(), &via.func, &via.lenders, via.also_unnamed,
-            &via.tie, via.carrier, &via.passed_on, false));
-    }
-    if !title.ends_with('.') {
-        title.push('.');
-    }
-    title.push_str(if mutable {
-        " Other access to the borrowed place is restricted while this mutable borrow is live."
-    } else {
-        " While this shared borrow is live, you can't overwrite or move the borrowed place."
-    });
-    title
-}
 
 // Appended to the "Immutable borrow from s to w" / "Mutable borrow
 // from s to w" arrow title when `w` is the reference a call returned
@@ -2249,39 +1958,6 @@ fn signature_tie(func_fmt: &str, what: &str, to_name: &String, names: &[String],
 
 
 // The end of a borrow whose lender has no column but is known to be
-// data that lives for the whole program: a string literal (`let s:
-// &str = "hi";`), a static (`let g = &GREETING;`), or what a static /
-// const of reference type points to (`let g = GREETING;`). The mutable
-// form arises for `&mut` to a `static mut`.
-pub fn arrow_borrow_of_static_ends(from_name: &String, is_mut: bool, lender: &StaticLender) -> String {
-    let what = match lender {
-        StaticLender::Literal { noun } =>
-            format!("the {0} ends ({0}s live for the whole program)", noun),
-        StaticLender::Static(name) =>
-            format!("the static {} ends (statics live for the whole program)", styled_name_html(name)),
-        StaticLender::PointeeOfStatic(name) =>
-            format!("what the static {} points to ends (it lives for the whole program)", styled_name_html(name)),
-        StaticLender::PointeeOfConst(name) =>
-            format!("what the constant {} points to ends (it lives for the whole program)", styled_name_html(name)),
-        // Never drawn as an arrow (see the renderer).
-        StaticLender::TupleTemporary =>
-            "the temporary tuple ends".to_string(),
-        StaticLender::PromotedConst(name) =>
-            format!("the constant {} ends (Rust stores the borrowed value for the whole program)", styled_name_html(name)),
-        // Never drawn as an arrow (the end has no reference to start from).
-        StaticLender::LoopIterator { call } =>
-            format!("the iterator {} returned ends", styled_name_html(call)),
-        StaticLender::LoopHeadBorrow { .. } =>
-            "the `for` loop's iterator ends".to_string(),
-    };
-    format!(
-        "{0}'s {1}borrow of {2}",
-        styled_name_html(from_name),
-        if is_mut { "mutable " } else { "" },
-        what
-    )
-}
-
 // Call dot for a `&self` method whose receiver has interior mutability
 // (`Cell`, `RefCell`, `Mutex`, atomics, `Rc<RefCell<T>>`; #203). At
 // compile time this is an ordinary shared borrow: the borrow checker has
@@ -2328,17 +2004,6 @@ pub fn fn_dot_shared_ref_interior_mut(fn_name: &String, my_name: &String, refcel
 
 /* State messages: shows up on the vertical lines for every value/reference */
 
-// The viable is no longer in the scope after this line.
-pub fn state_out_of_scope(my_name: &String) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-    
-    format!(
-        "{0} is out of scope",
-        my_name_fmt
-    )
-}
-
 // The resource is transferred on this line or before this line due to move,
 // thus it is impossible to access this variable anymore. This is an invisible line in the timeline.
 // `mutable`: a `let mut` binding can be assigned again; an immutable one
@@ -2356,17 +2021,7 @@ pub fn state_value_revoked(my_name: &String) -> String {
     format!("{0}'s value is mutably borrowed, so it cannot access the value", styled_name_html(my_name))
 }
 
-pub fn state_resource_moved(my_name: &String) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-    
-    format!(
-        "{0}'s resource was moved, so {0} no longer has ownership",
-        my_name_fmt
-    )
-}
-
-// `state_resource_moved` for a reference variable whose reference was
+// `state_value_moved` for a reference variable whose reference was
 // moved out (`let q2 = q;` with q: `&mut T`). A reference never had
 // ownership, so there is none to lose; what's gone is the reference
 // itself. Only shown for `let mut` bindings (the segment isn't drawn
@@ -3935,16 +3590,6 @@ pub fn event_dot_tied_param_note(my_name: &String, lifetime: &str, inputs: TiedI
     )
 }
 
-/// The `else` block of a lone `if let` whose pattern always matches is
-/// dead code (#987): it never runs, so what it does to `my_name` isn't
-/// drawn. Its first line there says so (a dot, not a drop).
-pub fn event_dot_dead_else_note(my_name: &String) -> String {
-    format!(
-        "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to {0}",
-        styled_name_html(my_name)
-    )
-}
-
 /// D15: the note on a stroke drawn beside rows that never run (dead code
 /// the borrow checker still checks): the path that runs jumps over them.
 /// `rows`: the dead rows it goes around, as `(first, last)` ranges.
@@ -4086,17 +3731,6 @@ pub fn mixed_mutability_words(declarations: &[(usize, bool)]) -> String {
 // what each left in the reference.
 pub fn event_dot_branch_merge_conditional_ends() -> String {
     String::from("The conditional above ends here")
-}
-
-// Dashed rest of an `if` / `match` arm after the borrow held by a
-// reference declared before the conditional has ended in that arm (or
-// before the conditional, until an arm gives it a new one, #1393).
-pub fn state_ref_borrow_ended(my_name: &String) -> String {
-    format!("{0}'s borrow has ended on this path", styled_name_html(my_name))
-}
-
-pub fn state_ref_without_live_borrow(name: &String) -> String {
-    format!("{}. Its reference slot is still initialized.", state_ref_borrow_ended(name))
 }
 
 // At the end of a bare `loop` (#1000), for a variable declared before
@@ -4399,22 +4033,6 @@ pub fn with_break_alt_lend(title: &str, alt: &crate::svg_generator::data::BreakA
     }
 }
 
-pub fn closure_receiver(from: &str, callee: &str, mutable: bool, staged: bool) -> String {
-    let who = styled_name_html(callee);
-    let from = styled_name_html(from);
-    let how = if mutable { "mutable reference" } else { "shared reference" };
-    let access = if mutable { "may read or write through it" } else { "may read through it" };
-    let mut title = if staged {
-        format!("{from} is borrowed by {how} as the receiver before the arguments are evaluated. If they finish, {who} {access}")
-    } else {
-        format!("Calling {who} borrows {from} by {how} as the receiver. The call {access}")
-    };
-    if mutable {
-        title.push_str(&format!(". Other code can't use {from} while this mutable borrow is live"));
-    }
-    title
-}
-
 pub fn unique_closure_capture(from: &ResourceTy, to: &ResourceTy) -> String {
     let reference = styled_name_html(&from.name());
     let closure = styled_name_html(&to.name());
@@ -4434,7 +4052,6 @@ pub fn event_dot_closure_call_once(
     let f = styled_name_html(my_name);
     use crate::svg_generator::data::CallTiming;
     let prefix = match timing {
-        CallTiming::Skipped => return format!("The call to {f} is skipped at runtime"),
         CallTiming::Never => return format!("{f} is moved before the arguments are evaluated. The call never starts."),
         CallTiming::AfterArguments => format!("{f} is moved before the arguments are evaluated. If they finish, "),
         CallTiming::Direct => String::new(),
@@ -4790,15 +4407,6 @@ pub fn loan_kind_word(loan: &crate::facts::LoanInfo) -> Option<&'static str> {
     }
 }
 
-/// The named holder carried this loan and the whole lender is usable on
-/// its normal successor. Retain the distinction between a return and a move.
-pub fn arrow_repoint_release(from: &ResourceTy, to: &ResourceTy, kind: &str) -> String {
-    let holder = styled_name_html(&from.name());
-    let lender = styled_name_html(&to.name());
-    let value = if crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
-    format!("{holder}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
-}
-
 /// A release arrow whose end the drawing model proves (single-source
 /// renderer): the holder holds this loan where it ends, so no "If … holds"
 /// hedge (G5's hedge is for loans it only may hold). `place` is the
@@ -4823,15 +4431,12 @@ pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, 
 /// An end arrow is anchored on the lender's column. Only an identified
 /// loan supplies its kind and borrowed place. A holder can carry different
 /// loans on different incoming paths.
-pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option<&StaticLender>,
+pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy,
     of_ref_var: bool, loan: Option<&crate::facts::LoanInfo>, kind: Option<&str>,
     payload: Option<&(String, &'static str)>, named_end: Option<bool>,
     from_places: &[crate::facts::PlaceId], to_places: &[crate::facts::PlaceId]) -> String {
     let holder = styled_name_html(&from.name());
     if from.is_same_underlying(to) {
-        if let Some(lender) = static_lender {
-            return arrow_borrow_of_static_ends(&from.name(), kind == Some("mutable"), lender);
-        }
         return format!("{holder}'s borrow ends (what it borrows from isn't shown)");
     }
     if let Some((parent, kind)) = payload {
@@ -4916,92 +4521,6 @@ pub(crate) fn array_reference_copy(
         title.push_str(&format!(". Through the array's common lifetime, the borrow checker also keeps {} borrowed while {holder} is in use", join_names(&names)));
     }
     title
-}
-
-pub(crate) fn array_loan_release(holder: Option<&str>, lender: &str, kind: &str) -> String {
-    let place = styled_name_html(lender);
-    let subject = match (kind, holder) {
-        ("mut", _) => format!("The original mutable borrow of {place}"),
-        (_, Some(holder)) => format!("{}'s shared borrow of {place}", styled_name_html(holder)),
-        _ => format!("The shared borrow of {place}"),
-    };
-    format!("{subject} ends. This borrow no longer restricts access to {place}.")
-}
-
-pub(crate) fn reference_hold_end(holder: &str, lender: &str, kind: &str) -> String {
-    let holder = styled_name_html(holder);
-    let lender = styled_name_html(lender);
-    let borrow = if kind == "mut" { "original mutable borrow" } else { "shared borrow" };
-    format!("{holder} stops using its shared reference. The {borrow} of {lender} remains live.")
-}
-
-pub(crate) const POSSIBLY_CONTINUING_LOANS: &str =
-    "The borrow checker can keep borrows live after this use.";
-
-pub(crate) fn continuing_loans(
-    facts: &crate::facts::BodyFacts, loans: &crate::facts::repoints::ContinuingLoans,
-    original_mutable: bool,
-) -> String {
-    use crate::facts::PlaceStep;
-    use std::collections::{BTreeMap, BTreeSet};
-
-    let lender = |id| {
-        let mut seen = BTreeSet::new();
-        let mut id = id;
-        while seen.insert(id) {
-            let loan = facts.loans.iter().find(|l| l.loan == id && l.runs)?;
-            match loan.source {
-                crate::facts::schema::LoanSource::Borrow => return Some(loan),
-                crate::facts::schema::LoanSource::Untracked => id = *facts.definite_reborrow_sources.get(&id)?,
-                _ => return None,
-            }
-        }
-        None
-    };
-    let mut uncertain = false;
-    let mut groups = BTreeMap::<_, BTreeMap<_, BTreeMap<usize, _>>>::new();
-    for id in &loans.possible {
-        let Some(loan) = loans.definite.contains(id).then(|| lender(*id)).flatten() else {
-            uncertain = true;
-            continue;
-        };
-        let Some(kind) = (if original_mutable && loan.kind == crate::facts::schema::FactBorrowKind::Mut {
-            Some("original mutable")
-        } else {
-            loan_kind_word(loan)
-        }) else {
-            uncertain = true;
-            continue;
-        };
-        let projection = loan.payload.as_ref().or(loan.projected.as_ref());
-        let label = projection.map_or_else(|| styled_name_html(&loan.lender), projected_place_html);
-        // Copies and whole-pointee reborrows can lead back to the same
-        // loan. Distinct loans still count when they share a display label.
-        groups.entry(kind).or_default().entry(label).or_default().insert(loan.loan, projection);
-    }
-    let mut clauses = Vec::new();
-    for (kind, places) in groups {
-        let count: usize = places.values().map(BTreeMap::len).sum();
-        let names: Vec<_> = places.into_iter().map(|(label, loans)| {
-            if loans.len() > 1 {
-                if let Some(Some(place)) = loans.values().next() {
-                    if let Some((PlaceStep::Element, parent)) = place.steps.split_last() {
-                        return format!("elements of {}", projected_steps_html(&place.base, parent));
-                    }
-                }
-            }
-            label
-        }).collect();
-        if count == 1 {
-            clauses.push(format!("The {kind} borrow of {} remains live.", names[0]));
-        } else {
-            clauses.push(format!("The {kind} borrows of {} remain live.", join_names(&names)));
-        }
-    }
-    if uncertain || clauses.is_empty() {
-        clauses.push(POSSIBLY_CONTINUING_LOANS.to_owned());
-    }
-    clauses.join(" ")
 }
 
 /// The full title of an arrow between two columns: `arrow_title`, then
@@ -5142,14 +4661,6 @@ pub fn arrow_callable_result(f: &Function, destination: &str) -> String {
         Some(wrapper) => format!("Move of the value inside the {wrapper} {call} returns to {destination}"),
         None => format!("Move of the result of {call} to {destination}"),
     }
-}
-
-pub(crate) fn call_slot_loan_end(slot: &str, lender: &str, mutable: bool, of_ref_var: bool) -> String {
-    let slot = styled_name_html(slot);
-    let lender = styled_name_html(lender);
-    let lender = if of_ref_var { crate::facts::place_wording::reference_slot(&lender) } else { lender };
-    let kind = if mutable { "mutable" } else { "shared" };
-    format!("{slot}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}.")
 }
 
 /// The title of the call icon on the dot of an argument passed by
@@ -5346,8 +4857,6 @@ pub fn arrow_call_title(arrow: &crate::svg_generator::data::GivenArrow, function
                 } else {
                     format!("{fn_subject} takes a {kind} reference{receiver}{alt_suffix}. It may {access} through that reference")
                 }
-            } else if reborrow && matches!(from_variable, ResourceTy::DerefField(..)) {
-                format!("A {kind} reference to {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {fn_subject} may {access} through it")
             } else if reborrow || (!of_ref_var && matches!(from_variable, ResourceTy::Value(r) if r.is_ref())) {
                 format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {fn_subject} may {access} through it")
             } else {
@@ -5365,31 +4874,6 @@ pub(crate) fn mem_transfer(effect: crate::facts::call_wording::ReferenceArgument
         (Take, true) => "The call stores the type's default value in the borrowed place and returns the old value to ",
         (Take, false) => "The call stores the type's default value in the borrowed place and returns the old value.",
         (Swap, _) => "The values in the two borrowed places exchange places.",
-    }
-}
-
-/// The `return` on each of `lines`, as one phrase: "the `return` on
-/// line 3", "the `return` on line 3 or 7".
-fn returns_on_lines(lines: &[usize]) -> String {
-    match lines.split_last() {
-        None => String::new(),
-        Some((last, [])) => format!("the `return` on line {}", last),
-        Some((last, init)) => {
-            let init: Vec<String> = init.iter().map(|l| l.to_string()).collect();
-            format!("the `return` on line {} or {}", init.join(", "), last)
-        }
-    }
-}
-
-/// What a drop at the end of a loop (or after it) adds when `return`s
-/// directly in the loop body (#1020) may leave the function first and
-/// drop it there instead: " (or at the `return` on line 3, if that runs
-/// first)". Empty without any.
-pub fn or_at_returns(lines: &[usize]) -> String {
-    match lines {
-        [] => String::new(),
-        [_] => format!(" (or at {}, if that runs first)", returns_on_lines(lines)),
-        _ => format!(" (or at {}, if one of them runs first)", returns_on_lines(lines)),
     }
 }
 
@@ -5445,8 +4929,6 @@ pub fn ref_line_holds_reference(styled_name: &str, mutable: bool) -> String {
 pub fn ref_line_holds_immutable_reference(styled_name: &str) -> String {
     format!("{} holds an immutable reference", styled_name)
 }
-
-pub const UNREACHED_TRANSFER: &str = "Rust checks this transfer assuming the preceding calls return. A preceding closure call never returns, so the transfer never runs.";
 
 /* Approximation notes (`ApproxNote`): what a figure simplifies, added to
    the tooltip of a dot drawn on the construct anyway. Each is one
