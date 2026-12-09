@@ -32270,6 +32270,127 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "is reserved for the Some payload of target",
         ],
     },
+    // rtfix1 F11 (red team rt03): `|| r.push_str("!")` with `r: &mut String`
+    // captures `*r` (MIR `_4 = &mut (*_2)`, a unique borrow): the closure
+    // writes through it, so it is no immutable reference to `*r`. rustc's
+    // unique immutable borrow is of the binding `r` (E0501 names r), which
+    // the capture arrow states.
+    TooltipExpect {
+        name: "rtfix1_rt03_closure_unique_immutable_capture",
+        must_contain: &[
+            "Closure add_bang captures a mutable reference to *r.",
+            "add_bang's mutable borrow of the data behind r ends. This borrow no longer restricts access to the data behind r. Ending the borrow doesn't move the resource",
+            "add_bang captures r by unique immutable borrow. The closure can write through r, and other code cannot use r while the capture is live",
+        ],
+        must_not_contain: &[
+            "captures a unique immutable reference to *r",
+            "unique immutable borrow of the data behind r",
+        ],
+    },
+    // rtfix1 F12 (red team rt26, rt28, rt12): after `*boxed_str` moves the
+    // String out (MIR `move (*_x)`), scope end runs only the Box's shallow
+    // drop: nothing inside is left to drop. With `..*boxed` taking `name`,
+    // only Copy fields remain. The dot also said "the initialized parts
+    // remaining in boxed_str are dropped here".
+    TooltipExpect {
+        name: "rtfix1_rt26_box_deref_move_and_partial",
+        must_contain: &[
+            "boxed_str goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
+        ],
+        must_not_contain: &[
+            "the initialized parts remaining in boxed_str are dropped here",
+            "any Box allocation still owned by boxed_str is freed here",
+        ],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt28_box_move_vs_copy_deref",
+        must_contain: &[
+            "b_text goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
+        ],
+        must_not_contain: &["the initialized parts remaining in b_text are dropped here"],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt12_struct_update_from_box",
+        must_contain: &[
+            "boxed goes out of scope. boxed.name was moved out earlier, so no field is dropped. The Box's heap allocation is freed.",
+        ],
+        must_not_contain: &["the initialized parts remaining in boxed are dropped here"],
+    },
+    // rtfix1 F13 (red team rt16, rt34): `Some(String::from("hi"))` stores the
+    // String in the Some payload of holder.item (MIR `Option::Some(move
+    // _3)`); `Ok(buf.as_str())` returns an Ok value (MIR `_0 =
+    // Result::Ok(move _32)`, `_32 = &(*_33)`), not the &str itself.
+    TooltipExpect {
+        name: "rtfix1_rt16_method_option_mut_chain",
+        must_contain: &["The Some payload of holder.item receives the value returned by String::from."],
+        must_not_contain: &["=holder.item receives the value returned by String::from."],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt34_try_result_reborrow_param",
+        must_contain: &["The caller receives an Ok value holding the value returned by buf.as_str"],
+        must_not_contain: &["=The caller receives the value returned by buf.as_str"],
+    },
+    // rtfix1 F13 (red team rt05): `item` holds `Some(Entry { .. })`; the two
+    // String::from results go into its fields, not into `item` itself.
+    TooltipExpect {
+        name: "rtfix1_rt05_match_at_ref_and_guard",
+        must_contain: &["Move from the value returned by String::from to field key of the Some payload of item."],
+        must_not_contain: &["=item receives the value returned by String::from."],
+    },
+    // rtfix1 F10 (red team rt13, rt34): `fn get_and_count(&mut self) -> &str`
+    // mutably borrows all of `cache` (a read of `cache.hits` while v is live
+    // is E0502) and v is a `&str`; `r` is a `Result<&str, &str>`, no mutable
+    // reference either.
+    TooltipExpect {
+        name: "rtfix1_rt13_mut_self_returning_shared_ref",
+        must_contain: &[
+            "Mutable borrow of cache (via get_and_count): v gets a shared reference into cache.value, and cache stays mutably borrowed while v is in use",
+        ],
+        must_not_contain: &["Mutable borrow from cache.value to v"],
+    },
+    TooltipExpect {
+        name: "rtfix1_rt34_try_result_reborrow_param",
+        must_contain: &[
+            "Mutable borrow of s (via pick_prefix): r can refer to fb or s. pick_prefix's signature ties the reference it returns to fb and s, so both stay borrowed while r is in use",
+        ],
+        must_not_contain: &["Mutable borrow from s to r"],
+    },
+    // rtfix1 F5 (red team rt06): `Ok(ref mut s) | Err(ref mut s) if …`
+    // borrows the Ok payload or the Err payload (MIR has both `&mut (_ as
+    // Ok).0` and `&mut (_ as Err).0`); code is Ok("ok") at run time.
+    TooltipExpect {
+        name: "rtfix1_rt06_match_or_pattern_move_and_ref",
+        must_contain: &["s can refer to the Err payload of code or the Ok payload of code."],
+        must_not_contain: &["s is a mutable reference to the Err payload of code"],
+    },
+    // rtfix1 F7 (red team rt33): `owner_ref` is used on L11 when the `if`
+    // is taken (`return format!("{}: {}", owner_ref, title)`); its liveness
+    // ends at L10 only on the false edge.
+    TooltipExpect {
+        name: "rtfix1_rt33_early_return_inside_loop_partial_move",
+        must_contain: &["If abort_early && step == 0 is false, the reference owner_ref holds is not used after this point."],
+        must_not_contain: &["^The reference owner_ref holds is not used after this point"],
+    },
+    // rtfix1 F14 (red team rt29): `let label = label.len();` calls len on
+    // label₃ while the first `label` (a different binding, its own column)
+    // is still live: the unsubscripted name named the wrong binding.
+    TooltipExpect {
+        name: "rtfix1_rt29_shadow_while_borrowed",
+        must_contain: &["label₄ receives the value returned by len"],
+        must_not_contain: &["returned by label.len"],
+    },
+    // rtfix1 F16 (red team rt18): `if let Some(found) = target` moves the
+    // reference out of target into found (MIR `move ((_7 as Some).0)`);
+    // on the if-let arm found, not target, keeps words borrowed.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &[
+            "words's resource is mutably borrowed; words can't be used until the borrow ends. words stays borrowed while found is in use",
+        ],
+        must_not_contain: &[
+            "words stays borrowed while found is in use. words stays borrowed while target is in use",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

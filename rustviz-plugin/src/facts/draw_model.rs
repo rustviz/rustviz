@@ -2454,6 +2454,11 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     // chain, which no clause quotes as a name: `join`, not
     // `thread::spawn(move || …).join`.)
     if written_chain(receiver) { return Some(head); }
+    // (rtfix1 F14: a receiver written as a name two bindings of this body
+    // share, `let label = label.len();` after `let label = …` twice: the
+    // bare name doesn't say which binding the call reads (the drawing
+    // numbers them, `label₃`), so the call is named by its method alone.)
+    if body.var_debug_info.iter().filter(|v| v.name.as_str() == receiver).count() > 1 { return Some(head); }
     (!receiver.is_empty()).then(|| format!("{}.{head}", without_generic_args(receiver)))
 }
 
@@ -11498,9 +11503,27 @@ impl BodyModel {
             for b in model.boundaries.iter().filter(|b| b.staged.is_none() && (b.effects.contains(&EffectKind::Init) || b.effects.contains(&EffectKind::Repoint))) {
                 if let Some(at) = b.at { stores.entry((b.leg.clone(), b.row)).or_default().push(at); }
             }
+            // (rtfix1 F5: an alternative tried after an earlier one failed,
+            // `Ok(ref mut s) | Err(ref mut s) if …`, is sampled on a leg that
+            // extends the first alternative's: it stores the binding on the
+            // same row, so the shorter leg's mark can refer to either.)
+            let nested: Vec<((Leg, usize), Vec<rustc_middle::mir::Location>)> = stores.iter()
+                .map(|((leg, row), _)| ((leg.clone(), *row), stores.iter()
+                    .filter(|((other, r), _)| r == row && other.0.len() > leg.0.len() && other.0.starts_with(&leg.0))
+                    .flat_map(|(_, more)| more.iter().copied()).collect()))
+                .collect();
+            // (Each of those stores is how a path into the row's arm gets
+            // the binding, the later one after the earlier alternative's
+            // guard failed: what the binding can refer to there is any of
+            // theirs, even where the CFG lets one store reach the other.)
+            let mut tried_after: BTreeSet<(Leg, usize)> = BTreeSet::new();
+            for (key, more) in nested {
+                if more.is_empty() { continue; }
+                if let Some(ats) = stores.get_mut(&key) { ats.extend(more); tried_after.insert(key); }
+            }
             for (key, ats) in stores {
-                let alternatives = ats.len() > 1 && ats.iter().enumerate().all(|(i, &a)| ats[i + 1..].iter().all(|&b|
-                    !reaches_in_pass(body, a, b) && !reaches_in_pass(body, b, a)));
+                let alternatives = ats.len() > 1 && (tried_after.contains(&key) || ats.iter().enumerate().all(|(i, &a)| ats[i + 1..].iter().all(|&b|
+                    !reaches_in_pass(body, a, b) && !reaches_in_pass(body, b, a))));
                 if !alternatives { continue; }
                 let points: Vec<_> = ats.iter().filter_map(|&at| point_location(body, SegmentPoint::After(at))).collect();
                 if points.len() != ats.len() { continue; }
