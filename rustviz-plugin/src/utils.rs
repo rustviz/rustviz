@@ -468,11 +468,6 @@ mod one_line_tests {
     assert_eq!(one_line("a  +\n  b"), "a + b");
     assert_eq!(one_line("Some(s) if s.len() > 3"), "Some(s) if s.len() > 3");
   }
-}
-
-#[cfg(test)]
-mod one_line_tests {
-  use super::one_line;
 
   // bkfix3: a string literal's spaces are its value; code around it still
   // goes on one line.
@@ -483,3 +478,4 @@ mod one_line_tests {
     assert_eq!(one_line("f(\"\\\"  \",   '\"',  y)"), "f(\"\\\"  \", '\"', y)");
   }
 }
+
