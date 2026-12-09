@@ -189,8 +189,9 @@ pub(crate) struct SingleBody {
     pub tied_ref_params: BTreeMap<rustc_middle::mir::Local, (String, crate::svg_generator::data::TiedInputs)>,
     /// MIR-backed `ManuallyDrop::take` call argument keys.
     pub take_calls: BTreeSet<CallArgKey>,
-    /// MIR-backed `RefCell::borrow_mut` receiver call argument keys.
-    pub refcell_borrow_mut_calls: BTreeSet<CallArgKey>,
+    /// What each call can do to a value with interior mutability it is
+    /// passed by shared reference, by its argument keys (`mir_interior_calls`).
+    pub interior_calls: BTreeMap<CallArgKey, crate::svg_generator::data::InteriorAccess>,
     /// MIR-typed reference locals whose pointee type has interior mutability.
     pub interior_mut_pointee_locals: BTreeSet<rustc_middle::mir::Local>,
     /// s4fix1 (Class 1): for a pattern binding declared in a `let`-chain
@@ -2480,7 +2481,7 @@ pub(crate) fn single_body<'tcx>(
         call_store_notes: mir_call_store_notes(body, facts),
         tied_ref_params: mir_tied_ref_params(tcx, body, facts, def_id),
         take_calls: mir_take_calls(body, facts),
-        refcell_borrow_mut_calls: mir_refcell_borrow_mut_calls(tcx, body),
+        interior_calls: mir_interior_calls(tcx, body),
         interior_mut_pointee_locals: mir_interior_mut_pointee_locals(tcx, body),
         binding_chain_condition: {
             let mut decls: Vec<(rustc_hir::HirId, rustc_middle::mir::Local)> = Vec::new();
@@ -4782,10 +4783,17 @@ fn mir_take_calls<'tcx>(
     out
 }
 
-fn mir_refcell_borrow_mut_calls<'tcx>(
+/// bkfix3: for each call, what it can do to the contents of a value with
+/// interior mutability it is passed by shared reference
+/// (`semantics::interior_access`), keyed by its operands and the borrows
+/// that make them, followed back through `Deref` calls (`value.borrow_mut()`
+/// with `value: Rc<RefCell<T>>` borrows `value` for `Rc`'s `deref`): such a
+/// borrow is the final call's. Where keys meet, the strongest access wins
+/// (`InteriorAccess`'s order).
+fn mir_interior_calls<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>,
     body: &rustc_middle::mir::Body<'tcx>,
-) -> BTreeSet<CallArgKey> {
+) -> BTreeMap<CallArgKey, crate::svg_generator::data::InteriorAccess> {
     use rustc_middle::mir::{Local, Location, Rvalue, StatementKind, TerminatorKind};
     let mut deref_sources: BTreeMap<Local, (Location, Option<rustc_middle::mir::Place<'tcx>>)> = BTreeMap::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -4799,38 +4807,42 @@ fn mir_refcell_borrow_mut_calls<'tcx>(
             }
         }
     }
-    let mut out = BTreeSet::new();
+    let env = body.typing_env(tcx);
+    let mut out: BTreeMap<CallArgKey, crate::svg_generator::data::InteriorAccess> = BTreeMap::new();
+    let mut put = |key: CallArgKey, access| {
+        let e = out.entry(key).or_insert(access);
+        *e = (*e).max(access);
+    };
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         if data.is_cleanup { continue; }
         let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { continue };
-        let Some((callee_id, _)) = func.const_fn_def() else { continue };
-        if tcx.opt_item_name(callee_id).is_none_or(|n| n.as_str() != "borrow_mut") { continue; }
-        let Some(impl_id) = tcx.impl_of_assoc(callee_id) else { continue };
-        let Some(adt) = tcx.type_of(impl_id).skip_binder().ty_adt_def() else { continue };
-        if !tcx.is_diagnostic_item(rustc_span::sym::RefCell, adt.did()) { continue; }
+        let Some((callee_id, generics)) = func.const_fn_def() else { continue };
+        let access = crate::facts::semantics::interior_access(tcx, env, callee_id, generics);
         let call_loc = body.terminator_loc(bb);
-        out.insert(CallArgKey::Operand(call_loc, 0));
-        let mut work: Vec<(Location, rustc_middle::mir::Place<'tcx>)> = args.first().and_then(|a| a.node.place()).map(|p| (call_loc, p)).into_iter().collect();
-        let mut seen: BTreeSet<Local> = BTreeSet::new();
-        while let Some((cur_loc, arg_place)) = work.pop() {
-            for borrow_at in operand_borrows(body, cur_loc, arg_place) {
-                out.insert(CallArgKey::Borrow(cur_loc, borrow_at));
-                out.insert(CallArgKey::Borrow(call_loc, borrow_at));
-                if let Some(StatementKind::Assign(a)) = body[borrow_at.block].statements.get(borrow_at.statement_index).map(|s| &s.kind) {
-                    if let Rvalue::Ref(_, _, borrowed) = &a.1 {
-                        if seen.insert(borrowed.local) {
-                            if let Some(&(deref_loc, Some(next_place))) = deref_sources.get(&borrowed.local) {
-                                out.insert(CallArgKey::Operand(deref_loc, 0));
-                                work.push((deref_loc, next_place));
+        for (index, arg) in args.iter().enumerate() {
+            put(CallArgKey::Operand(call_loc, index), access);
+            let mut work: Vec<(Location, rustc_middle::mir::Place<'tcx>)> = arg.node.place().map(|p| (call_loc, p)).into_iter().collect();
+            let mut seen: BTreeSet<Local> = BTreeSet::new();
+            while let Some((cur_loc, arg_place)) = work.pop() {
+                for borrow_at in operand_borrows(body, cur_loc, arg_place) {
+                    put(CallArgKey::Borrow(cur_loc, borrow_at), access);
+                    put(CallArgKey::Borrow(call_loc, borrow_at), access);
+                    if let Some(StatementKind::Assign(a)) = body[borrow_at.block].statements.get(borrow_at.statement_index).map(|s| &s.kind) {
+                        if let Rvalue::Ref(_, _, borrowed) = &a.1 {
+                            if seen.insert(borrowed.local) {
+                                if let Some(&(deref_loc, Some(next_place))) = deref_sources.get(&borrowed.local) {
+                                    put(CallArgKey::Operand(deref_loc, 0), access);
+                                    work.push((deref_loc, next_place));
+                                }
                             }
                         }
                     }
                 }
-            }
-            if seen.insert(arg_place.local) {
-                if let Some(&(deref_loc, Some(next_place))) = deref_sources.get(&arg_place.local) {
-                    out.insert(CallArgKey::Operand(deref_loc, 0));
-                    work.push((deref_loc, next_place));
+                if seen.insert(arg_place.local) {
+                    if let Some(&(deref_loc, Some(next_place))) = deref_sources.get(&arg_place.local) {
+                        put(CallArgKey::Operand(deref_loc, 0), access);
+                        work.push((deref_loc, next_place));
+                    }
                 }
             }
         }
@@ -5914,9 +5926,10 @@ fn model_arrow_events(
                     // (Not a shared borrow of a value with interior
                     // mutability, whose icon says what the call may do to
                     // it, `cell.borrow()`, and says nothing is passed.)
-                    let is_cell_get = holder.call_at().and_then(|at| body.model.calls.get(&at)).is_some_and(|c| c.is_cell_get);
+                    let read_only = holder.call_at().and_then(|at| body.interior_calls.get(&CallArgKey::Operand(at, 0)))
+                        .is_some_and(|a| *a == crate::svg_generator::data::InteriorAccess::ReadOnly);
                     let interior = !kind.exclusive() && (from.extract_rap().is_some_and(|r| r.has_interior_mut())
-                        || (!is_cell_get && matches!(&from, ResourceTy::Value(r) if r.is_ref())
+                        || (!read_only && matches!(&from, ResourceTy::Value(r) if r.is_ref())
                             && source_places.iter().any(|p| p.projection.is_empty() && body.interior_mut_pointee_locals.contains(&p.local))));
                     if let Some(call_row) = call_row.filter(|_| !interior) {
                         // (A reborrow through the column's reference, `&mut *r`,
@@ -6230,22 +6243,25 @@ fn model_arrow_events(
                                 _ => None,
                             })
                         };
-                        let refcell_borrow_mut = recs.iter().any(|r| {
-                            operand_key(r).is_some_and(|k| body.refcell_borrow_mut_calls.contains(&k))
-                                || borrow_locs(r).any(|b| match r.consumer {
-                                    Some(c) => body.refcell_borrow_mut_calls.contains(&CallArgKey::Borrow(c, b)),
-                                    None => body.refcell_borrow_mut_calls.iter().any(|k| matches!(k, CallArgKey::Borrow(_, b2) if *b2 == b)),
-                                })
-                        });
-                        let is_cell_get = to_ep.call_at().and_then(|at| body.model.calls.get(&at)).is_some_and(|c| c.is_cell_get);
+                        // (bkfix3: what the callee can do to contents with
+                        // interior mutability, by the arrow's operands and
+                        // borrows; a key no call has says nothing, MayChange.)
+                        let interior = recs.iter().flat_map(|r| {
+                            let by_borrow: Vec<crate::svg_generator::data::InteriorAccess> = borrow_locs(r).flat_map(|b| match r.consumer {
+                                Some(c) => body.interior_calls.get(&CallArgKey::Borrow(c, b)).copied().into_iter().collect::<Vec<_>>(),
+                                None => body.interior_calls.iter().filter(|(k, _)| matches!(k, CallArgKey::Borrow(_, b2) if *b2 == b)).map(|(_, a)| *a).collect(),
+                            }).collect();
+                            operand_key(r).and_then(|k| body.interior_calls.get(&k).copied()).into_iter().chain(by_borrow)
+                        }).chain(to_ep.call_at().and_then(|at| body.interior_calls.get(&CallArgKey::Operand(at, 0)).copied()))
+                            .max().unwrap_or(crate::svg_generator::data::InteriorAccess::MayChange);
                         let pointee_interior_mut = !of_ref_var
-                            && !is_cell_get
+                            && interior != crate::svg_generator::data::InteriorAccess::ReadOnly
                             && matches!(&from, ResourceTy::Value(r) if r.is_ref())
                             && source_places.iter().any(|p| p.projection.is_empty() && body.interior_mut_pointee_locals.contains(&p.local));
                         let stored_in_lfl = if capture_of.is_none() && (!from.is_ref() || of_ref_var) { stored_in_of(body, &vd.state_table, &recs) } else { Default::default() };
                         GivenArrow::PassByStaticReference {
                             from, to, implicit,
-                            refcell_borrow_mut,
+                            interior,
                             pointee_interior_mut,
                             stored_in: stored_in_lfl,
                             break_alt: break_alt_of(&anns),

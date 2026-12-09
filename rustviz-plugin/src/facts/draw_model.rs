@@ -1184,7 +1184,6 @@ pub(crate) struct CallInfo {
     pub macro_def: Option<rustc_hir::def_id::DefId>,
     pub empty_closure_args: bool,
     pub callable_place: Option<PlaceId>,
-    pub is_cell_get: bool,
 }
 
 /// Identity of an arrow endpoint within its compiler body. Labels are kept
@@ -7975,13 +7974,6 @@ impl BodyModel {
                     let empty_closure_args = protocol == Some("closure-call") && args.get(1).is_some_and(|a| {
                         matches!(a.node.ty(body, tcx).kind(), rustc_middle::ty::TyKind::Tuple(ts) if ts.is_empty())
                     });
-                    let is_cell_get = callee.is_some_and(|def| {
-                        tcx.opt_item_name(def).is_some_and(|n| n.as_str() == "get")
-                            && tcx.impl_of_assoc(def)
-                                .and_then(|impl_id| tcx.type_of(impl_id).skip_binder().ty_adt_def())
-                                .is_some_and(|adt| tcx.is_diagnostic_item(rustc_span::Symbol::intern("Cell"), adt.did())
-                                    || tcx.def_path_str(adt.did()) == "core::cell::Cell")
-                    });
                     // Index/IndexMut and compound-assignment calls (`+=`, etc.) are named by
                     // their construct (`the indexing v[0]`, `The compound assignment total += x`)
                     // via `operator_phrase`, not as a bare operator symbol.
@@ -8000,16 +7992,16 @@ impl BodyModel {
                         macro_site_at.insert(at, canonical);
                         calls.entry(canonical).or_insert(CallInfo {
                             callee: None, name: name.clone(), kind: super::semantics::CallKind::Unknown,
-                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None, is_cell_get: false,
+                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
                         });
                         if at != canonical {
                             calls.insert(at, CallInfo {
-                                callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place, is_cell_get,
+                                callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
                             });
                         }
                     } else {
                         calls.insert(at, CallInfo {
-                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place, is_cell_get,
+                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
                         });
                     }
                 }
@@ -8045,7 +8037,7 @@ impl BodyModel {
                         macro_site_at.insert(loc, canonical);
                         calls.entry(canonical).or_insert(CallInfo {
                             callee: None, name, kind: super::semantics::CallKind::Unknown,
-                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None, is_cell_get: false,
+                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
                         });
                     }
                 }
