@@ -50,9 +50,19 @@ pub fn hirid_to_var_name(id: HirId, tcx: &TyCtxt) -> Option<String> {
     },
     n => n.ident().map(|i| i.as_str().to_owned())?,
   };
-  // Preserve the historical normalization: the path String::from is
-  // collapsed to the bare String::from so callers don't see e.g. <String as From<&str>>::from.
-  if is_string_from(&raw) {
+  // Preserve the historical normalization for std::string::String::from only:
+  // never strip module qualifiers from a user-defined `other::String::from` (#1781).
+  let is_std_string_from = is_string_from(&raw) && matches!(tcx.hir_node(id), rustc_hir::Node::Expr(e) if match e.kind {
+    ExprKind::Path(QPath::TypeRelative(qself, segment)) if segment.ident.as_str() == "from" => {
+      matches!(qself.kind, rustc_hir::TyKind::Path(QPath::Resolved(_, path))
+        if path.res.opt_def_id().is_some_and(|did| tcx.is_diagnostic_item(rustc_span::sym::String, did)))
+    }
+    ExprKind::Path(QPath::Resolved(_, path)) => {
+      path.res.opt_def_id().is_some_and(|did| !did.is_local())
+    }
+    _ => false,
+  });
+  if is_std_string_from {
     Some(String::from("String::from"))
   } else {
     Some(raw)

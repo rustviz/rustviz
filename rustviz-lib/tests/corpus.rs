@@ -72830,3 +72830,147 @@ fn cr62_typed_endpoints_eliminate_string_identity_bugs() {
         .expect("len>len@L16:arrow:copy arrow");
     assert_eq!(arrow.attribute("data-rv-from-site"), None, "callee Vec::len must not inherit local len's site");
 }
+
+/// str3f class 1 (C006): when a reference binding or field can refer to one of
+/// several lenders via same-line `Deref::deref` coercions (`if c { One { a: &s1 } }
+/// else { One { a: &s2 } }`, `shorten(&s1, &t1)`, `pick(&s1, &s2)`), its borrow-end
+/// dot restores the hedged "can refer to A or B; neither stays borrowed through X
+/// after this" clause rather than two unqualified "this is the borrow of ..." lines.
+#[test]
+fn str3f_c006_multi_lender_hedge_restored() {
+    for (fixture, holder, l1, l2) in [
+        ("field_arms_lenders_1402", "d.a", "s1", "s2"),
+        ("field_arms_lenders_assign_1402", "d.a", "r1", "r2"),
+        ("field_arms_lenders_assign_1402", "g.a", "k1", "k2"),
+        ("field_arms_lenders_assign_1402", "o.inner.a", "f1", "f2"),
+        ("field_arms_lenders_siblings_1402", "o.inner.a", "n1", "n2"),
+        ("field_two_lenders_siblings_1354", "o.a", "s1", "s2"),
+        ("outlives_bound_1125", "r1", "s1", "t1"),
+        ("outlives_bound_1125", "p4.text", "s4", "t4"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        let hedge = format!("{holder} can refer to {l1} or {l2}; neither stays borrowed through {holder} after this");
+        assert!(tips.iter().any(|t| t.contains(&hedge)),
+            "{fixture}: missing hedged end `{hedge}` in {tips:#?}");
+        for lender in [l1, l2] {
+            let unqualified = format!("{holder}'s immutable borrow ends; this is the borrow of {lender}");
+            assert!(!tips.iter().any(|t| t.contains(&unqualified)),
+                "{fixture}: unexpected unqualified end `{unqualified}` in {tips:#?}");
+        }
+    }
+}
+
+/// str3f class 2 (C012): a `for` loop iterator borrowing `*head` through a `&T`
+/// parameter (`cursor_for_list_iter_2023`) must keep "The for loop's iterator keeps
+/// this borrow live until the loop ends" and must not falsely claim "`head` is
+/// read-only while the borrow is live" (a shared reborrow of `*head` does not
+/// restrict `head` itself). Also restores "until the loop ends" for `for r in vec![&g]`.
+#[test]
+fn str3f_c012_loop_iterator_keeps_borrow_and_no_false_readonly() {
+    let svg = run_with_local_backend("cursor_for_list_iter_2023").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("The resource head points to is immutably borrowed by the `for` loop's iterator")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("The for loop's iterator keeps this borrow live until the loop ends")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("head is read-only while the borrow is live")),
+        "a shared reborrow of *head does not make head: &Node read-only: {tips:#?}");
+
+    let lit_svg = run_with_local_backend("literal_holds_refs_1433").timeline_panel_string();
+    let lit_tips = timeline_tooltips(&lit_svg);
+    assert!(lit_tips.iter().any(|t| t.contains("g's resource is immutably borrowed by the `for` loop's iterator; g is read-only until the loop ends")),
+        "missing loop-end lifetime clause for `for r in vec![&g]`: {lit_tips:#?}");
+}
+
+/// str3f class 3 (C013): calling a user-defined `other::String::from` must keep
+/// the written module qualifier `other::String::from` rather than collapsing to
+/// prelude `String::from`.
+#[test]
+fn str3f_c013_qualified_callee_path_preserved() {
+    let svg = run_with_local_backend("rv3_issues/1781_user_string_from").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t == "other::String::from"), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Move from other::String::from to s"), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t == "Move from String::from to s"), "{tips:#?}");
+}
+
+/// str3f class 4 (C016): `FnMut::call_mut(&mut c, ())` must state the mutable
+/// call-borrow of the closure itself (once, not duplicated), including when the
+/// closure binding shadows an earlier closure of the same name (`c₂`).
+#[test]
+fn str3f_c016_fnmut_closure_call_borrow_and_shadowed_callee() {
+    let svg = run_with_local_backend("closure_in_one_line_arm_1420").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("c's value is mutably borrowed by the call c(); c can't be used while the borrow is live")),
+        "missing FnMut call-borrow sentence in closure_in_one_line_arm_1420: {tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("c's value is mutably borrowed by the call to c;")),
+        "duplicate FnMut call-borrow wording must not reappear: {tips:#?}");
+
+    // Shadowed `FnMut` closure: MIR calls `FnMut::call_mut(&mut c₂, ())`.
+    // Using typed `CallInfo.callable_place` instead of string-comparing `holder_word == name`
+    // avoids falsely claiming `c₂'s value is mutably borrowed by c`.
+    let src = r#"fn shadowed_fnmut() {
+    let mut a = vec![1];
+    let mut c = || a.push(2);
+    c();
+    let mut b = vec![3];
+    let mut c = || b.push(4);
+    c();
+}
+"#;
+    let svg = render_source(src).expect("render shadowed_fnmut").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("c₂'s value is mutably borrowed by the call c₂(); c₂ can't be used while the borrow is live")),
+        "shadowed FnMut closure must state call-borrow by c₂(): {tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("c₂'s value is mutably borrowed by c;")),
+        "shadowed FnMut closure must not blame earlier binding `c`: {tips:#?}");
+}
+
+/// str3f class 5 (C017): transfers to the same callee (`core::mem::drop`) on
+/// opposite arms of a boolean `match` (`true => drop(all), false => drop(all)`)
+/// must keep their per-arm "When c is true:" / "When c is false:" prefixes.
+#[test]
+fn str3f_c017_match_arm_move_qualifiers_restored() {
+    let svg = run_with_local_backend("p4_conditional_joins").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    for expected in [
+        "When c is true: Move from all to drop",
+        "When c is false: Move from all to drop",
+        "When c is true: all's resource is moved into drop, which drops it",
+        "When c is false: all's resource is moved into drop, which drops it",
+    ] {
+        assert!(tips.iter().any(|t| t.contains(expected)),
+            "missing `{expected}` in {tips:#?}");
+    }
+    assert!(!tips.iter().any(|t| t == "Move from all to drop"),
+        "unconditional `Move from all to drop` must not appear: {tips:#?}");
+}
+
+/// str3f class 6 (C021): a reference coerced to a raw pointer for an inner call
+/// inside a macro (`println!("{}", std::ptr::eq(result, &input))`,
+/// `assert!(std::ptr::eq(only, &alpha))`, `assert_eq!(read_raw_slot(&mut slot, ..), ..)`)
+/// must be attributed to that inner call whose MIR args contain it, never to the
+/// enclosing macro.
+#[test]
+fn str3f_c021_inner_call_arg_not_attributed_to_enclosing_macro() {
+    for (fixture, expected, forbidden) in [
+        ("rv3_return_provenance",
+         "input is passed to std::ptr::eq by shared reference",
+         "input is passed to println! by shared reference"),
+        ("rv3_call_holders",
+         "a is passed to std::ptr::eq by shared reference",
+         "a is passed to assert! by shared reference"),
+        ("rv3_closure_review",
+         "slot is passed to read_raw_slot by mutable reference",
+         "slot is passed to assert_eq! by mutable reference"),
+        ("rv3_review_value_results",
+         "place is passed to raw by shared reference",
+         "place is passed to assert_eq! by shared reference"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        assert!(tips.iter().any(|t| t.contains(expected)),
+            "{fixture}: missing `{expected}` in {tips:#?}");
+        assert!(!tips.iter().any(|t| t.contains(forbidden)),
+            "{fixture}: false macro attribution `{forbidden}` still present in {tips:#?}");
+    }
+}

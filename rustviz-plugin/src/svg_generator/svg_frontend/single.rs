@@ -4164,6 +4164,14 @@ fn model_arrow_events(
             if let ResourceAccessPoint::Function(ref mut f) = rap {
                 f.call_kind = Some(if f.mir_constructor { crate::facts::semantics::CallKind::Constructor } else { identity });
                 if is_result && named_call && !f.mir_constructor { f.mir_result = true; }
+                // Preserve the written HIR path when `walk_rap` dropped a module
+                // qualifier from a local callee (e.g. `other::String::from` -> `String::from`).
+                if !info.is_macro && !info.operator && !endpoint.is_closure_call()
+                    && info.callee.is_some_and(|d| d.is_local())
+                    && info.name.ends_with(&format!("::{}", f.name))
+                {
+                    f.name = info.name.clone();
+                }
             }
             Some(ResourceTy::Value(rap))
         };
@@ -12227,9 +12235,24 @@ impl<'a> Ctx<'a> {
                             continue;
                         }
                         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
+                        let call_is_self = |holder: &Endpoint| match holder.call_at().and_then(|at| self.body.model.calls.get(&at)).and_then(|c| c.callable_place.as_ref()) {
+                            Some(cp) => self.column_key().places.contains(cp),
+                            None => holder_word == name.as_str(),
+                        };
+                        let for_loop_direct = || self.body.model.arrow_records.iter().any(|r| matches!(&r.arrow,
+                            Arrow::Borrow { lender, holder: h, kind: k, row }
+                                if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind)
+                            && r.protocol == Some("for-loop"));
                         if let Some(p) = self.lend_protocol(b.row, &holder, &lend_loans, &lends_here)
                             .filter(|p| macro_by.is_none() && !matches!(p, Protocol::Deref | Protocol::Pattern)
-                                && (*p != Protocol::Call || holder_word == name.as_str()))
+                                && (*p != Protocol::Call || call_is_self(&holder))
+                                // For a `for` loop iterator borrowing through a shared reference
+                                // (`for v in (Iter { next: Some(head) })`) or through a
+                                // non-desugared container (`for r in vec![&g]`), let the
+                                // dedicated `iterated` / ref-through-iterator path below run
+                                // so it preserves "keeps this borrow live until the loop ends"
+                                // and avoids claiming `&T` is read-only.
+                                && (*p != Protocol::ForLoop || (!(self.rap.is_ref() && !self.rap.is_mutref() && through) && for_loop_direct())))
                         {
                             let how = if mutable { "mutably" } else { "immutably" };
                             // (D52: the indexing as written, `v[0]`, by the
@@ -13145,10 +13168,34 @@ impl<'a> Ctx<'a> {
                                     // together on this reference: it holds the one
                                     // reference that call returned, from one of them.)
                                     if tied_alternatives.is_empty() && self.rap.is_ref() {
+                                        // Group by callee DefId + line (not per-site Location) so two
+                                        // implicit `Deref::deref` coercions on the same line (e.g.
+                                        // `if c { One { a: &s1 } } else { One { a: &s2 } }` or
+                                        // `shorten(&s1, &t1)`) are recognized as alternatives (#1402).
+                                        #[derive(PartialEq, Eq)]
+                                        enum CalleeKey {
+                                            Def(rustc_hir::def_id::DefId),
+                                            Macro(rustc_hir::def_id::DefId),
+                                            Site(Location),
+                                        }
+                                        let callee_key = |h: &Endpoint| match h {
+                                            Endpoint::Call(c) => Some(CalleeKey::Def(c.callee)),
+                                            Endpoint::CallSite(at) => Some(match self.body.model.calls.get(at) {
+                                                Some(c) if c.is_macro => c.macro_def.map_or(CalleeKey::Site(*at), CalleeKey::Macro),
+                                                Some(c) => c.callee.map_or(CalleeKey::Site(*at), CalleeKey::Def),
+                                                None => CalleeKey::Site(*at),
+                                            }),
+                                            Endpoint::ClosureCall(at) => Some(self.body.model.calls.get(at)
+                                                .and_then(|c| c.callee)
+                                                .map_or(CalleeKey::Site(*at), CalleeKey::Def)),
+                                            _ => None,
+                                        };
                                         let call_of = |loan: usize| self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
-                                            Arrow::Borrow { lender, holder: h, .. } if r.loan == Some(loan) && h.is_call() =>
+                                            Arrow::Borrow { lender, holder: h, .. } if r.loan == Some(loan) && h.is_call() => {
+                                                let key = callee_key(h)?;
                                                 self.table.loan(self.body.function, loan).filter(|i| self.body.model.sites.places[self.place.place_ix.0 as usize].typed.iter().any(|p| i.via_call.contains(p)))
-                                                    .map(|i| ((h.clone(), i.line), self.body.model.endpoint_wording(lender).to_owned())),
+                                                    .map(|i| ((key, i.line), self.body.model.endpoint_wording(lender).to_owned()))
+                                            }
                                             _ => None,
                                         });
                                         if let Some((at, _)) = call_of(end.loan) {

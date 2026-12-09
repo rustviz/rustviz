@@ -1176,6 +1176,7 @@ pub(crate) struct CallInfo {
     pub is_macro: bool,
     pub macro_def: Option<rustc_hir::def_id::DefId>,
     pub empty_closure_args: bool,
+    pub callable_place: Option<PlaceId>,
 }
 
 /// Identity of an arrow endpoint within its compiler body. Labels are kept
@@ -7853,10 +7854,14 @@ impl BodyModel {
                     }).filter(|s| !s.is_empty())
                 };
                 let protocol = occurrence_protocol(tcx, body, at);
+                let callable_col = (protocol == Some("closure-call")).then(|| callable_column(tcx, body, facts, &flow, at)).flatten();
+                let callable_place = callable_col.as_ref().filter(|(_, p)| p.projection.is_empty()).map(|(_, p)| p.clone());
                 let raw_name = if protocol == Some("for-loop") {
                     callee.map(|def| tcx.item_name(def).to_string()).or_else(|| callee_name(tcx, func, *fn_span))
                 } else if protocol == Some("closure-call") {
-                    indirect_name().or_else(|| callee_name(tcx, func, *fn_span))
+                    callable_col.as_ref().filter(|(_, p)| p.projection.is_empty()).map(|(n, _)| n.clone())
+                        .or_else(indirect_name)
+                        .or_else(|| callee_name(tcx, func, *fn_span))
                 } else {
                     callee_name(tcx, func, *fn_span).or_else(indirect_name)
                 };
@@ -7885,16 +7890,16 @@ impl BodyModel {
                         macro_site_at.insert(at, canonical);
                         calls.entry(canonical).or_insert(CallInfo {
                             callee: None, name: name.clone(), kind: super::semantics::CallKind::Unknown,
-                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false,
+                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
                         });
                         if at != canonical {
                             calls.insert(at, CallInfo {
-                                callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args,
+                                callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
                             });
                         }
                     } else {
                         calls.insert(at, CallInfo {
-                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args,
+                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
                         });
                     }
                 }
@@ -7930,7 +7935,7 @@ impl BodyModel {
                         macro_site_at.insert(loc, canonical);
                         calls.entry(canonical).or_insert(CallInfo {
                             callee: None, name, kind: super::semantics::CallKind::Unknown,
-                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false,
+                            protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
                         });
                     }
                 }
@@ -11703,9 +11708,30 @@ impl BodyModel {
         let mut arrow_records = coalesced;
         // G3: a transfer only one outcome of a boolean test reaches, when a
         // transfer into the same destination is on the other outcome.
+        // Compare call/macro destinations by callee/macro DefId (ignoring the
+        // per-arm call-site Location so `true => drop(all)` and `false => drop(all)`
+        // recognize the same destination `core::mem::drop`).
+        #[derive(PartialEq, Eq)]
+        enum DestTarget {
+            Endpoint(Endpoint),
+            Callee(rustc_hir::def_id::DefId),
+            Macro(rustc_hir::def_id::DefId),
+            ClosureCallee(rustc_hir::def_id::DefId),
+        }
+        let dest_target = |ep: &Endpoint| match ep {
+            Endpoint::Call(c) => DestTarget::Callee(c.callee),
+            Endpoint::CallSite(at) => match calls.get(at) {
+                Some(c) if c.is_macro => c.macro_def.map_or_else(|| DestTarget::Endpoint(ep.clone()), DestTarget::Macro),
+                Some(c) => c.callee.map_or_else(|| DestTarget::Endpoint(ep.clone()), DestTarget::Callee),
+                None => DestTarget::Endpoint(ep.clone()),
+            },
+            Endpoint::ClosureCall(at) => calls.get(at).and_then(|c| c.callee)
+                .map_or_else(|| DestTarget::Endpoint(ep.clone()), DestTarget::ClosureCallee),
+            _ => DestTarget::Endpoint(ep.clone()),
+        };
         let outcomes: Vec<_> = arrow_records.iter().map(|rec| match (&rec.arrow, &rec.effect) {
             (Arrow::Move { to, .. } | Arrow::Copy { to, .. }, Some(id)) =>
-                bool_edge(tcx, body, facts, id.occurrence.at.block).map(|edge| (to.clone(), edge)),
+                bool_edge(tcx, body, facts, id.occurrence.at.block).map(|edge| (dest_target(to), edge)),
             _ => None,
         }).collect();
         for (rec, outcome) in arrow_records.iter_mut().zip(&outcomes) {

@@ -1794,6 +1794,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     Rvalue::Aggregate(k, ops) => ops.iter_enumerated().find(|(_, o)| is_tmp(o))
                         .map(|(f, _)| Some((&**k, f))),
                     Rvalue::Ref(_, _, p) => (p.local == tmp && p.projection.first() == Some(&ProjectionElem::Deref)).then_some(None),
+                    Rvalue::RawPtr(_, p) => (p.local == tmp && p.projection.as_slice() == [ProjectionElem::Deref]).then_some(None),
                     _ => None,
                 };
                 let Some(field) = field else { continue };
@@ -1835,6 +1836,15 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 }
                 let tuple_member = field.filter(|(k, _)| matches!(k, AggregateKind::Tuple | AggregateKind::Adt(..))).map(|(_, f)| f);
                 let (d, element, dest, inner_took, inner_fact_dest) = self.destination_part(*lhs, here, depth + 1, tuple_member, holder);
+                // Raw pointers aren't modelled as reference holders (#194/#1251:
+                // `let p: *mut i32 = &mut x;` draws no borrow into `p`). Only trace
+                // a raw-pointer coercion when it feeds a MIR `Call` terminator
+                // (e.g. `std::ptr::eq(r, &input)` or `read_raw_slot(&mut slot, ..)`),
+                // so the borrow is attributed to that call rather than swallowed by
+                // an enclosing macro.
+                if matches!(rv, Rvalue::RawPtr(..)) && !matches!(inner_fact_dest, FactDest::Call(_)) {
+                    continue;
+                }
                 if inner_took {
                     best = Some((d, element, dest, inner_fact_dest));
                     continue;
