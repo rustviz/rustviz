@@ -502,18 +502,100 @@ pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Opti
     let parent = innermost?;
     conditions.reverse();
     return Some(PathId { branch: crate::facts::draw_model::branch_key(parent), arm: 0, kind: PathKind::Chain, words: Some(conditions.join(" and ")) });
+}
 
-    /// The words for a let-chain's parts `e` (all of them hold): "`o`
-    /// matches `Some(x)`", "`x > 5` is true", joined by "and".
-    fn let_chain_words(tcx: TyCtxt<'_>, e: &rustc_hir::Expr<'_>) -> Option<String> {
-        use rustc_hir::{BinOpKind, ExprKind};
-        let snippet = |span| code_snippet(tcx, span);
-        match e.kind {
-            ExprKind::Let(l) => Some(format!("`{}` matches `{}`", snippet(l.init.span)?, snippet(l.pat.span)?)),
-            ExprKind::Binary(op, l, r) if op.node == BinOpKind::And => Some(format!("{} and {}", let_chain_words(tcx, l)?, let_chain_words(tcx, r)?)),
-            _ => Some(format!("`{}` is true", snippet(e.span)?)),
-        }
+/// The words for a let-chain's parts `e` (all of them hold): "`o`
+/// matches `Some(x)`", "`x > 5` is true", joined by "and".
+fn let_chain_words(tcx: TyCtxt<'_>, e: &rustc_hir::Expr<'_>) -> Option<String> {
+    use rustc_hir::{BinOpKind, ExprKind};
+    let snippet = |span| code_snippet(tcx, span);
+    match e.kind {
+        ExprKind::Let(l) => Some(format!("`{}` matches `{}`", snippet(l.init.span)?, snippet(l.pat.span)?)),
+        ExprKind::Binary(op, l, r) if op.node == BinOpKind::And => Some(format!("{} and {}", let_chain_words(tcx, l)?, let_chain_words(tcx, r)?)),
+        _ => Some(format!("`{}` is true", snippet(e.span)?)),
     }
+}
+
+/// s4fix1 (Class 1): for a pattern binding declared in a `let`-chain condition
+/// or guarded `match` arm, the condition under which the binding WAS bound and
+/// then goes out of scope because a later part of the condition / guard failed.
+/// Returns `(words, is_guard_false)`.
+pub(crate) fn binding_chain_condition<'tcx>(tcx: TyCtxt<'tcx>, pat_hir: rustc_hir::HirId) -> Option<(String, bool)> {
+    use rustc_hir::{BinOpKind, ExprKind, Node, PatKind};
+    fn flatten_and<'tcx>(e: &'tcx rustc_hir::Expr<'tcx>, out: &mut Vec<&'tcx rustc_hir::Expr<'tcx>>) {
+        if let ExprKind::Binary(op, lhs, rhs) = e.kind {
+            if op.node == BinOpKind::And {
+                flatten_and(lhs, out);
+                flatten_and(rhs, out);
+                return;
+            }
+        }
+        out.push(e);
+    }
+
+    let mut let_expr_id: Option<rustc_hir::HirId> = None;
+    let mut chain_root: Option<&rustc_hir::Expr<'tcx>> = None;
+    let mut child = pat_hir;
+    for (parent, node) in tcx.hir_parent_iter(pat_hir) {
+        match node {
+            Node::Expr(e) => match e.kind {
+                ExprKind::Closure(..) => break,
+                ExprKind::Let(_) if let_expr_id.is_none() => {
+                    let_expr_id = Some(e.hir_id);
+                    chain_root = Some(e);
+                }
+                ExprKind::Binary(op, ..) if op.node == BinOpKind::And && let_expr_id.is_some() => {
+                    chain_root = Some(e);
+                }
+                ExprKind::If(cond, ..) if chain_root.is_some_and(|r| r.hir_id == cond.hir_id) => {
+                    let let_id = let_expr_id?;
+                    let mut parts = Vec::new();
+                    flatten_and(cond, &mut parts);
+                    let idx = parts.iter().position(|p| p.hir_id == let_id)?;
+                    if idx + 1 >= parts.len() { return None; }
+                    let prefix: Vec<String> = parts[..=idx].iter().map(|p| let_chain_words(tcx, p)).collect::<Option<_>>()?;
+                    return Some((format!("{} and a later part of the condition is false", prefix.join(" and ")), false));
+                }
+                _ if chain_root.is_some() => break,
+                _ => {}
+            },
+            Node::Arm(arm) => {
+                if let Some(guard) = arm.guard {
+                    if let (Some(let_id), Some(root)) = (let_expr_id, chain_root) {
+                        if root.hir_id == guard.hir_id {
+                            let mut parts = Vec::new();
+                            flatten_and(guard, &mut parts);
+                            let idx = parts.iter().position(|p| p.hir_id == let_id)?;
+                            if idx + 1 >= parts.len() { return None; }
+                            let prefix: Vec<String> = parts[..=idx].iter().map(|p| let_chain_words(tcx, p)).collect::<Option<_>>()?;
+                            let arm_prefix = if !matches!(arm.pat.kind, PatKind::Wild) {
+                                let pat_s = code_snippet(tcx, arm.pat.span);
+                                let scrut_s = tcx.hir_parent_iter(parent).find_map(|(_, n)| match n {
+                                    Node::Expr(e) => match e.kind {
+                                        ExprKind::Match(scrut, ..) => code_snippet(tcx, scrut.span),
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                });
+                                match (scrut_s, pat_s) {
+                                    (Some(s), Some(p)) => format!("`{s}` matches `{p}` and "),
+                                    _ => String::new(),
+                                }
+                            } else { String::new() };
+                            return Some((format!("{arm_prefix}{} and a later part of the guard is false", prefix.join(" and ")), false));
+                        }
+                    } else if child == arm.pat.hir_id {
+                        let g = code_snippet(tcx, guard.span)?;
+                        return Some((g, true));
+                    }
+                }
+                break;
+            }
+            _ => {}
+        }
+        child = parent;
+    }
+    None
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -852,7 +934,7 @@ pub(super) fn resolve<'tcx>(
         let through_call = ty.is_ref() && info.holders.contains(&column.place) && info.issue.is_some_and(|issue|
             flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
         if !candidates.iter().any(|c| c.local == local.index()) {
-            let place = EndPlace { local: local.index(), projection: Vec::new(), name: column.name.clone() };
+            let place = EndPlace { local: local.index(), projection: Vec::new(), name: column.name.clone(), phrase: None };
             // A constant's global lifetime can remain after a call writes
             // through a mutable reference to this binding. That unknown
             // value cannot justify a new fallback naming its old constant.
@@ -881,7 +963,7 @@ pub(super) fn resolve<'tcx>(
                 .any(|st| matches!(&st.kind, StatementKind::Assign(a) if a.0 == Place::from(local)));
             let carried = info.issue.is_some_and(|issue| flow.flow.carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents)
                 || flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
-            let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone() };
+            let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone(), phrase: None };
             let unread = last_read(tcx, body, &place, at, runs).is_none()
                 && !ev.occurrence.successor.is_some_and(|to| live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
             (stored && carried && unread).then_some(place)

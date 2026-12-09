@@ -448,10 +448,26 @@ pub(crate) struct VarLite { pub name: String, pub local: usize, pub copy: bool, 
 thread_local! {
     static INDEX: RefCell<Vec<BodyIndex>> = const { RefCell::new(Vec::new()) };
     static OUT: RefCell<Output> = RefCell::new(Output::default());
+    static SUPPRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
+    !SUPPRESSED.with(std::cell::Cell::get)
+        && std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
+}
+
+/// Runs `f` with contract recording suppressed (for row-layout pre-passes
+/// that plan arrows without emitting final SVG marks).
+pub(crate) fn without_recording<R>(f: impl FnOnce() -> R) -> R {
+    struct Guard(bool);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SUPPRESSED.with(|c| c.set(self.0));
+        }
+    }
+    let prev = SUPPRESSED.with(|c| c.replace(true));
+    let _guard = Guard(prev);
+    f()
 }
 
 /// Indexes the crate's facts for the hooks (called once, before rendering).
@@ -1567,7 +1583,8 @@ pub(super) fn dot(
         .flat_map(|(_, end)| {
             let mut allowed = Vec::new();
             // (The renderer's own path qualifier for this end, G3.)
-            let (qualifier, _) = super::on_end_path(ctx.body, ctx.table, end, m.line, "");
+            let (t, meta, _) = super::on_end_path_meta(ctx.body, ctx.table, end, m.line, String::new(), super::LineMeta::default());
+            let qualifier = super::rendered_line(&t, &meta);
             if !qualifier.is_empty() { allowed.push(qualifier); }
             if let Some(info) = ctx.table.loan(ctx.body.function, end.loan) {
                 // A qualifier identifies the resolved borrowed place, not
@@ -2244,7 +2261,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 destinations = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
                 destinations.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
             }
-            destinations.extend(recs.iter().filter_map(|r| r.destination_label.clone()));
+            destinations.extend(recs.iter().filter_map(|r| r.destination_label.as_ref().map(|p| p.to_plain())));
             // (A union of holders names those that hold this loan.)
             let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
             for d in &mut destinations {
@@ -2502,24 +2519,35 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     // the place whose use, store or drop ends it (`EndWhy`).
     let _ = (&ended, &home_target);
     let _ = &holders;
-    let mut holder_names: Vec<String> = ends.iter().flat_map(|&i| super::end_holder_names(body, table, &body.model.ends[i]))
-        .filter_map(|h| endpoint(&h)).collect();
-    if to.ends_with("()") || to.ends_with('!') {
+    // s4fix1 (Class 2): when every end at this occurrence is a pattern-failure
+    // `LenderOnly` end whose direct holder binding was never initialized on
+    // this path, do not require the tooltip to falsely name that unbound holder.
+    let all_unbound = !ends.is_empty()
+        && ends.iter().all(|&i| body.unbound_loan_ends.contains(&(body.model.ends[i].loan, body.model.ends[i].occurrence)));
+    let mut holder_names: Vec<String> = if all_unbound {
+        Vec::new()
+    } else {
+        ends.iter().flat_map(|&i| super::end_holder_names(body, table, &body.model.ends[i]))
+            .filter_map(|h| endpoint(&h)).collect()
+    };
+    if !all_unbound && (to.ends_with("()") || to.ends_with('!')) {
         holder_names.extend(endpoint(to));
         // (A call as written, `(w.f)()`.)
         holder_names.push(crate::expr_visitor_utils::display_text(to.trim_end_matches("()")));
     }
-    for &i in &ends {
-        use crate::facts::draw_model::EndWhy;
-        for why in &body.model.ends[i].why {
-            match why {
-                EndWhy::Region(h) => holder_names.extend(endpoint(h)),
-                EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
-                    | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) => holder_names.extend(endpoint(&h.name)),
-                EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
+    if !all_unbound {
+        for &i in &ends {
+            use crate::facts::draw_model::EndWhy;
+            for why in &body.model.ends[i].why {
+                match why {
+                    EndWhy::Region(h) => holder_names.extend(endpoint(h)),
+                    EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
+                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) => holder_names.extend(endpoint(&h.name)),
+                    EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
+                }
             }
+            if let Some(call) = &body.model.ends[i].call_return { holder_names.extend(endpoint(call)); }
         }
-        if let Some(call) = &body.model.ends[i].call_return { holder_names.extend(endpoint(call)); }
     }
     // (A loan a `for` loop's iterator keeps: the iterator holds it.)
     if loan.is_some_and(|l| table.loop_long_loans(body.function).contains(&l)) {

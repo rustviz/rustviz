@@ -376,7 +376,7 @@ pub struct BodyFacts {
     /// payload of `o`, which has no Rust place expression): its typed
     /// description ("the Some payload of o").
     #[serde(skip)]
-    pub(crate) payload_holders: BTreeMap<String, String>,
+    pub(crate) payload_holders: BTreeMap<String, super::place_wording::PlacePhrase>,
     /// What the binding's closure captures, and how ("by value", "by
     /// mutable reference", …), in rustc's capture order.
     #[serde(skip)]
@@ -1044,6 +1044,8 @@ pub struct LoanInfo {
     #[serde(serialize_with = "place_words")]
     pub(crate) place_words: BTreeMap<PlaceId, String>,
     #[serde(skip)]
+    pub(crate) place_phrases: BTreeMap<PlaceId, super::place_wording::PlacePhrase>,
+    #[serde(skip)]
     pub(crate) borrowed_type: Option<super::semantics::ValueType>,
     #[serde(skip)]
     pub(crate) borrow_target: Option<super::semantics::BorrowTarget>,
@@ -1073,6 +1075,8 @@ pub struct LoanInfo {
     /// `**next`. `lender` is the model's identity label.
     #[serde(skip)]
     pub(crate) reference_label: Option<String>,
+    #[serde(skip)]
+    pub(crate) reference_phrase: Option<super::place_wording::PlacePhrase>,
     /// Type checking inserted the dereferences at this coercion site.
     #[serde(skip)]
     pub(crate) deref_coercion: bool,
@@ -1266,6 +1270,10 @@ impl LoanInfo {
 
     pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
         self.place_words.get(place).map(String::as_str)
+    }
+
+    pub(crate) fn place_phrase(&self, place: &PlaceId) -> Option<&super::place_wording::PlacePhrase> {
+        self.place_phrases.get(place)
     }
 
     /// A reference to a constant (`"hi"`, a promoted `&5`): the fact
@@ -1982,6 +1990,8 @@ pub struct EndPlace {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub projection: Vec<EndProjection>,
     pub name: String,
+    #[serde(skip)]
+    pub(crate) phrase: Option<super::place_wording::PlacePhrase>,
 }
 
 #[derive(Serialize, Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -2040,7 +2050,20 @@ impl EndPlace {
 
     pub(crate) fn new<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, p: rustc_middle::mir::Place<'tcx>, name: String) -> Self {
         let place = PlaceId::new(tcx, p);
-        Self { local: place.local.index(), projection: place.projection, name }
+        Self { local: place.local.index(), projection: place.projection, name, phrase: None }
+    }
+
+    pub(crate) fn with_phrase<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, p: rustc_middle::mir::Place<'tcx>, phrase: super::place_wording::PlacePhrase) -> Self {
+        let place = PlaceId::new(tcx, p);
+        let name = phrase.to_plain();
+        Self { local: place.local.index(), projection: place.projection, name, phrase: Some(phrase) }
+    }
+
+    pub(crate) fn to_html(&self) -> String {
+        self.phrase.as_ref().map_or_else(
+            || crate::svg_generator::hover_messages::code_html(&self.name),
+            super::place_wording::PlacePhrase::to_html,
+        )
     }
 }
 
@@ -2244,7 +2267,7 @@ mod tests {
     #[test]
     fn holder_identity_ignores_words_but_keeps_locals_and_projections() {
         use super::{EndPlace, EndProjection};
-        let first = EndPlace { local: 1, projection: vec![], name: "x".into() };
+        let first = EndPlace { local: 1, projection: vec![], name: "x".into(), phrase: None };
         let renamed = EndPlace { name: "display only".into(), ..first.clone() };
         assert_eq!(first, renamed);
         assert_eq!(std::collections::BTreeSet::from([first.clone(), renamed]).len(), 1);

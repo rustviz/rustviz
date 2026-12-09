@@ -97,7 +97,7 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
                         let Some(Some(local)) = state.locals.get(name) else { continue };
                         // Whole carrier identity, not a display-name projection.
                         if facts.bindings.locals.get(local) == Some(name) {
-                            holders.insert(EndPlace { local: local.index(), projection: Vec::new(), name: name.clone() });
+                            holders.insert(EndPlace { local: local.index(), projection: Vec::new(), name: name.clone(), phrase: None });
                         }
                     }
                     at_points.insert(at);

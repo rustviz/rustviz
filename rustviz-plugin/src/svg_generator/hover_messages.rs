@@ -44,57 +44,41 @@ fn held(holds_value: bool) -> &'static str {
 //     s.len()      // a REF_GO_OUT_OF_SCOPE event
 // } // Here, s goes out of scope. But because it does not have ownership of what
 //   // it refers to, nothing happens.
-pub fn event_dot_ref_go_out_of_scope(my_name: &String) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-    
-    format!(
-        "{0} goes out of scope",
-        my_name_fmt
-    )
+/// D27/D28: scope-end lead phrase for a column. A temporary has no scope the
+/// student can see, so it says "The temporary created by `X` ends here" or
+/// "`(temporary)`, a temporary value, ends here" instead of "`x` goes out of
+/// scope[ here]".
+pub fn scope_end_lead(name: &str, temp_creator: Option<&str>, here: bool) -> String {
+    if is_temporary_name(name) {
+        match temp_creator {
+            Some(what) if what.starts_with("the for loop over ") => format!(
+                "The temporary created by the {} loop over {} ends here",
+                code_html("for"),
+                code_html(&what["the for loop over ".len()..])
+            ),
+            Some(what) => format!("The temporary created by {} ends here", code_html(what)),
+            None => format!("{}, a temporary value, ends here", styled_name_html(name)),
+        }
+    } else if here {
+        format!("{} goes out of scope here", styled_name_html(name))
+    } else {
+        format!("{} goes out of scope", styled_name_html(name))
+    }
 }
 
-// 0
-// |
-// *   the star event
-//
-pub fn event_dot_owner_go_out_of_scope(my_name: &String) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-
-    format!(
-        "{0} goes out of scope", //we shouldn't say "the resource is dropped"
-        my_name_fmt              //because we don't distinguish if the resource
-    )                             //was moved from the variable earlier.
-}
-
-// Closure binding goes out of scope. The closure value is dropped,
-// which in turn drops each move-captured upvar — `move_capture_count`
-// is how many of those there are. Reaches the timeline only when
-// the count is at least one (borrow-only and capture-less closures
-// take the plain owner-OOS path), so the singular/plural branch
-// only needs to handle ≥1.
-pub fn event_dot_closure_go_out_of_scope(my_name: &String, move_capture_count: usize) -> String {
-    let my_name_fmt = styled_name_html(my_name);
+pub fn event_dot_closure_go_out_of_scope(lead: &str, move_capture_count: usize) -> String {
     let (noun, verb) = if move_capture_count == 1 {
         ("resource", "is")
     } else {
         ("resources", "are")
     };
-    format!(
-        "{0} goes out of scope. Its {1} captured {2} {3} dropped.",
-        my_name_fmt, move_capture_count, noun, verb
-    )
+    format!("{lead}. Its {move_capture_count} captured {noun} {verb} dropped.")
 }
 
-// A `Box` whose whole contents were moved out (`take(*b)`, #609) goes
-// out of scope without dropping the value that was moved. Its heap
-// allocation is freed; a zero-sized payload has none (#1608).
-pub fn event_dot_box_contents_moved_go_out_of_scope(my_name: &String, has_allocation: bool) -> String {
+pub fn event_dot_box_contents_moved_go_out_of_scope(lead: &str, has_allocation: bool) -> String {
     let hedge = box_allocation_hedge(has_allocation);
     format!(
-        "{} goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed.",
-        styled_name_html(my_name)
+        "{lead}. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed."
     )
 }
 
@@ -123,7 +107,7 @@ pub(crate) fn box_allocation_hedge(has_allocation: bool) -> &'static str {
 // branch: "nothing above", not "no branch above" (true of the
 // branch-moved ones too).
 pub fn event_dot_struct_partial_go_out_of_scope(
-    my_name: &String,
+    lead: &str,
     moved: &[String],
     maybe_moved: &[String],
     dropped: &[String],
@@ -153,7 +137,7 @@ pub fn event_dot_struct_partial_go_out_of_scope(
     if plain {
         // Nothing here needs drop, so nothing is "dropped" whichever
         // fields moved (#484).
-        let mut out = format!("{} goes out of scope.", styled_name_html(my_name));
+        let mut out = format!("{lead}.");
         if !moved.is_empty() {
             let (moved_s, moved_plural) = join(moved);
             out.push_str(&format!(" {} {} moved out earlier.", moved_s, if moved_plural { "were" } else { "was" }));
@@ -169,7 +153,7 @@ pub fn event_dot_struct_partial_go_out_of_scope(
         return out;
     }
     if !maybe_moved.is_empty() {
-        let mut out = format!("{} goes out of scope.", styled_name_html(my_name));
+        let mut out = format!("{lead}.");
         if !moved.is_empty() {
             let (moved_s, moved_plural) = join(moved);
             out.push_str(&format!(" {} {} moved out earlier.", moved_s, if moved_plural { "were" } else { "was" }));
@@ -223,8 +207,8 @@ pub fn event_dot_struct_partial_go_out_of_scope(
         format!("only {} {} dropped", dropped_s, if dropped_plural { "are" } else { "is" })
     };
     format!(
-        "{0} goes out of scope. {1} {2} moved out earlier, so {3}.{4}",
-        styled_name_html(my_name),
+        "{0}. {1} {2} moved out earlier, so {3}.{4}",
+        lead,
         moved_s,
         if moved_plural { "were" } else { "was" },
         rest,
@@ -298,33 +282,55 @@ pub fn event_dot_ref_init_from_caller(my_name: &String, is_mut: bool) -> String 
     }
 }
 
-pub fn event_dot_owner_drop_at_reassign(my_name: &String, note: &str) -> String {
-    let my_name_fmt = styled_name_html(my_name);
-    let (holds, rest) = split_drop_note(note);
-    format!(
-        "{0} acquires ownership of a new resource; its previous resource{1} is dropped{2}",
-        my_name_fmt, holds, rest
-    )
+/// S4: structured drop parenthetical so callers never parse `" (including "`
+/// back out of English (`split_drop_note` deleted).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DropNote {
+    /// Placed right after "resource", before "is dropped" (e.g. " (including every String it holds)").
+    pub holds: String,
+    /// Placed after "is dropped" (e.g. Rc/Arc/Weak reference-count note).
+    pub after: String,
+}
+
+impl DropNote {
+    pub fn is_empty(&self) -> bool { self.holds.is_empty() && self.after.is_empty() }
+    pub fn holds(text: String) -> Self { Self { holds: text, after: String::new() } }
+    pub fn after(text: String) -> Self { Self { holds: String::new(), after: text } }
+    pub fn as_suffix(&self) -> &str { if !self.holds.is_empty() { &self.holds } else { &self.after } }
+}
+
+/// Lead wording for a reassignment: `None` stores no payload, otherwise a new resource.
+pub fn reassign_lead(my_name: &str, assigned_none: bool) -> (String, &'static str) {
+    let n = styled_name_html(my_name);
+    if assigned_none {
+        (format!("{n} is assigned None, which holds no payload"), "previous value")
+    } else {
+        (format!("{n} acquires ownership of a new resource"), "previous resource")
+    }
+}
+
+pub fn event_dot_owner_drop_at_reassign(my_name: &String, note: &DropNote, assigned_none: bool) -> String {
+    let (lead, prev) = reassign_lead(my_name, assigned_none);
+    format!("{lead}; its {prev}{} is dropped{}", note.holds, note.after)
 }
 
 // lfN (R8): a second store into the same place on one row
 // (`p.r = one; …; p.r = three;`): what it drops is the resource the first
 // store gave it, not the value the place held before the row.
-pub fn event_dot_owner_drop_at_second_reassign(my_name: &String, note: &str) -> String {
-    let (holds, rest) = split_drop_note(note);
-    format!("Then {} acquires ownership of another new resource; the resource{holds} it acquired earlier on this row is dropped{rest}",
-        styled_name_html(my_name))
+pub fn event_dot_owner_drop_at_second_reassign(my_name: &String, note: &DropNote) -> String {
+    format!("Then {} acquires ownership of another new resource; the resource{} it acquired earlier on this row is dropped{}",
+        styled_name_html(my_name), note.holds, note.after)
 }
 
 // `b = Box::new(…)` after the old Box's whole contents were moved out
 // (`let s = *b;`): the old contents aren't the Box's to drop any more,
-// even when the payload has size zero (#1145, #1608). (Starts ". Its
-// previous", so it subsumes the line's plain acquire.)
-pub fn event_dot_owner_drop_at_reassign_box_contents_moved(my_name: &String, has_allocation: bool) -> String {
+// even when the payload has size zero (#1145, #1608).
+pub fn event_dot_owner_drop_at_reassign_box_contents_moved(my_name: &String, has_allocation: bool, assigned_none: bool) -> String {
+    let (lead, _) = reassign_lead(my_name, assigned_none);
     format!(
-        "{} acquires ownership of a new resource. Its previous contents were moved out earlier, \
+        "{lead}. Its previous contents were moved out earlier, \
          so the previous Box doesn't drop them; only its heap allocation{} is freed here.",
-        styled_name_html(my_name), box_allocation_hedge(has_allocation)
+        box_allocation_hedge(has_allocation)
     )
 }
 
@@ -373,76 +379,12 @@ pub fn approx_note_tuple_elem_borrow(name: &str, var: &str, tuple: &str, mutable
     )
 }
 
-pub fn reassign_to_none(name: &str, title: String) -> String {
-    let name = styled_name_html(name);
-    match title.strip_prefix(&format!("{name} acquires ownership of a new resource")) {
-        Some(drop) => format!("{name} is assigned None, which holds no payload{}", drop.replace("previous resource", "previous value")),
-        None => title,
-    }
-}
-
-/// Whether `acquire` is the plain "acquires ownership of a resource" line
-/// that `reassign` (`event_dot_owner_drop_at_reassign`) already says, for
-/// the same variable, with more (#506, #519). `*b = (..)` on a Box drawn
-/// as its payload's part columns says it of `*b` (#893): the Box's own
-/// "b acquires ownership of a resource" on that dot adds nothing either.
-pub fn reassign_subsumes_acquire(reassign: &str, acquire: &str) -> bool {
-    if let Some(rest) = reassign.strip_prefix(SPAN_BEGIN).and_then(|r| r.strip_prefix('*')) {
-        if reassign_subsumes_acquire(&format!("{}{}", SPAN_BEGIN, rest), acquire) {
-            return true;
-        }
-    }
-    // "…; its previous resource is dropped" (a holds note, #542, sits
-    // before "is dropped" and an Rc / Arc / Weak's drop note after it,
-    // #373), or ". Its previous t.0 …" / ". Its previous resource is
-    // dropped here only if …" (#335, #628).
-    let Some(name) = acquire.strip_suffix(" acquires ownership of a resource") else {
-        // `s = r?;` (#652): r's dot says s gets what's inside it.
-        return reassign.split_once(" acquires ownership of a new resource; its previous resource")
-            .is_some_and(|(name, tail)| (tail.starts_with(" is dropped") || tail.starts_with(" (including "))
-                && acquire.strip_prefix(name).is_some_and(|rest| rest.starts_with(" acquires ownership of the resource the `?` takes out of ")));
-    };
-    if reassign.strip_prefix(name).is_some_and(|r| r.starts_with(" is assigned None, which holds no payload")) { return true; }
-    reassign == skipped_reassignment(name) || reassign.strip_prefix(name)
-        .and_then(|rest| rest.strip_prefix(" acquires ownership of a new resource"))
-        .is_some_and(|rest| {
-            rest.strip_prefix("; its previous resource")
-                .is_some_and(|tail| tail.starts_with(" is dropped") || tail.starts_with(" (including "))
-                || rest.starts_with(". Its previous ")
-                || rest.starts_with(". Rust drops the initialized parts")
-                // A re-boxed Box's path-dependent drop (#1220).
-                || rest.starts_with(". Whatever it still held ")
-        })
-}
-
-/// `r = loop { if c { break a; } else { break b; } };` (#561, #586):
-/// the reassignment's line (`acquire` and `reassign` are on one dot)
-/// and the receiver's "acquires ownership of a resource (from whichever
-/// break ended the loop)" say one thing: "r acquires ownership of a new
-/// resource (from whichever break ended the loop); its previous
-/// resource is dropped". `None` unless `acquire` is that line, for the
-/// variable `reassign` is about.
-pub fn reassign_with_break_alt(reassign: &str, acquire: &str) -> Option<String> {
-    const NEW: &str = " acquires ownership of a new resource";
-    [break_alt_receiver_suffix(), break_alt_block_receiver_suffix()].into_iter().find_map(|suffix| {
-        let name = acquire.strip_suffix(&format!(" acquires ownership of a resource{}", suffix))?;
-        let rest = reassign.strip_prefix(name)?.strip_prefix(NEW)?;
-        Some(format!("{name}{NEW}{}{rest}", suffix))
-    })
-}
 
 // A drop of an `Rc` / `Arc` / `Weak` doesn't necessarily free the value
 // it points to: it lowers a count, and only the last `Rc` / `Arc` frees
 // the value (#373). Appended wherever a drop of such an owner is
 // stated; empty for any other owner. RustViz doesn't count references,
 // so it can't say whether this is the last one.
-/// Splits a `drop_note` for a sentence where "is dropped" isn't the end:
-/// a holds note (" (including every String it holds)", #542) goes right
-/// after "resource", before "is dropped"; an Rc note stays after it.
-/// Returns (before "is dropped", after it).
-pub fn split_drop_note(note: &str) -> (&str, &str) {
-    if note.starts_with(" (including ") { (note, "") } else { ("", note) }
-}
 
 pub fn rc_drop_note(rc: Option<RcDrop>) -> String {
     match rc {
@@ -569,53 +511,6 @@ fn callable_result_at(receiver: &str, f: &Function, path: &[crate::facts::value_
     format!("{receiver} {verb} {}", returned_value_containing(path, value))
 }
 
-// A dot that says more than the drop at a `?` (#1151): "If the `?`
-// succeeds, nothing happens to s here" would contradict the dot's other
-// lines (s is borrowed by `s.push_str(&f()?)`, moved by `(s, f()?)`).
-// What is true either way is that the `?` itself doesn't drop it.
-pub fn try_drop_with_other_events(drop_text: &str) -> Option<String> {
-    let (head, owner) = drop_text.split_once(". If the `?` succeeds, nothing happens to ")?;
-    let owner = owner.strip_suffix(" here.")?;
-    Some(format!("{head}. If the `?` succeeds, {owner}'s resource isn't dropped here."))
-}
-
-// `let n = a? + b?;`: b's dot holds both a's `?` (b is dropped if it
-// returns early) and b's own `?` (moves b). "If the `?` succeeds, nothing
-// happens to b here" is about a's `?` only, but read next to the move it
-// looks contradictory (#668). When the move is on the same dot, say which
-// `?` each line is about, in evaluation order.
-pub fn try_drop_before_own_try(drop_text: &str) -> Option<String> {
-    let (lead, tail) = ("If the `?` here returns early", ". If the `?` succeeds, nothing happens to ");
-    let rest = drop_text.strip_prefix(lead)?;
-    let (head, owner) = rest.split_once(tail)?;
-    let owner = owner.strip_suffix(" here.")?;
-    Some(format!(
-        "If an earlier `?` on this line returns early{head}. If it succeeds, {owner} is not dropped there; {owner}'s own `?` below moves it"
-    ))
-}
-
-// `s = f()?;` (#1151): the `?` is part of the right-hand side, which runs
-// before the assignment. If it returns early, the assignment never
-// happens and s's current resource is dropped by the return; if it
-// succeeds, the assignment gives s its new resource. The dot holds the
-// drop text (event_dot_owner_drop_if_try_returns) and the reassignment's
-// own text; this says the reassignment happens only on success, in place
-// of "nothing happens to s here".
-pub fn try_drop_then_reassign(drop_text: &str, reassign: &str) -> Option<String> {
-    let (head, owner) = drop_text.split_once(". If the `?` succeeds, nothing happens to ")?;
-    owner.strip_suffix(" here.")?;
-    if !reassign.contains(" acquires ownership of a new resource")
-        && !reassign.starts_with("The old value at ") {
-        return None;
-    }
-    let reassign = reassign.strip_suffix('.').unwrap_or(reassign);
-    // Mid-sentence, after the colon.
-    let reassign = match reassign.strip_prefix("The old value at ") {
-        Some(rest) => format!("the old value at {rest}"),
-        None => reassign.to_owned(),
-    };
-    Some(format!("{head}. If the `?` succeeds, the assignment runs: {reassign}."))
-}
 
 
 /* The Event dot is the source of an arrow, we typically follow the following format: 
@@ -647,13 +542,13 @@ pub fn event_dot_move_to(my_name: &String, holds_value: bool) -> String {
 }
 
 // `drop(s);`: the value is moved into `std::mem::drop`, which drops it.
-pub fn event_dot_move_to_drop(my_name: &String, fn_name: &String, value: bool, note: &str) -> String {
+pub fn event_dot_move_to_drop(my_name: &String, fn_name: &String, value: bool, note: &DropNote) -> String {
     format!(
         "{0}'s {2} is moved into {1}, which drops it{3}",
         styled_name_html(my_name),
         styled_name_html(fn_name),
         held(value),
-        note
+        note.as_suffix()
     )
 }
 
@@ -750,19 +645,45 @@ pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
 // and mutate X through the shared borrow, so "read-only" would be
 // false.
 // `holds_value`: X is a Copy-typed owner, so its "value" is borrowed (#274).
-/// A borrower's name as a clause says it: a place or call in code font,
-/// the `for` loop's iterator as words (D22).
-pub(crate) fn borrower_html(name: &str) -> String {
-    if name == LOOP_ITERATOR_HOLDER { return name.to_owned(); }
-    // (CR31: a slot the facts don't index, `arr[_]`, isn't Rust: "an
-    // element of `arr`".)
-    if let Some(base) = name.strip_suffix("[_]").filter(|b| !b.is_empty() && !b.contains(['[', ' '])) {
-        return styled_name_html(&format!("an element of {base}"));
-    }
-    styled_name_html(name)
+/// A borrower or projected place passed to hover-message builders: either a
+/// raw code identifier/expression or a structured [`PlacePhrase`].
+#[derive(Clone, Copy)]
+pub(crate) enum Borrower<'a> {
+    Code(&'a str),
+    Phrase(&'a crate::facts::place_wording::PlacePhrase),
 }
 
-pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_only: bool, holds_value: bool) -> String {
+impl<'a> From<&'a str> for Borrower<'a> {
+    fn from(s: &'a str) -> Self { Self::Code(s) }
+}
+
+impl<'a> From<&'a String> for Borrower<'a> {
+    fn from(s: &'a String) -> Self { Self::Code(s.as_str()) }
+}
+
+impl<'a> From<&'a crate::facts::place_wording::PlacePhrase> for Borrower<'a> {
+    fn from(p: &'a crate::facts::place_wording::PlacePhrase) -> Self { Self::Phrase(p) }
+}
+
+/// A borrower's name as a clause says it: a place or call in code font,
+/// a structured phrase rendered with only its code tokens styled, or the
+/// `for` loop's iterator as words (D22).
+pub(crate) fn borrower_html<'a>(borrower: impl Into<Borrower<'a>>) -> String {
+    match borrower.into() {
+        Borrower::Phrase(p) => p.to_html(),
+        Borrower::Code(name) => {
+            if name == LOOP_ITERATOR_HOLDER { return name.to_owned(); }
+            // (CR31: a slot the facts don't index, `arr[_]`, isn't Rust: "an
+            // element of `arr`".)
+            if let Some(base) = name.strip_suffix("[_]").filter(|b| !b.is_empty() && !b.contains(['[', ' '])) {
+                return format!("an element of {}", code_html(base));
+            }
+            styled_name_html(name)
+        }
+    }
+}
+
+pub(crate) fn event_dot_static_lend<'a>(my_name: &String, target_name: impl Into<Borrower<'a>>, omit_read_only: bool, holds_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
     let target_name_fmt = borrower_html(target_name);
     if omit_read_only {
@@ -785,14 +706,14 @@ pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_o
 //
 /// The new renderer supplies the borrowed MIR place's kind and exact type.
 /// A reference's binding slot and its referent have different restrictions.
-pub(crate) fn event_dot_lend_typed(
-    name: &str, dest: &str, kind: crate::facts::semantics::LoanKind,
+pub(crate) fn event_dot_lend_typed<'a>(
+    name: &str, dest: impl Into<Borrower<'a>>, kind: crate::facts::semantics::LoanKind,
     target: crate::facts::semantics::BorrowTarget,
-    value_type: Option<crate::facts::semantics::ValueType>, staged: bool, part: Option<&str>, through_ref: bool,
+    value_type: Option<crate::facts::semantics::ValueType>, staged: bool, part: Option<Borrower<'a>>, through_ref: bool,
 ) -> String {
     use crate::facts::semantics::{BorrowTarget, LoanKind};
     let n = styled_name_html(name);
-    let d = styled_name_html(dest);
+    let d = borrower_html(dest);
     let how = match kind { LoanKind::Shared => "immutably", LoanKind::Mutable => "mutably",
         LoanKind::Unique => "uniquely (exclusively)", LoanKind::Reserved => "reserved for a mutable borrow", LoanKind::Unknown => "currently" };
     let by = if staged { format!("this branch's value, which is stored in {d} after the branches join") } else { d };
@@ -805,7 +726,7 @@ pub(crate) fn event_dot_lend_typed(
         // the column's value, or, through a reference, which owns nothing,
         // data behind it.)
         BorrowTarget::Projected => part.map_or_else(|| if through_ref { format!("Data behind {n}") } else { format!("Part of {n}") }, |p| {
-            let p = styled_name_html(p);
+            let p = borrower_html(p);
             let mut c = p.chars();
             c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
         }),
@@ -836,9 +757,9 @@ pub(crate) fn event_dot_lend_typed(
 /// borrowed by push_str through p"), or a part of an owner's value
 /// (`b.name` inside a Box). A shared loan says nothing about writes: the
 /// part may have interior mutability (`Cell`). `by` is already styled.
-pub(crate) fn event_dot_lend_unseen_part(part: &str, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool, kept: &[String]) -> String {
+pub(crate) fn event_dot_lend_unseen_part<'a>(part: impl Into<Borrower<'a>>, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool, kept: &[String]) -> String {
     use crate::facts::semantics::LoanKind;
-    let p = styled_name_html(part);
+    let p = borrower_html(part);
     let c = styled_name_html(column);
     let how = match kind { LoanKind::Shared => "immutably", LoanKind::Mutable => "mutably",
         LoanKind::Unique => "uniquely (exclusively)", LoanKind::Reserved => "reserved for a mutable borrow", LoanKind::Unknown => "currently" };
@@ -1014,7 +935,7 @@ pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable
 // "while the borrow is live" phrasing as `event_dot_static_lend`,
 // for the same reason, so a reader can spot the read-only-vs-unusable
 // distinction by hovering both kinds.
-pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: bool) -> String {
+pub(crate) fn event_dot_mut_lend<'a>(my_name: &String, target_name: impl Into<Borrower<'a>>, holds_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
     let target_name_fmt = borrower_html(target_name);
     format!(
@@ -1026,17 +947,16 @@ pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: b
 /// CR12: the lend of a two-phase mutable borrow whose place is used before
 /// the borrow is activated (`v.push(v.len())`: rustc reserves `&mut v`,
 /// evaluates the arguments, then activates it at the call). While only
-/// reserved, the place can still be read (`readers`, those that borrow it
-/// there), but not changed or moved; from the call on it can't be used.
+/// reserved, the place can still be read (`readers`, already styled HTML),
+/// but not changed or moved; from the call on it can't be used.
 /// `through`: the borrow is of what the reference column points to, through
 /// `pointer` (the column, or `*slot` for `(**slot).push(..)`; empty for a
 /// borrow of the reference variable itself).
-pub fn event_dot_reserved_lend(my_name: &str, pointer: &str, by: &str, holds_value: bool, through: bool, repointed: bool, readers: &[String]) -> String {
+pub(crate) fn event_dot_reserved_lend<'a>(my_name: &str, pointer: &str, by: impl Into<Borrower<'a>>, holds_value: bool, through: bool, repointed: bool, readers: &[String]) -> String {
     let me = styled_name_html(my_name);
     let ptr = styled_name_html(pointer);
     let by = borrower_html(by);
-    let readers: Vec<String> = readers.iter().map(|r| borrower_html(r)).collect();
-    let as_ = match readers.as_slice() {
+    let as_ = match readers {
         [] => String::new(),
         [one] => format!(" (as {one} does here)"),
         many => format!(" (as {} do here)", join_names(many)),
@@ -1091,9 +1011,10 @@ fn mutable_receiver_call(f: &Function) -> String {
 // hand out mutable access to its referent, so a mutable borrow from it
 // (`&mut r` on a `let mut r: &T`) borrows the reference r itself.
 // `pointee_copy`: r points to a Copy type, so it's a "value" (#312).
-pub fn event_dot_lend_through_ref(ref_name: &String, target_name: &String, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+pub(crate) fn event_dot_lend_through_ref<'a>(ref_name: &String, target_name: impl Into<Borrower<'a>>, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+    let target_name = target_name.into();
     let r = styled_name_html(ref_name);
-    let t = styled_name_html(target_name);
+    let t = borrower_html(target_name);
     let noun = held(pointee_copy);
     match (mutable, ref_is_mut) {
         (true, true) => format!(
@@ -1124,10 +1045,10 @@ pub fn event_dot_self_reborrow_lend(ref_name: &String, mutable: bool, pointee_co
 // points to. Always so for a `&T` r, which can't hand out mutable
 // access to its referent; for a `&mut T` r only when written `&mut r`,
 // not `&mut *r` (#914).
-pub fn event_dot_mut_lend_ref_var(ref_name: &String, target_name: &String) -> String {
+pub(crate) fn event_dot_mut_lend_ref_var<'a>(ref_name: &String, target_name: impl Into<Borrower<'a>>) -> String {
     format!(
         "{0} is mutably borrowed by {1}; {0} can't be used while the borrow is live",
-        styled_name_html(ref_name), styled_name_html(target_name))
+        styled_name_html(ref_name), borrower_html(target_name))
 }
 
 // Where the borrow of event_dot_mut_lend_ref_var ends.
@@ -1140,10 +1061,10 @@ pub fn event_dot_mut_reacquire_ref_var(ref_name: &String) -> String {
 // `&*r`), so r can't be reassigned, nor a `&mut T` r written through,
 // while the borrow is live (#925). The shared counterpart of
 // event_dot_mut_lend_ref_var, worded like event_dot_static_lend.
-pub fn event_dot_static_lend_ref_var(ref_name: &String, target_name: &String) -> String {
+pub(crate) fn event_dot_static_lend_ref_var<'a>(ref_name: &String, target_name: impl Into<Borrower<'a>>) -> String {
     format!(
         "{0} is immutably borrowed by {1}; {0} is read-only while the borrow is live",
-        styled_name_html(ref_name), styled_name_html(target_name))
+        styled_name_html(ref_name), borrower_html(target_name))
 }
 
 // Where the borrow of event_dot_static_lend_ref_var ends.
@@ -1159,7 +1080,7 @@ pub fn event_dot_static_reacquire_ref_var(ref_name: &String) -> String {
 // again": a call can consume r instead (`take(r)` with a generic
 // parameter moves it; #200), and the borrow can live on in the call's
 // result (`let w = first(r);`).
-pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&String>, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+pub(crate) fn event_dot_reacquire_through_ref<'a>(ref_name: &String, borrower: Option<Borrower<'a>>, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
     let r = styled_name_html(ref_name);
     let noun = held(pointee_copy);
     if mutable && !ref_is_mut {
@@ -1182,11 +1103,11 @@ pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&Stri
 // (r, k, k[0]); `ref_name`: the column's variable, which can't be used
 // meanwhile (for `k[0]`, rustc's borrow checker counts any use of k's
 // elements as a conflict).
-pub fn event_dot_lend_deep(ref_name: &String, pointer: &str, via: &str, target_name: &String, mutable: bool, ref_is_mut: bool, holds_value: bool) -> String {
+pub(crate) fn event_dot_lend_deep<'a>(ref_name: &String, pointer: &str, via: &str, target_name: impl Into<Borrower<'a>>, mutable: bool, ref_is_mut: bool, holds_value: bool) -> String {
     let r = styled_name_html(ref_name);
     let place = styled_name_html(pointer);
     let via = styled_name_html(via);
-    let t = styled_name_html(target_name);
+    let t = borrower_html(target_name);
     let noun = held(holds_value);
     match (mutable, ref_is_mut) {
         (true, _) => format!(
@@ -1200,7 +1121,7 @@ pub fn event_dot_lend_deep(ref_name: &String, pointer: &str, via: &str, target_n
 }
 
 // Where the borrow of event_dot_lend_deep ends.
-pub fn event_dot_reacquire_deep(pointer: &str, borrower: &String, holds_value: bool) -> String {
+pub(crate) fn event_dot_reacquire_deep<'a>(pointer: &str, borrower: impl Into<Borrower<'a>>, holds_value: bool) -> String {
     let place = styled_name_html(pointer);
     format!("{1} no longer borrows the {2} {0} points to", place, sentence_start(&borrower_html(borrower)), held(holds_value))
 }
@@ -1210,42 +1131,6 @@ pub(crate) fn sentence_start(phrase: &str) -> String {
     phrase.strip_prefix("the ").map_or_else(|| phrase.to_owned(), |rest| format!("The {rest}"))
 }
 
-/// A dot where one reference's borrow ends and a copy of it takes the
-/// loan over (`Some(third) => ..` on `third: Option<&i32>`): the end
-/// (`event_dot_reacquire_still_borrowed`, "v's resource is no longer
-/// borrowed by third, but is still immutably borrowed by third₂") already
-/// names the new borrower, so the lend's "v's resource is immutably
-/// borrowed by third₂; v is read-only while the borrow is live" says it
-/// twice (#1450). One line: the end, with the lend's restriction clause.
-/// `None` unless `lend` lends the same subject, the same way, to one of
-/// the holders `still` names.
-pub fn still_borrowed_with_lend<'a>(still: &'a str, lend: &'a str) -> Option<String> {
-    let (subject, rest) = still.split_once(" is no longer borrowed by ")?;
-    let (_, kind_holders) = rest.split_once(", but is still ")?;
-    let (kind, holders) = kind_holders.split_once(" borrowed by ")?;
-    // The clause after "; " starts with the lender's styled name (a bare
-    // "; " also ends the escaped `&gt;` of every name).
-    let split_clause = |s: &'a str| -> (&'a str, Option<&'a str>) {
-        match s.find(&format!("; {}", SPAN_BEGIN)) {
-            Some(i) => (&s[..i], Some(&s[i + 2..])),
-            None => (s, None),
-        }
-    };
-    // Already merged with one lend's clause (two holders, both lent here).
-    let (holders, own_tail) = split_clause(holders);
-    let lent_to = lend.strip_prefix(subject)?
-        .strip_prefix(" is ")?
-        .strip_prefix(kind)?
-        .strip_prefix(" borrowed by ")?;
-    let (holder, tail) = split_clause(lent_to);
-    if !holders.split(" and ").any(|h| h == holder) {
-        return None;
-    }
-    Some(match tail {
-        Some(t) if own_tail != Some(t) => format!("{still}; {t}"),
-        _ => still.to_owned(),
-    })
-}
 
 // 0   1
 //     |
@@ -1488,9 +1373,9 @@ pub fn aggregate_reference_return(direct: Option<(&String, &String)>, mutable: b
     format!("If this operand reaches the returned value, the caller receives {reference}, not the resource it points to. The data it points to is not copied")
 }
 
-pub fn aggregate_reservation(through: &String, holder: &String) -> String {
+pub(crate) fn aggregate_reservation<'a>(through: &String, holder: impl Into<Borrower<'a>>) -> String {
     format!("A mutable reborrow through {} is reserved for {}. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
-        styled_name_html(through), styled_name_html(holder))
+        styled_name_html(through), borrower_html(holder))
 }
 
 // A Copy-typed variable initialized by a call's result: `let n = v.len();`
@@ -1986,20 +1871,25 @@ pub fn fn_dot_shared_borrow_interior_mut(fn_name: &String, my_name: &String, ref
 // `r.borrow_mut()` with `r: &RefCell<T>`; #1149). "reads from r" would be
 // false: the call can change what r points to. The text doesn't say the
 // method itself changes it: `Cell::get` only copies the value out.
-pub fn fn_dot_shared_ref_interior_mut(fn_name: &String, my_name: &String, refcell_borrow_mut: bool) -> String {
+pub(crate) fn fn_dot_shared_ref_interior_mut_clauses(fn_name: &String, my_name: &String, refcell_borrow_mut: bool) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
+    use crate::svg_generator::svg_frontend::statement::Clause;
     let f = styled_name_html(fn_name);
     let r = styled_name_html(my_name);
     if refcell_borrow_mut {
-        format!(
-            "{0} takes a shared borrow through {1}. Exclusive access to its contents is checked at runtime (a second {0} while this one is live would panic)",
-            f, r
-        )
+        vec![
+            Clause::new(format!("{f} takes a shared borrow through {r}.")),
+            Clause::new(format!("Exclusive access to its contents is checked at runtime (a second {f} while this one is live would panic)")),
+        ]
     } else {
-        format!(
-            "{0} takes a shared borrow through {1}. The borrowed value has interior mutability, so its contents can change",
-            f, r
-        )
+        vec![
+            Clause::new(format!("{f} takes a shared borrow through {r}.")),
+            Clause::new("The borrowed value has interior mutability, so its contents can change"),
+        ]
     }
+}
+
+pub fn fn_dot_shared_ref_interior_mut(fn_name: &String, my_name: &String, refcell_borrow_mut: bool) -> String {
+    crate::svg_generator::svg_frontend::statement::render_clauses(&fn_dot_shared_ref_interior_mut_clauses(fn_name, my_name, refcell_borrow_mut))
 }
 
 /* State messages: shows up on the vertical lines for every value/reference */
@@ -2100,40 +1990,27 @@ pub fn state_arm_split(label: &str) -> String {
     format!("This segment leads into the {} branch.", arm_name_html(label))
 }
 
-/// D71.3: "On the X path" for an arm's label (`labels` joined by " / ",
-/// each rendered by `name`), and for the path of an `if` with no `else`
-/// (`NO_ELSE_ARM`) "If the condition is false" (an `if let`'s,
-/// `NO_ELSE_LET_ARM`: "If the pattern doesn't match").
-pub fn on_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str)) -> String {
     let mut out = String::new();
     for part in no_else_parts(labels) {
-        let part = match part { PathPart::Case(c) => PathPart::Case(case_code(&c, &name)), p => p };
-        match (out.is_empty(), part) {
-            (true, PathPart::Written(w)) => out = format!("On the {} path", name(&w)),
-            (false, PathPart::Written(w)) => out += &format!(", on the {} path", name(&w)),
-            (true, PathPart::Case(c)) => out = format!("If {c}"),
-            (false, PathPart::Case(c)) => out += &format!(", if {c}"),
-        }
+        let (first, next, body) = match part {
+            PathPart::Written(segs) => (written.0, written.1, segs.iter().map(|s| name(s)).collect::<Vec<_>>().join(" / ")),
+            PathPart::Case(c) => (case.0, case.1, case_code(&c, &name)),
+        };
+        if out.is_empty() { out = first.replace("{}", &body); } else { out += &next.replace("{}", &body); }
     }
     out
 }
 
-/// D71.3: "the X path" inside a sentence ("on the X path"), as
-/// `on_arm_path`: "the path where the condition is false", "the X path
-/// where the condition is false", "the path where the condition is
-/// false, then the If path".
+/// D71.3: "On the X path" for an arm's label (`labels` joined by " / ",
+/// each rendered by `name`), and for the path of an `if` with no `else`.
+pub fn on_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+    format_arm_path(labels, name, ("On the {} path", ", on the {} path"), ("If {}", ", if {}"))
+}
+
+/// D71.3: "the X path" inside a sentence ("on the X path").
 pub fn the_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
-    let mut out = String::new();
-    for part in no_else_parts(labels) {
-        let part = match part { PathPart::Case(c) => PathPart::Case(case_code(&c, &name)), p => p };
-        match (out.is_empty(), part) {
-            (true, PathPart::Written(w)) => out = format!("the {} path", name(&w)),
-            (false, PathPart::Written(w)) => out += &format!(", then the {} path", name(&w)),
-            (true, PathPart::Case(c)) => out = format!("the path where {c}"),
-            (false, PathPart::Case(c)) => out += &format!(" where {c}"),
-        }
-    }
-    out
+    format_arm_path(labels, name, ("the {} path", ", then the {} path"), ("the path where {}", " where {}"))
 }
 
 /// Code in a compiler-sourced condition label. The label stays plain in
@@ -2142,27 +2019,9 @@ fn case_code(case: &str, name: &impl Fn(&str) -> String) -> String {
     case.split('`').enumerate().map(|(i, p)| if i % 2 == 1 { name(p) } else { p.to_owned() }).collect()
 }
 
-/// The implicit-else label (`data::NO_ELSE_ARM`, `NO_ELSE_LET_ARM`) whose
-/// `on_arm_path` words, "If the condition is false: ", start `line`, and
-/// what follows them.
-pub fn no_else_lead(line: &str) -> Option<(String, &str)> {
-    use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
-    [NO_ELSE_ARM, NO_ELSE_LET_ARM].into_iter().find_map(|label| {
-        let rest = line.strip_prefix("If ")?.strip_prefix(no_else_case(label)?)?.strip_prefix(": ")?;
-        Some((label.to_owned(), rest))
-    }).or_else(|| {
-        let (condition, rest) = line.strip_prefix("If ")?.split_once(" is false: ")?;
-        // A guard's own qualifier belongs to the guard merger, which
-        // can explain that a release occurs on either guard outcome.
-        // This parser also reads the merger's internal code-span markers.
-        (!condition.starts_with("the guard ") && !condition.contains(", if "))
-            .then(|| (format!("condition false: {condition} is false"), rest))
-    })
-}
-
-/// One run of a path's labels: written arm labels (rejoined by " / ")
-/// or the implicit-else paths between them, said as a clause.
-enum PathPart { Written(String), Case(String) }
+/// One run of a path's labels: written arm labels or the implicit-else
+/// paths between them, said as a clause.
+enum PathPart { Written(Vec<String>), Case(String) }
 
 /// `labels` (joined by " / ") as runs of written labels and of
 /// implicit-else labels (`data::no_else_case`). A run of several
@@ -2203,7 +2062,7 @@ fn no_else_parts(labels: &str) -> Vec<PathPart> {
     while i < segs.len() {
         let implicit = no_else_case(segs[i]).is_some();
         let j = (i..segs.len()).find(|&j| no_else_case(segs[j]).is_some() != implicit).unwrap_or(segs.len());
-        parts.push(if implicit { PathPart::Case(case(&segs[i..j])) } else { PathPart::Written(segs[i..j].join(" / ")) });
+        parts.push(if implicit { PathPart::Case(case(&segs[i..j])) } else { PathPart::Written(segs[i..j].iter().map(|s| (*s).to_owned()).collect()) });
         i = j;
     }
     parts
@@ -2229,9 +2088,6 @@ pub fn state_arm_join(label: &str) -> String {
 // rejects using the struct as a whole after it.
 
 
-fn skipped_reassignment(name: &str) -> String {
-    format!("The borrow checker treats {name} as assigned on this path. The assignment is skipped at runtime.")
-}
 
 pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String {
     let Some(mixed) = cell.mixed_init else { return state_maybe(name, cell.cause) };
@@ -2284,67 +2140,77 @@ pub(crate) fn array_payload_scope_drop(mut title: String, parts: &crate::facts::
     title
 }
 
-pub fn event_dot_partial_scope_drop(
-    name: &String, split: &crate::facts::schema::PartialDrop, plain: bool, boxed: Option<bool>,
-) -> String {
+pub(crate) fn event_dot_partial_scope_drop_clauses(
+    name: &String, lead: &str, lead_tag: crate::svg_generator::svg_frontend::statement::ClauseTag,
+    split: &crate::facts::schema::PartialDrop, plain: bool, boxed: Option<bool>,
+) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
+    use crate::svg_generator::svg_frontend::statement::{Clause, ClauseTag};
     if (plain || split.conditional.is_empty() || split.flag) && split.refilled.is_empty() && !split.one_of_two
         && split.payloads_moved.is_empty() && split.payloads_conditional.is_empty()
         && split.payloads_empty.is_empty() && !split.incomplete
     {
-        return event_dot_struct_partial_go_out_of_scope(
-            name, &split.moved, &split.conditional, &split.dropped, plain, true, true, boxed,
-        );
+        return vec![Clause::tagged(
+            event_dot_struct_partial_go_out_of_scope(
+                lead, &split.moved, &split.conditional, &split.dropped, plain, true, true, boxed,
+            ),
+            lead_tag,
+        )];
     }
     let listed = |names: &[String]| join_and(&names.iter().map(|n| styled_name_html(n)).collect::<Vec<_>>());
     let conditional: Vec<_> = split.conditional.iter().filter(|n| !split.refilled.contains(n)).cloned().collect();
-    let mut out = event_dot_struct_partial_go_out_of_scope(
-        name, &split.moved, &conditional, &[], true, true, false, None,
+    let mut clauses = Vec::new();
+    let head = event_dot_struct_partial_go_out_of_scope(
+        lead, &split.moved, &conditional, &[], true, true, false, None,
     );
+    clauses.push(Clause::tagged(head, lead_tag));
     for field in &split.refilled {
         let field = styled_name_html(field);
-        out.push_str(&format!(" The original value of {field} is gone. A replacement is dropped here only on paths that assigned one."));
+        clauses.push(Clause::new(format!("The original value of {field} is gone.")));
+        clauses.push(Clause::new("A replacement is dropped here only on paths that assigned one."));
     }
     if split.one_of_two {
-        out.push_str(&format!(" Exactly one of {} still has a value, so only that field is dropped here.", listed(&split.conditional)));
+        clauses.push(Clause::new(format!("Exactly one of {} still has a value, so only that field is dropped here.", listed(&split.conditional))));
     }
     if !split.payloads_moved.is_empty() {
         let (values, verb) = if split.payloads_moved.len() == 1 { ("A value", "was") } else { ("Values", "were") };
-        out.push_str(&format!(" {values} inside {} {verb} moved out earlier.", listed(&split.payloads_moved)));
+        let tag = if split.payloads_moved.len() == 1 { ClauseTag::ValueInsideMovedOut } else { ClauseTag::Normal };
+        clauses.push(Clause::tagged(format!("{values} inside {} {verb} moved out earlier.", listed(&split.payloads_moved)), tag));
     }
     if !split.payloads_conditional.is_empty() {
         let values = if split.payloads_conditional.len() == 1 { "A value" } else { "Values" };
-        out.push_str(&format!(" {values} inside {} may have been moved out above.", listed(&split.payloads_conditional)));
+        clauses.push(Clause::new(format!("{values} inside {} may have been moved out above.", listed(&split.payloads_conditional))));
     }
     if !split.payloads_empty.is_empty() {
-        out.push_str(&format!(" No value inside {} remains to drop here.", listed(&split.payloads_empty)));
+        let tag = if split.payloads_empty.len() == 1 { ClauseTag::NoValueInsideRemains } else { ClauseTag::Normal };
+        clauses.push(Clause::tagged(format!("No value inside {} remains to drop here.", listed(&split.payloads_empty)), tag));
     }
     if !plain {
         if !split.dropped.is_empty() {
             let verb = if split.dropped.len() == 1 { "is" } else { "are" };
-            out.push_str(&format!(" {} {verb} dropped.", listed(&split.dropped)));
+            clauses.push(Clause::new(format!("{} {verb} dropped.", listed(&split.dropped))));
         }
         if !split.one_of_two && !conditional.is_empty() {
             let fields = listed(&conditional);
             if conditional.len() == 1 {
-                out.push_str(&format!(" {fields} is dropped here only on paths where it still holds a value."));
+                clauses.push(Clause::new(format!("{fields} is dropped here only on paths where it still holds a value.")));
             } else {
-                out.push_str(&format!(" Of {fields}, only the fields that still hold a value are dropped here."));
+                clauses.push(Clause::new(format!("Of {fields}, only the fields that still hold a value are dropped here.")));
             }
         }
         if split.flag && (!split.conditional.is_empty() || !split.payloads_conditional.is_empty()) {
-            out.push_str(" Rust uses drop flags to drop the values that are still there.");
+            clauses.push(Clause::new("Rust uses drop flags to drop the values that are still there."));
         } else if split.incomplete && split.drops_resource {
-            out.push_str(" Any remaining initialized fields that need dropping are dropped.");
+            clauses.push(Clause::new("Any remaining initialized fields that need dropping are dropped."));
         }
         if let Some(allocates) = boxed {
             if !split.drops_resource || split.dropped.is_empty() && !split.incomplete
                 && split.payloads_conditional.is_empty() && split.conditional.is_empty()
                 && split.payloads_moved.iter().all(|name| split.payloads_empty.contains(name)) {
-                out.push_str(" No field is dropped.");
+                clauses.push(Clause::new("No field is dropped."));
             }
-            out.push_str(&format!(" The Box's heap allocation{} is freed.", box_allocation_hedge(allocates)));
+            clauses.push(Clause::new(format!("The Box's heap allocation{} is freed.", box_allocation_hedge(allocates))));
         } else if !split.drops_resource {
-            out.push_str(" No resource is dropped.");
+            clauses.push(Clause::tagged("No resource is dropped.", ClauseTag::NoResourceDropped));
         }
     }
     for drop in &split.variant_drops {
@@ -2356,22 +2222,23 @@ pub fn event_dot_partial_scope_drop(
         } else {
             format!("{column}'s {variant_name} variant")
         };
-        out.push_str(&match &drop.payload {
-            VariantPayload::Empty => format!(" {variant} carries no payload."),
-            VariantPayload::Copy(ty) => format!(" {variant} holds a value of type {} that needs no drop.", styled_name_html(ty)),
-            VariantPayload::Moved(ty) => format!(" For {variant}, the {} payload was moved out.", styled_name_html(ty)),
-            VariantPayload::Conditional(ty) if !drop.payload_flag => format!(
-                " For {variant}, the {} payload is dropped if it is still present.", styled_name_html(ty)),
-            VariantPayload::Conditional(ty) => format!(
-                " For {variant}, a runtime drop flag tracks whether {column} still holds its {} payload.",
-                styled_name_html(ty),
+        let (text, tag) = match &drop.payload {
+            VariantPayload::Empty => (format!("{variant} carries no payload."), ClauseTag::Normal),
+            VariantPayload::Copy(ty) => (format!("{variant} holds a value of type {} that needs no drop.", styled_name_html(ty)), ClauseTag::Normal),
+            VariantPayload::Moved(ty) => (format!("For {variant}, the {} payload was moved out.", styled_name_html(ty)), ClauseTag::PayloadMovedOut),
+            VariantPayload::Conditional(ty) if !drop.payload_flag => (
+                format!("For {variant}, the {} payload is dropped if it is still present.", styled_name_html(ty)), ClauseTag::Normal),
+            VariantPayload::Conditional(ty) => (
+                format!("For {variant}, a runtime drop flag tracks whether {column} still holds its {} payload.", styled_name_html(ty)),
+                ClauseTag::Normal,
             ),
-        });
+        };
+        clauses.push(Clause::tagged(text, tag));
         if drop.tracks_variant_init {
-            out.push_str(" Rust tracks the move with a runtime drop flag.");
+            clauses.push(Clause::new("Rust tracks the move with a runtime drop flag."));
         }
     }
-    out
+    clauses
 }
 
 pub fn state_maybe(name: &str, cause: Option<&str>) -> String {
@@ -2509,8 +2376,8 @@ pub fn state_value_keeps_borrowed(name: &str, lenders: &[String], also: bool) ->
 /// RustViz 3: added to a borrowed column's title where the loan is held
 /// by `holder` as the borrow checker counts it, but the facts can't say the
 /// holder points to it (`result` of `longest(a, b)` may point into either).
-pub fn state_kept_borrowed_by(name: &str, holder: &str) -> String {
-    format!(". {} stays borrowed while {} is in use", styled_name_html(name), styled_name_html(holder))
+pub(crate) fn state_kept_borrowed_by<'a>(name: &str, holder: impl Into<Borrower<'a>>) -> String {
+    format!(". {} stays borrowed while {} is in use", styled_name_html(name), borrower_html(holder))
 }
 
 /// RustViz 3: a column a `for` loop's iterator borrows, where 2.x had no
@@ -3239,9 +3106,8 @@ pub fn state_mut_ref_partial_privilege(my_name: &String, pointee_copy: bool) -> 
 // The same while a `for` loop's iterator borrows only a field of what
 // r points to (`for e in self.items.iter()` with `self: &mut Self`;
 // #1060): the other fields can still be written through r.
-pub fn state_mut_ref_field_borrowed_by_loop_iterator(my_name: &String, place: &String, is_mut: bool) -> String {
+fn state_mut_ref_field_borrowed_by_loop_iterator_html(my_name: &String, place: &str, is_mut: bool) -> String {
     let name = styled_name_html(my_name);
-    let place = styled_name_html(place);
     let kind = if is_mut { "mutably" } else { "immutably" };
     let access = if is_mut { format!(". {place} can't be used directly during that borrow") } else { String::new() };
     format!("{name} holds a mutable reference, but {place} is {kind} borrowed by the `for` loop's iterator while it or a yielded reference keeps the borrow live{access}")
@@ -3251,16 +3117,16 @@ pub fn state_mut_ref_field_borrowed_by_loop_iterator(my_name: &String, place: &S
 // (`let r = &mut self.items;`, `let first = self.items.first_mut()
 // .unwrap();`; #1073): the rest of what my_name points to can still
 // be used through it, so its line keeps its normal style.
-pub fn state_mut_ref_field_borrowed_by(my_name: &String, place: &String, borrower: &String, is_mut: bool) -> String {
+fn state_mut_ref_field_borrowed_by_html(my_name: &String, place: &str, borrower: &String, is_mut: bool) -> String {
     if is_mut {
         format!(
             "{0} holds a mutable reference, but {1} is mutably borrowed by {2}, so {1} can't be used while the borrow is live",
-            styled_name_html(my_name), styled_name_html(place), styled_name_html(borrower)
+            styled_name_html(my_name), place, styled_name_html(borrower)
         )
     } else {
         format!(
             "{0} holds a mutable reference, but {1} is immutably borrowed by {2} while the borrow is live",
-            styled_name_html(my_name), styled_name_html(place), styled_name_html(borrower)
+            styled_name_html(my_name), place, styled_name_html(borrower)
         )
     }
 }
@@ -3271,25 +3137,25 @@ pub fn state_mut_ref_field_borrowed_by(my_name: &String, place: &String, borrowe
 // r.other.iter_mut().zip(r.items.iter());`; #1080): the other fields
 // can still be used through it. `places` pairs each field with whether
 // it is borrowed mutably.
-pub fn state_mut_ref_fields_borrowed_by(my_name: &String, places: &[(String, bool)], borrower: &String) -> String {
+pub(crate) fn state_mut_ref_fields_borrowed_by(my_name: &String, places: &[(crate::facts::place_wording::PlacePhrase, bool)], borrower: &String) -> String {
     if let [(place, is_mut)] = places {
-        return state_mut_ref_field_borrowed_by(my_name, place, borrower, *is_mut);
+        return state_mut_ref_field_borrowed_by_html(my_name, &place.to_html(), borrower, *is_mut);
     }
     fields_borrowed(my_name, places, &styled_name_html(borrower), "while the borrow is live")
 }
 
 // The same when a `for` loop's iterator took over that value (`for (o,
 // i) in pairs`; #1080).
-pub fn state_mut_ref_fields_borrowed_by_loop_iterator(my_name: &String, places: &[(String, bool)]) -> String {
+pub(crate) fn state_mut_ref_fields_borrowed_by_loop_iterator(my_name: &String, places: &[(crate::facts::place_wording::PlacePhrase, bool)]) -> String {
     if let [(place, is_mut)] = places {
-        return state_mut_ref_field_borrowed_by_loop_iterator(my_name, place, *is_mut);
+        return state_mut_ref_field_borrowed_by_loop_iterator_html(my_name, &place.to_html(), *is_mut);
     }
     fields_borrowed(my_name, places, "the `for` loop's iterator", "while it or a yielded reference keeps the borrow live")
 }
 
-fn fields_borrowed(my_name: &String, places: &[(String, bool)], borrower: &str, until: &str) -> String {
+fn fields_borrowed(my_name: &String, places: &[(crate::facts::place_wording::PlacePhrase, bool)], borrower: &str, until: &str) -> String {
     let names = |m: bool| -> Vec<String> {
-        places.iter().filter(|(_, x)| *x == m).map(|(p, _)| styled_name_html(p)).collect()
+        places.iter().filter(|(_, x)| *x == m).map(|(p, _)| p.to_html()).collect()
     };
     let (muts, shared) = (names(true), names(false));
     let me = styled_name_html(my_name);
@@ -3351,7 +3217,7 @@ fn join_and(items: &[String]) -> String {
 /// every arm moved it, or a path moved it and assigned it again).
 #[expect(clippy::too_many_arguments, reason = "the join's facts")]
 pub fn event_dot_branch_merge_move_on_paths(
-    my_name: &String, value: bool, mutable: bool, note: &str, by_cond: Option<&str>,
+    my_name: &String, value: bool, mutable: bool, note: &DropNote, by_cond: Option<&str>,
     cell: Option<&crate::facts::table::Cell>, moved_in_arm: bool, any_path: bool,
 ) -> String {
     let my_name_fmt = styled_name_html(my_name);
@@ -3373,7 +3239,7 @@ pub fn event_dot_branch_merge_move_on_paths(
     let mut out = format!("{moved}{again}.");
     if value { return out; }
 
-    let (holds, rest) = split_drop_note(note);
+    let (holds, rest) = (note.holds.as_str(), note.after.as_str());
     if reassigned.is_some() {
         out.push_str(&format!(" If the assignment runs and {my_name_fmt} still holds its old resource{holds}, that resource is dropped{rest} when {my_name_fmt} is assigned again."));
     }
@@ -3425,7 +3291,7 @@ fn drop_time(name: &str, reassigned: Option<bool>) -> String {
 /// `every_path`: every branch moved it, and only some gave it a new value
 /// (`if c { s = s; } else { drop(s); }`): no branch "didn't move it".
 pub fn event_dot_branch_merge_replaced_or_moved(
-    my_name: &String, value: bool, mutable: bool, reassigned: Option<bool>, by_cond: Option<&str>, every_path: bool, note: &str,
+    my_name: &String, value: bool, mutable: bool, reassigned: Option<bool>, by_cond: Option<&str>, every_path: bool, note: &DropNote,
 ) -> String {
     let name = styled_name_html(my_name);
     let mut text = if every_path && by_cond.is_none() {
@@ -3435,7 +3301,7 @@ pub fn event_dot_branch_merge_replaced_or_moved(
     };
     text.push_str(if mutable { " until it's assigned again." } else { "." });
     if !value {
-        let (holds, rest) = split_drop_note(note);
+        let (holds, rest) = (note.holds.as_str(), note.after.as_str());
         text.push_str(&format!(" If {name} still holds a value, its resource{holds} is dropped{rest} {}.", drop_time(&name, reassigned)));
     }
     text
@@ -3525,10 +3391,9 @@ pub fn event_dot_loop_maybe_init_nested(my_name: &String, value: bool, mutable: 
     out
 }
 
-pub fn event_dot_owner_drop_at_reassign_if_initialized(my_name: &str, note: &str) -> String {
-    let (holds, rest) = split_drop_note(note);
-    let name = styled_name_html(my_name);
-    format!("{name} acquires ownership of a new resource. Its previous resource{holds} is dropped{rest} here if it still holds it.")
+pub fn event_dot_owner_drop_at_reassign_if_initialized(my_name: &str, note: &DropNote, assigned_none: bool) -> String {
+    let (lead, prev) = reassign_lead(my_name, assigned_none);
+    format!("{lead}. Its {prev}{} is dropped{} here if it still holds it.", note.holds, note.after)
 }
 
 // " or no branch above moved it" for `before_loop` (see
@@ -3989,15 +3854,6 @@ fn alt_how(alt: &crate::svg_generator::data::BreakAlt) -> String {
     }
 }
 
-/// Appended to the receiver's dot: it got the value of one `break`,
-/// whichever ran.
-pub fn break_alt_receiver_suffix() -> String {
-    format!(" (from whichever {} ended the loop)", styled_name_html(&"break".to_owned()))
-}
-
-fn break_alt_block_receiver_suffix() -> String {
-    format!(" (from whichever {} or last expression ended the block)", styled_name_html(&"break".to_owned()))
-}
 
 /// Appended to the source's dot and to the arrow: the copy or move
 /// happened only if this `break` ended the loop.
@@ -4094,7 +3950,7 @@ pub fn event_dot_closure_call_once(
 
 /// At a conditional drop, rustc tests whether the binding currently holds
 /// a closure. Calls and moves can explain why the slot is empty.
-pub fn event_dot_closure_go_out_of_scope_maybe_moved(my_name: &String, count: usize, called: bool, moved: bool) -> String {
+pub fn event_dot_closure_go_out_of_scope_maybe_moved(lead: &str, my_name: &String, count: usize, called: bool, moved: bool) -> String {
     let name = styled_name_html(my_name);
     let capture = if count == 1 { "resource is" } else { "resources are" };
     let reason = match (called, moved) {
@@ -4103,7 +3959,7 @@ pub fn event_dot_closure_go_out_of_scope_maybe_moved(my_name: &String, count: us
         (false, true) => " A move takes the closure out of the binding.",
         _ => "",
     };
-    format!("{name} goes out of scope. Its captured {capture} dropped here if {name} still holds the closure (Rust tracks this with a runtime drop flag).{reason}")
+    format!("{lead}. Its captured {capture} dropped here if {name} still holds the closure (Rust tracks this with a runtime drop flag).{reason}")
 }
 
 
@@ -4118,177 +3974,14 @@ use crate::svg_generator::data::{DeepPlace, Function, LoopHead, ImplicitRef, Res
 pub(crate) static SPAN_BEGIN : &'static str = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
 pub(crate) static SPAN_END : &'static str = "&lt;/span&gt;";
 
-/// A name in code font for a tooltip, escaped (see
-/// `escape_tooltip_name`).
+/// A name in code font for a tooltip, escaped (see `escape_tooltip_name`).
+/// Structured place/value phrases render via `PlacePhrase::to_html` instead.
 pub fn styled_name_html(name: &str) -> String {
-    // (fx5: single mode keeps the words of a place phrase out of code font.)
-    if let Some(html) = phrase_html(name) { return html; }
     code_html(name)
 }
 
-fn code_html(name: &str) -> String {
+pub(crate) fn code_html(name: &str) -> String {
     SPAN_BEGIN.to_string() + &escape_tooltip_name(name) + SPAN_END
-}
-
-/// fx5: a place written as a phrase ("a shared reference to x", "the Some
-/// payload of o", "field a of p.q", "the value returned by f") with only its
-/// code (the names, variants and fields) in code font and the words around
-/// them plain. `None` for a name that is code as a whole (`x`, `p.q`, `*r`).
-fn phrase_html(name: &str) -> Option<String> {
-    // The phrases that are words from end to end.
-    const WORDS: [&str; 14] = ["a shared reference", "a mutable reference", "the inline closure call", "an implicit dereference", "the match", "a comparison", "the caller", "a temporary value", "a tuple", "an array", "a reference",
-        "the return value for the caller", "the indexing", "the implicit dereference"];
-    if WORDS.contains(&name) { return Some(name.to_owned()); }
-    if name == crate::facts::draw_model::transfers::VEC_CREATED {
-        return Some(format!("the {} that {} creates", code_html("Vec"), code_html("vec!")));
-    }
-    if name == crate::facts::draw_model::transfers::TRY_OPERATOR {
-        return Some(format!("the {} operator", code_html("?")));
-    }
-    if name == crate::facts::draw_model::transfers::FOR_LOOP {
-        return Some(format!("the {} loop", code_html("for")));
-    }
-    // " on the successful `?` path" after a place.
-    if let Some(head) = name.strip_suffix(" on the successful `?` path") {
-        let head = phrase_or_code(head);
-        return Some(format!("{head} on the successful `?` path"));
-    }
-    // Words, then a place: "a shared reference to REST".
-    // (D19: an operator's construct, `operator_borrower`'s words.)
-    const OPERATOR_LEADS: [&str; 3] = ["the compound assignment ", "the comparison ", "the expression "];
-    // (bkfix 8: "the call to " before "the call ": "the call to `add_one`",
-    // never "the call `to add_one`".)
-    const LEADS: [&str; 24] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
-        "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
-        "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call to ", "the call ",
-        "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index ",
-        "a reference in ", "the static ", "the indexing ", "the dereference ", "the compound assignment ", "the comparison ", "the expression "];
-    for lead in LEADS {
-        if let Some(rest) = name.strip_prefix(lead) {
-            // (An operator's expression may come in backticks, `operator_phrase`.)
-            let rest = if OPERATOR_LEADS.contains(&lead) { rest.trim_matches('`') } else { rest };
-            if rest.is_empty() { return None; }
-            // (A `for` loop's iterator: "the for loop over v".)
-            return Some(format!("{lead}{}", phrase_or_code(rest)));
-        }
-    }
-    if name == "the if let" { return Some(format!("the {}", code_html("if let"))); }
-    // A closure's capture holder, `closure sort_by_key()`: the closure
-    // passed to that call (no function is named `closure sort_by_key`).
-    if let Some(call) = name.strip_prefix("closure ").map(|c| c.strip_suffix("()").unwrap_or(c)).filter(|c| !c.is_empty() && !c.contains(' ')) {
-        return Some(format!("the closure passed to {}", code_html(call)));
-    }
-    // "the second of the 2 temporaries created by REST" (D25).
-    if let Some((head, rest)) = name.strip_prefix("the ").and_then(|r| r.split_once(" temporaries created by ")) {
-        if head.split_once(" of the ").is_some_and(|(ordinal, n)| !ordinal.contains(' ') && n.chars().all(|c| c.is_ascii_digit())) {
-            return Some(format!("the {head} temporaries created by {}", phrase_or_code(rest)));
-        }
-    }
-    // "the expression `a + b`", like "the result of".
-    if let Some(expr) = name.strip_prefix("the expression `").and_then(|r| r.strip_suffix('`')) {
-        return Some(format!("the expression {}", code_html(expr)));
-    }
-    // "nums to &[i32]": a coercion's source and target type.
-    if let Some((from, ty)) = name.split_once(" to &").filter(|(from, _)| !from.contains(' ') || from.starts_with("(*")) {
-        return Some(format!("{} to {}", phrase_or_code(from), code_html(&format!("&{ty}"))));
-    }
-    // "the result of `a + b`": the expression is code. (lfH: its
-    // backticks go; with the code font around it they read as part of the
-    // expression, "``s1 + &s2``".)
-    if let Some(expr) = name.strip_prefix("the result of `").and_then(|r| r.strip_suffix('`')) {
-        return Some(format!("the result of {}", code_html(expr)));
-    }
-    // "the value obtained by converting REST to Box<dyn Display>".
-    if let Some((from, ty)) = name.strip_prefix("the value obtained by converting ").and_then(|r| r.rsplit_once(" to ")) {
-        return Some(format!("the value obtained by converting {} to {}", phrase_or_code(from), code_html(ty)));
-    }
-    // #2025: "the `List` inside next's Box", a deref coercion's referent
-    // (`transfers::Labels::box_coercion`).
-    if let Some((ty, rest)) = name.strip_prefix("the `").and_then(|r| r.split_once("` inside ")) {
-        let owner = match rest.strip_suffix("'s Box") { Some(pointer) => format!("{}'s Box", phrase_or_code(pointer)), None => phrase_or_code(rest) };
-        return Some(format!("the {} inside {owner}", code_html(ty)));
-    }
-    // "the flagged field of the Occupied variant in *self".
-    if let Some((field, rest)) = name.strip_prefix("the ").and_then(|r| r.split_once(" field of ")) {
-        if !field.contains(' ') && rest.starts_with("the ") {
-            return Some(format!("the {} field of {}", code_html(field), phrase_or_code(rest)));
-        }
-    }
-    if let Some(rest) = name.strip_prefix("the for loop over ") {
-        return Some(format!("the {} loop over {}", code_html("for"), phrase_or_code(rest)));
-    }
-    // A branch path's label, "If / Else", "If let": each part is code.
-    if name.split(" / ").next().is_some_and(|first| matches!(first, "If" | "Else" | "If let")) && name.contains(" / ") {
-        return Some(name.split(" / ").map(code_html).collect::<Vec<_>>().join(" / "));
-    }
-    // "the Some payload of REST", "the Cons variant of REST".
-    if let Some(after) = name.strip_prefix("the ") {
-        for (marker, nouns) in [(" payload of ", "payload"), (" variant of ", "variant"), (" variant in ", "variant")] {
-            if let Some((variant, rest)) = after.split_once(marker) {
-                if !variant.is_empty() && !variant.contains(' ') && variant.starts_with(char::is_uppercase) {
-                    return Some(format!("the {} {nouns} {} {}", code_html(variant), marker.trim().rsplit(' ').next().unwrap_or("of"), phrase_or_code(rest)));
-                }
-            }
-        }
-    }
-    // "field F of REST", "element N of REST".
-    for (noun, marker) in [("field ", " of "), ("element ", " of ")] {
-        if let Some((part, rest)) = name.strip_prefix(noun).and_then(|a| a.split_once(marker)) {
-            if !part.is_empty() && !part.contains(' ') && !rest.is_empty() {
-                let part = if noun == "element " && part.chars().all(|c| c.is_ascii_digit()) { part.to_owned() } else { code_html(part) };
-                return Some(format!("{noun}{part} of {}", phrase_or_code(rest)));
-            }
-        }
-    }
-    if let Some(callee) = name.strip_prefix("a tuple passed to ") {
-        return Some(format!("a tuple passed to {}", code_html(callee)));
-    }
-    // "a Some value", "a Pair value passed to REST".
-    if let Some(after) = name.strip_prefix("a ").or_else(|| name.strip_prefix("an ")) {
-        let article = &name[..name.len() - after.len()];
-        let (variant, rest) = after.split_once(" value")?;
-        if !variant.is_empty() && !variant.contains(' ') && variant.starts_with(char::is_uppercase) {
-            return Some(match rest.strip_prefix(" passed to ") {
-                Some(callee) => format!("{article}{} value passed to {}", code_html(variant), code_html(callee)),
-                None if rest.is_empty() => format!("{article}{} value", code_html(variant)),
-                None => return None,
-            });
-        }
-    }
-    // "(*REST)": a dereference of a phrase.
-    if let Some(inner) = name.strip_prefix("(*").and_then(|r| r.strip_suffix(')')) {
-        let inner = phrase_html(inner)?;
-        return Some(format!("{}{inner}{}", code_html("(*"), code_html(")")));
-    }
-    embedded_phrase(name)
-}
-
-/// A phrase inside an expression: `slots[the value previously taken from i]`,
-/// `(*the Some payload of op).0`.
-fn embedded_phrase(name: &str) -> Option<String> {
-    const TAKEN: &str = "the value previously taken from ";
-    if let Some(at) = name.find(TAKEN) {
-        let after = &name[at + TAKEN.len()..];
-        let end = after.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(after.len());
-        if end == 0 { return None; }
-        let before = if at == 0 { String::new() } else { code_html(&name[..at]) };
-        let rest = &after[end..];
-        let rest = if rest.is_empty() { String::new() } else { phrase_or_code(rest) };
-        return Some(format!("{before}{TAKEN}{}{rest}", code_html(&after[..end])));
-    }
-    if let Some(at) = name.find("(*the ") {
-        let inner = &name[at + 2..];
-        let close = inner.find(')')?;
-        let phrase = phrase_html(&inner[..close])?;
-        let before = code_html(&name[..at + 2]);
-        let rest = &inner[close..];
-        return Some(format!("{before}{phrase}{}", code_html(rest)));
-    }
-    None
-}
-
-fn phrase_or_code(name: &str) -> String {
-    phrase_html(name).unwrap_or_else(|| code_html(name))
 }
 
 /// Whether `r` is a function (a call's result comes from it).
@@ -4381,17 +4074,21 @@ pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &
 /// method (`eq`, `index`, `deref`). With no expression written (a deref
 /// coercion), the operation alone.
 pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
+    operator_borrower_phrase(method, expression).to_plain()
+}
+
+pub(crate) fn operator_borrower_phrase(method: &str, expression: Option<&str>) -> crate::facts::place_wording::PlacePhrase {
+    use crate::facts::place_wording::PlacePhrase;
     match (method, expression) {
-        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", Some(e)) => format!("the comparison {e}"),
-        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", None) => "a comparison".to_owned(),
-        // (D52: the construct as D52 names it, as the end sentences do.)
-        ("index" | "index_mut", Some(e)) => format!("the indexing {e}"),
-        ("index" | "index_mut", None) => "an index expression".to_owned(),
-        ("deref" | "deref_mut", Some(e)) => e.to_owned(),
-        ("deref" | "deref_mut", None) => "an implicit dereference".to_owned(),
-        (m, Some(e)) if m.ends_with("_assign") => format!("the compound assignment {e}"),
-        (_, Some(e)) => format!("the expression {e}"),
-        (_, None) => "an operator expression".to_owned(),
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", Some(e)) => PlacePhrase::lead("the comparison ", PlacePhrase::code(e)),
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", None) => PlacePhrase::plain("a comparison"),
+        ("index" | "index_mut", Some(e)) => PlacePhrase::lead("the indexing ", PlacePhrase::code(e)),
+        ("index" | "index_mut", None) => PlacePhrase::plain("an index expression"),
+        ("deref" | "deref_mut", Some(e)) => PlacePhrase::code(e),
+        ("deref" | "deref_mut", None) => PlacePhrase::plain("an implicit dereference"),
+        (m, Some(e)) if m.ends_with("_assign") => PlacePhrase::lead("the compound assignment ", PlacePhrase::code(e)),
+        (_, Some(e)) => PlacePhrase::lead("the expression ", PlacePhrase::code(e)),
+        (_, None) => PlacePhrase::plain("an operator expression"),
     }
 }
 
@@ -4666,12 +4363,13 @@ pub fn arrow_callable_result(f: &Function, destination: &str) -> String {
 /// The title of the call icon on the dot of an argument passed by
 /// reference (`f(&s)`, `f(&mut s)`): `from_variable` is lent to
 /// `function`.
-pub fn arrow_call_title(arrow: &crate::svg_generator::data::GivenArrow, function: &Function, from_variable: &ResourceTy) -> String {
+pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::GivenArrow, function: &Function, from_variable: &ResourceTy) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
     use crate::svg_generator::data::GivenArrow;
+    use crate::svg_generator::svg_frontend::statement::Clause;
     let styled_from_name = styled_name_html(&from_variable.name());
     if function.call_receiver == Some(true) {
         let call = mutable_receiver_call(function);
-        return format!("{styled_from_name} is passed to {call} by mutable reference. The call may read or write it");
+        return vec![Clause::new(format!("{styled_from_name} is passed to {call} by mutable reference. The call may read or write it"))];
     }
     let styled_fn_name = match &function.operator_phrase {
         Some(phrase) => phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect(),
@@ -4818,15 +4516,18 @@ pub fn arrow_call_title(arrow: &crate::svg_generator::data::GivenArrow, function
         };
         let alt_suffix = alt.map_or(String::new(), break_alt_if_suffix);
         if interior_mut_through_ref {
-            let msg = fn_dot_shared_ref_interior_mut(
-                &function.name, &from_variable.name(),
-                matches!(arrow, GivenArrow::PassByStaticReference { refcell_borrow_mut: true, .. }));
-            alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix
+            let refcell = matches!(arrow, GivenArrow::PassByStaticReference { refcell_borrow_mut: true, .. });
+            if alt.is_none() && stored_suffix.is_empty() {
+                fn_dot_shared_ref_interior_mut_clauses(&function.name, &from_variable.name(), refcell)
+            } else {
+                let msg = fn_dot_shared_ref_interior_mut(&function.name, &from_variable.name(), refcell);
+                vec![Clause::new(alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix)]
+            }
         } else if interior_mut {
             let msg = fn_dot_shared_borrow_interior_mut(
                 &function.name, &from_variable.name(),
                 matches!(arrow, GivenArrow::PassByStaticReference { refcell_borrow_mut: true, .. }));
-            alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix
+            vec![Clause::new(alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix)]
         } else {
             let kind = if mutable { "mutable" } else { "shared" };
             let receiver = match implicit {
@@ -4836,33 +4537,40 @@ pub fn arrow_call_title(arrow: &crate::svg_generator::data::GivenArrow, function
                 _ => "",
             };
             let access = if mutable { "read or write" } else { "read" };
-            let call = if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
-                format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}")
+            let tail_suffix = format!("{reborrow_suffix}{stored_suffix}");
+            let two = |s1: String, s2: String| {
+                if tail_suffix.is_empty() {
+                    vec![Clause::new(format!("{s1}.")), Clause::new(s2)]
+                } else {
+                    vec![Clause::new(format!("{s1}. {s2}{tail_suffix}"))]
+                }
+            };
+            if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
+                vec![Clause::new(format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}{tail_suffix}"))]
             } else if let ImplicitRef::Capture { place, unique, interior_mut } = implicit {
                 let how = if *unique { "unique immutable reference" } else if mutable { "mutable reference" } else { "reference" };
                 let access = if *interior_mut && !mutable && !unique { ". Its contents can change even through a shared borrow" } else { "" };
-                format!("{fn_subject} captures {} by {how}{alt_suffix}{access}", styled_name_html(place))
+                vec![Clause::new(format!("{fn_subject} captures {} by {how}{alt_suffix}{access}{tail_suffix}", styled_name_html(place)))]
             } else if let ImplicitRef::MacroArg { place } | ImplicitRef::FormatArg { place } = implicit {
                 let purpose = if matches!(implicit, ImplicitRef::FormatArg { .. }) { " for formatting" } else { "" };
                 let operand = place.as_deref().map(styled_name_html).unwrap_or_else(|| "its argument".into());
                 let kept = if place.is_some() { format!("{operand} isn't moved") } else { "the borrow doesn't move the argument".into() };
-                format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}, so {kept}")
+                vec![Clause::new(format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}, so {kept}{tail_suffix}"))]
             } else if let ImplicitRef::Comparison { place } | ImplicitRef::Receiver { place, .. } = implicit {
                 if matches!(implicit, ImplicitRef::Receiver { .. }) && from_variable.is_ref()
                     && !of_ref_var && place.as_deref() == Some(&format!("*{}", from_variable.name())) {
-                    format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {fn_subject} may {access} through it")
+                    two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
                 } else if let Some(p) = place {
                     let operand = styled_name_html(p);
-                    format!("{operand} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}. {fn_subject} may {access} it")
+                    two(format!("{operand} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
                 } else {
-                    format!("{fn_subject} takes a {kind} reference{receiver}{alt_suffix}. It may {access} through that reference")
+                    two(format!("{fn_subject} takes a {kind} reference{receiver}{alt_suffix}"), format!("It may {access} through that reference"))
                 }
             } else if reborrow || (!of_ref_var && matches!(from_variable, ResourceTy::Value(r) if r.is_ref())) {
-                format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {fn_subject} may {access} through it")
+                two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
             } else {
-                format!("{styled_via} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}. {fn_subject} may {access} it")
-            };
-            format!("{call}{reborrow_suffix}{stored_suffix}")
+                two(format!("{styled_via} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
+            }
         }
 }
 
@@ -4909,8 +4617,8 @@ pub fn event_dot_no_resource_dropped_suffix() -> String {
 
 /// A scope end that drops the column's resource; `drop_note` is the
 /// column's own addition (see `ResourceAccessPoint::drop_note`).
-pub fn event_dot_resource_dropped_suffix(drop_note: &str) -> String {
-    format!(". Its resource is dropped{}.", drop_note)
+pub fn event_dot_resource_dropped_suffix(drop_note: &DropNote) -> String {
+    format!(". Its resource is dropped{}.", drop_note.as_suffix())
 }
 
 
@@ -4974,7 +4682,8 @@ pub enum DeadWhy { Pattern(Option<usize>), Constant(Option<usize>, bool), Unreac
 // code shares its rows.
 // `unreachable`: the rows in the region (panel lines) holding code no
 // path reaches at all, which the borrow checker doesn't check.
-pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> String {
+pub(crate) fn note_dead_region_clauses(rows: Option<(usize, usize)>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> (String, Vec<crate::svg_generator::svg_frontend::statement::Clause>) {
+    use crate::svg_generator::svg_frontend::statement::Clause;
     let all_unreachable = matches!(&why, DeadWhy::Unreachable);
     let code = match rows {
         Some((lo, hi)) if lo == hi => format!("the code on L{lo}"),
@@ -4992,9 +4701,11 @@ pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Opti
         DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
         DeadWhy::Unreachable | DeadWhy::Unknown => String::new(),
     };
+    let first = format!("{code} never runs{why}.");
     let checked = if all_unreachable { "No path can reach this code, so the compiler doesn't borrow-check it.".to_owned() }
         else { checked_sentence(unreachable) };
-    format!("{code} never runs{why}. {checked}")
+    let text = format!("{first} {checked}");
+    (text, vec![Clause::new(first), Clause::new(checked)])
 }
 
 /// lfI (K13): code that never runs on a row whose other code runs (a
@@ -5173,7 +4884,7 @@ pub(crate) fn projected_call_result(
 
 #[cfg(test)]
 mod implicit_else_path_tests {
-    use super::{no_else_lead, on_arm_path, styled_name_html, the_arm_path};
+    use super::{on_arm_path, the_arm_path};
     use crate::svg_generator::data::{NO_ELSE_ARM, NO_ELSE_LET_ARM};
 
     fn n(s: &str) -> String { s.to_owned() }
@@ -5186,8 +4897,6 @@ mod implicit_else_path_tests {
         assert_eq!(on_arm_path("If / condition false: stop() is false", n), "On the If path, if stop() is false");
         assert_eq!(on_arm_path("condition false: `n / 2 == 0` is false / condition false: `stop()` is false", n),
             "If n / 2 == 0 is false and stop() is false");
-        assert!(no_else_lead(&format!("If {} is false: the borrow ends", styled_name_html("stop()"))).is_some());
-        assert!(no_else_lead(&format!("If the guard {} is false: the borrow ends", styled_name_html("x < 0"))).is_none());
     }
 
     // D71.3 (crfix3): an implicit-else label anywhere in a path is said

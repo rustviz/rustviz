@@ -1,34 +1,205 @@
 //! S4: structured tooltip statements and the single tooltip serializer.
 //!
-//! Tooltips are built from structured [`Statement`] / [`LogoNote`] values and
-//! serialized once at SVG element emission (`serialize_tooltip` /
-//! `serialize_raw`). No pass scans finished SVG attributes (`sentence_tooltips`
-//! and `finish_tooltips` are deleted), no `PANIC_LEG` sentinels (`\u{3}`/`\u{4}`)
-//! or `SCOPE_MARK`s cross into attribute values, and no English word lists
-//! (`STARTERS`, `code_field_names`) rewrite prose after the fact.
+//! Tooltips are built from structured [`Statement`] / [`LogoNote`] values
+//! carrying typed [`PathQualifier`]s, [`StmtKind`]s and sentence [`Clause`]s
+//! until one serialization pass (`serialize_tooltip` / `serialize_plain`).
+//! Nothing scans finished SVG attributes and nothing parses generated English
+//! back.
 
 use crate::expr_visitor_utils::display_text;
+use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
 use crate::svg_generator::hover_messages::{SPAN_BEGIN, SPAN_END};
 
 const BR: &str = "&lt;br&gt;";
 const BULLET: &str = "• ";
 
-/// D43/D46/D58.1: a note attached to a call's `ƒ` logo, carrying whether it
-/// describes another row (`"At L<n>: …"`) or a silent callee (`"Inside `f`: …"`)
-/// so `timeline_panel` never parses English prefixes (`off_row_note` deleted).
+/// D43/D46/D58.1: a note attached to a call's `ƒ` logo (`off_row`: describes
+/// another row `"At L<n>: …"` or a silent callee `"Inside `f`: …"`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LogoNote {
-    pub(crate) text: String,
-    pub(crate) off_row: bool,
-}
+pub(crate) struct LogoNote { pub(crate) text: String, pub(crate) off_row: bool }
 
 impl LogoNote {
-    pub(crate) fn on_row(text: String) -> Self {
-        Self { text, off_row: false }
+    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false } }
+    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true } }
+}
+
+/// D71.3: an implicit-else path ("the condition is false", "the pattern doesn't
+/// match", or "`cond` is false").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NoElseKind {
+    ConditionFalse,
+    PatternNoMatch,
+    CondExprFalse { plain: String, styled: String },
+}
+
+impl NoElseKind {
+    pub(crate) fn case_text(&self) -> String {
+        match self {
+            NoElseKind::ConditionFalse => "the condition is false".to_owned(),
+            NoElseKind::PatternNoMatch => "the pattern doesn't match".to_owned(),
+            NoElseKind::CondExprFalse { styled, .. } => format!("{styled} is false"),
+        }
+    }
+    pub(crate) fn key(&self) -> String {
+        match self {
+            NoElseKind::ConditionFalse => format!("path:{NO_ELSE_ARM}"),
+            NoElseKind::PatternNoMatch => format!("path:{NO_ELSE_LET_ARM}"),
+            NoElseKind::CondExprFalse { plain, .. } => format!("path:condition false: {plain} is false"),
+        }
+    }
+}
+
+/// Semantic kind of a non-arm path qualifier phrase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PhraseKind {
+    EarlyReturn { site: String, on_path: bool },
+    GuardFalse { test: String },
+    ChainTest,
+    BranchOn,
+    Other,
+}
+
+/// Typed path qualifier attached to a [`Statement`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PathQualifier {
+    Arm { plain: String, styled: String },
+    NoElse(NoElseKind),
+    Phrase { text: String, plain_key: String, comma: bool, kind: PhraseKind },
+}
+
+impl PathQualifier {
+    pub(crate) fn arm(plain: impl Into<String>, styled: impl Into<String>) -> Self {
+        PathQualifier::Arm { plain: plain.into(), styled: styled.into() }
     }
 
-    pub(crate) fn off_row(text: String) -> Self {
-        Self { text, off_row: true }
+    /// Build a qualifier from raw arm label(s) (`NO_ELSE_ARM`, `NO_ELSE_LET_ARM`,
+    /// `"condition false: …"`, or `" / "`-joined nested arm labels).
+    pub(crate) fn from_arm_label(raw: &str, style: impl Fn(&str) -> String) -> Self {
+        if raw == NO_ELSE_ARM { return PathQualifier::NoElse(NoElseKind::ConditionFalse); }
+        if raw == NO_ELSE_LET_ARM { return PathQualifier::NoElse(NoElseKind::PatternNoMatch); }
+        if !raw.contains(" / ") {
+            if let Some(rest) = raw.strip_prefix("condition false: ").and_then(|r| r.strip_suffix(" is false")) {
+                let plain = rest.replace('`', "");
+                let styled: String = rest.split('`').enumerate().map(|(i, p)| if i % 2 == 1 { style(p) } else { p.to_owned() }).collect();
+                return PathQualifier::NoElse(NoElseKind::CondExprFalse { plain, styled });
+            }
+        }
+        if raw.split(" / ").any(|p| no_else_case(p).is_some()) {
+            let text = crate::svg_generator::hover_messages::on_arm_path(raw, &style);
+            let plain_key = crate::svg_generator::hover_messages::on_arm_path(raw, |s| s.to_owned());
+            let kind = if plain_key.starts_with("On ") { PhraseKind::BranchOn } else { PhraseKind::Other };
+            return PathQualifier::Phrase { text, plain_key, comma: false, kind };
+        }
+        let styled = if raw.contains(" / ") && raw.split(" / ").next().is_some_and(|first| matches!(first, "If" | "Else" | "If let")) {
+            raw.split(" / ").map(&style).collect::<Vec<_>>().join(" / ")
+        } else { style(raw) };
+        PathQualifier::Arm { plain: raw.to_owned(), styled }
+    }
+
+    pub(crate) fn early_return(site: impl Into<String>, text: impl Into<String>, comma: bool, on_path: bool) -> Self {
+        let site = site.into();
+        PathQualifier::Phrase { plain_key: format!("early-return:{site}"), text: text.into(), comma, kind: PhraseKind::EarlyReturn { site, on_path } }
+    }
+    pub(crate) fn guard_false(test: String) -> Self {
+        PathQualifier::Phrase { text: format!("If the guard {test} is false"), plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test } }
+    }
+    pub(crate) fn chain_test(text: String, plain_key: String) -> Self {
+        PathQualifier::Phrase { text, plain_key, comma: false, kind: PhraseKind::ChainTest }
+    }
+    pub(crate) fn branch_on(text: impl Into<String>, plain_key: impl Into<String>, comma: bool) -> Self {
+        PathQualifier::Phrase { text: text.into(), plain_key: plain_key.into(), comma, kind: PhraseKind::BranchOn }
+    }
+    pub(crate) fn phrase(text: impl Into<String>, plain_key: impl Into<String>, comma: bool) -> Self {
+        PathQualifier::Phrase { text: text.into(), plain_key: plain_key.into(), comma, kind: PhraseKind::Other }
+    }
+    pub(crate) fn key(&self) -> String {
+        match self {
+            PathQualifier::Arm { plain, .. } => format!("path:{plain}"),
+            PathQualifier::NoElse(k) => k.key(),
+            PathQualifier::Phrase { kind: PhraseKind::EarlyReturn { site, .. }, .. } => format!("early-return:{site}"),
+            PathQualifier::Phrase { plain_key, .. } => format!("phrase:{}", plain_key.to_lowercase()),
+        }
+    }
+    pub(crate) fn is_arm(&self) -> bool { matches!(self, PathQualifier::Arm { .. } | PathQualifier::NoElse(_)) }
+    pub(crate) fn is_on_mergeable(&self) -> bool {
+        matches!(self, PathQualifier::Arm { .. } | PathQualifier::NoElse(_) | PathQualifier::Phrase { kind: PhraseKind::BranchOn | PhraseKind::EarlyReturn { on_path: true, .. }, .. })
+    }
+    pub(crate) fn guard_false_test(&self) -> Option<&str> {
+        match self { PathQualifier::Phrase { kind: PhraseKind::GuardFalse { test }, .. } => Some(test), _ => None }
+    }
+    pub(crate) fn is_chain_test(&self) -> bool { matches!(self, PathQualifier::Phrase { kind: PhraseKind::ChainTest, .. }) }
+}
+
+/// Semantic tag on a sentence [`Clause`] for `drop_repeated_sentences`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ClauseTag {
+    #[default]
+    Normal,
+    NoPayloadRemains,
+    NoResourceDropped,
+    NoValueInsideRemains,
+    ValueInsideMovedOut,
+    PayloadMovedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Clause { pub(crate) text: String, pub(crate) tag: ClauseTag }
+
+impl Clause {
+    pub(crate) fn new(text: impl Into<String>) -> Self { Self { text: text.into(), tag: ClauseTag::Normal } }
+    pub(crate) fn tagged(text: impl Into<String>, tag: ClauseTag) -> Self { Self { text: text.into(), tag } }
+}
+
+/// MIR-derived semantic kind of a [`Statement`] for structural `tooltip_merge`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StmtKind {
+    #[default]
+    Plain,
+    CallerHoldEnd { holder: String, last_use: bool },
+    HolderStopsCallerBorrow { holder: String },
+    HolderStopsRef { holder: String },
+    LastUseIn { holder: String, is_ref: bool },
+    LoanContinuesThroughAnother,
+    CallerBorrowContinues,
+    HandoffContinues,
+    CallerBorrowLastUse { holder: String },
+    RefPassedToCaller { holder: String, tail: String },
+    RefReturnedFrom { holder: String },
+    HolderRefReturned { holder: String },
+    FormattingBorrow { call: String, place: String },
+    SharedRefPassedToCall { place: String, call: String },
+    LendTo { place: String, call: Option<String>, through: bool },
+    MethodPass { place: String, call: String, through: bool },
+    RefState { holder: String, mutable: bool, target_plain: String, target_html: String, initially_plain: Option<String>, is_caller: bool },
+    RefBorrows { holder: String, mutable: bool, target_plain: String, generic: bool },
+    BoundCopyable { holder: String },
+    GoesOutOfScope { holder: String },
+    HolderBorrowEnds { holder: String },
+    NoLongerBorrowed { place: String, mutable: bool },
+    AnotherLoanStillLive { place: String },
+    LoanNoLongerRestricts { place: String, mutable: bool },
+    BorrowEndsWhenCallReturns { place: Option<String>, call: String },
+    WriteThroughRef { holder: String, lead: String, tail: String },
+    ElementCopy { from_html: String, index: usize, to_plain: String, to_html: String },
+}
+
+impl StmtKind {
+    pub(crate) fn normalize_display(&mut self) {
+        let clean = |s: &mut String| *s = strip_html_spans(s);
+        match self {
+            StmtKind::Plain | StmtKind::LoanContinuesThroughAnother | StmtKind::CallerBorrowContinues | StmtKind::HandoffContinues => {}
+            StmtKind::CallerHoldEnd { holder, .. } | StmtKind::HolderStopsCallerBorrow { holder } | StmtKind::HolderStopsRef { holder }
+            | StmtKind::LastUseIn { holder, .. } | StmtKind::RefReturnedFrom { holder } | StmtKind::HolderRefReturned { holder }
+            | StmtKind::RefPassedToCaller { holder, .. } | StmtKind::CallerBorrowLastUse { holder } | StmtKind::GoesOutOfScope { holder }
+            | StmtKind::HolderBorrowEnds { holder } | StmtKind::BoundCopyable { holder } | StmtKind::WriteThroughRef { holder, .. } => clean(holder),
+            StmtKind::FormattingBorrow { call, place } | StmtKind::SharedRefPassedToCall { place, call } | StmtKind::MethodPass { place, call, .. } => { clean(call); clean(place); }
+            StmtKind::LendTo { place, call, .. } => { clean(place); if let Some(c) = call { clean(c); } }
+            StmtKind::RefState { holder, target_plain, initially_plain, .. } => { clean(holder); clean(target_plain); if let Some(i) = initially_plain { clean(i); } }
+            StmtKind::RefBorrows { holder, target_plain, .. } => { clean(holder); clean(target_plain); }
+            StmtKind::NoLongerBorrowed { place, .. } | StmtKind::AnotherLoanStillLive { place } | StmtKind::LoanNoLongerRestricts { place, .. } => clean(place),
+            StmtKind::BorrowEndsWhenCallReturns { place, call } => { if let Some(p) = place { clean(p); } clean(call); }
+            StmtKind::ElementCopy { to_plain, .. } => clean(to_plain),
+        }
     }
 }
 
@@ -37,31 +208,145 @@ impl LogoNote {
 pub(crate) struct Statement {
     pub(crate) bullet: bool,
     pub(crate) panic_leg: bool,
-    pub(crate) clauses: Vec<String>,
+    pub(crate) qualifiers: Vec<PathQualifier>,
+    pub(crate) suffix_qualifier: bool,
+    pub(crate) depending_on_path: bool,
+    pub(crate) kind: StmtKind,
+    pub(crate) clauses: Vec<Clause>,
 }
 
 impl Statement {
-    pub(crate) fn plain(text: impl Into<String>) -> Self {
-        Self {
-            clauses: vec![text.into()],
-            ..Self::default()
-        }
-    }
+    pub(crate) fn plain(text: impl Into<String>) -> Self { Self { clauses: vec![Clause::new(text)], ..Self::default() } }
+    pub(crate) fn from_clauses(clauses: Vec<Clause>, kind: StmtKind) -> Self { Self { kind, clauses, ..Self::default() } }
 
     #[cfg(test)]
-    pub(crate) fn with_panic_leg(mut self, panic_leg: bool) -> Self {
-        self.panic_leg = panic_leg;
-        self
+    pub(crate) fn with_kind(text: impl Into<String>, kind: StmtKind) -> Self { Self { kind, clauses: vec![Clause::new(text)], ..Self::default() } }
+    #[cfg(test)]
+    pub(crate) fn with_bullet(mut self, bullet: bool) -> Self { self.bullet = bullet; self }
+    #[cfg(test)]
+    pub(crate) fn with_panic_leg(mut self, panic_leg: bool) -> Self { self.panic_leg = panic_leg; self }
+    #[cfg(test)]
+    pub(crate) fn with_qualifier(mut self, q: PathQualifier) -> Self { self.qualifiers.push(q); self }
+    #[cfg(test)]
+    pub(crate) fn with_suffix_qualifier(mut self, q: PathQualifier) -> Self { self.qualifiers.push(q); self.suffix_qualifier = true; self }
+    #[cfg(test)]
+    pub(crate) fn with_depending_on_path(mut self, dep: bool) -> Self { self.depending_on_path = dep; self }
+
+    pub(crate) fn qualifier_key(&self) -> String {
+        let mut keys: Vec<String> = self.qualifiers.iter().map(PathQualifier::key).collect();
+        keys.sort();
+        keys.join("|")
     }
 
-    pub(crate) fn with_bullet(mut self, bullet: bool) -> Self {
-        self.bullet = bullet;
-        self
+    pub(crate) fn render_body(&self) -> String {
+        let body = render_clauses(&self.clauses);
+        if self.depending_on_path && self.qualifiers.is_empty() && !body.is_empty() {
+            format!("Depending on the path, {}", lower_first_plain(&body))
+        } else { body }
     }
 
-    pub(crate) fn text(&self) -> String {
-        self.clauses.join(" ")
+    pub(crate) fn render_unbulleted(&self) -> String {
+        render_with_qualifiers(&self.qualifiers, self.suffix_qualifier, &self.render_body())
     }
+
+    pub(crate) fn render_line(&self) -> String {
+        let text = self.render_unbulleted();
+        if self.bullet { format!("{BULLET}{text}") } else { text }
+    }
+}
+
+pub(crate) fn upper_first_plain(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => c.to_ascii_uppercase().to_string() + chars.as_str(),
+        _ => text.to_owned(),
+    }
+}
+
+pub(crate) fn lower_first_plain(text: &str) -> String {
+    if text.starts_with(SPAN_BEGIN) { return text.to_owned(); }
+    let word = text.split_whitespace().next().unwrap_or("").trim_end_matches([',', ':', ';', '.']);
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_uppercase() && word.chars().skip(1).all(|c| c.is_ascii_lowercase()) => c.to_ascii_lowercase().to_string() + chars.as_str(),
+        _ => text.to_owned(),
+    }
+}
+
+pub(crate) fn strip_html_spans(text: &str) -> String {
+    display_text(&text.replace(SPAN_BEGIN, "").replace(SPAN_END, ""))
+}
+
+pub(crate) fn no_period(text: &str) -> &str {
+    text.trim_end().strip_suffix('.').unwrap_or(text.trim_end())
+}
+
+pub(crate) fn render_clauses(clauses: &[Clause]) -> String {
+    match clauses {
+        [] => String::new(),
+        [only] => only.text.clone(),
+        many => {
+            let mut out = String::new();
+            for (k, c) in many.iter().enumerate() {
+                let piece = c.text.trim();
+                if piece.is_empty() { continue; }
+                if out.is_empty() { out.push_str(piece); } else {
+                    if !out.ends_with(['.', '?', '!']) { out.push('.'); }
+                    out.push(' ');
+                    if k > 0 { out.push_str(&upper_first_plain(piece)); } else { out.push_str(piece); }
+                }
+            }
+            out
+        }
+    }
+}
+
+pub(crate) fn and_list(items: &[String]) -> String {
+    match items.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+pub(crate) fn render_qualifiers_head(qualifiers: &[PathQualifier]) -> String {
+    let paths: Vec<String> = qualifiers.iter().filter_map(|q| match q { PathQualifier::Arm { styled, .. } => Some(styled.clone()), _ => None }).collect();
+    let cases: Vec<String> = qualifiers.iter().filter_map(|q| match q { PathQualifier::NoElse(k) => Some(k.case_text()), _ => None }).collect();
+    let phrases: Vec<String> = qualifiers.iter().filter_map(|q| match q { PathQualifier::Phrase { text, .. } => Some(text.clone()), _ => None }).collect();
+    if !cases.is_empty() {
+        let case = cases.join(" or ");
+        let lead = match paths.len() {
+            0 => format!("If {case}"),
+            1 => format!("On the {} path and the path where {case}", paths[0]),
+            _ => format!("On the {} paths and the path where {case}", and_list(&paths)),
+        };
+        let rest: String = phrases.iter().map(|p| format!(", and {}", lower_first_plain(p))).collect();
+        format!("{lead}{rest}")
+    } else {
+        let mut parts = Vec::new();
+        match paths.len() {
+            0 => {}
+            1 => parts.push(format!("On the {} path", paths[0])),
+            _ => parts.push(format!("On the {} paths", and_list(&paths))),
+        }
+        parts.extend(phrases);
+        parts.iter().enumerate().map(|(i, p)| if i == 0 { p.clone() } else { format!(", and {}", lower_first_plain(p)) }).collect()
+    }
+}
+
+pub(crate) fn render_with_qualifiers(qualifiers: &[PathQualifier], suffix: bool, body: &str) -> String {
+    if qualifiers.is_empty() { return body.to_owned(); }
+    if suffix {
+        match qualifiers {
+            [PathQualifier::Arm { styled, .. }] => return format!("{} (on the {styled} path).", no_period(body)),
+            [PathQualifier::NoElse(k)] => return format!("{} (on the path where {}).", no_period(body), k.case_text()),
+            _ => {}
+        }
+    }
+    if let [PathQualifier::Phrase { text, comma: true, .. }] = qualifiers {
+        return format!("{text}, {}", lower_first_plain(body));
+    }
+    format!("{}: {body}", render_qualifiers_head(qualifiers))
 }
 
 /// Filter out macro panic-leg statements whenever any other statement exists
@@ -69,116 +354,62 @@ impl Statement {
 pub(crate) fn filter_panic_legs<T>(items: Vec<T>, has_other_notes: bool, is_panic: impl Fn(&T) -> bool) -> Vec<T> {
     if (has_other_notes || items.iter().any(|x| !is_panic(x))) && items.iter().any(&is_panic) {
         items.into_iter().filter(|x| !is_panic(x)).collect()
-    } else {
-        items
-    }
+    } else { items }
 }
 
-/// Single serializer for structured [`Statement`] lists.
+/// Single serializer for structured [`Statement`] lists: filters panic legs,
+/// merges/subsumes structurally via `tooltip_merge::consolidate`, formats each
+/// line, and XML-escapes bare `<` / `&` in one pass.
 pub(crate) fn serialize_tooltip(statements: &[Statement]) -> String {
     let kept = filter_panic_legs(statements.to_vec(), false, |s| s.panic_leg);
-    let dropped_panic = kept.len() < statements.len();
-    let single_after_filter = dropped_panic && kept.len() == 1;
-    let lines: Vec<String> = kept
-        .into_iter()
-        .map(|s| {
-            let body = s.text();
-            if s.bullet && !single_after_filter {
-                format!("{BULLET}{body}")
-            } else {
-                body
-            }
-        })
-        .collect();
-    serialize_lines(lines)
+    let single_after_filter = kept.len() < statements.len() && kept.len() == 1;
+    let mut kept: Vec<Statement> = kept.into_iter().filter(|s| s.clauses.iter().any(|c| !c.text.trim().is_empty())).collect();
+    if single_after_filter { if let Some(first) = kept.first_mut() { first.bullet = false; } }
+    serialize_formatted_lines(&super::tooltip_merge::consolidate(kept))
 }
 
-/// Single serializer entry point for tooltip strings at SVG element emission:
-/// strips `SCOPE_MARK`, splits on `&lt;br&gt;`, consolidates notes, formats
-/// each sentence without `STARTERS` or `code_field_names`, capitalizes
-/// plain-text starts, and XML-escapes bare `<` / `&` in one pass.
-pub(crate) fn serialize_raw(raw: &str) -> String {
-    if raw.is_empty() {
-        return String::new();
-    }
-    let clean = display_text(raw);
-    let stmts: Vec<Statement> = clean
-        .split(BR)
-        .map(|line| match line.strip_prefix(BULLET) {
-            Some(rest) => Statement::plain(rest).with_bullet(true),
-            None => Statement::plain(line),
-        })
-        .collect();
-    serialize_tooltip(&stmts)
+/// Single serializer for plain tooltips (column headers, simple arrows,
+/// inactive-arm strokes, single-line labels) without invoking `tooltip_merge`.
+pub(crate) fn serialize_plain(raw: &str) -> String {
+    if raw.is_empty() { return String::new(); }
+    let lines: Vec<String> = display_text(raw).split(BR).map(str::to_owned).collect();
+    serialize_formatted_lines(&lines)
 }
 
-fn serialize_lines(lines: Vec<String>) -> String {
-    let lines = super::tooltip_merge::consolidate(lines);
-    let multi = lines.iter().filter(|l| !l.trim().is_empty()).count() > 1;
-    lines
-        .iter()
-        .map(|line| format_note(line, multi))
-        .collect::<Vec<_>>()
-        .join(BR)
+fn serialize_formatted_lines(lines: &[String]) -> String {
+    let flat: Vec<&str> = lines.iter().flat_map(|l| l.split(BR)).collect();
+    let multi = flat.iter().filter(|l| !l.trim().is_empty()).count() > 1;
+    flat.iter().map(|line| format_note(line, multi)).collect::<Vec<_>>().join(BR)
 }
 
-/// Format one tooltip note: collapse doubled sentence periods, capitalize a
-/// plain-text start (leaving code spans untouched), terminate multi-note lines
-/// with a period, and XML-escape bare `<` and `&` in one pass.
 fn format_note(line: &str, terminate: bool) -> String {
     let clean = display_text(line);
-    let lead = clean.len() - clean.trim_start().len();
-    let (indent, body) = clean.split_at(lead);
-    let (bullet, body) = match body.strip_prefix(BULLET) {
-        Some(rest) => (BULLET, rest),
-        None => ("", body),
-    };
-
-    // Split into plain-text runs and already-escaped code spans (opaque).
+    let (indent, body) = clean.split_at(clean.len() - clean.trim_start().len());
+    let (bullet, body) = body.strip_prefix(BULLET).map_or(("", body), |rest| (BULLET, rest));
     let mut parts: Vec<(bool, String)> = Vec::new();
     let mut rest = body;
     while let Some(i) = rest.find(SPAN_BEGIN) {
-        let Some(j) = rest[i..].find(SPAN_END).map(|j| i + j + SPAN_END.len()) else {
-            break;
-        };
-        if i > 0 {
-            parts.push((false, rest[..i].to_owned()));
-        }
+        let Some(j) = rest[i..].find(SPAN_END).map(|j| i + j + SPAN_END.len()) else { break };
+        if i > 0 { parts.push((false, rest[..i].to_owned())); }
         parts.push((true, rest[i..j].to_owned()));
         rest = &rest[j..];
     }
-    if !rest.is_empty() {
-        parts.push((false, rest.to_owned()));
-    }
+    if !rest.is_empty() { parts.push((false, rest.to_owned())); }
 
     for (k, (is_code, text)) in parts.iter_mut().enumerate() {
-        if *is_code {
-            continue;
-        }
-        // Collapse doubled sentence periods ("scope.. Any" -> "scope. Any"),
-        // leaving ellipses ("..."), ranges ("[1..3]"), and pattern rests
-        // ("P { a, .. }") alone.
+        if *is_code { continue; }
         let mut from = 0;
         while let Some(i) = text[from..].find("..").map(|i| from + i) {
             let run = text[i..].chars().take_while(|&c| c == '.').count();
-            let after = text[i + run..].chars().next();
-            if run == 2
-                && after.is_none_or(|c| c == ' ')
-                && !text[..i].ends_with(|c: char| {
-                    c.is_ascii_digit() || c.is_whitespace() || matches!(c, '(' | '[' | '{' | ',')
-                })
-            {
+            if run == 2 && text[i + run..].chars().next().is_none_or(|c| c == ' ')
+                && !text[..i].ends_with(|c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '(' | '[' | '{' | ',')) {
                 text.replace_range(i..i + 2, ".");
             }
             from = i + run.min(2).max(1);
         }
-        // Capitalize a note that starts with plain lowercase text (never a code span).
         if k == 0 {
-            if let Some(first) = text.chars().next() {
-                if first.is_ascii_lowercase() {
-                    let upper = first.to_ascii_uppercase().to_string();
-                    text.replace_range(0..first.len_utf8(), &upper);
-                }
+            if let Some(first) = text.chars().next().filter(char::is_ascii_lowercase) {
+                text.replace_range(0..first.len_utf8(), &first.to_ascii_uppercase().to_string());
             }
         }
         *text = escape_xml_attr(text);
@@ -186,14 +417,9 @@ fn format_note(line: &str, terminate: bool) -> String {
 
     let mut out: String = parts.into_iter().map(|(_, t)| t).collect();
     if terminate {
-        let trimmed = out.trim_end().len();
-        out.truncate(trimmed);
-        let closed = out
-            .strip_suffix(')')
-            .is_some_and(|h| h.ends_with(['.', '?', '!']));
-        if !out.is_empty() && !closed && !out.ends_with(['.', '?', '!', ':']) {
-            out.push('.');
-        }
+        out.truncate(out.trim_end().len());
+        let closed = out.strip_suffix(')').is_some_and(|h| h.ends_with(['.', '?', '!']));
+        if !out.is_empty() && !closed && !out.ends_with(['.', '?', '!', ':']) { out.push('.'); }
     }
     format!("{indent}{bullet}{out}")
 }
@@ -201,9 +427,7 @@ fn format_note(line: &str, terminate: bool) -> String {
 /// Escape bare `<` and bare `&` (not already starting a valid XML entity) for
 /// `data-tooltip-text="..."` XML attribute values.
 pub(crate) fn escape_xml_attr(text: &str) -> String {
-    if !text.contains(['<', '&']) {
-        return text.to_owned();
-    }
+    if !text.contains(['<', '&']) { return text.to_owned(); }
     let mut out = String::with_capacity(text.len());
     for (i, ch) in text.char_indices() {
         match ch {
@@ -216,16 +440,10 @@ pub(crate) fn escape_xml_attr(text: &str) -> String {
 }
 
 fn starts_entity(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix('&') else { return false };
-    let Some(end) = rest.find(';') else { return false };
-    let name = &rest[..end];
-    if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
-        !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
-    } else if let Some(dec) = name.strip_prefix('#') {
-        !dec.is_empty() && dec.bytes().all(|b| b.is_ascii_digit())
-    } else {
-        matches!(name, "lt" | "gt" | "amp" | "quot" | "apos")
-    }
+    let Some(name) = s.strip_prefix('&').and_then(|r| r.split_once(';')).map(|(n, _)| n) else { return false };
+    if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) { !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) }
+    else if let Some(dec) = name.strip_prefix('#') { !dec.is_empty() && dec.bytes().all(|b| b.is_ascii_digit()) }
+    else { matches!(name, "lt" | "gt" | "amp" | "quot" | "apos") }
 }
 
 #[cfg(test)]
@@ -235,10 +453,8 @@ mod tests {
 
     #[test]
     fn escapes_bare_lt_and_amp_without_double_escaping() {
-        let input = "the Vec<String> & &amp;lt; and &quot;quoted&quot; & &x";
-        let escaped = escape_xml_attr(input);
         assert_eq!(
-            escaped,
+            escape_xml_attr("the Vec<String> & &amp;lt; and &quot;quoted&quot; & &x"),
             "the Vec&lt;String> &amp; &amp;lt; and &quot;quoted&quot; &amp; &amp;x"
         );
     }
@@ -246,14 +462,8 @@ mod tests {
     #[test]
     fn capitalizes_plain_start_only_and_keeps_code_span_lowercase() {
         let x = styled_name_html("x");
-        assert_eq!(
-            serialize_raw("a shared reference to &lt;T&gt;"),
-            "A shared reference to &lt;T&gt;"
-        );
-        assert_eq!(
-            serialize_raw(&format!("{x} is moved")),
-            format!("{x} is moved")
-        );
+        assert_eq!(serialize_plain("a shared reference to &lt;T&gt;"), "A shared reference to &lt;T&gt;");
+        assert_eq!(serialize_plain(&format!("{x} is moved")), format!("{x} is moved"));
     }
 
     #[test]

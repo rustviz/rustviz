@@ -140,9 +140,13 @@ impl<'tcx> Names<'tcx> {
     /// The place as the student writes it (`place_wording`), from the
     /// variable it starts at; an element known only as "an element of v".
     pub(super) fn words(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
+        self.phrase(tcx, body, place).map(|p| p.to_plain())
+    }
+
+    pub(super) fn phrase(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<super::place_wording::PlacePhrase> {
         let (root, skip, _) = self.root(place)?;
         let ty = place_ty_prefix(tcx, body, place, skip);
-        super::place_wording::spell(tcx, super::place_wording::Root::code(root), ty, &place.projection[skip..], super::place_wording::Style::Words)
+        super::place_wording::spell_phrase(tcx, super::place_wording::Root::code(root), ty, &place.projection[skip..], super::place_wording::Style::Words)
     }
 
     /// Describe projections that cannot be written as a named source place.

@@ -25,6 +25,7 @@ pub const INVARIANTS: &[&str] = &[
     "marks-on-one-spot", "arrow-misses-target", "outside-figure", "heads-or-logos-overlap",
     "shaft-through-mark", "arrows-end-to-end",
     "fork-without-dot", "arrow-along-leg", "arrow-near-dot", "arrow-in-gutter",
+    "arrow-past-later-row",
 ];
 
 // (The arrows' constants and their invariants are the renderer's,
@@ -910,6 +911,46 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
         }
     }
 
+    // An arrow whose shaft dips below both of its endpoints must not reach or
+    // cross a later statement's row (missing lane-row insertion).
+    let mut row_ys: BTreeMap<usize, f64> = BTreeMap::new();
+    for d in &g.dots {
+        if let Ok(line) = d.line.parse::<usize>() {
+            if d.y.is_finite() {
+                row_ys
+                    .entry(line)
+                    .and_modify(|y| *y = y.max(d.y))
+                    .or_insert(d.y);
+            }
+        }
+    }
+    for a in &g.arrows {
+        let Ok(line_num) = a.line.parse::<usize>() else { continue };
+        let Some(&(start, _)) = a.pieces.first() else { continue };
+        let Some(end) = a.head.or_else(|| a.pieces.last().map(|p| p.1)) else { continue };
+        let end_hi = start.1.max(end.1);
+        let max_y = a
+            .pieces
+            .iter()
+            .flat_map(|&(p, q)| [p.1, q.1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        if max_y <= end_hi + TOL {
+            continue;
+        }
+        if let Some((&later_line, &later_y)) = row_ys
+            .range((line_num + 1)..)
+            .find(|(_, &y)| y > end_hi + 10.0 && max_y >= y - SHAFT_HALF)
+        {
+            out.push((
+                "arrow-past-later-row",
+                format!(
+                    "{} dips to y={:.1}, reaching later statement row L{} at y={:.1}",
+                    a.id, max_y, later_line, later_y
+                ),
+            ));
+        }
+    }
+
     // Inside the figure.
     let (w, ht) = g.size;
     for a in &g.arrows {
@@ -1381,5 +1422,33 @@ mod unit {
         let miss = arrow("f>a", "f", "a", "200 125 88 125", "88,131 75.25,125 88,119");
         assert_eq!(invs(&[to_a, miss].concat()), vec!["arrow-misses-target"]);
         assert_eq!(invs(&dot("s", 70.0, 520.0, "acquire")), vec!["outside-figure"]);
+    }
+
+    #[test]
+    fn arrow_dipping_into_later_statement_row_is_caught() {
+        let dot_line = |var: &str, x: f64, y: f64, line: u32, ev: &str| format!(
+            "<circle cx=\"{x}\" cy=\"{y}\" r=\"5\" data-hash=\"{var}\" data-tooltip-text=\"{ev} {x} {y}\" \
+             data-rv-id=\"{var}@L{line}:dot:{ev}\" data-rv-kind=\"dot\" data-rv-event=\"{ev}\" \
+             data-rv-var=\"{var}\" data-rv-line=\"{line}\"/>"
+        );
+        let cols = [
+            header("p"),
+            header("q"),
+            dot_line("p", 70.0, 125.0, 3, "duplicate"),
+            dot_line("q", 280.0, 125.0, 3, "acquire"),
+            dot_line("p", 70.0, 155.0, 4, "static_lend"),
+            dot_line("q", 280.0, 155.0, 4, "static_lend"),
+        ].concat();
+        let dip_to = |track_y: f64| format!(
+            "<g data-rv-id=\"p>q@L3:arrow:copy\" data-rv-kind=\"arrow\" data-rv-var=\"p\" data-rv-to=\"q\" \
+             data-rv-line=\"3\" data-tooltip-text=\"Copy from p to q\"><polyline class=\"arrow-shaft\" \
+             points=\"74 128 95 {track_y} 255 {track_y} 271 133\"/>\
+             <polygon class=\"arrow-head\" points=\"268,129 276,128 273,136\"/></g>"
+        );
+        assert!(invs(&format!("{cols}{}", dip_to(155.0))).contains(&"arrow-past-later-row"));
+        assert!(invs(&format!("{cols}{}", dip_to(185.0))).contains(&"arrow-past-later-row"));
+        assert!(invs(&format!("{cols}{}", dip_to(153.0))).contains(&"arrow-past-later-row"));
+        assert!(!invs(&format!("{cols}{}", dip_to(150.0))).contains(&"arrow-past-later-row"));
+        assert!(!invs(&format!("{cols}{}", dip_to(140.0))).contains(&"arrow-past-later-row"));
     }
 }
