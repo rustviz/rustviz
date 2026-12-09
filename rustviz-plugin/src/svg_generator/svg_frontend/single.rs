@@ -5220,9 +5220,9 @@ fn model_arrow_events(
         // (RV3_CONTRACT: the model arrows drawn, and why each other one isn't.)
         let mut drawn: BTreeSet<Arrow> = BTreeSet::new();
         let mut skipped: BTreeMap<Arrow, &'static str> = BTreeMap::new();
-        // (Each arrow to the caller with the one arm it returns on: id,
-        // row, branch, arm.)
-        let mut return_arms: Vec<(usize, usize, BranchId, usize)> = Vec::new();
+        // (Each arrow to the caller with the one path it returns on: id,
+        // row, the path's branches and arms.)
+        let mut return_arms: Vec<(usize, usize, Leg)> = Vec::new();
         let mut skip = |arrow: &Arrow, why: &'static str| { if std::env::var_os("RV3_SKIP_DUMP").is_some() { eprintln!("RV3_SKIP {why} {:?}", arrow); } skipped.entry(arrow.clone()).or_insert(why); };
         // D43: the transfers from a call into a call (no column at either
         // end), by the MIR locations of the producing calls and of the
@@ -7179,8 +7179,8 @@ fn model_arrow_events(
                 if matches!(arrow, Arrow::Return { .. }) {
                     let legs: BTreeSet<&Leg> = body.model.return_paths.iter().filter(|path| path.own
                         && recs.iter().any(|r| r.at.as_ref() == Some(&path.at))).map(|path| &path.leg).collect();
-                    if let (1, Some((branch, arm))) = (legs.len(), legs.first().and_then(|leg| leg.0.last())) {
-                        return_arms.push((id, row, branch.clone(), *arm));
+                    if let (1, Some(leg)) = (legs.len(), legs.first()) {
+                        return_arms.push((id, row, (*leg).clone()));
                     }
                     let (from, _) = ev.endpoints();
                     let mut clauses = Vec::new();
@@ -7480,14 +7480,20 @@ fn model_arrow_events(
 /// If arm's on the row's line, the Else arm's one lane below (the track a
 /// second arrow of a bundle takes), within the row's height. Only an
 /// `if`/`else` that forks on the row, whose two arms are both on that row
-/// and both return (by `return_paths`' legs, the MIR paths). Returns each
-/// such arrow's track, by arrow id.
-fn one_line_arm_returns(body: &SingleBody, return_arms: &[(usize, usize, BranchId, usize)]) -> BTreeMap<usize, i64> {
-    let mut by_branch: BTreeMap<(usize, &BranchId), BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
-    for (id, row, branch, arm) in return_arms {
-        by_branch.entry((*row, branch)).or_default().entry(*arm).or_default().push(*id);
+/// and both return (by `return_paths`' legs, the MIR paths). Where such
+/// conditionals nest on the row (`if a { x } else if b { y } else { z }`),
+/// the one whose arms hold the most of these returns, the outer, decides:
+/// y and z are both its Else arm's. Returns each such arrow's track, by id.
+fn one_line_arm_returns(body: &SingleBody, return_arms: &[(usize, usize, Leg)]) -> BTreeMap<usize, i64> {
+    let mut by_branch: BTreeMap<(usize, &BranchId), BTreeMap<usize, BTreeSet<usize>>> = BTreeMap::new();
+    for (id, row, leg) in return_arms {
+        for (branch, arm) in &leg.0 {
+            by_branch.entry((*row, branch)).or_default().entry(*arm).or_default().insert(*id);
+        }
     }
-    let mut tracks = BTreeMap::new();
+    // (Each arrow's track from the qualifying conditional with the most
+    // returns, and that count.)
+    let mut tracks: BTreeMap<usize, (usize, i64)> = BTreeMap::new();
     for ((row, branch), arms) in by_branch {
         let Some(labels) = body.arm_labels.get(branch).filter(|l| l.len() == 2 && l[1] == "Else") else { continue };
         let forks_here = body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(row));
@@ -7495,12 +7501,17 @@ fn one_line_arm_returns(body: &SingleBody, return_arms: &[(usize, usize, BranchI
         if !forks_here || !one_line || arms.len() != 2 {
             continue;
         }
+        let size: usize = arms.values().map(BTreeSet::len).sum();
         for (arm, ids) in arms {
             let track = i64::from(labels.get(arm).is_some_and(|l| l == "Else"));
-            tracks.extend(ids.into_iter().map(|id| (id, track)));
+            for id in ids {
+                if tracks.get(&id).is_none_or(|&(best, _)| size > best) {
+                    tracks.insert(id, (size, track));
+                }
+            }
         }
     }
-    tracks
+    tracks.into_iter().map(|(id, (_, track))| (id, track)).collect()
 }
 
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
