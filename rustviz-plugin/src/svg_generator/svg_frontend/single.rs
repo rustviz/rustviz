@@ -8118,6 +8118,34 @@ fn stroke_cell<'a>(
     let joined = body.branches.iter().filter(|(key, (_, join))| *join == Some(row) && !leg_arms(leg).iter().any(|(b, _)| b == *key))
         .filter_map(|(key, _)| body.branch_hirs.get(key))
         .find_map(|&branch| table.row_plan_join(body.function, col, branch).filter(|&o| matches_state(o)));
+    // (rtfix1 F6: a place drawn undivided through a conditional one of
+    // whose arms moves part of it, `Some(tup.1)` in the `if` arm: its line
+    // below that move stands for every path through the conditional, so
+    // it says what the branches' join says, "tup.1 may have been moved
+    // out", never one path's "tup still owns tup.1".)
+    // (The move is the part's: the place's own fields' columns, by the
+    // table's field places, carry it.)
+    let parts: Vec<&crate::facts::draw_model::PlaceModel> = std::iter::once(place).chain(col.places.iter()
+        .flat_map(|p| table.fields_of(body.function, p)).filter_map(|f| body.model.place_at(&f))).collect();
+    let moved_inside = body.branches.iter().filter(|(key, (fork, join))| {
+        let (Some(fork), Some(join)) = (*fork, *join) else { return false };
+        fork <= row && row < join && !leg_arms(leg).iter().any(|(b, _)| b == *key)
+            && parts.iter().any(|p| p.boundaries.iter().any(|o| o.row > fork && o.row < join && o.row <= row && o.effects.contains(&Fx::Move)))
+    })
+        .filter_map(|(key, _)| body.branch_hirs.get(key))
+        .find_map(|&branch| table.row_plan_join(body.function, col, branch).filter(|&o| matches_state(o)));
+    if moved_inside.is_some() { return moved_inside; }
+    // (rtfix1 F3: a loop's closing brace leaves only by the back edge to
+    // the loop's head; the line below it is the paths that leave the loop,
+    // `break` and the `for` loop's `None`, which come into the next row:
+    // their state, never the one going round, `target` still `None` there
+    // though the `break` path stored `Some(w)`.)
+    if body.loop_heads.values().any(|(end, _)| *end == row) {
+        let after_loop = place.cell_before.range((leg.to_owned(), row + 1)..).next()
+            .filter(|((l, _), _)| l == leg)
+            .and_then(|(_, &point)| table.row_plan_cell(body.function, col, point)).filter(|&o| matches_state(o));
+        if after_loop.is_some() { return after_loop; }
+    }
     if let Some(source) = source {
         let own = place.cell_after.iter().filter(|((l, r), _)| l == source && *r <= row).max_by_key(|((_, r), _)| *r)
             .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o));
@@ -8858,8 +8886,14 @@ fn stroke_loan_lines(
         if let Some(clause) = with.strip_prefix(title).and_then(|c| c.strip_prefix(". ")).filter(|c| !c.is_empty()) { lines.push(clause.to_owned()); }
     }
     let (mut lenders, mut named) = (Vec::new(), false);
-    for (_, cell) in &cells {
-        let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).collect();
+    for (row, cell) in &cells {
+        // (rtfix1 F16: not a loan the borrow checker now keeps for other
+        // holders only, where the lender's own cell names them, `found`
+        // after `if let Some(found) = target` moved target's reference.)
+        let held_elsewhere = |info: &&crate::facts::LoanInfo| info.columns.iter()
+            .filter_map(|c| table.cell(body.function, c, *row, *row))
+            .any(|c| c.lent.iter().any(|l| l.loan == info.loan && !l.current.is_empty() && !l.current.iter().any(|h| hm::same_or_part(h, me))));
+        let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
         // (A reborrow's chain is said through its own lender, as
         // `staged_holds` says it.)
         let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();

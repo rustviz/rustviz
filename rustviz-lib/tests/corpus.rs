@@ -32391,6 +32391,39 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "words stays borrowed while found is in use. words stays borrowed while target is in use",
         ],
     },
+    // rtfix1 F3 (red team rt18): after the `for` loop, target holds
+    // `Some(&mut words[1])` on the `break` path (MIR stores `_7 = move
+    // _28` before jumping past the loop); the line below the loop's `}`
+    // said "It holds no reference here", the state of the path going round.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &[
+            "target owns a value that can hold references (target isn't a reference itself). The borrow checker tracks borrowed data from words through target. The borrow checker keeps words borrowed while target is in use. When present, the reference stored in the Some payload of target refers to an element of words (reborrowed through *w)",
+        ],
+        must_not_contain: &[
+            "It holds no reference here. When present, the reference stored in the Some payload of target",
+        ],
+    },
+    // rtfix1 F16 (red team rt18): target's own line on the if-let arm,
+    // after its reference moved to found.
+    TooltipExpect {
+        name: "rtfix1_rt18_iter_mut_break_keep_ref",
+        must_contain: &["Part of target was moved out, so target can't be used as a whole"],
+        must_not_contain: &["Part of target was moved out, so target can't be used as a whole. The borrow checker keeps words borrowed while target is in use"],
+    },
+    // rtfix1 F6 (red team rt40): `Some(tup.1)` moves tup.1 in the `if` arm
+    // only (MIR `move (_1.1)`); tup's undivided line through the
+    // conditional stands for both paths, so tup.1 may have been moved. The
+    // false text ("tup still owns tup.1 and tup.2") is still true on L3-L5,
+    // before the move, so this entry can't forbid it; the pin that fails on
+    // intR27 is `rtfix1_lines_through_a_branch_and_past_a_loop_state_every_path`.
+    TooltipExpect {
+        name: "rtfix1_rt40_tuple_partial_move_branch_drop",
+        must_contain: &[
+            "tup is partially moved: tup.0 was moved out and tup.1 may have been moved out, so tup can't be used as a whole.",
+        ],
+        must_not_contain: &[],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -74245,4 +74278,24 @@ fn pol2_row_tracks_first_level_then_fewest_hops_and_crossings() {
     let code = rv.code_panel_string();
     assert_eq!(code_row_y(&code, "}") - code_row_y(&code, "println!(\"{} {} {} {}\", x, y, z, r);"), 90.0,
         "two lane rows under L13, not three");
+}
+
+/// rtfix1 F6, F3 (red team rt40, rt18): a line that stands for several
+/// paths states what is true on all of them.
+/// - rt40 L5-L8: `Some(tup.1)` moves tup.1 in the `if` arm only, and tup
+///   is drawn undivided through the conditional: below the move its line
+///   says tup.1 may have been moved, never "tup still owns tup.1".
+/// - rt18 L13-L14: below the `for` loop's `}` come the paths that leave the
+///   loop; the `break` one stored `Some(w)` in target, so the line must not
+///   say "It holds no reference here" (the state of the path going round).
+#[test]
+fn rtfix1_lines_through_a_branch_and_past_a_loop_state_every_path() {
+    let svg = run_with_local_backend("rtfix1_rt40_tuple_partial_move_branch_drop").timeline_panel_string();
+    for id in ["tup@L5-6:line", "tup@L6-8:line"] {
+        check_review_tip(&svg, id, &["tup.1 may have been moved out"], &["tup still owns tup.1", "its other fields still can"]);
+    }
+    let svg = run_with_local_backend("rtfix1_rt18_iter_mut_break_keep_ref").timeline_panel_string();
+    check_review_tip(&svg, "target@L13-14:line",
+        &["When present, the reference stored in the Some payload of target refers to an element of words"],
+        &["It holds no reference here"]);
 }
