@@ -42978,6 +42978,18 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
         "expected the guard's reference-assignment refusal, got:\n{}", msg);
 }
 
+/// #1068 (cx-rv3-smallx probe): `r = q` in a let-chain part is still
+/// refused, as a known limitation. Lifted, the path that falls through the
+/// failed condition drew r's lane as "r is a shared reference to s (reborrowed
+/// through *q)" alone, while r can still hold &t there.
+#[test]
+fn let_chain_assigning_a_reference_variable_is_still_refused_1068() {
+    let src = "fn main() {\n    let s = String::from(\"a\");\n    let t = String::from(\"b\");\n    let y = Some(1);\n    let q = &s;\n    let mut r = &t;\n    if let Some(_n) = y && { r = q; r.len() > 3 } {\n        println!(\"{}\", r);\n    } else {\n        println!(\"{}\", r);\n    }\n}\n";
+    let err = render_source(src).expect_err("#1068's program renders now: judge the fall-through path's lane, then pin it");
+    assert_eq!(err.to_string(), "RustViz can't visualize this program yet: `if let` chains that assign a new reference to a variable \
+        declared outside the condition (`r`, line 7) aren't supported yet.");
+}
+
 /// What an or-pattern arm that binds a name from different places
 /// still can't draw (#565) is refused with a message that says which
 /// case it is, rather than drawn as taken from the first place: a `&mut`
