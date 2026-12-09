@@ -421,11 +421,29 @@ pub fn generate_annotated_src(annotated_line_map: & mut BTreeMap<usize, Vec<Stri
 /// that breaks a line next to a bracket or a dot goes (`&v\n    [0]` is
 /// `&v[0]`, `Some(\n    s\n)` is `Some(s)`, `x\n    .len()` is `x.len()`),
 /// so a pattern or an expression split over lines reads as it would on one
-/// line (CR18).
+/// line (CR18). Whitespace inside a string literal is part of its value
+/// and stays as written (`"a  b"`; bkfix3).
 pub fn one_line(text: &str) -> String {
   let mut out = String::with_capacity(text.len());
   let mut chars = text.trim().chars().peekable();
+  let mut in_str = false;
   while let Some(c) = chars.next() {
+    if in_str {
+      out.push(c);
+      match c {
+        '\\' => { if let Some(n) = chars.next() { out.push(n); } }
+        '"' => in_str = false,
+        _ => {}
+      }
+      continue;
+    }
+    if c == '"' {
+      // (A char literal `'"'` opens no string.)
+      let char_lit = out.ends_with('\'') && chars.peek() == Some(&'\'');
+      if !char_lit { in_str = true; }
+      out.push(c);
+      continue;
+    }
     if !c.is_whitespace() { out.push(c); continue; }
     let mut breaks = c == '\n';
     while let Some(&n) = chars.peek().filter(|n| n.is_whitespace()) { breaks |= n == '\n'; chars.next(); }
@@ -449,5 +467,19 @@ mod one_line_tests {
     assert_eq!(one_line("x\n    .len()"), "x.len()");
     assert_eq!(one_line("a  +\n  b"), "a + b");
     assert_eq!(one_line("Some(s) if s.len() > 3"), "Some(s) if s.len() > 3");
+  }
+}
+
+#[cfg(test)]
+mod one_line_tests {
+  use super::one_line;
+
+  // bkfix3: a string literal's spaces are its value; code around it still
+  // goes on one line.
+  #[test]
+  fn literal_whitespace_is_kept() {
+    assert_eq!(one_line("s == \"a  b\""), "s == \"a  b\"");
+    assert_eq!(one_line("x\n    .len()  +   1"), "x.len() + 1");
+    assert_eq!(one_line("f(\"\\\"  \",   '\"',  y)"), "f(\"\\\"  \", '\"', y)");
   }
 }

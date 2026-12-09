@@ -12823,15 +12823,24 @@ impl<'a> Ctx<'a> {
                     let moves_whole = self.arrows_at(b.row).any(|a|
                         matches!(a, Arrow::Move { from, .. } | Arrow::Return { from, .. } if self.body.model.endpoint_is(from, self.place))
                             && !is_projected_move_arrow(a));
-                    if let Some((raw_dest, passed)) = self.body.teaching.captures.get(&(name.clone(), b.row)) {
+                    if let Some((raw_dest, passed, dropped)) = self.body.teaching.captures.get(&(name.clone(), b.row)) {
                         let dest = styled_name_html(raw_dest);
                         let dest = if *passed { format!("the closure passed to {dest}") }
                             else if raw_dest.starts_with('(') { format!("the closure {dest}") }
                             else { format!("closure {dest}") };
+                        // (bkfix3, c13_04: every drop is stated. The closure
+                        // owns the value now, and drops it.)
+                        use crate::facts::teaching::CapturedDrop;
+                        let drop = match dropped {
+                            _ if self.rap.is_ref() => String::new(),
+                            Some(CapturedDrop::OnSpawnedThread) => format!(". The closure owns it now: {} runs the closure on a new thread, where {n}'s {res} is dropped when the closure finishes", styled_name_html(raw_dest)),
+                            Some(CapturedDrop::WithClosure) => format!(". The closure owns it now, so {n}'s {res} is dropped when the closure is dropped"),
+                            None => String::new(),
+                        };
                         lines.push(if self.rap.is_ref() {
                             let how = if self.rap.is_mutref() { "mutable" } else { "shared" };
                             format!("{n}'s {how} reference is moved into {dest}; the data it points to is not moved")
-                        } else { format!("{n}'s {res} is moved into {dest}") });
+                        } else { format!("{n}'s {res} is moved into {dest}{drop}") });
                     } else if let Some((fates, timing)) = self.body.teaching.calls.get(&(name.clone(), b.row)) {
                         lines.push(hm::event_dot_closure_call_once(name, Some(fates), *timing));
                     } else if self.body.teaching.never_calls.contains(&(name.clone(), b.row)) {
