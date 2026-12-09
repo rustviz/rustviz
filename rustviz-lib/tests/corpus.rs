@@ -1755,13 +1755,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "rc_refcell_deref_assign",
         // Book ch15 Rc<RefCell<T>>: `*value.borrow_mut() += 10`.
         must_contain: &[
-            "Rc::clone borrows value immutably (a shared borrow); value has interior mutability, so its contents can change even through a shared borrow", // #203
+            // (bkfix3: Rc::clone only reads value; it never changes the RefCell's contents)
+            "value is passed to Rc::clone by shared reference. Rc::clone may read it",
             "Rc::clone makes another Rc to the same value (nothing is copied), now owned by a",
             "borrow_mut borrows value immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)", // #203
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
         ],
         must_not_contain: &[
+            // (bkfix3: misleading next to a call that can't change it)
+            "Rc::clone borrows value immutably (a shared borrow); value has interior mutability",
             "value's resource is moved",
             "Move from Rc::clone to a",
             "value goes out of scope. Its resource is dropped.",
@@ -2988,13 +2991,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "interior_mut_calls",
         must_contain: &[
-            "get borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
+            // (bkfix3: Cell::get only copies the value out)
+            "c is passed to get by shared reference (as self, implicitly borrowed). get may read it",
             "set borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
             "borrow_mut borrows cell immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "fetch_add borrows hits immutably (a shared borrow); hits has interior mutability, so its contents can change even through a shared borrow",
             "s is passed to len by shared reference (as self, implicitly borrowed). len may read it",
         ],
         must_not_contain: &[
+            // (bkfix3: false for Cell::get, which can't change c)
+            "get borrows c immutably (a shared borrow); c has interior mutability",
             // D39/D57: narrowed; "c is passed to set by shared reference" is true here: as 13 (witness: probes/fh/sigs.rs)
             "set may read it",
             // D39/D57: narrowed; "cell is passed to borrow_mut by shared reference" is true here: as 14 (witness: probes/fh/sigs.rs)
@@ -12427,9 +12433,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "fns is passed to len by shared reference (as self, implicitly borrowed). len may read it",
             "fns's resource is immutably borrowed by r",
             "set borrows c immutably (a shared borrow); c has interior mutability, so its contents can change even through a shared borrow",
-            "len borrows cells immutably (a shared borrow); cells has interior mutability, so its contents can change even through a shared borrow",
+            // (bkfix3: Vec::len reads only the length; it can't change the Cells)
+            "cells is passed to len by shared reference (as self, implicitly borrowed). len may read it",
         ],
         must_not_contain: &[
+            "len borrows cells immutably (a shared borrow); cells has interior mutability",
             "fns has interior mutability",
             "fns is read-only",
         ],
