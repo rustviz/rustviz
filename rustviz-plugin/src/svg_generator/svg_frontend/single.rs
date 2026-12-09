@@ -4031,6 +4031,8 @@ impl MarginClause {
             }
         }
         if self.wild.is_none() { self.wild = other.wild; }
+        // (S5e: and the statement tags it carries, a transport's.)
+        absorb_tokens(&mut self.meta.tokens, &other.meta.tokens);
         for idx in other.unhomed_indices { if !self.unhomed_indices.contains(&idx) { self.unhomed_indices.push(idx); } }
         self.has_drop_flag |= other.has_drop_flag;
         self.meta.unwind_note |= other.meta.unwind_note;
@@ -4061,15 +4063,14 @@ impl MarginClause {
     }
 }
 
-/// D46: what a statement states, for the censuses wherever it goes: its
-/// note kind, the drops, loan ends (D53) and call results it states, a
-/// `?`'s transports, and a `_` parameter's position and event kind.
+/// D46: what a statement states, for its home class (`no_home_class`): its
+/// note kind, the drops and call results it states, and a `_` parameter's
+/// position and event kind. (S5e: the census finds what it states by its
+/// tags, `Unplaced::tokens`.)
 struct Stated {
     kind: &'static str,
     drops: Vec<crate::facts::draw_model::EffectId>,
-    ends: Vec<crate::facts::draw_model::EffectId>,
     results: Vec<Arrow>,
-    tries: Vec<crate::facts::draw_model::transfers::Transfer>,
     wild: Option<(usize, &'static str)>,
 }
 
@@ -4091,57 +4092,99 @@ struct Unplaced<'b> {
     tokens: Vec<String>,
 }
 
-/// D46: the censuses' record of a statement homed at `homed`: each
-/// transfer, drop, loan end, call result and note it states. (S5: the
-/// sentence itself carries its effects in the SVG, `data-rv-stmt`, where it
-/// went; the contract check reads them there.)
-fn record_home(contract: &mut contract::ContractState, body: &SingleBody, stated: &Stated, transfer: Option<&crate::facts::draw_model::transfers::Transfer>,
-    homed: &contract::Home, result_homes: &mut BTreeMap<(rustc_hir::def_id::DefIndex, Arrow), contract::Home>) {
-    let on_row = homed.at.is_none();
-    if !contract.enabled() { return; }
-    for transfer in transfer.into_iter().chain(&stated.tries) {
-        match homed.elem {
-            "dot" | "line" if on_row => contract.transport_placed(body, transfer, contract::Placement::Homed { var: homed.var.clone(), line: homed.line }),
-            _ => contract.transport_placed(body, transfer, contract::Placement::At(homed.clone())),
+/// bkfix 4: the second hop of a value a staging temporary took, "the value
+/// previously taken from size is returned to field width of …", where the
+/// first hop already says it ("Copy from size to field width of …", or,
+/// into a `for` loop, size's own move or copy into the loop's iterator): no
+/// statement of its own, and no census item.
+pub(super) fn transport_restated(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer) -> bool {
+    let Some(taken) = transfer.source.strip_prefix("the value previously taken from ").filter(|_| matches!(transfer.how, "return" | "argument")) else { return false };
+    body.model.transfers.iter().any(|t| matches!(t.how, "copy" | "move") && t.source == taken && t.destination == transfer.destination)
+        || transfer.destination == "the `for` loop" && body.model.arrow_records.iter().any(|r| r.protocol == Some("for-loop")
+            && matches!(&r.arrow, Arrow::Move { from, to, row } | Arrow::Copy { from, to, row } if body.model.endpoint_wording(from) == taken && to.is_call() && *row == transfer.row))
+}
+
+/// tr3 (D22): a `?`'s success value moved or copied on into a call or to
+/// the caller, as the census states it: one transport per fact effect of
+/// the arrow's records, by its model arrow (`BodyModel::arrows`). Its
+/// statement is the `?`'s note, which carries the effects' tags.
+pub(super) fn try_transports(body: &SingleBody) -> Vec<crate::facts::draw_model::transfers::Transfer> {
+    try_transports_by_arrow(body).into_iter().flat_map(|(_, ts)| ts).collect()
+}
+
+fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::draw_model::transfers::Transfer>)> {
+    let mut out = Vec::new();
+    for (ai, arrow) in body.model.arrows.iter().enumerate() {
+        let (to, row, copy): (Option<&Endpoint>, usize, bool) = match arrow {
+            Arrow::Move { to, row, .. } => (Some(to), *row, false),
+            Arrow::Copy { to, row, .. } => (Some(to), *row, true),
+            Arrow::Return { row, .. } => (None, *row, false),
+            _ => continue,
+        };
+        let recs: Vec<_> = body.model.records_of(arrow).collect();
+        let Some((written, payload, _, _, _)) = recs.iter().find_map(|r| r.source_place.as_ref()
+            .filter(|p| p.projection.is_empty()).and_then(|p| body.try_payloads.get(&p.local))) else { continue };
+        let copy = copy || recs.iter().any(|r| r.transfer_kind() == TransferKind::Copy);
+        match to {
+            None => {}
+            Some(t) if t.is_caller() || t.is_call() => {}
+            _ => continue,
         }
+        let plain = |s: &str| crate::expr_visitor_utils::display_text(s);
+        let source = if *payload == "value" { format!("the value it takes out of {}", plain(written)) } else { format!("the {payload} of {}", plain(written)) };
+        let destination = match to {
+            None => "the caller".to_owned(),
+            Some(t) if t.is_caller() => "the caller".to_owned(),
+            Some(t) => plain(&endpoint_shown(&body.model, t).unwrap_or_default()),
+        };
+        let mut tries: Vec<crate::facts::draw_model::transfers::Transfer> = Vec::new();
+        for r in &recs {
+            let (Some(id), Some(place)) = (&r.effect, &r.source_place) else { continue };
+            if tries.iter().any(|t| t.proof.effects.contains(id)) { continue; }
+            tries.push(crate::facts::draw_model::transfers::Transfer {
+                at: id.occurrence.at, row, leg: Leg::default(), producer: None,
+                proof: crate::facts::draw_model::transfers::TransportProof { effects: vec![id.clone()], ..Default::default() },
+                local: place.local, column: String::new(),
+                source: source.clone(), source_phrase: PlacePhrase::plain(source.clone()),
+                destination: destination.clone(), destination_phrase: PlacePhrase::plain(destination.clone()),
+                how: if copy { "copy" } else { "move" }, reference: false, returned: to.is_none_or(Endpoint::is_caller),
+                source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
+                element_target: None, shared_ref_of: None,
+            });
+        }
+        out.push((ai, tries));
     }
-    // (S5: a drop it states is found by its token where it went.)
-    for id in &stated.ends { contract.transfer_home(id, homed.clone()); }
-    for arrow in &stated.results { result_homes.insert((body.function.body.index, arrow.clone()), homed.clone()); }
-    if matches!(stated.kind, "note:unreachable" | "note:loop" | "note:checked") {
-        contract.note_home(body.fn_line, stated.kind, homed.clone());
-    }
+    out
 }
 
-/// D46.4, D58.1: the censuses' record of a statement with no home: the
-/// census lists what it states, with why.
-fn record_no_home(contract: &mut contract::ContractState, body: &SingleBody, stated: &Stated, transfer: Option<&crate::facts::draw_model::transfers::Transfer>, line: usize, text: &str, why: &'static str) {
-    if !contract.enabled() { return; }
-    for transfer in transfer.into_iter().chain(&stated.tries) {
-        contract.transport_placed(body, transfer, contract::Placement::NoHome);
-    }
-    contract.no_home(body.fn_line, line, stated.kind, text, why);
-    for id in &stated.drops { contract.drop_has_no_home(id); }
-    for id in &stated.ends { contract.transfer_has_no_home(id); }
-    for arrow in &stated.results { contract.result_has_no_home(body.fn_line, arrow); }
-}
-
-/// D58.4: the censuses' record of a statement left out because the
-/// caller's mark `by` for its function's call already states it (the
-/// receipt of the returned value, the lend or the copy of the argument):
-/// `omitted:implied_by`, with that mark. What it states that `by` can't
-/// (a drop, a loan end, a call result) stays listed as `no_home`.
+/// S5e (D46.4, D58.4): a statement the drawing leaves out on purpose, with
+/// no home or implied by a caller's mark `by`, declared in the final SVG
+/// (`data-rv-unplaced` on the timeline, contract mode only): its body, its
+/// line, its note kind, why (or its nhprop class), the tags of what it
+/// states (`Unplaced::tokens`), the implying mark and its text. The
+/// contract check reads the declaration there (`homes_from_svg`); where a
+/// statement went is no record: the check finds its tags.
 #[allow(clippy::too_many_arguments)]
-fn record_implied(contract: &mut contract::ContractState, body: &SingleBody, stated: &Stated, transfer: Option<&crate::facts::draw_model::transfers::Transfer>, line: usize, text: &str,
-    class: &'static str, by: &contract::Home) {
-    if !contract.enabled() { return; }
-    for transfer in transfer.into_iter().chain(&stated.tries) {
-        contract.transport_placed(body, transfer, contract::Placement::Implied(by.clone()));
-    }
-    contract.implied(body.fn_line, line, stated.kind, class, text, stated.wild.map(|(position, _)| format!("wild:{position}")), by.clone());
-    for id in &stated.drops { contract.drop_has_no_home(id); }
-    for id in &stated.ends { contract.transfer_has_no_home(id); }
-    for arrow in &stated.results { contract.result_has_no_home(body.fn_line, arrow); }
+fn declare_unplaced(decl: &mut Vec<String>, body: &SingleBody, kind: &str, line: usize, html: &str, tokens: &[String], why: &str, by: Option<&contract::Home>) {
+    let enc = |s: &str| s.replace('%', "%25").replace(' ', "%20").replace(',', "%2C").replace(';', "%3B").replace('|', "%7C").replace('"', "%22")
+        .replace('&', "%26").replace('<', "%3C").replace('>', "%3E").replace('\'', "%27").replace('\n', "%0A");
+    let tokens = tokens.iter().map(|t| enc(t)).collect::<Vec<_>>().join(",");
+    let (elem, var, by_line, at, inside) = by.map_or(Default::default(), |h| (h.elem.to_owned(), h.var.clone(), h.line.to_string(),
+        h.at.map(|a| a.to_string()).unwrap_or_default(), h.inside.clone().unwrap_or_default()));
+    let fields = [if by.is_some() { "implied" } else { "nohome" }.to_owned(), body.function.body.index.as_u32().to_string(), line.to_string(),
+        kind.to_owned(), why.to_owned(), tokens, elem, var, by_line, at, inside, contract::plain_text(html)];
+    decl.push(fields.iter().enumerate().map(|(i, f)| if i == 5 { f.clone() } else { enc(f) }).collect::<Vec<_>>().join(";"));
+}
+
+/// `declare_unplaced` for an `Unplaced` statement with no home, with why.
+fn declare(decl: &mut Vec<String>, enabled: bool, u: &Unplaced, why: &str) {
+    if enabled { declare_unplaced(decl, u.body, u.stated.kind, u.line, &u.text, &u.tokens, why, None); }
+}
+
+/// `declare_unplaced` for an `Unplaced` statement left out, implied by the
+/// caller's mark `by` (D58.4), with its nhprop class.
+fn declare_implied(decl: &mut Vec<String>, enabled: bool, u: &Unplaced, class: &str, by: &contract::Home) {
+    if enabled { declare_unplaced(decl, u.body, u.stated.kind, u.line, &u.text, &u.tokens, class, Some(by)); }
 }
 
 /// D43/D46: a call's result passed straight into another call whose mark
@@ -7045,7 +7088,6 @@ fn model_arrow_events(
                 }
                 if contract.enabled() && !call_to_call {
                     let (f, t) = ev.endpoints();
-                    let line = vd.svg_rows().panel_line(SvgRow(r)).0;
                     // (S5d: the arrow's contract handle, `data-rv-mark`.)
                     let handle = contract::MarkHandle::Arrow { body: body.function.body.index.as_u32(),
                         arrow: match body.model.arrows.iter().position(|a| std::ptr::eq(a, arrow)) {
@@ -7056,7 +7098,6 @@ fn model_arrow_events(
                         rec: rec.and_then(|r| body.model.arrow_records.iter().position(|o| std::ptr::eq(o, r))),
                         from: contract_from.clone().unwrap_or_else(|| f.name().to_string()), to: t.name().to_string(), copied };
                     if let Some(identity) = identities.get_mut(&id) { identity.push_str(&rv_attrs::identity_attrs(&[("mark", handle.token())])); }
-                    if staged_row.is_some() { for id in recs.iter().filter_map(|r| r.effect.as_ref()) { contract.drawn_line(id, line); } }
                     drawn.insert(arrow.clone());
                     if matches!(arrow, Arrow::Release { .. }) { drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
                 }
@@ -7316,8 +7357,7 @@ fn model_arrow_events(
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
 /// statement has its home (D46): a receipt, a drop or a call's result
 /// stated away from its own mark is checked where it went.
-fn run_censuses(contract: &mut contract::ContractState, bodies: &[SingleBody], vd: &VisualizationData, census: &[(rustc_hir::def_id::DefIndex, BTreeSet<Arrow>, BTreeMap<Arrow, &'static str>)],
-    result_homes: &BTreeMap<(rustc_hir::def_id::DefIndex, Arrow), contract::Home>) {
+fn run_censuses(contract: &mut contract::ContractState, bodies: &[SingleBody], vd: &VisualizationData, census: &[(rustc_hir::def_id::DefIndex, BTreeSet<Arrow>, BTreeMap<Arrow, &'static str>)]) {
     // (Source rows as the code panel numbers them, as marks are.)
     let panel = |line: usize| vd.svg_rows().panel_line_of(ModelRow(line)).map(|line| line.0);
     let columns = BodyColumns::from_registration(vd);
@@ -7327,8 +7367,8 @@ fn run_censuses(contract: &mut contract::ContractState, bodies: &[SingleBody], v
         // `// rustviz: skip` leaves: its transfers have no mark to state them.)
         let undrawn = |id: &PlaceId| body.model.place_at(id).is_some_and(|p| !p.locals.iter().any(|l| body.try_payloads.contains_key(l)))
             && columns.column_for_place(body.function.body, id).is_none();
-        let homes: BTreeMap<&Arrow, &contract::Home> = result_homes.iter().filter(|((b, _), _)| b == index).map(|((_, a), h)| (a, h)).collect();
-        contract.transfers(body, &vd.state_table, drawn, skipped, &panel, &undrawn, &homes);
+        contract.stores(body, &panel);
+        contract.transfers(body, &vd.state_table, drawn, skipped, &panel, &undrawn);
         contract.body_census(body, &vd.state_table, &panel);
     }
 }
@@ -10120,9 +10160,11 @@ fn append_drop_note_meta(dots: &mut [SingleDot], index: usize, text: &str, ident
     let tokens: Vec<String> = if contract_mode() { identity.effects.iter().map(crate::facts::draw_model::sites::effect_stmt).collect() } else { Vec::new() };
     for d in dots.iter_mut().filter(|d| (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y) == key) {
         match d.lines.iter().enumerate().position(|(i, line)| rendered_line(line, d.metas.get(i).unwrap_or(&LineMeta::default())) == want) {
-            Some(i) => if !tokens.is_empty() {
+            // (S5e: a line of the same words states this one's tags too.)
+            Some(i) => if !tokens.is_empty() || !meta.tokens.is_empty() {
                 if d.metas.len() <= i { d.metas.resize(i + 1, LineMeta::default()); }
                 absorb_tokens(&mut d.metas[i].tokens, &tokens);
+                absorb_tokens(&mut d.metas[i].tokens, &meta.tokens);
             },
             None => {
                 let mut meta = meta.clone();
@@ -19787,7 +19829,7 @@ fn render_with(
             let (lines, keys): (Vec<_>, Vec<_>) = lk.into_iter().unzip();
             let Some((r, row_y)) = y_of(row) else { continue };
             // (S5d: the dot's contract handle, `data-rv-mark`.)
-            let contract_mark = recording.then(|| contract::MarkHandle::Dot { body: body_ix, hash, leg: leg.clone(), row, scope_note: false,
+            let contract_mark = recording.then(|| contract::MarkHandle::Dot { body: body_ix, hash, leg: leg.clone(), row,
                 members: members.get(&(leg.clone(), row)).into_iter().flatten()
                     .filter_map(|b| place.boundaries.iter().position(|o| std::ptr::eq(o, *b)).map(|i| (false, i))
                         .or_else(|| parts.iter().position(|(o, _)| std::ptr::eq(o, *b)).map(|j| (true, j)))).collect(),
@@ -19875,7 +19917,6 @@ fn render_with(
     // ƒ there carries, for homes once every body's marks are placed.
     let mut unplaced: Vec<Unplaced> = Vec::new();
     // (RV3_CONTRACT: where each such call result went.)
-    let mut result_homes: BTreeMap<(rustc_hir::def_id::DefIndex, Arrow), contract::Home> = BTreeMap::new();
     // A temporary has a MIR identity but usually no displayed column (D7).
     // G4 permits its destructor on a neighbouring mark at the fact's row.
     // If the row has no dot, give the statement its own note in the margin;
@@ -20012,14 +20053,13 @@ fn render_with(
             let line_key = end.effect_locations.iter().map(|&at| { let (x, y) = body.model.exec_key(at); (x, y, 2) }).min();
             let end = original;
             if let Some(index) = dot {
+                // (S5e: the note states the binding's scope end on this dot:
+                // its statement carries the binding's `scope:<local>` tag,
+                // which the contract check reads on the dot, `marks_from_svg`.)
+                let mut line_meta = line_meta;
+                if rctx.contract.enabled() { absorb_tokens(&mut line_meta.tokens, &[contract::scope_stmt(body.function.body.index.as_u32(), *local)]); }
                 append_drop_note_meta(&mut pending_dots, index, &text, &identity, line_key, line_meta);
                 for (empty, emeta) in empties { append_drop_note_meta(&mut pending_dots, index, &empty, &identity, line_key, emeta); }
-                // (S5d: each coincident copy the note reached states the
-                // binding's scope end: its contract handle says so.)
-                let key = { let d = &pending_dots[index]; (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y) };
-                for c in pending_dots.iter_mut().filter(|c| (c.body, c.locals.clone(), c.hash, c.row, c.x, c.y) == key) {
-                    if let Some(contract::MarkHandle::Dot { scope_note, .. }) = &mut c.contract_mark { *scope_note = true; }
-                }
                 let d = &pending_dots[index];
                 scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(d.row)).0, None));
             } else {
@@ -20344,7 +20384,8 @@ fn render_with(
             let line = |d: &SingleDot| svg_rows.model_row(SvgRow(d.row)).0;
             if pending_dots.iter().any(|d| d.body == body.function.body.index && (lp.head..=lp.end).contains(&line(d))) { continue; }
             if !body.dead_regions.iter().any(|r| lp.head <= r.rows.0 && r.rows.1 <= lp.end) {
-                rctx.contract.loop_draws_nothing(body.fn_line, lp.head);
+                // (S5e: the contract check finds it draws nothing in the
+                // final SVG, `homes_from_svg`.)
                 continue;
             }
             let text = if lp.at_most_once && lp.always_enters {
@@ -20425,12 +20466,7 @@ fn render_with(
             // width of …", where the first hop already says it: "Copy from
             // size to field width of …", or, into a `for` loop, size's own
             // move or copy into the loop's iterator.)
-            if let Some(taken) = transfer.source.strip_prefix("the value previously taken from ").filter(|_| matches!(transfer.how, "return" | "argument")) {
-                let first_hop = body.model.transfers.iter().any(|t| matches!(t.how, "copy" | "move") && t.source == taken && t.destination == transfer.destination)
-                    || transfer.destination == "the `for` loop" && body.model.arrow_records.iter().any(|r| r.protocol == Some("for-loop")
-                        && matches!(&r.arrow, Arrow::Move { from, to, row } | Arrow::Copy { from, to, row } if body.model.endpoint_wording(from) == taken && to.is_call() && *row == transfer.row));
-                if first_hop { continue; }
-            }
+            if transport_restated(body, transfer) { continue; }
             let with_occ = |text: String, mut meta: LineMeta| -> (String, LineMeta) {
                 match transfer.occurrence {
                     Some((line, col)) => {
@@ -20447,6 +20483,7 @@ fn render_with(
             let (text, tmeta) = transfer_title_meta(body, transfer, &transfer.leg, None);
             // (A same-row occurrence among several is said where it is.)
             let (text, tmeta) = with_occ(text, tmeta);
+            let transfer_index = index;
             let targets: Vec<_> = pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index
                 && d.locals.contains(&transfer.local) && d.var == transfer.column && d.at.contains(&transfer.at))
                 .map(|(i, _)| i).collect();
@@ -20457,6 +20494,9 @@ fn render_with(
             if targets.is_empty() {
                 let mut clause = MarginClause::new(MarginKind::Transfer, text).with_meta(tmeta);
                 clause.transfer = Some(index);
+                // (S5e: its tag, kept when a clause of the same words absorbs
+                // it, `merge_from`.)
+                if rctx.contract.enabled() { absorb_tokens(&mut clause.meta.tokens, &[contract::transport_stmt(body, transfer_index)]); }
                 margin.entry(transfer.row).or_default().push((transfer.destination.clone(), vec![clause], identity));
             } else {
                 for index in targets {
@@ -20467,20 +20507,20 @@ fn render_with(
                             let (et, em) = transfer_title_meta(body, transfer, &transfer.leg, Some(cond));
                             with_occ(et, em)
                         });
+                    // (S5e: the clause carries the transport's tag, for the
+                    // contract check wherever it goes.)
+                    let mut dmeta = dmeta;
+                    if rctx.contract.enabled() { absorb_tokens(&mut dmeta.tokens, &[contract::transport_stmt(body, transfer_index)]); }
                     append_drop_note_meta(&mut pending_dots, index, &dtext, &identity, Some({ let (x, y) = body.model.exec_key(transfer.at); (x, y, 0) }), dmeta);
                     carried_receipt_gives_value(&mut pending_dots[index], transfer);
-                    if rctx.contract.enabled() {
-                        let dot = &pending_dots[index];
-                        let line = svg_rows.panel_line(SvgRow(dot.row)).0;
-                        rctx.contract.transport(body, transfer, Some((&dot.var, line, Some(dot.hash), &dot.events)));
-                    }
                 }
             }
         }
         // tr3 (D22): a `?`'s success value moved or copied on (`take(s,
         // bar()?)`, `return c()?`) is said on the `?`'s note, as the
         // construct written: never the desugaring's binding (`val`).
-        for arrow in &body.model.arrows {
+        let try_by_arrow = if rctx.contract.enabled() { try_transports_by_arrow(body) } else { Vec::new() };
+        for (arrow_index, arrow) in body.model.arrows.iter().enumerate() {
             let (to, row, copy): (Option<&Endpoint>, usize, bool) = match arrow {
                 Arrow::Move { to, row, .. } => (Some(to), *row, false),
                 Arrow::Copy { to, row, .. } => (Some(to), *row, true),
@@ -20518,30 +20558,9 @@ fn render_with(
             };
             let mut clause = MarginClause::new(MarginKind::Drop, text);
             // (The census's transfer of that value into the call or to
-            // the caller, by its fact effects: stated where this goes.)
-            if rctx.contract.enabled() {
-                let plain = |s: &str| crate::expr_visitor_utils::display_text(s);
-                let source = if *payload == "value" { format!("the value it takes out of {}", plain(written)) } else { format!("the {payload} of {}", plain(written)) };
-                let destination = match to {
-                    None => "the caller".to_owned(),
-                    Some(t) if t.is_caller() => "the caller".to_owned(),
-                    Some(t) => plain(&endpoint_shown(&body.model, t).unwrap_or_default()),
-                };
-                for r in &recs {
-                    let (Some(id), Some(place)) = (&r.effect, &r.source_place) else { continue };
-                    if clause.tries.iter().any(|t| t.proof.effects.contains(id)) { continue; }
-                    clause.tries.push(crate::facts::draw_model::transfers::Transfer {
-                        at: id.occurrence.at, row, leg: Leg::default(), producer: None,
-                        proof: crate::facts::draw_model::transfers::TransportProof { effects: vec![id.clone()], ..Default::default() },
-                        local: place.local, column: String::new(),
-                        source: source.clone(), source_phrase: PlacePhrase::plain(source.clone()),
-                        destination: destination.clone(), destination_phrase: PlacePhrase::plain(destination.clone()),
-                        how: if copy { "copy" } else { "move" }, reference: false, returned: to.is_none_or(Endpoint::is_caller),
-                        source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                        element_target: None, shared_ref_of: None,
-                    });
-                }
-            }
+            // the caller, by its fact effects: stated where this goes,
+            // `try_transports`.)
+            if let Some((_, tries)) = try_by_arrow.iter().find(|(i, _)| *i == arrow_index) { clause.tries = tries.clone(); }
             margin.entry(row).or_default().push(("the `?` operator".to_owned(), vec![clause], identity));
         }
         // F8 (cn2, D46.3): a closure body with no panel states its drops on
@@ -20625,7 +20644,6 @@ fn render_with(
                 merged.extend(&identity);
             }
             let Some((display_row, y)) = y_of(row) else {
-                if rctx.contract.enabled() { for (_, (_, transfers, _)) in grouped { for index in transfers { rctx.contract.transport(body, &body.model.transfers[index], None); } } }
                 continue;
             };
             // Preserve the existing presentation order at the output boundary;
@@ -20664,8 +20682,18 @@ fn render_with(
                     // it is appended to tags it with that dot's effects.)
                     let wild_tokens: Vec<String> = if rctx.contract.enabled() { clause.wild.iter().map(|(p, _)| crate::facts::draw_model::sites::body_stmt(ix.as_u32(), &format!("wild:{p}"))).collect() } else { Vec::new() };
                     // (And the drops and loan ends it states, wherever it goes.)
+                    // (S5e: and a transport's, a `?` value's and a call result's
+                    // tags, and a note's for its line: the census finds the
+                    // statement by them wherever it went.)
                     let stated_tokens: Vec<String> = if rctx.contract.enabled() {
-                        clause.drops.iter().chain(&clause.ends).map(crate::facts::draw_model::sites::effect_stmt).chain(wild_tokens.iter().cloned()).collect()
+                        let note = matches!(clause.kind, MarginKind::Unreachable | MarginKind::Loop | MarginKind::Checked)
+                            .then(|| contract::note_stmt(ix.as_u32(), clause.kind.as_str(), line));
+                        clause.drops.iter().chain(&clause.ends)
+                            .map(crate::facts::draw_model::sites::effect_stmt).chain(wild_tokens.iter().cloned())
+                            .chain(clause.tries.iter().flat_map(|t| t.proof.effects.first()).map(|id| contract::try_stmt(body, id)))
+                            .chain(clause.transfer.map(|t| contract::transport_stmt(body, t)))
+                            .chain(clause.results.iter().filter_map(|a| contract::result_stmt(body, a)))
+                            .chain(note).chain(clause.meta.tokens.iter().cloned()).collect()
                     } else { Vec::new() };
                     let home_tokens: Vec<String> = if rctx.contract.enabled() {
                         let mut t: Vec<String> = identity.effects.iter().map(crate::facts::draw_model::sites::effect_stmt).collect();
@@ -21011,9 +21039,7 @@ fn render_with(
                     let stated = Stated {
                         kind: clause.kind.as_str(),
                         drops: clause.drops.clone(),
-                        ends: clause.ends.clone(),
                         results: clause.results.clone(),
-                        tries: clause.tries.clone(),
                         wild: clause.wild,
                     };
                     // (The transport's receipt is on the mark that states
@@ -21037,10 +21063,9 @@ fn render_with(
                             });
                             continue;
                         }
-                        if rctx.contract.enabled() { if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { rctx.contract.transport(body, transfer, None); } }
                         continue;
                     };
-                    record_home(&mut rctx.contract, body, &stated, transfer.map(|t| &body.model.transfers[t]), &homed, &mut result_homes);
+                    let _ = homed;
                 }
             }
         }
@@ -21063,7 +21088,6 @@ fn render_with(
     for u in unplaced {
         let ix = u.body.function.body.index;
         let line_of_row = |display_row: usize| svg_rows.panel_line(SvgRow(display_row)).0;
-        let transfer = u.transfer.map(|t| &u.body.model.transfers[t]);
         let class = no_home_class(u.body, &u.stated, u.transfer);
         let name = u.body.label.trim_matches('`').to_owned();
         // (The function's calls in this crate, by MIR location, and each
@@ -21086,10 +21110,10 @@ fn render_with(
         let called = bodies.iter().any(|b| b.local_calls.iter().any(|(_, _, callee)| *callee == u.body.function.body));
         if class.implied() {
             match calls.first() {
-                Some((_, by)) => record_implied(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text, class.code(), by),
-                None if called => record_no_home(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text,
+                Some((_, by)) => declare_implied(&mut rctx.unplaced, rctx.contract.enabled(), &u, class.code(), by),
+                None if called => declare(&mut rctx.unplaced, rctx.contract.enabled(), &u,
                     "the caller's mark for the call would imply it (D58.4), but no call of its function has a mark in its caller: no ƒ and no dot of the call (D46.4's correction: no new ƒ)"),
-                None => record_no_home(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text,
+                None => declare(&mut rctx.unplaced, rctx.contract.enabled(), &u,
                     "the caller's mark for the call would imply it (D58.4), but no function in this crate calls it (`main`, a function only called through a pointer or by the standard library, or one never called)"),
             }
             continue;
@@ -21100,7 +21124,7 @@ fn render_with(
             } else {
                 "D58.4 homes no statement of this class (only an owned argument of a `_` parameter, code that never runs, a reference to a static returned, an element of a returned `vec!`, a temporary's drop, and a call result passed to another call)"
             };
-            record_no_home(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text, why);
+            declare(&mut rctx.unplaced, rctx.contract.enabled(), &u, why);
             continue;
         }
         // (A temporary's drop: on its operands' columns, its path named.)
@@ -21112,15 +21136,14 @@ fn render_with(
             let locals: BTreeSet<rustc_middle::mir::Local> = records.iter()
                 .flat_map(|d| u.body.temp_operands.get(&d.place.local).into_iter().flatten().copied()).collect();
             if locals.is_empty() {
-                record_no_home(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text, "a temporary's drop, none of whose operands is a variable RustViz draws (a call's result, a constant)");
+                declare(&mut rctx.unplaced, rctx.contract.enabled(), &u, "a temporary's drop, none of whose operands is a variable RustViz draws (a call's result, a constant)");
                 continue;
             }
             if let Some(rest) = u.on_this_path_body.as_deref() {
                 let words: BTreeSet<Option<String>> = records.iter().map(|d| u.body.temp_drop_paths.get(&d.id.occurrence.at).cloned().flatten()).collect();
                 let words: Vec<Option<String>> = words.into_iter().collect();
                 let [Some(words)] = words.as_slice() else {
-                    record_no_home(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text,
-                        "a temporary's drop on paths no branch the student wrote names: \"On this path\" would read as another mark's path (G3)");
+                    declare(&mut rctx.unplaced, rctx.contract.enabled(), &u, "a temporary's drop on paths no branch the student wrote names: \"On this path\" would read as another mark's path (G3)");
                     continue;
                 };
                 text = if words.is_empty() { upper_first(rest) } else { format!("{words}, {rest}") };
@@ -21172,12 +21195,11 @@ fn render_with(
             }
             None => None,
         };
-        if let Some(homed) = homed {
-            record_home(&mut rctx.contract, u.body, &u.stated, transfer, &homed, &mut result_homes);
+        if homed.is_some() {
             continue;
         }
         if operands.is_some() {
-            record_no_home(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text, "a temporary's drop, and no column of its operands has a mark in code that runs");
+            declare(&mut rctx.unplaced, rctx.contract.enabled(), &u, "a temporary's drop, and no column of its operands has a mark in code that runs");
             continue;
         }
         // (A function that draws nothing, no mark of code that runs: each
@@ -21197,8 +21219,7 @@ fn render_with(
             }
             homes.push(contract::Home { at: Some(u.line), inside: Some(name.clone()), ..home.clone() });
         }
-        if let Some(homed) = homes.first() {
-            record_home(&mut rctx.contract, u.body, &u.stated, transfer, homed, &mut result_homes);
+        if !homes.is_empty() {
             continue;
         }
         // (lfM, D62: code that never runs in a function that draws nothing
@@ -21231,8 +21252,7 @@ fn render_with(
                         None => entry.push((text, u.tokens.clone())),
                     }
                 }
-                let homed = contract::Home { elem: "header", var: crate::expr_visitor_utils::display_text(first), line: 0, at: Some(u.line), inside: None };
-                record_home(&mut rctx.contract, u.body, &u.stated, transfer, &homed, &mut result_homes);
+                let _ = first;
                 continue;
             }
         }
@@ -21241,7 +21261,7 @@ fn render_with(
         } else {
             "its function draws nothing, and no function in this crate calls it (`main`, a function only called through a pointer or by the standard library, or one never called)"
         };
-        record_no_home(&mut rctx.contract, u.body, &u.stated, transfer, u.line, &u.text, why);
+        declare(&mut rctx.unplaced, rctx.contract.enabled(), &u, why);
     }
     // agg2 (D82.2): what the code does to a `static`, which has no column:
     // on its row's mark (the leftmost), else the nearest mark of its
@@ -21600,7 +21620,7 @@ fn render_with(
             is_member: dot.is_member, drop: dot.drop, title, rv });
     }
     flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids);
-    if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &arrows.census, &result_homes); }
+    if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &arrows.census); }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and

@@ -417,6 +417,12 @@ pub(crate) fn render_svg(
     if !unreachable.is_empty() {
         tl_rv.push_str(&format!(" data-rv-unreachable-rows=\"{unreachable}\""));
     }
+    // S5e: what the drawing left out on purpose, for the contract check
+    // (`RV3_CONTRACT=1` only: nothing is declared otherwise).
+    let unplaced = std::mem::take(&mut ctx.unplaced);
+    if !unplaced.is_empty() {
+        tl_rv.push_str(&format!(" data-rv-unplaced=\"{}\"", unplaced.join(" ")));
+    }
 
     let code_panel_width = std::cmp::max(400, (max_x_space as i32) * 9 + 40);
     let mut svg_data = SvgData {

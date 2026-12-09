@@ -947,6 +947,16 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         }).filter(|t| !t.is_empty()).collect();
         (!texts.is_empty()).then(|| texts.join(" || "))
     };
+    // S5e: the final SVG's statements carrying any of `tags` (`data-rv-stmt`),
+    // wherever the drawing put them: where a statement went is found here,
+    // never taken from a renderer record.
+    let tagged_text = |tags: &[String]| -> Option<String> {
+        let mut seen = BTreeSet::new();
+        let texts: Vec<&str> = stmt_lines.iter().filter(|l| l.tokens.iter().any(|t| tags.contains(t)))
+            .map(|l| l.text.as_str()).filter(|t| seen.insert(*t)).collect();
+        (!texts.is_empty()).then(|| texts.join(" || "))
+    };
+    let tags_of = |v: &serde_json::Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect() };
     let records: Vec<&serde_json::Value> = contract["marks"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
     let mut by_key: HashMap<String, Vec<&serde_json::Value>> = HashMap::new();
     for r in &records {
@@ -1105,14 +1115,22 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // row, with the arrows at it and the stroke it starts, states it.
             // A target the renderer attached to an exact mark (kind, column
             // hash, event detail) is that mark alone, in one clause.
-            type Target<'c> = (String, usize, Vec<(String, String, String, Vec<String>)>, Option<&'c Vec<serde_json::Value>>, &'c serde_json::Value);
+            type Target<'c> = (String, usize, Vec<(String, String, String, Vec<String>)>, Option<&'c Vec<serde_json::Value>>, &'c serde_json::Value, Option<String>);
             let targets: Vec<Target> = c["targets"].as_array().into_iter().flatten()
                 .map(|t| (t["var"].as_str().unwrap_or("").to_owned(), t["line"].as_u64().map_or(line, |l| l as usize),
-                    t["facts"].as_array().into_iter().flatten().map(req_of).collect(), t["mark"].as_array(), &t["home"])).collect();
+                    t["facts"].as_array().into_iter().flatten().map(req_of).collect(), t["mark"].as_array(), &t["home"], t["stmt"].as_str().map(str::to_owned))).collect();
             let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
                 && r["line"].as_u64() == Some(m.line as u64));
             let mut stated_by = None;
-            for (target, at, facts, mark, home) in &targets {
+            for (target, at, facts, mark, home, stmt) in &targets {
+                // (S5e: a transport's or a call result's statement, by its
+                // tag, wherever the final SVG put it.)
+                if let Some(stmt) = stmt {
+                    if let Some(text) = tagged_text(std::slice::from_ref(stmt)) {
+                        if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by its tagged statement {stmt}")); }
+                    }
+                    continue;
+                }
                 // (D46: a statement stated away from its own mark, where it went.)
                 if let Some(text) = home_text(home) {
                     if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by its home {}@L{at}", home["elem"].as_str().unwrap_or(""))); }
@@ -1143,7 +1161,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                 if let Some(token) = c["token"].as_str() {
                     'carriers: for m in marks.iter().filter(|m| m.effects.iter().any(|e| e == token)).filter(in_body) {
                         let text = format!("{} || {}", m.text, neighbours(&m.var, m.line, false));
-                        for (_, _, facts, _, _) in &targets {
+                        for (_, _, facts, _, _, _) in &targets {
                             if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) {
                                 stated_by = Some(format!("stated by its effect's mark {}@L{}", m.var, m.line));
                                 break 'carriers;
@@ -1192,15 +1210,18 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // (D19: an operator's result is named by its expression, "the
             // result of s + "!"", not as returned by a call; D21: a macro
             // creates its value, "the value created by vec!".)
-            let d43 = |t: &str| (t.contains("returned by") || t.contains("result of") || from.ends_with('!') && t.contains("created by"))
+            // (S5e: read on the result's own tagged statement, which may say
+            // "The value f() returns is passed to g".)
+            let d43 = |t: &str| (t.contains("returned by") || t.contains("result of") || t.contains(" returns is passed to") || from.ends_with('!') && t.contains("created by"))
                 && names(t, &callee(from)) && names(t, &callee(to));
             if stated_by.is_none() && status.ends_with("not_drawn:call_to_call") {
                 stated_by = call_marks.iter().find(|(l, t)| *l == line && d43(t))
                     .map(|_| format!("stated by the call {to}@L{line} (D43)"));
             }
-            // (D46: with no receiving call's mark on its row, where it went.)
+            // (D46: with no receiving call's mark on its row, where it went:
+            // its own statement, by its tag.)
             if stated_by.is_none() && status.ends_with("not_drawn:call_to_call") {
-                stated_by = home_text(&c["home"]).filter(|t| d43(t)).map(|_| format!("stated by its home {}@L{line} (D46)", c["home"]["elem"].as_str().unwrap_or("")));
+                stated_by = tagged_text(&tags_of(&c["stmts"])).filter(|t| d43(t)).map(|_| format!("stated by its tagged statement@L{line} (D46)"));
             }
             // (D53: an unstated transfer of a listed limitation is reported
             // as that limitation, not as a missing statement.)
@@ -1305,11 +1326,16 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         // a temporary or a note), in this body.
         let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
             && r["line"].as_u64() == Some(m.line as u64));
-        let cands: Vec<&SvgMark> = marks.iter().filter(target).filter(|m| (var.is_empty() || m.var == var) && in_body(m)
-            && lines.iter().any(|&l| l >= m.line && l <= m.line_end.unwrap_or(m.line))).collect();
+        // (S5e: a transport, CENSUS.STORE, by its tagged statement alone,
+        // wherever the final SVG put it.)
+        let tags = tags_of(&c["stmts"]);
+        let cands: Vec<&SvgMark> = if rule == "CENSUS.STORE" && !tags.is_empty() { Vec::new() } else {
+            marks.iter().filter(target).filter(|m| (var.is_empty() || m.var == var) && in_body(m)
+                && lines.iter().any(|&l| l >= m.line && l <= m.line_end.unwrap_or(m.line))).collect() };
         let text = cands.iter().map(|m| m.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
-        // (D46: and where a statement with no mark of its own went.)
-        let text = match home_text(&c["home"]) { Some(home) => format!("{text} || {home}"), None => text };
+        // (D46: and where a statement with no mark of its own on those lines
+        // went, a note's included: by its tag.)
+        let text = match tagged_text(&tags) { Some(home) => format!("{text} || {home}"), None => text };
         let stated = states(&q.2, &q.3, &text);
         // (D46.4: a statement with no home, the `no_home` limitation.)
         let limitation = c["limitation"].as_str().filter(|_| !stated).map(|l| format!("limitation:{l}"));

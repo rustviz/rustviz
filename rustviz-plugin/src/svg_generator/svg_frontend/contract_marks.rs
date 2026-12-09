@@ -24,9 +24,9 @@ pub(crate) enum MarkHandle {
     /// boundaries it draws (`(false, i)`: `PlaceModel::boundaries[i]`;
     /// `(true, j)`: tr3's j-th transfer of a part drawn on the column,
     /// `part_transfer_boundaries`) and its MIR locations (`SingleDot::at`).
-    /// `scope_note`: a scope note was appended to it (the binding's scope
-    /// end, stated on this dot: it owes "goes out of scope").
-    Dot { body: u32, hash: u64, leg: Leg, row: usize, members: Vec<(bool, usize)>, at: Vec<Location>, scope_note: bool },
+    /// (S5e: a scope note appended to it is no flag here: the note's
+    /// statement carries the binding's `scope:<local>` tag.)
+    Dot { body: u32, hash: u64, leg: Leg, row: usize, members: Vec<(bool, usize)>, at: Vec<Location> },
     /// A stroke (a line, a branch line, a reference's bracket) of column
     /// `hash` on `leg` from model row `row` to `end`, in the model's
     /// permission `state` (none: its cell's), or an inactive arm's lane,
@@ -118,8 +118,8 @@ impl MarkHandle {
     /// The handle's `data-rv-mark` token.
     pub(crate) fn token(&self) -> String {
         let fields: Vec<(&str, String)> = match self {
-            Self::Dot { body, hash, leg, row, members, at, scope_note } => vec![("k", "dot".into()), ("b", body.to_string()), ("h", hash.to_string()),
-                ("g", leg_str(leg)), ("r", row.to_string()), ("m", list(members, |(part, i)| if *part { format!("p{i}") } else { i.to_string() })), ("at", list(at, loc_str)), ("s", if *scope_note { "1" } else { "0" }.into())],
+            Self::Dot { body, hash, leg, row, members, at } => vec![("k", "dot".into()), ("b", body.to_string()), ("h", hash.to_string()),
+                ("g", leg_str(leg)), ("r", row.to_string()), ("m", list(members, |(part, i)| if *part { format!("p{i}") } else { i.to_string() })), ("at", list(at, loc_str))],
             Self::Stroke { body, hash, leg, row, end, state, inactive } => {
                 let mut v = vec![("k", "stroke".into()), ("b", body.to_string()), ("h", hash.to_string()), ("g", leg_str(leg)),
                     ("r", row.to_string()), ("e", end.to_string())];
@@ -152,7 +152,7 @@ impl MarkHandle {
             "dot" => Self::Dot { body, hash: num("h")?, leg: parse_leg(&get("g")?)?, row: num("r")? as usize,
                 members: get("m")?.split(',').filter(|s| !s.is_empty()).map(|s| match s.strip_prefix('p') {
                     Some(j) => j.parse().ok().map(|j| (true, j)), None => s.parse().ok().map(|i| (false, i)) }).collect::<Option<_>>()?,
-                at: get("at")?.split(',').filter(|s| !s.is_empty()).map(parse_loc).collect::<Option<_>>()?, scope_note: get("s").as_deref() == Some("1") },
+                at: get("at")?.split(',').filter(|s| !s.is_empty()).map(parse_loc).collect::<Option<_>>()? },
             "stroke" => Self::Stroke { body, hash: num("h")?, leg: parse_leg(&get("g")?)?, row: num("r")? as usize, end: num("e")? as usize,
                 state: match get("p") { Some(p) => Some(parse_perm(&p)?), None => None }, inactive: get("i") },
             "stop" => Self::Stop { body, hash: num("h")? },
@@ -225,6 +225,10 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
     // (One record per handle per mark: an arrow or a stroke is drawn as
     // several elements, each carrying the handle.)
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    // (S5e: where the final SVG draws each body's dots and each model
+    // arrow, for `homes_from_svg`.)
+    let mut dot_lines: BTreeSet<(u32, usize)> = BTreeSet::new();
+    let mut arrow_lines: Vec<(u32, usize, usize)> = Vec::new();
     for el in marked_elements(svg) {
         let line: usize = el.get("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0);
         let line_end: usize = el.get("data-rv-line-end").and_then(|l| l.parse().ok()).unwrap_or(line);
@@ -254,6 +258,11 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
             }
             let body_ix = match &handle { MarkHandle::Dot { body, .. } | MarkHandle::Stroke { body, .. } | MarkHandle::Stop { body, .. }
                 | MarkHandle::Arrow { body, .. } | MarkHandle::Param { body, .. } | MarkHandle::Note { body } => *body };
+            match &handle {
+                MarkHandle::Dot { .. } | MarkHandle::Note { .. } => { dot_lines.insert((body_ix, line)); }
+                MarkHandle::Arrow { arrow: ArrowRef::Model(i), .. } => arrow_lines.push((body_ix, *i, line)),
+                _ => {}
+            }
             let Some(body) = bodies.iter().find(|b| b.function.body.index.as_u32() == body_ix) else { unresolved.push(format!("no_body:{token}")); continue };
             // The column a dot, a stroke or a stop bar is on, as the
             // renderer registered it (`render_with`).
@@ -266,7 +275,7 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                 stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(),
                 cols: &body_cols, stated_cleanup: &stated_cleanup, stated_staged: &stated_staged, part: Default::default() } } }
             match handle {
-                MarkHandle::Dot { hash, leg, row, members, at, scope_note, .. } => {
+                MarkHandle::Dot { body: body_u32, hash, leg, row, members, at } => {
                     let Some((rap, place)) = column(hash) else { unresolved.push(format!("no_column:{token}")); continue };
                     let ctx = ctx!(&rap, place);
                     let parts = if members.iter().any(|(part, _)| *part) {
@@ -278,8 +287,18 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                         .filter(|e| !e.is_empty() && !matches!(*e, "runs_no_further" | "exits_only")).collect();
                     let at: BTreeSet<Location> = at.into_iter().collect();
                     self.dot(&ctx, &leg, row, line, hash, &events, &at, &members);
-                    // (A scope note appended to it states the binding's scope end.)
-                    if scope_note { if let Some(m) = self.out.marks.last_mut() { scope_end_owed(m); } }
+                    // (S5e: what its statements carry, `data-rv-stmt`. A scope
+                    // note on it, tagged `scope:<local>` with a local of its
+                    // column, states the binding's scope end: it owes "goes
+                    // out of scope". A transport's statement on it, tagged
+                    // `transport:<i>`, owes the transport's clause on it.)
+                    let tags = stmt_tags(el.get("data-rv-stmt").unwrap_or(""));
+                    let scope_note = place.locals.iter().any(|l| tags.contains(&scope_stmt(body_u32, *l)));
+                    let carried: Vec<Req> = all_transports(body).into_iter().filter(|(t, x)| tags.contains(t) && transport_runs(body, x)).map(|(_, t)| transport_req(body, &t)).collect();
+                    if let Some(m) = self.out.marks.last_mut() {
+                        if scope_note { scope_end_owed(m); }
+                        for q in carried { if !m.required.contains(&q) { m.required.push(q); } }
+                    }
                 }
                 MarkHandle::Stroke { hash, leg, row, end, state, inactive, .. } => {
                     let Some((rap, place)) = column(hash) else { unresolved.push(format!("no_column:{token}")); continue };
@@ -312,15 +331,6 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
         shown.extend((first..self.out.marks.len()).map(|i| (i, key.clone())));
     }
     self.out.unresolved_marks.extend(unresolved);
-    // (A transport the renderer attached to its exact carrying mark,
-    // `transport_census`: owed by that mark.)
-    for (fn_line, var, line, hash, detail, note, required) in self.out.carrying.clone() {
-        if note.is_some() { continue; }
-        if let Some(mark) = self.out.marks.iter_mut().find(|m| m.fn_line == fn_line && m.var == var && m.line == line
-            && m.hash == hash && m.detail == detail && m.elem == rv_attrs::DOT) {
-            if !mark.required.contains(&required) { mark.required.push(required); }
-        }
-    }
     let new = std::mem::take(&mut self.out.marks);
     // (D53: a whole parameter's arrival is drawn where the final SVG has its
     // arrow from the caller; else its entry dot's sentences state it.)
@@ -339,6 +349,7 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
     let mut new = new;
     for (i, key) in shown { if let Some(m) = new.get_mut(i) { key.apply(m); } }
     self.out.marks = new;
+    self.homes_from_svg(svg, bodies, &dot_lines, &arrow_lines);
 }
 }
 
@@ -387,3 +398,165 @@ fn scope_end_owed(m: &mut Mark) {
     m.forbidden.retain(|q| !(q.rule == "DROP.F2" && q.fact == "out_of_scope"));
 }
 
+
+/// S5e: the statement tags an element's `data-rv-stmt` carries (as written
+/// in the SVG: entities, then each segment's percent-encoded tokens).
+fn stmt_tags(attr: &str) -> BTreeSet<String> {
+    unescape(attr).split(' ').filter_map(|seg| seg.split(';').next())
+        .flat_map(|tokens| tokens.split(',')).filter(|t| !t.is_empty()).map(seg_decode).collect()
+}
+
+/// A `data-rv-stmt` or `data-rv-unplaced` field, percent-decoded.
+fn seg_decode(field: &str) -> String {
+    field.replace("%20", " ").replace("%2C", ",").replace("%3B", ";").replace("%7C", "|").replace("%22", "\"").replace("%26", "&")
+        .replace("%3C", "<").replace("%3E", ">").replace("%27", "'").replace("%0A", "\n").replace("%25", "%")
+}
+
+/// Every value of attribute `name` in `svg`, as written.
+fn attr_values<'s>(svg: &'s str, name: &str) -> Vec<&'s str> {
+    let key = format!(" {name}=\"");
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = svg[from..].find(&key).map(|i| from + i + key.len()) {
+        let Some(len) = svg[i..].find('"') else { break };
+        out.push(&svg[i..i + len]);
+        from = i + len;
+    }
+    out
+}
+
+/// One statement the final SVG declares unplaced (`data-rv-unplaced`,
+/// `single::declare_unplaced`): left out as implied by a caller's mark
+/// (`by`), or with no home.
+struct Unplaced { body: u32, line: usize, kind: String, why: String, tokens: Vec<String>, by: Option<Home>, text: String }
+
+fn parse_unplaced(entry: &str) -> Option<Unplaced> {
+    let f: Vec<String> = entry.split(';').map(seg_decode).collect();
+    let [mode, body, line, kind, why, tokens, elem, var, by_line, at, inside, text] = f.as_slice() else { return None };
+    let elem: &'static str = match elem.as_str() { "dot" => "dot", "fn" => "fn", "line" => "line", "header" => "header", "call" => "call", _ => "" };
+    let by = (mode == "implied").then(|| Home { elem, var: var.clone(), line: by_line.parse().unwrap_or(0),
+        at: at.parse().ok(), inside: (!inside.is_empty()).then(|| inside.clone()) });
+    Some(Unplaced { body: body.parse().ok()?, line: line.parse().ok()?, kind: kind.clone(), why: why.clone(),
+        tokens: tokens.split(',').filter(|t| !t.is_empty()).map(seg_decode).collect(), by, text: text.clone() })
+}
+
+impl ContractState {
+/// S5e: where each census item's statement went, read from the final SVG
+/// alone (was the renderer's home and no-home records). A statement is
+/// found by its tag (`data-rv-stmt`), by the checker; this pass reads what
+/// the SVG declares it left out on purpose (`data-rv-unplaced` on the
+/// timeline: a statement with no home, D46.4, or one a caller's mark
+/// implies, D58.4) and where it draws each body's dots and arrows:
+/// - a drop, a loan end or a call result whose statement is declared
+///   unplaced is the `no_home` limitation;
+/// - a transport so declared: `no_home`, or `omitted:implied_by` its mark;
+///   a transfer or a call result folded only into such transports reads as
+///   it did with none placed (`fallback`, the producer's targets dropped);
+/// - a `_` parameter's arrival: likewise, by its `wild:<position>` tag;
+/// - a note no statement of which is in the SVG: `no_home` where declared,
+///   and a loop's D58.4 and vfix8 exemptions by the dots the SVG draws;
+/// - a drawn transfer: the line its arrow is drawn on.
+fn homes_from_svg(&mut self, svg: &str, bodies: &[SingleBody], dot_lines: &BTreeSet<(u32, usize)>, arrow_lines: &[(u32, usize, usize)]) {
+    let present: BTreeSet<String> = attr_values(svg, "data-rv-stmt").into_iter().flat_map(stmt_tags).collect();
+    let unplaced: Vec<Unplaced> = attr_values(svg, "data-rv-unplaced").into_iter()
+        .flat_map(|v| unescape(v).split(' ').filter(|e| !e.is_empty()).filter_map(parse_unplaced).collect::<Vec<_>>()).collect();
+    let fn_line = |b: u32| bodies.iter().find(|x| x.function.body.index.as_u32() == b).map_or(0, |x| x.fn_line);
+    let mut no_home: BTreeSet<&String> = BTreeSet::new();
+    let mut implied: BTreeMap<&String, &Home> = BTreeMap::new();
+    for u in &unplaced {
+        match &u.by {
+            Some(by) => {
+                let token = u.tokens.iter().find_map(|t| t.split_once('#').map(|(_, t)| t).filter(|t| t.starts_with("wild:"))).map(str::to_owned);
+                self.out.implied.push(Implied { fn_line: fn_line(u.body), line: u.line, kind: u.kind.clone(), class: u.why.clone(), text: u.text.clone(), token, by: by.clone() });
+                for t in &u.tokens { implied.entry(t).or_insert(by); }
+            }
+            None => {
+                self.out.no_homes.push(NoHome { fn_line: fn_line(u.body), line: u.line, kind: u.kind.clone(), text: u.text.clone(), why: u.why.clone() });
+                no_home.extend(&u.tokens);
+            }
+        }
+    }
+    let unplaced_tag = |t: &String| no_home.contains(t) || implied.contains_key(t);
+    self.out.unplaced_tags.extend(no_home.iter().map(|t| (*t).clone()).chain(implied.keys().map(|t| (*t).clone())));
+    let census = std::mem::take(&mut self.out.census);
+    let mut out = Vec::with_capacity(census.len());
+    for mut c in census {
+        let stmt = c.stmt.clone().unwrap_or_default();
+        match c.rule {
+            // (D46.4: an implied statement's drop has no home either.)
+            "CENSUS.DROP" if unplaced_tag(&stmt) && c.limitation.is_none() => c.limitation = Some("no_home"),
+            "CENSUS.TRANSFER" => {
+                // (A transfer folded only into transports none of which was
+                // placed reads as it did with none.)
+                if let Some(fallback) = c.fallback.take() {
+                    let tags: Vec<&String> = c.targets.iter().filter_map(|t| t.stmt.as_ref()).collect();
+                    if !tags.is_empty() && tags.iter().all(|t| unplaced_tag(t)) { c = *fallback; }
+                }
+                let stmt = c.stmt.clone().unwrap_or_default();
+                if c.token.as_deref().is_some_and(|t| t.starts_with("wild:")) {
+                    if let Some(by) = implied.get(&stmt) {
+                        c.disposition = Some(by.implied_by());
+                        c.home = Some((*by).clone());
+                    } else if no_home.contains(&stmt) { c.limitation = Some("no_home"); }
+                } else if c.status.as_deref().is_some_and(|s| s.starts_with("end ")) && c.limitation.is_none() && unplaced_tag(&stmt) {
+                    c.limitation = Some("no_home");
+                }
+                // (tr2: a drawn arrow names its ends on the line the final
+                // SVG draws it, a `let`'s staged value at the `let`'s finish.)
+                if let (Some(id), true) = (c.effect.clone(), c.status.as_deref().is_some_and(|s| s.ends_with(" drawn") && !s.starts_with("end ") && !s.starts_with("param "))) {
+                    let bix = id.body.def_index();
+                    let lines: BTreeSet<usize> = bodies.iter().filter(|b| b.function.body.index.as_u32() == bix).flat_map(|b| arrow_lines.iter()
+                        .filter(|(x, i, _)| *x == bix && b.model.arrows.get(*i).is_some_and(|a| b.model.records_of(a).any(|r| r.effect.as_ref() == Some(&id))))
+                        .map(|(_, _, l)| *l).collect::<Vec<_>>()).collect();
+                    if let Some(&line) = lines.iter().next().filter(|_| !c.lines.iter().any(|l| lines.contains(l))) {
+                        c.lines = vec![line];
+                        for r in c.roles.iter_mut() { for st in r.stated.iter_mut() { st.2 = line; } }
+                    }
+                }
+            }
+            "CENSUS.STORE" => {
+                let tag = c.stmts.first().cloned().unwrap_or_default();
+                if let Some(by) = implied.get(&tag) {
+                    if c.disposition.as_deref() != Some("exempt:not_runtime") { c.disposition = Some(by.implied_by()); }
+                    c.home = Some((*by).clone());
+                } else if no_home.contains(&tag) { c.limitation = Some("no_home"); }
+            }
+            "CENSUS.RESULT" => {
+                // (Its receipts: the producer's transports, those placed.)
+                let receipts: Vec<String> = c.targets.iter().filter_map(|t| t.stmt.clone()).filter(|t| t.contains("#transport:")).collect();
+                c.targets.retain(|t| t.stmt.as_ref().is_none_or(|s| !(s.contains("#transport:") && unplaced_tag(s))));
+                // (Its own statement, wherever D46 put it: a temporary's
+                // target only where the final SVG has it.)
+                let own = c.stmts.first().cloned();
+                let homed = own.as_ref().is_some_and(|t| present.contains(t));
+                c.targets.retain(|t| t.stmt.as_ref().is_none_or(|s| !s.contains("#result:") || homed));
+                let status = c.status.clone().unwrap_or_default();
+                let status = status.split_once(' ').map_or(status.as_str(), |(_, s)| s);
+                let exempt = matches!(status, "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try" | "folded:pattern");
+                // (D58.4: the receipt it folds into is left out, implied by
+                // the caller's mark for the call: so is it, by that mark.)
+                if let Some(by) = receipts.iter().find_map(|t| implied.get(t)).filter(|_| !homed && !exempt)
+                    .filter(|_| !c.disposition.as_deref().is_some_and(|d| d.starts_with("unresolved:fold_target"))) {
+                    c.disposition = Some(by.implied_by());
+                    c.home = Some((*by).clone());
+                }
+                // (D46.4: it, or the receipt it folds into, has no home.)
+                if own.as_ref().is_some_and(unplaced_tag) || receipts.iter().any(|t| no_home.contains(t)) { c.limitation = Some("no_home"); }
+            }
+            "NOTE.UNREACHABLE" | "NOTE.LOOP" | "NOTE.CHECKED" if !c.stmts.is_empty() => {
+                let homed = c.stmts.iter().any(|t| present.contains(t));
+                if !homed && c.stmts.iter().any(|t| no_home.contains(t)) { c.limitation = Some("no_home"); }
+                if let Some(lp) = c.loop_home.take().filter(|_| !homed) {
+                    let silent = lp.silent_rows.is_some_and(|rows| !rows.iter().any(|l| dot_lines.contains(&(lp.body, *l))));
+                    if silent { c.disposition = Some("exempt:draws_nothing".to_owned()); }
+                    else if lp.never_runs { c.disposition = Some("exempt:never_runs".to_owned()); }
+                }
+            }
+            _ => {}
+        }
+        c.fallback = None;
+        out.push(c);
+    }
+    self.out.census = out;
+}
+}

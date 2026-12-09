@@ -205,7 +205,7 @@ pub(crate) struct Mark {
 /// A model-side census item (answer 5): a fact some mark must state
 /// (`var`'s marks on `lines`, or any mark on those lines with `var` empty),
 /// or a transfer and whether it is drawn or folded.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Default)]
 pub(crate) struct Census {
     pub rule: &'static str,
     pub fn_line: usize,
@@ -265,6 +265,23 @@ pub(crate) struct Census {
     pub fold_dest: Option<(String, usize)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<RoleReq>,
+    /// S5e: the statement tags that may state the item where its own
+    /// `stmt` doesn't: a note's (`note:<kind>@<line>` on each of its lines),
+    /// a call result's own statement (`result:<record>`, D46's home, was the
+    /// renderer's `home`). The checker reads the final SVG's statements
+    /// carrying one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stmts: Vec<String>,
+    /// S5e: the item as it reads when every transport it folds into
+    /// (`targets` with a `stmt`) is declared unplaced in the final SVG
+    /// (`data-rv-unplaced`): what the census said of it when no transport
+    /// was placed. `homes_from_svg` picks one.
+    #[serde(skip)]
+    pub fallback: Option<Box<Census>>,
+    /// S5e: a loop's exemptions, decided once the final SVG shows whether
+    /// its note went anywhere (`homes_from_svg`).
+    #[serde(skip)]
+    pub loop_home: Option<LoopHome>,
 }
 
 /// tr2: one role of a transfer's effect (`source`, `destination`,
@@ -281,20 +298,16 @@ pub(crate) struct RoleReq {
     pub stated: Vec<(String, String, usize, String)>,
 }
 
-/// Where a transport's statement went when it isn't attached to one exact
-/// carrying mark (`transport`). Decided by the renderer before the census
-/// item is recorded (CR67: no hook edits the census's last item after).
-pub(crate) enum Placement {
-    /// D44: on whichever mark of `var` on `line` (a dot, a call's icon or a
-    /// stroke across the row): the census checks that column's marks there.
-    Homed { var: String, line: usize },
-    /// D46: on `home`, a call's mark (D46.4: on its row, else its producing
-    /// call's, "At L<n>: …").
-    At(Home),
-    /// D46.4: no home.
-    NoHome,
-    /// D58.4: left out, implied by the caller's mark `by` for the call.
-    Implied(Home),
+/// S5e: what decides a loop's NOTE.LOOP exemptions when no statement of
+/// its note is in the final SVG: D58.4's loop that draws nothing (one that
+/// always runs and has no code that never runs: `silent_rows`, its panel
+/// lines, on which the final SVG then has no dot of its body), and vfix8's
+/// loop whose body lies wholly in code that never runs (`never_runs`).
+#[derive(Debug, Clone)]
+pub(crate) struct LoopHome {
+    pub body: u32,
+    pub silent_rows: Option<Vec<usize>>,
+    pub never_runs: bool,
 }
 
 /// D46: where a statement with no mark of its own on its row went: a
@@ -335,7 +348,7 @@ fn target_var(path: &str, root: &str) -> String {
 /// A transfer folded into a mark (D13, G4): the place whose dot on the
 /// transfer's row (with its arrows and the stroke it starts) must state
 /// `facts`. The coverage check credits the transfer when one target does.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Default)]
 pub(crate) struct FoldTarget {
     pub var: String,
     /// The dot's row when it isn't the transfer's (a panel line).
@@ -349,6 +362,11 @@ pub(crate) struct FoldTarget {
     /// D46: the statement's home, when it went to no mark of `var`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<Home>,
+    /// S5e: the tag of the statement that must state `facts`, wherever the
+    /// final SVG put it (a transport's `transport:<index>`, a call result's
+    /// `result:<record>`): the checker reads the statements carrying it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stmt: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -359,34 +377,18 @@ pub(crate) struct Output {
     pub marks: Vec<Mark>,
     pub census: Vec<Census>,
     pub identity: Vec<Identity>,
-    /// D53: where a transfer's statement went when a producer homed it.
-    #[serde(skip)]
-    pub transfer_homes: BTreeMap<crate::facts::draw_model::EffectId, Home>,
-    /// The panel line a transfer's arrow is drawn on where that is not its
-    /// own row (a `let`'s staged value, at the `let`'s finish, D42).
-    #[serde(skip)]
-    pub drawn_lines: BTreeMap<crate::facts::draw_model::EffectId, usize>,
-    /// D46: where each note with no column beside it went, by its body's
-    /// line and kind (`note:unreachable`, `note:loop`, `note:checked`).
-    #[serde(skip)]
-    pub note_homes: Vec<(usize, &'static str, Home)>,
-    /// D46.4: each statement with no home (`no_home`), as the census lists it.
+    /// D46.4: each statement with no home (`no_home`), as the census lists
+    /// it. S5e: read from the final SVG's declaration (`data-rv-unplaced`,
+    /// `homes_from_svg`), not recorded by the renderer.
     pub no_homes: Vec<NoHome>,
-    /// D46.4: the drops, the transfers and the call results those state.
-    #[serde(skip)]
-    pub no_home_drops: BTreeSet<crate::facts::draw_model::EffectId>,
-    #[serde(skip)]
-    pub no_home_transfers: BTreeSet<crate::facts::draw_model::EffectId>,
-    #[serde(skip)]
-    pub no_home_results: BTreeSet<(usize, Arrow)>,
     /// D58.4: each statement left out because the caller's mark for its
     /// function's call implies it (`omitted:implied_by`), with that mark.
+    /// S5e: likewise read from the final SVG's declaration.
     pub implied: Vec<Implied>,
-    /// D58.4: the loops that draw nothing (no dot on their rows, no code
-    /// that never runs in them), by body line and head line: NOTE.LOOP
-    /// is exempt for them (`exempt:draws_nothing`).
+    /// S5e: the tags of every statement the final SVG declares unplaced
+    /// (no home or implied), for the drops `take` adds after the SVG pass.
     #[serde(skip)]
-    pub silent_loops: BTreeSet<(usize, usize)>,
+    pub unplaced_tags: BTreeSet<String>,
     /// S5d: `data-rv-mark` handles of the final SVG that name no model
     /// identity (`marks_from_svg`): each is a mark judged without records.
     pub unresolved_marks: Vec<String>,
@@ -394,12 +396,6 @@ pub(crate) struct Output {
     /// arrow's on a call's icon), by `k=<handle kind>@<mark kind>`: no
     /// record is built for them.
     pub handles_elsewhere: BTreeMap<String, usize>,
-    /// S5d: the transports the renderer attached to their exact carrying
-    /// mark (`transport_census`): (body line, column, line, hash, events,
-    /// note identity, requirement), added to that mark's record when the
-    /// final SVG's marks are read.
-    #[serde(skip)]
-    pub carrying: Vec<(usize, String, usize, Option<u64>, String, Option<String>, Req)>,
 }
 
 /// D58.4: a statement recorded as omitted: what `NoHome` records, its
@@ -408,8 +404,8 @@ pub(crate) struct Output {
 pub(crate) struct Implied {
     pub fn_line: usize,
     pub line: usize,
-    pub kind: &'static str,
-    pub class: &'static str,
+    pub kind: String,
+    pub class: String,
     pub text: String,
     /// A `_` parameter's census token (`wild:<position>`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -432,9 +428,9 @@ impl Home {
 pub(crate) struct NoHome {
     pub fn_line: usize,
     pub line: usize,
-    pub kind: &'static str,
+    pub kind: String,
     pub text: String,
-    pub why: &'static str,
+    pub why: String,
 }
 
 /// What the fact layer says about one body, beside its model.
@@ -559,18 +555,22 @@ pub(crate) fn take(&mut self) -> Option<serde_json::Value> {
                 // its own label isn't owed there. S5: found by its token.)
                 let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how.as_str(), route, if modeled { &label } else { "" }, ""]));
                 let targets = Vec::new();
-                let no_home = out.no_home_drops.contains(&effect);
                 let disposition = if no_op { "proven_no_op".to_owned() } else if not_runtime { "exempt:not_runtime".to_owned() }
                     else if optional { "optional:unwind_note_off".to_owned() }
                     else if modeled { "owed:no_drop_record".to_owned() } else { "owed:no_body_model".to_owned() };
                 let (stmt, token) = (crate::facts::draw_model::sites::effect_stmt(&effect), crate::facts::draw_model::sites::effect_token(&effect));
+                // (D46.4: whether its statement has no home in the enclosing
+                // body: the final SVG's declaration, `homes_from_svg`.)
+                let no_home = out.unplaced_tags.contains(&stmt);
                 out.census.push(Census { rule: "CENSUS.DROP", fn_line: 0, var: label.clone(), lines: vec![*row],
                     required, from: None, to: None, status: None, why: Some(format!("route:{route};no selected drop record")), targets,
                     effect: Some(effect), disposition: Some(disposition),
                     target: None, producer: None, home: None,
                     stmt: Some(stmt), token: Some(token),
-                    // (D46.4: its statement has no home in the enclosing body.)
-                    limitation: no_home.then_some("no_home"), fold_dest: None, roles: Vec::new() });
+                    // (D46.4: whether its statement has no home in the
+                    // enclosing body is read from the final SVG,
+                    // `homes_from_svg`.)
+                    limitation: no_home.then_some("no_home"), fold_dest: None, roles: Vec::new(), ..Default::default() });
             }
         }
     }
@@ -611,7 +611,7 @@ fn push_mark(&mut self, mark: Mark) {
 
 /// A tooltip sentence as the student reads it: no markup, entities
 /// decoded, whitespace collapsed.
-fn plain_text(html: &str) -> String {
+pub(crate) fn plain_text(html: &str) -> String {
     let unescape = |t: &str| t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&");
     let html = unescape(html);
     let mut out = String::new();
@@ -2084,8 +2084,7 @@ fn param_arrow(&mut self, body: &SingleBody, param: &str, line: usize) {
 /// it, its other endpoint (G4, D13), on its row or where D46's homes put it,
 /// which the coverage check verifies. A transport the renderer attached to
 /// its exact carrying mark (`transport`) is checked on that mark only.
-pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>, undrawn: &dyn Fn(&crate::facts::PlaceId) -> bool,
-    result_homes: &BTreeMap<&Arrow, &Home>) {
+pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>, undrawn: &dyn Fn(&crate::facts::PlaceId) -> bool) {
     use crate::facts::draw_model::transfer_census::Consumer;
     let census_req = |fact: &'static str, args: &[&str]| req("CENSUS.TRANSFER", "census:transfer", fact, args);
 
@@ -2106,7 +2105,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             self.push_census(Census {
                 rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: String::new(), lines: panel(row).into_iter().collect(), required: None,
                 from: None, to: endpoint(to), status: Some(format!("{class} exempt:temporary_source")), effect: Some(id.clone()),
-                disposition: Some("exempt:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(),
+                disposition: Some("exempt:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(), ..Default::default()
                 });
             continue
         };
@@ -2132,9 +2131,13 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
                 e.occurrence == *call && e.slot == crate::facts::draw_model::EffectSlot::Operand(*operand))))
             .collect();
         let recs: Vec<&ArrowRecord> = own.iter().copied().chain(consumer.iter().copied()).collect();
-        // G4 folds the renderer attached to this exact effect's carrying
-        // mark (`transport`): verified on that mark alone.
-        let transport = self.transports(|c| c.effect.as_ref() == Some(id)).into_iter().next();
+        // G4: a transport of this effect (the flow service's, by its fact
+        // effects) owes its clause on the statement tagged with it
+        // (`transport_targets`). S5e: built from the model; whether its
+        // statement was placed is the final SVG's (`homes_from_svg` falls
+        // back to the item built without it when none was).
+        let transports = transport_targets(body, |t| t.proof.effects.contains(id));
+        let build = |transport: Option<Vec<FoldTarget>>| -> Census {
         let exemption = body.model.transfer_exemptions.iter().find(|(at, _)| *at == id.occurrence).map(|(_, why)| *why);
         let mut why = None;
         let status = match (&t, &written) {
@@ -2198,7 +2201,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         // transport the renderer attached to its exact carrying mark is
         // still checked on that mark.
         let mut roles: Vec<RoleReq> = Vec::new();
-        let targets = if exempt { Vec::new() } else if let Some(transport) = transport { vec![transport] }
+        let targets = if exempt { Vec::new() } else if let Some(transport) = transport { transport }
         else if let (true, Some(t)) = (try_payload && status == "folded:try", t.as_ref().filter(|t| to.ends_with("()") || t.starts_with('<'))) {
             // (The `?`'s own note names the construct and where the value goes.)
             let _ = &kind;
@@ -2266,10 +2269,10 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             if !destinations.is_empty() { roles.push(role(dst_role, destinations)); }
             Vec::new()
         };
-        // (tr2: a drawn arrow of the effect names its own two ends.)
-        let drawn_at = self.out.drawn_lines.get(id).copied().filter(|_| status == "drawn");
+        // (tr2: a drawn arrow of the effect names its own two ends. S5e: on
+        // the line the final SVG draws it, `homes_from_svg`.)
         if status == "drawn" {
-            let line = drawn_at.or(panel(row)).unwrap_or(0);
+            let line = panel(row).unwrap_or(0);
             for r in roles.iter_mut() {
                 let by_arrow = if r.role == src_role { Some(f.clone()) } else { t.clone() };
                 if let Some(n) = by_arrow.filter(|n| r.names.contains(n)) { r.stated.push(("arrow".to_owned(), f.clone(), line, n)); }
@@ -2300,12 +2303,16 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             else if off_target { format!("unresolved:fold_target({status})") }
             else if status.starts_with("folded:") || status.starts_with("exempt:") { status.clone() }
             else { format!("unresolved:{status}") };
-        self.push_census(Census {
-            rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: drawn_at.or(panel(row)).into_iter().collect(), required: None,
-            from: Some(f), to: t, status: Some(format!("{class} {status}")),
+        Census {
+            rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
+            from: Some(f.clone()), to: t.clone(), status: Some(format!("{class} {status}")),
             effect: Some(id.clone()), disposition: Some(disposition),
-            why, targets, target: None, producer: None, home: None, stmt: None, token: None, limitation, fold_dest, roles,
-            });
+            why, targets, target: None, producer: None, home: None, stmt: None, token: None, limitation, fold_dest, roles, ..Default::default()
+            }
+        };
+        let mut c = build((!transports.is_empty()).then_some(transports));
+        if c.status.as_deref().is_some_and(|s| s.ends_with(" folded:transport")) { c.fallback = Some(Box::new(build(None))); }
+        self.push_census(c);
     }
     // (D53: a parameter the drawing shows whole has its own arrow from the
     // caller, `param_arrow`; one with no arrow drawn owes the statement on
@@ -2329,20 +2336,20 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         self.push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: vec![line], required: None,
             from: Some("<caller>".to_owned()), to: Some(var.clone()), status: Some(format!("param {status}")), effect: None,
-            disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, stmt: Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("param:{var}"))), token: Some(format!("param:{var}")), limitation: None, fold_dest: None, roles,
+            disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, stmt: Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("param:{var}"))), token: Some(format!("param:{var}")), limitation: None, fold_dest: None, roles, ..Default::default()
             });
     }
     // (tr2: a `_` parameter's argument arrives from the caller with no
     // binding and no column: its header note, tagged `wild:<position>`.)
     for (position, _, _) in &body.wild_params {
-        // (D58.4: or left out, implied by the caller's mark for the call.)
-        let implied = self.implied_by(body.fn_line, &format!("wild:{position}"));
+        // (D58.4: or left out, implied by the caller's mark for the call, or
+        // with no home: the final SVG's declaration, `homes_from_svg`.)
         let roles = vec![role("source", vec!["caller".to_owned()]), role("destination", vec!["`_`".to_owned(), "_".to_owned()])];
         self.push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: "_".to_owned(), lines: vec![body.fn_line], required: None,
             from: Some("<caller>".to_owned()), to: Some("_".to_owned()), status: Some("param folded:statement".to_owned()), effect: None,
-            disposition: Some(implied.as_ref().map_or_else(|| "folded:statement".to_owned(), Home::implied_by)), why: Some("wildcard parameter".to_owned()), targets: Vec::new(), target: None, producer: None, home: implied.clone(),
-            stmt: Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("wild:{position}"))), token: Some(format!("wild:{position}")), limitation: (implied.is_none() && self.has_no_home(body.fn_line, &["note:wild"], None)).then_some("no_home"), fold_dest: None, roles,
+            disposition: Some("folded:statement".to_owned()), why: Some("wildcard parameter".to_owned()), targets: Vec::new(), target: None, producer: None, home: None,
+            stmt: Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("wild:{position}"))), token: Some(format!("wild:{position}")), limitation: None, fold_dest: None, roles, ..Default::default()
             });
     }
     // Call results (the model's T1 transport, with no fact of their own):
@@ -2378,7 +2385,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();
             if let Some(c) = &r.callable {
-                targets.push(FoldTarget { var: crate::expr_visitor_utils::display_text(c), line: None, mark: None, home: None, facts: vec![
+                targets.push(FoldTarget { var: crate::expr_visitor_utils::display_text(c), line: None, mark: None, home: None, stmt: None, facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
                     Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_any", args: vec![t.clone().unwrap_or_default()] },
                 ] });
@@ -2389,38 +2396,35 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
                 let store_row = r.result_store.as_ref().and_then(|at| body.model.destination_model(r)
                     .and_then(|p| p.boundaries.iter().find(|b| b.at.is_some_and(|l| l == *at)))).map(|b| b.row)
                     .filter(|r| *r != row).and_then(panel);
-                targets.push(FoldTarget { var: target_var(&to, t), line: store_row, mark: None, home: None, facts: vec![
+                targets.push(FoldTarget { var: target_var(&to, t), line: store_row, mark: None, home: None, stmt: None, facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
                     Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_any", args: vec![producer, "closure call".to_owned()] },
                 ] });
             }
             // (Or the flow service's receipt of this call's result, on the
-            // exact mark it is attached to, a staged producer's note included.)
+            // statement tagged with it, a staged producer's note included.)
             let at = r.call_result.as_ref().map(|o| &o.at);
-            targets.extend(self.transports(|c| c.producer.as_ref() == at));
+            targets.extend(transport_targets(body, |t| t.producer.as_ref() == at));
         }
-        // (D58.4: or the receipt it folds into is left out, implied by the
-        // caller's mark for the call: so is it, by that mark.)
-        let implied: Option<(String, Home)> = r.call_result.as_ref().and_then(|o| self.out.census.iter()
-            .find(|c| c.rule == "CENSUS.STORE" && c.producer.as_ref() == Some(&o.at)
-                && c.disposition.as_deref().is_some_and(|d| d.starts_with("omitted:implied_by")))
-            .and_then(|c| Some((c.disposition.clone()?, c.home.clone()?))));
-        let home = result_homes.get(&r.arrow).map(|h| (*h).clone());
+        // (D46: the call result's own statement, wherever it went: tagged
+        // `result:<record>`. S5e: was the renderer's `home` record.)
+        let home_stmt = result_stmt(body, &r.arrow);
         // Aggregate storage can be column-less. Verify its result statement
-        // at the home selected by D46, including the producer and the exact
-        // temporary expression, just as a named receiver's receipt is checked.
-        if let Some((temp, home)) = r.destination_temp.as_ref().zip(home.as_ref()) {
+        // where D46 put it, including the producer and the exact temporary
+        // expression, just as a named receiver's receipt is checked. (Only
+        // where the final SVG has that statement, `homes_from_svg`.)
+        if let Some((temp, stmt)) = r.destination_temp.as_ref().zip(home_stmt.as_ref()) {
             if let Some(source) = body.temp_sources.get(&temp.local) {
-                targets.push(FoldTarget { var: home.var.clone(), line: Some(home.line), mark: None, home: Some(home.clone()), facts: vec![
+                targets.push(FoldTarget { var: String::new(), line: None, mark: None, home: None, stmt: Some(stmt.clone()), facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
                     Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_all", args: vec![callee.clone(), "temporary".to_owned(), source.clone()] },
                 ] });
             }
         }
-        let (disposition, home) = match implied {
-            Some((d, by)) if home.is_none() && !exempt => (d, Some(by)),
-            _ => (status.clone(), home),
-        };
+        // (D58.4: whether the receipt it folds into is left out, implied by
+        // the caller's mark for the call, is the final SVG's declaration:
+        // `homes_from_svg`.)
+        let (disposition, home): (String, Option<Home>) = (status.clone(), None);
         // CR14 (O23): a desugared call's result folds into the written
         // place's own transfer (`&v[0]`: v's borrow, which MIR takes in the
         // call's block for its receiver). That fold is resolved only where
@@ -2448,11 +2452,9 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(disposition), why: None, targets, target: None, producer: None,
             // (D46: a result no receiving call's mark on its row states, where it went.)
-            home, stmt: None, token: None,
-            // (D46.4: or the receipt it folds into has none.)
-            limitation: (self.out.no_home_results.contains(&(body.fn_line, r.arrow.clone()))
-                || r.call_result.as_ref().is_some_and(|o| self.out.census.iter().any(|c| c.rule == "CENSUS.STORE" && c.limitation == Some("no_home") && c.producer.as_ref() == Some(&o.at))))
-                .then_some("no_home"), fold_dest, roles: Vec::new(),
+            // (D46.4: whether it, or the receipt it folds into, has none is
+            // the final SVG's declaration, `homes_from_svg`.)
+            home, stmt: None, token: None, limitation: None, fold_dest, roles: Vec::new(), stmts: home_stmt.into_iter().collect(), ..Default::default()
             });
     }
 }
@@ -2605,7 +2607,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
         self.push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: h.clone(), lines: panel(end_row).into_iter().collect(), required: None,
             from: Some(h.clone()), to: lender.clone(), status: Some("end folded:statement".to_owned()), effect: Some(id.clone()),
-            disposition: Some("folded:statement".to_owned()), why: Some("unused co-holder".to_owned()), targets, target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles,
+            disposition: Some("folded:statement".to_owned()), why: Some("unused co-holder".to_owned()), targets, target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles, ..Default::default()
         });
     }
     // (Named as its release arrow is drawn: from the holder to the lender.)
@@ -2613,8 +2615,8 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
         rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: lender.clone().or(holder.clone()).unwrap_or_default(), lines: panel(end_row).into_iter().collect(), required: None,
         from: holder.or_else(|| endpoint(to)), to: lender, status: Some(format!("end {status}")), effect: Some(id.clone()),
         disposition: Some(if status == "drawn" { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, stmt: None, token: None,
-        limitation: unmarked.then_some("caller_hold_unmarked")
-            .or(self.out.no_home_transfers.contains(id).then_some("no_home")), fold_dest: None, roles,
+        // (D46.4: or `no_home`, by the final SVG's declaration, `homes_from_svg`.)
+        limitation: unmarked.then_some("caller_hold_unmarked"), fold_dest: None, roles, ..Default::default()
         });
 }
 
@@ -2631,7 +2633,7 @@ fn param_arrival(&mut self, body: &SingleBody, panel: &dyn Fn(usize) -> Option<u
     self.push_census(Census {
         rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: panel(row).into_iter().collect(), required: None,
         from: Some("<caller>".to_owned()), to: Some(var), status: Some("param folded:statement".to_owned()), effect: Some(id.clone()),
-        disposition: Some("folded:statement".to_owned()), why: None, targets, target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles,
+        disposition: Some("folded:statement".to_owned()), why: None, targets, target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles, ..Default::default()
         });
 }
 }
@@ -2658,42 +2660,103 @@ fn stored_keepers(body: &SingleBody, row: usize, to: &str, loan: Option<usize>) 
     out
 }
 
-/// A transfer whose arrow is drawn on another line than its row's.
-impl ContractState {
-pub(super) fn drawn_line(&mut self, id: &crate::facts::draw_model::EffectId, line: usize) {
-    if self.enabled() { { self.out.drawn_lines.insert(id.clone(), line); }; }
+/// S5e: the statement tags of a body that aren't a fact effect's, written
+/// on the statements in the final SVG (`data-rv-stmt`, contract mode only)
+/// and read by the checker wherever the drawing put them: a transport's
+/// (`transport:<index into BodyModel::transfers>`), a call result's
+/// (`result:<index of its arrow's first record>`), a note's
+/// (`note:<kind>@<panel line>`) and a binding's scope note
+/// (`scope:<local>`).
+pub(crate) fn transport_stmt(body: &SingleBody, index: usize) -> String {
+    crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("transport:{index}"))
 }
 
-/// D53: a transfer's statement a producer homed by D46 (no mark of its
-/// own place on its row states it).
-pub(super) fn transfer_home(&mut self, id: &crate::facts::draw_model::EffectId, home: Home) {
-    if self.enabled() { { self.out.transfer_homes.insert(id.clone(), home); }; }
+/// A `?` success value's transport (`super::try_transports`), by its fact
+/// effect: `try:<effect token>`.
+pub(crate) fn try_stmt(body: &SingleBody, id: &crate::facts::draw_model::EffectId) -> String {
+    crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("try:{}", crate::facts::draw_model::sites::effect_token(id)))
 }
 
-/// The transports the renderer attached to their exact carrying mark
-/// (`transport`), as fold targets: that mark alone must state each.
-fn transports(&self, select: impl Fn(&Census) -> bool) -> Vec<FoldTarget> {
-    self.out.census.iter()
-        .filter(|c| c.rule == "CENSUS.STORE" && c.required.is_some() && c.disposition.as_deref() == Some("verify:carrying_mark") && select(c))
-        .map(|c| FoldTarget { var: c.var.clone(), line: c.lines.first().copied(), facts: c.required.iter().cloned().collect(), mark: c.target.clone(), home: c.home.clone() })
+pub(crate) fn result_stmt(body: &SingleBody, arrow: &Arrow) -> Option<String> {
+    let i = body.model.arrow_records.iter().position(|r| r.arrow == *arrow)?;
+    Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("result:{i}")))
+}
+
+pub(crate) fn note_stmt(body: u32, kind: &str, line: usize) -> String {
+    crate::facts::draw_model::sites::body_stmt(body, &format!("{kind}@{line}"))
+}
+
+pub(crate) fn scope_stmt(body: u32, local: rustc_middle::mir::Local) -> String {
+    crate::facts::draw_model::sites::body_stmt(body, &format!("scope:{}", local.as_usize()))
+}
+
+/// D46.2: whether a transport runs (a store in code that never runs, or
+/// past a call that never returns, is no runtime transfer), by its fact
+/// effects, else by its block.
+fn transport_runs(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer) -> bool {
+    let effects: Vec<_> = body.model.transfer_inventory.iter().filter(|i| transfer.proof.effects.contains(&i.id)).collect();
+    (if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) })
+        && !body.model.never_returning.cuts_transfer(transfer)
+}
+
+/// The flow service's clause a transport owes: its kind, its source as its
+/// statement names it (by type, D46.4) and its destination.
+fn transport_req(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer) -> Req {
+    // The MIR identity retains shadowed locals. The teaching words use the
+    // renderer's display spelling of those locals.
+    let source = super::typed_source(body, transfer, &|n: &str| n.to_owned()).unwrap_or_else(|| crate::expr_visitor_utils::display_text(&transfer.source));
+    // (A destination's code spans, the `for` loop, are set in code font: no backticks in the text.)
+    let destination = crate::expr_visitor_utils::display_text(&transfer.destination).replace('`', "");
+    req("CENSUS.STORE", "census:receipt", "transport_clause", &[transfer.how, &source, &destination])
+}
+
+/// Every transport of the body (the flow service's, `BodyModel::transfers`,
+/// and the `?` success values the census states as transports,
+/// `super::try_transports`): its statement tag, the transfer and its row.
+fn all_transports(body: &SingleBody) -> Vec<(String, crate::facts::draw_model::transfers::Transfer)> {
+    let mut out: Vec<(String, crate::facts::draw_model::transfers::Transfer)> = body.model.transfers.iter().enumerate()
+        .filter(|(_, t)| !super::transport_restated(body, t))
+        .map(|(i, t)| (transport_stmt(body, i), t.clone())).collect();
+    for t in super::try_transports(body) {
+        let Some(id) = t.proof.effects.first() else { continue };
+        out.push((try_stmt(body, id), t));
+    }
+    out
+}
+
+/// The runtime transports `select` picks, as fold targets: the statement
+/// carrying each one's tag must state its clause.
+fn transport_targets(body: &SingleBody, select: impl Fn(&crate::facts::draw_model::transfers::Transfer) -> bool) -> Vec<FoldTarget> {
+    all_transports(body).into_iter().filter(|(_, t)| transport_runs(body, t) && select(t))
+        .map(|(stmt, t)| FoldTarget { var: crate::expr_visitor_utils::display_text(&t.column), line: None, facts: vec![transport_req(body, &t)], stmt: Some(stmt), ..Default::default() })
         .collect()
 }
 
-/// D46: a note with no column beside it went to `home`.
-pub(super) fn note_home(&mut self, fn_line: usize, kind: &'static str, home: Home) {
-    if self.enabled() { self.out.note_homes.push((fn_line, kind, home)); }
+impl ContractState {
+/// CENSUS.STORE (S5e): every transport of the body owes its clause
+/// (`transport_clause`) on the statement tagged with it, wherever the final
+/// SVG put it. Built from the model; where the statement went is the
+/// checker's to find (`data-rv-stmt`), and a statement left unplaced is
+/// the final SVG's declaration (`data-rv-unplaced`, `homes_from_svg`).
+pub(super) fn stores(&mut self, body: &SingleBody, panel: &dyn Fn(usize) -> Option<usize>) {
+    for (stmt, transfer) in all_transports(body) {
+        let required = transport_req(body, &transfer);
+        let runs = transport_runs(body, &transfer);
+        let (from, to) = (required.args[1].clone(), required.args[2].clone());
+        let c = Census { rule: "CENSUS.STORE", fn_line: body.fn_line,
+            var: crate::expr_visitor_utils::display_text(&transfer.column), lines: panel(transfer.row).into_iter().collect(), required: Some(required),
+            from: Some(from), to: Some(to), status: Some(format!("{:?}", transfer.at)), effect: transfer.proof.effects.first().cloned(),
+            disposition: Some(if runs { "verify:tagged" } else { "exempt:not_runtime" }.to_owned()),
+            producer: transfer.producer.clone(), stmts: vec![stmt], ..Default::default() };
+        self.push_census(c);
+    }
 }
+
 
 /// The drop census and the note requirements for one body: every drop
 /// that drops something must be stated on its place's marks at its row
 /// (or exit row); a temporary's on that row's marks; each dead region,
 /// loop and `let … else` gets its note (answers 4 and 5).
-fn find_note_home(&self, fn_line: usize, kinds: &[&str], lines: &[usize]) -> Option<Home> {
-    self.out.note_homes.iter()
-        .find(|(f, k, h)| *f == fn_line && kinds.contains(k) && lines.contains(&h.at.unwrap_or(h.line)))
-        .map(|(_, _, h)| h.clone())
-}
-
 pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::table::StateTable, panel: &dyn Fn(usize) -> Option<usize>) {
     self.out.identity.push(Identity {
         fn_line: body.fn_line, body: body.model.function.clone(), census: body.model.identity.clone(),
@@ -2736,7 +2799,7 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
             lines: panel_lines(vec![drop.row]), required, targets,
             from: None, to: None, status: None, effect: Some(drop.id.clone()),
             disposition: Some(disposition), why: Some(format!("route:{route};flag:{};projection:{:?}", drop.flag, drop.place.projection)), target: None, producer: None, home: None, stmt: None, token: None,
-            limitation: self.out.no_home_drops.contains(&drop.id).then_some("no_home"), fold_dest: None, roles: Vec::new(),
+            limitation: None, fold_dest: None, roles: Vec::new(), ..Default::default()
             });
     }
     // Dead regions: each connected region of checked code that never runs,
@@ -2745,31 +2808,35 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
 
     for &(a, b) in &regions {
         let lines = panel_lines((a.saturating_sub(1)..=b + 1).collect());
-        let home = self.find_note_home(body.fn_line, &["note:unreachable"], &lines);
-        let limitation = (home.is_none() && self.has_no_home(body.fn_line, &["note:unreachable"], Some(&lines))).then_some("no_home");
+        // (S5e: its note, wherever the final SVG put it, carries
+        // `note:unreachable@<line>` for its own line.)
+        let stmts = lines.iter().map(|&l| note_stmt(body.function.body.index.as_u32(), "note:unreachable", l)).collect();
         self.push_census(Census {
             rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, stmt: None, token: None, limitation, fold_dest: None, roles: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(), stmts, ..Default::default()
             });
     }
     for (a, b) in loops {
         let lines = panel_lines((a..=b).collect());
-        let home = self.find_note_home(body.fn_line, &["note:loop"], &lines);
-        // (D58.4: a loop that draws nothing has nothing a pass of it shows.)
-        let silent = home.is_none() && self.out.silent_loops.contains(&(body.fn_line, a));
+        let stmts = lines.iter().map(|&l| note_stmt(body.function.body.index.as_u32(), "note:loop", l)).collect();
+        // (D58.4: a loop that draws nothing has nothing a pass of it shows:
+        // one that always runs, with no code that never runs in it, whose
+        // rows have no dot of its body in the final SVG, `homes_from_svg`.)
+        let silent_rows = body.loop_notes.iter().find(|lp| lp.head == a && lp.always_enters)
+            .filter(|lp| !body.dead_regions.iter().any(|r| lp.head <= r.rows.0 && r.rows.1 <= lp.end))
+            .map(|lp| panel_lines((lp.head..=lp.end).collect()));
         // (vfix8, as D58.4's loops that draw nothing: a loop no pass of
         // which runs, its body's rows (the rows between its head and its
         // `}`, else all of it) wholly inside one region of code that never
         // runs. No pass happens to draw; that region's note says so.)
         let inner = if a + 1 < b { (a + 1, b - 1) } else { (a, b) };
-        let never_runs = home.is_none() && regions.iter().any(|&(lo, hi)| lo <= inner.0 && inner.1 <= hi);
-        let disposition = if silent { Some("exempt:draws_nothing".to_owned()) } else if never_runs { Some("exempt:never_runs".to_owned()) } else { None };
-        let limitation = (home.is_none() && self.has_no_home(body.fn_line, &["note:loop"], Some(&lines))).then_some("no_home");
+        let never_runs = regions.iter().any(|&(lo, hi)| lo <= inner.0 && inner.1 <= hi);
         self.push_census(Census {
             rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
-            effect: None, disposition, why: None, targets: Vec::new(), target: None, producer: None, home, stmt: None, token: None, limitation, fold_dest: None, roles: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(), stmts,
+            loop_home: Some(LoopHome { body: body.function.body.index.as_u32(), silent_rows, never_runs }), ..Default::default()
             });
     }
     for (line, names) in let_else {
@@ -2777,7 +2844,7 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
             self.push_census(Census {
                 rule: "NOTE.CHECKED", fn_line: body.fn_line, var: n, lines: panel_lines(vec![line]),
                 required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["let_else"])), from: None, to: None, status: None,
-                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(),
+                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(), ..Default::default()
                 });
         }
     }
@@ -2791,127 +2858,13 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
         let lines = panel_lines(lines);
         // (Or the region's note beside it, which says the borrow checker
         // still checks that code.)
-        let home = self.find_note_home(body.fn_line, &["note:checked", "note:unreachable"], &lines);
-        let limitation = (home.is_none() && self.has_no_home(body.fn_line, &["note:checked", "note:unreachable"], Some(&lines))).then_some("no_home");
+        let stmts = ["note:checked", "note:unreachable"].iter().flat_map(|k| lines.iter().map(move |&l| note_stmt(body.function.body.index.as_u32(), k, l))).collect();
         self.push_census(Census {
             rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home, stmt: None, token: None, limitation, fold_dest: None, roles: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(), stmts, ..Default::default()
             });
     }
 }
 
-/// The renderer supplies the exact carrying mark chosen from the transport's
-/// MIR occurrence and column identity. A missing target stays unresolved.
-/// (A call result's own drawn-or-stated census is `CENSUS.RESULT`; this is
-/// the flow service's clause for any transport, a call result's included.)
-pub(super) fn transport(&mut self, body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
-    target: Option<(&str, usize, Option<u64>, &[&'static str])>) {
-    self.transport_in(body, transfer, target, None);
-}
-
-/// `transport`, placed as `placement` says.
-pub(super) fn transport_placed(&mut self, body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, placement: Placement) {
-    if !self.enabled() { return; }
-    let mut c = match &placement {
-        Placement::Homed { var, line } => self.transport_census(body, transfer, Some((var, *line, None, &[])), None),
-        Placement::At(home) => self.transport_census(body, transfer, Some((&home.var, home.line, None, &[])), None),
-        Placement::NoHome | Placement::Implied(_) => self.transport_census(body, transfer, None, None),
-    };
-    match placement {
-        Placement::Homed { .. } => c.target = None,
-        Placement::At(home) => { c.target = None; c.home = Some(home); }
-        Placement::NoHome => c.limitation = Some("no_home"),
-        Placement::Implied(by) => {
-            if c.disposition.as_deref() != Some("exempt:not_runtime") { c.disposition = Some(by.implied_by()); }
-            c.home = Some(by);
-        }
-    }
-    self.push_census(c);
-}
-
-/// `transport`, on the margin note whose `detail` (`statement_note`) is given.
-pub(super) fn transport_in(&mut self, body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
-    target: Option<(&str, usize, Option<u64>, &[&'static str])>, note_detail: Option<&str>) {
-    let c = self.transport_census(body, transfer, target, note_detail);
-    self.push_census(c);
-}
-
-/// The census item of a transport (`transport_in`), and its requirement
-/// added to its exact carrying mark when it has one.
-fn transport_census(&mut self, body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
-    target: Option<(&str, usize, Option<u64>, &[&'static str])>, note_detail: Option<&str>) -> Census {
-    let rule = "CENSUS.STORE";
-    // The MIR identity retains shadowed locals. The carrying SVG and its
-    // teaching words use the renderer's display spelling of those locals.
-    // (D46.4: a hand-off's source as its statement names it, by type.)
-    let source = super::typed_source(body, transfer, &|n: &str| n.to_owned()).unwrap_or_else(|| crate::expr_visitor_utils::display_text(&transfer.source));
-    // (A destination's code spans, the `for` loop, are set in code font: no backticks in the text.)
-    let destination = crate::expr_visitor_utils::display_text(&transfer.destination).replace('`', "");
-    let required = req(rule, "census:receipt", "transport_clause", &[transfer.how, &source, &destination]);
-    // (D46.2: a store in code that never runs is no runtime transfer: the
-    // checked-only note states that code. Exempt, as the transfer census's
-    // `exempt:not_runtime`, by the same fact effects; else by its block.
-    // A mark that states it is still checked.)
-    let effects: Vec<_> = body.model.transfer_inventory.iter().filter(|i| transfer.proof.effects.contains(&i.id)).collect();
-    let runs = if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) }
-        && !body.model.never_returning.cuts_transfer(transfer);
-    if let Some((var, line, hash, events)) = target {
-        let var = crate::expr_visitor_utils::display_text(var);
-        let detail = events.join(" ");
-        self.out.carrying.push((body.fn_line, var, line, hash, detail, note_detail.map(str::to_owned), required.clone()));
-    }
-    Census { rule, fn_line: body.fn_line,
-        var: crate::expr_visitor_utils::display_text(target.map_or(transfer.column.as_str(), |(var, _, _, _)| var)),
-        lines: target.map(|(_, line, _, _)| line).into_iter().collect(), required: Some(required),
-        from: Some(source), to: Some(destination),
-        status: Some(format!("{:?}", transfer.at)), effect: transfer.proof.effects.first().cloned(),
-        disposition: Some(if !runs { "exempt:not_runtime" } else if target.is_some() { "verify:carrying_mark" } else { "unresolved:no_target" }.to_owned()),
-        why: None, targets: Vec::new(),
-        target: target.map(|(_, _, hash, events)| (if hash.is_some() { "dot" } else { "note" }, hash, events.join(" "))),
-        producer: transfer.producer.clone(), home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(),
-        }
-}
-
-/// D46.4: a statement that has no home (`no_home`).
-pub(super) fn no_home(&mut self, fn_line: usize, line: usize, kind: &'static str, html: &str, why: &'static str) {
-    if self.enabled() { self.out.no_homes.push(NoHome { fn_line, line, kind, text: plain_text(html), why }); }
-}
-
-/// D58.4: a statement recorded as omitted, implied by `by`.
-pub(super) fn implied(&mut self, fn_line: usize, line: usize, kind: &'static str, class: &'static str, html: &str, token: Option<String>, by: Home) {
-    if self.enabled() { self.out.implied.push(Implied { fn_line, line, kind, class, text: plain_text(html), token, by }); }
-}
-
-/// D58.4: a loop that draws nothing, by its head line.
-pub(super) fn loop_draws_nothing(&mut self, fn_line: usize, head: usize) {
-    if self.enabled() { { self.out.silent_loops.insert((fn_line, head)); }; }
-}
-
-/// D58.4: the mark that implies the body's statement with census `token`.
-fn implied_by(&self, fn_line: usize, token: &str) -> Option<Home> {
-    self.out.implied.iter().find(|n| n.fn_line == fn_line && n.token.as_deref() == Some(token)).map(|n| n.by.clone())
-}
-
-/// D46.4: a drop whose statement has no home.
-pub(super) fn drop_has_no_home(&mut self, id: &crate::facts::draw_model::EffectId) {
-    if self.enabled() { { self.out.no_home_drops.insert(id.clone()); }; }
-}
-
-/// D46.4: a transfer (D53) whose statement has no home.
-pub(super) fn transfer_has_no_home(&mut self, id: &crate::facts::draw_model::EffectId) {
-    if self.enabled() { { self.out.no_home_transfers.insert(id.clone()); }; }
-}
-
-/// D46.4: a call's result passed straight into another call whose statement
-/// has no home.
-pub(super) fn result_has_no_home(&mut self, fn_line: usize, arrow: &Arrow) {
-    if self.enabled() { { self.out.no_home_results.insert((fn_line, arrow.clone())); }; }
-}
-
-/// D46.4: whether a statement of one of `kinds` in the body (about one of
-/// `lines`, if given) has no home.
-fn has_no_home(&self, fn_line: usize, kinds: &[&str], lines: Option<&[usize]>) -> bool {
-    self.out.no_homes.iter().any(|n| n.fn_line == fn_line && kinds.contains(&n.kind) && lines.is_none_or(|l| l.contains(&n.line)))
-}
 }
