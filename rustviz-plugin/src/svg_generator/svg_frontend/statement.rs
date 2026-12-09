@@ -16,11 +16,16 @@ const BULLET: &str = "• ";
 /// D43/D46/D58.1: a note attached to a call's `ƒ` logo (`off_row`: describes
 /// another row `"At L<n>: …"` or a silent callee `"Inside `f`: …"`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LogoNote { pub(crate) text: String, pub(crate) off_row: bool }
+pub(crate) struct LogoNote {
+    pub(crate) text: String,
+    pub(crate) off_row: bool,
+    /// S5: what the note states (`StmtTokens`), for the logo's `data-rv-stmt`.
+    pub(crate) tokens: Vec<String>,
+}
 
 impl LogoNote {
-    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false } }
-    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true } }
+    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false, tokens: Vec::new() } }
+    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true, tokens: Vec::new() } }
 }
 
 /// D71.3: an implicit-else path ("the condition is false", "the pattern doesn't
@@ -155,11 +160,24 @@ pub(crate) enum ClauseTag {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Clause { pub(crate) text: String, pub(crate) tag: ClauseTag }
+pub(crate) struct Clause {
+    pub(crate) text: String,
+    pub(crate) tag: ClauseTag,
+    /// S5: what this clause states (`StmtTokens`): a statement's tokens go
+    /// on each of its clauses and stay with the clause through merges, so a
+    /// merged line's clauses each keep their own.
+    pub(crate) tokens: StmtTokens,
+}
 
 impl Clause {
-    pub(crate) fn new(text: impl Into<String>) -> Self { Self { text: text.into(), tag: ClauseTag::Normal } }
-    pub(crate) fn tagged(text: impl Into<String>, tag: ClauseTag) -> Self { Self { text: text.into(), tag } }
+    pub(crate) fn new(text: impl Into<String>) -> Self { Self { text: text.into(), tag: ClauseTag::Normal, tokens: StmtTokens::default() } }
+    pub(crate) fn tagged(text: impl Into<String>, tag: ClauseTag) -> Self { Self { text: text.into(), tag, tokens: StmtTokens::default() } }
+    /// A clause made from others (a merge rewording them): what they stated.
+    pub(crate) fn made_from<'a>(text: impl Into<String>, from: impl IntoIterator<Item = &'a Clause>) -> Self {
+        let mut c = Self::new(text);
+        for f in from { c.tokens.absorb(&f.tokens); }
+        c
+    }
 }
 
 /// MIR-derived semantic kind of a [`Statement`] for structural `tooltip_merge`.
@@ -215,6 +233,26 @@ impl StmtKind {
     }
 }
 
+/// S5: the effects a statement states, as `{fn_line}#{effect token}` (and
+/// `param:`/`wild:` census tokens), for the teaching-contract checker
+/// (`RV3_CONTRACT=1` only: the SVG's `data-rv-stmt`, one entry per
+/// serialized tooltip line). Metadata, never text: it takes no part in
+/// comparing statements, so it can't change what is drawn.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StmtTokens(pub(crate) Vec<String>);
+
+impl PartialEq for StmtTokens {
+    fn eq(&self, _: &Self) -> bool { true }
+}
+impl Eq for StmtTokens {}
+
+impl StmtTokens {
+    /// Adds `other`'s tokens (a statement merged into or subsumed by this one).
+    pub(crate) fn absorb(&mut self, other: &StmtTokens) {
+        for t in &other.0 { if !self.0.contains(t) { self.0.push(t.clone()); } }
+    }
+}
+
 /// One structured tooltip statement.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Statement {
@@ -225,6 +263,9 @@ pub(crate) struct Statement {
     pub(crate) depending_on_path: bool,
     pub(crate) kind: StmtKind,
     pub(crate) clauses: Vec<Clause>,
+    /// S5: what statements it subsumed stated (`StmtTokens`): stated by
+    /// every clause of this one. Its own clauses carry their own tokens.
+    pub(crate) tokens: StmtTokens,
 }
 
 impl Statement {
@@ -373,11 +414,45 @@ pub(crate) fn filter_panic_legs<T>(items: Vec<T>, has_other_notes: bool, is_pani
 /// merges/subsumes structurally via `tooltip_merge::consolidate`, formats each
 /// line, and XML-escapes bare `<` / `&` in one pass.
 pub(crate) fn serialize_tooltip(statements: &[Statement]) -> String {
+    serialize_tooltip_tagged(statements).0
+}
+
+/// S5: one tagged statement of a tooltip: the effects it states
+/// (`sites::effect_stmt`), its clause's text as written into the tooltip
+/// (before the final formatting), and the path qualifier it is read with.
+/// The contract check credits it only where both texts are in the final
+/// tooltip.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Seg { pub(crate) tokens: Vec<String>, pub(crate) qualifier: String, pub(crate) text: String }
+
+/// `serialize_tooltip`, with each serialized clause's `Seg` (S5, for
+/// `data-rv-stmt`).
+pub(crate) fn serialize_tooltip_tagged(statements: &[Statement]) -> (String, Vec<Seg>) {
     let kept = filter_panic_legs(statements.to_vec(), false, |s| s.panic_leg);
     let single_after_filter = kept.len() < statements.len() && kept.len() == 1;
     let mut kept: Vec<Statement> = kept.into_iter().filter(|s| s.clauses.iter().any(|c| !c.text.trim().is_empty())).collect();
     if single_after_filter { if let Some(first) = kept.first_mut() { first.bullet = false; } }
-    serialize_formatted_lines(&super::tooltip_merge::consolidate(kept))
+    let (lines, segs) = super::tooltip_merge::consolidate_tagged(kept);
+    (serialize_formatted_lines(&lines), segs)
+}
+
+/// S5: a `data-rv-stmt` value: its segments, space-separated, each
+/// `tokens;qualifier;text` with `,` between tokens and every field
+/// percent-encoded (`seg_field`), so a space-joined merge of two elements'
+/// attributes (`rv_attrs::merge_identity`) keeps whole segments. Empty when
+/// no segment states anything.
+pub(crate) fn stmt_attr(segs: &[Seg]) -> String {
+    segs.iter().filter(|s| !s.tokens.is_empty()).map(seg_attr).collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn seg_attr(s: &Seg) -> String {
+    let tokens: Vec<String> = s.tokens.iter().map(|t| seg_field(t)).collect();
+    format!("{};{};{}", tokens.join(","), seg_field(&s.qualifier), seg_field(&s.text))
+}
+
+/// Percent-encodes the separators of `stmt_attr` (and `%` itself).
+pub(crate) fn seg_field(text: &str) -> String {
+    text.replace('%', "%25").replace(' ', "%20").replace(',', "%2C").replace(';', "%3B").replace('|', "%7C")
 }
 
 /// Single serializer for plain tooltips (column headers, simple arrows,

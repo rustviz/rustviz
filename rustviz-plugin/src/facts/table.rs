@@ -1861,7 +1861,7 @@ mod tests {
             fn after_analysis<'tcx>(
                 &mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>,
             ) -> rustc_driver::Compilation {
-                let mut facts = crate::facts::collect_crate(tcx, &|_| true);
+                let mut facts = crate::facts::collect_crate(tcx, &|_| true, &crate::expr_visitor_utils::BindingNameCache::new());
                 assert!(facts.errors.is_empty(), "{:?}", facts.errors);
                 for function in ["cleanup", "nested_empty"] {
                     let body = facts.bodies.iter_mut().find(|body| body.func == function).unwrap();
@@ -1907,7 +1907,7 @@ mod tests {
             fn after_analysis<'tcx>(
                 &mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>,
             ) -> rustc_driver::Compilation {
-                let facts = crate::facts::collect_crate(tcx, &|_| true);
+                let facts = crate::facts::collect_crate(tcx, &|_| true, &crate::expr_visitor_utils::BindingNameCache::new());
                 assert!(facts.errors.is_empty(), "{:?}", facts.errors);
                 let body = facts.bodies.iter().find(|body| body.func == "conditional_drop").unwrap();
                 let local = body.bindings.locals_named("item")[0];

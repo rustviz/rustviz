@@ -5,7 +5,7 @@ use std::fs::OpenOptions;
 use log::error;
 use rustc_hir::ItemKind;
 use rustc_middle::ty::TyCtxt;
-use rustc_utils::mir::borrowck_facts;
+use crate::portable;
 use crate::RVPluginArgs;
 use crate::utils::{RV1Helper, annotate_enum_variant, annotate_toplevel_fn, annotate_struct_field};
 use crate::svg_generator::data::ApproxNote;
@@ -41,7 +41,16 @@ fn find_compiled_file(tcx: TyCtxt, wanted: &str) -> Option<std::path::PathBuf> {
 
 // "The main function"
 pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
-  let _binding_names = crate::expr_visitor_utils::BindingNameSession::begin();
+  let Some((mut testing_helper, rv)) = render_crate(tcx, args) else { return };
+  if let Err(e) = testing_helper.emit_vis(&rv, args.write_to_cwd) {
+    eprintln!("{}", e);
+  }
+}
+
+/// Pure crate rendering into a `Rustviz` value using an explicit `RenderCtx`,
+/// without touching any process-global rendering state.
+pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helper, crate::rustviz_library::rv::Rustviz)> {
+  let mut ctx = crate::svg_generator::svg_frontend::RenderCtx::new();
 
   // The visitor's `info!` trace goes to a file only when asked for:
   // `RUSTVIZ_DEBUG_LOG=1` writes `output.log` in the current directory,
@@ -58,7 +67,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
       Ok(file) => file,
       Err(e) => {
           eprintln!("Error opening log file {:?}: {:?}", path, e);
-          return;
+          return None;
       }
     };
     CombinedLogger::init(
@@ -129,7 +138,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   let mut rap_hash_num: usize = 1;
   // RustViz 3 fact layer: feeds the state table, single-source renderer, and
   // (when `RV3_FACTS` asks for them) the JSON dump.
-  let crate_facts = crate::facts::collect_crate(tcx, &in_target);
+  let crate_facts = crate::facts::collect_crate(tcx, &in_target, &ctx.bindings);
   // A body the fact layer failed on would be drawn without its facts (or
   // not at all): fail the render instead, naming it.
   if let Some(failure) = crate_facts.errors.first() {
@@ -241,7 +250,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
       continue;
     }
 
-    let bwf = borrowck_facts::get_body_with_borrowck_facts(tcx, def_id);
+    let bwf = portable::get_body_with_borrowck_facts(tcx, def_id);
     let body = &bwf.body;
     let facts = body_facts(def_id);
 
@@ -254,13 +263,13 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     if let Some(facts) = facts {
       let mut body_cols = crate::body_columns::register_body(
         tcx, body, hir_body, facts, def_id, fn_start_line,
-        &skip_lines, &mut rap_hash_num, &mut drawing_columns,
+        &skip_lines, &mut rap_hash_num, &mut drawing_columns, &ctx.bindings,
       );
       let shared = body_cols.shared_columns(&drawing_columns.column_places);
       let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::maybe_fail("model", &facts.func);
         let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared);
+          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, &ctx.bindings);
         single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
         single_body
       }));
@@ -271,7 +280,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
       crate::body_columns::finish_body(
         tcx, body, hir_body, facts, &single_body, &mut body_cols,
         def_id, fn_start_line, &mut rap_hash_num,
-        &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns,
+        &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       approx_notes.extend(crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup));
@@ -335,14 +344,14 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
 
   let facts = crate::facts::dump(&crate_facts);
 
-  // Pass information to svg-generator
-  crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
-  crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
-  match testing_helper.generate_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table) {
-    Ok(_) => {}
+  // Pass information to svg-generator via explicit RenderCtx
+  ctx.bodies = std::rc::Rc::new(single_bodies);
+  ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
+  match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
+    Ok(rv) => Some((testing_helper, rv)),
     Err(e) => {
       eprintln!("{}", e);
+      None
     }
   }
-
 }

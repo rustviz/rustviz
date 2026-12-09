@@ -17,9 +17,9 @@ use rustc_middle::ty::{AdtKind, Mutability, Ty, TyCtxt, TyKind};
 
 use crate::approx_notes::ColumnLookup;
 use crate::expr_visitor_utils::{
-    binding_name, binding_names, fn_key, hirid_to_var_name,
-    overloaded_by_value_binop, overloaded_comparison, path_name, span_to_line,
-    static_of_path, ty_is_special_owner, typing_env,
+    fn_key, hirid_to_var_name,
+    overloaded_by_value_binop, overloaded_comparison, span_to_line,
+    static_of_path, ty_is_special_owner, typing_env, BindingNameCache,
 };
 use crate::facts::draw_model::Arrow;
 use crate::facts::semantics::CallKind;
@@ -158,7 +158,7 @@ impl BodyColumnIndex {
             Res::Local(id) => self.binding(id).map(|(h, _)| h),
             Res::Def(DefKind::Static { .. }, def) => self.by_static.get(&def).map(|(h, _)| *h),
             _ => {
-                let name = path_name(path, &tcx);
+                let name = tcx.hir_name(path.segments[0].hir_id).as_str().to_owned();
                 drawing.functions.get(&fn_key(&name)).copied()
             }
         }
@@ -169,7 +169,7 @@ impl BodyColumnIndex {
         match expr.kind {
             ExprKind::Path(QPath::Resolved(_, p)) => match p.res {
                 Res::Local(id) => self.binding(id).map(|(_, n)| n.to_owned()),
-                _ if static_of_path(p).is_some() => Some(path_name(p, &tcx)),
+                _ if static_of_path(p).is_some() => static_of_path(p).map(|d| tcx.def_path_str(d)),
                 _ => None,
             },
             ExprKind::Field(base, ident) => {
@@ -419,7 +419,7 @@ impl<'tcx> Visitor<'tcx> for DeclOrderCollector<'_, 'tcx> {
         if let ExprKind::Path(QPath::Resolved(_, p)) = expr.kind {
             if !expr.span.from_expansion() {
                 if let Some(def_id) = static_of_path(p) {
-                    self.statics.push((def_id, path_name(p, &self.tcx)));
+                    self.statics.push((def_id, self.tcx.def_path_str(def_id)));
                 }
             }
         }
@@ -461,13 +461,14 @@ pub fn register_body<'tcx>(
     skip_lines: &HashSet<usize>,
     rap_hash_num: &mut usize,
     drawing: &mut DrawingColumns,
+    bindings: &BindingNameCache,
 ) -> BodyColumnIndex {
     let owner_id = hir::OwnerId { def_id };
     let fn_start = FunctionStart {
         body: def_id.to_def_id(),
         line: fn_start_line,
     };
-    let shadow_info = binding_names(&tcx, owner_id);
+    let shadow_info = bindings.binding_names(&tcx, owner_id);
 
     let mut idx = BodyColumnIndex {
         by_name: BTreeMap::new(),
@@ -534,7 +535,7 @@ pub fn register_body<'tcx>(
             let local_opt = facts.bindings.declarations.get(&hir_id).copied();
             let name = local_opt
                 .and_then(|l| facts.bindings.locals.get(&l).cloned())
-                .unwrap_or_else(|| binding_name(&tcx, hir_id));
+                .unwrap_or_else(|| bindings.binding_name(&tcx, hir_id));
             idx.skip_raps.insert(name.clone());
             if let Some(local) = local_opt {
                 let is_mut = pat_mut || mir_body.local_decls[local].mutability.is_mut();
@@ -1474,6 +1475,7 @@ pub(crate) fn finish_body<'tcx>(
     annotated_lines: &mut BTreeMap<usize, Vec<String>>,
     owner_to_hash: &mut HashMap<String, usize>,
     drawing: &mut DrawingColumns,
+    bindings: &BindingNameCache,
 ) {
     let owner_id = hir::OwnerId { def_id };
     let fn_start = FunctionStart {
@@ -1486,7 +1488,7 @@ pub(crate) fn finish_body<'tcx>(
     //    `match n { x => ... }`), register its column so the arrow draws while
     //    keeping it in `idx.skip_raps` (unhighlighted in the code panel).
     if !idx.skipped_locals.is_empty() {
-        let shadow_info = binding_names(&tcx, owner_id);
+        let shadow_info = bindings.binding_names(&tcx, owner_id);
         let skipped_list = idx.skipped_locals.clone();
         for (local, col_name, is_mut) in skipped_list {
             let referenced = single_body.model.arrows.iter().any(|a| match a {
@@ -1644,6 +1646,7 @@ pub(crate) fn finish_body<'tcx>(
         idx,
         drawing,
         &dead_code,
+        bindings,
     );
 }
 

@@ -332,7 +332,7 @@ pub(super) fn collect<'tcx>(
                 summaries
                     .entry((id, kind == CallKind::FnOnce))
                     .or_insert_with(|| {
-                        let callee = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id).body;
+                        let callee = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
                         let blocks = normal_blocks(callee);
                         let sources = return_sources(tcx, callee, &blocks, None, Place::from(RETURN_PLACE));
                         let payloads = return_payloads(tcx, callee, &blocks);
@@ -582,7 +582,7 @@ pub(super) fn result_slot_sources<'tcx>(
     if tcx.trait_of_assoc(def).is_some() { return None; }
     let local = def.as_local()?;
     tcx.hir_maybe_body_owned_by(local)?;
-    let callee = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body;
+    let callee = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
     let result = project(tcx, callee, Place::from(RETURN_PLACE), path)?;
     return_sources(tcx, callee, &normal_blocks(callee), None, result)
 }

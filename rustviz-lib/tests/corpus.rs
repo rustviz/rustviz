@@ -64255,6 +64255,167 @@ fn tr1_producer_through_slot_has_receipt() {
 fn tr1_loop_tuple_component_has_source() {
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "field 1 of each element of values"]);
 }
+/// S5 (CR67): the contract checker judges the final SVG, so it fails when
+/// the renderer drops or garbles a statement it owes. Each census item the
+/// check credits by a tagged statement (`data-rv-stmt`), a loan end (roles)
+/// or a drop (its outcome), must turn missing under each mutation of the
+/// SVG: (A) its tagged statements deleted, text and tag; (A2) their text
+/// deleted, the tag kept (the check reads only statements the tooltip
+/// shows); (B) the tag corrupted (the end or drop read as another effect);
+/// (C, loan ends) a role's names garbled in those statements, for a role no
+/// tagged dot's own column stands for. (E) A borrow dot's LEND.R2 holder,
+/// garbled in its tooltip, must turn that mark's requirement missing.
+#[test]
+fn contract_checker_catches_dropped_and_garbled_statements_s5() {
+    const KEY: &str = " data-rv-stmt=\"";
+    const TIP: &str = " data-tooltip-text=\"";
+    const BR: &str = "&lt;br&gt;";
+    type Segs = Vec<(Vec<String>, String, String)>;
+    fn attr<'a>(tag: &'a str, key: &str) -> Option<(usize, &'a str)> {
+        let i = tag.find(key)? + key.len();
+        let j = tag[i..].find('"')?;
+        Some((i, &tag[i..i + j]))
+    }
+    fn set_attr(tag: &str, key: &str, value: &str) -> String {
+        let Some((i, old)) = attr(tag, key) else { return tag.to_owned() };
+        format!("{}{value}{}", &tag[..i], &tag[i + old.len()..])
+    }
+    fn xml_decode(t: &str) -> String { t.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") }
+    fn xml_encode(t: &str) -> String { t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
+    fn pct(t: &str) -> String { t.replace('%', "%25").replace(' ', "%20").replace(',', "%2C").replace(';', "%3B").replace('|', "%7C") }
+    // Applies `edit(segments, raw tooltip lines)` to every element with a `data-rv-stmt`.
+    fn mutate(svg: &str, edit: &dyn Fn(&mut Segs, &mut Vec<String>)) -> String {
+        let mut out = String::new();
+        let mut last = 0;
+        let mut from = 0;
+        while let Some(i) = svg[from..].find(KEY).map(|i| from + i) {
+            let start = svg[..i].rfind('<').unwrap();
+            let end = i + svg[i..].find('>').unwrap();
+            from = end;
+            let tag = &svg[start..end];
+            let mut segs = common::contract::stmt_segments(&xml_decode(attr(tag, KEY).unwrap().1));
+            let mut lines: Vec<String> = attr(tag, TIP).map_or("", |(_, t)| t).split(BR).map(str::to_owned).collect();
+            edit(&mut segs, &mut lines);
+            let stmt = segs.iter().map(|(t, q, x)| format!("{};{};{}", t.iter().map(|t| pct(t)).collect::<Vec<_>>().join(","), pct(q), pct(x))).collect::<Vec<_>>().join(" ");
+            out.push_str(&svg[last..start]);
+            out.push_str(&set_attr(&set_attr(tag, KEY, &xml_encode(&stmt)), TIP, &lines.join(BR)));
+            last = end;
+        }
+        out.push_str(&svg[last..]);
+        out
+    }
+    fn garble(text: &str, name: &str) -> String {
+        let ident = |c: char| c.is_alphanumeric() || c == '_';
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(i) = rest.find(name) {
+            let before = rest[..i].chars().next_back();
+            let after = rest[i + name.len()..].chars().next();
+            out.push_str(&rest[..i]);
+            out.push_str(if before.is_some_and(ident) || after.is_some_and(ident) { name } else { "Zzq" });
+            rest = &rest[i + name.len()..];
+        }
+        out.push_str(rest);
+        out
+    }
+    let shows = |line: &str, seg: &str| { let s = common::contract::stmt_norm(&common::contract::seg_text_decoded(seg)); !s.is_empty() && common::contract::stmt_norm(&xml_decode(line)).contains(&s) };
+    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut tally = |what: &'static str, caught: bool, why: &dyn Fn() -> String| {
+        let e = counts.entry(what).or_default();
+        e.0 += 1;
+        if caught { e.1 += 1 } else { panic!("{what} went unseen: {}", why()) }
+    };
+    for fixture in ["reference_loan_holders_1862", "p4_direct_holders", "rv3_v2_reference_contents", "borrow_wording_1909", "rv3_call_holders", "adapter_loops_on_mut_1066"] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let contract = rv.facts().unwrap()["contract"].clone();
+        let tagged_by = common::contract::svg_statements(&svg);
+        for c in contract["census"].as_array().unwrap() {
+            let Some(stmt) = c["stmt"].as_str() else { continue };
+            let end = stmt.contains("#BorrowEnd@") && c["status"] == "end folded:statement" && c["roles"].as_array().is_some_and(|r| !r.is_empty());
+            let drop = c["rule"] == "CENSUS.DROP" && c["required"]["fact"] == "drop_outcome" && c["disposition"] == "owed";
+            // (Not one of D53's listed limitations: unstated, it is reported
+            // as that limitation, not as missing.)
+            if !(end || drop) || !c["limitation"].is_null() { continue; }
+            let one = serde_json::json!({"marks": contract["marks"], "census": [c]});
+            let judge = |svg: &str| common::contract::check(fixture, svg, &one).pop().unwrap();
+            let base = judge(&svg);
+            if !base.missing.is_empty() { continue; }
+            if end && !base.info.iter().any(|i| i.contains(" named by ") && !i.contains(" named by arrow ")) { continue; }
+            let mut tags = vec![stmt.to_owned()];
+            if end { tags.push(stmt.replacen("#BorrowEnd@", "#HoldEnd@", 1)); }
+            let carries = |t: &[String]| t.iter().any(|t| tags.contains(t));
+            let kind = if end { "loan end" } else { "drop" };
+            let why = || format!("{fixture}: {stmt}: {base:#?}");
+            // (A) Deleted: the tagged segments, and the tooltip lines showing them.
+            let deleted = mutate(&svg, &|segs, lines| {
+                let gone: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                segs.retain(|(t, _, _)| !carries(t));
+                lines.retain(|l| !gone.iter().any(|x| shows(l, x)));
+            });
+            tally(if end { "A delete (loan end)" } else { "A delete (drop)" }, !judge(&deleted).missing.is_empty(), &why);
+            // (A2) The text deleted, the tag kept.
+            let untold = mutate(&svg, &|segs, lines| {
+                let gone: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                lines.retain(|l| !gone.iter().any(|x| shows(l, x)));
+            });
+            tally(if end { "A2 text only (loan end)" } else { "A2 text only (drop)" }, !judge(&untold).missing.is_empty(), &why);
+            // (B) The tag corrupted.
+            let corrupted = mutate(&svg, &|segs, _| for (t, _, _) in segs.iter_mut() {
+                for tok in t.iter_mut().filter(|tok| tags.contains(tok)) {
+                    *tok = tok.replacen("#BorrowEnd@", "#Borrow@", 1).replacen("#HoldEnd@", "#Borrow@", 1).replacen("#Drop@", "#Move@", 1).replacen("#TempDrop@", "#Move@", 1);
+                }
+            });
+            tally(if end { "B corrupt tag (loan end)" } else { "B corrupt tag (drop)" }, !judge(&corrupted).missing.is_empty(), &why);
+            let _ = kind;
+            // (C) A role's names garbled in the tagged statements.
+            if end {
+                let tagged_dots: Vec<&str> = tagged_by.iter().filter(|l| l.elem == "dot" && l.tokens.iter().any(|t| tags.contains(t))).flat_map(|l| [l.var.as_str(), l.label.as_str()]).collect();
+                if let Some(role) = c["roles"].as_array().unwrap().iter().find(|r| r["names"].as_array().unwrap().iter().all(|n| !tagged_dots.contains(&n.as_str().unwrap()))) {
+                    let names: Vec<String> = role["names"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_owned()).collect();
+                    let garbled = mutate(&svg, &|segs, lines| {
+                        let shown: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
+                        for l in lines.iter_mut().filter(|l| shown.iter().any(|x| shows(l, x))) { for n in &names { *l = garble(l, n); } }
+                        for (t, q, x) in segs.iter_mut() { if carries(t) { for n in &names { *x = garble(x, n); *q = garble(q, n); } } }
+                    });
+                    tally("C garble role name (loan end)", !judge(&garbled).missing.is_empty(), &why);
+                }
+            }
+        }
+        // (E) A borrow dot's holder (LEND.R2 `name`), garbled in its tooltip.
+        for m in contract["marks"].as_array().unwrap() {
+            let Some(q) = m["required"].as_array().unwrap().iter().find(|q| q["rule"] == "LEND.R2" && q["fact"] == "name") else { continue };
+            let holder = q["args"][0].as_str().unwrap().to_owned();
+            if holder.starts_with('<') || holder.contains('|') || holder.len() < 2 { continue; }
+            let (var, line) = (m["var"].as_str().unwrap().to_owned(), m["line"].as_u64().unwrap() as usize);
+            let one = serde_json::json!({"marks": [m]});
+            let find = |svg: &str| common::contract::check(fixture, svg, &one).into_iter().find(|j| j.elem == "dot" && j.var == var && j.line == line && j.kinds.iter().any(|k| k == "dot:borrow"));
+            let Some(base) = find(&svg) else { continue };
+            if !base.missing.is_empty() { continue; }
+            // (The holder's name garbled in every tooltip of the figure, so no
+            // neighbour G4 reads with the dot still names it.)
+            let mut garbled = String::new();
+            let mut last = 0;
+            let mut from = 0;
+            while let Some(i) = svg[from..].find(TIP).map(|i| from + i) {
+                let start = svg[..i].rfind('<').unwrap();
+                let end = i + svg[i..].find('>').unwrap();
+                from = end;
+                let tag = &svg[start..end];
+                let tip = attr(tag, TIP).unwrap().1;
+                garbled.push_str(&svg[last..start]);
+                garbled.push_str(&set_attr(tag, TIP, &garble(tip, &holder)));
+                last = end;
+            }
+            garbled.push_str(&svg[last..]);
+            let after = find(&garbled);
+            tally("E garble LEND.R2 holder (mark)", after.is_some_and(|j| j.missing.iter().any(|q| q.0 == "LEND.R2")), &|| format!("{fixture}: {var}@L{line} holder {holder}: {base:#?}"));
+        }
+    }
+    eprintln!("S5 mutations (tried, caught): {counts:?}");
+    assert!(counts.len() == 8 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
+}
+
 #[test]
 fn tr1_indirect_call_has_receipt() {
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["result receives the value returned by f"]);
@@ -64758,7 +64919,8 @@ fn single_d2_payload_drop_identity() {
     let payload = census.iter().find(|c| c["rule"] == "CENSUS.DROP" && c["var"] == "the Some payload of input").expect("typed payload label");
     assert!(!payload["effect"]["slot"]["Place"]["projection"].as_array().unwrap().is_empty());
     assert_ne!(payload["disposition"], "proven_no_op");
-    assert!(!payload["targets"].as_array().unwrap().is_empty());
+    // (S5: owed, and found by its tag in the SVG: no renderer target.)
+    assert!(payload["stmt"].is_string() && payload["disposition"] == "owed", "{payload}");
     let svg = rv.timeline_panel_string();
     let judged = common::contract::check("arm_join_boundaries_1966", &svg, &rv.facts().unwrap()["contract"]);
     assert!(!judged.iter().any(|j| j.var == "the Some payload of input" && !j.missing.is_empty()));
@@ -64816,10 +64978,12 @@ fn single_d2_unmodeled_cleanup_is_explicit() {
     let rv = run_with_local_backend("book/c9_08_unwrap_or_else");
     let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
     // (cn2 F8, D46.3: the closure body's drop of e, which has no panel,
-    // is still an explicit census record: now stated on the closure's row
-    // in main, so it is emitted there rather than unresolved.)
-    assert!(census.iter().any(|c| c["disposition"].as_str().is_some_and(|d| d.starts_with("emitted:")) && c["var"] == "e"
+    // is still an explicit census record: stated on the closure's row in
+    // main. S5: the check finds it there by its tag, as stated.)
+    assert!(census.iter().any(|c| c["disposition"] == "owed:no_body_model" && c["var"] == "e"
         && c["why"].as_str().is_some_and(|w| w.starts_with("route:normal"))), "{census:?}");
+    let judged = common::contract::check("book/c9_08_unwrap_or_else", &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+    assert!(judged.iter().any(|j| j.var == "e" && j.kinds.iter().any(|k| k == "census:drop") && !j.required.is_empty() && j.missing.is_empty()), "e's drop is stated");
     assert!(common::contract::claims("drop_word", &["r".into()], "r is dropped here").is_some());
     assert!(common::contract::claims("drop_word", &["r".into()], "The previous value of *r is dropped here").is_none());
 }
@@ -68945,7 +69109,8 @@ fn d41_assert_panic_cleanup_is_an_optional_unwind_note() {
     // divide there, so the drop names the path.)
     assert!(v4.text.contains("As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"), "{:?}", v4.text);
     let v_census = |judged: &[common::contract::Judged]| judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:drop")
-        && j.info.iter().any(|i| i.starts_with("route:unwind")) && j.info.iter().any(|i| i.starts_with("emitted:v@L4")))
+        // (S5: the census item, owed; the check finds its statement by its tag.)
+        && j.info.iter().any(|i| i.starts_with("route:unwind")) && j.var == "v" && j.info.iter().any(|i| i == "owed"))
         .map(|j| (j.required.len(), j.missing.len())).collect::<Vec<_>>();
     let judged = common::contract::check(fixture, &svg, &contract);
     assert_eq!(v_census(&judged), vec![(1, 0)], "v's panic drop is required and stated");
@@ -68956,7 +69121,7 @@ fn d41_assert_panic_cleanup_is_an_optional_unwind_note() {
     assert_eq!(v_census(&common::contract::check(fixture, &bare, &contract)), vec![(1, 1)], "a removed statement is missing");
     let mut optional = contract.clone();
     for c in optional["census"].as_array_mut().unwrap() {
-        if c["rule"] == "CENSUS.DROP" && c["disposition"] == "emitted:v@L4" { c["disposition"] = "optional:unwind_note_off".into(); }
+        if c["rule"] == "CENSUS.DROP" && c["var"] == "v" && c["disposition"] == "owed" && c["why"].as_str().is_some_and(|w| w.starts_with("route:unwind")) { c["disposition"] = "optional:unwind_note_off".into(); }
     }
     let judged = common::contract::check(fixture, &bare, &optional);
     assert!(judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:drop") && j.info.iter().any(|i| i == "optional:unwind_note_off"))

@@ -243,25 +243,29 @@ impl RV1Helper {
   }
 
   #[allow(clippy::too_many_arguments)]
-  pub(crate) fn generate_vis(& mut self,
-    a_map: & mut BTreeMap<usize, Vec<String>>,
+  pub(crate) fn render_vis(
+    &mut self,
+    a_map: &mut BTreeMap<usize, Vec<String>>,
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
-    write_to_cwd: bool,
-    facts: Option<serde_json::Value>,
+    mut facts: Option<serde_json::Value>,
     state_table: crate::facts::table::StateTable,
-  ) -> Result<()> {
+    ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
+  ) -> Result<Rustviz> {
     let annotated_source_str: String = generate_annotated_src(a_map);
 
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, approx_notes, state_table)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, approx_notes, state_table, ctx)?;
     // RV3_CONTRACT: the coverage check's records, beside the facts.
-    let mut facts = facts;
     if let (Some(contract), Some(serde_json::Value::Object(f))) =
-      (crate::svg_generator::svg_frontend::timeline_panel::single::contract::take(), facts.as_mut()) {
+      (ctx.contract.take(), facts.as_mut()) {
       f.insert("contract".to_owned(), contract);
     }
+    rv.facts = facts;
+    Ok(rv)
+  }
 
+  pub(crate) fn emit_vis(&mut self, rv: &Rustviz, write_to_cwd: bool) -> Result<()> {
     if write_to_cwd { // write the SVG files
       self.source_path.pop(); // just write to inside cwd
       let code_panel_path: PathBuf = self.source_path.join("vis_code.svg");
@@ -277,14 +281,13 @@ impl RV1Helper {
   
       fs::write(code_panel_path, &rv.code_panel)?;
       fs::write(timeline_panel_path, &rv.timeline_panel)?;
-      if let Some(f) = &facts {
+      if let Some(f) = &rv.facts {
         fs::write(self.source_path.join("vis_facts.json"), serde_json::to_string_pretty(f)?)?;
       }
     }
     else {
       // One JSON object on stdout, read by rustviz-lib's `parse_output`.
-      rv.facts = facts;
-      println!("{}", serde_json::to_string(&rv)?);
+      println!("{}", serde_json::to_string(rv)?);
     }
     Ok(())
   }

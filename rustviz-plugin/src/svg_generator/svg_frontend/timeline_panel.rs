@@ -5,6 +5,7 @@ use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, LineState, ResourceAcc
 use crate::svg_generator::hover_messages::{self, styled_name_html};
 use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_styles, OwnerLine};
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
+use super::RenderCtx;
 use super::layout::{
     self, BracketInput, Piece,
     BRANCH_HALF_W, BRANCH_WEIGHT, render_stop_bar,
@@ -227,7 +228,7 @@ impl DotLayer {
         dot.lines.insert(at, (None, stmt));
     }
 
-    fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars) {
+    fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars, ctx: &RenderCtx) {
         let DotLayer { dots, glyphs, glyph_at, incoming, outgoing, .. } = self;
         // (lfO, D63: not where an arrow also leaves the dot.)
         let incoming: BTreeSet<(u64, i64, i64)> = incoming.into_iter().filter(|&(_, x, y)| !outgoing.contains(&(x, y))).collect();
@@ -242,9 +243,9 @@ impl DotLayer {
             let spot = (dot.hash, dot.x, dot.y);
             match glyph_of.get(&spot) {
                 Some(glyph) if dot.call && !dot.event => icons.entry((glyph.owner_key, glyph.is_member)).or_default()
-                    .push_str(&render_call_on_glyph(glyph, &dot, registry, incoming.contains(&spot))),
+                    .push_str(&render_call_on_glyph(glyph, &dot, registry, incoming.contains(&spot), ctx)),
                 _ => rendered.entry((dot.owner_key, dot.is_member)).or_default()
-                    .push_str(&render_pending_dot(&dot, registry, incoming.contains(&spot))),
+                    .push_str(&render_pending_dot(&dot, registry, incoming.contains(&spot), ctx)),
             }
         }
         let mut painted: BTreeMap<(i64, bool), String> = BTreeMap::new();
@@ -317,23 +318,23 @@ fn pending_dot_title(dot: &PendingDot) -> String {
 }
 
 /// The `data-rv-*` attributes of a pending dot, or of a call icon.
-fn pending_dot_rv(dot: &PendingDot) -> String {
+fn pending_dot_rv(dot: &PendingDot, ctx: &RenderCtx) -> String {
     let kind = if dot.event { rv_attrs::DOT } else { rv_attrs::CALL };
     // (Task A: a call icon is the given arrows' calls that pass the column
     // here: their identities.)
     let identity = if dot.event { String::new() } else {
         let ids: Vec<usize> = dot.operation_ids.iter().copied().chain(dot.lines.iter().filter_map(|(lend, _)| *lend)).collect();
-        let parts: Vec<String> = ids.into_iter().map(arrow_identity).collect();
+        let parts: Vec<String> = ids.into_iter().map(|id| ctx.arrows.arrow_identity(id)).collect();
         rv_attrs::merge_identity(parts.iter().map(String::as_str))
     };
-    Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var).row(dot.row).drop(dot.drop).identity(&identity).attrs()
+    Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var, &ctx.column_ids).row(dot.row).drop(dot.drop).identity(&identity).attrs()
 }
 
 /// `raised`: an arrow's head lands on the dot (`DotLayer::incoming`).
-fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool) -> String {
+fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool, ctx: &RenderCtx) -> String {
     let title = pending_dot_title(dot);
     let (cx, cy) = (dot.x, dot.y);
-    let rv = pending_dot_rv(dot);
+    let rv = pending_dot_rv(dot, ctx);
     if !dot.event {
         let data = FunctionDotData { hash: dot.hash, x: cx, y: cy, title };
         return registry.render("function_dot_template", &WithRv { data: &data, rv }).unwrap();
@@ -377,11 +378,11 @@ fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
 /// icon and the dot each keep their own tooltip: over the centre only the
 /// icon's glyph is the icon's hover target, so the rest of the dot is
 /// still the dot's (rv3 merged the two texts into one target).
-fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool) -> String {
+fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool, ctx: &RenderCtx) -> String {
     let y = if raised || glyph.drop { glyph.y - 14 } else { glyph.y };
     let data = FunctionDotData { hash: call.hash, x: glyph.x, y, title: pending_dot_title(call) };
     let hit = if y == glyph.y { " pointer-events=\"visibleStroke\"" } else { "" };
-    registry.render("function_dot_template", &WithRv { data: &data, rv: pending_dot_rv(call) + hit }).unwrap()
+    registry.render("function_dot_template", &WithRv { data: &data, rv: pending_dot_rv(call, ctx) + hit }).unwrap()
 }
 
 /// D42.1: an event dot with a call's `f` on it, one hover target for
@@ -600,8 +601,9 @@ fn ensure_owner_entry<'a>(
     })
 }
 
-pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (String, i32, i32) {
-    let _column_ids = rv_attrs::ColumnIdSession::begin(single::column_identities(visualization_data));
+pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData, ctx: &mut RenderCtx) -> (String, i32, i32) {
+    ctx.column_ids = single::column_identities(visualization_data, &ctx.bodies);
+    ctx.header_notes.clear();
     /* Template creation */
     let mut registry = Handlebars::new();
     prepare_registry(&mut registry);
@@ -609,7 +611,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     let mut structs_info = StructsInfo { structs: Vec::new() };
 
     // hash -> TimelineColumnData
-    let (resource_owners_layout, width) = compute_column_layout(visualization_data, &mut structs_info);
+    let (resource_owners_layout, width) = compute_column_layout(visualization_data, &mut structs_info, &ctx.bodies);
 
     let mut output : BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     output.insert(-1, (TimelinePanelData{ labels: String::new(), dots: String::new(), timelines: String::new(), 
@@ -619,18 +621,23 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     
     // The single-source renderer: the model's strokes, dots and
     // arrows; the walk's column headers.
-    let (bottom, width) = single::render(&mut output, visualization_data, &resource_owners_layout, &registry, width);
+    let (bottom, width) = single::render(&mut output, visualization_data, &resource_owners_layout, &registry, width, ctx);
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
     // (No header over a column with nothing drawn, `single::hidden_columns`.)
-    let hidden = single::hidden_columns(visualization_data);
+    let hidden = single::hidden_columns(visualization_data, &ctx.bodies);
     let mut labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().filter(|(h, _)| !hidden.contains(h)).map(|(h, c)| (*h, c.clone())).collect();
     // (lfM, D62: a never-runs note whose function draws only these columns.)
-    for (hash, notes) in single::take_header_notes() {
+    // (S5: each note's statement segment, for the header's `data-rv-stmt`.)
+    let mut header_segs: BTreeMap<u64, Vec<super::statement::Seg>> = BTreeMap::new();
+    for (hash, notes) in std::mem::take(&mut ctx.header_notes) {
         if let Some(column) = labelled.get_mut(&hash) {
-            for note in notes { column.title = format!("{}. {note}", column.title.trim_end_matches('.')); }
+            for (note, tokens) in notes {
+                column.title = format!("{}. {note}", column.title.trim_end_matches('.'));
+                header_segs.entry(hash).or_default().push(super::statement::Seg { tokens, qualifier: String::new(), text: note });
+            }
         }
     }
-    render_labels_string(&mut output, &labelled, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
+    render_labels_string(&mut output, &labelled, &header_segs, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry, &ctx.column_ids, ctx.contract.enabled());
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
     let mut output_string = String::new();
     for (hash, (timelinepanel, member_timelinepanel)) in output {
@@ -795,6 +802,7 @@ fn label_half_width(chars: i64) -> i64 {
 fn compute_column_layout<'a>(
     visualization_data: &'a mut VisualizationData,
     structs_info: &'a mut StructsInfo,
+    bodies: &[single::SingleBody],
 ) -> (BTreeMap< u64, TimelineColumnData>, i32) {
     let mut resource_owners_layout = BTreeMap::new();
     let mut max_x: i64 = 0;
@@ -802,7 +810,7 @@ fn compute_column_layout<'a>(
 
     // get the left/right extent of each timeline (in BRANCH_WEIGHT units):
     // the room its places' lane trees reserve, `single::column_extents`.
-    let model_extents = single::column_extents(visualization_data);
+    let model_extents = single::column_extents(visualization_data, bodies);
     for h in visualization_data.timelines.keys() {
         extent_map.insert(*h, model_extents.get(h).copied().unwrap_or((0, 0)));
     }
@@ -815,7 +823,7 @@ fn compute_column_layout<'a>(
     let mut by_fn: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
     // (lfF: no slot for a column the single renderer draws nothing for,
     // `single::placeless_columns`.)
-    let placeless = single::placeless_columns(visualization_data);
+    let placeless = single::placeless_columns(visualization_data, bodies);
     for (hash, timeline) in visualization_data.timelines.iter() {
         if matches!(timeline.resource_access_point, ResourceAccessPoint::Function(_)) || placeless.contains(hash) {
             continue;
@@ -978,9 +986,12 @@ fn header_rows_up(raised_headers: &HashSet<u64>, hash: u64) -> i64 {
 fn render_labels_string(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
+    header_segs: &BTreeMap<u64, Vec<super::statement::Seg>>,
     fn_start_lines: &HashMap<u64, usize>,
     raised_headers: &HashSet<u64>,
-    registry: &Handlebars
+    registry: &Handlebars,
+    column_ids: &BTreeMap<u64, String>,
+    contract_enabled: bool,
 ) {
     // Default label-y matches the legacy "all labels at the top of
     // the SVG" behavior; per-fn RAPs override below.
@@ -1004,7 +1015,8 @@ fn render_labels_string(
             hash: hash.to_string(),
             name: column_data.name.clone(),
             title: super::statement::serialize_plain(&column_data.title),
-            rv: Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name).attrs(),
+            rv: Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)
+                .stmts(header_segs.get(hash).map_or(&[][..], Vec::as_slice), contract_enabled).attrs(),
         };
 
         if column_data.is_ref {
@@ -1045,12 +1057,12 @@ fn option_ref_copy(vd: &VisualizationData, hash: &u64, _name: &str, row: Option<
 /// Which side of its dot a call's logo goes on by default: an arm dot is
 /// off its column's own x, so its outer side is away from the column, clear
 /// of its other legs. `None` on the trunk.
-fn diamond_arm_outer_left(hash: &u64, ro_layout: &BTreeMap<u64, TimelineColumnData>, x: i64) -> Option<bool> {
+fn diamond_arm_outer_left(hash: &u64, ro_layout: &BTreeMap<u64, TimelineColumnData>, x: i64, arrows: &ArrowPass) -> Option<bool> {
     let parent_x = ro_layout.get(hash)?.x_val;
     // (the side with no other lane of the column within a logo's
     // reach: a head beside a sibling arm's lane runs along it)
-    let near = |left: bool| ARROW_LANES.with(|l| l.borrow().get(hash).is_some_and(|lanes| lanes.iter()
-        .any(|&lx| lx != x && if left { lx < x && x - lx <= 32 } else { lx > x && lx - x <= 32 })));
+    let near = |left: bool| arrows.lanes.get(hash).is_some_and(|lanes| lanes.iter()
+        .any(|&lx| lx != x && if left { lx < x && x - lx <= 32 } else { lx > x && lx - x <= 32 }));
     if x != parent_x {
         match (near(true), near(false)) {
             (false, true) => return Some(true),
@@ -1064,103 +1076,179 @@ fn diamond_arm_outer_left(hash: &u64, ro_layout: &BTreeMap<u64, TimelineColumnDa
 /// A given arrow's logo moved out past the column's other lanes within its
 /// reach on that side (a head or logo beside a sibling arm's lane lies
 /// along it): how many px further out.
-fn given_lane_extension(hash: &u64, x: i64, right: bool, reach: i64) -> i64 {
-    ARROW_LANES.with(|l| l.borrow().get(hash).and_then(|lanes| lanes.iter()
+fn given_lane_extension(hash: &u64, x: i64, right: bool, reach: i64, arrows: &ArrowPass) -> i64 {
+    arrows.lanes.get(hash).and_then(|lanes| lanes.iter()
         .filter(|&&lx| if right { lx > x && lx - x <= reach } else { lx < x && x - lx <= reach })
-        .map(|&lx| (lx - x).abs()).max()).map_or(0, |far| (far + 12 - reach).max(0)))
+        .map(|&lx| (lx - x).abs()).max()).map_or(0, |far| (far + 12 - reach).max(0))
 }
 
-thread_local! {
-    /// The arrows the arrow pass draws instead of the walk's
-    /// `external_events`: the single-source renderer's model arrows
-    /// (`single::render`). Unset for the default renderer.
-    static ARROW_EVENTS: std::cell::Cell<Option<&'static [(usize, GivenArrow)]>> = const { std::cell::Cell::new(None) };
-    /// D59: the given arrows' probes, row by row (`ArrowBudget`).
-    static ARROW_BUDGET: std::cell::RefCell<Option<ArrowBudget>> = const { std::cell::RefCell::new(None) };
-    /// A given arrow's title from its model record, where the event kind's
-    /// own wording would name another place (a pointee, `*b`).
-    static ARROW_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// tr3: a given call icon's title from its model record, where the
-    /// event's wording would name the column for the part it passes
-    /// (`b.name` of `grow(&mut b.name)` drawn on `b`).
-    static ARROW_CALL_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// gd1: a given call's effect on its reference argument (`mem::swap`,
-    /// `replace`, `take`) and where the old value goes, from the walk
-    /// event it was matched to (`RowLayout::reference_arguments`).
-    static ARROW_REFERENCE_ARGUMENTS: std::cell::RefCell<BTreeMap<usize, (ReferenceArgument, Option<String>)>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    static ARROW_CALL_STORE_NOTES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// D43: what the logo of a given arrow out of a call says of the calls
-    /// whose results went into that call (no arrow is drawn between calls).
-    static ARROW_LOGO_NOTES: std::cell::RefCell<BTreeMap<usize, Vec<super::statement::LogoNote>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// Loan id(s) of each given release arrow (`Arrow::Release`), read beside
-    /// `state_table.end_loans` in `render_arrow`.
-    static ARROW_LOANS: std::cell::RefCell<BTreeMap<usize, Vec<usize>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// Whether a given release arrow's holder definitely holds the released loan
-    /// (`true`) or may hold another (`false`), read beside `named_loan_ends`.
-    static ARROW_NAMED_ENDS: std::cell::RefCell<BTreeMap<usize, bool>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// A given arrow's end on a dot that isn't on its row's line (an arm's
-    /// dot at the top or bottom of its lane): that dot's y.
-    static ARROW_END_YS: std::cell::RefCell<BTreeMap<(usize, u64), i64>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// The lane x's each column draws (its own and its arms'), for a given
-    /// arrow's logo side.
-    static ARROW_LANES: std::cell::RefCell<BTreeMap<u64, BTreeSet<i64>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+/// Explicit per-pass arrow state owned by `RenderCtx::arrows`, replacing the
+/// 18 former `ARROW_*` thread-locals and all 6 per-render `Box::leak`s.
+#[derive(Default)]
+pub(crate) struct ArrowPass {
+    /// The arrows the arrow pass draws (`single::render` / `plan_arrow_stack_rows`).
+    events: Vec<(usize, GivenArrow)>,
+    /// Their rows' events.
+    line_map: BTreeMap<usize, Vec<GivenArrow>>,
+    /// Where the given arrows' ends are drawn: the column at the x of its dot on
+    /// that row, by `(event id, column hash)`.
+    ends: BTreeMap<(usize, u64), TimelineColumnData>,
     /// D50, D59: the given arrows' bundles (`Bundles::of`).
-    static ARROW_BUNDLES: std::cell::RefCell<Bundles> = std::cell::RefCell::new(Bundles::default());
-    /// Where the given arrows' ends are drawn: the column at the x of its
-    /// dot on that row (an arm's dot is off the column's own x), by
-    /// (event id, column hash).
-    static ARROW_ENDS: std::cell::Cell<Option<&'static BTreeMap<(usize, u64), TimelineColumnData>>> = const { std::cell::Cell::new(None) };
-    /// Their rows' events (the walk's `event_line_map` for them).
-    static ARROW_LINE_MAP: std::cell::Cell<Option<&'static BTreeMap<usize, Vec<GivenArrow>>>> = const { std::cell::Cell::new(None) };
-    /// Task A: a given arrow's identity attributes (`data-rv-effect`,
-    /// `data-rv-loan`, `data-rv-from-site`, `data-rv-to-site`), by event id.
-    static ARROW_IDENTITY: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    bundles: Bundles,
+    /// D59: the given arrows' probes, row by row (`ArrowBudget`).
+    budget: std::cell::RefCell<Option<ArrowBudget>>,
+    /// A given arrow's title from its model record.
+    titles: BTreeMap<usize, String>,
+    /// tr3: a given call icon's title from its model record.
+    call_titles: BTreeMap<usize, String>,
+    /// gd1: a given call's effect on its reference argument and destination.
+    reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
+    call_store_notes: BTreeMap<usize, String>,
+    /// D43: what the logo of a given arrow out of a call says of calls into it.
+    logo_notes: BTreeMap<usize, Vec<super::statement::LogoNote>>,
+    /// Loan id(s) of each given release arrow (`Arrow::Release`).
+    loans: BTreeMap<usize, Vec<usize>>,
+    /// Whether a given release arrow's holder definitely holds the released loan.
+    named_ends: BTreeMap<usize, bool>,
+    /// A given arrow's end on a dot that isn't on its row's line: that dot's y.
+    end_ys: BTreeMap<(usize, u64), i64>,
+    /// The lane x's each column draws (its own and its arms').
+    lanes: BTreeMap<u64, BTreeSet<i64>>,
+    /// Task A: a given arrow's identity attributes, by event id.
+    identity: BTreeMap<usize, String>,
     /// G3: a given release arrow's path qualifier, by event id.
-    static ARROW_PATHS: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// nrfix5: where each given arrow runs (`InstanceKey`), by event id,
-    /// for the order of a row's head-to-tail arrows (`row_order`).
-    static ARROW_EXEC: std::cell::RefCell<BTreeMap<usize, InstanceKey>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    /// nrfix5: the painter's dots by row, (column hash, x), for `row_order`.
-    static ARROW_ROW_DOTS: std::cell::RefCell<BTreeMap<usize, Vec<(u64, i64)>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    paths: BTreeMap<usize, String>,
+    /// nrfix5: where each given arrow runs (`InstanceKey`), by event id.
+    exec: BTreeMap<usize, InstanceKey>,
+    /// nrfix5: the painter's dots by row, `(column hash, x)`, for `row_order`.
+    row_dots: BTreeMap<usize, Vec<(u64, i64)>>,
 }
 
-/// Task A: the identity attributes of a given arrow (empty for the walk's).
-fn arrow_identity(id: usize) -> String {
-    ARROW_IDENTITY.with(|t| t.borrow().get(&id).cloned()).unwrap_or_default()
-}
+impl ArrowPass {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
 
-/// A given arrow's effect, as its `data-rv-effect` says it (empty for the
-/// walk's arrows): what tells two arrows with one wording apart
-/// (`arrow_cost::one_arrow`).
-fn given_effect(id: usize) -> String {
-    ARROW_IDENTITY.with(|t| t.borrow().get(&id).and_then(|attrs| {
-        let (_, rest) = attrs.split_once("data-rv-effect=\"")?;
-        rest.split_once('"').map(|(effect, _)| effect.to_owned())
-    })).unwrap_or_default()
+    /// Task A: the identity attributes of a given arrow.
+    fn arrow_identity(&self, id: usize) -> String {
+        self.identity.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// A given arrow's effect, as its `data-rv-effect` says it.
+    fn given_effect(&self, id: usize) -> String {
+        self.identity.get(&id).and_then(|attrs| {
+            let (_, rest) = attrs.split_once("data-rv-effect=\"")?;
+            rest.split_once('"').map(|(effect, _)| effect.to_owned())
+        }).unwrap_or_default()
+    }
+
+    /// S5: what a call's logo's notes state (`LogoNote::tokens`), each note
+    /// its own segment.
+    fn logo_stmts(&self, id: usize) -> Vec<super::statement::Seg> {
+        self.logo_notes.get(&id).into_iter().flatten()
+            .map(|n| super::statement::Seg { tokens: n.tokens.clone(), qualifier: String::new(), text: n.text.clone() }).collect()
+    }
+
+    /// D43/D46: a call's logo title with the statements it carries in the
+    /// single renderer.
+    fn with_logo_notes(&self, title: String, id: usize) -> String {
+        match self.logo_notes.get(&id) {
+            Some(notes) if notes.first().is_some_and(|n| n.off_row) => {
+                let joined: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
+                format!("{title}. {}", joined.join(". "))
+            }
+            Some(notes) if !notes.is_empty() => {
+                let joined: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
+                format!("{title}: {}", joined.join(". "))
+            }
+            _ => title,
+        }
+    }
+
+    /// R9 (lfU): whether two given arrows run on exclusive paths.
+    fn exclusive_paths(&self, a: usize, b: usize) -> bool {
+        self.exec.get(&a).zip(self.exec.get(&b))
+            .is_some_and(|(a, b)| a.body == b.body && !a.apart.is_disjoint(&b.records))
+    }
+
+    /// D50, D59: a given arrow's bundle (an index) and rank (`Bundle`).
+    fn bundle_of(&self, id: usize) -> Option<(usize, usize)> {
+        self.bundles.of.get(&id).copied()
+    }
+
+    /// D50, D59: a given arrow's rank in its bundle or call-logo group, and
+    /// the group's first member (rank 0).
+    fn given_track(&self, id: usize) -> Option<(i64, usize)> {
+        let (bundle, rank) = self.bundle_of(id)?;
+        self.bundles.list.get(bundle).map(|g| (rank as i64, g.members[0]))
+    }
+
+    /// D50, D59: the members of `id`'s bundle (not a call-logo group), in
+    /// rank order, with its row.
+    fn bundle_members(&self, id: usize) -> Option<(usize, Vec<usize>)> {
+        let (bundle, _) = self.bundle_of(id)?;
+        self.bundles.list.get(bundle).filter(|g| !g.logos).map(|g| (g.row, g.members.clone()))
+    }
+
+    fn start_budget(&self) {
+        let per_row = std::env::var("RV3_ROW_PROBES").ok().and_then(|n| n.parse().ok()).unwrap_or(ROW_PROBES);
+        *self.budget.borrow_mut() = Some(ArrowBudget { per_row, ..Default::default() });
+    }
+
+    fn end_budget(&self) {
+        *self.budget.borrow_mut() = None;
+    }
+
+    fn budget_stage(&self, stage: Option<RouteRepair>) {
+        if let Some(b) = self.budget.borrow_mut().as_mut() { b.stage = stage; b.row = None; }
+    }
+
+    fn budget_charge(&self, row: Option<usize>) {
+        if let Some(b) = self.budget.borrow_mut().as_mut() { b.row = row; }
+    }
+
+    fn budget_search(&self, row: usize) -> bool {
+        self.budget_charge(Some(row));
+        !self.budget_spent() && self.budget.borrow().as_ref().is_none_or(|b|
+            b.stage.is_some() || b.steps.get(&row).copied().unwrap_or(0) < ROW_STEPS)
+    }
+
+    fn budget_stage_row(&self) -> Option<usize> {
+        self.budget.borrow().as_ref().and_then(|b| b.row)
+    }
+
+    fn budget_spent(&self) -> bool {
+        self.budget.borrow().as_ref().is_some_and(|b|
+            b.row.is_some_and(|r| b.probes.get(&(b.stage, r)).copied().unwrap_or(0) >= b.per_row))
+    }
+
+    fn budget_charge_probe(&self) {
+        if let Some(b) = self.budget.borrow_mut().as_mut() {
+            if let Some(r) = b.row { *b.probes.entry((b.stage, r)).or_default() += 1; }
+        }
+    }
+
+    fn budget_step(&self, row: usize) {
+        if let Some(b) = self.budget.borrow_mut().as_mut() { *b.steps.entry(row).or_default() += 1; }
+    }
+
+    fn budget_spent_rows(&self) -> BTreeSet<usize> {
+        self.budget.borrow().as_ref().map(|b| b.probes.iter().filter(|(_, n)| **n >= b.per_row)
+            .map(|((_, r), _)| *r).collect()).unwrap_or_default()
+    }
+
+    fn budget_report(&self, stage: &str) {
+        if let Some(b) = self.budget.borrow().as_ref() {
+            let spent: Vec<_> = b.probes.iter().filter(|(_, n)| **n >= b.per_row).map(|(r, _)| *r).collect();
+            eprintln!("RV3_ARROW_TIMING after {stage}: {} probes on {} rows; spent {:?}", b.probes.values().sum::<usize>(),
+                b.probes.keys().map(|(_, r)| r).collect::<BTreeSet<_>>().len(), spent);
+        }
+    }
 }
 
 /// The first id of the given arrows' events: no walk event has one this
 /// large.
 pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
-
-/// An event of the given arrows (`render_given_arrows`): no walk history
-/// holds it, so the lookups by id needn't search.
-/// tr3: the call icon titles of the next `render_given_arrows`.
-pub(super) fn set_given_call_titles(titles: BTreeMap<usize, String>) {
-    ARROW_CALL_TITLES.with(|t| *t.borrow_mut() = titles);
-}
-
-/// gd2: what the given calls store through their reference arguments
-/// (`std::mem::swap puts the reference from left in right.`), from the
-/// calls' MIR stores (`call_store_notes`).
-pub(super) fn set_given_call_store_notes(notes: BTreeMap<usize, String>) {
-    ARROW_CALL_STORE_NOTES.with(|t| *t.borrow_mut() = notes);
-}
-
-/// gd1: the given calls' effects on their reference arguments.
-pub(super) fn set_given_reference_arguments(effects: BTreeMap<usize, (ReferenceArgument, Option<String>)>) {
-    ARROW_REFERENCE_ARGUMENTS.with(|t| *t.borrow_mut() = effects);
-}
 
 /// D43: what a call's result passed straight into another call
 /// (`Box::new(String::from(..))`) is, said where it is stated: the
@@ -1172,30 +1260,6 @@ pub(super) fn call_into_call_title(from: &crate::svg_generator::data::Function, 
     } else {
         let value = hover_messages::function_result_value(from);
         format!("The {} is passed to {destination}", value.trim_start_matches("the "))
-    }
-}
-
-/// D43: the logo notes of the next `render_given_arrows`.
-pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<super::statement::LogoNote>>) {
-    ARROW_LOGO_NOTES.with(|t| *t.borrow_mut() = notes);
-}
-
-/// D43/D46: a call's logo title with the statements it carries in the
-/// single renderer: the results of calls passed straight into it, and its
-/// row's statements that have no mark of their function there. (D46.4: a
-/// statement about another row, "At L<n>: …", is a sentence of its own;
-/// D58.1: so is one about a function that draws nothing, "Inside `f`: …".)
-fn with_logo_notes(title: String, id: usize) -> String {
-    match ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned()) {
-        Some(notes) if notes.first().is_some_and(|n| n.off_row) => {
-            let joined: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
-            format!("{title}. {}", joined.join(". "))
-        }
-        Some(notes) if !notes.is_empty() => {
-            let joined: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
-            format!("{title}: {}", joined.join(". "))
-        }
-        _ => title,
     }
 }
 
@@ -1213,31 +1277,10 @@ pub(super) struct InstanceKey {
     pub apart: BTreeSet<usize>,
 }
 
-/// R9 (lfU): whether two given arrows run on exclusive paths (the two
-/// arms of a one-line conditional): no execution draws both.
-fn exclusive_paths(a: usize, b: usize) -> bool {
-    ARROW_EXEC.with(|t| {
-        let t = t.borrow();
-        t.get(&a).zip(t.get(&b)).is_some_and(|(a, b)| a.body == b.body && !a.apart.is_disjoint(&b.records))
-    })
-}
-
 /// D50, D59 (lanerev §3.2): the arrows of one row that would lie on each
 /// other drawn as usual. Every given arrow is a distinct effect (D25), so
 /// none may: each member takes a track of its own, half a row apart
 /// (`LANE_STEP`), in the order it runs (its rank, by `InstanceKey::exec`).
-/// - A bundle (`logos` false) holds every arrow of a row between one pair
-///   of columns (or a column and the caller), of any kind: borrows and
-///   their releases together, `h.r = &t; h.r = &t;`'s two loans and two
-///   ends, `Self { width: size, height: size }`'s two copies. Its member
-///   ranked `k` is drawn `k` tracks below the bundle's first, which is
-///   level with the dots unless the bundle moves as a whole
-///   (`LaneKind::Bundled`, `ArrowLanes::resolve`, `alternatives`).
-/// - A call-logo group (`logos`): the arrows of a row between one call
-///   and one column, of one kind, as `String::from` into `s` twice. rv3
-///   draws them as one logo, and so they may lie on each other
-///   (`arrow_cost::call_logo_group`); their ranks only take the dot's two
-///   sides, then half a row lower, a pair at a time.
 #[derive(Clone, Debug)]
 struct Bundle {
     row: usize,
@@ -1257,7 +1300,6 @@ impl Bundles {
     /// The bundles of the given arrows (`render_given_arrows`): `line_map`'s
     /// arrows by row, ranked by `instances`.
     fn of(line_map: &BTreeMap<usize, Vec<GivenArrow>>, instances: &BTreeMap<usize, InstanceKey>) -> Bundles {
-        // (A column, or the caller: `None`. A call is no column.)
         let end = |t: &ResourceTy| match t {
             ResourceTy::Caller => Some(None),
             t => t.extract_rap().filter(|r| !r.is_fn()).map(|r| Some(*r.hash())),
@@ -1265,7 +1307,6 @@ impl Bundles {
         let call = |t: &ResourceTy| t.extract_rap().filter(|r| r.is_fn()).map(|r| *r.hash());
         let mut out = Bundles::default();
         for (&row, evs) in line_map {
-            // (Key: the unordered pair of ends, or the call, column and kind.)
             let mut groups: Vec<((bool, Option<u64>, Option<u64>, Option<std::mem::Discriminant<GivenArrow>>), Vec<(usize, usize)>)> = Vec::new();
             for (order, e) in evs.iter().enumerate() {
                 let (from, to) = e.endpoints();
@@ -1294,124 +1335,19 @@ impl Bundles {
     }
 }
 
-/// D50, D59: a given arrow's bundle (an index) and rank (`Bundle`).
-fn bundle_of(id: usize) -> Option<(usize, usize)> {
-    ARROW_BUNDLES.with(|b| b.borrow().of.get(&id).copied())
-}
-
-/// D50, D59: a given arrow's rank in its bundle or call-logo group, and
-/// the group's first member (rank 0). `None` for an arrow nothing else
-/// of its row would lie on.
-fn given_track(id: usize) -> Option<(i64, usize)> {
-    let (bundle, rank) = bundle_of(id)?;
-    ARROW_BUNDLES.with(|b| b.borrow().list.get(bundle).map(|g| (rank as i64, g.members[0])))
-}
-
-/// D50, D59: the members of `id`'s bundle (not a call-logo group), in
-/// rank order, with its row.
-fn bundle_members(id: usize) -> Option<(usize, Vec<usize>)> {
-    let (bundle, _) = bundle_of(id)?;
-    ARROW_BUNDLES.with(|b| b.borrow().list.get(bundle).filter(|g| !g.logos).map(|g| (g.row, g.members.clone())))
-}
-
 /// How many probe drawings the arrow search may make for one row's
 /// arrows, and how many improvements of them it may keep.
 const ROW_PROBES: usize = 300;
 const ROW_STEPS: usize = 24;
 
-/// D59 (lanerev §3.1): the arrow search's budget, row by row. Each probe
-/// is charged to the row whose arrow (or logo) is being drawn another way
-/// (`ArrowBudget::search`), out of what that row has for the stage of
-/// `untangle` it is in (the search, then each repair: `ArrowBudget::stage`,
-/// so a search that runs out leaves the repairs theirs); when a row's
-/// probes run out, only that row's search stops, and the others go on.
-/// A row's probes never go to another row's arrows, and don't depend on
-/// how many arrows the figure has: a new arrow on one row can't change
-/// how another is drawn, unless their drawings meet. A count, so the
-/// drawing is deterministic. (`RV3_ROW_PROBES` sets the count, to check
-/// that a bigger budget changes only rows that ran out.)
+/// D59 (lanerev §3.1): the arrow search's budget, row by row.
 #[derive(Default)]
 struct ArrowBudget {
     per_row: usize,
-    /// The stage (`RouteRepair`, or none for the search) and row probes
-    /// are charged to now.
     stage: Option<RouteRepair>,
     row: Option<usize>,
     probes: BTreeMap<(Option<RouteRepair>, usize), usize>,
     steps: BTreeMap<usize, usize>,
-}
-
-impl ArrowBudget {
-    fn start() {
-        let per_row = std::env::var("RV3_ROW_PROBES").ok().and_then(|n| n.parse().ok()).unwrap_or(ROW_PROBES);
-        ARROW_BUDGET.with(|b| *b.borrow_mut() = Some(ArrowBudget { per_row, ..Default::default() }));
-    }
-
-    fn end() {
-        ARROW_BUDGET.with(|b| *b.borrow_mut() = None);
-    }
-
-    /// The stage the next probes are charged to.
-    fn stage(stage: Option<RouteRepair>) {
-        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() { b.stage = stage; b.row = None });
-    }
-
-    /// Charges the next probes to `row` (to none: uncounted, as the
-    /// stages' own few drawings of the whole figure are).
-    fn charge(row: Option<usize>) {
-        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() { b.row = row });
-    }
-
-    /// Charges the next probes to `row`: whether it has probes (and, in
-    /// the search, steps) left.
-    fn search(row: usize) -> bool {
-        Self::charge(Some(row));
-        !Self::spent() && ARROW_BUDGET.with(|b| b.borrow().as_ref().is_none_or(|b|
-            b.stage.is_some() || b.steps.get(&row).copied().unwrap_or(0) < ROW_STEPS))
-    }
-
-    /// The row probes are charged to now.
-    fn stage_row() -> Option<usize> {
-        ARROW_BUDGET.with(|b| b.borrow().as_ref().and_then(|b| b.row))
-    }
-
-    /// Whether the row charged now has used its probes for this stage.
-    fn spent() -> bool {
-        ARROW_BUDGET.with(|b| b.borrow().as_ref().is_some_and(|b|
-            b.row.is_some_and(|r| b.probes.get(&(b.stage, r)).copied().unwrap_or(0) >= b.per_row)))
-    }
-
-    fn charge_probe() {
-        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() {
-            if let Some(r) = b.row { *b.probes.entry((b.stage, r)).or_default() += 1; }
-        });
-    }
-
-    /// An improvement of `row`'s arrows kept.
-    fn step(row: usize) {
-        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow_mut().as_mut() { *b.steps.entry(row).or_default() += 1 });
-    }
-
-    /// The rows that used a stage's probes.
-    fn spent_rows() -> BTreeSet<usize> {
-        ARROW_BUDGET.with(|b| b.borrow().as_ref().map(|b| b.probes.iter().filter(|(_, n)| **n >= b.per_row)
-            .map(|((_, r), _)| *r).collect()).unwrap_or_default())
-    }
-
-    /// `RV3_ARROW_TIMING`: the rows' probes used after a stage, and the
-    /// rows that used them all.
-    fn report(stage: &str) {
-        ARROW_BUDGET.with(|b| if let Some(b) = b.borrow().as_ref() {
-            let spent: Vec<_> = b.probes.iter().filter(|(_, n)| **n >= b.per_row).map(|(r, _)| *r).collect();
-            eprintln!("RV3_ARROW_TIMING after {stage}: {} probes on {} rows; spent {:?}", b.probes.values().sum::<usize>(),
-                b.probes.keys().map(|(_, r)| r).collect::<BTreeSet<_>>().len(), spent);
-        });
-    }
-}
-
-/// The events the arrow pass draws (see `ARROW_EVENTS`).
-fn arrow_events(_vd: &VisualizationData) -> &[(usize, GivenArrow)] {
-    ARROW_EVENTS.with(|e| e.get()).expect("arrow pass runs only via render_given_arrows")
 }
 
 /// Runs the default's arrow pass (lanes, logo lanes, clearance, route
@@ -1427,6 +1363,10 @@ pub(super) fn render_given_arrows(
     events: Vec<(usize, GivenArrow)>,
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
+    call_titles: BTreeMap<usize, String>,
+    reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
+    call_store_notes: BTreeMap<usize, String>,
+    logo_notes: BTreeMap<usize, Vec<super::statement::LogoNote>>,
     instances: &BTreeMap<usize, InstanceKey>,
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
@@ -1436,6 +1376,7 @@ pub(super) fn render_given_arrows(
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     marks: PaintedMarks,
     width: i32,
+    ctx: &mut RenderCtx,
 ) -> (f64, i32) {
     // (`RV3_OMIT_ARROW_LINES=28,46`: the figure without the arrows of those
     // lines, to check that the others are drawn as they were, D59.)
@@ -1457,76 +1398,62 @@ pub(super) fn render_given_arrows(
             }
         }
     }
-    ARROW_BUNDLES.with(|b| *b.borrow_mut() = bundles);
-    let line_map: &'static BTreeMap<usize, Vec<GivenArrow>> = Box::leak(Box::new(line_map));
-    let events: &'static [(usize, GivenArrow)] = Box::leak(events.into_boxed_slice());
-    ARROW_EVENTS.with(|e| e.set(Some(events)));
-    ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
-    ArrowBudget::start();
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
-    ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
-    ARROW_TITLES.with(|t| *t.borrow_mut() = titles);
-    ARROW_LOANS.with(|t| *t.borrow_mut() = loans);
-    ARROW_NAMED_ENDS.with(|t| *t.borrow_mut() = named_ends);
-    ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
-    ARROW_IDENTITY.with(|t| *t.borrow_mut() = identities);
-    ARROW_PATHS.with(|t| *t.borrow_mut() = paths);
-    ARROW_EXEC.with(|t| *t.borrow_mut() = instances.clone());
-    ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
     let PaintedMarks { positions, dots: painted_dots, glyphs, bars, legs, branch_cols, cols, brackets } = marks;
-    // (The painter's dots go after what it put in each panel's layer, its
-    // stop bars, and before the arrow pass's logos: `DotLayer::flush`.)
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
         .collect();
-    ARROW_ROW_DOTS.with(|t| {
-        let mut t = t.borrow_mut();
-        for &(hash, x, _, row) in &painted_dots { t.entry(row).or_default().push((hash, x)); }
-    });
+    let mut row_dots: BTreeMap<usize, Vec<(u64, i64)>> = BTreeMap::new();
+    for &(hash, x, _, row) in &painted_dots { row_dots.entry(row).or_default().push((hash, x)); }
+
+    ctx.arrows = ArrowPass {
+        events,
+        line_map,
+        ends,
+        bundles,
+        budget: std::cell::RefCell::new(None),
+        titles,
+        call_titles,
+        reference_arguments,
+        call_store_notes,
+        logo_notes,
+        loans,
+        named_ends,
+        end_ys,
+        lanes,
+        identity: identities,
+        paths,
+        exec: instances.clone(),
+        row_dots,
+    };
+    ctx.arrows.start_budget();
+
     let dot_cols = painted_dots.iter().map(|&(hash, x, y, row)| ((x, y), (hash, vd.svg_rows().panel_line(SvgRow(row)).0))).collect();
     let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets, dot_cols,
         glyphs, glyph_at, ..Default::default() };
-    render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
-    // (D43: no call-into-call arrow is given, `String::from -> Box::new`:
-    // its title is on the receiving call's logo, `call_into_call_title`.)
+    render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry, ctx);
     let painted = dots.lanes.painted_bottom;
     let t = std::time::Instant::now();
-    dots.flush(output, registry);
+    dots.flush(output, registry, ctx);
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING flush {:?} painted {painted}", t.elapsed()); }
-    ARROW_EVENTS.with(|e| e.set(None));
-    ARROW_LINE_MAP.with(|m| m.set(None));
-    ArrowBudget::end();
-    ARROW_ENDS.with(|e| e.set(None));
-    ARROW_TITLES.with(|t| t.borrow_mut().clear());
-    ARROW_CALL_TITLES.with(|t| t.borrow_mut().clear());
-    ARROW_REFERENCE_ARGUMENTS.with(|t| t.borrow_mut().clear());
-    ARROW_CALL_STORE_NOTES.with(|t| t.borrow_mut().clear());
-    ARROW_LOGO_NOTES.with(|t| t.borrow_mut().clear());
-    ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
-    ARROW_PATHS.with(|t| t.borrow_mut().clear());
-    ARROW_EXEC.with(|t| t.borrow_mut().clear());
-    ARROW_ROW_DOTS.with(|t| t.borrow_mut().clear());
-    ARROW_LOANS.with(|t| t.borrow_mut().clear());
-    ARROW_NAMED_ENDS.with(|t| t.borrow_mut().clear());
-    ARROW_END_YS.with(|t| t.borrow_mut().clear());
-    ARROW_LANES.with(|t| t.borrow_mut().clear());
-    ARROW_BUNDLES.with(|b| *b.borrow_mut() = Bundles::default());
+    ctx.arrows.end_budget();
+    ctx.arrows.clear();
     (painted, width)
 }
 
 /// Computes the number of extra blank visual rows needed below each source line
 /// from the exact arrows `single::plan_arrows` will draw and the exact track
 /// placement `ArrowLanes::resolve` assigns on each row.
-pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usize, usize> {
+pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut RenderCtx) -> BTreeMap<usize, usize> {
     let mut out = BTreeMap::new();
     if vd.rows.is_none() {
         return out;
     }
-    let _column_ids = rv_attrs::ColumnIdSession::begin(single::column_identities(vd));
+    ctx.column_ids = single::column_identities(vd, &ctx.bodies);
     let mut structs_info = StructsInfo { structs: Vec::new() };
-    let (layout, _width) = compute_column_layout(vd, &mut structs_info);
-    let Some(planned) = single::plan_arrows(vd, &layout) else {
+    let (layout, _width) = compute_column_layout(vd, &mut structs_info, &ctx.bodies);
+    let Some(planned) = single::plan_arrows(vd, &layout, ctx) else {
         return out;
     };
     if planned.events.is_empty() {
@@ -1538,11 +1465,6 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usiz
         line_map.entry(*row).or_default().push(ev.clone());
     }
     let bundles = Bundles::of(&line_map, &planned.instances);
-    ARROW_BUNDLES.with(|b| *b.borrow_mut() = bundles);
-    let line_map: &'static BTreeMap<usize, Vec<GivenArrow>> = Box::leak(Box::new(line_map));
-    let events: &'static [(usize, GivenArrow)] = Box::leak(planned.events.into_boxed_slice());
-    ARROW_EVENTS.with(|e| e.set(Some(events)));
-    ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = planned
         .ends
         .into_iter()
@@ -1550,15 +1472,21 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usiz
             Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))
         })
         .collect();
-    ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
-    ARROW_END_YS.with(|t| *t.borrow_mut() = planned.end_ys);
-    ARROW_EXEC.with(|t| *t.borrow_mut() = planned.instances);
-    ARROW_ROW_DOTS.with(|t| {
-        let mut t = t.borrow_mut();
-        for &(hash, x, _, row) in &planned.dots {
-            t.entry(row).or_default().push((hash, x));
-        }
-    });
+    let mut row_dots_map: BTreeMap<usize, Vec<(u64, i64)>> = BTreeMap::new();
+    for &(hash, x, _, row) in &planned.dots {
+        row_dots_map.entry(row).or_default().push((hash, x));
+    }
+
+    ctx.arrows = ArrowPass {
+        events: planned.events,
+        line_map,
+        ends,
+        bundles,
+        end_ys: planned.end_ys,
+        exec: planned.instances,
+        row_dots: row_dots_map,
+        ..ArrowPass::default()
+    };
 
     let mut registry = Handlebars::new();
     prepare_registry(&mut registry);
@@ -1579,7 +1507,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usiz
         },
         ..Default::default()
     };
-    for &(row, ref ev) in arrow_events(vd) {
+    for &(row, ref ev) in &ctx.arrows.events {
         if let GivenArrow::PassByStaticReference { from, to, .. }
         | GivenArrow::PassByMutableReference { from, to, .. } = ev
         {
@@ -1587,14 +1515,14 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usiz
                 (from.extract_rap(), to)
             {
                 if !rap.is_fn() && layout.contains_key(rap.hash()) {
-                    let x = fetch_timeline(rap.hash(), vd, &layout, ev.id()).x_val;
+                    let x = fetch_timeline(rap.hash(), &layout, ev.id(), &ctx.arrows).x_val;
                     dots.call_spots
-                        .insert((x, column_event_y(vd, rap.hash(), ev.id(), row)));
+                        .insert((x, column_event_y(rap.hash(), ev.id(), row, &ctx.arrows)));
                 }
             }
         }
     }
-    render_all_arrows(&mut scratch, vd, &layout, &mut dots, &registry);
+    render_all_arrows(&mut scratch, vd, &layout, &mut dots, &registry, ctx);
 
     let mut by_row: BTreeMap<usize, Vec<LaneItem>> = BTreeMap::new();
     for item in std::mem::take(&mut dots.lanes.items) {
@@ -1630,7 +1558,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usiz
             rows: Some(svg_rows.clone()),
             ..Default::default()
         };
-        let placed = row_lanes.resolve(&row_dots);
+        let placed = row_lanes.resolve(&row_dots, &ctx.arrows);
         let mut max_dy: i64 = 0;
         for (key, y) in placed {
             let dy = match row_lanes.ends.get(&key) {
@@ -1657,25 +1585,16 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData) -> BTreeMap<usiz
         }
     }
 
-    ARROW_EVENTS.with(|e| e.set(None));
-    ARROW_LINE_MAP.with(|m| m.set(None));
-    ARROW_ENDS.with(|e| e.set(None));
-    ARROW_END_YS.with(|t| t.borrow_mut().clear());
-    ARROW_EXEC.with(|t| t.borrow_mut().clear());
-    ARROW_ROW_DOTS.with(|t| t.borrow_mut().clear());
-    ARROW_BUNDLES.with(|b| *b.borrow_mut() = Bundles::default());
+    ctx.arrows.clear();
     out
 }
 
-fn fetch_timeline<'a>(hash: &u64, _vd: &'a VisualizationData, ro_layout: & 'a BTreeMap<u64, TimelineColumnData>, id: usize) -> & 'a TimelineColumnData {
-    ARROW_ENDS.with(|e| e.get()).and_then(|ends| ends.get(&(id, *hash))).unwrap_or(&ro_layout[hash])
+fn fetch_timeline<'a>(hash: &u64, ro_layout: &'a BTreeMap<u64, TimelineColumnData>, id: usize, arrows: &'a ArrowPass) -> &'a TimelineColumnData {
+    arrows.ends.get(&(id, *hash)).unwrap_or(&ro_layout[hash])
 }
 
-fn fetch_line_map<'a>(
-    _vd: &'a VisualizationData,
-    id: usize
-) -> & 'a BTreeMap<usize, Vec<GivenArrow>> {
-    ARROW_LINE_MAP.with(|m| m.get()).unwrap_or_else(|| panic!("internal state: no line map for arrow {}", id))
+fn fetch_line_map<'a>(arrows: &'a ArrowPass) -> &'a BTreeMap<usize, Vec<GivenArrow>> {
+    &arrows.line_map
 }
 
 /// How much farther than a plain dot an arrow's head stops from a dot that
@@ -2058,7 +1977,7 @@ impl ArrowLanes {
 
     /// Picks every arrow's track from what the first pass recorded, returning
     /// each placed item's `(key, resolved_y)`.
-    fn resolve(&mut self, dots: &DotPositions) -> Vec<(ArrowKey, i64)> {
+    fn resolve(&mut self, dots: &DotPositions, arrows: &ArrowPass) -> Vec<(ArrowKey, i64)> {
         let mut items = std::mem::take(&mut self.items);
 
         // #1312: the arrows dipping whole rows below one line take their
@@ -2081,8 +2000,8 @@ impl ArrowLanes {
                 if let Some(group) = lines.get_mut(&(it.y, it.key.1)) { group.push(i); }
             } else if let LaneKind::Bundled { base } = it.kind {
                 let d0 = it.y - base;
-                let is_two_bundle_first = bundle_of(it.key.0).is_some_and(|(_, rank)| rank == 0)
-                    && bundle_members(it.key.0).is_some_and(|(_, m)| m.len() == 2);
+                let is_two_bundle_first = arrows.bundle_of(it.key.0).is_some_and(|(_, rank)| rank == 0)
+                    && arrows.bundle_members(it.key.0).is_some_and(|(_, m)| m.len() == 2);
                 if is_two_bundle_first && d0 >= 0 && d0 % LINE_SPACE == 0 {
                     if let Some(group) = lines.get_mut(&(base, it.key.1)) { group.push(i); }
                 }
@@ -2134,7 +2053,7 @@ impl ArrowLanes {
                             items[i].kind = LaneKind::WholeRows { line_y: base, dip };
                         }
                         LaneKind::Bundled { base } if dip != items[i].y - base => {
-                            if let Some((_, members)) = bundle_members(items[i].key.0) {
+                            if let Some((_, members)) = arrows.bundle_members(items[i].key.0) {
                                 let line = items[i].key.1;
                                 for (rank, &m) in members.iter().enumerate() {
                                     let y = base + dip + rank as i64 * LANE_STEP;
@@ -2150,7 +2069,7 @@ impl ArrowLanes {
             }
         }
 
-        self.rows_back(&mut items, dots);
+        self.rows_back(&mut items, dots, arrows);
 
         // #1299: results to the caller on one row, one below the other.
         let mut seen: HashMap<i64, i64> = HashMap::new();
@@ -2218,14 +2137,14 @@ impl ArrowLanes {
         // lies on what is placed or passes a dot.
         let mut blocks: Vec<Vec<LaneItem>> = Vec::new();
         for it in bundled {
-            let members = bundle_members(it.key.0).map(|(_, m)| m).unwrap_or_default();
+            let members = arrows.bundle_members(it.key.0).map(|(_, m)| m).unwrap_or_default();
             match blocks.iter_mut().find(|b| b[0].key.1 == it.key.1 && members.contains(&b[0].key.0)) {
                 Some(b) => b.push(it),
                 None => blocks.push(vec![it]),
             }
         }
         for mut block in blocks {
-            let rank = |it: &LaneItem| bundle_of(it.key.0).map_or(0, |(_, r)| r);
+            let rank = |it: &LaneItem| arrows.bundle_of(it.key.0).map_or(0, |(_, r)| r);
             block.sort_by_key(rank);
             let LaneKind::Bundled { base, .. } = block[0].kind else { continue };
             let first = block[0].y - rank(&block[0]) as i64 * LANE_STEP;
@@ -2305,7 +2224,7 @@ impl ArrowLanes {
     /// stands), and where another arrow of the line runs on a path
     /// exclusive of its own (design Q1).
     /// Narrowest first, each against the ones already back.
-    fn rows_back(&mut self, items: &mut [LaneItem], dots: &DotPositions) {
+    fn rows_back(&mut self, items: &mut [LaneItem], dots: &DotPositions, arrows: &ArrowPass) {
         let mut order: Vec<usize> = (0..items.len()).filter(|&i| match items[i].kind {
             LaneKind::WholeRows { line_y, dip } => dip > 0 && self.ends.get(&items[i].key)
                 .is_some_and(|&((_, head_y), (_, tail_y), row)| {
@@ -2340,7 +2259,7 @@ impl ArrowLanes {
             // of its own, the other arm of a one-line conditional, `if c { a
             // = f } else { b = h }`: design Q1 gives each arm a row of its
             // own, and the dip is that row.)
-            let other_arm = items.iter().any(|o| o.key != it.key && o.key.1 == it.key.1 && exclusive_paths(it.key.0, o.key.0));
+            let other_arm = items.iter().any(|o| o.key != it.key && o.key.1 == it.key.1 && arrows.exclusive_paths(it.key.0, o.key.0));
             if in_way || hops || other_arm || grazes_dot(it, target_y, dots) {
                 continue;
             }
@@ -2359,8 +2278,8 @@ impl ArrowLanes {
     /// and a lone one at 42 (as `spread_legs` draws one beside a
     /// level arrow). `None` for an arrow in no bundle, or before the
     /// bundle is placed.
-    fn bundle_leg(&self, key: ArrowKey, dot_y: i64, y: i64, width: f64) -> Option<i64> {
-        let (_, members) = bundle_members(key.0)?;
+    fn bundle_leg(&self, key: ArrowKey, dot_y: i64, y: i64, width: f64, arrows: &ArrowPass) -> Option<i64> {
+        let (_, members) = arrows.bundle_members(key.0)?;
         let mut depths: Vec<i64> = members.iter().map(|&m| self.lane_y.get(&(m, key.1)).map(|&my| my - dot_y))
             .collect::<Option<Vec<_>>>()?.into_iter().filter(|d| *d != 0 && d.signum() == (y - dot_y).signum()).collect();
         depths.sort_by_key(|d| d.abs());
@@ -2524,9 +2443,9 @@ fn free_lane(it: &LaneItem, placed: &[LaneItem], dots: &DotPositions) -> Option<
 
 impl ArrowLanes {
     /// Keeps what a probing pass draws (`untangle`).
-    fn capture(&mut self, mut d: Drawn) {
+    fn capture(&mut self, mut d: Drawn, arrows: &ArrowPass) {
         if d.logo.is_none() {
-            d.effect = given_effect(d.key.0);
+            d.effect = arrows.given_effect(d.key.0);
         }
         if self.probing {
             self.drawn.push(d);
@@ -2572,7 +2491,7 @@ impl ArrowLanes {
     /// dot, a logo off its dot's row, a result to the caller half a row
     /// lower, and, for an arrow whose head lies on another's shaft, its
     /// head coming in level or nearly, from either side (`level_in_ways`).
-    fn alternatives(&self, key: (usize, usize), drawn: &[Drawn], ys: (i64, i64), far: bool, on_leg: bool) -> Vec<LaneSettings> {
+    fn alternatives(&self, key: (usize, usize), drawn: &[Drawn], ys: (i64, i64), far: bool, on_leg: bool, arrows: &ArrowPass) -> Vec<LaneSettings> {
         let now = self.settings();
         let mut out = Vec::new();
         let mine: Vec<&Drawn> = drawn.iter().filter(|d| d.key == key).collect();
@@ -2610,9 +2529,9 @@ impl ArrowLanes {
             // D50, D59: a bundle's member moves only with its bundle: to
             // the bundle's other places, as a block (`bundle_blocks`), with
             // its legs as they fall; then its own legs at other angles.
-            let bundled = bundle_members(key.0).filter(|_| ty == fy).is_some();
-            if let Some((_, members)) = bundle_members(key.0).filter(|_| ty == fy) {
-                let rank = bundle_of(key.0).map_or(0, |(_, r)| r) as i64;
+            let bundled = arrows.bundle_members(key.0).filter(|_| ty == fy).is_some();
+            if let Some((_, members)) = arrows.bundle_members(key.0).filter(|_| ty == fy) {
+                let rank = arrows.bundle_of(key.0).map_or(0, |(_, r)| r) as i64;
                 let y0 = self.lane_y.get(&(members[0], key.1)).copied().unwrap_or(track.unwrap_or(ty) - rank * LANE_STEP);
                 let span = (members.len() as i64 - 1) * LANE_STEP;
                 for b0 in bundle_blocks(ty, y0, members.len()).into_iter().take(6) {
@@ -2620,7 +2539,7 @@ impl ArrowLanes {
                         continue;
                     }
                     let mut s = now.clone();
-                    s.set_block(key, b0);
+                    s.set_block(key, b0, arrows);
                     for &m in &members {
                         s.leg_dx.remove(&((m, key.1), true));
                         s.leg_dx.remove(&((m, key.1), false));
@@ -2791,13 +2710,13 @@ impl ArrowLanes {
     }
 
     /// Event-row crossings and local bends before moving a whole track.
-    fn local_routes(&self, key: ArrowKey) -> Vec<LaneSettings> {
+    fn local_routes(&self, key: ArrowKey, arrows: &ArrowPass) -> Vec<LaneSettings> {
         let Some(&((tx, ty), (fx, fy), _)) = self.ends.get(&key) else { return Vec::new() };
         if tx == fx || ty != fy {
             return Vec::new();
         }
         let mut row = self.settings();
-        row.set_lane(key, ty);
+        row.set_lane(key, ty, arrows);
         row.far.remove(&key);
         row.level_in.remove(&key);
         row.leg_turn.remove(&key);
@@ -2809,11 +2728,11 @@ impl ArrowLanes {
     /// Put the obstructed track on its event row and fan the other heads
     /// into the same dot from the column side of the gutter. Moving one
     /// arrow at a time cannot make room between three existing heads.
-    fn fan_into_dot(&self, key: ArrowKey, drawn: &[Drawn], row: &LaneSettings, ys: (i64, i64)) -> Vec<LaneSettings> {
+    fn fan_into_dot(&self, key: ArrowKey, drawn: &[Drawn], row: &LaneSettings, ys: (i64, i64), arrows: &ArrowPass) -> Vec<LaneSettings> {
         let Some(&(head @ (tx, ty), (fx, fy), _)) = self.ends.get(&key) else { return Vec::new() };
         // (D50: not a bundle's member, nor into one: a bundle moves only as
         // a whole.)
-        if fy != ty || fx == tx || bundle_members(key.0).is_some() { return Vec::new(); }
+        if fy != ty || fx == tx || arrows.bundle_members(key.0).is_some() { return Vec::new(); }
         let mut peers: Vec<_> = drawn.iter().filter(|a| a.key != key && a.logo.is_none())
             .filter_map(|a| {
                 let &(target, (x, y), _) = self.ends.get(&a.key)?;
@@ -2822,7 +2741,7 @@ impl ArrowLanes {
             }).collect();
         // One level head and up to two on either side fit in the
         // approach from one side without covering the vertical column.
-        if peers.is_empty() || peers.len() > 4 || peers.iter().any(|(_, k)| self.on_row.contains(k) || bundle_members(k.0).is_some()) {
+        if peers.is_empty() || peers.len() > 4 || peers.iter().any(|(_, k)| self.on_row.contains(k) || arrows.bundle_members(k.0).is_some()) {
             return Vec::new();
         }
         // A wider span takes the outer track, so the shorter tail does
@@ -2852,13 +2771,13 @@ impl ArrowLanes {
         routes
     }
 
-    fn repair_alternatives(&self, key: ArrowKey, drawn: &[Drawn], ys: (i64, i64), far: bool, local: bool) -> Vec<LaneSettings> {
-        let mut routes = if local { self.local_routes(key) } else { Vec::new() };
+    fn repair_alternatives(&self, key: ArrowKey, drawn: &[Drawn], ys: (i64, i64), far: bool, local: bool, arrows: &ArrowPass) -> Vec<LaneSettings> {
+        let mut routes = if local { self.local_routes(key, arrows) } else { Vec::new() };
         if local && !routes.first().is_some_and(|s| s.lane_y.get(&key) == self.lane_y.get(&key)
             && !self.far.contains(&key) && !self.level_in.contains_key(&key)) {
             routes.extend(self.settings().with_local_turns(key));
         }
-        routes.extend(self.alternatives(key, drawn, ys, far, false));
+        routes.extend(self.alternatives(key, drawn, ys, far, false, arrows));
         routes
     }
 }
@@ -2890,17 +2809,17 @@ struct LaneSettings {
 impl LaneSettings {
     /// Puts `key` on the track at `y`. A bundle's member moves its bundle
     /// as a whole (D50, D59: never one member alone).
-    fn set_lane(&mut self, key: ArrowKey, y: i64) {
-        match bundle_of(key.0).filter(|_| bundle_members(key.0).is_some()) {
-            Some((_, rank)) => self.set_block(key, y - rank as i64 * LANE_STEP),
+    fn set_lane(&mut self, key: ArrowKey, y: i64, arrows: &ArrowPass) {
+        match arrows.bundle_of(key.0).filter(|_| arrows.bundle_members(key.0).is_some()) {
+            Some((_, rank)) => self.set_block(key, y - rank as i64 * LANE_STEP, arrows),
             None => { self.lane_y.insert(key, y); }
         }
     }
 
     /// Puts `key`'s bundle with its first member on the track at `y0`,
     /// the others below it, half a row apart in rank order.
-    fn set_block(&mut self, key: ArrowKey, y0: i64) {
-        let Some((_, members)) = bundle_members(key.0) else { return };
+    fn set_block(&mut self, key: ArrowKey, y0: i64, arrows: &ArrowPass) {
+        let Some((_, members)) = arrows.bundle_members(key.0) else { return };
         for (k, m) in members.into_iter().enumerate() {
             self.lane_y.insert((m, key.1), y0 + k as i64 * LANE_STEP);
         }
@@ -3198,13 +3117,13 @@ fn shaft_crossings(a: &Drawn, b: &Drawn) -> usize {
 /// arrows its line map lists for `row`. An arrow the map doesn't list (a
 /// borrow's end placed in its arm) is drawn
 /// first on its line, and so is a return from a reference to itself.
-fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> i64 {
-    let line_map = fetch_line_map(vd, ev.id());
+fn arrow_order_of(row: usize, ev: &GivenArrow, arrows: &ArrowPass) -> i64 {
+    let line_map = fetch_line_map(arrows);
     let column = |t: &ResourceTy| t.extract_rap().filter(|r| !r.is_fn()).map(|r| *r.hash());
-    let own = bundle_members(ev.id()).and_then(|(_, m)| line_map.get(&row)?.iter().find(|x| x.id() == m[0])).unwrap_or(ev);
+    let own = arrows.bundle_members(ev.id()).and_then(|(_, m)| line_map.get(&row)?.iter().find(|x| x.id() == m[0])).unwrap_or(ev);
     let (own_from, own_to) = own.endpoints();
     let (own_from, own_to) = (column(own_from), column(own_to));
-    let bundled = bundle_members(ev.id()).is_some();
+    let bundled = arrows.bundle_members(ev.id()).is_some();
     let logo = |x: &GivenArrow| bundled && matches!(x, GivenArrow::PassByStaticReference { to, .. } | GivenArrow::PassByMutableReference { to, .. }
         if to.extract_rap().is_some_and(|r| r.is_fn()));
     let tracked = |x: &GivenArrow| !logo(x) && {
@@ -3212,13 +3131,13 @@ fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> i64 {
         let (from, to) = (column(from), column(to));
         from.is_some() && to.is_some() || to.is_some() && to == own_from || from.is_some() && from == own_to
     };
-    let first = given_track(ev.id()).map(|(_, first)| first);
+    let first = arrows.given_track(ev.id()).map(|(_, first)| first);
     let at = |x: &GivenArrow| match first { Some(first) => x.id() == first, None => x == ev };
-    let later_instance = |x: &GivenArrow| given_track(x.id()).is_some_and(|(track, _)| track > 0);
-    let rows_of = |x: &GivenArrow| bundle_members(x.id()).map_or(1, |(_, m)| m.len().div_ceil(2));
+    let later_instance = |x: &GivenArrow| arrows.given_track(x.id()).is_some_and(|(track, _)| track > 0);
+    let rows_of = |x: &GivenArrow| arrows.bundle_members(x.id()).map_or(1, |(_, m)| m.len().div_ceil(2));
     let order = line_map.get(&row)
         .and_then(|evs| {
-            let before: Vec<&GivenArrow> = row_order(row, evs).into_iter().filter(|x| !later_instance(x) && (at(x) || tracked(x))).collect();
+            let before: Vec<&GivenArrow> = row_order(row, evs, arrows).into_iter().filter(|x| !later_instance(x) && (at(x) || tracked(x))).collect();
             let k = before.iter().position(|x| at(x))?;
             Some(before[..k].iter().map(|x| rows_of(x)).sum::<usize>())
         })
@@ -3230,16 +3149,16 @@ fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> i64 {
     }
 }
 
-fn row_order(row: usize, evs: &[GivenArrow]) -> Vec<&GivenArrow> {
+fn row_order<'a>(row: usize, evs: &'a [GivenArrow], arrows: &ArrowPass) -> Vec<&'a GivenArrow> {
     let mut out: Vec<&GivenArrow> = evs.iter().collect();
-    let exec = |x: &GivenArrow| ARROW_EXEC.with(|t| t.borrow().get(&x.id()).and_then(|k| Some((k.body, k.exec?))));
+    let exec = |x: &GivenArrow| arrows.exec.get(&x.id()).and_then(|k| Some((k.body, k.exec?)));
     let column = |t: &ResourceTy| t.extract_rap().filter(|r| !r.is_fn()).map(|r| *r.hash());
     let ends = |x: &GivenArrow| { let (f, t) = x.endpoints(); (column(f), column(t)) };
-    let x = |id: usize, hash: u64| ARROW_ENDS.with(|e| e.get()).and_then(|ends| ends.get(&(id, hash))).map(|c| c.x_val);
+    let x = |id: usize, hash: u64| arrows.ends.get(&(id, hash)).map(|c| c.x_val);
     let one_way = |first: &GivenArrow, (p, q): (u64, u64), second: &GivenArrow, r: u64| {
         let (Some(xp), Some(xq), Some(xq2), Some(xr)) = (x(first.id(), p), x(first.id(), q), x(second.id(), q), x(second.id(), r)) else { return false };
-        let clear = |a: i64, b: i64| ARROW_ROW_DOTS.with(|d| !d.borrow().get(&row).is_some_and(|dots| dots.iter()
-            .any(|&(h, x)| h != p && h != q && h != r && x > a.min(b) && x < a.max(b))));
+        let clear = |a: i64, b: i64| !arrows.row_dots.get(&row).is_some_and(|dots| dots.iter()
+            .any(|&(h, x)| h != p && h != q && h != r && x > a.min(b) && x < a.max(b)));
         xq == xq2 && (xp < xq && xq < xr || xp > xq && xq > xr) && clear(xp, xq) && clear(xq, xr)
     };
     let earlier = |a: &GivenArrow, b: &GivenArrow| {
@@ -3263,7 +3182,7 @@ fn row_order(row: usize, evs: &[GivenArrow]) -> Vec<&GivenArrow> {
 /// `#624`: a row whose arrows (ignoring in-dot call-reference icons) are
 /// exactly two non-bundled column-to-column arrows, both touching a
 /// struct/tuple member, uses half-row tracks (`LANE_STEP`) instead of full rows.
-fn is_member_half_row_line(evs: &[GivenArrow]) -> bool {
+fn is_member_half_row_line(evs: &[GivenArrow], arrows: &ArrowPass) -> bool {
     let mut count = 0usize;
     for e in evs {
         if matches!(
@@ -3281,7 +3200,7 @@ fn is_member_half_row_line(evs: &[GivenArrow]) -> bool {
             || to.is_fn()
             || from.hash() == to.hash()
             || !(from.is_member() || to.is_member())
-            || bundle_of(e.id()).is_some()
+            || arrows.bundle_of(e.id()).is_some()
         {
             return false;
         }
@@ -3290,26 +3209,26 @@ fn is_member_half_row_line(evs: &[GivenArrow]) -> bool {
     count == 2
 }
 
-fn arrow_dip_of(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> i64 {
-    let line_evs = fetch_line_map(vd, ev.id()).get(&row);
+fn arrow_dip_of(row: usize, ev: &GivenArrow, arrows: &ArrowPass) -> i64 {
+    let line_evs = fetch_line_map(arrows).get(&row);
     if let Some(evs) = line_evs.filter(|evs| GivenArrow::is_param_value_line(evs)) {
         if evs.iter().any(|x| x == ev) {
             return if matches!(ev, GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. }) { LINE_SPACE / 2 } else { 0 };
         }
     }
-    let arrow_order = arrow_order_of(vd, row, ev);
-    let step = if line_evs.is_some_and(|evs| is_member_half_row_line(evs)) {
+    let arrow_order = arrow_order_of(row, ev, arrows);
+    let step = if line_evs.is_some_and(|evs| is_member_half_row_line(evs, arrows)) {
         LANE_STEP
     } else {
         LINE_SPACE
     };
-    step * arrow_order + given_track(ev.id()).map_or(0, |(track, _)| track * LANE_STEP)
+    step * arrow_order + arrows.given_track(ev.id()).map_or(0, |(track, _)| track * LANE_STEP)
 }
 
-fn returns_chain_on_row(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> bool {
+fn returns_chain_on_row(row: usize, ev: &GivenArrow, arrows: &ArrowPass) -> bool {
     let (GivenArrow::StaticDie { from, .. } | GivenArrow::MutableDie { from, .. }) = ev else { return false };
     let Some(src) = from.extract_rap() else { return false };
-    arrow_events(vd).iter().any(|&(l, ref other)| {
+    arrows.events.iter().any(|&(l, ref other)| {
         let (GivenArrow::StaticDie { from: of, to: ot, .. } | GivenArrow::MutableDie { from: of, to: ot, .. }) = other else { return false };
         let (Some(of_rap), Some(ot_rap)) = (of.extract_rap(), ot.extract_rap()) else { return false };
         let id = other.id();
@@ -3318,25 +3237,26 @@ fn returns_chain_on_row(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> 
             && !of.is_same_underlying(ot)
             && ot_rap.hash() == src.hash()
             && of_rap.hash() != src.hash()
-            && arrow_dip_of(vd, l, other) == 0
-            && column_event_y(vd, of_rap.hash(), id, l) == column_event_y(vd, ot_rap.hash(), id, l)
+            && arrow_dip_of(l, other, arrows) == 0
+            && column_event_y(of_rap.hash(), id, l, arrows) == column_event_y(ot_rap.hash(), id, l, arrows)
     })
 }
 
-fn return_overlaps_borrow_on_row(vd: &VisualizationData, row: usize, ev: &GivenArrow) -> bool {
+fn return_overlaps_borrow_on_row(row: usize, ev: &GivenArrow, arrows: &ArrowPass) -> bool {
     let (GivenArrow::StaticDie { from, to, .. } | GivenArrow::MutableDie { from, to, .. }) = ev else { return false };
     let (Some(src), Some(dst)) = (from.extract_rap(), to.extract_rap()) else { return false };
-    arrow_events(vd).iter().any(|&(l, ref other)| {
+    arrows.events.iter().any(|&(l, ref other)| {
         let (GivenArrow::StaticBorrow { from: of, to: ot, .. } | GivenArrow::MutableBorrow { from: of, to: ot, .. }) = other else { return false };
         let (Some(of_rap), Some(ot_rap)) = (of.extract_rap(), ot.extract_rap()) else { return false };
         l == row
             && of_rap.hash() == dst.hash()
             && ot_rap.hash() == src.hash()
-            && arrow_dip_of(vd, l, other) == 0
+            && arrow_dip_of(l, other, arrows) == 0
     })
 }
 
 // render arrow
+#[allow(clippy::too_many_arguments)]
 fn render_arrow (
     line_number : &usize,
     arrow: &GivenArrow,
@@ -3344,20 +3264,22 @@ fn render_arrow (
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ctx: &RenderCtx,
 ) {
     match arrow {
-        GivenArrow::InitParam { param, id } => render_init_param_arrow(line_number, param, id, output, visualization_data, resource_owners_layout, dots),
+        GivenArrow::InitParam { param, id } => render_init_param_arrow(line_number, param, id, output, visualization_data, resource_owners_layout, dots, ctx),
         GivenArrow::Move { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. }
-        | GivenArrow::Copy { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. } => render_function_result_arrow(line_number, arrow, f, output, visualization_data, registry, dots),
+        | GivenArrow::Copy { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. } => render_function_result_arrow(line_number, arrow, f, output, visualization_data, registry, dots, ctx),
         GivenArrow::Move { from, to: ResourceTy::Caller, id, .. }
-        | GivenArrow::Copy { from, to: ResourceTy::Caller, id, .. } => render_return_to_caller_arrow(line_number, arrow, from, id, output, visualization_data, resource_owners_layout, dots),
-        _ => render_generic_arrow(line_number, arrow, output, visualization_data, resource_owners_layout, dots, registry),
+        | GivenArrow::Copy { from, to: ResourceTy::Caller, id, .. } => render_return_to_caller_arrow(line_number, arrow, from, id, output, visualization_data, resource_owners_layout, dots, ctx),
+        _ => render_generic_arrow(line_number, arrow, output, visualization_data, resource_owners_layout, dots, registry, ctx),
     }
 }
 
 /// `render_arrow` for every other event: an arrow from one column to
 /// another, or a function logo with its short arrow.
+#[allow(clippy::too_many_arguments)]
 fn render_generic_arrow(
     line_number : &usize,
     arrow: &GivenArrow,
@@ -3365,7 +3287,8 @@ fn render_generic_arrow(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ctx: &RenderCtx,
 ) {
     let (from, to) = arrow.endpoints();
     if arrow_is_undrawn(arrow, from, to) {
@@ -3378,7 +3301,7 @@ fn render_generic_arrow(
         GivenArrow::StaticDie { of_ref_var, .. } | GivenArrow::MutableDie { of_ref_var, .. } => {
             let table = &visualization_data.state_table;
             let lookup = |id| table.loan(*visualization_data.fn_source_lines.get(from.hash())?, id);
-            let given_ids = ARROW_LOANS.with(|m| m.borrow().get(&id).cloned());
+            let given_ids = ctx.arrows.loans.get(&id).cloned();
             let ids = given_ids.as_deref().unwrap_or_default();
             let loan = match ids { [loan] => lookup(*loan), _ => None };
             let kind_of = |id| lookup(id).and_then(hover_messages::loan_kind_word);
@@ -3388,7 +3311,7 @@ fn render_generic_arrow(
                     visualization_data.places(start.body, rap))).unwrap_or_default();
             let from_places = endpoint_places(from);
             let to_places = endpoint_places(to);
-            let named_end = ARROW_NAMED_ENDS.with(|m| m.borrow().get(&id).copied());
+            let named_end = ctx.arrows.named_ends.get(&id).copied();
             if named_end == Some(false) {
                 let mut t = hover_messages::arrow_end_title(from, to, *of_ref_var, None, kind,
                     None, Some(false), &from_places, &to_places);
@@ -3404,9 +3327,9 @@ fn render_generic_arrow(
         }
         _ => hover_messages::arrow_full_title(arrow, from, to, option_ref),
     };
-    if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&id).cloned()) { title = given; }
+    if let Some(given) = ctx.arrows.titles.get(&id).cloned() { title = given; }
     // (G3: the release's path, in place of a bare "On this path".)
-    if let Some(words) = ARROW_PATHS.with(|t| t.borrow().get(&id).cloned()) {
+    if let Some(words) = ctx.arrows.paths.get(&id).cloned() {
         let bare = title.strip_prefix("On this path, ").unwrap_or(&title);
         // (bkfix2 9: no words, a holder that exists only on the path its
         // loan was taken on: no "On this path" either.)
@@ -3429,8 +3352,8 @@ fn render_generic_arrow(
         head_points: String::new(),
         title: title,
         rv: Rv::new(rv_attrs::ARROW).event(event_name)
-            .var_party(from).to_party(to).row(*line_number)
-            .identity(&arrow_identity(id)).attrs(),
+            .var_party(from, &ctx.column_ids).to_party(to, &ctx.column_ids).row(*line_number)
+            .identity(&ctx.arrows.arrow_identity(id)).attrs(),
         key: (id, *line_number),
         names: (rv_attrs::party_name(from).to_string(), rv_attrs::party_name(to).to_string()),
         columns: (from.extract_rap().map(|r| *r.hash()), to.extract_rap().map(|r| *r.hash())),
@@ -3443,9 +3366,9 @@ fn render_generic_arrow(
 
     match (from, to, arrow) {
         (ResourceTy::Value(ResourceAccessPoint::Function(from_function)), to_variable, _)  => {
-            let to_timeline = fetch_timeline(to_variable.hash(), visualization_data, resource_owners_layout, id);
+            let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, &ctx.arrows);
             let x1 = to_timeline.x_val;
-            let y1 = column_event_y(visualization_data, to_variable.hash(), id, *line_number);
+            let y1 = column_event_y(to_variable.hash(), id, *line_number, &ctx.arrows);
             dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             let y2 = y1;
             let clearance = if head_lands_on_call_icon(&(x1 as f64, y1 as f64), dots) {
@@ -3454,18 +3377,18 @@ fn render_generic_arrow(
                 0
             };
             let key = (id, *line_number);
-            let track_dip = given_track(id).map_or(0, |(track, _)| track / 2 * LANE_STEP);
+            let track_dip = ctx.arrows.given_track(id).map_or(0, |(track, _)| track / 2 * LANE_STEP);
             let y2 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y2 + track_dip);
             let right = (x1 as f64 + 5.0, (x1 + arrow_length + clearance + 15) as f64);
             let left = (x1 as f64 - (arrow_length + 15) as f64, x1 as f64 - 5.0);
-            let prefer_left = diamond_arm_outer_left(to_variable.hash(), resource_owners_layout, x1) == Some(true);
+            let prefer_left = diamond_arm_outer_left(to_variable.hash(), resource_owners_layout, x1, &ctx.arrows) == Some(true);
             let (preferred, other) = if prefer_left { (left, right) } else { (right, left) };
             dots.lanes.record(key, y1 + track_dip, preferred.0, preferred.1, LaneKind::Logo { alt: other });
             if dots.lanes.recording {
                 dots.lanes.logo_rows.insert(key, y1);
             }
             let flip = dots.lanes.flipped.contains(&key) != prefer_left;
-            let ext = given_lane_extension(to_variable.hash(), x1, !flip, arrow_length + clearance);
+            let ext = given_lane_extension(to_variable.hash(), x1, !flip, arrow_length + clearance, &ctx.arrows);
             let (x2, logo_x) = if flip {
                 (x1 - arrow_length - ext, x1 - arrow_length - 12 - ext)
             } else {
@@ -3474,21 +3397,21 @@ fn render_generic_arrow(
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
 
-            let logo = super::statement::serialize_plain(&with_logo_notes(hover_messages::function_logo_title(from_function), id));
+            let logo = super::statement::serialize_plain(&ctx.arrows.with_logo_notes(hover_messages::function_logo_title(from_function), id));
             let function_data = FunctionLogoData {
                 x: logo_x,
                 y: y2 + 5,
                 hash: from_function.hash.to_owned() as u64,
                 title: logo,
                 rv: Rv::new(rv_attrs::FN).event(event_name)
-                    .var(&from_function.name).to_party(to_variable).row(*line_number)
-                    .identity(&arrow_identity(id)).attrs(),
+                    .var(&from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
+                    .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled()).attrs(),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), event: event_name, var: from_function.name.clone(),
                 to: rv_attrs::party_name(to_variable).to_string(),
                 logo: Some((logo_x as f64, (y2 + 5) as f64)), ..Default::default()
-            });
+            }, &ctx.arrows);
 
             if dots.lanes.probing {
             } else if to_timeline.is_struct_group {
@@ -3505,16 +3428,16 @@ fn render_generic_arrow(
         }
         (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(function)), GivenArrow::PassByStaticReference { .. })
         | (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(function)), GivenArrow::PassByMutableReference { .. }) => {
-            let from_timeline = fetch_timeline(from_variable.hash(), visualization_data, resource_owners_layout, id);
+            let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, &ctx.arrows);
 
-            let given_effect = ARROW_REFERENCE_ARGUMENTS.with(|t| t.borrow().get(&id).cloned());
+            let given_effect = ctx.arrows.reference_arguments.get(&id).cloned();
             let effect = given_effect.as_ref().map(|(e, _)| *e);
-            let given = ARROW_CALL_TITLES.with(|t| t.borrow().get(&id).cloned());
+            let given = ctx.arrows.call_titles.get(&id).cloned();
             let mut clauses = match given {
                 Some(g) => vec![super::statement::Clause::new(g)],
                 None => hover_messages::arrow_call_title_clauses(arrow, function, from_variable),
             };
-            if let Some(note) = ARROW_CALL_STORE_NOTES.with(|t| t.borrow().get(&id).cloned()) {
+            if let Some(note) = ctx.arrows.call_store_notes.get(&id).cloned() {
                 clauses.push(super::statement::Clause::new(note));
             }
             if let Some(effect) = effect {
@@ -3526,7 +3449,7 @@ fn render_generic_arrow(
                 }
                 clauses.push(super::statement::Clause::new(part));
             }
-            if let Some(notes) = ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned()) {
+            if let Some(notes) = ctx.arrows.logo_notes.get(&id).cloned() {
                 for note in notes {
                     clauses.push(super::statement::Clause::new(note.text));
                 }
@@ -3549,7 +3472,7 @@ fn render_generic_arrow(
                 ))];
             }
             let mut stmt = super::statement::Statement::from_clauses(clauses, super::statement::StmtKind::Plain);
-            if let Some(words) = ARROW_PATHS.with(|t| t.borrow().get(&id).cloned())
+            if let Some(words) = ctx.arrows.paths.get(&id).cloned()
                 .filter(|w| w.starts_with("If ") && !stmt.clauses.first().is_some_and(|c| c.text.starts_with("If "))) {
                 let plain = super::statement::strip_html_spans(&words);
                 stmt.qualifiers.push(super::statement::PathQualifier::phrase(words, plain, false));
@@ -3557,7 +3480,7 @@ fn render_generic_arrow(
             dots.add_call(
                 from_variable.hash().to_owned() as u64,
                 from_timeline.x_val,
-                column_event_y(visualization_data, from_variable.hash(), id, *line_number),
+                column_event_y(from_variable.hash(), id, *line_number, &ctx.arrows),
                 from_timeline,
                 stmt,
                 id,
@@ -3567,23 +3490,23 @@ fn render_generic_arrow(
         }
         (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(to_function)), _e) => {
             let styled_fn_name = hover_messages::function_logo_title(to_function);
-            let from_timeline = fetch_timeline(from_variable.hash(), visualization_data, resource_owners_layout, id);
+            let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, &ctx.arrows);
             head_offset = 10.0;
-            let y1 = column_event_y(visualization_data, from_variable.hash(), id, *line_number);
+            let y1 = column_event_y(from_variable.hash(), id, *line_number, &ctx.arrows);
             let y2 = y1;
             let cx = from_timeline.x_val;
             let key = (id, *line_number);
             let left = ((cx - 5 - arrow_length - 12) as f64, cx as f64 - 5.0);
             let right = (cx as f64 + 5.0, (cx + 5 + arrow_length + 15) as f64);
-            let prefer_right = diamond_arm_outer_left(from_variable.hash(), resource_owners_layout, cx) == Some(false);
+            let prefer_right = diamond_arm_outer_left(from_variable.hash(), resource_owners_layout, cx, &ctx.arrows) == Some(false);
             let (preferred, other) = if prefer_right { (right, left) } else { (left, right) };
-            let track_dip = given_track(id).map_or(0, |(track, _)| track / 2 * LANE_STEP);
+            let track_dip = ctx.arrows.given_track(id).map_or(0, |(track, _)| track / 2 * LANE_STEP);
             dots.lanes.record(key, y1 + track_dip, preferred.0, preferred.1, LaneKind::Logo { alt: other });
             if dots.lanes.recording {
                 dots.lanes.logo_rows.insert(key, y1);
             }
             let flip = dots.lanes.flipped.contains(&key) != prefer_right;
-            let ext = given_lane_extension(from_variable.hash(), cx, flip, 5 + arrow_length);
+            let ext = given_lane_extension(from_variable.hash(), cx, flip, 5 + arrow_length, &ctx.arrows);
             let (x1, x2, logo_x) = if flip {
                 (cx + 5 + arrow_length + ext, cx + 5, cx + 5 + arrow_length + 5 + ext)
             } else {
@@ -3597,16 +3520,16 @@ fn render_generic_arrow(
                 x: logo_x,
                 y: y1 + 5,
                 hash: to_function.hash.to_owned() as u64,
-                title: super::statement::serialize_plain(&with_logo_notes(styled_fn_name, id)),
+                title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(styled_fn_name, id)),
                 rv: Rv::new(rv_attrs::FN).event(event_name)
-                    .var_party(from_variable).to(&to_function.name).row(*line_number)
-                    .identity(&arrow_identity(id)).attrs(),
+                    .var_party(from_variable, &ctx.column_ids).to(&to_function.name).row(*line_number)
+                    .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled()).attrs(),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), event: event_name, var: rv_attrs::party_name(from_variable).to_string(),
                 to: to_function.name.clone(),
                 logo: Some((logo_x as f64, (y1 + 5) as f64)), ..Default::default()
-            });
+            }, &ctx.arrows);
 
             if dots.lanes.probing {
             } else if from_timeline.is_struct_group {
@@ -3622,18 +3545,19 @@ fn render_generic_arrow(
             }
         },
         (from_variable, to_variable, _) => {
-            if plan_variable_arrow(line_number, arrow, from_variable, to_variable, &mut data, head_offset, output, visualization_data, resource_owners_layout, dots) {
+            if plan_variable_arrow(line_number, arrow, from_variable, to_variable, &mut data, head_offset, output, visualization_data, resource_owners_layout, dots, &ctx.arrows) {
                 return;
             }
         }
     }
 
-    finish_arrow(data, head_offset, from, output, resource_owners_layout, dots, registry);
+    finish_arrow(data, head_offset, from, output, resource_owners_layout, dots, registry, &ctx.arrows);
 }
 
 /// `render_arrow` for an owned function parameter's init (see the comment
 /// in `render_arrow`): the L-shaped arrow from outside the scope.
-fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer) {
+#[allow(clippy::too_many_arguments)]
+fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
         let is_owned = matches!(
             param,
             ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_)
@@ -3642,9 +3566,9 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         if !is_owned || param.is_static() {
             return;
         }
-        let timeline = fetch_timeline(param.hash(), visualization_data, resource_owners_layout, *id);
+        let timeline = fetch_timeline(param.hash(), resource_owners_layout, *id, &ctx.arrows);
         let cx = timeline.x_val as f64;
-        let y = column_event_y(visualization_data, param.hash(), *id, *line_number);
+        let y = column_event_y(param.hash(), *id, *line_number, &ctx.arrows);
         dots.note_incoming_arrow(*param.hash(), timeline.x_val, y);
         let cy = y as f64;
 
@@ -3701,13 +3625,13 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         // have ArrowData populated and assembling the template
         // is overkill for one site.
         let rv = Rv::new(rv_attrs::ARROW).event("init_ref_param")
-            .var("caller").to_for(*param.hash(), param.name()).row(*line_number).identity(&arrow_identity(*id)).attrs();
+            .var("caller").to_for(*param.hash(), param.name(), &ctx.column_ids).row(*line_number).identity(&ctx.arrows.arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), effect: String::new(), event: "init_ref_param", var: "caller".into(), to: param.name().to_string(),
             columns: (None, Some(*param.hash())),
             pieces: vec![((bend_x, top_y), (bend_x, cy)), ((bend_x, cy), (head_x, head_y))],
             tri: vec![bot_v1, bot_v2, bot_v3], logo: None, arcs: Vec::new(), track_hops: 0,
-        });
+        }, &ctx.arrows);
         let rendered = format!(
             "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{polyline_pts}\" style=\"fill: none;\"/>\n\
@@ -3733,7 +3657,8 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
 
 /// `render_arrow` for a call's result handed to the caller (#783): the
 /// function's logo in the gutter and the L up to the caller.
-fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &crate::svg_generator::data::Function, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, registry: &Handlebars, dots: &mut DotLayer) {
+#[allow(clippy::too_many_arguments)]
+fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &crate::svg_generator::data::Function, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, registry: &Handlebars, dots: &mut DotLayer, ctx: &RenderCtx) {
         let row_y = get_y_axis_pos(*line_number) as f64;
         let id = arrow.id();
         let key = (id, *line_number);
@@ -3775,10 +3700,10 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
                 }
             }
         }
-        if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&id).cloned()) { title = given; }
+        if let Some(given) = ctx.arrows.titles.get(&id).cloned() { title = given; }
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = Rv::new(rv_attrs::ARROW).event(ev).var(&f.name).to("caller").row(*line_number)
-            .identity(&arrow_identity(id)).attrs();
+            .identity(&ctx.arrows.arrow_identity(id)).attrs();
         let rendered = format!(
             "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{source_x} {y} {bend_x} {y} {bend_x} {head_end_y}\" style=\"fill: none;\"/>\n\
@@ -3791,20 +3716,20 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             x: logo_x as i64,
             y: y as i64 + 5,
             hash: f.hash as u64,
-            title: super::statement::serialize_plain(&with_logo_notes(hover_messages::function_logo_title(f), id)),
+            title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(hover_messages::function_logo_title(f), id)),
             rv: Rv::new(rv_attrs::FN).event(ev).var(&f.name).to("caller").row(*line_number)
-                .identity(&arrow_identity(id)).attrs(),
+                .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled()).attrs(),
         };
         dots.lanes.capture(Drawn {
             key, tip: title.clone(), effect: String::new(), event: ev, var: f.name.clone(), to: "caller".into(),
             columns: (None, None),
             pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
             tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), track_hops: 0,
-        });
+        }, &ctx.arrows);
         dots.lanes.capture(Drawn {
             key, tip: logo.title.clone(), event: ev, var: f.name.clone(), to: "caller".into(),
             logo: Some((logo.x as f64, logo.y as f64)), ..Default::default()
-        });
+        }, &ctx.arrows);
         if !dots.lanes.probing {
             let out = &mut output.get_mut(&-1).unwrap().0;
             out.arrows.push_str(&rendered);
@@ -3814,14 +3739,15 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
 
 /// `render_arrow` for a Move/Copy out to the caller (a function's tail
 /// expression): the L on the dot's right side.
-fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: &ResourceTy, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer) {
+#[allow(clippy::too_many_arguments)]
+fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: &ResourceTy, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
         let rap = match from.extract_rap() {
             Some(r) => r,
             None => return,
         };
-        let timeline = fetch_timeline(rap.hash(), visualization_data, resource_owners_layout, *id);
+        let timeline = fetch_timeline(rap.hash(), resource_owners_layout, *id, &ctx.arrows);
         let cx = timeline.x_val as f64;
-        let cy = column_event_y(visualization_data, rap.hash(), *id, *line_number) as f64;
+        let cy = column_event_y(rap.hash(), *id, *line_number, &ctx.arrows) as f64;
 
         let leg: f64 = 10.0;
         let head_offset: f64 = 18.0;
@@ -3833,7 +3759,7 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
             bend_x = bend_x.max(GUTTER_SQUEEZED_ARM_BEND_X);
         }
         let vertical_line: f64 = leg / 2.0;
-        let track = given_track(*id).map_or(0, |(track, _)| track);
+        let track = ctx.arrows.given_track(*id).map_or(0, |(track, _)| track);
         let track_y = cy + (track * LANE_STEP) as f64;
         bend_x += side * track as f64 * FN_RESULT_SLOT_DX;
         let head_end_y = track_y - vertical_line;
@@ -3880,16 +3806,16 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
             if let Some(alt) = alt { title.push_str(&hover_messages::break_alt_if_suffix(alt)); }
             title
         };
-        let title = ARROW_TITLES.with(|t| t.borrow().get(id).cloned()).unwrap_or(title);
+        let title = ctx.arrows.titles.get(id).cloned().unwrap_or(title);
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = Rv::new(rv_attrs::ARROW).event(ev)
-            .var_for(*rap.hash(), rap.name()).to("caller").row(*line_number).identity(&arrow_identity(*id)).attrs();
+            .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to("caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), effect: String::new(), event: ev, var: rap.name().to_string(), to: "caller".into(),
             columns: (Some(*rap.hash()), None),
             pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
             tri: vec![head_v1, head_v2, head_v3], logo: None, arcs: Vec::new(), track_hops: 0,
-        });
+        }, &ctx.arrows);
         let rendered = format!(
             "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{polyline_pts}\" style=\"fill: none;\"/>\n\
@@ -3950,26 +3876,26 @@ fn arrow_is_undrawn(arrow: &GivenArrow, from: &ResourceTy, to: &ResourceTy) -> b
 /// `data` (a straight line, or a trapezoid when it dips; see below). Returns
 /// true when the arrow was already drawn whole (hopping over dots).
 #[allow(clippy::too_many_arguments)]
-fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &ResourceTy, to_variable: &ResourceTy, data: &mut ArrowData, head_offset: f64, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer) -> bool {
+fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &ResourceTy, to_variable: &ResourceTy, data: &mut ArrowData, head_offset: f64, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) -> bool {
         let id = arrow.id();
-        let from_timeline = fetch_timeline(from_variable.hash(), visualization_data, resource_owners_layout, id);
-        let to_timeline = fetch_timeline(to_variable.hash(), visualization_data, resource_owners_layout, id);
+        let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, arrows);
+        let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, arrows);
 
         let x1 = to_timeline.x_val;
         let x2 = from_timeline.x_val;
-        let y1 = column_event_y(visualization_data, to_variable.hash(), id, *line_number);
-        let y2 = column_event_y(visualization_data, from_variable.hash(), id, *line_number);
+        let y1 = column_event_y(to_variable.hash(), id, *line_number, arrows);
+        let y2 = column_event_y(from_variable.hash(), id, *line_number, arrows);
         if (x1, y1) != (x2, y2) {
             dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             dots.note_outgoing_arrow(x2, y2);
         }
         let key = (id, *line_number);
-        let natural_dip = arrow_dip_of(visualization_data, *line_number, arrow);
+        let natural_dip = arrow_dip_of(*line_number, arrow, arrows);
         let dip = dots.lanes.dip.get(&key).copied().unwrap_or(natural_dip);
-        let bundled = y1 == y2 && bundle_members(id).is_some();
+        let bundled = y1 == y2 && arrows.bundle_members(id).is_some();
         let chained = !bundled && dip == 0 && y1 == y2
-            && (returns_chain_on_row(visualization_data, *line_number, arrow)
-                || return_overlaps_borrow_on_row(visualization_data, *line_number, arrow));
+            && (returns_chain_on_row(*line_number, arrow, arrows)
+                || return_overlaps_borrow_on_row(*line_number, arrow, arrows));
         let row_drop = if chained { LINE_SPACE / 2 } else { dip };
         let line_y = get_y_axis_pos(*line_number);
         let mut y_row = if chained { y1 + row_drop } else { line_y + row_drop };
@@ -3982,7 +3908,7 @@ fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &
             }
         }
         let whole_rows = !bundled && !chained && dip > 0 && dip % LINE_SPACE == 0
-            && !fetch_line_map(visualization_data, id).get(line_number).is_some_and(|evs| GivenArrow::is_param_value_line(evs));
+            && !fetch_line_map(arrows).get(line_number).is_some_and(|evs| GivenArrow::is_param_value_line(evs));
         let die = matches!(arrow, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. });
         if whole_rows {
             dots.lanes.record_arrow(key, y_row, y1, x1 as f64, x2 as f64, LaneKind::WholeRows { line_y, dip });
@@ -4016,7 +3942,7 @@ fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &
             // meet another arrow at a dot.
             let default = if lane.is_some() { ((hi - lo) / 3.0).min(20.0) as i64 } else { 20 };
             let d_from = dots.lanes.leg_dx.get(&(key, false)).copied()
-                .or_else(|| dots.lanes.bundle_leg(key, y1, y_row, hi - lo)).unwrap_or(default);
+                .or_else(|| dots.lanes.bundle_leg(key, y1, y_row, hi - lo, arrows)).unwrap_or(default);
             // (Its track running on past the head's dot, the head comes
             // back to it from the far side: `ArrowLanes::far`.)
             let far = if dots.lanes.far.contains(&key) { -1 } else { 1 };
@@ -4027,7 +3953,7 @@ fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &
             // dip's angle instead (56 degrees), where the arrow is wide
             // enough.
             let d_to = dots.lanes.leg_dx.get(&(key, true)).copied()
-                .or_else(|| dots.lanes.bundle_leg(key, y1, y_row, hi - lo)).unwrap_or_else(|| {
+                .or_else(|| dots.lanes.bundle_leg(key, y1, y_row, hi - lo, arrows)).unwrap_or_else(|| {
                 let depth = (y_row - y1).abs();
                 let toward = (y_row - y1).signum() as f64;
                 let (hx, hy) = (x1 as f64, y1 as f64);
@@ -4092,7 +4018,7 @@ fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &
                     key, tip: data.title.clone(), effect: String::new(), event: data.event, var: data.names.0.clone(), to: data.names.1.clone(),
                     columns: data.columns,
                     pieces, tri, logo: None, arcs, track_hops: 0,
-                });
+                }, arrows);
                 // Inline render done; push to the right
                 // output bucket and bypass the post-match
                 // polyline pipeline by leaving coordinates
@@ -4192,7 +4118,8 @@ fn ensure_head_room(route: &mut [(f64, f64)], need: f64) {
     }
 }
 
-fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, registry: &Handlebars) {
+#[allow(clippy::too_many_arguments)]
+fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, registry: &Handlebars, arrows: &ArrowPass) {
     // draw arrow only if data.x1 is not default value
     if !data.coordinates.is_empty() {
         let last_index = data.coordinates.len() - 1;
@@ -4293,7 +4220,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
                     key: data.key, tip: data.title.clone(), effect: String::new(), event: data.event, var: data.names.0.clone(), to: data.names.1.clone(),
                     columns: data.columns,
                     pieces, tri: vec![v1, v2, v3], logo: None, arcs, track_hops: n,
-                });
+                }, arrows);
                 let rendered = format!(
                     "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
                         \x20           <path class=\"arrow-shaft\" stroke-width=\"5px\" d=\"{d}\" style=\"fill: none;\"/>\n\
@@ -4309,7 +4236,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
                 columns: data.columns,
                 pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
                 tri: vec![v1, v2, v3], logo: None, arcs: Vec::new(), track_hops: 0,
-            });
+            }, arrows);
         }
 
         while !data.coordinates.is_empty() {
@@ -4450,17 +4377,18 @@ fn render_arrows_string_external_events_version(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ctx: &RenderCtx,
 ){
-    for &(row, ref ev) in arrow_events(visualization_data) {
+    for &(row, ref ev) in &ctx.arrows.events {
         // The arrows that draw a call icon (see `render_arrow`).
         if let GivenArrow::PassByStaticReference { from, to, .. } | GivenArrow::PassByMutableReference { from, to, .. } = ev {
             if let (Some(rap), ResourceTy::Value(ResourceAccessPoint::Function(_))) = (from.extract_rap(), to) {
                 if rap.is_fn() || !resource_owners_layout.contains_key(rap.hash()) {
                     continue;
                 }
-                let x = fetch_timeline(rap.hash(), visualization_data, resource_owners_layout, ev.id()).x_val;
-                dots.call_spots.insert((x, column_event_y(visualization_data, rap.hash(), ev.id(), row)));
+                let x = fetch_timeline(rap.hash(), resource_owners_layout, ev.id(), &ctx.arrows).x_val;
+                dots.call_spots.insert((x, column_event_y(rap.hash(), ev.id(), row, &ctx.arrows)));
             }
         }
     }
@@ -4469,17 +4397,17 @@ fn render_arrows_string_external_events_version(
     // probing passes (`untangle`); then for real.
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
-    let timing = ARROW_EVENTS.with(|e| e.get()).is_some() && std::env::var_os("RV3_ARROW_TIMING").is_some();
+    let timing = std::env::var_os("RV3_ARROW_TIMING").is_some();
     let t0 = std::time::Instant::now();
     dots.lanes = ArrowLanes { recording: true, rows: Some(visualization_data.svg_rows().clone()), ..Default::default() };
-    render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry);
+    render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry, ctx);
     dots.plan_raised_icons();
-    if timing { eprintln!("RV3_ARROW_TIMING record {:?} ({} events)", t0.elapsed(), arrow_events(visualization_data).len()); }
+    if timing { eprintln!("RV3_ARROW_TIMING record {:?} ({} events)", t0.elapsed(), ctx.arrows.events.len()); }
     let positions = dots.positions.clone();
-    dots.lanes.resolve(&positions);
+    dots.lanes.resolve(&positions, &ctx.arrows);
     if timing { eprintln!("RV3_ARROW_TIMING resolve {:?}", t0.elapsed()); }
     if timing {
-        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
         eprintln!("RV3_ARROW_TIMING start: {cost:?}");
         for f in findings.iter().take(4) { eprintln!("RV3_ARROW_TIMING {} {:?} on {:?}", f.invariant.name(), drawn[f.mark].key, f.on); }
     }
@@ -4487,14 +4415,14 @@ fn render_arrows_string_external_events_version(
     // the arrow cost's reading against the checker's on a tangled
     // drawing.)
     if std::env::var_os("RV3_NO_UNTANGLE").is_none() {
-        untangle(visualization_data, resource_owners_layout, dots, registry);
+        untangle(visualization_data, resource_owners_layout, dots, registry, ctx);
     }
     if timing { eprintln!("RV3_ARROW_TIMING untangle {:?}", t0.elapsed()); }
     // (`RV3_COST_DUMP`: the violations the drawing's cost counts, by the
     // checker's name, line and ends, to compare with the checker's.)
-    if ARROW_EVENTS.with(|e| e.get()).is_some() && std::env::var_os("RV3_COST_DUMP").is_some() {
+    if std::env::var_os("RV3_COST_DUMP").is_some() {
         dots.lanes.probe_hops = true;
-        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
         eprintln!("RV3_COST total {cost:?}");
         for f in &findings {
             let d = &drawn[f.mark];
@@ -4502,11 +4430,11 @@ fn render_arrows_string_external_events_version(
             eprintln!("RV3_COST\t{}\t{}\t{}>{}\t{on}", f.invariant.name(), dots.lanes.line(d.key.1), d.var, d.to);
         }
     }
-    render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry);
-    if timing { eprintln!("RV3_ARROW_TIMING render {:?}", t0.elapsed()); ArrowBudget::report("render"); }
+    render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry, ctx);
+    if timing { eprintln!("RV3_ARROW_TIMING render {:?}", t0.elapsed()); ctx.arrows.budget_report("render"); }
     // (`RV3_SPENT_DUMP`: the lines whose arrows used a stage's probes.)
     if std::env::var_os("RV3_SPENT_DUMP").is_some() {
-        for row in ArrowBudget::spent_rows() {
+        for row in ctx.arrows.budget_spent_rows() {
             eprintln!("RV3_SPENT\t{}", dots.lanes.line(row));
         }
     }
@@ -4517,15 +4445,16 @@ fn render_all_arrows(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ctx: &RenderCtx,
 ) {
-    for (line_number, arrow) in arrow_events(visualization_data) {
+    for (line_number, arrow) in &ctx.arrows.events {
         match arrow {
             // A place moved out and back into the same place (`p.b` in
             // `p = Pair { a: .., b: p.b };`, #1411): its dot says both;
             // an arrow from the column to itself would read as a stub.
             GivenArrow::Move { from: ResourceTy::Value(f), to: ResourceTy::Value(t), .. } if f.hash() == t.hash() => {}
-            _ => render_arrow(line_number, arrow, out, visualization_data, resource_owners_layout, dots, registry),
+            _ => render_arrow(line_number, arrow, out, visualization_data, resource_owners_layout, dots, registry, ctx),
         }
     }
 }
@@ -4537,14 +4466,15 @@ fn probe_arrows(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ctx: &RenderCtx,
 ) -> Vec<Drawn> {
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
-    ArrowBudget::charge_probe();
+    ctx.arrows.budget_charge_probe();
     dots.lanes.probing = true;
     dots.lanes.drawn.clear();
-    render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry);
+    render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry, ctx);
     dots.lanes.probing = false;
     std::mem::take(&mut dots.lanes.drawn)
 }
@@ -4558,9 +4488,10 @@ fn probe(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ctx: &RenderCtx,
 ) -> Probe {
-    let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
+    let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry, ctx);
     let findings = arrow_findings(&drawn, dots);
     let cost = arrow_cost(&drawn, dots, &findings);
     (drawn, findings, cost)
@@ -4629,11 +4560,13 @@ fn with_rows_of(a: &LaneSettings, b: &LaneSettings, rows: &BTreeSet<usize>) -> L
 /// arrows were better in. `prefer(row, a, b)`: whether `b` draws the row
 /// better.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn merge_rows(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
+    ctx: &RenderCtx,
     (a, pa): (LaneSettings, &Probe),
     (b, pb): (LaneSettings, &Probe),
     prefer: &dyn Fn(usize, ArrowCost, ArrowCost) -> bool,
@@ -4649,7 +4582,7 @@ fn merge_rows(
     }
     let merged = with_rows_of(&a, &b, &rows);
     dots.lanes.set(merged.clone());
-    let pm = probe(visualization_data, resource_owners_layout, dots, registry);
+    let pm = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
     let (s, p) = best((a, pa), (b, pb));
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING merge rows {rows:?}: {:?} vs {:?} / {:?}", pm.2, pa.2, pb.2); }
     if pm.2 <= p.2 { (merged, pm) } else { (s, p) }
@@ -4682,27 +4615,28 @@ fn untangle(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ctx: &RenderCtx,
 ) {
     let start = dots.lanes.settings();
     if std::env::var_os("RV3_ARROW_AUDIT").is_some() {
         dots.lanes.probe_hops = true;
-        let (_, _, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        let (_, _, cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
         eprintln!("RV3_ARROW_AUDIT\tstart\t{}\t{}\t{}", cost.invariants, cost.visual, cost.crossings);
     }
     let mut results = Vec::new();
-    ArrowBudget::stage(None);
+    ctx.arrows.budget_stage(None);
     for hops in [false, true] {
         dots.lanes.set(start.clone());
         dots.lanes.probe_hops = hops;
-        untangle_search(visualization_data, resource_owners_layout, dots, registry);
+        untangle_search(visualization_data, resource_owners_layout, dots, registry, ctx);
         dots.lanes.probe_hops = true;
-        let p = probe(visualization_data, resource_owners_layout, dots, registry);
+        let p = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
         results.push((dots.lanes.settings(), p));
     }
     // (A row keeps the drawing without hops weighed on a tie.)
     let (with_hops, without) = (results.pop().unwrap(), results.pop().unwrap());
-    let (best, _) = merge_rows(visualization_data, resource_owners_layout, dots, registry,
+    let (best, _) = merge_rows(visualization_data, resource_owners_layout, dots, registry, ctx,
         (without.0, &without.1), (with_hops.0, &with_hops.1), &|_, a, b| b < a);
     dots.lanes.set(best);
     // (`RV3_ARROW_AUDIT`: the drawing's cost after each stage, its hops
@@ -4710,40 +4644,40 @@ fn untangle(
     let audit = std::env::var_os("RV3_ARROW_AUDIT").is_some();
     let probes = |stage: &str, dots: &mut DotLayer| {
         if std::env::var_os("RV3_ARROW_TIMING").is_some() {
-            ArrowBudget::report(stage);
+            ctx.arrows.budget_report(stage);
         }
         if audit {
-            let (row, hops) = (ArrowBudget::stage_row(), dots.lanes.probe_hops);
-            ArrowBudget::charge(None);
+            let (row, hops) = (ctx.arrows.budget_stage_row(), dots.lanes.probe_hops);
+            ctx.arrows.budget_charge(None);
             dots.lanes.probe_hops = true;
-            let (_, _, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+            let (_, _, cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
             dots.lanes.probe_hops = hops;
-            ArrowBudget::charge(row);
+            ctx.arrows.budget_charge(row);
             eprintln!("RV3_ARROW_AUDIT\t{stage}\t{}\t{}\t{}", cost.invariants, cost.visual, cost.crossings);
         }
     };
     probes("search", dots);
-    let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
-    ArrowBudget::stage(Some(RouteRepair::Dots));
+    let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry, ctx);
+    ctx.arrows.budget_stage(Some(RouteRepair::Dots));
     let drawn = if needs_route_repair(&drawn, dots) {
-        repair_dot_routes(visualization_data, resource_owners_layout, dots, registry, &start, drawn);
-        probe_arrows(visualization_data, resource_owners_layout, dots, registry)
+        repair_dot_routes(visualization_data, resource_owners_layout, dots, registry, ctx, &start, drawn);
+        probe_arrows(visualization_data, resource_owners_layout, dots, registry, ctx)
     } else {
         drawn
     };
     probes("dot routes", dots);
-    ArrowBudget::stage(Some(RouteRepair::Crossings));
+    ctx.arrows.budget_stage(Some(RouteRepair::Crossings));
     let drawn = if drawn.iter().any(|a| crosses_branches_off_row(a, dots)) {
-        repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Crossings)
+        repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Crossings)
     } else {
         drawn
     };
     probes("crossings", dots);
-    ArrowBudget::stage(Some(RouteRepair::Heads));
-    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Heads);
+    ctx.arrows.budget_stage(Some(RouteRepair::Heads));
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Heads);
     probes("heads", dots);
-    ArrowBudget::stage(Some(RouteRepair::Gutter));
-    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
+    ctx.arrows.budget_stage(Some(RouteRepair::Gutter));
+    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Gutter);
     probes("gutter", dots);
 }
 
@@ -4752,10 +4686,11 @@ fn repair_dot_routes(
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
+    ctx: &RenderCtx,
     start: &LaneSettings,
     drawn: Vec<Drawn>,
 ) {
-    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Dots);
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Dots);
     let score = |d: &[Drawn], f: &[Finding], dots: &DotLayer| {
         let gaps = f.iter().filter(|f| matches!(f.on, On::Dot(_))).count();
         let loops = d.iter().filter(|a| runs_past_ends(a, &dots.lanes.ends)).count();
@@ -4779,9 +4714,9 @@ fn repair_dot_routes(
     for hops in [true, false] {
         dots.lanes.set(start.clone());
         dots.lanes.probe_hops = hops;
-        untangle_search(visualization_data, resource_owners_layout, dots, registry);
+        untangle_search(visualization_data, resource_owners_layout, dots, registry, ctx);
         dots.lanes.probe_hops = true;
-        let (d, f, c) = probe(visualization_data, resource_owners_layout, dots, registry);
+        let (d, f, c) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
         let candidate = score(&d, &f, dots);
         if candidate < quality && c.no_worse(cost) {
             let next = hard_hits(&d, &f, dots);
@@ -4812,8 +4747,9 @@ fn untangle_search(
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
+    ctx: &RenderCtx,
 ) {
-    let (mut drawn, mut findings, mut cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+    let (mut drawn, mut findings, mut cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
     let main = |findings: &[Finding], dots: &DotLayer| findings.iter().filter(|f| !on_column(f, dots)).copied().collect::<Vec<_>>();
     let tangled = !defects(&drawn, dots, &main(&findings, dots)).is_empty();
     if !tangled && !findings.iter().any(|f| on_column(f, dots)) {
@@ -4824,11 +4760,11 @@ fn untangle_search(
     let ys = (dots.positions.iter().map(|&(_, y)| y).min().unwrap_or(0), dot_ys.chain(drawn_ys).max().unwrap_or(0));
     // (A drawing is tried only while its row has probes left.)
     let eval = |dots: &mut DotLayer, s: &LaneSettings| -> Option<Probe> {
-        if ArrowBudget::spent() {
+        if ctx.arrows.budget_spent() {
             return None;
         }
         dots.lanes.set(s.clone());
-        Some(probe(visualization_data, resource_owners_layout, dots, registry))
+        Some(probe(visualization_data, resource_owners_layout, dots, registry, ctx))
     };
     let keys_of = |d: &[Drawn], (i, j): (usize, usize)| {
         let mut keys = vec![d[i].key, d[j].key];
@@ -4858,10 +4794,10 @@ fn untangle_search(
             for far in [false, true] {
                 'one: for &m in &marks {
                     for key in keys_of(&drawn, m) {
-                        if !ArrowBudget::search(key.1) {
+                        if !ctx.arrows.budget_search(key.1) {
                             continue;
                         }
-                        for s in dots.lanes.repair_alternatives(key, &drawn, ys, far, local_keys.contains(&key)) {
+                        for s in dots.lanes.repair_alternatives(key, &drawn, ys, far, local_keys.contains(&key), &ctx.arrows) {
                             let Some(p) = eval(dots, &s) else { break };
                             if better(p.2, &best) {
                                 best = Some((key, s, p));
@@ -4878,11 +4814,11 @@ fn untangle_search(
                 }
                 for &m in &marks {
                     for key in keys_of(&drawn, m) {
-                        if !ArrowBudget::search(key.1) {
+                        if !ctx.arrows.budget_search(key.1) {
                             continue;
                         }
-                        for s1 in dots.lanes.repair_alternatives(key, &drawn, ys, far, true) {
-                            ArrowBudget::search(key.1);
+                        for s1 in dots.lanes.repair_alternatives(key, &drawn, ys, far, true, &ctx.arrows) {
+                            ctx.arrows.budget_search(key.1);
                             let Some((d1, f1, c1)) = eval(dots, &s1) else { break };
                             if c1.invariants > cost.invariants + 1 {
                                 dots.lanes.set(now.clone());
@@ -4893,11 +4829,11 @@ fn untangle_search(
                                 // on this arrow, or this arrow on it.)
                                 let with_key = d1[m2.0].key == key || d1[m2.1].key == key;
                                 for key2 in keys_of(&d1, m2).into_iter().filter(|k| k.1 == key.1 || with_key) {
-                                    if !ArrowBudget::search(key2.1) {
+                                    if !ctx.arrows.budget_search(key2.1) {
                                         continue;
                                     }
                                     dots.lanes.set(s1.clone());
-                                    for s2 in dots.lanes.repair_alternatives(key2, &d1, ys, far, true) {
+                                    for s2 in dots.lanes.repair_alternatives(key2, &d1, ys, far, true, &ctx.arrows) {
                                         let Some(p) = eval(dots, &s2) else { break };
                                         if better(p.2, &best) {
                                             best = Some((key, s2, p));
@@ -4918,13 +4854,13 @@ fn untangle_search(
             }
             dots.lanes.set(now);
             let Some((key, s, p)) = best else { break };
-            if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING step {key:?}: {:?} -> {:?}", cost, p.2); ArrowBudget::report("step"); }
-            ArrowBudget::step(key.1);
+            if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING step {key:?}: {:?} -> {:?}", cost, p.2); ctx.arrows.budget_report("step"); }
+            ctx.arrows.budget_step(key.1);
             dots.lanes.set(s);
             (drawn, findings, cost) = p;
         }
     }
-    ArrowBudget::charge(None);
+    ctx.arrows.budget_charge(None);
     // Then a head still along a column (#1488): the same track with its
     // legs at other angles, or running on past the head's dot and coming
     // back to it from the far side (#1316), so that the rows a dipping
@@ -4950,7 +4886,7 @@ fn untangle_search(
     let mut keys: Vec<ArrowKey> = findings.iter().filter(|f| on_column(f, dots)).map(|f| drawn[f.mark].key).collect();
     keys.dedup();
     for key in keys {
-        if !ArrowBudget::search(key.1) {
+        if !ctx.arrows.budget_search(key.1) {
             continue;
         }
         let now = dots.lanes.settings();
@@ -4968,7 +4904,7 @@ fn untangle_search(
                 cands.push(s);
             }
         }
-        cands.extend(dots.lanes.alternatives(key, &drawn, ys, true, false));
+        cands.extend(dots.lanes.alternatives(key, &drawn, ys, true, false, &ctx.arrows));
         // (geoW1's follow-up, D59: also a track half a row off the head's
         // dot, for an arrow, or another place of its bundle, as a block,
         // `bundle_blocks`: the rows a dipping arrow was given aren't left
@@ -4979,8 +4915,8 @@ fn untangle_search(
             let Some(((_, ty), (_, fy), _)) = key_ends else { return false };
             #[expect(clippy::disallowed_methods, reason = "collected into a sorted set")]
             let moved: BTreeSet<ArrowKey> = s.lane_y.iter().filter(|(k, y)| now.lane_y.get(k) != Some(y)).map(|(k, _)| *k).collect();
-            match bundle_members(key.0) {
-                Some(_) => moved.iter().all(|k| bundle_members(k.0).is_some_and(|(_, m)| m.contains(&key.0)) && k.1 == key.1),
+            match ctx.arrows.bundle_members(key.0) {
+                Some(_) => moved.iter().all(|k| ctx.arrows.bundle_members(k.0).is_some_and(|(_, m)| m.contains(&key.0)) && k.1 == key.1),
                 None => ty == fy && moved == BTreeSet::from([key]) && s.lane_y.get(&key).is_some_and(|&y| (y - ty).abs() == LANE_STEP),
             }
         };
@@ -5006,11 +4942,11 @@ fn untangle_search(
             (drawn, findings, cost) = p;
         }
     }
-    ArrowBudget::charge(None);
+    ctx.arrows.budget_charge(None);
     // (The given arrows' search keeps the full clearance: their heads
     // along legs are repaired as well as their gaps beside dots.)
-    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Legs);
-    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Dots);
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Legs);
+    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Dots);
 }
 
 fn needs_route_repair(drawn: &[Drawn], dots: &DotLayer) -> bool {
@@ -5073,6 +5009,7 @@ fn repair_arrow_routes(
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
+    ctx: &RenderCtx,
     mut drawn: Vec<Drawn>,
     repair: RouteRepair,
 ) -> Vec<Drawn> {
@@ -5140,11 +5077,11 @@ fn repair_arrow_routes(
     };
     // (A route is drawn only while its row has probes left.)
     let redraw = |dots: &mut DotLayer, settings: LaneSettings| {
-        if ArrowBudget::spent() {
+        if ctx.arrows.budget_spent() {
             return None;
         }
         dots.lanes.set(settings);
-        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry);
+        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
         let hits = obstructions(&drawn, &findings, dots);
         Some((drawn, hits, cost))
     };
@@ -5154,7 +5091,7 @@ fn repair_arrow_routes(
     // any of its proposals, check the arcs the final drawing will paint.
     let painted_arc_hits = |dots: &mut DotLayer| {
         dots.lanes.probe_hops = true;
-        let actual = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
+        let actual = probe_arrows(visualization_data, resource_owners_layout, dots, registry, ctx);
         dots.lanes.probe_hops = false;
         arc_head_route_hits(&actual).collect::<BTreeSet<_>>()
     };
@@ -5169,7 +5106,7 @@ fn repair_arrow_routes(
         true
     };
     for key in keys {
-        if !ArrowBudget::search(key.1) {
+        if !ctx.arrows.budget_search(key.1) {
             continue;
         }
         let loops: BTreeSet<_> = drawn.iter().filter(|a| runs_past_ends(a, &dots.lanes.ends)).map(|a| a.key).collect();
@@ -5198,14 +5135,14 @@ fn repair_arrow_routes(
         let mut pairs = Vec::new();
         let mut routes = Vec::new();
         if crossing {
-            routes.extend(dots.lanes.local_routes(key).into_iter().map(|mut s| {
+            routes.extend(dots.lanes.local_routes(key, &ctx.arrows).into_iter().map(|mut s| {
                 s.on_row.insert(key);
                 s
             }));
         } else if painted {
-            routes.extend(dots.lanes.local_routes(key));
+            routes.extend(dots.lanes.local_routes(key, &ctx.arrows));
             if let Some(row) = routes.first().filter(|_| matches!(repair, RouteRepair::Gutter | RouteRepair::Heads)) {
-                routes.extend(dots.lanes.fan_into_dot(key, &drawn, row, ys));
+                routes.extend(dots.lanes.fan_into_dot(key, &drawn, row, ys, &ctx.arrows));
             }
             if let Some(&y) = now.lane_y.get(&key).filter(|_| blocked) {
                 // A close pass can need only a pixel or two of extra
@@ -5213,12 +5150,12 @@ fn repair_arrow_routes(
                 for offset in [-1, 1, -2, 2, -3, 3] {
                     if (ys.0..=ys.1).contains(&(y + offset)) {
                         let mut s = now.clone();
-                        s.set_lane(key, y + offset);
+                        s.set_lane(key, y + offset, &ctx.arrows);
                         routes.push(s);
                     }
                 }
             }
-            for s in dots.lanes.alternatives(key, &drawn, ys, false, false).into_iter().filter(|s| !s.far.contains(&key)) {
+            for s in dots.lanes.alternatives(key, &drawn, ys, false, false, &ctx.arrows).into_iter().filter(|s| !s.far.contains(&key)) {
                 routes.push(s.clone());
                 routes.extend(s.with_local_turns(key));
             }
@@ -5227,7 +5164,7 @@ fn repair_arrow_routes(
             }
         }
         if blocked && !crossing {
-            routes.extend(dots.lanes.alternatives(key, &drawn, ys, true, true));
+            routes.extend(dots.lanes.alternatives(key, &drawn, ys, true, true, &ctx.arrows));
         }
         if !painted {
             routes.extend(now.with_local_turns(key));
@@ -5274,12 +5211,12 @@ fn repair_arrow_routes(
         let mut remaining = 400;
         'pair: for (s, d, other, arc_blocker) in pairs {
             dots.lanes.set(s);
-            let mut alternatives = dots.lanes.repair_alternatives(other, &d, ys, true, true);
+            let mut alternatives = dots.lanes.repair_alternatives(other, &d, ys, true, true, &ctx.arrows);
             if arc_blocker || repair == RouteRepair::Gutter {
                 // The half-row tracks can already be occupied. The
                 // blocker may need an intermediate track to avoid
                 // hopping through the other arrow's new head.
-                alternatives.extend(dots.lanes.alternatives(other, &d, ys, false, true));
+                alternatives.extend(dots.lanes.alternatives(other, &d, ys, false, true, &ctx.arrows));
             }
             for s in alternatives {
                 if remaining == 0 {
@@ -5302,7 +5239,7 @@ fn repair_arrow_routes(
             dots.lanes.set(now);
         }
     }
-    ArrowBudget::charge(None);
+    ctx.arrows.budget_charge(None);
     drawn
 }
 
@@ -5665,10 +5602,11 @@ impl ColumnIndex for VisualizationData {
 /// Whether the conditional `history[i]` (over several lines) has a
 /// The y of the dot for the given arrow `id` on `hash`'s column, or the
 /// line's row when no end-y override was recorded.
-fn column_event_y(_vd: &VisualizationData, hash: &u64, id: usize, line: usize) -> i64 {
-    ARROW_END_YS.with(|t| t.borrow().get(&(id, *hash)).copied()).unwrap_or_else(|| get_y_axis_pos(line))
+fn column_event_y(hash: &u64, id: usize, line: usize, arrows: &ArrowPass) -> i64 {
+    arrows.end_ys.get(&(id, *hash)).copied().unwrap_or_else(|| get_y_axis_pos(line))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_reference_bracket(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     registry: &Handlebars,
@@ -5681,6 +5619,7 @@ fn append_reference_bracket(
     state: &State,
     lender_title: Option<&str>,
     identity: &str,
+    column_ids: &BTreeMap<u64, String>,
 ) {
     let mutable = rap.is_mutref();
     let styled = styled_name_html(rap.name());
@@ -5695,7 +5634,7 @@ fn append_reference_bracket(
         None => title,
     };
     let (svg, ends) = layout::reference_bracket(registry, BracketInput {
-        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity,
+        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity, column_ids,
     });
     brackets.extend(ends);
     output.get_mut(&-1).unwrap().0.ref_line.push_str(&svg);
@@ -5884,11 +5823,12 @@ mod tests {
         let (a, b) = ((1, 1), (2, 1));
         lanes.ends.insert(a, ((200, 80), (20, 80), 80));
         lanes.ends.insert(b, ((20, 80), (200, 80), 80));
-        let first = lanes.repair_alternatives(a, &[], (20, 120), false, true).into_iter()
+        let arrows = ArrowPass::default();
+        let first = lanes.repair_alternatives(a, &[], (20, 120), false, true, &arrows).into_iter()
             .find(|s| s.leg_turn.get(&a) == Some(&12)).unwrap();
         lanes.set(first);
         for far in [false, true] {
-            assert!(lanes.repair_alternatives(b, &[], (20, 120), far, true).iter()
+            assert!(lanes.repair_alternatives(b, &[], (20, 120), far, true, &arrows).iter()
                 .any(|s| s.leg_turn.get(&a) == Some(&12) && s.leg_turn.get(&b) == Some(&-12)));
         }
     }

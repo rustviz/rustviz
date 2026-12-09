@@ -24,13 +24,14 @@ pub struct Rustviz {
 
 impl Rustviz {
   #[allow(clippy::too_many_arguments)]
-  pub fn new(
+  pub(crate) fn new(
     a_src_str: &str,
     src_str: &str,
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
     state_table: crate::facts::table::StateTable,
+    ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz>{
     /* ******************************************
             --- Build VisualizationData ---
@@ -56,7 +57,7 @@ impl Rustviz {
             --- Render SVG images ---
     ****************************************** */
     let (code_panel, timeline_panel, height) =
-      svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines);
+      svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines, ctx);
     Ok(Rustviz { code_panel, timeline_panel, height, facts: None })
   }
 }

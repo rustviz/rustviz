@@ -156,6 +156,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
       _compiler: &rustc_interface::interface::Compiler,
       tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
+      let _session = portable::SessionGuard;
       match catch_plugin_panic(|| plugin::rv_visitor(tcx, &self.args)) {
         // allow compilation to continue.
         Ok(()) => rustc_driver::Compilation::Continue,
@@ -346,6 +347,7 @@ mod body_failure_tests {
         cfg.override_queries = Some(portable::override_queries);
       }
       fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>) -> rustc_driver::Compilation {
+        let _session = portable::SessionGuard;
         let args = RVPluginArgs::parse_from(["rv-plugin"]);
         self.0 = Some(catch_plugin_panic(|| plugin::rv_visitor(tcx, &args)));
         rustc_driver::Compilation::Stop
@@ -377,5 +379,245 @@ mod body_failure_tests {
       assert!(msg.starts_with(UNSUPPORTED_PREFIX), "{phase}: {msg}");
       assert!(msg.contains("it couldn't draw `Greet::greet`"), "{phase}: {msg}");
     }
+  }
+}
+
+#[cfg(test)]
+mod render_ctx_tests {
+  use super::*;
+  use std::path::PathBuf;
+
+  const CRATE_A: &str = "n2_note_lanes";
+  const CRATE_B: &str = "shadow_matrix_scopes";
+
+  /// Render `tests/<fixture>.rs` in-process through `plugin::render_crate`
+  /// and return the serialized JSON bytes (identical to stdout output).
+  fn render_in_process(fixture: &str) -> Vec<u8> {
+    struct Run(Option<Result<Vec<u8>, String>>);
+    impl rustc_driver::Callbacks for Run {
+      fn config(&mut self, cfg: &mut rustc_interface::Config) {
+        cfg.override_queries = Some(portable::override_queries);
+      }
+      fn after_analysis<'tcx>(
+        &mut self,
+        _: &rustc_interface::interface::Compiler,
+        tcx: rustc_middle::ty::TyCtxt<'tcx>,
+      ) -> rustc_driver::Compilation {
+        let _session = portable::SessionGuard;
+        let args = RVPluginArgs::parse_from(["rv-plugin"]);
+        let mut rendered = None;
+        let res = catch_plugin_panic(|| {
+          let (_, rv) = plugin::render_crate(tcx, &args).expect("render_crate returned None");
+          rendered = Some(serde_json::to_vec(&rv).expect("serialize Rustviz"));
+        });
+        self.0 = Some(res.map(|()| rendered.expect("rendered bytes")));
+        rustc_driver::Compilation::Stop
+      }
+    }
+    let sysroot = std::process::Command::new("rustc")
+      .args(["--print", "sysroot"])
+      .output()
+      .expect("rustc --print sysroot");
+    let path = format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR"));
+    let args = [
+      "rustc",
+      &path,
+      "--crate-type=lib",
+      "--sysroot",
+      std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
+      "--edition=2021",
+      "-Awarnings",
+      "-Zidentify-regions",
+      "-Zmir-opt-level=0",
+      "-Zmaximal-hir-to-mir-coverage",
+    ]
+    .map(str::to_owned);
+    let mut run = Run(None);
+    rustc_driver::run_compiler(&args, &mut run);
+    run.0.expect("after_analysis ran").expect("render succeeded")
+  }
+
+  /// Spawn a fresh child process running `render_one_crate_subprocess` for
+  /// `fixture` with optional extra env vars, returning its exact output bytes.
+  fn render_in_separate_process(fixture: &str, extra_env: &[(&str, &str)]) -> Vec<u8> {
+    let exe = std::env::current_exe().expect("current test binary");
+    let out_path: PathBuf = std::env::temp_dir().join(format!(
+      "rv3-str7-{}-{}-{}.json",
+      fixture,
+      std::process::id(),
+      extra_env.len(),
+    ));
+    let _ = std::fs::remove_file(&out_path);
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args([
+      "--exact",
+      "render_ctx_tests::render_one_crate_subprocess",
+      "--ignored",
+      "--nocapture",
+    ]);
+    cmd.env("RV3_STR7_FIXTURE", fixture);
+    cmd.env("RV3_STR7_OUT", &out_path);
+    for &(k, v) in extra_env {
+      cmd.env(k, v);
+    }
+    let status = cmd.status().expect("spawn child test process");
+    assert!(status.success(), "child process failed for {fixture}: {status}");
+    let bytes = std::fs::read(&out_path).expect("read child output");
+    let _ = std::fs::remove_file(&out_path);
+    bytes
+  }
+
+  #[test]
+  #[ignore = "helper invoked in a fresh child process by multi_crate_in_process_renders_match_separate_processes"]
+  fn render_one_crate_subprocess() {
+    let fixture = std::env::var("RV3_STR7_FIXTURE").expect("RV3_STR7_FIXTURE");
+    let out_path = std::env::var("RV3_STR7_OUT").expect("RV3_STR7_OUT");
+    let bytes = render_in_process(&fixture);
+    std::fs::write(&out_path, bytes).expect("write child output");
+  }
+
+  #[test]
+  #[ignore = "helper invoked in a fresh child process with RV3_FACTS=1 RV3_CONTRACT=1"]
+  fn render_pair_with_contract_subprocess() {
+    let a_sep = render_in_separate_process(CRATE_A, &[("RV3_FACTS", "1"), ("RV3_CONTRACT", "1")]);
+    let b_sep = render_in_separate_process(CRATE_B, &[("RV3_FACTS", "1"), ("RV3_CONTRACT", "1")]);
+
+    let a_ab = render_in_process(CRATE_A);
+    let b_ab = render_in_process(CRATE_B);
+    let b_ba = render_in_process(CRATE_B);
+    let a_ba = render_in_process(CRATE_A);
+
+    assert_eq!(a_ab, a_sep, "A (A->B) with RV3_CONTRACT=1 must match separate process");
+    assert_eq!(b_ab, b_sep, "B (A->B) with RV3_CONTRACT=1 must match separate process");
+    assert_eq!(a_ba, a_sep, "A (B->A) with RV3_CONTRACT=1 must match separate process");
+    assert_eq!(b_ba, b_sep, "B (B->A) with RV3_CONTRACT=1 must match separate process");
+    assert!(String::from_utf8_lossy(&a_sep).contains("\"contract\""), "contract JSON must be present");
+    assert!(String::from_utf8_lossy(&b_sep).contains("\"contract\""), "contract JSON must be present");
+  }
+
+  /// S7 (CR70, CR10): rendering two different crates in one process, in both
+  /// orders (`A -> B` and `B -> A`), produces byte-identical output to
+  /// rendering each crate in its own process — both for normal SVG output and
+  /// with `RV3_FACTS=1 RV3_CONTRACT=1`.
+  #[test]
+  fn multi_crate_in_process_renders_match_separate_processes() {
+    let a_sep = render_in_separate_process(CRATE_A, &[]);
+    let b_sep = render_in_separate_process(CRATE_B, &[]);
+    assert_ne!(a_sep, b_sep, "the two fixtures must render differently");
+    assert!(String::from_utf8_lossy(&a_sep).contains("<svg"), "A must contain SVG");
+    assert!(String::from_utf8_lossy(&b_sep).contains("<svg"), "B must contain SVG");
+
+    // Order 1: A then B in this process.
+    let a_ab = render_in_process(CRATE_A);
+    let b_ab = render_in_process(CRATE_B);
+    assert_eq!(a_ab, a_sep, "crate A in (A, B) order differed from separate process");
+    assert_eq!(b_ab, b_sep, "crate B in (A, B) order differed from separate process");
+
+    // Order 2: B then A in this process.
+    let b_ba = render_in_process(CRATE_B);
+    let a_ba = render_in_process(CRATE_A);
+    assert_eq!(b_ba, b_sep, "crate B in (B, A) order differed from separate process");
+    assert_eq!(a_ba, a_sep, "crate A in (B, A) order differed from separate process");
+
+    // Also verify with RV3_FACTS=1 RV3_CONTRACT=1 (in a child process so env
+    // vars do not affect sibling unit tests).
+    let exe = std::env::current_exe().expect("current test binary");
+    let status = std::process::Command::new(exe)
+      .args([
+        "--exact",
+        "render_ctx_tests::render_pair_with_contract_subprocess",
+        "--ignored",
+        "--nocapture",
+      ])
+      .env("RV3_FACTS", "1")
+      .env("RV3_CONTRACT", "1")
+      .status()
+      .expect("spawn contract child test process");
+    assert!(status.success(), "multi-crate contract check failed: {status}");
+  }
+
+  /// Exercises `RenderCtx` and `portable::SessionGuard` on the exact same OS
+  /// thread (since `rustc_driver::run_compiler` spawns a fresh worker thread
+  /// per compilation): two back-to-back `render_crate` calls on the same
+  /// thread produce byte-identical output, and `SessionGuard` empties the
+  /// compiler-session bridge on both normal return and unwind.
+  #[test]
+  fn same_thread_render_and_session_guard_cleanup() {
+    struct Run(Option<Result<(), String>>);
+    impl rustc_driver::Callbacks for Run {
+      fn config(&mut self, cfg: &mut rustc_interface::Config) {
+        cfg.override_queries = Some(portable::override_queries);
+      }
+      fn after_analysis<'tcx>(
+        &mut self,
+        _: &rustc_interface::interface::Compiler,
+        tcx: rustc_middle::ty::TyCtxt<'tcx>,
+      ) -> rustc_driver::Compilation {
+        let tid = std::thread::current().id();
+        let res = catch_plugin_panic(|| {
+          let (first, second, counts_during) = {
+            let _session = portable::SessionGuard;
+            let args = RVPluginArgs::parse_from(["rv-plugin"]);
+            let (_, rv1) = plugin::render_crate(tcx, &args).expect("first render_crate");
+            let counts = portable::session_counts();
+            assert_eq!(std::thread::current().id(), tid);
+            let (_, rv2) = plugin::render_crate(tcx, &args).expect("second render_crate");
+            assert_eq!(std::thread::current().id(), tid);
+            (
+              serde_json::to_vec(&rv1).expect("serialize first"),
+              serde_json::to_vec(&rv2).expect("serialize second"),
+              counts,
+            )
+          };
+          assert_eq!(first, second, "repeated same-thread render_crate must be byte-identical");
+          assert!(counts_during.0 > 0, "borrowck_facts bridge must be populated during analysis");
+          assert!(counts_during.1 > 0, "unreachable_built bridge must be populated during analysis");
+          assert_eq!(
+            portable::session_counts(),
+            (0, 0),
+            "SessionGuard must clear SESSION on drop"
+          );
+          // Also verify cleanup on unwind on the same thread.
+          let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _session = portable::SessionGuard;
+            portable::record_unreachable_built(
+              rustc_hir::def_id::CRATE_DEF_ID,
+              vec![rustc_span::DUMMY_SP],
+            );
+            assert_eq!(portable::session_counts(), (0, 1));
+            panic!("synthetic unwind");
+          }));
+          assert!(unwound.is_err());
+          assert_eq!(
+            portable::session_counts(),
+            (0, 0),
+            "SessionGuard must clear SESSION on unwind"
+          );
+        });
+        self.0 = Some(res);
+        rustc_driver::Compilation::Stop
+      }
+    }
+    let sysroot = std::process::Command::new("rustc")
+      .args(["--print", "sysroot"])
+      .output()
+      .expect("rustc --print sysroot");
+    let path = format!("{}/tests/{CRATE_A}.rs", env!("CARGO_MANIFEST_DIR"));
+    let args = [
+      "rustc",
+      &path,
+      "--crate-type=lib",
+      "--sysroot",
+      std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
+      "--edition=2021",
+      "-Awarnings",
+      "-Zidentify-regions",
+      "-Zmir-opt-level=0",
+      "-Zmaximal-hir-to-mir-coverage",
+    ]
+    .map(str::to_owned);
+    let mut run = Run(None);
+    rustc_driver::run_compiler(&args, &mut run);
+    run.0.expect("after_analysis ran").expect("same-thread check succeeded");
   }
 }

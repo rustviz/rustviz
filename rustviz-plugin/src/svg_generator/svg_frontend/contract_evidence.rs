@@ -56,7 +56,7 @@ pub(super) struct Evidence {
     pub enum_paths: BTreeSet<String>,
 }
 
-pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &Leg, row: usize, length: usize) {
+pub(super) fn stroke(state: &ContractState, ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &Leg, row: usize, length: usize) {
     use crate::facts::semantics::Occupancy;
     let kind = mark.kinds[0];
     let var = mark.var.clone();
@@ -72,7 +72,7 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
     // the stroke's rows decide it, not the first cell alone. An iterator
     // or a holder carried across a loop restricts the lender on rows its
     // own cell doesn't list: F008/F009/F030/F034/F036.)
-    let restricted = with_index(ctx.body.function.body, |ix| (row..row + length.max(1))
+    let restricted = state.with_index(ctx.body.function.body, |ix| (row..row + length.max(1))
         .any(|r| ix.evidence.borrowed_rows.get(&r).is_some_and(|places| places.iter().any(|p| ix.evidence.overlaps_column(ctx, p)))))
         .unwrap_or(false);
     // (fx7: a stroke leaving an entry join starts in the join's merged state,
@@ -100,7 +100,7 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
         if let Some(c) = ctx.place.cell_after.get(&(leg.to_owned(), r))
             .and_then(|&site| super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
             .and_then(|o| o.cell.ok()) {
-            hs.extend(holders(ctx, c, r).into_iter().filter(|name| with_index(ctx.body.function.body,
+            hs.extend(state.holders(ctx, c, r).into_iter().filter(|name| state.with_index(ctx.body.function.body,
                 |ix| ix.evidence.holder_in_scope(name, r)).unwrap_or(false)));
             held.extend(c.holds.iter().copied());
         }
@@ -129,7 +129,7 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
             });
         }
     }
-    with_index(ctx.body.function.body, |ix| {
+    state.with_index(ctx.body.function.body, |ix| {
         // D1 includes field strokes. Require a compiler point inside this
         // binding's initializer and a row before its lexical end; a call's
         // internal point can also back the stroke after the binding exists.
@@ -187,7 +187,8 @@ fn end_qualifiers(mark: &Mark, var: &str) -> Vec<String> {
     if mark.end_args.is_empty() { vec![var.to_owned()] } else { mark.end_args.clone() }
 }
 
-pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, members: &[&ModelBoundary], before: Option<&Cell>, after: Option<&Cell>) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dot(state: &ContractState, ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, members: &[&ModelBoundary], before: Option<&Cell>, after: Option<&Cell>) {
     let kind = mark.kinds[0];
     let var = mark.var.clone();
     // (Every leg's cell on the row: a branch's arms each store a constant
@@ -197,7 +198,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
         .filter_map(|o| o.cell.ok()).collect();
     static_claims(ctx, mark, kind, before.into_iter().chain(after).chain(legs).flat_map(|c| c.holds.iter().copied())
         .chain(members.iter().flat_map(|b| b.ends.iter().map(|&i| ctx.body.model.ends[i].loan))));
-    with_index(ctx.body.function.body, |ix| {
+    state.with_index(ctx.body.function.body, |ix| {
         let e = &ix.evidence;
         for local in &ctx.place.locals {
             for source in members.iter().filter_map(|b| b.at)
@@ -365,7 +366,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
         && t.returned && t.alternative && members.iter().any(|b| b.at == Some(t.at))) {
         mark.forbidden.push(req("G3.F1", kind, "unconditional_return", &[&var]));
     }
-    if with_index(ctx.body.function.body, |ix| ix.evidence.aggregates.iter().any(|(at, local)|
+    if state.with_index(ctx.body.function.body, |ix| ix.evidence.aggregates.iter().any(|(at, local)|
         ctx.place.locals.contains(local) && members.iter().any(|b| b.occurrences.iter().any(|o| o.id.occurrence.at == *at)))).unwrap_or(false) {
         mark.forbidden.push(req("INIT.F2", kind, "aggregate_copy", &[&var]));
     }
@@ -384,10 +385,10 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &Leg, row: usize, member
     mark.forbidden.sort(); mark.forbidden.dedup();
 }
 
-pub(super) fn arrow(body: &SingleBody, _arrow: &Arrow, rec: Option<&ArrowRecord>, _table: &crate::facts::table::StateTable, mark: &mut Mark) {
+pub(super) fn arrow(state: &ContractState, body: &SingleBody, _arrow: &Arrow, rec: Option<&ArrowRecord>, _table: &crate::facts::table::StateTable, mark: &mut Mark) {
     let kind = mark.kinds[0];
     let mut continuing = false;
-    with_index(body.function.body, |ix| {
+    state.with_index(body.function.body, |ix| {
         if let Some(r) = rec {
             if let Some(id) = &r.effect {
                 let at = id.occurrence.at;
@@ -429,7 +430,7 @@ pub(super) fn arrow(body: &SingleBody, _arrow: &Arrow, rec: Option<&ArrowRecord>
         // is that same reference, F001/F016/F023/F028: no projected part.)
         let whole_reference = |o: &crate::facts::draw_model::CallResultOrigin| o.borrow.is_some()
             && o.projection == [crate::facts::draw_model::ResultProjection::Deref]
-            && with_index(body.function.body, |ix| ix.evidence.reference_results.contains(&o.at)).unwrap_or(false);
+            && state.with_index(body.function.body, |ix| ix.evidence.reference_results.contains(&o.at)).unwrap_or(false);
         if rec.call_result.as_ref().is_some_and(|o| !o.projection.is_empty() && !whole_reference(o)) {
             mark.forbidden.push(req("ARROW.F3", kind, "whole_call_result", &[]));
         }
@@ -479,9 +480,9 @@ impl Evidence {
         self.iterator_rows.get(&loan).is_some_and(|rows| rows.iter().any(|&(a, b)| a <= row && row <= b))
     }
 
-    pub fn new(tcx: TyCtxt<'_>, facts: &BodyFacts) -> Self {
+    pub fn new(tcx: TyCtxt<'_>, facts: &BodyFacts, bindings: &crate::expr_visitor_utils::BindingNameCache) -> Self {
         let Some(def) = facts.def_id.as_local() else { return Self::default() };
-        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let bwf = crate::portable::get_body_with_borrowck_facts(tcx, def);
         let body = &bwf.body;
         let running = crate::facts::draw_model::running_blocks(tcx, body);
         let mut out = Self {
@@ -510,7 +511,7 @@ impl Evidence {
             if let TyKind::Closure(id, _) = body.local_decls[local].ty.kind() {
                 let Some(id) = id.as_local() else { continue };
                 let captures = tcx.closure_captures(id);
-                let names = captures.iter().map(|c| crate::expr_visitor_utils::binding_name(&tcx, c.get_root_variable())).collect();
+                let names = captures.iter().map(|c| bindings.binding_name(&tcx, c.get_root_variable())).collect();
                 let by_value = captures.iter().filter(|c| matches!(c.info.capture_kind, rustc_middle::ty::UpvarCapture::ByValue)).count();
                 out.closures.insert(local, (names, by_value));
             }

@@ -41,12 +41,6 @@ pub(crate) struct DeadRegion {
     pub unreachable: Vec<(usize, usize)>,
 }
 
-thread_local! {
-    /// Per body (by its `LocalDefId`'s index), the spans of the code in
-    /// its MIR as built that no edge from its entry reaches (`record_built`).
-    static UNREACHABLE_BUILT: std::cell::RefCell<BTreeMap<u32, Vec<rustc_span::Span>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-}
-
 /// Records, from a body's MIR as built (`build_mir_inner_impl`, before
 /// `mir_built`'s `SimplifyCfg` removes the blocks no edge reaches, so
 /// before the borrow checker), the spans of the code in those blocks: what
@@ -76,13 +70,13 @@ pub(crate) fn record_built<'tcx>(tcx: TyCtxt<'tcx>, def: rustc_span::def_id::Loc
             | TerminatorKind::Assert { .. } | TerminatorKind::SwitchInt { .. } | TerminatorKind::InlineAsm { .. } | TerminatorKind::Yield { .. });
         spans.extend(data.terminator.as_ref().filter(does_something).map(|term| term.source_info.span));
     }
-    UNREACHABLE_BUILT.with(|m| { m.borrow_mut().insert(def.local_def_index.as_u32(), spans); });
+    crate::portable::record_unreachable_built(def, spans);
 }
 
 /// The spans `record_built` recorded for `def` (none if its MIR was never
 /// built in this session).
 pub(crate) fn unreachable_built_spans(def: rustc_span::def_id::LocalDefId) -> Vec<rustc_span::Span> {
-    UNREACHABLE_BUILT.with(|m| m.borrow().get(&def.local_def_index.as_u32()).cloned().unwrap_or_default())
+    crate::portable::unreachable_built_spans(def)
 }
 
 /// Each region's `unreachable` runs: the lines of `unreachable` within its

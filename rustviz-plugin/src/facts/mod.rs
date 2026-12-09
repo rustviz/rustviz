@@ -88,15 +88,19 @@ pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rus
 
 /// Facts of every body `body_owners` lists. A body the fact layer panics
 /// on is recorded in `errors` (the drawing then fails, naming it).
-pub fn collect_crate(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> CrateFacts {
+pub fn collect_crate(
+    tcx: TyCtxt<'_>,
+    in_target: &dyn Fn(Span) -> bool,
+    bindings: &crate::expr_visitor_utils::BindingNameCache,
+) -> CrateFacts {
     let mut bodies = Vec::new();
     let mut errors = Vec::new();
     for def_id in body_owners(tcx, in_target) {
         let func = tcx.def_path_str(def_id.to_def_id());
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::maybe_fail("facts", &func);
-            let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def_id);
-            body::body_facts(tcx, bwf, func.clone())
+            let bwf = crate::portable::get_body_with_borrowck_facts(tcx, def_id);
+            body::body_facts(tcx, bwf, func.clone(), bindings)
         }));
         match r {
             Ok(b) => bodies.push(b),

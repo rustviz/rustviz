@@ -14,7 +14,7 @@ use super::call_relationships::{Projection, project, projection};
 pub(super) fn no_indirect_writes(tcx: TyCtxt<'_>, def: DefId) -> bool {
     let Some(local) = def.as_local() else { return false };
     if !tcx.is_mir_available(def) || tcx.trait_of_assoc(def).is_some() { return false; }
-    let body = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body;
+    let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
     let block = &body[START_BLOCK];
     matches!(block.terminator().kind, TerminatorKind::Return) && block.statements.iter().all(|st| match &st.kind {
         StatementKind::Assign(a) => !a.0.is_indirect(),
@@ -328,7 +328,7 @@ fn stores<'tcx>(tcx: TyCtxt<'tcx>, def: DefId, active: &mut std::collections::Ha
     if !tcx.is_mir_available(def) || !active.insert(def) {
         return BTreeSet::new();
     }
-    let body = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body;
+    let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
     let mut seen = BTreeSet::new();
     let mut work = vec![START_BLOCK];
     while let Some(bb) = work.pop() {
