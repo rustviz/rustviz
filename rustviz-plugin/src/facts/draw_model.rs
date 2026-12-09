@@ -10721,12 +10721,6 @@ impl BodyModel {
             .collect();
         routes.exit_drops = drop_records.iter().filter(|d| d.route != DropRoute::Unwind && d.how != DropHow::NothingToDrop)
             .filter_map(|d| d.id.occurrence.exit.map(|at| (at, d.place.local))).collect();
-        if debug().lane {
-            for d in drop_records.iter() {
-                eprintln!("RV3_DROPREC row {} local {:?} route {:?} how {:?} at {:?} exit {:?} temp {}", d.row, d.place.local, d.route, d.how, d.id.occurrence.at, d.id.occurrence.exit, d.temporary);
-            }
-            for (row, leg, point) in terminals.iter() { eprintln!("RV3_TERMINAL row {row} legs {} {point:?}", leg.len()); }
-        }
         routes.never_on_shared_row = routes.diverging.iter()
             .filter(|(_, _, at, panics)| !*panics && panic_decided_on_its_row(tcx, body, at.block).is_some()).map(|d| d.2).collect();
         routes.panic_departures = routes.diverging.iter()
@@ -13264,11 +13258,6 @@ impl BodyModel {
                 if departs { departures.insert((branch_key(arm.branch), arm.index)); }
                 departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
             })).collect();
-            if debug().lane {
-                eprintln!("RV3_MFORK {name} {} on_entry {on_entry} exit_departed {exit_departed} arms {:?} exits {:?} in_legs {}", branch_key(*branch),
-                    arms.iter().map(|a| a.index).collect::<Vec<_>>(), fork_exits.iter().map(|e| e.as_ref().map(|(p, _)| p.init)).collect::<Vec<_>>(),
-                    boundary_legs.iter().any(|leg| leg.contains(branch)));
-            }
             if forks(branch, on_entry, &boundary_legs, &fork_exits) || on_entry && exit_departed {
                 forked_keys.insert(branch_key(*branch));
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
