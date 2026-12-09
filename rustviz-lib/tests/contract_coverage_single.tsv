@@ -1,4 +1,10 @@
 # fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts may only go down)
+# str5d (cx-rv3-str5d, S5 layer 4): per-mark records are built from the final SVG's marks (`data-rv-mark`), not renderer hooks.
+# Rows raised here (night2/codexfix-cx-rv3-str5d.md lists each): a stroke's bevel joint is judged as its first piece's mark, so a
+# piece's missing fact counts again on it (OWN.C2/C3/C5, REF.R2); three fork/release dots whose detail the hook recorded before
+# later events were added are now judged (DROP.F2: an exit fold's scope end); S4's retarget hook is gone (DROP.R2 on two braces).
+# And each record names its element's `#n` ordinal: marks sharing a key are judged by their own records, not pooled with a
+# sibling's text (OWN.C2/C3/C4/C5, REF.R2 rows: facts the sibling stated and this mark doesn't).
 # str5b (cx-rv3-str5b, S5 layer 2): CENSUS.DROP is judged by the drop's tag on the final SVG's statements (`data-rv-stmt`), not by
 # the renderer's drop targets, and tags are per clause. Rows raised here (str5b report, night2/codexfix-cx-rv3-str5b.md, lists each
 # with why): clauses whose own words don't state the drop that the old check took from a neighbouring clause or mark.
@@ -260,31 +266,31 @@ drop_exit_sites_1904	PART.R2	1	0
 drop_flag_payload_1904	CENSUS.TRANSFER	2	0
 drop_paths_1904	DROP.R2	1	0
 edition2024/assignment_review_p4	CENSUS.TRANSFER	1	0
-edition2024/box_contents_moved_by_chain_940	OWN.C2	3	0
+edition2024/box_contents_moved_by_chain_940	OWN.C2	4	0
 edition2024/box_write_in_condition_1391	CENSUS.TRANSFER	1	0
-edition2024/chain_block_if_1287	OWN.C3	4	0
+edition2024/chain_block_if_1287	OWN.C3	8	0
 edition2024/chain_last_use_borrow_end_1279	CENSUS.TRANSFER	1	0
 edition2024/chain_multiline_split_1291	CENSUS.TRANSFER	1	0
 edition2024/dead_else_review_1873	CENSUS.TRANSFER	1	0
 edition2024/fork_edge_places_1884	CENSUS.TRANSFER	1	0
-edition2024/if_let_chain_box_move	OWN.C2	3	0
+edition2024/if_let_chain_box_move	OWN.C2	5	0
 edition2024/if_let_chain_elem_write	CENSUS.TRANSFER	1	0
 edition2024/if_let_chain_else_try	DROP.R1	1	0
 edition2024/if_let_chain_else_try	DROP.R2	1	0
-edition2024/if_let_chain_nested_effects	OWN.C3	1	0
-edition2024/loop_always_breaks_1467	OWN.C3	1	0
-edition2024/progen_1906_1127_01_copied_parameter	REF.R2	1	0
+edition2024/if_let_chain_nested_effects	OWN.C3	2	0
+edition2024/loop_always_breaks_1467	OWN.C3	2	0
+edition2024/progen_1906_1127_01_copied_parameter	REF.R2	5	0
 edition2024/progen_1906_1127_45_event_on_dead_column	REL.R2	1	0
 edition2024/progen_1906_1127_47_invalid_state	REL.R2	1	0
 edition2024/progen_1906_1127_remaining_04	OWN.C4	1	0
-edition2024/progen_1906_closure_branch	OWN.C5	2	0
+edition2024/progen_1906_closure_branch	OWN.C5	3	0
 edition2024/progen_1906_edge_holders	REL.H1	4	0
 edition2024/progen_1906_review_iterator_break	REL.R2	1	0
 edition2024/progen_1906_review_iterator_reborrow	REL.H1	1	0
-edition2024/rv3_1954_short_circuit	OWN.C5	1	0
+edition2024/rv3_1954_short_circuit	OWN.C5	2	0
 edition2024/rv3_1955_08	REL.C3	1	0
 edition2024/two_ends_one_line_still_borrowed_1440	CENSUS.TRANSFER	1	0
-edition2024/while_cond_move_968	OWN.C3	1	0
+edition2024/while_cond_move_968	OWN.C3	3	0
 element_box_field_borrow_1176	CENSUS.TRANSFER	1	0
 exit_if_let_scrutinee_move_return	MOVEIN.R2	1	0
 exit_maybe_moved_1194	REASSIGN.R1	1	0
@@ -341,6 +347,8 @@ known_bugs/call_slot_transfers_1898	OWN.C4	1	0
 known_bugs/projected_receiver_loans_1898	CENSUS.TRANSFER	3	0
 lender_via_trait_or_ref_1089	CENSUS.TRANSFER	2	0
 let_else_borrow_ends_in_else_1573	JOIN.R1	1	0
+let_else_exit_drops_906	DROP.F2	0	2
+let_else_holder_1446	DROP.F2	0	1
 let_else_holder_1446	JOIN.R1	1	0
 let_else_holder_1446	OWN.C4	1	0
 let_else_holder_return_1458	OWN.C4	2	0
@@ -348,10 +356,12 @@ let_else_nested_part_899	DROP.R2	1	0
 let_else_repoint_unused_1579	REL.R2	4	0
 let_else_temp_fork_1481	JOIN.R1	1	0
 lifetime_inside_arg_1084	CENSUS.TRANSFER	5	0
-loan_returned_in_one_arm_1417	OWN.C5	2	0
+loan_returned_in_one_arm_1417	OWN.C5	4	0
 loop_break_borrow_alt	INIT.R2	1	0
+loop_break_join_1296	DROP.R2	1	0
 loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	MOVE.R3	1	0
+loop_break_value_local	DROP.R2	1	0
 loop_exhaustion_paths_1864	G3	1	0
 macro_dbg	CENSUS.TRANSFER	2	0
 manually_drop_maybe_moved_1147	DROP.R2	2	0
@@ -370,7 +380,7 @@ nested_extended_temporary	CENSUS.TRANSFER	2	0
 nrfix4_index_fn_in_index	CENSUS.RESULT	1	0
 one_line_arm_join_leg_1321	OWN.C4	3	0
 one_line_join_below_1392	CENSUS.TRANSFER	1	0
-one_line_join_below_1392	OWN.C4	7	0
+one_line_join_below_1392	OWN.C4	8	0
 or_pattern_arms	CENSUS.TRANSFER	4	0
 or_pattern_if_let_guard_ref_different_places	CENSUS.TRANSFER	1	0
 or_pattern_join_review	MOVE.R3	2	0

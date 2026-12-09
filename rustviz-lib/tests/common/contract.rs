@@ -158,8 +158,11 @@ pub struct StmtLine {
 /// `seg_text_decoded`), without code-span backticks, case or repeated
 /// periods. (Cleaning twice would read a decoded `a < b` as a tag and cut
 /// the rest of the tooltip, S5c.)
+/// (S5d: a clause that spans two tooltip lines is written with a period
+/// at the line break, `whole. | p still owns p.y`; its segment has none.
+/// Neither side's period there is read.)
 pub fn stmt_norm(text: &str) -> String {
-    let t = clean(text).replace('`', "").to_lowercase();
+    let t = clean(text).replace('`', "").to_lowercase().replace(". |", " |");
     let mut out = String::with_capacity(t.len());
     for c in t.chars() { if !(c == '.' && out.ends_with('.')) { out.push(c); } }
     out.trim().trim_end_matches('.').trim().to_owned()
@@ -195,6 +198,10 @@ pub fn svg_statements_checked(svg: &str) -> (Vec<StmtLine>, usize) {
     let mut absent = 0;
     for n in doc.descendants() {
         let (Some(raw), Some(stmt)) = (n.attribute("data-tooltip-text"), n.attribute("data-rv-stmt")) else { continue };
+        // (S5d: a stroke's bevel is the joint of two pieces, not a mark: it
+        // carries both pieces' segments and the first one's tooltip. Each
+        // piece's own element states its segments.)
+        if n.attribute("data-rv-part").is_some_and(|p| p.starts_with("bevel")) { continue; }
         let tip = stmt_norm(raw);
         let elem = n.attribute("data-rv-kind").unwrap_or("-").to_owned();
         // (The column as the census names it, `data-rv-var`: a dot's own
@@ -976,7 +983,14 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
     for (k, ms) in &groups {
         let recs = by_key.get(k).cloned().unwrap_or_default();
         let ordinals: BTreeSet<usize> = ms.iter().map(|m| m.ordinal).collect();
-        if recs.len() > 1 && ordinals.len() == recs.len() {
+        // (S5d: a record built from the final SVG names its element's
+        // ordinal: each ordinal's elements are judged by their own records.)
+        if ordinals.len() > 1 && !recs.is_empty() && recs.iter().all(|r| r["ordinal"].is_u64()) {
+            for o in &ordinals {
+                split.push((k.clone(), ms.iter().copied().filter(|m| m.ordinal == *o).collect(),
+                    recs.iter().copied().filter(|r| r["ordinal"].as_u64() == Some(*o as u64)).collect()));
+            }
+        } else if recs.len() > 1 && ordinals.len() == recs.len() {
             for (o, r) in ordinals.iter().zip(&recs) {
                 split.push((k.clone(), ms.iter().copied().filter(|m| m.ordinal == *o).collect(), vec![*r]));
             }
@@ -1044,6 +1058,22 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             fixture: fixture.to_owned(), elem: m.elem.clone(), var: m.var.clone(), line: m.line, line_end: m.line_end,
             kinds, text, required, missing, forbidden, info,
         });
+    }
+    // S5d: a record is the final SVG's own mark's (the plugin builds it from
+    // that mark's `data-rv-mark` handle). One whose mark the SVG doesn't
+    // show, by its key, was not drawn: each fact it requires is missing.
+    let mut orphans: Vec<(&String, &Vec<&serde_json::Value>)> = by_key.iter().filter(|(k, _)| !groups.contains_key(*k)).collect();
+    orphans.sort_by_key(|(k, _)| *k);
+    for (_, recs) in orphans {
+        for r in recs.iter().filter(|r| r["elem"].as_str() != Some("note")) {
+            let s = |k: &str| r[k].as_str().unwrap_or("").to_owned();
+            let required: Vec<_> = r["required"].as_array().into_iter().flatten().map(req_of).collect();
+            out.push(Judged {
+                fixture: fixture.to_owned(), elem: s("elem"), var: s("var"), line: r["line"].as_u64().unwrap_or(0) as usize,
+                line_end: r["line_end"].as_u64().map(|e| e as usize), kinds: vec!["record_without_mark".to_owned()], text: String::new(),
+                missing: required.clone(), required, forbidden: Vec::new(), info: vec!["no SVG mark has this record's key".to_owned()],
+            });
+        }
     }
     // Censuses: a fact some mark must state, a transfer drawn or folded.
     for c in contract["census"].as_array().into_iter().flatten() {

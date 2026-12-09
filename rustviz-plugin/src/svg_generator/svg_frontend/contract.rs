@@ -8,11 +8,14 @@
 //! censuses (answer 5): every drop is stated somewhere, every true transfer
 //! is drawn or deliberately folded (D13).
 //!
-//! The renderer calls the hooks below as it emits each mark; they change
-//! nothing it draws. The records go to the plugin's fact dump as
-//! `facts["contract"]`; `rustviz-lib/tests/common/contract.rs` reads the
-//! SVG's tooltips against them (phrase families, one per fact key) and
-//! reports per mark kind. S5: what each tooltip line states is no record
+//! S5d: the renderer calls no per-mark hook. Each mark it paints carries a
+//! `data-rv-mark` handle of model identities (contract mode only), and
+//! `marks_from_svg` (`contract_marks.rs`) builds the mark records from the
+//! final SVG's handles, after serialization. The census entry points and
+//! the home/no-home records below are still the renderer's. The records go
+//! to the plugin's fact dump as `facts["contract"]`;
+//! `rustviz-lib/tests/common/contract.rs` reads the SVG's tooltips against
+//! them (phrase families, one per fact key) and reports per mark kind. S5: what each tooltip line states is no record
 //! here: the line carries its effects in the SVG (`data-rv-stmt`, contract
 //! mode only), and the check judges the census's roles there.
 //!
@@ -35,6 +38,10 @@ use crate::svg_generator::hover_messages as hm;
 
 #[path = "contract_evidence.rs"]
 mod evidence;
+
+#[path = "contract_marks.rs"]
+mod marks;
+pub(crate) use marks::{ArrowRef, MarkHandle};
 
 /// The contract's rules, by id: (id, mark kind, what it asks).
 pub(crate) const RULES: &[(&str, &str, &str)] = &[
@@ -175,12 +182,12 @@ pub(crate) struct Mark {
     pub line: usize,
     pub line_end: Option<usize>,
     pub detail: String,
-    /// A margin note's identity among the notes of its place on its line
-    /// (D25: the effects it states). Not in the report.
-    #[serde(skip)]
-    pub ident: String,
     pub hash: Option<u64>,
     pub leg: Option<Leg>,
+    /// S5d: which of the SVG's marks sharing its key this record is (the
+    /// `#n` of its element's `data-rv-id`, 1 without one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<usize>,
     pub fn_line: usize,
     pub kinds: Vec<&'static str>,
     pub required: Vec<Req>,
@@ -193,9 +200,6 @@ pub(crate) struct Mark {
     /// clause may describe, for every continuing-loan rule.
     #[serde(skip)]
     pub end_args: Vec<String>,
-    /// A dot's MIR locations (`SingleDot::at`): which pending dot it is.
-    #[serde(skip)]
-    pub locations: BTreeSet<rustc_middle::mir::Location>,
 }
 
 /// A model-side census item (answer 5): a fact some mark must state
@@ -383,6 +387,19 @@ pub(crate) struct Output {
     /// is exempt for them (`exempt:draws_nothing`).
     #[serde(skip)]
     pub silent_loops: BTreeSet<(usize, usize)>,
+    /// S5d: `data-rv-mark` handles of the final SVG that name no model
+    /// identity (`marks_from_svg`): each is a mark judged without records.
+    pub unresolved_marks: Vec<String>,
+    /// S5d: handles found on another kind of mark than their own (an
+    /// arrow's on a call's icon), by `k=<handle kind>@<mark kind>`: no
+    /// record is built for them.
+    pub handles_elsewhere: BTreeMap<String, usize>,
+    /// S5d: the transports the renderer attached to their exact carrying
+    /// mark (`transport_census`): (body line, column, line, hash, events,
+    /// note identity, requirement), added to that mark's record when the
+    /// final SVG's marks are read.
+    #[serde(skip)]
+    pub carrying: Vec<(usize, String, usize, Option<u64>, String, Option<String>, Req)>,
 }
 
 /// D58.4: a statement recorded as omitted: what `NoHome` records, its
@@ -880,16 +897,16 @@ fn usable(p: &Permission) -> &'static str {
 /// in the drawn state `state`.
 impl ContractState {
 #[allow(clippy::too_many_arguments)]
-pub(super) fn stroke(
+fn stroke(
     &mut self,
-    ctx: &Ctx<'_>, elem: &'static str, leg: &Leg, row: usize, source_end: usize, state: Option<&Permission>, shown: &State,
+    ctx: &Ctx<'_>, elem: &'static str, leg: &Leg, row: usize, source_end: usize, state: Option<&Permission>, detail: String,
     lines: (usize, usize), hash: u64, inactive_label: Option<&str>,
 ) {
     let name = ctx.rap.name().clone();
     let k = self.place_kind(ctx);
     let mut m = Mark {
         elem, var: crate::expr_visitor_utils::display_text(&name), line: lines.0, line_end: (lines.1 != lines.0).then_some(lines.1),
-        detail: rv_attrs::state_name(shown), hash: Some(hash), leg: (elem != rv_attrs::BRACKET).then(|| leg.to_owned()),
+        detail, hash: Some(hash), leg: (elem != rv_attrs::BRACKET).then(|| leg.to_owned()),
         fn_line: ctx.body.fn_line, ..Default::default()
     };
     let var = m.var.clone();
@@ -1240,9 +1257,9 @@ fn row_facts(&self, ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Ve
 /// The rules for a dot: its place's facts on its row, classified into the
 /// contract's dot kinds (a dot can be several: a move and a scope end).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn dot(
+fn dot(
     &mut self,
-    ctx: &Ctx<'_>, leg: &Leg, row: usize, line: usize, hash: u64, events: &[&'static str],
+    ctx: &Ctx<'_>, leg: &Leg, row: usize, line: usize, hash: u64, events: &[&str],
     locations: &BTreeSet<rustc_middle::mir::Location>, members: &[&ModelBoundary],
 ) {
     let name = ctx.rap.name().clone();
@@ -1250,7 +1267,7 @@ pub(super) fn dot(
     let k = self.place_kind(ctx);
     let mut m = Mark {
         elem: rv_attrs::DOT, var: var.clone(), line, detail: events.join(" "), hash: Some(hash), fn_line: ctx.body.fn_line,
-        locations: locations.clone(), ..Default::default()
+        ..Default::default()
     };
     let facts = self.row_facts(ctx, row, members);
     let before = ctx.cell_before_at(leg, row, members.iter().find_map(|b| ctx.body.model.boundary_pos(b))).and_then(|o| o.cell.ok());
@@ -1497,7 +1514,13 @@ pub(super) fn dot(
                 // with its variable.)
                 let drops_something = facts.iter().any(|(f, _, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == &name || whole(p)) && *h != crate::facts::schema::DropHow::NothingToDrop));
                 let how = if whole(path) && *how != crate::facts::schema::DropHow::NothingToDrop { crate::facts::schema::DropHow::Drops } else { *how };
-                if k.needs_drop && !k.reference && (how != crate::facts::schema::DropHow::NothingToDrop || !drops_something) {
+                // (S5d: not for a drop in code no path runs, a loop's closing
+                // brace every pass leaves before: what is dropped is stated
+                // where it is, the exits' own drop dots.)
+                let unrun = self.with_index(ctx.body.function.body, |ix| ix.evidence.unrun_blocks.contains(&occurrence.at.block)).unwrap_or(false);
+                if unrun {
+                    m.info.push("DROP.R2: the drop's block never runs".to_owned());
+                } else if k.needs_drop && !k.reference && (how != crate::facts::schema::DropHow::NothingToDrop || !drops_something) {
                     m.required.push(req("DROP.R2", kind, "dropped", &[how.as_str()]));
                 }
                 // D10: an exit path's drop on a line that goes on (the
@@ -1871,7 +1894,15 @@ pub(super) fn dot(
     let ends_here = members.iter().any(|b| b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)) || b.pass_scope)
         || structures.contains("fn_exit") || structures.contains("cleanup") || structures.contains("never_returns")
         || members.iter().any(|b| b.at.is_some_and(|at| ctx.body.diverging.contains_key(&at)));
-    if !ends_here { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[&var])); }
+    // (S5d: nor where the place's scope ends on this row on some path, an
+    // exit's: the mark may say so on that path, as an exit fold does. Was
+    // `scope_end_stated`, the renderer's record that it said so.)
+    let exit_end = self.with_index(ctx.body.function.body, |ix| ix.facts.get(&row).into_iter().flatten().any(|(f, occ, _)| match f {
+        Fact::ScopeEnd { path, .. } => *path == name || whole(path),
+        Fact::Drop { path, at_reassign: false, .. } => (*path == name || whole(path)) && occ.exit.is_some(),
+        _ => false,
+    })).unwrap_or(false);
+    if !ends_here && !exit_end { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[&var])); }
     let had_value = self.with_index(ctx.body.function.body, |ix| {
         if !member_pos.is_empty() {
             ix.facts.iter().flat_map(|(&r, fs)| fs.iter().map(move |item| (r, item)))
@@ -1926,7 +1957,7 @@ fn init_source(from: &str) -> Option<String> {
 /// A stop bar: an arm that never reaches its join. The contract asks
 /// nothing of it beyond G1/G6.
 impl ContractState {
-pub(super) fn stop_bar(&mut self, ctx: &Ctx<'_>, line: usize, hash: u64) {
+fn stop_bar(&mut self, ctx: &Ctx<'_>, line: usize, hash: u64) {
     let var = crate::expr_visitor_utils::display_text(ctx.rap.name());
     let mut m = Mark { elem: rv_attrs::STOP_BAR, var: var.clone(), line, hash: Some(hash), fn_line: ctx.body.fn_line, ..Default::default() };
     m.kinds.push("exit_bar");
@@ -1940,7 +1971,7 @@ pub(super) fn stop_bar(&mut self, ctx: &Ctx<'_>, line: usize, hash: u64) {
 
 /// A drawn arrow: the model's `arrow` (with its MIR record) as the arrow
 /// pass draws it, between `from` and `to` as the SVG names them.
-pub(super) fn arrow(&mut self, body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>, from: &str, to: &str, line: usize, copied: bool, table: &crate::facts::table::StateTable) {
+fn arrow(&mut self, body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>, from: &str, to: &str, line: usize, copied: bool, table: &crate::facts::table::StateTable) {
     let caller = to == "the caller" || matches!(arrow, Arrow::Return { .. });
     let (kind, fact, args): (&'static str, &'static str, Vec<String>) = match arrow {
         _ if caller => ("arrow:return", if copied { "copied" } else { "moved_or_ref" }, vec![]),
@@ -2029,7 +2060,7 @@ pub(super) fn arrow(&mut self, body: &SingleBody, arrow: &Arrow, rec: Option<&Ar
 }
 
 /// A parameter's entry arrow: its value comes from the caller.
-pub(super) fn param_arrow(&mut self, body: &SingleBody, param: &str, line: usize) {
+fn param_arrow(&mut self, body: &SingleBody, param: &str, line: usize) {
     let var = crate::expr_visitor_utils::display_text(param);
     let mut m = Mark { elem: rv_attrs::ARROW, var: "caller".to_owned(), to: Some(var.clone()), line, fn_line: body.fn_line, ..Default::default() };
     m.kinds.push("arrow:param");
@@ -2648,48 +2679,6 @@ fn transports(&self, select: impl Fn(&Census) -> bool) -> Vec<FoldTarget> {
         .collect()
 }
 
-/// The renderer records the actual carrying mark selected by compiler
-/// identity. The census checks its words; recording a target is not a pass.
-/// The renderer states a binding's scope end on an existing dot after
-/// that dot was recorded (`body.drops.scope_notes`, appended to the
-/// place's dot on the end's row): the dot then owes "it goes out of
-/// scope" too, and may say so (P002: a one-row block's `b`).
-pub(super) fn scope_end_stated(&mut self, var: &str, line: usize, hash: u64, at: &BTreeSet<rustc_middle::mir::Location>) {
-    if !self.enabled() { return; }
-    let var = crate::expr_visitor_utils::display_text(var);
-    for m in self.out.marks.iter_mut().filter(|m| m.elem == rv_attrs::DOT && m.var == var && m.line == line
-        && m.hash == Some(hash) && m.locations == *at) {
-        if !m.kinds.contains(&"dot:drop") { m.kinds.push("dot:drop"); }
-        let q = req("DROP.R1", "dot:drop", "scope_end", &[]);
-        if !m.required.contains(&q) { m.required.push(q); m.required.sort(); }
-        m.forbidden.retain(|q| !(q.rule == "DROP.F2" && q.fact == "out_of_scope"));
-    }
-}
-
-/// S4: when an unreachable loop closing-brace dot (`from`) has all of its
-/// exit clauses stated on the exits above (`keep.is_empty()` and `!was_dropped`),
-/// move any stale `DROP.R2` requirement attached to the closing brace onto the
-/// exit drop dot (`to_line`) that actually drops the binding.
-pub(super) fn retarget_unreachable_brace_drop(&mut self, var: &str, from: usize, to_line: usize) {
-    if !self.enabled() || from == to_line { return; }
-    let var = crate::expr_visitor_utils::display_text(var);
-    let mut moved = Vec::new();
-    for m in self.out.marks.iter_mut().filter(|m| m.elem == rv_attrs::DOT && m.var == var && m.line == from) {
-        let mut rest = Vec::with_capacity(m.required.len());
-        for q in m.required.drain(..) {
-            if q.rule == "DROP.R2" { moved.push(q); } else { rest.push(q); }
-        }
-        m.required = rest;
-    }
-    if moved.is_empty() { return; }
-    for m in self.out.marks.iter_mut().filter(|m| m.elem == rv_attrs::DOT && m.var == var && m.line == to_line && m.kinds.contains(&"dot:drop")) {
-        for q in &moved {
-            if !m.required.contains(q) { m.required.push(q.clone()); }
-        }
-        m.required.sort();
-    }
-}
-
 /// D46: a note with no column beside it went to `home`.
 pub(super) fn note_home(&mut self, fn_line: usize, kind: &'static str, home: Home) {
     if self.enabled() { self.out.note_homes.push((fn_line, kind, home)); }
@@ -2812,18 +2801,6 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
     }
 }
 
-/// A statement note in the margin (a drop with no column to carry it,
-/// e.g. a temporary's, or code that never runs beside no column): a mark
-/// the censuses can find; it requires nothing.
-pub(super) fn statement_note(&mut self, fn_line: usize, line: usize, var: &str, kind: &'static str, detail: &str) {
-    // (`detail` tells apart two notes of one place on one line, D25: the
-    // effects each states.)
-    let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
-        kinds: vec![kind], ident: detail.to_owned(), ..Default::default() };
-    self.general_forbidden(&mut mark, kind, line, None, &[]);
-    self.push_mark(mark);
-}
-
 /// The renderer supplies the exact carrying mark chosen from the transport's
 /// MIR occurrence and column identity. A missing target stays unresolved.
 /// (A call result's own drawn-or-stated census is `CENSUS.RESULT`; this is
@@ -2882,11 +2859,7 @@ fn transport_census(&mut self, body: &SingleBody, transfer: &crate::facts::draw_
     if let Some((var, line, hash, events)) = target {
         let var = crate::expr_visitor_utils::display_text(var);
         let detail = events.join(" ");
-        if let Some(mark) = self.out.marks.iter_mut().find(|m| m.fn_line == body.fn_line
-            && m.var == var && m.line == line && m.hash == hash && m.detail == detail && matches!(m.elem, "dot" | "note")
-            && note_detail.is_none_or(|ident| m.elem != "note" || m.ident == ident)) {
-            if !mark.required.contains(&required) { mark.required.push(required.clone()); }
-        }
+        self.out.carrying.push((body.fn_line, var, line, hash, detail, note_detail.map(str::to_owned), required.clone()));
     }
     Census { rule, fn_line: body.fn_line,
         var: crate::expr_visitor_utils::display_text(target.map_or(transfer.column.as_str(), |(var, _, _, _)| var)),

@@ -38504,6 +38504,10 @@ fn corpus_teaching_contract_coverage() {
     // S5c: tagged clauses whose text the tooltip doesn't show (a tagging
     // error, apart from the contract's missing facts), and all tagged clauses.
     let (absent, segments) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+    // S5d: `data-rv-mark` handles the plugin couldn't resolve, and those on
+    // another kind of mark than their own (no record built), by kind.
+    let unresolved = std::sync::atomic::AtomicUsize::new(0);
+    let elsewhere: std::sync::Mutex<BTreeMap<String, u64>> = Default::default();
     let judgements = par_map(&names, |name| {
         let rv = render_cell(name)?;
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else {
@@ -38513,6 +38517,12 @@ fn corpus_teaching_contract_coverage() {
         absent.fetch_add(missing_text, std::sync::atomic::Ordering::Relaxed);
         segments.fetch_add(shown.len() + missing_text, std::sync::atomic::Ordering::Relaxed);
         if missing_text > 0 { eprintln!("stmt-tag-error\t{name}\t{missing_text}"); }
+        let u = contract["unresolved_marks"].as_array().map_or(0, Vec::len);
+        unresolved.fetch_add(u, std::sync::atomic::Ordering::Relaxed);
+        if u > 0 { eprintln!("unresolved-mark\t{name}\t{}", contract["unresolved_marks"]); }
+        for (k, n) in contract["handles_elsewhere"].as_object().into_iter().flatten() {
+            *elsewhere.lock().unwrap().entry(k.clone()).or_default() += n.as_u64().unwrap_or(0);
+        }
         Ok(check(name, &rv.timeline_panel_string(), contract).into_iter().map(|judged| {
             let line = json_line(&judged);
             (judged, line)
@@ -38539,6 +38549,8 @@ fn corpus_teaching_contract_coverage() {
     eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
     eprintln!("stmt-tag-errors: {} of {} tagged clauses show no text in their tooltip",
         absent.load(std::sync::atomic::Ordering::Relaxed), segments.load(std::sync::atomic::Ordering::Relaxed));
+    eprintln!("mark-handles: unresolved {}; on another kind of mark (no record) {:?}",
+        unresolved.load(std::sync::atomic::Ordering::Relaxed), elsewhere.lock().unwrap());
     assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
     assert!(risen.is_empty() || env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1"),
         "transfer census: unstated transfers rose, by class (D53; the items: census:transfer rows with `missing` in {}): {risen:?}",
@@ -64420,9 +64432,87 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
             let after = find(&garbled);
             tally("E garble LEND.R2 holder (mark)", after.is_some_and(|j| j.missing.iter().any(|q| q.0 == "LEND.R2")), &|| format!("{fixture}: {var}@L{line} holder {holder}: {base:#?}"));
         }
+        // S5d: the per-mark records are built from the final SVG's marks
+        // (`data-rv-mark`). For a dot, a stroke and an arrow whose required
+        // facts its tooltip states: (F) every tooltip text of the figure
+        // blanked, (G) the mark itself removed (its tooltip-bearing
+        // attributes stripped), and for an arrow (H) its ARROW.R2 source
+        // garbled in every tooltip: each must turn a requirement missing.
+        let mut tried: BTreeMap<&str, usize> = BTreeMap::new();
+        for m in contract["marks"].as_array().unwrap() {
+            let elem = m["elem"].as_str().unwrap().to_owned();
+            let class = match elem.as_str() { "dot" => "dot", "line" | "branch_line" | "bracket" => "stroke", "arrow" => "arrow", _ => continue };
+            if m["required"].as_array().unwrap().is_empty() { continue; }
+            let n = tried.entry(class).or_default();
+            if *n >= 12 { continue; }
+            let (var, line) = (m["var"].as_str().unwrap().to_owned(), m["line"].as_u64().unwrap() as usize);
+            let one = serde_json::json!({"marks": [m]});
+            let judge = |svg: &str| common::contract::check(fixture, svg, &one).into_iter().find(|j| j.elem == elem && j.var == var && j.line == line && !j.required.is_empty());
+            let Some(base) = judge(&svg) else { continue };
+            if !base.missing.is_empty() || base.kinds.iter().any(|k| k == "record_without_mark") { continue; }
+            *n += 1;
+            let why = || format!("{fixture}: {elem} {var}@L{line}: {base:#?}");
+            // (F) Blanked.
+            let mut blank = String::new();
+            let (mut last, mut from) = (0, 0);
+            while let Some(i) = svg[from..].find(TIP).map(|i| from + i) {
+                let start = svg[..i].rfind('<').unwrap();
+                let end = i + svg[i..].find('>').unwrap();
+                from = end;
+                blank.push_str(&svg[last..start]);
+                blank.push_str(&set_attr(&svg[start..end], TIP, "."));
+                last = end;
+            }
+            blank.push_str(&svg[last..]);
+            let label = |what: &str| -> &'static str { Box::leak(format!("{what} ({class})").into_boxed_str()) };
+            tally(label("F blank tooltips"), judge(&blank).is_some_and(|j| !j.missing.is_empty()), &why);
+            // (G) The mark removed: every element of its key loses its tooltip.
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let ids: Vec<String> = doc.descendants().filter(|n| n.attribute("data-tooltip-text").is_some() && n.attribute("data-rv-kind") == Some(elem.as_str())
+                && n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some(var.as_str())
+                && n.attribute("data-rv-line").and_then(|l| l.parse::<usize>().ok()) == Some(line))
+                .filter_map(|n| n.attribute("data-rv-id").map(str::to_owned)).collect();
+            let mut removed = svg.clone();
+            for id in &ids {
+                // (As written: `>` stays literal in an id, `&` and `"` are escaped.)
+                let key = format!(" data-rv-id=\"{}\"", id.replace('&', "&amp;").replace('"', "&quot;"));
+                let key_lt = format!(" data-rv-id=\"{}\"", id.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;"));
+                if let Some(i) = removed.find(&key).or_else(|| removed.find(&key_lt)) {
+                    let start = removed[..i].rfind('<').unwrap();
+                    let end = i + removed[i..].find('>').unwrap();
+                    let tag = removed[start..end].to_owned();
+                    let stripped = match attr(&tag, TIP) { Some((j, t)) => format!("{}{}", &tag[..j - TIP.len()], &tag[j + t.len() + 1..]), None => tag.clone() };
+                    removed.replace_range(start..end, &stripped);
+                }
+            }
+            tally(label("G mark removed"), !ids.is_empty() && judge(&removed).is_some_and(|j| !j.missing.is_empty()), &why);
+            // (H) An arrow's source, garbled.
+            if class == "arrow" {
+                if let Some(q) = m["required"].as_array().unwrap().iter().find(|q| q["rule"] == "ARROW.R2" && q["fact"] == "name") {
+                    let source = q["args"][0].as_str().unwrap().to_owned();
+                    // (A plain name: a path's segments, `String::from`, can be
+                    // read apart by the phrase family.)
+                    if source.len() >= 2 && source.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                        let mut garbled = String::new();
+                        let (mut last, mut from) = (0, 0);
+                        while let Some(i) = svg[from..].find(TIP).map(|i| from + i) {
+                            let start = svg[..i].rfind('<').unwrap();
+                            let end = i + svg[i..].find('>').unwrap();
+                            from = end;
+                            let tag = &svg[start..end];
+                            garbled.push_str(&svg[last..start]);
+                            garbled.push_str(&set_attr(tag, TIP, &garble(attr(tag, TIP).unwrap().1, &source)));
+                            last = end;
+                        }
+                        garbled.push_str(&svg[last..]);
+                        tally("H garble ARROW.R2 source (arrow)", judge(&garbled).is_some_and(|j| j.missing.iter().any(|q| q.0 == "ARROW.R2")), &why);
+                    }
+                }
+            }
+        }
     }
     eprintln!("S5 mutations (tried, caught): {counts:?}");
-    assert!(counts.len() == 8 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
+    assert!(counts.len() == 15 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
 }
 
 #[test]

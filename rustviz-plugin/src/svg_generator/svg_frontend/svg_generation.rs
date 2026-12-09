@@ -445,9 +445,14 @@ pub(crate) fn render_svg(
     // already serialized and XML-escaped by `statement::serialize_*` when each
     // SVG element is built.
     use crate::expr_visitor_utils::display_text;
+    let timeline = display_text(&final_timeline_svg_content);
+    // S5d: the per-mark contract records, from the marks of the final SVG
+    // (`RV3_CONTRACT=1` only).
+    let bodies = std::rc::Rc::clone(&ctx.bodies);
+    ctx.contract.marks_from_svg(&timeline, visualization_data, &bodies);
     (
         display_text(&final_code_svg_content),
-        display_text(&final_timeline_svg_content),
+        timeline,
         svg_data.height,
     )
 }

@@ -3158,6 +3158,9 @@ struct MarkIdentity {
     effects: Vec<EffectId>,
     loans: BTreeSet<usize>,
     origins: Vec<&'static str>,
+    /// S5d (`RV3_CONTRACT=1` only): the mark's contract handles
+    /// (`contract::MarkHandle`), as `data-rv-mark` tokens.
+    marks: Vec<String>,
 }
 
 impl DotEntry {
@@ -3301,6 +3304,7 @@ impl MarkIdentity {
         for e in &other.effects { self.effect(e.clone()); }
         self.loans.extend(other.loans.iter().copied());
         for o in &other.origins { self.origin(o); }
+        for m in &other.marks { if !self.marks.contains(m) { self.marks.push(m.clone()); } }
     }
 
     /// A boundary's sites, effect occurrences, loans, and the loan ends
@@ -3363,8 +3367,18 @@ impl MarkIdentity {
             ("effect", self.effect_tokens().join(" ")),
             ("loan", self.loans.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ")),
             ("origin", self.origins.join(" ")),
+            ("mark", self.marks.join(" ")),
         ])
     }
+}
+
+/// S5d: a stroke's contract handle (`contract::MarkHandle::Stroke`) as a
+/// ready `data-rv-mark` attribute; nothing outside contract mode.
+#[allow(clippy::too_many_arguments)]
+fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> String {
+    if !recording { return String::new(); }
+    rv_attrs::identity_attrs(&[("mark", contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
+        state: state.cloned(), inactive: inactive.map(str::to_owned) }.token())])
 }
 
 /// Task A: a stroke's identity: the sites its run is drawn from, and the
@@ -5068,10 +5082,10 @@ fn model_arrow_events(
                 }
                 Err(why) => unbound.push(format!("{}\t(caller)>{name}@{}\tto\t{why}", body.model.function, b.row)),
             }
-            if contract.enabled() { contract.param_arrow(body, &param.name(), vd.svg_rows().panel_line(SvgRow(r)).0); }
             let mut identity = MarkIdentity::default();
             identity.boundary(&body.model, b);
             identity.origin("fn_entry");
+            if contract.enabled() { identity.marks.push(contract::MarkHandle::Param { body: body.function.body.index.as_u32(), name: param.name().to_string() }.token()); }
             identities.insert(id, identity.attrs(body.function.body.index.as_u32()));
             out.push((r, crate::svg_generator::data::GivenArrow::InitParam { param, id }));
         }
@@ -7032,7 +7046,16 @@ fn model_arrow_events(
                 if contract.enabled() && !call_to_call {
                     let (f, t) = ev.endpoints();
                     let line = vd.svg_rows().panel_line(SvgRow(r)).0;
-                    contract.arrow(body, arrow, rec, contract_from.as_deref().unwrap_or(&f.name()), &t.name(), line, copied, &vd.state_table);
+                    // (S5d: the arrow's contract handle, `data-rv-mark`.)
+                    let handle = contract::MarkHandle::Arrow { body: body.function.body.index.as_u32(),
+                        arrow: match body.model.arrows.iter().position(|a| std::ptr::eq(a, arrow)) {
+                            Some(i) => contract::ArrowRef::Model(i),
+                            None if matches!(arrow, Arrow::Copy { .. }) => contract::ArrowRef::Copy,
+                            None => contract::ArrowRef::Move,
+                        },
+                        rec: rec.and_then(|r| body.model.arrow_records.iter().position(|o| std::ptr::eq(o, r))),
+                        from: contract_from.clone().unwrap_or_else(|| f.name().to_string()), to: t.name().to_string(), copied };
+                    if let Some(identity) = identities.get_mut(&id) { identity.push_str(&rv_attrs::identity_attrs(&[("mark", handle.token())])); }
                     if staged_row.is_some() { for id in recs.iter().filter_map(|r| r.effect.as_ref()) { contract.drawn_line(id, line); } }
                     drawn.insert(arrow.clone());
                     if matches!(arrow, Arrow::Release { .. }) { drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
@@ -9753,6 +9776,9 @@ struct SingleDot {
     /// Task A: what the dot stands for (`MarkIdentity`).
     identity: MarkIdentity,
     drops: Vec<crate::facts::draw_model::DropEffect>,
+    /// S5d (`RV3_CONTRACT=1`): the dot's contract handle, written as
+    /// `data-rv-mark` with the dot (`contract::MarkHandle::Dot`).
+    contract_mark: Option<contract::MarkHandle>,
 }
 
 // The SVG pass coalesces coincident copies of a mark. A neighbour's
@@ -10089,12 +10115,28 @@ fn append_drop_note_meta(dots: &mut [SingleDot], index: usize, text: &str, ident
     let d = &dots[index];
     let key = (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
     let want = rendered_line(text, &meta);
+    // (S5d, contract mode only: the note's own effects are what this line
+    // states, `data-rv-stmt`; not every line of the dot.)
+    let tokens: Vec<String> = if contract_mode() { identity.effects.iter().map(crate::facts::draw_model::sites::effect_stmt).collect() } else { Vec::new() };
     for d in dots.iter_mut().filter(|d| (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y) == key) {
-        if !d.lines.iter().enumerate().any(|(i, line)| rendered_line(line, d.metas.get(i).unwrap_or(&LineMeta::default())) == want) {
-            d.lines.push(text.to_owned()); d.keys.push(line_key); d.metas.push(meta.clone());
+        match d.lines.iter().enumerate().position(|(i, line)| rendered_line(line, d.metas.get(i).unwrap_or(&LineMeta::default())) == want) {
+            Some(i) => if !tokens.is_empty() {
+                if d.metas.len() <= i { d.metas.resize(i + 1, LineMeta::default()); }
+                absorb_tokens(&mut d.metas[i].tokens, &tokens);
+            },
+            None => {
+                let mut meta = meta.clone();
+                absorb_tokens(&mut meta.tokens, &tokens);
+                d.lines.push(text.to_owned()); d.keys.push(line_key); d.metas.push(meta);
+            }
         }
         d.identity.extend(identity);
     }
+}
+
+/// `RV3_CONTRACT=1`: the contract check's statement tags are written.
+fn contract_mode() -> bool {
+    std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
 }
 
 /// Task A: a scope end's effects: the drop and scope-end facts of its
@@ -18853,12 +18895,9 @@ fn render_with(
                     // drawn beside the lane: a branch line, on the trunk too.)
                     let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] && span.sites.rules != ["break_port"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     for (x1, y1, x2, y2, title) in pieces {
-                        if recording {
-                            let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
-                            rctx.contract.stroke(&ctx, kind, lane, from, to, Some(state), &shown_state, lines, hash, None);
-                        }
+                        let mark = stroke_mark(recording, body_ix, hash, lane, from, to, Some(state), None);
                         strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
-                        let rv = Rv::new(kind).state(&shown_state).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&span_ident).attrs();
+                        let rv = Rv::new(kind).state(&shown_state).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&format!("{span_ident}{mark}")).attrs();
                         let line = VerticalLineData {
                             line_class: String::new(), hash, x1, x2, y1, y2,
                             title: title.clone(), opacity: 1.0, dasharray: "none".to_owned(),
@@ -18874,7 +18913,7 @@ fn render_with(
                             arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                                 seg: layout::BranchSeg {
                                     p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_state.clone(), title: line.title,
-                                    inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\"{span_ident}"),
+                                    inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\"{span_ident}{mark}"),
                                 },
                                 is_jump: true,
                                 sites: (span.sites.from, span.sites.to),
@@ -19024,15 +19063,12 @@ fn render_with(
                                 && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell));
                     for (x1, y1, x2, y2, title, part_state) in parts {
                         let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
-                        if recording {
-                            let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
-                            rctx.contract.stroke(&ctx, kind, lane, p, q, Some(&part_state), &shown_part, lines, hash, None);
-                        }
+                        let mark = stroke_mark(recording, body_ix, hash, lane, p, q, Some(&part_state), None);
                         strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
                         let line = VerticalLineData {
                             line_class: String::new(), hash, x1, x2, y1, y2,
                             title, opacity: 1.0, dasharray: "none".to_owned(),
-                            rv: format!(" data-rv-leg=\"{lane}\"{}", rv_in(&shown_part, None)),
+                            rv: format!(" data-rv-leg=\"{lane}\"{}{mark}", rv_in(&shown_part, None)),
                         };
                         if lane.is_empty() {
                             trunk_lines.push((shown_part, line, (p, q), (r1, r2), kind, (span.sites.from, span.sites.to)));
@@ -19040,7 +19076,7 @@ fn render_with(
                             arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                                 seg: layout::BranchSeg {
                                     p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_part, title: line.title,
-                                    inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{span_ident}"),
+                                    inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{span_ident}{mark}"),
                                 },
                                 is_jump: false,
                                 sites: (span.sites.from, span.sites.to),
@@ -19123,10 +19159,7 @@ fn render_with(
                 },
             ) };
             strokes.push(((px, y1 as f64), (x, y2 as f64)));
-            if recording {
-                let l = svg_rows.panel_line(SvgRow(r1)).0;
-                rctx.contract.stroke(&ctx, rv_attrs::BRANCH_LINE, lane, *row, *row, arm_entry.or(Some(&entry)), &shown_state, (l, l), hash, None);
-            }
+            let mark = stroke_mark(recording, body_ix, hash, lane, *row, *row, arm_entry.or(Some(&entry)), None);
             // (From the branch's fork to the arm's dot on the fork row.)
             let fork_site = body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some(arm.branch.clone()), role: "fork", point: None },
                 &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() });
@@ -19135,7 +19168,7 @@ fn render_with(
             arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                 seg: layout::BranchSeg {
                     p1: (px, y1 as f64), p2: (x, y2 as f64), state: shown_state, title,
-                    inactive_arm: None, own_row: false, rows: (r1, r1), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-incoming=\"true\"{ident}"),
+                    inactive_arm: None, own_row: false, rows: (r1, r1), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-incoming=\"true\"{ident}{mark}"),
                 },
                 is_jump: false,
                 sites: (fork_site, to),
@@ -19179,7 +19212,6 @@ fn render_with(
             // (An arm that leaves through a panic, `unreachable!()`: it panics.)
             let other = body.exits.get(&row).is_none_or(|e| e.is_empty()) && !(bare_exits.contains(lane) && body.panic_rows.contains(&row));
             let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
-            if recording { rctx.contract.stop_bar(&ctx, svg_rows.panel_line(SvgRow(r)).0, hash); }
             if !plan_only {
                 let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
                 let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
@@ -19189,6 +19221,7 @@ fn render_with(
                     for s in &b.sites { identity.site(*s); }
                 }
                 if identity.sites.is_empty() { identity.origin("arm_exit"); }
+                if recording { identity.marks.push(contract::MarkHandle::Stop { body: body_ix, hash }.token()); }
                 panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title, &identity.attrs(body_ix), &rctx.column_ids));
             }
             painted.bars.push((anchors.x_of(lane), y as f64));
@@ -19397,11 +19430,7 @@ fn render_with(
                         };
                         let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                         if y2 <= y1 { continue; }
-                        if recording {
-                            let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
-                            let inactive = (!label.is_empty()).then_some(label.as_str());
-                            rctx.contract.stroke(&ctx, rv_attrs::BRANCH_LINE, &lane, p, q, Some(&state), &gray, lines, hash, inactive);
-                        }
+                        let mark = stroke_mark(recording, body_ix, hash, &lane, p, q, Some(&state), (!label.is_empty()).then_some(label.as_str()));
                         let title = if label.is_empty() {
                             let entry_state = state_of(rap, &state);
                             stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, None, false, false, fork)
@@ -19435,7 +19464,7 @@ fn render_with(
                             arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                                 seg: layout::BranchSeg {
                                     p1: (sx, sy as f64), p2: (ex, ey as f64), state: gray.clone(), title: title.clone(),
-                                    inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{ident}"),
+                                    inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{ident}{mark}"),
                                 },
                                 is_jump: false,
                                 sites: (from_site, to_site),
@@ -19540,14 +19569,10 @@ fn render_with(
             // the reference can refer to on any of its strokes' rows
             // (unknown on any row: unknown for the span).
             let lenders = reference_lenders_over(body, &vd.state_table, place, rap, &Leg::default(), rows, &body_cols);
-            if recording {
-                let lines = (svg_rows.panel_line(SvgRow(r1)).0, svg_rows.panel_line(SvgRow(r2)).0);
-                let rows = (source_line(r1), source_line(r2));
-                rctx.contract.stroke(&ctx, rv_attrs::BRACKET, &Leg::default(), rows.0, rows.1, None, &state, lines, hash, None);
-            }
+            let mark = if recording { stroke_mark(true, body_ix, hash, &Leg::default(), source_line(r1), source_line(r2), None, None) } else { String::new() };
             if !plan_only {
                 append_reference_bracket(output, registry, &mut painted.brackets, vd, rap, data, (r1, r2), (y1, y2), &state,
-                    lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref(), &span_identity(body_ix, &sites), &rctx.column_ids);
+                    lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref(), &format!("{}{mark}", span_identity(body_ix, &sites)), &rctx.column_ids);
             }
         };
         for (r1, y1, r2, y2, state, rows, sites) in std::mem::take(&mut trunk_runs) {
@@ -19761,11 +19786,12 @@ fn render_with(
             let (lk, metas): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
             let (lines, keys): (Vec<_>, Vec<_>) = lk.into_iter().unzip();
             let Some((r, row_y)) = y_of(row) else { continue };
-            if recording {
-                let line = svg_rows.panel_line(SvgRow(r)).0;
-                rctx.contract.dot(&ctx, &leg, row, line, hash, &events, &locations,
-                    members.get(&(leg.clone(), row)).map_or(&[][..], Vec::as_slice));
-            }
+            // (S5d: the dot's contract handle, `data-rv-mark`.)
+            let contract_mark = recording.then(|| contract::MarkHandle::Dot { body: body_ix, hash, leg: leg.clone(), row, scope_note: false,
+                members: members.get(&(leg.clone(), row)).into_iter().flatten()
+                    .filter_map(|b| place.boundaries.iter().position(|o| std::ptr::eq(o, *b)).map(|i| (false, i))
+                        .or_else(|| parts.iter().position(|(o, _)| std::ptr::eq(o, *b)).map(|j| (true, j)))).collect(),
+                at: locations.iter().copied().collect() });
             // A fork or join dot at its branch's anchor; an arm's other dot
             // on its fork row at the top of the arm's column (the end of
             // the slant from the fork), on its join row at the bottom.
@@ -19776,8 +19802,24 @@ fn render_with(
             // (Task A: the scope ends the dot's clauses state, by their
             // own MIR occurrences.)
             let mut identity = identity;
+            let mut metas = metas;
             for end in &stated_ends {
-                for &local in &place.locals { identity.extend(&scope_end_identity(&body.model, local, end)); }
+                for &local in &place.locals {
+                    let ends = scope_end_identity(&body.model, local, end);
+                    // (S5d: the scope end's effects are stated by its own
+                    // clause, the one keyed to it as its scope note is
+                    // (`(x, y, 2)` at its first location), not by every
+                    // line of the dot.)
+                    if recording {
+                        let key = end.effect_locations.iter().map(|&at| { let (x, y) = body.model.exec_key(at); (x, y, 2u8) }).min();
+                        let tokens: Vec<String> = ends.effects.iter().map(crate::facts::draw_model::sites::effect_stmt).collect();
+                        for i in (0..lines.len()).filter(|&i| key.is_some() && keys.get(i).copied().flatten() == key) {
+                            if metas.len() <= i { metas.resize(i + 1, LineMeta::default()); }
+                            absorb_tokens(&mut metas[i].tokens, &tokens);
+                        }
+                    }
+                    identity.extend(&ends);
+                }
             }
             if census {
                 for t in identity.effect_tokens() { eprintln!("RV3_ORIGIN\t{}\t{}\t{row}\t{leg}\t{t}\tpainted\t{}", body.model.function, rap.name(), sites_token(body_ix, &identity.sites)); }
@@ -19809,6 +19851,7 @@ fn render_with(
                 exit_conditions,
                 identity,
                 drops: members.get(&(leg.clone(), row)).into_iter().flatten().flat_map(|b| b.drops.iter().cloned()).collect(),
+                contract_mark,
             });
         }
     }
@@ -19971,14 +20014,13 @@ fn render_with(
             if let Some(index) = dot {
                 append_drop_note_meta(&mut pending_dots, index, &text, &identity, line_key, line_meta);
                 for (empty, emeta) in empties { append_drop_note_meta(&mut pending_dots, index, &empty, &identity, line_key, emeta); }
-                let d = &pending_dots[index];
-                if rctx.contract.enabled() {
-                    // (Each coincident copy the note reached, `append_drop_note`.)
-                    let key = (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
-                    for c in pending_dots.iter().filter(|c| (c.body, c.locals.clone(), c.hash, c.row, c.x, c.y) == key) {
-                        rctx.contract.scope_end_stated(&c.var, svg_rows.panel_line(SvgRow(c.row)).0, c.hash, &c.at);
-                    }
+                // (S5d: each coincident copy the note reached states the
+                // binding's scope end: its contract handle says so.)
+                let key = { let d = &pending_dots[index]; (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y) };
+                for c in pending_dots.iter_mut().filter(|c| (c.body, c.locals.clone(), c.hash, c.row, c.x, c.y) == key) {
+                    if let Some(contract::MarkHandle::Dot { scope_note, .. }) = &mut c.contract_mark { *scope_note = true; }
                 }
+                let d = &pending_dots[index];
                 scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(d.row)).0, None));
             } else {
                 let mut main_clause = MarginClause::new(MarginKind::Drop, text);
@@ -20592,12 +20634,6 @@ fn render_with(
             grouped.sort_by_cached_key(|((name, _), (_, _, identity))|
                 (name.clone(), identity.effect_tokens().join(" ")));
             for ((name, _), (clauses, transfers, identity)) in grouped.iter() {
-                if rctx.contract.enabled() {
-                    let line = svg_rows.panel_line(SvgRow(display_row)).0;
-                    let kind = if !transfers.is_empty() { "note:transfer" }
-                        else { clauses.iter().find(|c| c.kind != MarginKind::Drop).map_or("note:drop", |c| c.kind.as_str()) };
-                    rctx.contract.statement_note(body.fn_line, line, name, kind, &identity.effect_tokens().join(" "));
-                }
                 // D41: unwind notes are off by default; with RV_UNWIND_NOTES=1
                 // they go where the rest of the note goes, below.
                 // D44: no margin glyphs. D46: a statement goes on a mark of
@@ -20795,7 +20831,7 @@ fn render_with(
                             dot.stated_ends = Vec::new();
                             dot.exit_conditions = BTreeMap::new();
                             dot.drops = Vec::new();
-                            dot.identity = identity.clone();
+                            dot.identity = identity.clone(); dot.contract_mark = rctx.contract.enabled().then(|| contract::MarkHandle::Note { body: ix.as_u32() });
                             dot.never_initialized = false;
                             let var = dot.var.clone();
                             pending_dots.push(dot);
@@ -20853,7 +20889,7 @@ fn render_with(
                                 dot.stated_ends = Vec::new();
                                 dot.exit_conditions = BTreeMap::new();
                                 dot.drops = Vec::new();
-                                dot.identity = identity.clone();
+                                dot.identity = identity.clone(); dot.contract_mark = rctx.contract.enabled().then(|| contract::MarkHandle::Note { body: ix.as_u32() });
                                 dot.never_initialized = false;
                                 pending_dots.push(dot);
                                 break 'place Some(at_home("dot", &column));
@@ -21370,6 +21406,8 @@ fn render_with(
                 dot.owner_key = owner_key;
                 dot.is_member = is_member;
                 dot.events = vec!["exit_path_drop"];
+                // (No handle: S5d's records are the boundaries' dots'.)
+                dot.contract_mark = None;
                 dot.drop = meta.definite_drop_here;
                 dot.lines = vec![text];
                 dot.keys = vec![None];
@@ -21380,23 +21418,6 @@ fn render_with(
                 dot.exit_conditions = BTreeMap::new();
                 dot.drops = Vec::new();
                 added.push(dot);
-            }
-            // (A stale DROP.R2 on a brace no path reaches goes to the exit
-            // dot that drops the binding.)
-            if rctx.contract.enabled() {
-                let latch = svg_rows.panel_line(SvgRow(d.row)).0;
-                if keep.is_empty() && !was_dropped {
-                    if let Some(drop_row) = pending_dots.iter().chain(&added)
-                        .filter(|o| o.body == d.body && o.hash == d.hash && o.row < d.row && !o.dead
-                            && (o.drop || o.metas.iter().any(|m| m.states_drop))
-                            && o.metas.iter().any(|m| m.loop_exit.is_some()))
-                        .map(|o| o.row)
-                        .max()
-                    {
-                        let to_line = svg_rows.panel_line(SvgRow(drop_row)).0;
-                        rctx.contract.retarget_unreachable_brace_drop(&d.var, latch, to_line);
-                    }
-                }
             }
             let d = &mut pending_dots[i];
             // (A brace no path reaches keeps its mark, the column's end, and
@@ -21528,7 +21549,11 @@ fn render_with(
             let claimed: BTreeSet<&EffectId> = (0..dot.lines.len()).filter_map(|i| dot.keys.get(i).copied().flatten())
                 .flat_map(|k| { let own = line_effects(&dot.identity.effects, Some(k), keys); if own.len() < dot.identity.effects.len() { own } else { Vec::new() } })
                 .collect();
-            let unclaimed: Vec<String> = dot.identity.effects.iter().filter(|e| !claimed.contains(e)).map(crate::facts::draw_model::sites::effect_stmt).collect();
+            // (S5d: or that a line's own tokens already carry: the scope note
+            // or scope end that states it, `append_drop_note_meta`.)
+            let carried: BTreeSet<&String> = dot.metas.iter().flat_map(|m| &m.tokens).collect();
+            let unclaimed: Vec<String> = dot.identity.effects.iter().filter(|e| !claimed.contains(e)).map(crate::facts::draw_model::sites::effect_stmt)
+                .filter(|t| !carried.contains(t)).collect();
             for i in 0..dot.lines.len() {
                 let mut tokens = line_tokens(&dot.identity.effects, dot.keys.get(i).copied().flatten(), keys);
                 if let Some(meta) = dot.metas.get(i) {
@@ -21562,6 +21587,7 @@ fn render_with(
             let lines = exit_scope_subsumed(ordered_lines(raw_lines, &raw_keys, raw_metas));
             merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
         };
+        if let Some(h) = &dot.contract_mark { dot.identity.marks.push(h.token()); }
         let rv = Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
             .identity(&dot.identity.attrs(dot.body.as_u32())).stmts(&stmt_lines, rctx.contract.enabled()).attrs();
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
