@@ -180,6 +180,20 @@ pub const UNSUPPORTED_PREFIX: &str = "rustviz: unsupported: ";
 
 const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
 
+/// A construct RustViz declines to draw on purpose
+/// (`body_columns::check_unsupported`, an `async` body nothing explains):
+/// `reason` says which ("or-patterns that … aren't supported yet"). The
+/// render fails with "RustViz can't visualize this program yet: <reason>.",
+/// not with a crash's "internal error at …" and "Please report it"
+/// (walkthrough item 7): the limitation is known and has its issue.
+#[derive(Debug)]
+pub struct Refusal(pub String);
+
+/// Refuse the program (see `Refusal`).
+pub fn refuse(reason: String) -> ! {
+  std::panic::panic_any(Refusal(reason))
+}
+
 /// A body RustViz couldn't draw: the fact layer, the drawing model or the
 /// renderer panicked on it. The render then fails with a message naming
 /// the function (`UNSUPPORTED_PREFIX`); a body is never left out silently
@@ -310,6 +324,11 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
         None => detail,
       }
     };
+    if let Some(Refusal(reason)) = payload.downcast_ref::<Refusal>() {
+      forget_last_panic();
+      let reason = one_line(&crate::expr_visitor_utils::display_text(reason));
+      return format!("{}RustViz can't visualize this program yet: {}.", UNSUPPORTED_PREFIX, reason.trim_end_matches('.'));
+    }
     if let Some(failure) = payload.downcast_ref::<BodyFailure>() {
       forget_last_panic();
       return format!(
@@ -379,6 +398,20 @@ mod body_failure_tests {
       assert!(msg.starts_with(UNSUPPORTED_PREFIX), "{phase}: {msg}");
       assert!(msg.contains("it couldn't draw `Greet::greet`"), "{phase}: {msg}");
     }
+  }
+
+  /// Walkthrough item 7: a deliberate refusal (`check_unsupported`) reads
+  /// "RustViz can't visualize this program yet: <reason>.", with no crash
+  /// framing; a real panic keeps "internal error at <file:line>" and the
+  /// request to report it.
+  #[test]
+  fn refusals_are_not_worded_as_crashes() {
+    let msg = render("shapes/cr_p09_user_macro").expect_err("the user macro is refused");
+    assert_eq!(msg, format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet: user-defined macros that use \
+      a variable (`s`, line 8) aren't supported yet (the use inside `consume!` isn't visualized)."));
+    let crash = catch_plugin_panic(|| panic!("internal state: no column for x")).expect_err("a panic fails");
+    assert!(crash.starts_with(&format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet (internal error at lib.rs:")), "{crash}");
+    assert!(crash.ends_with(": no column for x). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."), "{crash}");
   }
 }
 

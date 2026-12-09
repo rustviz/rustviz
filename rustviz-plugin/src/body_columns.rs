@@ -2387,6 +2387,8 @@ fn expr_is_drawn_temp<'tcx>(
 /// visualize (user-defined `macro_rules!` using a local variable, unsupported
 /// multi-place or-patterns, and match guards / `if let` chains that reassign an
 /// outer reference variable in unsupported positions).
+/// Each refusal goes through `crate::refuse`, which words it as a known
+/// limitation, not as a crash (walkthrough item 7).
 pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx>) {
     use rustc_span::hygiene::{ExpnKind, MacroKind};
 
@@ -2506,7 +2508,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                             })
                     );
                     if tuple_of_ref_vars {
-                        panic!("or-patterns that bind `{name}` through different references being matched aren't supported yet");
+                        crate::refuse(format!("or-patterns that bind `{name}` through different references being matched aren't supported yet"));
                     }
                     // Moving a `&mut` reference out of different places:
                     let by_val = matches!(
@@ -2514,7 +2516,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                         Some(hir::ByRef::No)
                     );
                     if by_val && matches!(ty.kind(), TyKind::Ref(_, _, Mutability::Mut)) {
-                        panic!("or-patterns that bind the mutable reference `{name}` from different places in the value being matched aren't supported yet");
+                        crate::refuse(format!("or-patterns that bind the mutable reference `{name}` from different places in the value being matched aren't supported yet"));
                     }
                 }
             }
@@ -2550,7 +2552,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                                     });
                                 }
                                 if let Some(name) = bind_name {
-                                    panic!("or-patterns that bind `{name}` from different parts of `{src_name}`, which the tuple or struct being matched moves into a temporary aren't supported yet");
+                                    crate::refuse(format!("or-patterns that bind `{name}` from different parts of `{src_name}`, which the tuple or struct being matched moves into a temporary aren't supported yet"));
                                 }
                             }
                         }
@@ -2602,10 +2604,10 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                                         if self.in_loop || rhs_is_ref_var {
                                             let name = self.tcx.hir_name(id).to_string();
                                             let line = span_to_line(&e.span, &self.tcx);
-                                            panic!(
+                                            crate::refuse(format!(
                                                 "{} that assign a new reference to a variable declared outside the {} (`{}`, line {}) aren't supported yet",
                                                 self.kind, self.scope_label, name, line
-                                            );
+                                            ));
                                         }
                                     }
                                 }
@@ -2642,10 +2644,10 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                         if let Some((line, var)) = first_user_local_use(self.tcx, e) {
                             let name =
                                 user_macro_name(stmt.span).unwrap_or_else(|| "a macro!".to_owned());
-                            panic!(
+                            crate::refuse(format!(
                                 "user-defined macros that use a variable (`{}`, line {}) aren't supported yet (the use inside `{}` isn't visualized)",
                                 var, line, name
-                            );
+                            ));
                         }
                     }
                 }
@@ -2673,10 +2675,10 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                 {
                     if let Some((line, var)) = first_user_local_use(self.tcx, expr) {
                         let name = user_macro_name(expr.span).unwrap_or_else(|| "a macro!".to_owned());
-                        panic!(
+                        crate::refuse(format!(
                             "user-defined macros that use a variable (`{}`, line {}) aren't supported yet (the use inside `{}` isn't visualized)",
                             var, line, name
-                        );
+                        ));
                     }
                 }
             }
