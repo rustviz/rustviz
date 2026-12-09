@@ -434,27 +434,6 @@ fn norm(sentence: &str) -> String {
     upper_first(no_period(sentence))
 }
 
-/// D41.1: a tooltip's notes without those about a macro's own panicking
-/// leg (`single::PANIC_LEG`, written only while `RV_UNWIND_NOTES` is off).
-/// A tooltip that would say nothing else keeps them.
-pub(crate) fn without_panic_legs(lines: Vec<String>) -> Vec<String> {
-    let (open, close) = super::timeline_panel::single::PANIC_LEG;
-    if !lines.iter().any(|l| l.contains(open)) { return lines; }
-    let cut = |l: &str| {
-        let mut out = String::new();
-        let mut rest = l;
-        while let Some(i) = rest.find(open) {
-            out.push_str(&rest[..i]);
-            rest = rest[i..].find(close).map_or("", |j| &rest[i + j + close.len_utf8()..]);
-        }
-        out.push_str(rest);
-        out
-    };
-    let kept: Vec<String> = lines.iter().map(|l| cut(l)).filter(|l| !l.trim().is_empty() && l.trim() != BULLET.trim()).collect();
-    if kept.is_empty() { return lines.iter().map(|l| l.replace([open, close], "")).collect(); }
-    kept
-}
-
 /// The notes of one tooltip (its `&lt;br&gt;`-separated lines), each fact
 /// stated once. A tooltip with markup it doesn't know is left as it is.
 pub(crate) fn consolidate(lines: Vec<String>) -> Vec<String> {

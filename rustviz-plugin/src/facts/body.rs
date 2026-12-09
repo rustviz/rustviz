@@ -1983,7 +1983,7 @@ fn replacement_inputs<'tcx>(
     old: Place<'tcx>,
     rhs: &Rvalue<'tcx>,
     runs: &BTreeSet<BasicBlock>,
-) -> Vec<(Span, &'static str)> {
+) -> Vec<(Span, DropHow)> {
     if !old.projection.is_empty() { return Vec::new(); }
     let Rvalue::Use(Operand::Move(value) | Operand::Copy(value)) = rhs else { return Vec::new() };
     let Some(value) = value.as_local() else { return Vec::new() };
@@ -2054,14 +2054,13 @@ fn replacement_inputs<'tcx>(
 /// A loan borrowck doesn't track (see `body_facts`), before it becomes a
 /// `LoanInfo`.
 struct Untracked<'tcx> {
-    /// "caller" | "static" | "untracked"
-    source: &'static str,
+    source: LoanSource,
     /// Where it is taken (none for a parameter's: it comes with the call).
     at: Option<Location>,
     /// The origins it starts in, at which points.
     issue: Vec<(Origin, Point)>,
     lender: String,
-    kind: &'static str,
+    kind: FactBorrowKind,
     /// The borrowed place (an untracked borrow).
     place: Option<Place<'tcx>>,
     /// Where the reference is put.
@@ -2273,12 +2272,12 @@ fn moved_transfer(md: &MoveData<'_>, body: &Body<'_>, set: &mut BTreeSet<MovePat
 
 /// What a `Drop` of a place does, from its init state where it runs:
 /// a Box whose payload was moved out still frees its allocation.
-fn drop_how(st: &InitState) -> &'static str {
+fn drop_how(st: &InitState) -> DropHow {
     match (st.may_init, st.may_uninit) {
-        (true, false) if st.payload_moved || st.payload_maybe || !st.sub_moved.is_empty() || !st.sub_maybe.is_empty() => "drops_rest",
-        (true, false) => "drops",
-        (true, true) => "drops_if_init",
-        _ => "nothing_to_drop",
+        (true, false) if st.payload_moved || st.payload_maybe || !st.sub_moved.is_empty() || !st.sub_maybe.is_empty() => DropHow::DropsRest,
+        (true, false) => DropHow::Drops,
+        (true, true) => DropHow::DropsIfInit,
+        _ => DropHow::NothingToDrop,
     }
 }
 
@@ -2423,9 +2422,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         (tcx.type_is_copy_modulo_regions(typing_env, ty), ty.needs_drop(tcx, typing_env), ty)
     };
     let kind_of = |ty: rustc_middle::ty::Ty<'tcx>| match ty.kind() {
-        TyKind::Ref(_, _, rustc_middle::mir::Mutability::Mut) => "mut_ref",
-        TyKind::Ref(..) => "shared_ref",
-        _ => "owner",
+        TyKind::Ref(_, _, rustc_middle::mir::Mutability::Mut) => VarKind::MutRef,
+        TyKind::Ref(..) => VarKind::SharedRef,
+        _ => VarKind::Owner,
     };
     let option_ref_region = |ty: rustc_middle::ty::Ty<'tcx>| {
         let TyKind::Adt(def, args) = ty.kind() else { return None };
@@ -2460,10 +2459,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             needs_drop,
             ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()),
             capture: Some(match cap {
-                Capture::ByValue => "by_value",
-                Capture::ByRef => "by_ref",
-                Capture::ByMutRef => "by_mut_ref",
-                Capture::ByUniqueRef => "by_unique_ref",
+                Capture::ByValue => CaptureKind::ByValue,
+                Capture::ByRef => CaptureKind::ByRef,
+                Capture::ByMutRef => CaptureKind::ByMutRef,
+                Capture::ByUniqueRef => CaptureKind::ByUniqueRef,
             }),
         });
     }
@@ -2705,11 +2704,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let Some(n) = cx.name(mp.place) else { continue };
         let (copy, needs_drop, _) = ty_info(mp.place.ty(&body.local_decls, tcx).ty);
         let kind = if mp.place.projection.len() == skip {
-            "var"
+            ColumnKind::Var
         } else if mp.place.projection.last() == Some(&ProjectionElem::Deref) {
-            "box_payload"
+            ColumnKind::BoxPayload
         } else {
-            "field"
+            ColumnKind::Field
         };
         column_info.push(ColumnInfo { place: PlaceId::new(tcx, mp.place), local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), mp.place.ty(&body.local_decls, tcx).ty), array_len: array_len(mp.place), hidden_fields: false });
         columns.push((mpi, mp.place, n));
@@ -2808,7 +2807,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // D29: the first `p`'s `p.name` got no init or drop mark.)
             if !column_info.iter().any(|c| c.place == PlaceId::new(tcx, fp)) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { place: PlaceId::new(tcx, fp), local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
+                column_info.push(ColumnInfo { place: PlaceId::new(tcx, fp), local: fp.local, name: n.clone(), parent: None, root, kind: ColumnKind::Field, copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a
@@ -2969,11 +2968,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let TyKind::Ref(region, _, m) = body.local_decls[p].ty.kind() else { continue };
             let Some(vid) = region_vid(*region) else { continue };
             untracked.push(Untracked {
-                source: "caller",
+                source: LoanSource::Caller,
                 at: None,
                 issue: vec![(Origin::from(vid), t.start_index(Location::START))],
                 lender: format!("*{}", name),
-                kind: if m.is_mut() { "mut" } else { "shared" },
+                kind: if m.is_mut() { FactBorrowKind::Mut } else { FactBorrowKind::Shared },
                 place: None,
                 assigned: Place::from(p),
                 param: Some(p),
@@ -3004,11 +3003,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let place = &resolved;
                     let (Some(lender), Some(vid)) = (cx.name(*place), region_vid(*region)) else { continue };
                     untracked.push(Untracked {
-                        source: "untracked",
+                        source: LoanSource::Untracked,
                         at: Some(loc),
                         issue: vec![(Origin::from(vid), t.mid_index(loc))],
                         lender,
-                        kind: if matches!(bk, BorrowKind::Mut { .. }) { "mut" } else { "shared" },
+                        kind: if matches!(bk, BorrowKind::Mut { .. }) { FactBorrowKind::Mut } else { FactBorrowKind::Shared },
                         place: Some(*place),
                         assigned: *lhs,
                         param: None,
@@ -3029,7 +3028,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                     let text = tcx.sess.source_map().span_to_snippet(c.span).unwrap_or_default();
                     untracked.push(Untracked {
-                        source: "static",
+                        source: LoanSource::Static,
                         at: Some(loc),
                         issue: os.into_iter().map(|o| (o, t.mid_index(loc))).collect(),
                         lender: text.trim_start_matches('&').trim().to_string(),
@@ -3056,7 +3055,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         }
                         let text = tcx.sess.source_map().span_to_snippet(c.span).unwrap_or_default();
                         untracked.push(Untracked {
-                            source: "static",
+                            source: LoanSource::Static,
                             at: Some(loc),
                             issue: os.into_iter().map(|o| (o, t.mid_index(loc))).collect(),
                             lender: text.trim_start_matches('&').trim().to_string(),
@@ -3255,10 +3254,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let bi = BorrowIndex::from_usize(idx);
         let (kind, two_phase) = match bd.kind() {
             BorrowKind::Fake(_) => continue,
-            BorrowKind::Shared => ("shared", false),
-            BorrowKind::Mut { kind: MutBorrowKind::TwoPhaseBorrow } => ("mut", true),
-            BorrowKind::Mut { kind: MutBorrowKind::ClosureCapture } => ("unique", false),
-            BorrowKind::Mut { .. } => ("mut", false),
+            BorrowKind::Shared => (FactBorrowKind::Shared, false),
+            BorrowKind::Mut { kind: MutBorrowKind::TwoPhaseBorrow } => (FactBorrowKind::Mut, true),
+            BorrowKind::Mut { kind: MutBorrowKind::ClosureCapture } => (FactBorrowKind::Unique, false),
+            BorrowKind::Mut { .. } => (FactBorrowKind::Mut, false),
         };
         let two_phase = two_phase && !matches!(bd.activation_location(), TwoPhaseActivation::NotTwoPhase);
         let bp = bd.borrowed_place();
@@ -3305,7 +3304,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
-        let mut source = "borrow";
+        let mut source = LoanSource::Borrow;
         let lender = match lender_name {
             Some(l) => l,
             None => {
@@ -3323,7 +3322,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let sm = tcx.sess.source_map();
                 let text = sm.span_to_snippet(decl.source_info.span.source_callsite()).unwrap_or_else(|_| "?".into());
                 let text: String = text.chars().take(40).collect();
-                source = "temporary";
+                source = LoanSource::Temporary;
                 // `(make_pair()).0`; a downcast wraps the temporary's code
                 // itself: `(make_res() as Ok).0`.
                 let n = cx.names.name_in_temp(body, bp, text.clone());
@@ -3402,7 +3401,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     match &bp.projection[slot.projection.len()..] {
                         [ProjectionElem::Deref] => ReferenceTarget::Referent,
                         [ProjectionElem::Deref, rest @ ..] if rest.iter().all(|p| *p == ProjectionElem::Deref)
-                            && matches!(kind, "mut" | "unique") => ReferenceTarget::NestedReferent,
+                            && kind.is_exclusive() => ReferenceTarget::NestedReferent,
                         [ProjectionElem::Deref, ProjectionElem::Downcast(_, variant), ProjectionElem::Field(..)]
                             if slot.ty(body, tcx).ty.builtin_deref(true).and_then(|ty| ty.ty_adt_def())
                                 .is_some_and(|adt| adt.variant(*variant).fields.len() == 1) =>
@@ -3423,9 +3422,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box()),
             projected: cx.names.projected(tcx, body, bp),
             payload: cx.names.payload(tcx, body, bp),
-            temp_borrow: bp.as_local().filter(|_| source == "temporary")
+            temp_borrow: bp.as_local().filter(|_| source == LoanSource::Temporary)
                 .and_then(|_| bd.assigned_place().as_local()).map(|l| (l, ty_info(bp.ty(body, tcx).ty).1)),
-            temp_fields: (source == "temporary" && bp.projection.iter().all(|p| matches!(p, ProjectionElem::Field(..))))
+            temp_fields: (source == LoanSource::Temporary && bp.projection.iter().all(|p| matches!(p, ProjectionElem::Field(..))))
                 .then(|| cx.names.name_in_temp(body, bp, String::new())),
             columns: cols,
             whole,
@@ -3537,7 +3536,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // the end has a mark there. Only a binding nothing reassigns:
             // a repointed r would picture the old referent as its own. One
             // that ends on its own row is cleared below, with the ends.)
-            columns: u.place.filter(|p| u.source == "untracked" && u.kind == "shared"
+            columns: u.place.filter(|p| u.source == LoanSource::Untracked && u.kind == FactBorrowKind::Shared
                     && p.projection.as_slice() == [ProjectionElem::Deref]
                     && body.local_decls[p.local].mutability == rustc_middle::mir::Mutability::Not
                     && body.local_decls[p.local].ty.is_ref())
@@ -3640,7 +3639,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             .chain(regions_of(body.local_decls[RETURN_PLACE].ty)).collect();
         // (A constant's loan, `static`, restricts nothing: its holder's last
         // use is still stated where the location-sensitive run ends it.)
-        untracked.iter().enumerate().filter(|(_, u)| u.param.is_none() && u.source == "untracked").filter(|(_, u)| {
+        untracked.iter().enumerate().filter(|(_, u)| u.param.is_none() && u.source == LoanSource::Untracked).filter(|(_, u)| {
             let mut seen = BTreeSet::new();
             let mut work: Vec<Origin> = u.issue.iter().map(|(o, _)| *o).collect();
             while let Some(o) = work.pop() {
@@ -3920,7 +3919,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // that ends on its own row, `r.len()`, is that call's; one a
         // call's result carries on, `r.iter()` into a `for` loop, ends
         // where its holder does, and is stated on that holder.)
-        if l.source == "untracked" && !l.columns.is_empty() {
+        if l.source == LoanSource::Untracked && !l.columns.is_empty() {
             let end_ats = loan_end_ats(l.loan);
             let ends_later = match l.issue {
                 Some(issue) if !end_ats.is_empty() =>
@@ -4153,7 +4152,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         for &id in install.loans.iter().chain(install.retained.keys().filter(|id| !install.loans.contains(id) && held.contains(id))) {
             let Some(loan) = loans.iter_mut().find(|l| l.loan == id) else { continue };
             let direct = install.loans.contains(&id);
-            if loan.lender_place.as_ref() == Some(&PlaceId::new(tcx, install.place)) || !direct && loan.kind != "mut" && !install.retained[&id] { continue; }
+            if loan.lender_place.as_ref() == Some(&PlaceId::new(tcx, install.place)) || !direct && loan.kind != FactBorrowKind::Mut && !install.retained[&id] { continue; }
             if direct {
                 loan.holder_stores.push(HolderStore {
                     place: EndPlace::new(tcx, install.place, name.clone()), occurrence: install.occurrence, kind,
@@ -4196,7 +4195,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let refp = Place { local: bp.local, projection: tcx.mk_place_elems(&bp.projection[..last_deref]) };
             let mut v: Vec<usize> = held_by_place(refp, t.start_index(loc)).into_iter().filter(|x| *x != l.loan && published.contains(x)).collect();
             v.sort();
-            if l.source == "untracked" && bp.projection.last() == Some(&ProjectionElem::Deref)
+            if l.source == LoanSource::Untracked && bp.projection.last() == Some(&ProjectionElem::Deref)
                 && decl_place_ty(tcx, body, refp).is_ref()
             {
                 if let Some(id) = direct.before(loc, refp).definite_loan().filter(|id| v.contains(id)) {
@@ -4318,7 +4317,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let ty = decl_place_ty(tcx, body, place);
                 let carried = held_by_place(place, t.start_index(loc));
                 let ids: Vec<_> = carried.intersection(&retained).copied()
-                    .filter(|id| loans.iter().any(|l| l.loan == *id && matches!(l.source, "borrow" | "caller" | "untracked")))
+                    .filter(|id| loans.iter().any(|l| l.loan == *id && matches!(l.source, LoanSource::Borrow | LoanSource::Caller | LoanSource::Untracked)))
                     .collect();
                 // A direct borrow operand has a known target, even if that
                 // target itself holds other loans (e.g. push(&x), x: &T).
@@ -4335,7 +4334,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let direct_operand = ty.is_ref() && ids.iter().any(|&id| direct(id));
                 let shared = matches!(ty.kind(), TyKind::Ref(_, _, m) if !m.is_mut());
                 for &id in &ids {
-                    let exclusive = loans.iter().any(|l| l.loan == id && l.kind == "mut");
+                    let exclusive = loans.iter().any(|l| l.loan == id && l.kind == FactBorrowKind::Mut);
                     if direct_operand && !direct(id) && !exclusive { continue; }
                     let operand = if shared && (!direct_operand || exclusive) {
                         StoredOperand::SharedReference
@@ -4360,10 +4359,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     while let Some(source) = stack.pop() {
                         if !visited.insert(source) { continue; }
                         let Some(l) = loans.iter().find(|l| l.loan == source) else { continue };
-                        if l.source == "untracked" && l.through.is_some() && !l.made_through.is_empty() {
+                        if l.source == LoanSource::Untracked && l.through.is_some() && !l.made_through.is_empty() {
                             stack.extend(l.made_through.iter().copied());
-                        } else if matches!(l.source, "borrow" | "caller" | "untracked") {
-                            let operand = if shared && l.kind == "mut" { StoredOperand::SharedReference } else { operand };
+                        } else if matches!(l.source, LoanSource::Borrow | LoanSource::Caller | LoanSource::Untracked) {
+                            let operand = if shared && l.kind == FactBorrowKind::Mut { StoredOperand::SharedReference } else { operand };
                             stored.push(ReceiverLoan { loan: source, argument: index + 1, operand, newly_held, signature_tied });
                         }
                     }
@@ -4728,7 +4727,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let iterators: Vec<_> = body.local_decls.indices().filter(|l| for_iter(*l) && !cx.names.locals.contains_key(l)).collect();
     // Tracked reborrows made through each loan (`m = &mut *r` for r's loan).
     let mut tracked_children = BTreeMap::<usize, Vec<usize>>::new();
-    for child in loans.iter().filter(|l| l.source == "borrow") {
+    for child in loans.iter().filter(|l| l.source == LoanSource::Borrow) {
         for &parent in &child.made_through { tracked_children.entry(parent).or_default().push(child.loan); }
     }
     let end_provenance = |flow: &mut Flow<'_, '_, 'tcx>, loc: Location, bi: BorrowIndex, li: &LoanInfo, only: Option<Place<'tcx>>, repoint: bool| {
@@ -4903,7 +4902,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // (`q.push({ q = &mut b; .. })`: push's reservation holds it).
             let child_live = children.iter().any(|&c| out_for(BorrowIndex::from_usize(c))
                 .is_some_and(|o| o.loans_in_scope_at(at_point).contains(&BorrowIndex::from_usize(c))));
-            if repoint && places.is_empty() && li.source == "borrow" && !child_live {
+            if repoint && places.is_empty() && li.source == LoanSource::Borrow && !child_live {
                 let dominators = body.basic_blocks.dominators();
                 let assigned_at = |local: Local| body.basic_blocks.iter_enumerated().flat_map(|(bb, data)| {
                     let statements = data.statements.iter().enumerate().filter_map(move |(i, st)| match &st.kind {
@@ -5491,7 +5490,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // also frees its own allocation, after its contents (deeper parts sort
     // first). A field with no move path of its own holds a value exactly
     // where its parent (as a whole) does.
-    let field_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Vec<(Vec<usize>, std::cmp::Reverse<usize>, String, &'static str, Place<'tcx>)> {
+    let field_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Vec<(Vec<usize>, std::cmp::Reverse<usize>, String, DropHow, Place<'tcx>)> {
         let key = |p: &Place<'tcx>| -> Vec<usize> {
             p.projection.iter().filter_map(|e| match e {
                 ProjectionElem::Field(f, _) => Some(f.index()),
@@ -5531,8 +5530,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
             let parent_how = match (st.may_init, st.may_uninit) {
-                (true, false) => Some("drops"),
-                (true, true) => Some("drops_if_init"),
+                (true, false) => Some(DropHow::Drops),
+                (true, true) => Some(DropHow::DropsIfInit),
                 _ => None,
             };
             // (Its own fields: not a field's fields, nor fields behind a
@@ -5559,7 +5558,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // some paths or not, adds none (`(bool, String, String)` with both
     // Strings moved, `((String, bool), bool)` after `t.0.0` moved: no drop
     // of `t`).
-    let remaining = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex, drop_only: bool| -> &'static str {
+    let remaining = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex, drop_only: bool| -> DropHow {
         let top_state = rt.state(at, after, top);
         let how = drop_how(&top_state);
         // (nfix1: a struct or tuple moved whole on some paths and taken
@@ -5569,14 +5568,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // that needs drop is gone on every path, no drop and no flag test
         // runs. Its fields decide, as for a partly moved one.)
         let top_ty = rt.md.move_paths[top].place.ty(&body.local_decls, tcx).ty;
-        let opened = how == "drops_if_init" && drop_only
+        let opened = how == DropHow::DropsIfInit && drop_only
             && (!top_state.sub_moved.is_empty() || !top_state.sub_maybe.is_empty())
             && match top_ty.kind() {
                 TyKind::Tuple(_) => true,
                 TyKind::Adt(def, _) => def.is_struct() && !top_ty.is_box() && !def.has_dtor(tcx),
                 _ => false,
             };
-        if how != "drops_rest" && !opened {
+        if how != DropHow::DropsRest && !opened {
             return how;
         }
         let mut work = vec![top];
@@ -5679,7 +5678,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
-        "nothing_to_drop"
+        DropHow::NothingToDrop
     };
     let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| {
         remaining(rt, at, after, top, true)
@@ -5922,7 +5921,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let hidden = column_info.iter().any(|col| col.hidden_fields
                 && columns.iter().any(|(_, p, n)| *n == col.name && p.local == place.local
                     && p.projection.starts_with(place.projection)));
-            let drops_resource = needs_drop && rest_how(rt, at, after, m) != "nothing_to_drop";
+            let drops_resource = needs_drop && rest_how(rt, at, after, m) != DropHow::NothingToDrop;
             let mut split = PartialDrop { flag: drop_at.is_some_and(|loc| scope_tests_flag(rt, at, after, loc, place)), drops_resource, incomplete: hidden && drops_resource, ..PartialDrop::default() };
             let mut flagged_fields = Vec::new();
             let mut observed_enums = BTreeSet::new();
@@ -5964,7 +5963,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             if let Some(parent) = parent {
                                 observed_enums.insert((parent, name));
                             }
-                            if parent.is_some_and(|p| rest_how(rt, at, after, p) == "nothing_to_drop") {
+                            if parent.is_some_and(|p| rest_how(rt, at, after, p) == DropHow::NothingToDrop) {
                                 let empty_place = move_paths[parent.unwrap()].place;
                                 empty_places.insert(PlaceId::new(tcx, empty_place), (empty_place, name.clone()));
                                 if !split.payloads_empty.contains(name) {
@@ -6001,11 +6000,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
             for (_, _, name, how, _) in fields {
-                if how == "drops" && columns.iter().chain(&synth).any(|(_, p, n)| p.local == place.local && *n == name) {
+                if how == DropHow::Drops && columns.iter().chain(&synth).any(|(_, p, n)| p.local == place.local && *n == name) {
                     if !split.dropped.contains(&name) {
                         split.dropped.push(name);
                     }
-                } else if how != "nothing_to_drop" {
+                } else if how != DropHow::NothingToDrop {
                     split.incomplete |= !split.conditional.contains(&name);
                 }
             }
@@ -6241,7 +6240,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // Some arguments already own the moved operand when a later
             // argument's question mark exits. The staged value's drop
             // is described on the source column.
-            if how == "drops" {
+            if how == DropHow::Drops {
                 for (source, staging) in staged_sources(place) {
                     let ty = tcx.erase_and_anonymize_regions(source.ty(&body.local_decls, tcx).ty);
                     residual_drops.push(ResidualDrop {
@@ -6265,9 +6264,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     // nearest tracked parent is initialized.
                     let state = rt.state(&at, after, parent);
                     let field_how = match (state.may_init, state.may_uninit) {
-                        (true, false) => "drops",
-                        (true, true) => "drops_if_init",
-                        _ => "nothing_to_drop",
+                        (true, false) => DropHow::Drops,
+                        (true, true) => DropHow::DropsIfInit,
+                        _ => DropHow::NothingToDrop,
                     };
                     (field_how, only_assigned(parent))
                 }
@@ -6396,7 +6395,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             && body.args_iter().any(|arg| arg == local)
         {
             if let LookupResult::Exact(root) = rt_md.rev_lookup.find(Place::from(local).as_ref()) {
-                let whole = rest_how(rt, sites, after, root) == "drops";
+                let whole = rest_how(rt, sites, after, root) == DropHow::Drops;
                 argument_drops.entry(local).and_modify(|all| *all &= whole).or_insert(whole);
             }
         }
@@ -6476,7 +6475,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 };
                 let ty = place.ty(&body.local_decls, tcx).ty;
                 if exact && state.may_init && !state.may_uninit {
-                    if matches!(ty.kind(), TyKind::Array(..)) && drop_how(&state) == "drops_rest" {
+                    if matches!(ty.kind(), TyKind::Array(..)) && drop_how(&state) == DropHow::DropsRest {
                         end.array = scope_array(tcx, rt, sites, after, path, name, &rt_moved_entry);
                         if end.array.as_ref().is_some_and(|parts| parts.conditional.is_empty() && parts.left.is_empty()) {
                             end.effect = ScopeDrop::Empty;
@@ -6504,12 +6503,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     if let Some(wording) = scope_wording.as_mut().filter(|f| sites.iter().all(|at|
                         f.body.basic_blocks.dominators().is_reachable(at.block))) {
                         match rest_how(wording, sites, after, path) {
-                            "nothing_to_drop" if site.is_some() && !wording.state(sites, after, path).may_init => {
+                            DropHow::NothingToDrop if site.is_some() && !wording.state(sites, after, path).may_init => {
                                 end.effect = ScopeDrop::Empty;
                                 end.has_value = false;
                                 end.empty_after_refinement = true;
                             }
-                            "drops" => {
+                            DropHow::Drops => {
                                 end.effect = ScopeDrop::Whole;
                             }
                             _ => {}
@@ -6629,29 +6628,29 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         may_have_moved(*field).then(|| write_column(*field)).flatten()
                     }).collect();
                     let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, how| {
-                        how == "drops_rest" && place.ty(&body.local_decls, tcx).ty.is_box()
+                        how == DropHow::DropsRest && place.ty(&body.local_decls, tcx).ty.is_box()
                             && exact(tcx.mk_place_deref(place)).is_some_and(|p| !rt.state(&sites, false, p).may_init)
                     };
-                    let how = if previous_option.is_some() { "nothing_to_drop" }
-                        else { exact(*lhs).map_or("drops", |path| rest_how(&mut rt, &sites, false, path)) };
-                    let box_parts = lhs.ty(&body.local_decls, tcx).ty.is_box() && how == "drops_rest";
+                    let how = if previous_option.is_some() { DropHow::NothingToDrop }
+                        else { exact(*lhs).map_or(DropHow::Drops, |path| rest_how(&mut rt, &sites, false, path)) };
+                    let box_parts = lhs.ty(&body.local_decls, tcx).ty.is_box() && how == DropHow::DropsRest;
                     let box_has_allocation = box_parts && box_has_allocation(lhs.ty(&body.local_decls, tcx).ty);
                     let box_payload_maybe_moved = box_parts && exact(tcx.mk_place_deref(*lhs)).is_some_and(|p| {
                         let state = rt.state(&sites, false, p);
                         state.may_init && state.may_uninit && ty_info(tcx.mk_place_deref(*lhs).ty(&body.local_decls, tcx).ty).1
                     });
                     let contents_gone = emptied_box(&mut rt, *lhs, how);
-                    let how = if contents_gone { "drops" } else { how };
-                    let flag_for_whole = how != "nothing_to_drop" && flag(*lhs);
+                    let how = if contents_gone { DropHow::Drops } else { how };
+                    let flag_for_whole = how != DropHow::NothingToDrop && flag(*lhs);
                     let parts = exact(*lhs).map_or_else(Vec::new, |path| partial_drops(&mut rt, &sites, false, Some(at), path, false));
                     let detail = |place: Place<'tcx>, how| {
                         let split = parts.iter().find(|(p, _)| *p == PlaceId::new(tcx, place)).map(|(_, part)| part.clone());
-                        split.or_else(|| (how == "drops_rest").then(|| PartialDrop {
+                        split.or_else(|| (how == DropHow::DropsRest).then(|| PartialDrop {
                             flag: flag(place), drops_resource: true, incomplete: true, ..PartialDrop::default()
                         }))
                     };
                     let partial = if contents_gone || previous_option.is_some() { None } else { detail(*lhs, how) };
-                    let fields = if how == "nothing_to_drop" || contents_gone || dest.is_none() {
+                    let fields = if how == DropHow::NothingToDrop || contents_gone || dest.is_none() {
                         Vec::new()
                     } else {
                         columns.iter().chain(&synth).filter_map(|(_, field, _)| {
@@ -6672,26 +6671,26 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                         // moved independently of its parent.
                                         let st = rt.state(&sites, false, parent);
                                         match (st.may_init, st.may_uninit) {
-                                            (true, false) => "drops",
-                                            (true, true) => "drops_if_init",
-                                            _ => "nothing_to_drop",
+                                            (true, false) => DropHow::Drops,
+                                            (true, true) => DropHow::DropsIfInit,
+                                            _ => DropHow::NothingToDrop,
                                         }
                                     }
                                     LookupResult::Parent(None) => how,
                                 }
                             } else { how };
-                            if kind == "nothing_to_drop" { return None; }
+                            if kind == DropHow::NothingToDrop { return None; }
                             let contents_gone = emptied_box(&mut rt, *field, kind);
                             Some(ReplacementField {
-                                column, conditional: kind == "drops_if_init", flag: flag(*field),
+                                column, conditional: kind == DropHow::DropsIfInit, flag: flag(*field),
                                 may_have_moved: may_have_moved(*field), contents_gone,
-                                partial: if kind == "drops_rest" && !contents_gone { detail(*field, kind) } else { None },
+                                partial: if kind == DropHow::DropsRest && !contents_gone { detail(*field, kind) } else { None },
                             })
                         }).collect()
                     };
                     // If a preceding store could have refilled this place, a
                     // move on the way here does not by itself decide the drop.
-                    let may_be_refilled = how == "drops_if_init" && exact(*lhs).is_some_and(|path| {
+                    let may_be_refilled = how == DropHow::DropsIfInit && exact(*lhs).is_some_and(|path| {
                         let parents = ancestors(&rt_md, path);
                         rt_md.inits.iter().any(|init| {
                             let rustc_mir_dataflow::move_paths::InitLocation::Statement(site) = init.location else { return false };
@@ -6702,11 +6701,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                     site, false).contains(&path)
                         })
                     });
-                    let inputs = if how == "drops_if_init" && sites.as_slice() == [at] {
+                    let inputs = if how == DropHow::DropsIfInit && sites.as_slice() == [at] {
                         replacement_inputs(&mut rt, at, *lhs, rv, &executes)
                     } else { Vec::new() };
-                    let empty = how == "nothing_to_drop" && exact(*lhs).is_some_and(|path|
-                        remaining(&mut rt, &sites, false, path, false) == "nothing_to_drop");
+                    let empty = how == DropHow::NothingToDrop && exact(*lhs).is_some_and(|path|
+                        remaining(&mut rt, &sites, false, path, false) == DropHow::NothingToDrop);
                     Some(ReplacementDrop {
                         how, empty, flag: flag_for_whole, may_have_moved: may_have_moved(*lhs), may_be_refilled,
                         moved_columns, contents_gone, partial, fields, inputs,
@@ -6996,7 +6995,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let sites = runtime_sites(loc);
                     let how = match rt_md.rev_lookup.find(place.as_ref()) {
                         LookupResult::Exact(path) => rest_how(&mut rt, &sites, true, path),
-                        LookupResult::Parent(_) => "drops",
+                        LookupResult::Parent(_) => DropHow::Drops,
                     };
                     let mut event = cx.place_ev(loc, place, Fact::Drop {
                         path: cx.name(place).unwrap_or_default(), how, at_reassign: false,
@@ -7030,9 +7029,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if !place.projection.is_empty() || !cx.is_user(place) || !ty_info(place.ty(body, tcx).ty).1 { continue; }
                 let how = match rt_md.rev_lookup.find(place.as_ref()) {
                     LookupResult::Exact(path) => rest_how(&mut rt, &runtime_sites(loc), true, path),
-                    LookupResult::Parent(_) => "drops",
+                    LookupResult::Parent(_) => DropHow::Drops,
                 };
-                if how != "nothing_to_drop" { never_return_drops.insert((loc, place.local)); }
+                if how != DropHow::NothingToDrop { never_return_drops.insert((loc, place.local)); }
             }
             rt.unwind_from = None;
         }
@@ -7185,7 +7184,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                     let how = match rt_md.rev_lookup.find(place.as_ref()) {
                         LookupResult::Exact(mpi) => rest_how(&mut rt, &runtime, false, mpi),
-                        LookupResult::Parent(_) => "drops",
+                        LookupResult::Parent(_) => DropHow::Drops,
                     };
                     // lfJ (K15): an Option overwritten where every path into
                     // the store gives it None or a moved-out value
@@ -7193,9 +7192,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     // `ReplacementDrop` reads it) drops nothing: its payload
                     // is "maybe uninitialized" only because None has none,
                     // not because a part is still held.
-                    let previous_none = at_reassign && how != "nothing_to_drop" && !runtime.is_empty() && runtime.iter()
+                    let previous_none = at_reassign && how != DropHow::NothingToDrop && !runtime.is_empty() && runtime.iter()
                         .all(|&site| super::runtime::previous_option(tcx, &rt_body, site, *place, &executes, &rt_md).is_some());
-                    let how = if previous_none { "nothing_to_drop" } else { how };
+                    let how = if previous_none { DropHow::NothingToDrop } else { how };
                     let also_on_exits: Vec<usize> = shared.iter().map(|(r, _)| *r).collect();
                     // A Box's contents are dropped before its allocation is
                     // freed; a struct's summary drop comes before its fields'.
@@ -7216,7 +7215,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             scope_partials.entry(row).or_default().extend(
                                 partial_drops(&mut rt, &edge, true, Some(loc), mpi, true).into_iter()
                                     .map(|(place, parts)| (Some(site), place, parts)));
-                            if how_there == "nothing_to_drop" {
+                            if how_there == DropHow::NothingToDrop {
                                 continue;
                             }
                             let parts = field_drops(&mut rt, &edge, true, mpi);
@@ -7279,7 +7278,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         for (n, h, also, dropped) in items {
                             // (lfJ: nor do its parts, where the previous value
                             // is None or moved out on every path.)
-                            let h = if previous_none { "nothing_to_drop" } else { h };
+                            let h = if previous_none { DropHow::NothingToDrop } else { h };
                             let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n, how: h, at_reassign, early_exit, also_on_exits: also });
                             ev.1.drop_route = route;
                             push(&mut evs, ev);
@@ -7571,7 +7570,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut scoped_entries = BTreeMap::new();
     for (&line, entries) in &entries {
         for ev in evs.get(&line).into_iter().flatten() {
-            let Fact::Drop { path, how: "drops", early_exit: None, at_reassign: false, .. } = &ev.fact else { continue };
+            let Fact::Drop { path, how: DropHow::Drops, early_exit: None, at_reassign: false, .. } = &ev.fact else { continue };
             let Some(local) = ev.changed_local().filter(|_| ev.drop_route == DropRoute::Normal) else { continue };
             let active: Vec<_> = entries.iter().copied().filter(|&at| {
                 storage.seek_before_primary_effect(at);
@@ -7831,7 +7830,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     st.assigned_on_running_paths.insert(name.clone());
                 }
                 if rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.word() == "partly")
-                    && rest_how(&mut rt, &rt_exits, after, rm) == "nothing_to_drop") {
+                    && rest_how(&mut rt, &rt_exits, after, rm) == DropHow::NothingToDrop) {
                     st.partial_without_drop.insert(name.clone());
                 }
                 let mixed = moved && never_assigned_somewhere();
@@ -8061,8 +8060,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // column, a shared reborrow `&*r` of a reference binding, is live
         // where the untracked loans' Polonius run keeps it in some origin,
         // as a tracked loan is where borrowck keeps it in scope.)
-        if let Some(t) = table.filter(|_| loans.iter().any(|l| l.source == "untracked" && !l.columns.is_empty())) {
-            let laned = |b: &BorrowIndex| loans.iter().any(|l| l.loan == b.index() && l.source == "untracked" && !l.columns.is_empty());
+        if let Some(t) = table.filter(|_| loans.iter().any(|l| l.source == LoanSource::Untracked && !l.columns.is_empty())) {
+            let laned = |b: &BorrowIndex| loans.iter().any(|l| l.loan == b.index() && l.source == LoanSource::Untracked && !l.columns.is_empty());
             for e in exits {
                 if !after {
                     for b in untracked_at(t.start_index(*e)).iter().filter(|b| laned(b)) {
@@ -8129,7 +8128,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     };
                     // An exit from the loop can end a shared loan on one
                     // edge while the iterator keeps it on the continuing edge.
-                    if l.kind == "shared" {
+                    if l.kind == FactBorrowKind::Shared {
                         live_on.iter().all(holds_at)
                     } else {
                         boundaries.iter().all(holds_at)
@@ -8218,10 +8217,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 })
             };
             let kind = match l.kind {
-                "shared" => "shared",
-                "unique" => "unique",
-                _ if l.two_phase && activation.get(&l.loan).is_none_or(|a| !reached(*a)) => "reserved",
-                _ => "mut",
+                FactBorrowKind::Shared => LentKind::Shared,
+                FactBorrowKind::Unique => LentKind::Unique,
+                FactBorrowKind::Mut if l.two_phase && activation.get(&l.loan).is_none_or(|a| !reached(*a)) => LentKind::Reserved,
+                FactBorrowKind::Mut => LentKind::Mut,
             };
             for key in synthetic_lenders.get(&l.loan).into_iter().flatten() {
                 if let Some(cell) = st.synthetic.get_mut(*key).filter(|cell| cell.init.has_value()) {
@@ -8272,7 +8271,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             // A lender that is no column (`*r` reborrowed through `r`,
             // `v[_]`): listed under its own name too (not a temporary).
-            if !l.lender_place.as_ref().is_some_and(|p| l.columns.contains(p)) && l.source == "borrow" {
+            if !l.lender_place.as_ref().is_some_and(|p| l.columns.contains(p)) && l.source == LoanSource::Borrow {
                 st.lent.entry(l.lender.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), holder_place: holder_place.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
             }
         }
@@ -8564,7 +8563,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     // projection. Keep that direct carrier if no other
                     // origin supplies it. A mutable origin can outlive the
                     // reference that first carried it.
-                    if carriers.is_empty() && loan.kind == "shared" && loan.current.len() == 1 {
+                    if carriers.is_empty() && loan.kind == LentKind::Shared && loan.current.len() == 1 {
                         carriers.extend(loan.current.iter().cloned());
                     }
                     // A live projection is a more precise carrier than the
@@ -8597,13 +8596,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         let mut fieldless_carriers = BTreeMap::new();
         for (name, loans) in &st.lent {
-            let exclusive = loans.iter().any(|l| matches!(l.kind, "mut" | "unique"));
-            let ids = loans.iter().filter(|l| matches!(l.kind, "mut" | "unique") == exclusive).map(|l| l.loan).collect();
+            let exclusive = loans.iter().any(|l| l.kind.is_exclusive());
+            let ids = loans.iter().filter(|l| l.kind.is_exclusive() == exclusive).map(|l| l.loan).collect();
             // A shared loan can be taken before the branch, yet only a
             // payload on some paths can use it after the join.
             let fieldless = (st.reference_types.contains_key(name))
                 .then(|| match loans.as_slice() {
-                    [loan] if loan.kind == "shared" => st.reference_carriers.get(&loan.loan),
+                    [loan] if loan.kind == LentKind::Shared => st.reference_carriers.get(&loan.loan),
                     _ => None,
                 }).flatten()
                 .and_then(|names| names.first().filter(|_| names.len() == 1))
@@ -8620,8 +8619,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         for (key, cell) in &mut st.synthetic {
             if !cell.lent.is_empty() {
-                let exclusive = cell.lent.iter().any(|l| matches!(l.kind, "mut" | "unique"));
-                let ids = cell.lent.iter().filter(|l| matches!(l.kind, "mut" | "unique") == exclusive)
+                let exclusive = cell.lent.iter().any(|l| l.kind.is_exclusive());
+                let ids = cell.lent.iter().filter(|l| l.kind.is_exclusive() == exclusive)
                     .map(|l| l.loan).collect();
                 cell.may_lend = may_skip(exits, after, &ids, imaginary, &|_, _| false);
             }
@@ -10628,7 +10627,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let exit = ev.occurrence.exit;
                 let after_item = exit.and_then(|exit| {
                     let mut items = row.facts.iter().filter_map(|item| {
-                        let Fact::Drop { path, how: "drops", .. } = &item.fact else { return None };
+                        let Fact::Drop { path, how: DropHow::Drops, .. } = &item.fact else { return None };
                         let local = item.changed_local()?;
                         (cx.names.locals.get(&local) == Some(path) && item.occurrence.exit == Some(exit)
                             && it.bindings.iter().any(|b| b.local == local)
@@ -10839,7 +10838,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         arm_boundaries,
         def_id,
         func,
-        kind: if tcx.is_closure_like(def_id) { "closure" } else { "fn" },
+        kind: if tcx.is_closure_like(def_id) { BodyKind::Closure } else { BodyKind::Fn },
         parent: tcx.is_closure_like(def_id).then(|| tcx.def_path_str(tcx.parent(def_id))),
         first_line,
         last_line,
@@ -11066,8 +11065,8 @@ pub(super) fn decl_place_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: P
 
 /// A constant reference's loan kind: `&mut` constants exist
 /// (`const BUF: &mut [u8] = &mut [];`).
-fn const_kind(ty: rustc_middle::ty::Ty<'_>) -> &'static str {
-    if matches!(ty.kind(), TyKind::Ref(_, _, m) if m.is_mut()) { "mut" } else { "shared" }
+fn const_kind(ty: rustc_middle::ty::Ty<'_>) -> FactBorrowKind {
+    if matches!(ty.kind(), TyKind::Ref(_, _, m) if m.is_mut()) { FactBorrowKind::Mut } else { FactBorrowKind::Shared }
 }
 
 /// The type of field `f` of an aggregate of kind `k` whose type is `ty`
@@ -11273,7 +11272,7 @@ mod owner_segment_tests {
                 ] {
                     let state = &split.segment_points[&point];
                     let [loan] = state.lent[lent].as_slice() else { panic!("expected one loan of {lent}") };
-                    assert_eq!(loan.kind, "mut");
+                    assert_eq!(loan.kind, LentKind::Mut);
                     assert!(!state.lent.get(free).is_some_and(|loans| !loans.is_empty()));
                     assert_eq!(state.holds[holder], [loan.loan]);
                 }
@@ -11397,7 +11396,7 @@ fn reserved_uses<'tcx>(body: &Body<'tcx>, activation: &BTreeMap<usize, Location>
             && !lhs.projection.iter().any(|p| matches!(p, ProjectionElem::Deref)))).unwrap_or_default();
         let repoint = stores.iter().copied().find(|&p| !stores.iter().any(|&o| o != p && o.dominates(p, doms)));
         let before = |at: Location| repoint.is_none_or(|p| at != p && !p.dominates(at, doms));
-        let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != "caller")
+        let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != LoanSource::Caller)
             .filter(|o| o.issue.is_some_and(|at| within(issue, act, at) && before(at))).map(|o| o.loan).collect();
         let read = in_window(&|_, rv| reads_local(rv, local)).into_iter().any(before);
         if !during.is_empty() || read || repoint.is_some() {

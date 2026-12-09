@@ -313,9 +313,9 @@ impl<'a> BodyEnds<'a> {
         continue;
       }
       let Some(m) = self.facts.loans.iter().find(|x| x.loan == id) else { continue };
-      if (name == "Caller" && m.source == "caller")
+      if (name == "Caller" && m.source == crate::facts::schema::LoanSource::Caller)
         // (A borrowed temporary's column, `Some(&String::from("x"))`.)
-        || (name == "(temporary)" && m.source == "temporary")
+        || (name == "(temporary)" && m.source == crate::facts::schema::LoanSource::Temporary)
         || root(&m.lender) == name
         // (A field lender, `&mut o.inner`, `&p.name`, or a place in it,
         // `&p.a.b` for `p.a`: the column the field has.)

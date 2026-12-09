@@ -13,7 +13,7 @@ use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
+use super::schema::{BodyKind, ColumnKind, DropHow, FactBorrowKind, LentKind, LoanSource, SegmentPoint, ReferenceType, ReferenceTarget, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,7 +73,7 @@ pub enum Why {
     Assigned { reassign: bool, maybe_had: bool, none: bool },
     /// Its old value dropped ("drops", "drops_if_init", "drops_rest",
     /// "nothing_to_drop"), on this row's path or an early exit's.
-    Dropped { local: Option<rustc_middle::mir::Local>, how: &'static str, early_exit: Option<usize>, at_reassign: bool, route: DropRoute, flag: bool, whole_flag: bool },
+    Dropped { local: Option<rustc_middle::mir::Local>, how: DropHow, early_exit: Option<usize>, at_reassign: bool, route: DropRoute, flag: bool, whole_flag: bool },
 }
 
 /// One column on one row (or one arm of a row).
@@ -248,7 +248,7 @@ pub(crate) struct DrawKey<'a> {
     parts: Option<&'a Parts>,
     absent: &'a [PlaceId],
     maybe_absent: &'a [PlaceId],
-    lent: Vec<(usize, &'static str)>,
+    lent: Vec<(usize, LentKind)>,
     reference_live: Option<bool>,
     manually_taken: Option<&'a Extraction>,
 }
@@ -717,9 +717,9 @@ pub struct StateTable {
 
 impl StateTable {
     pub fn from_facts(facts: &CrateFacts) -> StateTable {
-        let bodies = facts.bodies.iter().filter(|b| b.kind == "fn")
+        let bodies = facts.bodies.iter().filter(|b| b.kind == BodyKind::Fn)
             .map(|b| (b.def_id, body_table(b))).collect();
-        let drop_wording = facts.bodies.iter().filter(|b| b.kind == "fn")
+        let drop_wording = facts.bodies.iter().filter(|b| b.kind == BodyKind::Fn)
             .map(|b| (b.def_id, DropWording::from_body(b))).collect();
         let joins = facts.bodies.iter().filter(|b| !b.joins.is_empty())
             .map(|b| (b.def_id, body_joins(b))).collect();
@@ -1000,7 +1000,7 @@ impl StateTable {
         let mut cell = boundary.before_scope_end.get(column).and_then(|cells| cells.get(column))
             .or_else(|| boundary.before.as_ref()?.get(column))?.clone();
         let definitely_dropped = boundary.why.get(column).is_some_and(|events| events.iter().any(|(arm, why)|
-            arm.is_none() && matches!(why, Why::Dropped { local, how: "drops", early_exit: None, at_reassign: false, .. }
+            arm.is_none() && matches!(why, Why::Dropped { local, how: DropHow::Drops, early_exit: None, at_reassign: false, .. }
                 if *local == cell.local)));
         if let Some(here) = self.cell(function, column, row, row).filter(|here| !jumps && here.local == cell.local) {
             // Paths on which a block-local was never in scope can meet at
@@ -1120,7 +1120,7 @@ impl StateTable {
         let Some(body) = self.bodies.get(&function.body) else { return false };
         let Some((&next, next_row)) = body.rows.range(row + 1..).next() else { return false };
         next == body.last_line && next_row.why.get(column).is_some_and(|events| events.iter().any(|(_, why)|
-            matches!(why, Why::Dropped { how: "drops_rest", early_exit: None, at_reassign: false, .. })))
+            matches!(why, Why::Dropped { how: DropHow::DropsRest, early_exit: None, at_reassign: false, .. })))
     }
 
     /// Every loan of the body, by id.
@@ -1142,7 +1142,7 @@ impl StateTable {
     pub(crate) fn static_data(&self, function: FunctionStart, loan: usize) -> bool {
         fn go(t: &StateTable, f: FunctionStart, loan: usize, depth: usize) -> bool {
             let Some(info) = t.loan(f, loan) else { return false };
-            info.is_constant() || depth < 8 && info.kind == "shared" && !info.made_through.is_empty()
+            info.is_constant() || depth < 8 && info.kind == FactBorrowKind::Shared && !info.made_through.is_empty()
                 && info.made_through.iter().all(|&l| go(t, f, l, depth + 1))
         }
         go(self, function, loan, 0)
@@ -1152,7 +1152,7 @@ impl StateTable {
     /// Its signature boundary can precede the drawing model's first cell.
     pub(crate) fn incoming_reference_loan(&self, function: FunctionStart, local: rustc_middle::mir::Local) -> Option<&LoanInfo> {
         let mut loans = self.bodies.get(&function.body)?.loans.values()
-            .filter(|loan| loan.source == "caller" && loan.lender_local == Some(local));
+            .filter(|loan| loan.source == LoanSource::Caller && loan.lender_local == Some(local));
         let loan = loans.next()?;
         loans.next().is_none().then_some(loan)
     }
@@ -1163,7 +1163,7 @@ impl StateTable {
 
     pub fn shared_drop_holder<'a>(&self, function: FunctionStart, cell: &'a Cell) -> Option<&'a super::schema::DropLoanHolder> {
         let [loan] = cell.lent.as_slice() else { return None };
-        if loan.kind != "shared" || !self.loan(function, loan.loan).is_some_and(|loan| loan.whole.contains(&cell.place)) {
+        if loan.kind != LentKind::Shared || !self.loan(function, loan.loan).is_some_and(|loan| loan.whole.contains(&cell.place)) {
             return None;
         }
         loan.drop_holder.as_ref()
@@ -1190,7 +1190,7 @@ impl StateTable {
     /// Compare sibling exits of a single decision. A guard can commit to the
     /// same body on several edges, and a nested branch has a separate join.
     pub fn arms_disagree(&self, function: DefId, row: usize, columns: &BTreeSet<PlaceId>, sources: &[Option<SourceArm>]) -> bool {
-        type Key = (Init, Vec<(&'static str, Option<PlaceId>, BTreeSet<PlaceId>)>, Option<Parts>, BTreeSet<PlaceId>);
+        type Key = (Init, Vec<(LentKind, Option<PlaceId>, BTreeSet<PlaceId>)>, Option<Parts>, BTreeSet<PlaceId>);
         self.bodies.get(&function).is_some_and(|b| {
             let key = |c: &Cell, ends: &BTreeSet<usize>| -> Key {
                 let mut lent: Vec<_> = c.lent.iter().filter(|l| !ends.contains(&l.loan))
@@ -1453,7 +1453,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                 }
                 Fact::Init { reassign, maybe_had, from, .. } => if let Some(place) = &ev.place { add(place, Why::Assigned { reassign: *reassign, maybe_had: *maybe_had, none: from == "Option::None" }); },
                 Fact::Drop { path, how, early_exit, at_reassign, .. } if ev.drop_route != DropRoute::Unwind => if let Some(place) = &ev.place { add(place, Why::Dropped {
-                    local: ev.changed_local(), how, early_exit: *early_exit, at_reassign: *at_reassign, route: ev.drop_route, flag: b.drop_flags.contains(&ev.location) || b.drop_part_flags.contains(&(ev.location, path.clone())),
+                    local: ev.changed_local(), how: *how, early_exit: *early_exit, at_reassign: *at_reassign, route: ev.drop_route, flag: b.drop_flags.contains(&ev.location) || b.drop_part_flags.contains(&(ev.location, path.clone())),
                     whole_flag: b.drop_flags.contains(&ev.location),
                 }); },
                 Fact::Borrow { loan, .. } => {
@@ -1477,8 +1477,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let box_allocations = b.columns.iter().filter(|c| c.box_allocates).map(|c| c.place.clone()).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
     let hidden_fields = b.columns.iter().filter(|c| c.hidden_fields).map(|c| c.place.clone()).collect();
-    let parents = b.columns.iter().filter(|c| c.kind == "field").filter_map(|c| {
-        let parent = b.columns.iter().filter(|p| p.kind != "box_payload" && p.place != c.place && p.place.contains(&c.place))
+    let parents = b.columns.iter().filter(|c| c.kind == ColumnKind::Field).filter_map(|c| {
+        let parent = b.columns.iter().filter(|p| p.kind != ColumnKind::BoxPayload && p.place != c.place && p.place.contains(&c.place))
             .max_by_key(|p| p.place.projection.len())?;
         Some((c.place.clone(), parent.place.clone()))
     }).collect();
@@ -1605,7 +1605,7 @@ mod tests {
     use super::*;
     use crate::facts::schema::{Arm, BodyFacts, ColumnInfo, Ev, LoanInfo, Row, State};
 
-    fn state(cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)]) -> State {
+    fn state(cols: &[(&str, &'static str)], lent: &[(&str, usize, LentKind)]) -> State {
         let mut after = State::default();
         for (c, s) in cols {
             after.state.insert(c.to_string(), s);
@@ -1613,12 +1613,12 @@ mod tests {
             after.locals.insert(c.to_string(), Some(col(c).local));
         }
         for (c, loan, kind) in lent {
-            after.lent.entry(c.to_string()).or_default().push(Lent { loan: *loan, kind, holder: "r".into(), ..Default::default() });
+            after.lent.entry(c.to_string()).or_default().push(Lent { loan: *loan, kind: *kind, holder: "r".into(), ..Default::default() });
         }
         after
     }
 
-    fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)], facts: Vec<(Option<usize>, Fact)>) -> Row {
+    fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, LentKind)], facts: Vec<(Option<usize>, Fact)>) -> Row {
         let facts = facts.into_iter().map(|(arm, fact)| Ev { destination: None, loan_holders: BTreeSet::new(), location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: match &fact { Fact::Move { path, .. } | Fact::Init { path, .. } | Fact::Drop { path, .. } => Some(col(path).place), _ => None }, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
@@ -1631,7 +1631,7 @@ mod tests {
             "p.other" => (2, vec![Field(2)]), "q" => (3, vec![]), _ => panic!("unregistered test column {name}"),
         };
         let place = PlaceId { local: Local::from_usize(local), projection };
-        ColumnInfo { local: place.local, place, name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: if name.contains('.') { "field" } else { "var" }, copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, box_allocates: false, array_len: None, hidden_fields: false }
+        ColumnInfo { local: place.local, place, name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: if name.contains('.') { ColumnKind::Field } else { ColumnKind::Var }, copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, box_allocates: false, array_len: None, hidden_fields: false }
     }
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
@@ -1687,7 +1687,7 @@ mod tests {
             take_calls: BTreeSet::new(),
             skipped_closure_returns: Default::default(),
             func: func.into(),
-            kind: "fn",
+            kind: BodyKind::Fn,
             parent: None,
             first_line: first,
             last_line: first + 9,
@@ -1735,7 +1735,7 @@ mod tests {
                 holds_ref_slot: false,
                 part_of: BTreeSet::new(),
                 runs: true,
-                kind: "shared",
+                kind: FactBorrowKind::Shared,
                 two_phase: false,
                 reserved_uses: None,
                 reserved_repoint: None,
@@ -1746,7 +1746,7 @@ mod tests {
                 to_call: None,
                 in_macro: None,
                 end_lines: vec![5],
-                source: "borrow",
+                source: LoanSource::Borrow,
                 made_through: Vec::new(),
                 direct_locals: BTreeSet::new(),
                 direct_holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
@@ -1791,12 +1791,12 @@ mod tests {
         ];
         body("main", 1, &["s", "p", "p.a"], vec![
             row(2, &[("s", "own")], &[], vec![(None, Fact::Init { path: "s".into(), from: "<value>".into(), reassign: false, maybe_had: false })]),
-            row(3, &[("s", "own")], &[("s", 0, "shared")], vec![(None, Fact::Borrow { loan: 0, lender: "s".into(), kind: "shared", holder: "r".into() })]),
+            row(3, &[("s", "own")], &[("s", 0, LentKind::Shared)], vec![(None, Fact::Borrow { loan: 0, lender: "s".into(), kind: FactBorrowKind::Shared, holder: "r".into() })]),
             row(5, &[("s", "own")], &[], vec![(None, Fact::BorrowEnd { loan: 0, lender: "s".into(), holder: "r".into(), why: "no further use".into(), to_line: 6, to_col: 5 })]),
             row(6, &[("s", "own"), ("p", "partly"), ("p.a", "moved")], &[], vec![(None, Fact::Move { path: "p.a".into(), to: "x".into(), in_macro: None })]),
             one_line,
             // `}`: s dropped, out of scope (a state without it).
-            row(10, &[("q", "own")], &[], vec![(None, Fact::Drop { path: "s".into(), how: "drops", at_reassign: false, early_exit: None, also_on_exits: Vec::new() })]),
+            row(10, &[("q", "own")], &[], vec![(None, Fact::Drop { path: "s".into(), how: DropHow::Drops, at_reassign: false, early_exit: None, also_on_exits: Vec::new() })]),
         ])
     }
 
@@ -1810,7 +1810,7 @@ mod tests {
     fn a_drop_on_one_arm_does_not_initialize_the_incoming_column() {
         let local = col("s").local;
         let mut boundary = row(4, &[], &[], vec![(Some(0), Fact::Drop {
-            path: "s".into(), how: "drops", at_reassign: false, early_exit: None, also_on_exits: Vec::new(),
+            path: "s".into(), how: DropHow::Drops, at_reassign: false, early_exit: None, also_on_exits: Vec::new(),
         })]);
         boundary.facts[0].place = Some(PlaceId::local(local));
         let mut before = state(&[("s", "maybe")], &[]);

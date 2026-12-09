@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::svg_generator::svg_frontend::templates::*;
 use crate::svg_generator::svg_frontend::themes::theme_css;
 use log::info;
-use crate::svg_generator::hover_messages::finish_tooltips;
 
 #[derive(Serialize)]
 struct SvgData {
@@ -2534,14 +2533,13 @@ pub fn render_svg(
         .unwrap();
 
     // A column of a variable of the same name as another in a separate
-    // scope is named with marks the output doesn't show (#598). Prose in
-    // tooltips may quote `&&` / `<` (#1049): make every attribute value
-    // valid XML before the SVG leaves the plugin (`finish_tooltips` also
-    // checks, CR39, that no mark or control character is left).
+    // scope is named with marks the output doesn't show (#598). Tooltips are
+    // already serialized and XML-escaped by `statement::serialize_*` when each
+    // SVG element is built.
     use crate::expr_visitor_utils::display_text;
     (
-        finish_tooltips(&display_text(&final_code_svg_content)),
-        finish_tooltips(&display_text(&final_timeline_svg_content)),
+        display_text(&final_code_svg_content),
+        display_text(&final_timeline_svg_content),
         svg_data.height,
     )
 }

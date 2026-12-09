@@ -32,11 +32,11 @@ fn feasible(body: &Body<'_>, edge: SwitchEdge) -> bool {
   value.is_none_or(|v| targets.target_for_value(u128::from(v)) == edge.successor)
 }
 
-pub(super) fn borrow_kind(kind: &str) -> Option<&'static str> {
+pub(super) fn borrow_kind(kind: crate::facts::schema::FactBorrowKind) -> Option<&'static str> {
   match kind {
-    "mut" => Some("mutable"),
-    "shared" => Some("shared"),
-    _ => None,
+    crate::facts::schema::FactBorrowKind::Mut => Some("mutable"),
+    crate::facts::schema::FactBorrowKind::Shared => Some("shared"),
+    crate::facts::schema::FactBorrowKind::Unique => None,
   }
 }
 

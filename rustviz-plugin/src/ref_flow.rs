@@ -1115,7 +1115,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       ExprKind::Call(..) | ExprKind::MethodCall(..) => self.call_borrow_is_mut(e),
       ExprKind::Closure(closure) => self.closure_ref_captures(closure.def_id).iter().any(|(_, m)| *m),
       ExprKind::Array(..) | ExprKind::Repeat(..) | ExprKind::Tup(..) | ExprKind::Struct(..) =>
-        self.aggregate_borrows(e).is_some_and(|bs| bs.iter().any(|b| b.loan.kind == "mut")),
+        self.aggregate_borrows(e).is_some_and(|bs| bs.iter().any(|b| b.loan.kind == crate::facts::schema::FactBorrowKind::Mut)),
       ExprKind::Block(b, _) => b.expr.is_some_and(|x| self.value_borrow_is_mut(x)),
       ExprKind::DropTemps(inner) => self.value_borrow_is_mut(inner),
       _ => false,
@@ -1173,7 +1173,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       return (out, is_mut);
     }
     if let Some(operands) = self.aggregate_borrows(init) {
-      let all_mut = !operands.is_empty() && operands.iter().all(|b| b.loan.kind == "mut");
+      let all_mut = !operands.is_empty() && operands.iter().all(|b| b.loan.kind == crate::facts::schema::FactBorrowKind::Mut);
       let mut lenders = Vec::new();
       for b in operands {
         if !lenders.contains(&b.lender) { lenders.push(b.lender); }
@@ -1183,7 +1183,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     match init.kind {
       ExprKind::Call(..) | ExprKind::MethodCall(..) => {
         if let Some(loans) = self.enum_call_borrows(init) {
-          let mutable = !loans.is_empty() && loans.iter().all(|operand| operand.loan.kind == "mut");
+          let mutable = !loans.is_empty() && loans.iter().all(|operand| operand.loan.kind == crate::facts::schema::FactBorrowKind::Mut);
           let mut lenders = Vec::new();
           for operand in loans {
             if !lenders.contains(&operand.lender) { lenders.push(operand.lender); }
@@ -1309,7 +1309,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut out = Vec::new();
     for operand in ids {
       let Some(loan) = facts.loans.iter().find(|l| l.loan == operand.loan) else { continue };
-      let lender = if loan.source == "temporary" {
+      let lender = if loan.source == crate::facts::schema::LoanSource::Temporary {
         let Some(at) = loan.issue else { continue };
         let span = self.mir_body.source_info(at).span.with_parent(None);
         #[expect(clippy::disallowed_methods, reason = "only the unique column with this compiler span is used")]
@@ -1317,7 +1317,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let Some((_, temp)) = temps.next() else { continue };
         if temps.next().is_some() { continue; }
         ResourceTy::Value(temp.clone())
-      } else if loan.source == "caller" {
+      } else if loan.source == crate::facts::schema::LoanSource::Caller {
         // No user variable lent the data that a moved &mut parameter points to.
         let Some(r) = loan.first_direct_holder().and_then(|p| self.raps.place(p.local, &facts.column(p)?.name)) else { continue };
         if r.rap.is_mutref() { ResourceTy::Caller } else { ResourceTy::Value(r.rap.clone()) }
@@ -1359,7 +1359,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     let mut kinds = Vec::new();
     for b in borrows {
-      let kind = (b.lender, b.loan.kind == "mut");
+      let kind = (b.lender, b.loan.kind == crate::facts::schema::FactBorrowKind::Mut);
       if !kinds.contains(&kind) { kinds.push(kind); }
     }
     kinds

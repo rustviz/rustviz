@@ -169,7 +169,7 @@ fn deref_lender_releases_on_the_reference_column() {
 #[test]
 fn caller_lender_has_only_a_holder_mark_on_each_edge() {
   check("caller_lender", |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.source == "caller").unwrap();
+    let info = facts.loans.iter().find(|loan| loan.source == crate::facts::schema::LoanSource::Caller).unwrap();
     assert!(visitor.release_owners.releases(info.loan), "the caller loan uses Releases");
     let ends: Vec<_> = visitor.reference_effects.ends(info.loan).filter(|end| end.release).collect();
     assert_eq!(ends.len(), 2, "the skipped arm and the call return each end the loan");
@@ -382,7 +382,7 @@ fn call_result_reference_is_an_outer_holder() {
   // ends it at the else arm's print and at the then arm's start (rustc
   // rejects `downgrade(&mut s)` before x2's last use on the else path).
   fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/downgrade_ends_1414.rs"), "in_arm", |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.lender == "s" && loan.kind == "shared").unwrap();
+    let info = facts.loans.iter().find(|loan| loan.lender == "s" && loan.kind == crate::facts::schema::FactBorrowKind::Shared).unwrap();
     assert!(outer_class(visitor, info.loan).is_some(), "x2 holds the loan by the holds dataflow");
   });
 }
@@ -392,7 +392,7 @@ fn untracked_reborrow_field_is_an_outer_holder() {
   // `h = Holder { r: q }` copies q's reference into h.r through an untracked
   // shared reborrow `&*q`; h.r's place still holds s's loan at each end.
   fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_1935_field_alternatives.rs"), "run", |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.lender == "s" && loan.source == "borrow").unwrap();
+    let info = facts.loans.iter().find(|loan| loan.lender == "s" && loan.source == crate::facts::schema::LoanSource::Borrow).unwrap();
     assert!(outer_class(visitor, info.loan).is_some());
     assert!(visitor.reference_effects.ends(info.loan).filter(|end| end.release)
       .any(|end| end.fact.end_places.iter().any(|place| place.name == "h.r")), "h.r is named at an end");
@@ -405,7 +405,7 @@ fn copied_caller_loan_gives_back_to_the_parameter() {
   // x holds a copy of the parameter's reference; its last use gives the
   // borrow back to s's column, which the walk drew lending to x.
   fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_facts_review_1854.rs"), "pattern_copy", |visitor, facts| {
-    let info = facts.loans.iter().find(|loan| loan.source == "caller").unwrap();
+    let info = facts.loans.iter().find(|loan| loan.source == crate::facts::schema::LoanSource::Caller).unwrap();
     assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Caller));
     let back = visitor.reference_effects.ends(info.loan).filter(|end| end.release).any(|end|
       marks(visitor, end.fact.occurrence).iter().any(|(_, e, _)| matches!(e,

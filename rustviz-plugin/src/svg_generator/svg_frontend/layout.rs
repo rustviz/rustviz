@@ -341,13 +341,15 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
         .at(format!("{branch} {arm} {run_index} {index}"));
 
     // Visible lines per segment.
+    let seg_titles: Vec<String> = classified.iter().map(|(_, _, seg)| super::statement::serialize_raw(&seg.title)).collect();
     for (i, (style, dashed, seg)) in classified.iter().enumerate() {
         let svg = &mut lines[chunk_of[i]];
         let dasharray = if *dashed { "4 4" } else { "none" };
+        let title = &seg_titles[i];
         match style {
             OwnerLine::Solid => svg.push_str(&format!(
                 "            <line data-hash=\"{}\" class=\"solid tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
-                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, seg.title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
+                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
             )),
             OwnerLine::Hollow => {
                 let perp = perp_unit(seg.p1, seg.p2);
@@ -356,7 +358,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
                     let oy = perp.1 * sign * BRANCH_HALF_W;
                     svg.push_str(&format!(
                         "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
-                        hash, seg.p1.0 + ox, seg.p1.1 + oy, seg.p2.0 + ox, seg.p2.1 + oy, seg.title, seg_rv(seg, i).part(part).attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
+                        hash, seg.p1.0 + ox, seg.p1.1 + oy, seg.p2.0 + ox, seg.p2.1 + oy, title, seg_rv(seg, i).part(part).attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
                     ));
                 }
             }
@@ -364,7 +366,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
             // takes the hover.
             OwnerLine::Dotted => svg.push_str(&format!(
                 "            <line data-hash=\"{}\" class=\"lent tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{}/>\n",
-                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, seg.title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance,
+                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance,
             )),
             OwnerLine::Empty => {} // unreachable: filtered before push
         }
@@ -428,7 +430,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
             {
                 // The connector underlines nothing (#843).
                 let bevel_title = prev_seg.inactive_arm.as_deref()
-                    .map_or_else(|| prev_seg.title.clone(), hover_messages::state_inactive_arm_unlit);
+                    .map_or_else(|| seg_titles[wi].clone(), |arm| super::statement::serialize_raw(&hover_messages::state_inactive_arm_unlit(arm)));
                 svg.push_str(&format!(
                     "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{} data-underline=\"none\" style=\"stroke-dasharray: {};\"/>\n",
                     hash, prev_off.0, prev_off.1, curr_off.0, curr_off.1, bevel_title,
@@ -475,9 +477,10 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
             .collect::<Vec<_>>()
             .join(" ");
         let underline = underline_attr(seg, own_y, split_row, rows);
+        let poly_title = super::statement::serialize_raw(&seg.title);
         svg.push_str(&format!(
             "            <polygon data-hash=\"{}\" class=\"tooltip-trigger\" points=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
-            hash, pts_str, seg.title, seg_rv(seg, si).attrs(), underline + &seg.provenance,
+            hash, pts_str, poly_title, seg_rv(seg, si).attrs(), underline + &seg.provenance,
         ));
     }
 
@@ -556,6 +559,7 @@ pub(crate) const STOP_BAR_HALF_W: f64 = 6.0;
 /// reaches the join. Its hover polygon covers the bar's rows
 /// (`STOP_BAR_HOVER_HALF_H`).
 pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &str) -> String {
+    let title = super::statement::serialize_raw(title);
     let rv = Rv::new(rv_attrs::STOP_BAR).var_for(hash, name).row(row).at(format!("stop {x} {y}")).identity(identity);
     format!(
         "            <line data-hash=\"{hash}\" class=\"tooltip-trigger\" x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"stroke-width: 3px; stroke-linecap: round;\"/>\n            <polygon data-hash=\"{hash}\" class=\"tooltip-trigger\" points=\"{},{} {},{} {},{} {},{}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
@@ -620,7 +624,7 @@ pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) ->
         v: y2 - y1 - 2 * dy,
         dx,
         dy,
-        title,
+        title: super::statement::serialize_raw(&title),
         rv: format!("{} data-rv-reference-span=\"{y1}:{y2}\"",
             Rv::new(rv_attrs::BRACKET).state(state).var_for(hash, name).rows(start, end).identity(identity).attrs()),
     };

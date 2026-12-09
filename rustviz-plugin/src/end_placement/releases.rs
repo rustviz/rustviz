@@ -149,7 +149,7 @@ impl<'a> ExprVisitor<'a, '_> {
   ) -> Option<String> {
     let facts = self.body_facts?;
     let [id] = loans else { return None };
-    let child = facts.loans.iter().find(|loan| loan.loan == *id && loan.kind == "shared")?;
+    let child = facts.loans.iter().find(|loan| loan.loan == *id && loan.kind == crate::facts::schema::FactBorrowKind::Shared)?;
     let local = child.lender_local?;
     let through = self.raps.place(local, facts.bindings.locals.get(&local)?)?;
     let [parent] = child.made_through.as_slice() else { return None };
@@ -160,7 +160,7 @@ impl<'a> ExprVisitor<'a, '_> {
     });
     let parent_returns = child_ends_at_repoint
         && self.release_owners.get(*parent) == super::Owner::Releases(ReleaseClass::Repoint)
-        && facts.loans.iter().find(|loan| loan.loan == *parent && loan.kind == "mut")
+        && facts.loans.iter().find(|loan| loan.loan == *parent && loan.kind == crate::facts::schema::FactBorrowKind::Mut)
           .and_then(|loan| self.release_lender(facts, loan)).as_ref() == Some(lender)
         && self.reference_effects.ends(*parent).any(|parent_end| parent_end.release
           && self.reference_effects.ends(*id).any(|child_end| child_end.release
@@ -205,7 +205,7 @@ impl<'a> ExprVisitor<'a, '_> {
       // A mutable caller slot and a reborrow held in a projected slot can
       // end together. Keep them under legacy placement until that holder
       // can share the occurrence-bound return that restores access.
-      if widened && loan.source == "caller" && loan.kind == "mut" && facts.loans.iter().any(|child|
+      if widened && loan.source == crate::facts::schema::LoanSource::Caller && loan.kind == crate::facts::schema::FactBorrowKind::Mut && facts.loans.iter().any(|child|
         child.lender_local == loan.lender_local && child.made_through.contains(&loan.loan)
           && !self.release_owners.releases(child.loan)
           && self.reference_effects.ends(child.loan).any(|end|
@@ -313,12 +313,12 @@ impl<'a> ExprVisitor<'a, '_> {
         // reborrow child ending here gives its own loan back.
         // The parameter's own region holds its caller loan everywhere, so
         // the other holder is the column the loan reached.
-        let is_param = |slot: &PlaceId| loan.source == "caller" && slot.projection.is_empty()
+        let is_param = |slot: &PlaceId| loan.source == crate::facts::schema::LoanSource::Caller && slot.projection.is_empty()
           && loan.lender_local == Some(slot.local);
         let other_holder = holders.iter().any(|(slot, (evidence, _))| *evidence != HolderEvidence::Caller && !is_param(slot));
         // A shared parameter (`&T`) is `Copy` and stays initialized; a
         // `&mut` one only reaches another holder by a move or a reborrow.
-        let back = (loan.source == "caller" && loan.kind == "shared").then(|| loan.lender_local
+        let back = (loan.source == crate::facts::schema::LoanSource::Caller && loan.kind == crate::facts::schema::FactBorrowKind::Shared).then(|| loan.lender_local
             .and_then(|param| Some(&self.raps.place(param, facts.bindings.locals.get(&param)?)?.rap))
             .filter(|rap| rap.is_ref()).map(|rap| ResourceTy::Deref(rap.clone()))).flatten();
         // A reborrow made through the parameter itself that ends here gives
@@ -430,7 +430,7 @@ impl<'a> ExprVisitor<'a, '_> {
             *step == ProjectionElem::Deref && base.ty(self.mir_body, self.tcx).ty.is_ref())?;
           // A deeper reborrow can also depend on the caller's loan. Its
           // source is a child slot, while this mark ends the parent's slot.
-          if !base.projection.is_empty() || if parent.source == "caller" {
+          if !base.projection.is_empty() || if parent.source == crate::facts::schema::LoanSource::Caller {
             parent.lender_local != Some(base.local)
           } else {
             !parent.direct_locals.contains(&base.local)
@@ -535,7 +535,7 @@ impl<'a> ExprVisitor<'a, '_> {
   }
 
   pub(super) fn release_lender(&self, facts: &BodyFacts, loan: &LoanInfo) -> Option<ResourceTy> {
-    if loan.source == "caller" {
+    if loan.source == crate::facts::schema::LoanSource::Caller {
       return Some(ResourceTy::Caller);
     }
     let local = loan.lender_local?;
@@ -613,7 +613,7 @@ impl<'a> ExprVisitor<'a, '_> {
         for operand in &receiver.loans {
           if !operand.signature_tied || !receiver.stored_arguments.contains(&operand.argument) { continue; }
           let Some(loan) = facts.loans.iter().find(|loan| loan.loan == operand.loan) else { continue };
-          let caller_operand = loan.source == "caller" && matches!(to, ResourceTy::Value(rap)
+          let caller_operand = loan.source == crate::facts::schema::LoanSource::Caller && matches!(to, ResourceTy::Value(rap)
             if rap.ref_local().is_some() && rap.ref_local() == loan.lender_local);
           if (lender_matches(loan) || caller_operand) && self.reference_effects.ends(operand.loan).any(|end|
             end.release && normal_call_return(self.mir_body, end.fact.occurrence) && end.fact.occurrence.at == call.location)
@@ -798,7 +798,7 @@ impl<'a> ExprVisitor<'a, '_> {
               && end.fact.end_places.iter().any(|place| transient_place(place) == *slot)
               && self.normal_fork_site(facts, &switches, end.row, end.fact, to_line).0.path == site.path
           }) else { continue };
-          let Some(info) = facts.loans.iter().find(|info| info.loan == loan && info.kind == "shared") else { continue };
+          let Some(info) = facts.loans.iter().find(|info| info.loan == loan && info.kind == crate::facts::schema::FactBorrowKind::Shared) else { continue };
           let lender = self.release_lender(facts, info).filter(|to| to.extract_rap().is_some_and(|to|
             to != rap && !to.is_ref() && self.column_on_release_leg(site, to)
               && self.release_endpoint_in_scope(facts, end, to)));
@@ -918,7 +918,7 @@ impl<'a> ExprVisitor<'a, '_> {
         }
       }
       let caller = match ends.as_slice() {
-        [end] if end.release => facts.loans.iter().find(|loan| loan.loan == end.loan && loan.source == "caller"),
+        [end] if end.release => facts.loans.iter().find(|loan| loan.loan == end.loan && loan.source == crate::facts::schema::LoanSource::Caller),
         _ => None,
       };
       let mut title = self.holder_title(facts, &slot, &rap, &ends);
@@ -936,7 +936,7 @@ impl<'a> ExprVisitor<'a, '_> {
       let from = ResourceTy::Value(rap.clone());
       let event = if let Some(caller) = caller {
         let to = ResourceTy::Caller;
-        if self.drawn_borrow_kind(&rap).unwrap_or(caller.kind == "mut") {
+        if self.drawn_borrow_kind(&rap).unwrap_or(caller.kind == crate::facts::schema::FactBorrowKind::Mut) {
           ExternalEvent::MutableDie { id, slot: id, from, to, static_lender: None,
             still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() }
         } else {
@@ -1040,7 +1040,7 @@ impl<'a> ExprVisitor<'a, '_> {
       // a value holder (`Some(r)`) returns the kind its column was drawn
       // borrowing.
       let mutable = holder.filter(|(rap, _)| !rap.is_ref()).and_then(|(rap, _)| self.drawn_borrow_kind(rap))
-        .unwrap_or(matches!(info.kind, "mut" | "unique"));
+        .unwrap_or(info.kind.is_exclusive());
       let event = if mutable {
         ExternalEvent::MutableDie { id, slot: id, from, to, static_lender: None,
           still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new() }
@@ -1120,7 +1120,7 @@ impl<'a> ExprVisitor<'a, '_> {
     holder: Option<(&ResourceAccessPoint, bool)>, rule: ReleaseRule,
   ) {
     let Some(kind) = loan_kind_word(loan) else { return };
-    let caller_back = matches!(to, ResourceTy::Deref(rap) if loan.source == "caller" && rap.ref_local() == loan.lender_local)
+    let caller_back = matches!(to, ResourceTy::Deref(rap) if loan.source == crate::facts::schema::LoanSource::Caller && rap.ref_local() == loan.lender_local)
       .then(|| format!("what {} points to", styled_name_html(to.extract_rap().map_or("", |rap| rap.name()))));
     let place = if caller_back.is_some() { caller_back } else if rule == ReleaseRule::Reborrow {
       self.fork_lender(loan).or_else(|| {
@@ -1211,7 +1211,7 @@ impl<'a> ExprVisitor<'a, '_> {
     // `&self`) never ends in this body: the caller keeps it borrowed while
     // it uses the result, on every path. The parameter only stops being
     // used here.
-    let tied = || facts.loans.iter().any(|loan| loan.loan == end.loan && loan.source == "caller")
+    let tied = || facts.loans.iter().any(|loan| loan.loan == end.loan && loan.source == crate::facts::schema::LoanSource::Caller)
       && self.slot_tied_to_result(slot);
     if end.release && rap.is_ref() && ends.len() == 1 && tied() {
       let value = if rap.is_mutref() { "its mutable reference" } else { "its shared reference" };
@@ -1294,10 +1294,10 @@ impl<'a> ExprVisitor<'a, '_> {
   /// it was made through carry the same restriction and are not others.
   fn co_holders(&self, info: &LoanInfo, end: Boundary<'_>) -> Vec<String> {
     let body = self.mir_body;
-    let (Some(facts), Some(lender), "shared") = (self.body_facts, info.lender_local, info.kind) else { return Vec::new() };
+    let (Some(facts), Some(lender), crate::facts::schema::FactBorrowKind::Shared) = (self.body_facts, info.lender_local, info.kind) else { return Vec::new() };
     let at = end.fact.occurrence.at;
     let mut names = Vec::new();
-    for other in facts.loans.iter().filter(|other| other.loan != info.loan && other.kind == "shared"
+    for other in facts.loans.iter().filter(|other| other.loan != info.loan && other.kind == crate::facts::schema::FactBorrowKind::Shared
       && other.lender_local == Some(lender) && other.lender == info.lender
       && !other.made_through.contains(&info.loan) && !info.made_through.contains(&other.loan))
     {

@@ -420,7 +420,7 @@ fn pending_dot_rv(dot: &PendingDot) -> String {
 
 /// `raised`: an arrow's head lands on the dot (`DotLayer::incoming`).
 fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool) -> String {
-    let title = pending_dot_title(dot);
+    let title = super::statement::serialize_raw(&pending_dot_title(dot));
     let (cx, cy) = (dot.x, dot.y);
     let rv = pending_dot_rv(dot);
     if !dot.event {
@@ -446,7 +446,7 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool) -> 
 
 /// A dot the model painter drew, with no call icon on it.
 fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
-    let (hash, x, y, title, rv) = (glyph.hash, glyph.x, glyph.y, glyph.title.clone(), glyph.rv.clone());
+    let (hash, x, y, title, rv) = (glyph.hash, glyph.x, glyph.y, super::statement::serialize_raw(&glyph.title), glyph.rv.clone());
     if glyph.drop {
         let data = DropDotData {
             hash, dot_x: x, dot_y: y, title,
@@ -467,7 +467,7 @@ fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
 /// still the dot's (rv3 merged the two texts into one target).
 fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool) -> String {
     let y = if raised || glyph.drop { glyph.y - 14 } else { glyph.y };
-    let data = FunctionDotData { hash: call.hash, x: glyph.x, y, title: pending_dot_title(call) };
+    let data = FunctionDotData { hash: call.hash, x: glyph.x, y, title: super::statement::serialize_raw(&pending_dot_title(call)) };
     let hit = if y == glyph.y { " pointer-events=\"visibleStroke\"" } else { "" };
     registry.render("function_dot_template", &WithRv { data: &data, rv: pending_dot_rv(call) + hit }).unwrap()
 }
@@ -733,8 +733,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
         output_string.push_str(&registry.render("struct_template", &output_data).unwrap());
     }
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING panel done"); }
-    // D20: every tooltip's notes as separate sentences, at one join.
-    (titles::sentence_tooltips(&output_string), width, bottom as i32)
+    (output_string, width, bottom as i32)
 }
 
 fn prepare_registry(registry: &mut Handlebars) {
@@ -1092,7 +1091,7 @@ fn render_labels_string(
             y_val,
             hash: hash.to_string(),
             name: column_data.name.clone(),
-            title: column_data.title.clone(),
+            title: super::statement::serialize_raw(&column_data.title),
             rv: Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name).attrs(),
         };
 
@@ -1191,7 +1190,7 @@ thread_local! {
     static ARROW_CALL_STORE_NOTES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// D43: what the logo of a given arrow out of a call says of the calls
     /// whose results went into that call (no arrow is drawn between calls).
-    static ARROW_LOGO_NOTES: std::cell::RefCell<BTreeMap<usize, Vec<String>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    static ARROW_LOGO_NOTES: std::cell::RefCell<BTreeMap<usize, Vec<super::statement::LogoNote>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Loan id(s) of each given release arrow (`Arrow::Release`), read beside
     /// `state_table.end_loans` in `render_arrow`.
     static ARROW_LOANS: std::cell::RefCell<BTreeMap<usize, Vec<usize>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -1276,7 +1275,7 @@ pub(super) fn call_into_call_title(from: &crate::svg_generator::data::Function, 
 }
 
 /// D43: the logo notes of the next `render_given_arrows`.
-pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<String>>) {
+pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<super::statement::LogoNote>>) {
     ARROW_LOGO_NOTES.with(|t| *t.borrow_mut() = notes);
 }
 
@@ -1287,8 +1286,14 @@ pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<String>>) {
 /// D58.1: so is one about a function that draws nothing, "Inside `f`: …".)
 fn with_logo_notes(title: String, id: usize) -> String {
     match ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned()) {
-        Some(notes) if notes.first().is_some_and(|n| single::off_row_note(n)) => format!("{title}. {}", notes.join(". ")),
-        Some(notes) if !notes.is_empty() => format!("{title}: {}", notes.join(". ")),
+        Some(notes) if notes.first().is_some_and(|n| n.off_row) => {
+            let joined: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
+            format!("{title}. {}", joined.join(". "))
+        }
+        Some(notes) if !notes.is_empty() => {
+            let joined: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
+            format!("{title}: {}", joined.join(". "))
+        }
         _ => title,
     }
 }
@@ -1790,7 +1795,7 @@ fn render_hopping_arrow(
             \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
             \x20       </g>\n",
         v1.0, v1.1, v2.0, v2.1, v3.0, v3.1,
-        title = title, d = d, rv = rv,
+        title = super::statement::serialize_raw(title), d = d, rv = rv,
     ), pieces, vec![v1, v2, v3], arcs))
 }
 
@@ -3329,7 +3334,7 @@ fn render_generic_arrow(
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
 
-            let logo = with_logo_notes(hover_messages::function_logo_title(from_function), id);
+            let logo = super::statement::serialize_raw(&with_logo_notes(hover_messages::function_logo_title(from_function), id));
             let function_data = FunctionLogoData {
                 x: logo_x,
                 y: y2 + 5,
@@ -3385,7 +3390,7 @@ fn render_generic_arrow(
                 for note in notes {
                     if !title.ends_with('.') { title.push('.'); }
                     title.push(' ');
-                    title.push_str(&note);
+                    title.push_str(&note.text);
                 }
             }
             if let Some(checked) = unreachable {
@@ -3447,7 +3452,7 @@ fn render_generic_arrow(
                 x: logo_x,
                 y: y1 + 5,
                 hash: to_function.hash.to_owned() as u64,
-                title: with_logo_notes(styled_fn_name, id),
+                title: super::statement::serialize_raw(&with_logo_notes(styled_fn_name, id)),
                 rv: Rv::new(rv_attrs::FN).event(event_name)
                     .var_party(from_variable).to(&to_function.name).row(*line_number)
                     .identity(&arrow_identity(id)).attrs(),
@@ -3564,7 +3569,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
             bot_v1.0, bot_v1.1, bot_v2.0, bot_v2.1, bot_v3.0, bot_v3.1,
-            title = title,
+            title = super::statement::serialize_raw(&title),
             rv = rv,
             polyline_pts = polyline_pts,
         );
@@ -3635,12 +3640,13 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
             bend_x - 6.0, head_end_y, bend_x, head_end_y - tip, bend_x + 6.0, head_end_y,
+            title = super::statement::serialize_raw(&title),
         );
         let logo = FunctionLogoData {
             x: logo_x as i64,
             y: y as i64 + 5,
             hash: f.hash as u64,
-            title: with_logo_notes(hover_messages::function_logo_title(f), id),
+            title: super::statement::serialize_raw(&with_logo_notes(hover_messages::function_logo_title(f), id)),
             rv: Rv::new(rv_attrs::FN).event(ev).var(&f.name).to("caller").row(*line_number)
                 .identity(&arrow_identity(id)).attrs(),
         };
@@ -3759,7 +3765,7 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
             head_v1.0, head_v1.1, head_v2.0, head_v2.1, head_v3.0, head_v3.1,
-            title = title,
+            title = super::statement::serialize_raw(&title),
             rv = rv,
             polyline_pts = polyline_pts,
         );
@@ -4166,7 +4172,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
                         \x20           <path class=\"arrow-shaft\" stroke-width=\"5px\" d=\"{d}\" style=\"fill: none;\"/>\n\
                         \x20           <polygon points=\"{head}\" class=\"arrow-head\"/>\n\
                         \x20       </g>\n",
-                    title = data.title, rv = data.rv, d = d, head = data.head_points,
+                    title = super::statement::serialize_raw(&data.title), rv = data.rv, d = d, head = data.head_points,
                 );
                 file_arrow(rendered, from, output, resource_owners_layout);
                 return;
@@ -4189,6 +4195,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
 
         // (A probe reads what was captured, not the SVG.)
         if !dots.lanes.probing {
+            data.title = super::statement::serialize_raw(&data.title);
             file_arrow(registry.render("arrow_template", &data).unwrap(), from, output, resource_owners_layout);
         }
     }
@@ -5427,6 +5434,7 @@ fn append_line(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     registry: &Handlebars
 ) -> bool {
+    data.title = super::statement::serialize_raw(&data.title);
     let line = match rap {
         ResourceAccessPoint::Function(_) => return false, // Don't do anything
         ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => create_owner_line_string(rap, state, data, registry),

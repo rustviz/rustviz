@@ -84,7 +84,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           if pattern_source.is_none() && !end.fact.end_places.is_empty() { continue; }
           let usable = facts.usable_after_release.contains(&end.key());
           if !usable && pattern_source.is_none() { continue; }
-          let Some(info) = facts.loans.iter().find(|loan| loan.loan == parent && loan.kind == "mut") else { continue };
+          let Some(info) = facts.loans.iter().find(|loan| loan.loan == parent && loan.kind == crate::facts::schema::FactBorrowKind::Mut) else { continue };
           let Some(to @ ResourceTy::Value(_)) = self.release_lender(facts, info) else { continue };
           let Some(lender) = to.extract_rap().filter(|rap| !rap.is_ref()
             && self.release_endpoint_in_scope(facts, end, rap)) else { continue };

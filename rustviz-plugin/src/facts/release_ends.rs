@@ -871,7 +871,7 @@ pub(super) fn resolve<'tcx>(
     // reference earlier in the end's block and never read after (`x1` of
     // `[x1, rest @ ..] => {}`, beside `rest`, whose store the end follows):
     // a holder too, whose borrow ends here unused.
-    let unused_coholders: Vec<EndPlace> = if matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != "caller"
+    let unused_coholders: Vec<EndPlace> = if matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != LoanSource::Caller
         && ev.occurrence.successor == Some(at.successor_within_block()) {
         info.holders.iter().filter(|p| p.projection.is_empty()).filter_map(|slot| {
             let local = slot.local;
@@ -981,7 +981,7 @@ pub(super) fn resolve<'tcx>(
                 let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
                 values.complete().is_some_and(|values| !values.is_empty() && values.iter().all(|v| {
                     matches!(&v.origin, crate::facts::flow::Origin::Borrow { at: issued, mutable, referent }
-                        if matches!(info.kind, "mut" | "shared") && *mutable == (info.kind == "mut")
+                        if matches!(info.kind, FactBorrowKind::Mut | FactBorrowKind::Shared) && *mutable == (info.kind == FactBorrowKind::Mut)
                             && (ending_issues.contains(issued) || v.through.iter().any(|at| ending_issues.contains(at)))
                             && matches!(&**referent, crate::facts::flow::Origin::Place(p) if *p == borrowed))
                 }))
@@ -998,7 +998,7 @@ pub(super) fn resolve<'tcx>(
         let dominators = body.basic_blocks.dominators();
         let before_loc = |a: Location, b: Location| a.block == b.block && a.statement_index < b.statement_index
             || a.block != b.block && dominators.dominates(a.block, b.block);
-        let repointed_away = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != "caller" && last.is_some_and(|read| facts.rows.iter().flat_map(|r| &r.facts)
+        let repointed_away = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != LoanSource::Caller && last.is_some_and(|read| facts.rows.iter().flat_map(|r| &r.facts)
             .any(|e| matches!(&e.fact, Fact::Repoint { holder, old, new, .. }
                 if *holder == place.name && old.contains(&loan) && !new.contains(&loan))
                 && before_loc(e.occurrence.at, read) && before_loc(e.occurrence.at, at)));
@@ -1065,7 +1065,7 @@ pub(super) fn resolve<'tcx>(
     // outlives every point of the body, so where the parameter (or what
     // carries the loan) stops using it, the caller's value stays
     // borrowed. That is the holder stopping, not the loan ending.
-    let caller_loan = info.source == "caller";
+    let caller_loan = info.source == LoanSource::Caller;
     let reason = if returned { EndReason::Returned } else if matches!(ev.fact, Fact::BorrowEnd { .. }) && !caller_loan { EndReason::LoanEnds } else {
         let forwarded = body[at.block].statements.get(at.statement_index).and_then(|st| {
             let StatementKind::Assign(a) = &st.kind else { return None };
@@ -1136,9 +1136,9 @@ pub(super) fn resolve<'tcx>(
         // (Not a reborrow of the data behind a reference: the loan it is
         // made through goes on, D14.)
         let of_local = borrowed_place(tcx, body, bwf, info).is_some_and(|p| !p.projection.iter().any(|e| matches!(e, rustc_middle::mir::ProjectionElem::Deref)));
-        if at == body.terminator_loc(at.block) && reason == EndReason::LoanEnds && info.source != "caller" && of_local {
+        if at == body.terminator_loc(at.block) && reason == EndReason::LoanEnds && info.source != LoanSource::Caller && of_local {
             let drop_fact = facts.rows.iter().flat_map(|r| &r.facts).find_map(|e| match &e.fact {
-                Fact::Drop { at_reassign, how, .. } if e.occurrence.at == at && e.occurrence.exit.is_none() => Some((*at_reassign, *how == "drops_if_init")),
+                Fact::Drop { at_reassign, how, .. } if e.occurrence.at == at && e.occurrence.exit.is_none() => Some((*at_reassign, *how == DropHow::DropsIfInit)),
                 _ => None,
             });
             let name = facts.bindings.locals.get(&dropped.local).filter(|_| dropped.projection.is_empty()).cloned();
@@ -1162,7 +1162,7 @@ pub(super) fn resolve<'tcx>(
             // (CR23: the arm's label would be false for an end in a part
             // of the condition, as for a let-chain's part.)
             .filter(|p| !qualify_path || in_let_chain(tcx, body, at, p) || in_condition(tcx, body, at, p)));
-    Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
+    Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| PlaceId::new(tcx, p)),
         remaining, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
         rejoins: continuation.map(|c| c.at.iter().map(|&point| {

@@ -13,6 +13,27 @@ impl LoanKind {
     pub(crate) fn exclusive(self) -> bool { matches!(self, Self::Mutable | Self::Unique) }
 }
 
+impl From<super::schema::FactBorrowKind> for LoanKind {
+    fn from(kind: super::schema::FactBorrowKind) -> Self {
+        match kind {
+            super::schema::FactBorrowKind::Shared => Self::Shared,
+            super::schema::FactBorrowKind::Mut => Self::Mutable,
+            super::schema::FactBorrowKind::Unique => Self::Unique,
+        }
+    }
+}
+
+impl From<super::schema::LentKind> for LoanKind {
+    fn from(kind: super::schema::LentKind) -> Self {
+        match kind {
+            super::schema::LentKind::Shared => Self::Shared,
+            super::schema::LentKind::Mut => Self::Mutable,
+            super::schema::LentKind::Unique => Self::Unique,
+            super::schema::LentKind::Reserved => Self::Reserved,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum TransferKind { Move, Copy, Borrow(LoanKind), Capture, Release, Unknown }
 impl TransferKind {

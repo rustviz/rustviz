@@ -74,7 +74,7 @@ fn identity_same_spelled_calls_keep_each_store_result() {
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
             crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[], Vec::new());
         assert_eq!(single.arg_store_results.len(), expected.len(), "a same-spelled call lost a stored result");
-        let slots: Vec<_> = facts.columns.iter().filter(|c| c.kind == "var" && c.name == "slot").collect();
+        let slots: Vec<_> = facts.columns.iter().filter(|c| c.kind == ColumnKind::Var && c.name == "slot").collect();
         assert_eq!(slots.len(), 2);
         let first = single.model.place_for(&slots[0].place).unwrap();
         let second = single.model.place_for(&slots[1].place).unwrap();
@@ -605,7 +605,7 @@ fn issue_1966_synthetic_extended_field_has_its_own_loan() {
         let cells = &facts.segment_points[&SegmentPoint::After(loan.issue.unwrap())].synthetic;
         let read = |key| cells.get(key).expect("field boundary");
         assert_eq!(read(&place).init, Init::Own);
-        assert!(read(&place).lent.iter().any(|lent| lent.loan == loan.loan && lent.kind == "shared"));
+        assert!(read(&place).lent.iter().any(|lent| lent.loan == loan.loan && lent.kind == LentKind::Shared));
         assert_eq!(read(&sibling).init, Init::Own);
         assert!(read(&sibling).lent.is_empty());
     });

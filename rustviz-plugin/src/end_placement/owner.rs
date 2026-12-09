@@ -108,7 +108,7 @@ pub(super) fn borrowed_place<'tcx>(
 fn outer_lender<'tcx>(
   tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, loan: &LoanInfo,
 ) -> Result<OuterLender, OuterRejection> {
-  if loan.source == "caller" { return Ok(OuterLender::Caller); }
+  if loan.source == crate::facts::schema::LoanSource::Caller { return Ok(OuterLender::Caller); }
   let lender = borrowed_place(tcx, body, bwf, loan).ok_or(OuterRejection::NoIssuedLenderPlace)?;
   if !facts.bindings.locals.contains_key(&lender.local) {
     // A temporary extended by its `let` is drawn as a `(temporary)` column.
@@ -193,7 +193,7 @@ impl Owners {
         } else {
           Owner::Overwrite
         }
-      } else if loan.source == "borrow" && patterns.contains(&id) {
+      } else if loan.source == crate::facts::schema::LoanSource::Borrow && patterns.contains(&id) {
         Owner::Pattern
       } else {
         Owner::Legacy
@@ -320,7 +320,7 @@ fn projected_drops(
   let mut drops = facts.rows.iter().flat_map(|row| &row.facts).filter_map(|ev| {
     let Fact::Drop { at_reassign: true, how, .. } = ev.fact else { return None };
     facts.reassign_drop_loans.get(&ev.location)?.contains(&loan)
-      .then_some((ev, how == "drops_if_init"))
+      .then_some((ev, how == crate::facts::schema::DropHow::DropsIfInit))
   });
   let (drop, conditional) = drops.next().filter(|(first, ..)|
     drops.all(|(other, ..)| first.occurrence == other.occurrence))?;

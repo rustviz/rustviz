@@ -100,7 +100,7 @@ fn names_lender(r: &ResourceTy, l: &LoanInfo) -> bool {
     let place = place(r);
     place.as_deref() == Some(&l.lender)
         || l.through.as_deref().is_some_and(|t| place.as_deref() == Some(t))
-        || matches!(r, ResourceTy::Caller) && l.source == "caller"
+        || matches!(r, ResourceTy::Caller) && l.source == crate::facts::schema::LoanSource::Caller
 }
 
 impl<'tcx> Order<'_, 'tcx> {
@@ -121,8 +121,8 @@ impl<'tcx> Order<'_, 'tcx> {
             if let Some(first) = ends.first().and_then(|end| kind(end.loan))
                 .filter(|&first| ends.iter().all(|end| kind(end.loan) == Some(first)))
             {
-                layout.holder_end_mutability.insert(id, first == "mut");
-                if !ends.iter().all(|end| !end.release) && first == "unique" {
+                layout.holder_end_mutability.insert(id, first == crate::facts::schema::FactBorrowKind::Mut);
+                if !ends.iter().all(|end| !end.release) && first == crate::facts::schema::FactBorrowKind::Unique {
                     layout.holder_handoff_titles.entry(id).or_insert_with(||
                         format!("{name}'s unique immutable borrow ends."));
                 }
@@ -159,7 +159,7 @@ impl<'tcx> Order<'_, 'tcx> {
             if matches!(event, E::StaticDie { still_borrowed_by, .. } | E::MutableDie { still_borrowed_by, .. }
                     if still_borrowed_by.is_empty())
                 && ids.iter().any(|&loan| self.loan(loan).is_some_and(|loan|
-                loan.kind == "shared" && origins.iter().filter(|id| loan.made_through.contains(id)).take(2).count() == 2))
+                loan.kind == crate::facts::schema::FactBorrowKind::Shared && origins.iter().filter(|id| loan.made_through.contains(id)).take(2).count() == 2))
             {
                 let subject = if holder.is_ref() { format!("{name}'s shared reborrow") }
                     else { format!("The shared reborrow stored in {name}") };
@@ -177,18 +177,18 @@ impl<'tcx> Order<'_, 'tcx> {
             }
             return;
         }
-        let title = if ends.iter().all(|end| kind(end.loan) == Some("unique")) {
+        let title = if ends.iter().all(|end| kind(end.loan) == Some(crate::facts::schema::FactBorrowKind::Unique)) {
             format!("{name} stops carrying its unique immutable borrow here. The borrow continues through another holder.")
         } else if !holder.is_ref() || holder.is_mutref() {
             return;
-        } else if ends.iter().all(|end| kind(end.loan) == Some("mut")) {
+        } else if ends.iter().all(|end| kind(end.loan) == Some(crate::facts::schema::FactBorrowKind::Mut)) {
             format!("{name}'s shared reference stops being used here. The original mutable borrow continues through another reference.")
         } else if ends.iter().all(|end| {
-            kind(end.loan) == Some("shared") && end.fact.continuing_places.iter().any(|place|
+            kind(end.loan) == Some(crate::facts::schema::FactBorrowKind::Shared) && end.fact.continuing_places.iter().any(|place|
                 place.projection.is_empty() && self.reference_facts.stores.values().any(|store|
                     store.destination.as_local().is_some_and(|local| local.index() == place.local)
                     && store.installed.contains(&end.loan)
-                    && store.incoming.is_some_and(|ids| ids.iter().any(|id| kind(*id) == Some("mut")))
+                    && store.incoming.is_some_and(|ids| ids.iter().any(|id| kind(*id) == Some(crate::facts::schema::FactBorrowKind::Mut)))
                     && crate::facts::repoints::precedes(self.body, store.fact, end.fact)))
         }) {
             format!("{name}'s shared reference stops being used here. The borrow continues through another reference.")
@@ -641,7 +641,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 || {
                     l.direct_holders.contains(parent)
                         && (place(owner).as_deref() == Some(&l.lender)
-                            || matches!(owner, ResourceTy::Caller) && l.source == "caller")
+                            || matches!(owner, ResourceTy::Caller) && l.source == crate::facts::schema::LoanSource::Caller)
                 },
                 |ids| ids.contains(&l.loan),
             )
@@ -1130,7 +1130,7 @@ impl<'tcx> Order<'_, 'tcx> {
                         _ => None,
                     })
                     .collect();
-                if !candidates.is_empty() && candidates.iter().all(|l| l.kind == "shared") {
+                if !candidates.is_empty() && candidates.iter().all(|l| l.kind == crate::facts::schema::FactBorrowKind::Shared) {
                     *ev = E::StaticBorrow {
                         from: from.clone(),
                         to: to.clone(),
@@ -1175,7 +1175,7 @@ impl<'tcx> Order<'_, 'tcx> {
                     !ids.is_empty()
                         && ids
                             .iter()
-                            .all(|&id| self.loan(id).is_some_and(|l| l.kind == "shared" && names_lender(to, l)))
+                            .all(|&id| self.loan(id).is_some_and(|l| l.kind == crate::facts::schema::FactBorrowKind::Shared && names_lender(to, l)))
                 })
             {
                 *ev = E::StaticDie {
@@ -1263,7 +1263,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 if fact.location != call_at { return None; }
                 let info = self.loan(loan)?;
                 let borrowed = self.borrowed_place(info)?;
-                (info.kind == "shared" && info.lender == *lender.name()
+                (info.kind == crate::facts::schema::FactBorrowKind::Shared && info.lender == *lender.name()
                     && Some(borrowed.local) == lender.scope_local()).then_some((loan, borrowed))
             });
             let Some((loan, borrowed)) = call_loans.next().filter(|_| call_loans.next().is_none()) else {
@@ -1271,7 +1271,7 @@ impl<'tcx> Order<'_, 'tcx> {
             };
             let call_ends: BTreeSet<_> = returned(loan).map(|end| end.fact.occurrence).collect();
             let holders: BTreeSet<_> = handoffs.into_iter().filter(|id| self.loan(*id).is_some_and(|loan|
-                loan.kind == "shared" && self.borrowed_place(loan) == Some(borrowed)
+                loan.kind == crate::facts::schema::FactBorrowKind::Shared && self.borrowed_place(loan) == Some(borrowed)
             )).flat_map(returned).filter_map(|end| {
                 if !call_ends.contains(&end.fact.occurrence) { return None; }
                 let [place] = end.fact.end_places.as_slice() else { return None };
@@ -1496,7 +1496,7 @@ impl<'tcx> Order<'_, 'tcx> {
         }
         if let Some(loans) = self.facts.returned_reference_loans.get(&self.body.terminator_loc(at.block)) {
             let candidates: Vec<_> = loans.iter().filter_map(|&id| self.loan(id))
-                .filter(|loan| loan.source == "borrow" && loan.lender_place.as_ref().is_some_and(|p| loan.whole.contains(p))).collect();
+                .filter(|loan| loan.source == crate::facts::schema::LoanSource::Borrow && loan.lender_place.as_ref().is_some_and(|p| loan.whole.contains(p))).collect();
             let names: BTreeSet<_> = candidates.iter().map(|loan| styled_name_html(&loan.lender)).collect();
             for (_, event) in group.iter().filter(|(_, e)| arrives(e) && loans.len() > 1) {
                 let (source, result) = endpoints(event);
@@ -1506,9 +1506,9 @@ impl<'tcx> Order<'_, 'tcx> {
                 let source = styled_name_html(&source.name());
                 let known = candidates.len() == loans.len();
                 let possible = if known { names.iter().cloned().collect::<Vec<_>>().join(" or ") } else { source.clone() };
-                let access = if known && names.len() == 2 && candidates.iter().all(|loan| loan.kind == "mut") {
+                let access = if known && names.len() == 2 && candidates.iter().all(|loan| loan.kind == crate::facts::schema::FactBorrowKind::Mut) {
                     "both unavailable".to_owned()
-                } else if loan.kind == "mut" {
+                } else if loan.kind == crate::facts::schema::FactBorrowKind::Mut {
                     format!("{source} unavailable")
                 } else {
                     format!("{source} shared")
@@ -1544,7 +1544,7 @@ impl<'tcx> Order<'_, 'tcx> {
             let Some(local) = holder.ref_local() else { continue };
             if holder.is_mutref() || !still_borrowed_by.is_empty() { continue; }
             let mut loans = self.facts.loans.iter().filter(|l| {
-                l.kind == "mut" && !l.issuance_path.is_empty() && l.lender_local == owner.owner_local()
+                l.kind == crate::facts::schema::FactBorrowKind::Mut && !l.issuance_path.is_empty() && l.lender_local == owner.owner_local()
                     && owner.fact_place(self.facts).is_some_and(|p| l.whole.contains(p)) && holder.fact_place(self.facts).is_some_and(|p| l.via_call.contains(p))
             });
             let Some(loan) = loans.next() else { continue };
@@ -1687,7 +1687,7 @@ impl<'tcx> Order<'_, 'tcx> {
         if assignments.is_empty() { return false; }
         let issue = self.issues.get(&event.get_id());
         normal_facts(row).any(|fact| {
-            let Fact::Borrow { loan, kind: "mut", .. } = fact.fact else { return false };
+            let Fact::Borrow { loan, kind: crate::facts::schema::FactBorrowKind::Mut, .. } = fact.fact else { return false };
             if !self.facts.issued_operand_loans.contains(&loan) { return false; }
             let data = &self.body[fact.location.block];
             let Some(stmt) = data.statements.get(fact.location.statement_index) else { return false };
@@ -1853,7 +1853,7 @@ impl<'tcx> Order<'_, 'tcx> {
         let loan = loans.next().filter(|_| loans.next().is_none())?;
         let issue = loan.issue?;
         let dom = self.body.basic_blocks.dominators();
-        if loan.issuance_path.is_empty() || loan.kind != "shared" || !created.dominates(issue, dom) {
+        if loan.issuance_path.is_empty() || loan.kind != crate::facts::schema::FactBorrowKind::Shared || !created.dominates(issue, dom) {
             return None;
         }
         let mut reachable = BTreeSet::new();
@@ -1968,7 +1968,7 @@ impl<'tcx> Order<'_, 'tcx> {
             .lent.get(lender.name());
         let before = observed(point)?;
         let after = observed(SegmentPoint::After(at))?;
-        after.iter().any(|loan| loan.kind == "shared" && before.iter().any(|prior| prior.loan == loan.loan)).then(|| {
+        after.iter().any(|loan| loan.kind == crate::facts::schema::LentKind::Shared && before.iter().any(|prior| prior.loan == loan.loan)).then(|| {
             let field = crate::svg_generator::hover_messages::styled_name_html(field.name());
             let lender = crate::svg_generator::hover_messages::styled_name_html(lender.name());
             format!("{field} is overwritten here. The borrow checker still counts a shared borrow that restricts access to {lender} after the store.")
@@ -2275,7 +2275,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let E::MutableBorrow { to, via: Some(_), .. } = event {
                     if to.extract_rap().and_then(ResourceAccessPoint::ref_local).is_some_and(|local|
                         self.body.local_decls[local].ty.ref_mutability().is_some_and(|mutability| mutability.is_not()))
-                        && normal_facts(row).any(|f| matches!(f.fact, Fact::Borrow { kind: "mut", .. })
+                        && normal_facts(row).any(|f| matches!(f.fact, Fact::Borrow { kind: crate::facts::schema::FactBorrowKind::Mut, .. })
                             && self.matches(event, f))
                     {
                         layout.shared_results_from_mutable.insert(event.get_id());
@@ -3185,7 +3185,7 @@ mod tests {
                 col: 1,
                 arm: None,
                 fact: Fact::Drop {
-                    path: "call_s".into(), how: "drops", at_reassign: false, early_exit: None, also_on_exits: Vec::new(),
+                    path: "call_s".into(), how: crate::facts::schema::DropHow::Drops, at_reassign: false, early_exit: None, also_on_exits: Vec::new(),
                 },
                 order: (0, 0, 0),
             }],

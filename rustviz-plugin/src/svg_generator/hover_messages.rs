@@ -17,101 +17,6 @@ pub fn escape_tooltip_name(name: &str) -> String {
         .replace('"', "&amp;quot;")
 }
 
-/// Make every `data-tooltip-text="..."` value in a finished SVG valid XML
-/// (#1049). Names go through `escape_tooltip_name`, but the prose around
-/// them is written in many places and may quote Rust operators (`&&`,
-/// `<`), so a bare `&` or `<` in an attribute value is escaped here, once,
-/// for all of them. An `&` that already starts an entity (`&lt;`, `&amp;`,
-/// `&#38;`) is left alone, so the span markup and escaped names are
-/// unchanged.
-pub fn escape_tooltip_attrs(svg: &str) -> String {
-    const KEY: &str = "data-tooltip-text=\"";
-    let mut out = String::with_capacity(svg.len() + 16);
-    let mut rest = svg;
-    while let Some(i) = rest.find(KEY) {
-        let (head, tail) = rest.split_at(i + KEY.len());
-        out.push_str(head);
-        let end = tail.find('"').unwrap_or(tail.len());
-        let (value, after) = tail.split_at(end);
-        let bytes = value.as_bytes();
-        for (j, c) in value.char_indices() {
-            match c {
-                '<' => out.push_str("&lt;"),
-                '&' if !starts_entity(&bytes[j + 1..]) => out.push_str("&amp;"),
-                _ => out.push(c),
-            }
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The tooltips of a finished SVG, ready to write: `escape_tooltip_attrs`,
-/// and (fx5) each note that starts with plain words capitalized.
-pub fn finish_tooltips(svg: &str) -> String {
-    const KEY: &str = "data-tooltip-text=\"";
-    let mut out = String::with_capacity(svg.len());
-    let mut rest = svg;
-    while let Some(i) = rest.find(KEY) {
-        let (head, tail) = rest.split_at(i + KEY.len());
-        out.push_str(head);
-        let end = tail.find('"').unwrap_or(tail.len());
-        // CR39: what reaches the attribute is shown text. A control
-        // character is invalid in XML 1.0 (`\x01`-`\x04` are internal
-        // separators), and a `SCOPE_MARK` is a column-name disambiguator the
-        // student must never see; either one is a producer bug.
-        assert!(!tail[..end].chars().any(|c| c < '\u{20}' || c == crate::expr_visitor_utils::SCOPE_MARK),
-            "a tooltip leaks a control character or SCOPE_MARK: {:?}", &tail[..end]);
-        out.push_str(&capitalize_note_starts(&tail[..end]));
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    escape_tooltip_attrs(&out)
-}
-
-/// fx5: the first letter of the tooltip and of each of its `<br>` lines
-/// (after a bullet) upper-cased when plain text starts it ("a shared
-/// reference to x is passed to f" is a sentence). A line that starts with a
-/// code name (a `&lt;span` first) is left alone.
-fn capitalize_note_starts(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut line_start = true;
-    let mut rest = value;
-    while !rest.is_empty() {
-        if line_start {
-            let (bullet, after) = match rest.strip_prefix("\u{2022} ") { Some(a) => ("\u{2022} ", a), None => ("", rest) };
-            out.push_str(bullet);
-            let mut chars = after.chars();
-            match chars.next() {
-                Some(c) if c.is_ascii_lowercase() => { out.push(c.to_ascii_uppercase()); rest = chars.as_str(); }
-                _ => rest = after,
-            }
-            line_start = false;
-            continue;
-        }
-        for br in ["<br>", "&lt;br&gt;"] {
-            if let Some(a) = rest.strip_prefix(br) { out.push_str(br); rest = a; line_start = true; }
-        }
-        if line_start { continue; }
-        let c = rest.chars().next().unwrap();
-        out.push(c);
-        rest = &rest[c.len_utf8()..];
-    }
-    out
-}
-
-/// True if `b` (the bytes after an `&`) is `name;`, `#digits;` or
-/// `#xhex;`.
-fn starts_entity(b: &[u8]) -> bool {
-    let (skip, n) = match (b.first(), b.get(1)) {
-        (Some(b'#'), Some(b'x')) => (2, b[2..].iter().take_while(|c| c.is_ascii_hexdigit()).count()),
-        (Some(b'#'), _) => (1, b[1..].iter().take_while(|c| c.is_ascii_digit()).count()),
-        _ => (0, b.iter().take_while(|c| c.is_ascii_alphanumeric()).count()),
-    };
-    n > 0 && b.get(skip + n) == Some(&b';')
-}
-
 // What a column holds, as named in tooltips (#274). A Copy type (`i32`,
 // `bool`, a `#[derive(Clone, Copy)]` struct) can't implement `Drop`
 // (rustc rejects `Copy` + `Drop`, E0184), so it has nothing to clean up
@@ -638,7 +543,7 @@ pub(crate) fn returned_value_containing(path: &[crate::facts::value_flow::Return
             ReturnPart::Array(i) => format!("an array with {payload} at index {i}"),
             ReturnPart::Variant(variant, _, 1) => format!("{} holding {payload}", ctor_value_phrase(variant)),
             ReturnPart::Variant(variant, i, _) =>
-                format!("{} with {payload} in field {i}", ctor_value_phrase(variant)),
+                format!("{} with {payload} in field {}", ctor_value_phrase(variant), styled_name_html(&i.to_string())),
             ReturnPart::Field(_, ty, field) =>
                 format!("{} with {payload} in field {}", ctor_value_phrase(ty), styled_name_html(field)),
         };
@@ -1569,7 +1474,17 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
     if write.drops_old {
         text.push_str("; the old value is dropped and the new one stored there");
     }
-    if conditional { format!("When this assignment runs, {text}") } else { text }
+    if conditional {
+        let word = text.split_whitespace().next().unwrap_or("").trim_end_matches([',', ':', ';', '.']);
+        let mut chars = text.chars();
+        let lowered = match chars.next() {
+            Some(c) if c.is_ascii_uppercase() && word.chars().skip(1).all(|c| c.is_ascii_lowercase()) => {
+                c.to_ascii_lowercase().to_string() + chars.as_str()
+            }
+            _ => text,
+        };
+        format!("When this assignment runs, {lowered}")
+    } else { text }
 }
 
 pub fn event_dot_copyable_assign_copy(my_name: &String, from_name: &String) -> String {
@@ -4646,6 +4561,15 @@ fn phrase_html(name: &str) -> Option<String> {
     const WORDS: [&str; 14] = ["a shared reference", "a mutable reference", "the inline closure call", "an implicit dereference", "the match", "a comparison", "the caller", "a temporary value", "a tuple", "an array", "a reference",
         "the return value for the caller", "the indexing", "the implicit dereference"];
     if WORDS.contains(&name) { return Some(name.to_owned()); }
+    if name == crate::facts::draw_model::transfers::VEC_CREATED {
+        return Some(format!("the {} that {} creates", code_html("Vec"), code_html("vec!")));
+    }
+    if name == crate::facts::draw_model::transfers::TRY_OPERATOR {
+        return Some(format!("the {} operator", code_html("?")));
+    }
+    if name == crate::facts::draw_model::transfers::FOR_LOOP {
+        return Some(format!("the {} loop", code_html("for")));
+    }
     // " on the successful `?` path" after a place.
     if let Some(head) = name.strip_suffix(" on the successful `?` path") {
         let head = phrase_or_code(head);
@@ -4733,7 +4657,7 @@ fn phrase_html(name: &str) -> Option<String> {
     for (noun, marker) in [("field ", " of "), ("element ", " of ")] {
         if let Some((part, rest)) = name.strip_prefix(noun).and_then(|a| a.split_once(marker)) {
             if !part.is_empty() && !part.contains(' ') && !rest.is_empty() {
-                let part = if part.chars().all(|c| c.is_ascii_digit()) { part.to_owned() } else { code_html(part) };
+                let part = if noun == "element " && part.chars().all(|c| c.is_ascii_digit()) { part.to_owned() } else { code_html(part) };
                 return Some(format!("{noun}{part} of {}", phrase_or_code(rest)));
             }
         }
@@ -4900,7 +4824,7 @@ pub fn field_carried_with(field: &str, into: &str, parent: &str, dest: &str) -> 
 
 pub fn loan_kind_word(loan: &crate::facts::LoanInfo) -> Option<&'static str> {
     use crate::facts::semantics::LoanKind;
-    match LoanKind::from_fact(loan.kind) {
+    match LoanKind::from(loan.kind) {
         LoanKind::Mutable => Some("mutable"), LoanKind::Shared => Some("shared"), LoanKind::Unique => Some("unique immutable"), _ => None,
     }
 }
@@ -4971,7 +4895,7 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
             && from.extract_rap().and_then(|r| r.ref_local()) == Some(*binding)
             && l.lender_local.is_some() && to.extract_rap().and_then(|r| r.owner_local()) == l.lender_local);
         let named = from_places.iter().any(|p| l.direct_holder.as_ref() == Some(p)
-                || l.kind == "unique" && l.direct_holders.contains(p))
+                || l.kind == crate::facts::schema::FactBorrowKind::Unique && l.direct_holders.contains(p))
             && (l.lender == to.name() || l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()));
         if l.runs && l.issued_on.is_none() && (temporary.is_some() || named) {
             let plain = temporary.map_or_else(|| of_ref_var || crate::svg_generator::data::holds_copy_value(to), |(_, glue)| !glue);
@@ -5066,8 +4990,8 @@ pub(crate) fn continuing_loans(
         while seen.insert(id) {
             let loan = facts.loans.iter().find(|l| l.loan == id && l.runs)?;
             match loan.source {
-                "borrow" => return Some(loan),
-                "untracked" => id = *facts.definite_reborrow_sources.get(&id)?,
+                crate::facts::schema::LoanSource::Borrow => return Some(loan),
+                crate::facts::schema::LoanSource::Untracked => id = *facts.definite_reborrow_sources.get(&id)?,
                 _ => return None,
             }
         }
@@ -5080,7 +5004,7 @@ pub(crate) fn continuing_loans(
             uncertain = true;
             continue;
         };
-        let Some(kind) = (if original_mutable && loan.kind == "mut" {
+        let Some(kind) = (if original_mutable && loan.kind == crate::facts::schema::FactBorrowKind::Mut {
             Some("original mutable")
         } else {
             loan_kind_word(loan)
@@ -5559,29 +5483,6 @@ pub fn ref_line_holds_reference(styled_name: &str, mutable: bool) -> String {
 /// referent can't be written through it.
 pub fn ref_line_holds_immutable_reference(styled_name: &str) -> String {
     format!("{} holds an immutable reference", styled_name)
-}
-
-#[cfg(test)]
-mod escape_tooltip_attrs_tests {
-    use super::escape_tooltip_attrs;
-
-    #[test]
-    fn bare_ampersand_and_lt_in_a_tooltip_attribute_are_escaped() {
-        let svg = r#"<g data-tooltip-text="at the end of this `&&` / `||` operand a<b"/>"#;
-        assert_eq!(
-            escape_tooltip_attrs(svg),
-            r#"<g data-tooltip-text="at the end of this `&amp;&amp;` / `||` operand a&lt;b"/>"#
-        );
-    }
-
-    #[test]
-    fn existing_entities_and_other_attributes_are_untouched() {
-        let svg = r#"<g d="a&b" data-tooltip-text="&lt;span&gt;x&amp;lt;&amp;amp;&#38;&#x26; & &x"/>"#;
-        assert_eq!(
-            escape_tooltip_attrs(svg),
-            r#"<g d="a&b" data-tooltip-text="&lt;span&gt;x&amp;lt;&amp;amp;&#38;&#x26; &amp; &amp;x"/>"#
-        );
-    }
 }
 
 pub const UNREACHED_TRANSFER: &str = "Rust checks this transfer assuming the preceding calls return. A preceding closure call never returns, so the transfer never runs.";
