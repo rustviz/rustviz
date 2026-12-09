@@ -32507,7 +32507,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // drops x on that edge (`Drop(_4)`): its resource is dropped there too.
     TooltipExpect {
         name: "edition2024/chain_multiline_split_1291",
-        must_contain: &["the path where o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped"],
+        must_contain: &["On the If path and the path where o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped."],
         must_not_contain: &["If o matches Some(x) and a later part of the condition is false: x goes out of scope."],
     },
     // fubatch1 item 10: one note for L8's code that never runs, not a
