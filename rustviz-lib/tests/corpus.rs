@@ -74437,3 +74437,15 @@ fn fubatch2_lane_past_a_failed_test_names_every_referent() {
         assert!(!tip.contains(not), "{fixture} {id}: {tip}");
     }
 }
+
+// fubatch2 item 4: the path past `if false { … }` (its body skipped) was
+// "If false is false"; it is said by what happens on it.
+#[test]
+fn fubatch2_literal_condition_path_says_the_body_is_skipped() {
+    let svg = run_with_local_backend("fubatch2_if_false_skipped_path").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(!tips.iter().any(|t| t.contains("false is false")), "{tips:#?}");
+    let end = tooltip_of_id(&svg, "r@L6:dot:").expect("r's borrow end past the if");
+    assert!(end.starts_with("On the path where the if body is skipped (its condition is false):"), "{end}");
+    assert!(end.contains("r's immutable borrow ends; this is the borrow of s"), "{end}");
+}

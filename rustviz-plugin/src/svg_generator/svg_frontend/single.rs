@@ -1158,7 +1158,12 @@ pub(crate) fn arm_labels(
                     else { crate::svg_generator::data::NO_ELSE_ARM };
                 // The switch identifies the branch; its condition span only
                 // supplies the words, never the path's identity.
-                let second = if second == crate::svg_generator::data::NO_ELSE_ARM && !cond.span.from_expansion() {
+                let mut test = cond;
+                while let ExprKind::DropTemps(inner) = test.kind { test = inner; }
+                let literal = matches!(test.kind, ExprKind::Lit(lit) if matches!(lit.node, rustc_ast::LitKind::Bool(_)));
+                let second = if second == crate::svg_generator::data::NO_ELSE_ARM && literal {
+                    format!("condition false: {}", crate::svg_generator::data::SKIPPED_BODY_CASE)
+                } else if second == crate::svg_generator::data::NO_ELSE_ARM && !cond.span.from_expansion() {
                     tcx.sess.source_map().span_to_snippet(cond.span).ok()
                         .map(|s| format!("condition false: `{}` is false", crate::utils::one_line(&s).replace('`', "&#96;")))
                         .unwrap_or_else(|| second.to_owned())
