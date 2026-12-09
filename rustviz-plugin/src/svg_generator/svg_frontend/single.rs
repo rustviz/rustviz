@@ -2334,6 +2334,43 @@ fn closure_drop_text(label: &str, path: Option<&str>, how: DropHow, early_exit: 
     }
 }
 
+/// bkfix3 (c9_08): for each parameter of closure `closure` that a call in
+/// `parent` hands it a payload of its receiver
+/// (`semantics::closure_param_payload`): the callee's name, the variant,
+/// and the receiver as written (`r` in `r.unwrap_or_else(|e| ..)`), by the
+/// parameter's MIR local in the closure's body.
+fn closure_param_sources(tcx: rustc_middle::ty::TyCtxt<'_>, parent: rustc_span::def_id::LocalDefId, closure: rustc_hir::def_id::DefId)
+    -> BTreeMap<rustc_middle::mir::Local, (String, String, String)> {
+    use rustc_middle::mir::TerminatorKind;
+    use rustc_utils::BodyExt;
+    let mut out = BTreeMap::new();
+    let Some(local) = closure.as_local() else { return out };
+    let closure_body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
+    let body = &crate::portable::get_body_with_borrowck_facts(tcx, parent).body;
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
+        let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind else { continue };
+        let Some(k) = args.iter().position(|a| matches!(a.node.ty(body, tcx).kind(), rustc_middle::ty::TyKind::Closure(d, _) if *d == closure)) else { continue };
+        let Some((callee, _)) = func.const_fn_def() else { continue };
+        let Some(name) = crate::facts::draw_model::callee_name(tcx, func, *fn_span) else { continue };
+        // (The receiver as written: a method call's receiver, or a path
+        // call's first argument.)
+        let at = body.terminator_loc(bb);
+        let receiver = match tcx.hir_node(body.location_to_hir_id(at)) {
+            rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::MethodCall(_, recv, ..), .. }) => Some(recv.span),
+            rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Call(_, [first, ..]), .. }) => Some(first.span),
+            _ => None,
+        };
+        let Some(receiver) = receiver.filter(|s| !s.from_expansion()).and_then(|s| tcx.sess.source_map().span_to_snippet(s).ok()) else { continue };
+        // (A closure's own MIR: `_1` is its environment, its parameters follow.)
+        for param in 0..closure_body.arg_count.saturating_sub(1) {
+            if let Some(variant) = crate::facts::semantics::closure_param_payload(tcx, callee, k, param) {
+                out.insert(rustc_middle::mir::Local::from_usize(param + 2), (name.clone(), variant, receiver.trim().to_owned()));
+            }
+        }
+    }
+    out
+}
+
 /// F8: the closures written directly in `def_id`'s body (by their MIR
 /// facts' def parent), and each normal-route drop that drops something in
 /// them. Unwind-only drops stay with `RV_UNWIND_NOTES` (D41).
@@ -2358,6 +2395,9 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
         // (Whether every run of the closure that returns passes a
         // location: its block dominates each `return` of the closure's MIR.)
         let mir = b.def_id.as_local().map(|local| &crate::portable::get_body_with_borrowck_facts(tcx, local).body);
+        // (bkfix3, c9_08: a parameter's value, where the signature of the
+        // function the closure is passed to says where it comes from.)
+        let param_sources = closure_param_sources(tcx, def_id, b.def_id);
         let every_run = |at: rustc_middle::mir::Location| mir.is_some_and(|mir| {
             let dominators = mir.basic_blocks.dominators();
             mir.basic_blocks.iter_enumerated().filter(|(_, data)| matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::Return))
@@ -2366,9 +2406,18 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
         for (line, ev) in b.rows.iter().flat_map(|r| r.facts.iter().map(move |ev| (r.line, ev))) {
             if ev.drop_route == crate::facts::schema::DropRoute::Unwind { continue; }
             let (text, role) = match &ev.fact {
-                crate::facts::Fact::Drop { path, how, early_exit, .. } if *how != DropHow::NothingToDrop =>
-                    (closure_drop_text(&styled_name_html(&crate::expr_visitor_utils::display_text(path)), Some(path), *how, *early_exit, line,
-                        every_run(ev.occurrence.at), &exits, &moves, exit_drops(path) == 1), EffectKind::Drop),
+                crate::facts::Fact::Drop { path, how, early_exit, .. } if *how != DropHow::NothingToDrop => {
+                    let label = styled_name_html(&crate::expr_visitor_utils::display_text(path));
+                    let text = closure_drop_text(&label, Some(path), *how, *early_exit, line,
+                        every_run(ev.occurrence.at), &exits, &moves, exit_drops(path) == 1);
+                    let source = ev.place.as_ref().filter(|p| p.projection.is_empty()).and_then(|p| param_sources.get(&p.local));
+                    let text = match source {
+                        Some((callee, variant, receiver)) => format!("When {} calls the closure, its parameter {label} takes ownership of the {} payload of {}. {text}",
+                            styled_name_html(callee), styled_name_html(variant), styled_name_html(receiver)),
+                        None => text,
+                    };
+                    (text, EffectKind::Drop)
+                }
                 crate::facts::Fact::TempDrop { what, remainder, early_exit, .. } if remainder.value != crate::facts::schema::TempValue::Empty =>
                     (closure_drop_text(&format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), None, DropHow::Drops, *early_exit, line,
                         every_run(ev.occurrence.at), &exits, &moves, false), EffectKind::TempDrop),
@@ -10993,6 +11042,20 @@ impl<'a> Ctx<'a> {
     /// but what it points to (`*r` for `r.len()` with `r: &&String`, whose
     /// loan borrows `**r`): every loan's own `through`, F003.
     /// K10: Some(whether it surely owns a heap allocation) for a Box column.
+    /// bkfix3 (m_15): the column of the binding a field column is part of
+    /// (`s` for `s.items`), when the field is stored in that binding itself
+    /// (no `*` on the way): the field lives exactly as long as the binding,
+    /// and is dropped as part of it.
+    fn binding_of_field(&self) -> Option<String> {
+        if !self.rap.is_member() { return None; }
+        let places = self.column_key().places;
+        let first = places.first()?;
+        if places.iter().any(|p| p.local != first.local || p.projection.is_empty()
+            || p.projection.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Deref))) { return None; }
+        let parent = self.table.column_name(self.body.function, &PlaceId::local(first.local))?;
+        (parent != self.rap.name()).then(|| parent.to_owned())
+    }
+
     fn boxed_allocation(&self) -> Option<bool> {
         self.table.is_box(self.body.function, self.column_key().places).then(|| self.table.box_allocates(self.body.function, self.column_key().places))
     }
@@ -15784,7 +15847,13 @@ impl<'a> Ctx<'a> {
                     matches!(i, crate::facts::ScopeInput::Normal { effect, .. } if effect.at == at)))
                     && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
                     && !o.drops.iter().any(|d| d.at_reassign) && !o.reassigned_value));
-            let base = hm::scope_end_lead(name, temp_creator, false);
+            // (bkfix3, m_15: a field doesn't leave scope on its own: it goes
+            // with the binding it is part of, `s.items` with `s`.)
+            let part_of = if is_temp || temp_creator.is_some() { None } else { self.binding_of_field() };
+            let base = match &part_of {
+                Some(parent) => format!("{} goes out of scope with {}", styled_name_html(name), styled_name_html(parent)),
+                None => hm::scope_end_lead(name, temp_creator, false),
+            };
             let bare_scope_kind = if !is_temp && temp_creator.is_none() {
                 StmtKind::GoesOutOfScope { holder: name.clone() }
             } else { StmtKind::Plain };
@@ -15937,6 +16006,8 @@ impl<'a> Ctx<'a> {
                 let flag = if flagged { " Rust tracks this with a runtime drop flag." } else { "" };
                 if self.rap.holds_borrow() {
                     lines.push(format!("{base}{}{flag}", hm::event_dot_holder_drop_suffix()));
+                } else if let Some(parent) = &part_of {
+                    lines.push(format!("{base}. Its resource is dropped as part of {}{}.{flag}", styled_name_html(parent), self.drop_note_for(local).as_suffix()));
                 } else {
                     lines.push(format!("{base}{}{flag}", hm::event_dot_resource_dropped_suffix(&self.drop_note_for(local))));
                 }
