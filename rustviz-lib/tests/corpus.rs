@@ -38501,11 +38501,18 @@ fn corpus_teaching_contract_coverage() {
     let mut tally = Tally::default();
     let mut report = String::new();
     let mut failed = Vec::new();
+    // S5c: tagged clauses whose text the tooltip doesn't show (a tagging
+    // error, apart from the contract's missing facts), and all tagged clauses.
+    let (absent, segments) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
     let judgements = par_map(&names, |name| {
         let rv = render_cell(name)?;
         let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else {
             return Err(format!("{name}: the plugin gave no contract records (RV3_CONTRACT)"));
         };
+        let (shown, missing_text) = common::contract::svg_statements_checked(&rv.timeline_panel_string());
+        absent.fetch_add(missing_text, std::sync::atomic::Ordering::Relaxed);
+        segments.fetch_add(shown.len() + missing_text, std::sync::atomic::Ordering::Relaxed);
+        if missing_text > 0 { eprintln!("stmt-tag-error\t{name}\t{missing_text}"); }
         Ok(check(name, &rv.timeline_panel_string(), contract).into_iter().map(|judged| {
             let line = json_line(&judged);
             (judged, line)
@@ -38530,6 +38537,8 @@ fn corpus_teaching_contract_coverage() {
     fs::write(out.join("contract-coverage.jsonl"), &report).unwrap();
     fs::write(out.join("contract-coverage-summary.txt"), &table).unwrap();
     eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
+    eprintln!("stmt-tag-errors: {} of {} tagged clauses show no text in their tooltip",
+        absent.load(std::sync::atomic::Ordering::Relaxed), segments.load(std::sync::atomic::Ordering::Relaxed));
     assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
     assert!(risen.is_empty() || env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1"),
         "transfer census: unstated transfers rose, by class (D53; the items: census:transfer rows with `missing` in {}): {risen:?}",
