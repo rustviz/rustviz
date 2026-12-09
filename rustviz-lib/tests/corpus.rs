@@ -43746,6 +43746,47 @@ fn struct_box_contains_long_member_labels() {
     }
 }
 
+/// Walkthrough item 4 (Book c10_06): `if x.len() > y.len() { x } else { y }`
+/// on one line returns x on the If path and y on the Else path. Both arrows
+/// to the caller sat at the row's centre, side by side, as if both were
+/// returned. Each arm's arrow is on its own sub-row now: the If arm's on the
+/// row's line, the Else arm's one lane (15) below, still above the next
+/// source row; each starts at its column's dot. The tooltips keep saying
+/// which path returns which.
+#[test]
+fn one_line_if_else_returns_each_arm_on_its_own_sub_row() {
+    let rv = render_source(include_str!("../../rustviz-plugin/tests/book/c10_06_longest.rs")).expect("c10_06 renders");
+    let svg = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    let num = |s: &str| s.split([' ', ',']).filter_map(|t| t.parse::<f64>().ok()).collect::<Vec<_>>();
+    // (The y of an arrow's level stretch, and its tooltip.)
+    let level = |id: &str| -> (f64, String) {
+        let g = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap_or_else(|| panic!("no {id}"));
+        let pts = num(g.children().find(|c| c.attribute("class") == Some("arrow-shaft")).and_then(|c| c.attribute("points")).expect("shaft"));
+        let y = pts.chunks(2).collect::<Vec<_>>().windows(2).find(|w| w[0][1] == w[1][1] && w[0][0] != w[1][0]).map(|w| w[0][1]).expect("a level stretch");
+        let raw = g.attribute("data-tooltip-text").unwrap_or_default();
+        let mut text = String::new();
+        let mut in_tag = false;
+        for c in raw.chars() {
+            match c { '<' => in_tag = true, '>' => in_tag = false, c if !in_tag => text.push(c), _ => {} }
+        }
+        (y, text)
+    };
+    let dot_y = |id: &str| doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|i| i.starts_with(id)))
+        .and_then(|n| n.attribute("cy")).and_then(|y| y.parse::<f64>().ok()).unwrap_or_else(|| panic!("no dot {id}"));
+    let (row, next) = (dot_y("x@L2:dot:"), dot_y("x@L3:dot:"));
+    let (x_level, x_tip) = level("x>caller@L2:arrow:copy");
+    let (y_level, y_tip) = level("y>caller@L2:arrow:copy");
+    assert!(x_tip.starts_with("On the If path:") && y_tip.starts_with("On the Else path:"), "{x_tip:?} / {y_tip:?}");
+    assert_eq!(x_level, row, "the If arm's arrow is on the row's line");
+    assert_eq!(y_level, row + 15.0, "the Else arm's arrow is one lane below");
+    assert!(y_level < (row + next) / 2.0, "the Else arm's arrow stays in its row ({y_level} vs next row at {next})");
+    for arrow in ["x>caller@L2:arrow:copy", "y>caller@L2:arrow:copy"] {
+        let ends = arrow_end_dots(&svg, arrow);
+        assert!(ends.len() == 1 && ends[0].0.is_some(), "{arrow} doesn't start at its column's dot: {ends:?}");
+    }
+}
+
 /// #135 (walkthrough item 8): RustViz doesn't draw an `async fn`'s or an
 /// `async` block's body. Where a variable of a drawn body holds the future,
 /// its dot says so (`approx_async_135`). An async body with variables of its

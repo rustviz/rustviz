@@ -3987,6 +3987,9 @@ struct ModelArrows {
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
+    /// Book c10_06: an arrow to the caller's sub-row on its row, by arrow
+    /// id (`one_line_arm_returns`).
+    arm_tracks: BTreeMap<usize, i64>,
     /// Task A: each arrow's identity attributes (its effects, loans, and
     /// the sites of its two columns at those effects), by arrow id.
     identities: BTreeMap<usize, String>,
@@ -5060,6 +5063,7 @@ fn model_arrow_events(
     let mut named_ends: BTreeMap<usize, bool> = BTreeMap::new();
     let mut paths: BTreeMap<usize, String> = BTreeMap::new();
     let mut end_ys: BTreeMap<(usize, u64), i64> = BTreeMap::new();
+    let mut arm_tracks: BTreeMap<usize, i64> = BTreeMap::new();
     let mut identities: BTreeMap<usize, String> = BTreeMap::new();
     let mut call_titles: BTreeMap<usize, String> = BTreeMap::new();
     let mut reference_arguments = BTreeMap::new();
@@ -5216,6 +5220,9 @@ fn model_arrow_events(
         // (RV3_CONTRACT: the model arrows drawn, and why each other one isn't.)
         let mut drawn: BTreeSet<Arrow> = BTreeSet::new();
         let mut skipped: BTreeMap<Arrow, &'static str> = BTreeMap::new();
+        // (Each arrow to the caller with the one arm it returns on: id,
+        // row, branch, arm.)
+        let mut return_arms: Vec<(usize, usize, BranchId, usize)> = Vec::new();
         let mut skip = |arrow: &Arrow, why: &'static str| { if std::env::var_os("RV3_SKIP_DUMP").is_some() { eprintln!("RV3_SKIP {why} {:?}", arrow); } skipped.entry(arrow.clone()).or_insert(why); };
         // D43: the transfers from a call into a call (no column at either
         // end), by the MIR locations of the producing calls and of the
@@ -7170,6 +7177,11 @@ fn model_arrow_events(
                     }
                 }
                 if matches!(arrow, Arrow::Return { .. }) {
+                    let legs: BTreeSet<&Leg> = body.model.return_paths.iter().filter(|path| path.own
+                        && recs.iter().any(|r| r.at.as_ref() == Some(&path.at))).map(|path| &path.leg).collect();
+                    if let (1, Some((branch, arm))) = (legs.len(), legs.first().and_then(|leg| leg.0.last())) {
+                        return_arms.push((id, row, branch.clone(), *arm));
+                    }
                     let (from, _) = ev.endpoints();
                     let mut clauses = Vec::new();
                     for transfer in body.model.transfers.iter().filter(|t| t.returned && t.column == from.name()) {
@@ -7389,6 +7401,8 @@ fn model_arrow_events(
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for (arrow, why) in &skipped { eprintln!("RV3_ARROW_SKIP fn {} {:?} {why}", body.fn_line, arrow); }
         }
+        return_arms.retain(|(id, ..)| out.iter().any(|(_, ev)| ev.id() == *id));
+        arm_tracks.extend(one_line_arm_returns(body, &return_arms));
         // (tr2, D25: two results of one callee passed into one call on one
         // row, `take_each(String::new(), String::new())`, are distinct
         // effects: each is told apart by its call's place in evaluation
@@ -7456,7 +7470,37 @@ fn model_arrow_events(
     if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
         for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
     }
-    ModelArrows { events: out, ends, titles, call_titles, reference_arguments, call_store_notes, instances, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, handoffs, census }
+    ModelArrows { events: out, ends, titles, call_titles, reference_arguments, call_store_notes, instances, loans, named_ends, end_ys, arm_tracks, identities, paths, logos, logo_notes, unhomed, handoffs, census }
+}
+
+/// Book c10_06 (walkthrough item 4): `if x.len() > y.len() { x } else { y }`
+/// on one line returns x on the If path and y on the Else path, both on that
+/// row. Drawn at the row's centre, the two arrows to the caller read as two
+/// values returned together. Each arm's arrow goes on its own sub-row: the
+/// If arm's on the row's line, the Else arm's one lane below (the track a
+/// second arrow of a bundle takes), within the row's height. Only an
+/// `if`/`else` that forks on the row, whose two arms are both on that row
+/// and both return (by `return_paths`' legs, the MIR paths). Returns each
+/// such arrow's track, by arrow id.
+fn one_line_arm_returns(body: &SingleBody, return_arms: &[(usize, usize, BranchId, usize)]) -> BTreeMap<usize, i64> {
+    let mut by_branch: BTreeMap<(usize, &BranchId), BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
+    for (id, row, branch, arm) in return_arms {
+        by_branch.entry((*row, branch)).or_default().entry(*arm).or_default().push(*id);
+    }
+    let mut tracks = BTreeMap::new();
+    for ((row, branch), arms) in by_branch {
+        let Some(labels) = body.arm_labels.get(branch).filter(|l| l.len() == 2 && l[1] == "Else") else { continue };
+        let forks_here = body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(row));
+        let one_line = (0..2).all(|arm| body.model.arm_rows.get(&(branch.clone(), arm)) == Some(&(row, row)));
+        if !forks_here || !one_line || arms.len() != 2 {
+            continue;
+        }
+        for (arm, ids) in arms {
+            let track = i64::from(labels.get(arm).is_some_and(|l| l == "Else"));
+            tracks.extend(ids.into_iter().map(|id| (id, track)));
+        }
+    }
+    tracks
 }
 
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
@@ -17530,6 +17574,7 @@ pub(super) struct PlannedArrows {
     pub(super) events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
     pub(super) ends: BTreeMap<(usize, u64), i64>,
     pub(super) end_ys: BTreeMap<(usize, u64), i64>,
+    pub(super) arm_tracks: BTreeMap<usize, i64>,
     pub(super) instances: BTreeMap<usize, InstanceKey>,
     pub(super) dots: Vec<(u64, i64, i64, usize)>,
 }
@@ -20182,6 +20227,7 @@ fn render_with(
             events: arrows.events,
             ends: arrows.ends,
             end_ys: arrows.end_ys,
+            arm_tracks: arrows.arm_tracks,
             instances: arrows.instances,
             dots: pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
         });
@@ -21922,7 +21968,7 @@ fn render_with(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width, rctx);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, col_lanes, painted, width, rctx);
     (bottom.max(painted.ceil() as i64), width)
 }
 
