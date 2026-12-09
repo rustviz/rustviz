@@ -23543,7 +23543,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "b6 is passed to std::mem::replace by shared reference. std::mem::replace may read it; std::mem::replace's signature lets it store this reference in r6, so b6 stays borrowed while r6 is in use",
             // Q7 (P2-1b, ends from the facts): _old is never used; r6 gives b6 back where it is last used. (_old holds r6's old reference to a: it never pointed to b6.)
             // D39/D57: retired; covered by the contract census (REL.C2): "_old's immutable borrow ends"
-            "r6's shared borrow of b6 ends. The borrow checker kept b6 borrowed because r6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
+            /* fubatch1 item 1: after `mem::replace(&mut r6, &b6)` r6 holds b6's reference (MIR value flow through the replace's slot), so its end is definite; a is kept by r6's lifetime alone */ "r6's shared borrow of b6 ends. This borrow no longer restricts access to b6",
         ],
         must_not_contain: &[
             // The stored-in suffix was missing; the borrow ended at the call.
@@ -24012,12 +24012,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // r2 to a: each gives back the borrow the other made. Main's
         // arrows named each variable's old lender.
         must_contain: &[
-            "r1's shared borrow of b ends. The borrow checker kept b borrowed because r1 could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
+            // fubatch1 item 1: the swap's slots are MIR stores (`slot_writes`),
+            // so r1 holds b's reference and m2 c's: definite ends; the old
+            // lenders a and d are kept by r1's and m2's lifetimes (D2).
+            "r1's shared borrow of b ends. This borrow no longer restricts access to b",
+            "The borrow checker kept a borrowed until r1's last use, because r1's single lifetime also covered the reference r1 held before",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If r2 holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "m1 stops using its mutable reference. The borrow checker can keep the loan live through other holders."
-            "m2's mutable borrow of c ends. The borrow checker kept c borrowed because m2 could refer to it. This borrow no longer restricts access to c" /* bkfix2 2, D78 */,
+            "m2's mutable borrow of c ends. This borrow no longer restricts access to c",
+            "The borrow checker kept d borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before",
         ],
         must_not_contain: &[
+            "r1's shared borrow of a ends",
+            "m2's mutable borrow of d ends",
             /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If r1 holds a shared borrow affecting a",
             "r2's shared borrow of b ends",
             "m1's mutable borrow of c ends",
@@ -24047,7 +24054,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r5's shared borrow of e ends. This borrow no longer restricts access to e. Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r6's shared borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource"
             // mem::swap: exactly exchanged (#1230).
-            "r7's shared borrow of h ends. The borrow checker kept h borrowed because r7 could refer to it. This borrow no longer restricts access to h" /* bkfix2 2, D78 */,
+            /* fubatch1 item 1: r7 holds h's reference after the swap (MIR), g is kept by r7's lifetime */ "r7's shared borrow of h ends. This borrow no longer restricts access to h",
+            "The borrow checker kept g borrowed until r7's last use, because r7's single lifetime also covered the reference r7 held before",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If r8 holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g"
         ],
         must_not_contain: &[
@@ -24660,7 +24668,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If r5 holds a shared borrow affecting s5, that borrow ends here. It no longer restricts access to s5"
             "Copy from y6 to r6",
             "r6's shared borrow of a6 ends. The borrow checker kept a6 borrowed because r6 could refer to it. This borrow no longer restricts access to a6" /* bkfix2 2, D78 */,
-            "r6's shared borrow of b6 ends. The borrow checker kept b6 borrowed because r6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
+            /* fubatch1 item 1: after `mem::replace(&mut r6, &b6)` r6 holds b6's reference (MIR value flow through the replace's slot), so its end is definite; a is kept by r6's lifetime alone */ "r6's shared borrow of b6 ends. This borrow no longer restricts access to b6",
             // D39/D57: retired; covered by the contract census (INIT.R1): "The assignment to h7.r takes place after the branches join. Immutable reborrow from x7 to h7.r"
             // (A field holds one reference: one return names both, #1354.)
             // D39/D57: retired; optional (contract §2: per-kind boilerplate): "The reference in h7.r no longer keeps t7 or s7 borrowed. The borrow checker can still restrict both through other references"
@@ -32376,8 +32384,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // is still live: the unsubscripted name named the wrong binding.
     TooltipExpect {
         name: "rtfix1_rt29_shadow_while_borrowed",
-        must_contain: &["label₄ receives the value returned by len"],
-        must_not_contain: &["returned by label.len"],
+        // (fubatch1 item 2: the receiver is named by its MIR local's column,
+        // label₃, not left out.)
+        must_contain: &["label₄ receives the value returned by label₃.len"],
+        must_not_contain: &["returned by label.len", "returned by len"],
     },
     // rtfix1 F16 (red team rt18): `if let Some(found) = target` moves the
     // reference out of target into found (MIR `move ((_7 as Some).0)`);
@@ -32423,6 +32433,89 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "tup is partially moved: tup.0 was moved out and tup.1 may have been moved out, so tup can't be used as a whole.",
         ],
         must_not_contain: &[],
+    },    // fubatch1 item 1 (red team rt23, F4): after `mem::swap(&mut r1, &mut
+    // r2)` r1 holds b's reference and r2 a's (runtime "r1=beta, r2=alpha";
+    // MIR: the swap's slots, `slot_writes`). Both loans stay in both
+    // lifetimes (`&mut &String` is invariant), so b ends at r2's last use
+    // by r2's lifetime alone.
+    TooltipExpect {
+        name: "fubatch1_rt23_mem_swap_references",
+        must_contain: &[
+            "r2's shared borrow of a ends. This borrow no longer restricts access to a",
+            "r2 uses this borrow for the last time here",
+            "b's resource is no longer immutably borrowed. The borrow checker kept it borrowed until r2's last use, because r2's single lifetime also covered the reference r2 held before",
+            "r1 holds an immutable reference; it can read the borrowed resource. r1 is a shared reference to b",
+            "r2 holds an immutable reference; it can read the borrowed resource. r2 is a shared reference to a",
+            "a stays borrowed while r1 is in use. a stays borrowed while r2 is in use",
+        ],
+        must_not_contain: &[
+            "r2's immutable borrow ends; this is the borrow of b",
+            "If r2 holds a shared borrow affecting b",
+            "r1 stops using its shared reference; the borrow continues: a stays borrowed while r2 is in use",
+        ],
+    },
+    // fubatch1 item 1 (red team rt37, F8): `*r2 = &mut b` with `r2 = &mut
+    // r1` gives r1 b's reference (runtime: r1 prints "beta!"); a stays
+    // borrowed until r1's last use by r1's lifetime (E0502 on a before L11).
+    TooltipExpect {
+        name: "fubatch1_rt37_mut_mut_repoint_inner",
+        must_contain: &[
+            "r1's mutable borrow of b ends. This borrow no longer restricts access to b",
+            "a's resource is no longer mutably borrowed. The borrow checker kept it borrowed until r1's last use, because r1's single lifetime also covered the reference r1 held before",
+            "r1 is mutably borrowed by r2; r1 can't be used while the borrow is live. r1 is a mutable reference to b",
+        ],
+        must_not_contain: &[
+            "r1's mutable borrow ends; this is the borrow of a",
+            "If r1 holds a mutable borrow affecting a",
+        ],
+    },
+    // fubatch1 item 1 (red team rt38, F9): `*mut_of_shared = &b` gives
+    // r_shared b's reference (runtime "beta").
+    TooltipExpect {
+        name: "fubatch1_rt38_shared_of_mut_vs_mut_of_shared",
+        must_contain: &[
+            "r_shared's shared borrow of b ends. This borrow no longer restricts access to b",
+            "a's resource is no longer immutably borrowed. The borrow checker kept it borrowed until r_shared's last use, because r_shared's single lifetime also covered the reference r_shared held before",
+            "r_shared holds an immutable reference; it can read the borrowed resource. r_shared is a shared reference to b",
+        ],
+        must_not_contain: &[
+            "r_shared's immutable borrow ends; this is the borrow of a",
+            "If r_shared holds a shared borrow affecting a",
+        ],
+    },
+    // fubatch1 item 5: a shared reborrow through indexing on `s: &str`
+    // restricts the data behind s, not s (s can still be read or given
+    // another reference); "s is read-only" was false.
+    TooltipExpect {
+        name: "book/c4_09_first_word_str",
+        must_contain: &["The value reached through s is immutably borrowed by the indexing s[..]"],
+        must_not_contain: &["s is read-only while the borrow is live"],
+    },
+    // fubatch1 item 6: v and s go into closures passed to apply whose
+    // bodies never take them out (push only lends v; MIR), so they are
+    // dropped with the closure. `mem::take(&mut t)` takes t's String out
+    // and run returns it to out: no such clause for t.
+    TooltipExpect {
+        name: "fubatch1_closure_capture_drops",
+        must_contain: &[
+            "v's resource is moved into the closure passed to apply. The closure owns it now, so it is dropped when the closure is dropped",
+            "s's resource is moved into the closure passed to apply. The closure owns it now, so it is dropped when the closure is dropped",
+        ],
+        must_not_contain: &["t's resource is moved into the closure passed to run. The closure owns it now"],
+    },
+    // fubatch1 item 7: on the path where `o` matches but `c` is false, MIR
+    // drops x on that edge (`Drop(_4)`): its resource is dropped there too.
+    TooltipExpect {
+        name: "edition2024/chain_multiline_split_1291",
+        must_contain: &["the path where o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped."],
+        must_not_contain: &["If o matches Some(x) and a later part of the condition is false: x goes out of scope."],
+    },
+    // fubatch1 item 10: one note for L8's code that never runs, not a
+    // second overlapping one about the same path.
+    TooltipExpect {
+        name: "geometry_1907/rv3_1907_2711_10_fork_without_dot",
+        must_contain: &["At L8: some of the code on this line never runs: the condition at L8 is always `true`. The borrow checker still checks it as if it could run."],
+        must_not_contain: &["the path on which the condition at L8 is `false` never runs"],
     },
 ];
 
@@ -40405,10 +40498,11 @@ fn facts_pin_review_1854() {
     assert_eq!(push["made_through"], serde_json::json!([lb["loan"]]), "{push:#}");
 
     // `*z = &c` stores the loan in y, through z: z's own value is still
-    // `&mut y`, so z is not a holder of c's loan.
+    // `&mut y`, so z is not a holder of c's loan. (fubatch1 item 1: the
+    // store through z is y's store, `slot_writes`, so y is named too.)
     let b = body("store_through");
     let c = fact_loan(b, row(b, "*z = &c;"), "c");
-    assert_eq!(loan_words(c, "direct_holders"), ["*z"], "{c:#}");
+    assert_eq!(loan_words(c, "direct_holders"), ["y", "*z"], "{c:#}");
 
     // Guard's `Drop` reads `self.r`: the caller's loan is in use until g is
     // dropped at the end of the body, not given back at `let g`.
@@ -61729,8 +61823,11 @@ fn single_copy_and_write_contract_1966() {
             &["*slot is assigned a new value through slot, changing text", "old value is dropped and the new one stored there"], &["(moved from"]),
         ("copy_write_contract_1966", "xs", 18,
             &["xs[_] is assigned a new value through xs", "old value is dropped and the new one stored there"], &["(moved from"]),
+        // (fubatch1 item 1: `*alias = &mut other` with `alias = &mut item`
+        // gives item other's reference (MIR store through alias); `*item +=
+        // 1` writes other, runtime `other == 8`, `values == [1]`.)
         ("copy_write_contract_1966", "item", 28,
-            &["The value at *item is modified through item"], &["values[_] is modified through item"]),
+            &["other is modified through item (at *item)"], &["values[_] is modified through item", "values's value is modified through item"]),
         ("edition2024/closure_keeps_param_borrow_1419", "c", 27,
             &["c is bound to a copyable value", "A value is copied for a component of c"], &[]),
     ];
@@ -74305,4 +74402,15 @@ fn rtfix1_lines_through_a_branch_and_past_a_loop_state_every_path() {
     check_review_tip(&svg, "target@L13-14:line",
         &["When present, the reference stored in the Some payload of target refers to an element of words"],
         &["It holds no reference here"]);
+}
+
+// fubatch1 item 3 (rtfix1 F3 for `loop`): the line below a `loop`'s
+// closing brace stands for the paths that leave it; the `break` path stored
+// `Some(&mut words[i])` in target, so "It holds no reference here" (the
+// path going round) was false there.
+#[test]
+fn fubatch1_line_below_a_loop_states_its_exit_paths() {
+    let svg = run_with_local_backend("fubatch1_loop_exit_lines").timeline_panel_string();
+    check_review_tip(&svg, "target@b4_p1@L28-29:line:",
+        &["The borrow checker keeps *words borrowed while target is in use"], &["It holds no reference here"]);
 }

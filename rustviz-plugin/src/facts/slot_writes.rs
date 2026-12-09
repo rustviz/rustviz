@@ -22,9 +22,9 @@
 //! another reference is not followed: its write stays unknown to its
 //! readers (`flow::Unknown::Clobbered`, `repoints::Edge::Unknown`).
 //!
-//! The value flow (`flow::Flow`), the reference-slot stores
-//! (`repoints::IncomingStores`) and the region holder of D2 all read their
-//! indirect stores from here, so a swap (#1957) is one case of the rule.
+//! The value flow (`flow::Flow`) and the reference-slot stores
+//! (`repoints::IncomingStores`, `DirectHolders`) both read their indirect
+//! stores from here, so a swap (#1957) is one case of the rule.
 use rustc_middle::mir::{Body, BorrowKind, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{Ty, TyCtxt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,12 +67,6 @@ impl<'tcx> SlotWrites<'tcx> {
     /// The locations writing (all or part of) a slot of `local`.
     pub(crate) fn writing(&self, local: Local) -> Vec<Location> {
         self.at.iter().filter(|(_, ws)| ws.iter().any(|w| w.slot.local == local)).map(|(at, _)| *at).collect()
-    }
-
-    /// The locations writing the whole of `local` (a reference variable
-    /// given another value, `*r2 = &mut b` with `r2 = &mut r1`).
-    pub(crate) fn writing_whole(&self, local: Local) -> Vec<Location> {
-        self.at.iter().filter(|(_, ws)| ws.iter().any(|w| w.slot.local == local && w.slot.projection.is_empty())).map(|(at, _)| *at).collect()
     }
 
     /// The swaps: each call's two slots.

@@ -199,7 +199,10 @@ fn capture_kept<'tcx>(tcx: TyCtxt<'tcx>, child: &Body<'tcx>, alias: Place<'tcx>)
             }
         }
         match &data.terminator().kind {
-            TerminatorKind::Drop { place, .. } if under(*place) || super::places::place_under(alias, *place) => return false,
+            // (The environment's own drop at the end of a by-value call's
+            // body, `drop(_1)`, is the closure being dropped: that is the
+            // drop this states. A drop of the capture alone is not.)
+            TerminatorKind::Drop { place, .. } if under(*place) && place.projection.len() > alias.projection.len() => return false,
             TerminatorKind::Call { func, args, destination, .. } => {
                 if under(*destination) { return false; }
                 if args.iter().any(|a| matches!(&a.node, Operand::Move(p) if under(*p))) { return false; }
@@ -207,7 +210,7 @@ fn capture_kept<'tcx>(tcx: TyCtxt<'tcx>, child: &Body<'tcx>, alias: Place<'tcx>)
                 if pointees.is_empty() { continue; }
                 let Some((def, generic)) = func.const_fn_def() else { return false };
                 if def.is_local() { return false; }
-                let sig = tcx.instantiate_bound_regions_with_erased(tcx.fn_sig(def).instantiate(tcx, generic));
+                let sig = tcx.instantiate_bound_regions_with_erased(tcx.fn_sig(def).instantiate(tcx, generic).skip_norm_wip());
                 let output = erase(sig.output());
                 let mutable_inputs = sig.inputs().iter().filter(|t| t.is_mutable_ptr()).count();
                 if mutable_inputs > 1 || pointees.iter().any(|&&ty| output.walk().any(|g| g.as_type() == Some(ty))) { return false; }

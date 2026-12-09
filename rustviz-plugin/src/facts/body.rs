@@ -4789,11 +4789,7 @@ pub fn body_facts<'tcx>(
                         _ => None,
                     };
                     statements.chain(call)
-                // (fubatch1 item 1: a store through a reference that
-                // definitely points into the variable, `*r2 = &mut b` with
-                // `r2 = &mut r1`, or a swap's or a replace's, gives it
-                // another value as an assignment does.)
-                }).chain(stores.writes.writing_whole(local)).collect::<Vec<_>>();
+                }).collect::<Vec<_>>();
                 let repointed_after_holding = |local: Local| {
                     let slot = Place::from(local);
                     assigned_at(local).into_iter().filter(|a| *a != loc && a.dominates(loc, dominators)).any(|a|

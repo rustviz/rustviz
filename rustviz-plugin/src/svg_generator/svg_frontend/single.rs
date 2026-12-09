@@ -5695,15 +5695,6 @@ fn model_arrow_events(
                     if let Some(c) = &construct { f.operator_phrase = Some(c.clone()); }
                     construct
                 }
-                // (fubatch1 item 9, D19: into an operator the logo names by
-                // its symbol, "The + operator", the arrow names the
-                // expression as written, `s + "!"`, never a call "+".)
-                (Arrow::Move { .. } | Arrow::Copy { .. }, ResourceTy::Value(ResourceAccessPoint::Function(_))) => recs.iter()
-                    .find_map(|r| r.at.iter().chain(r.consumer.iter())
-                        .find_map(|at| body.model.written_calls.get(at).map(|w| (r.consumer.as_ref().is_none_or(|c| c == at), w))))
-                    .filter(|&(consumed_here, _)| consumed_here)
-                    .and_then(|(_, w)| crate::facts::draw_model::operator_written(w))
-                    .map(|e| format!("the expression `{e}`")),
                 _ => None,
             };
             if let ResourceTy::Value(ResourceAccessPoint::Function(f)) = &mut from_base {
