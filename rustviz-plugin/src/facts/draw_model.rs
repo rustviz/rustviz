@@ -4217,11 +4217,15 @@ pub(crate) fn plan_branches(
         // (geo7a, D48: an exit inside whose path drops the place, a cleanup
         // shared with another exit's included, `ModelBoundary::exit_drops`.)
         let exit_drops = |b: &ModelBoundary| b.exit_drops && leaves(b, &key);
+        // (A move, or a drop that drops something: not a drop of a value
+        // that holds nothing to drop on that path, `None`'s.)
+        let drops_something = |b: &ModelBoundary| b.effects.contains(&EffectKind::Move)
+            || b.effects.contains(&EffectKind::Drop) && (b.drops.is_empty() || b.drops.iter().any(|d| d.how != DropHow::NothingToDrop));
         // (An arm that leaves the branch and drops or moves the place on its
         // exit's row, on its exit's path.)
         let exit_departs = arms.iter().any(|&i| boundaries.iter().any(|b| leg_arm_list(&b.leg).last() == Some(&(key.clone(), i))
             && (exit_drops(b) || boundaries.iter().any(|x| x.structure == "fn_exit" && x.leg == b.leg && x.row == b.row && leaves(x, &key))
-                && b.effects.iter().any(|e| matches!(e, EffectKind::Drop | EffectKind::Move)))));
+                && drops_something(b))));
         // (And a path that doesn't leave goes on past the fork's row holding a
         // value: with none, `return if c { s } else { t };`, the place's line
         // ends on that row whichever arm runs, and nothing is divided.)
@@ -4291,7 +4295,7 @@ pub(crate) fn plan_branches(
                                 // directly: one nested deeper divides the place
                                 // there, at the inner branch.)
                                 && (!d48 || latch_join || leg_arm_list(&b.leg).last().is_none_or(|(k, _)| *k != key)
-                                    || !exit_drops(b) && b.effects.iter().all(|e| matches!(e, EffectKind::Copy | EffectKind::ScopeEnd | EffectKind::StorageDead)))))
+                                    || !exit_drops(b) && !drops_something(b))))
                 }
                 _ => false,
             }
