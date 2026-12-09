@@ -819,6 +819,7 @@ pub enum GivenArrow {
         to: ResourceTy,
         is_reborrow: bool,
         ends_at_call: bool,
+        repointed_reborrow: bool,
         implicit: ImplicitRef,
         stored_in: StoredIn,
         break_alt: Option<BreakAlt>,

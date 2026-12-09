@@ -4161,6 +4161,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from r to sl",
             "(implicitly mutably borrowed) (mutable reborrow",
             "rv is passed to push by mutable reference (as self, implicitly borrowed). push may read or write it",
+            "rv can't be used until the indexing rv[0] has been evaluated",
         ],
     },
     // ─── `ref` bindings in by-value parameters (#377) ──────────────
@@ -23658,6 +23659,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
              It still borrows from u, so u stays immutably borrowed while t is in use",
             "r now points to the same data again (a reborrow through r itself). \
              It still borrows from x, so x stays mutably borrowed while r is in use",
+            "A mutable reference through slice is passed to the indexing slice[1..]. The indexing slice[1..] may read or write through it (mutable reborrow — the reference slice holds can't be used while the borrow is live, but slice itself can be given a new reference)",
+            "The value reached through slice is mutably borrowed by the indexing slice[1..]; the reference slice holds can't be used while the borrow is live, but slice itself can be given a new reference",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1): "If slice holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
         ],
         must_not_contain: &[
@@ -23668,6 +23671,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=slice's mutable borrow of v ends",
             "borrows isn't shown",
             "mutably borrowed by slice through slice",
+            "slice can't be used while the reborrow is live",
+            "slice can't be used while the borrow is live",
             "immutably borrowed by s through s",
             "mutably borrowed by r through r",
         ],
@@ -31655,8 +31660,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "n.next is mutably borrowed by cur through n; n.next can't be used while the borrow is live",
             "cur is a mutable reference to the caller's value (initially *head)",
             "Move from a mutable reference to n.next to cur. The reference itself is transferred; the data it points to is not copied.",
+            "A mutable reference through cur is passed to as_mut (as self). as_mut may read or write through it (mutable reborrow — the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference)",
+            "The resource cur points to is mutably borrowed by as_mut through cur; the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference",
         ],
-        must_not_contain: &["travels with the moved value", "*n.next", "=cur's mutable borrow ends."],
+        must_not_contain: &["travels with the moved value", "*n.next", "=cur's mutable borrow ends.", "cur can't be used while the reborrow is live", "cur can't be used while the borrow is live"],
     },
     TooltipExpect {
         name: "cursor_as_mut_main_2023",
@@ -31664,8 +31671,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "head's resource is modified through n",
             "On the path that leaves the loop: head's resource is no longer mutably borrowed.",
             "head goes out of scope. No resource is dropped: its value was moved into head.map_or() at L11.",
+            "A mutable reference through cur is passed to as_mut (as self). as_mut may read or write through it (mutable reborrow — the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference)",
         ],
-        must_not_contain: &["travels with the moved value", "*n.next", "*n.val", "=cur's mutable borrow ends"],
+        must_not_contain: &["travels with the moved value", "*n.next", "*n.val", "=cur's mutable borrow ends", "cur can't be used while the reborrow is live"],
     },
     TooltipExpect {
         name: "cursor_take_2023",
@@ -72727,4 +72735,57 @@ fn release_endpoint_named_caller_is_a_local_column() {
     assert!(releases[0].attribute("data-rv-to-site").is_some(), "a local release ends at its compiler site");
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|text| text.contains("holder's shared borrow of caller ends. This borrow no longer restricts access to caller")));
+}
+
+/// str8b class 1: cursor walks (`cur = &mut n.next`), in-place reslicing
+/// (`slice = &mut slice[1..]`), and loop-repointed mutable references (`r = &mut b; w = first(r)`)
+/// reassign the binding's local in MIR, so the call reborrow tooltip uses the P01 repoint
+/// wording rather than claiming `<var> can't be used while the reborrow is live`.
+#[test]
+fn str8b_cursor_and_reslice_reborrow_repoint() {
+    for (fixture, var, expected_call_fragment) in [
+        ("cursor_as_deref_mut_2023", "cur", "A mutable reference through cur is passed to as_deref_mut (as self). as_deref_mut may read or write through it (mutable reborrow — the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference)"),
+        ("cursor_as_mut_2023", "cur", "A mutable reference through cur is passed to as_mut (as self). as_mut may read or write through it (mutable reborrow — the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference)"),
+        ("cursor_as_mut_main_2023", "cur", "A mutable reference through cur is passed to as_mut (as self). as_mut may read or write through it (mutable reborrow — the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference)"),
+        ("cursor_loop_match_2023", "cur", "A mutable reference through cur is passed to as_mut (as self). as_mut may read or write through it (mutable reborrow — the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference)"),
+        ("cursor_nested_option_box_2023", "cur", "A mutable reference through cur is passed to as_mut (as self). as_mut may read or write through it (mutable reborrow — the reference cur holds can't be used while the borrow is live, but cur itself can be given a new reference)"),
+        ("known_bugs/1123_self_reslice", "slice", "A mutable reference through slice is passed to the indexing slice[1..]. The indexing slice[1..] may read or write through it (mutable reborrow — the reference slice holds can't be used while the borrow is live, but slice itself can be given a new reference)"),
+        ("reslice_in_place_1123", "slice", "A mutable reference through slice is passed to the indexing slice[1..]. The indexing slice[1..] may read or write through it (mutable reborrow — the reference slice holds can't be used while the borrow is live, but slice itself can be given a new reference)"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        assert!(tips.iter().any(|t| t.contains(expected_call_fragment)),
+            "{fixture}: missing repoint reborrow wording `{expected_call_fragment}` in {tips:#?}");
+        let forbidden = format!("{var} can't be used while the reborrow is live");
+        assert!(!tips.iter().any(|t| t.contains(&forbidden)),
+            "{fixture}: still prints `{forbidden}` in {tips:#?}");
+    }
+    // Contrast: an immutable `&mut` parameter that is never reassigned keeps the plain wording.
+    let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t.contains("a can't be used while the reborrow is live")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("a itself can be given a new reference")), "{tips:#?}");
+}
+
+/// str8b class 2: `IndexMut::index_mut(&mut *rv, 0)` inside `add(&mut rv[0])` (L15) and
+/// `rv[0].push('y')` (L16) keeps rv's reborrow live past `index_mut`'s return until `add` / `push`
+/// returns — never "until the indexing rv[0] has been evaluated".
+#[test]
+fn str8b_indexing_inside_call_arg_outlives_indexing() {
+    let svg = run_with_local_backend("index_reborrow_through_ref").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    let false_text = "rv can't be used until the indexing rv[0] has been evaluated";
+    assert!(!tips.iter().any(|t| t.contains(false_text)),
+        "index_reborrow_through_ref still prints `{false_text}`: {tips:#?}");
+    let expected = "A mutable reference through rv is passed to the indexing rv[0]. The indexing rv[0] may read or write through it (mutable reborrow — rv can't be used while the reborrow is live)";
+    let matches = tips.iter().filter(|t| t.contains(expected)).count();
+    assert_eq!(matches, 3, "expected L13 (`let e = &mut rv[0]`), L15 (`add(&mut rv[0])`), and L16 (`rv[0].push('y')`) all to use `while the reborrow is live`, found {matches}: {tips:#?}");
+    check_review_tip(&svg, "rv@L15:dot:", &["This borrow ends when add returns"], &[false_text]);
+    check_review_tip(&svg, "rv@L16:dot:", &["This borrow ends when push returns"], &[false_text]);
+    // Contrast: `*r += "c"` (`AddAssign`) ends when the operator finishes, while `v[0] += k` (`IndexMut`) outlives indexing.
+    let compound_svg = run_with_local_backend("compound_assign").timeline_panel_string();
+    let compound_tips = timeline_tooltips(&compound_svg);
+    assert!(compound_tips.iter().any(|t| t.contains("r can't be used until the compound assignment *r += \"c\" has been evaluated")), "{compound_tips:#?}");
+    assert!(compound_tips.iter().any(|t| t.contains("v can't be used while the reborrow is live")), "{compound_tips:#?}");
+    assert!(!compound_tips.iter().any(|t| t.contains("v can't be used until the indexing v[0] has been evaluated")), "{compound_tips:#?}");
 }

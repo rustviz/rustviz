@@ -2637,8 +2637,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let borrows = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set);
     let mut inscope = borrows.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
     let mut short_call_borrows = BTreeSet::new();
-    let mut kept_call_borrows = BTreeSet::new();
     let mut other_sites = BTreeSet::new();
+    let mut outlives_call_loans = BTreeSet::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         let term = data.terminator();
         let TerminatorKind::Call { args, target: Some(target), .. } = &term.kind else { continue };
@@ -2647,10 +2647,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         for (i, arg) in args.iter().enumerate() {
             if arg.node.ty(&body.local_decls, tcx).ref_mutability() != Some(rustc_hir::Mutability::Mut) { continue; }
             let issue = arg.node.place().and_then(|p| super::call_wording::operand_borrow(body, call_loc, p));
-            let borrow_idx = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc));
-            let short = borrow_idx.is_some_and(|idx| !inscope.get().contains(BorrowIndex::from_usize(idx)));
-            if borrow_idx.is_some_and(|idx| inscope.get().contains(BorrowIndex::from_usize(idx))) {
-                kept_call_borrows.insert((call_loc, i));
+            let loan_idx = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc));
+            let short = loan_idx.is_some_and(|idx| !inscope.get().contains(BorrowIndex::from_usize(idx)));
+            if let Some(idx) = loan_idx.filter(|_| !short) {
+                outlives_call_loans.insert(idx);
             }
             let site = (term.source_info.span.with_parent(None), i);
             if short {
@@ -2661,6 +2661,33 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     }
     short_call_borrows.retain(|site| !other_sites.contains(site));
+    let mut lender_reassigned_while_live = BTreeSet::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        if !runs.contains(&bb) { continue; }
+        for (si, stmt) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(assign) = &stmt.kind else { continue };
+            let place = &assign.0;
+            if !place.projection.is_empty() { continue; }
+            inscope.seek_before_primary_effect(Location { block: bb, statement_index: si });
+            for idx in inscope.get().iter() {
+                let bp = bwf.borrow_set[idx].borrowed_place();
+                if bp.local == place.local && bp.is_indirect() {
+                    lender_reassigned_while_live.insert(idx.as_usize());
+                }
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
+            if destination.projection.is_empty() {
+                inscope.seek_before_primary_effect(body.terminator_loc(bb));
+                for idx in inscope.get().iter() {
+                    let bp = bwf.borrow_set[idx].borrowed_place();
+                    if bp.local == destination.local && bp.is_indirect() {
+                        lender_reassigned_while_live.insert(idx.as_usize());
+                    }
+                }
+            }
+        }
+    }
 
 
     let array_len = |place: Place<'tcx>| match place.ty(&body.local_decls, tcx).ty.kind() {
@@ -3427,6 +3454,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: !cx.borrow_spelling.is_written(tcx, body, *loc),
+            outlives_call: outlives_call_loans.contains(&idx),
+            lender_reassigned_while_live: lender_reassigned_while_live.contains(&idx),
             guard: super::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
         });
     }
@@ -3538,6 +3567,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: u.place.is_some() && u.at.is_some_and(|loc| !cx.borrow_spelling.is_written(tcx, body, loc)),
+            outlives_call: false,
+            lender_reassigned_while_live: false,
             guard: None,
         });
     }
@@ -3864,12 +3895,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             push(&mut evs, (row, ev));
         }
     }
+    let exec_order = super::draw_model::exec::ExecOrder::build_from_body(body);
     // (The rows each callee, by its item name, is called on.)
     let call_rows = |name: &str| -> BTreeSet<usize> {
         body.basic_blocks.iter_enumerated().filter(|(bb, _)| runs.contains(bb)).filter_map(|(bb, data)| match &data.terminator().kind {
             TerminatorKind::Call { func, .. } => func.const_fn_def()
                 .filter(|(def, _)| tcx.item_name(*def).as_str() == name)
                 .map(|_| cx.row_of(body.terminator_loc(bb))),
+            _ => None,
+        }).collect()
+    };
+    let loan_end_ats = |loan_id: usize| -> Vec<Location> {
+        evs.values().flatten().filter_map(|ev| match &ev.fact {
+            Fact::BorrowEnd { loan, .. } if *loan == loan_id => Some(ev.occurrence.at),
             _ => None,
         }).collect()
     };
@@ -3883,8 +3921,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // call's result carries on, `r.iter()` into a `for` loop, ends
         // where its holder does, and is stated on that holder.)
         if l.source == "untracked" && !l.columns.is_empty() {
+            let end_ats = loan_end_ats(l.loan);
+            let ends_later = match l.issue {
+                Some(issue) if !end_ats.is_empty() =>
+                    l.end_lines.iter().all(|&e| e != l.line)
+                        && end_ats.iter().all(|&end_at| exec_order.strictly_can_reach(issue, end_at)),
+                _ => l.end_lines.iter().all(|&e| e > l.line),
+            };
             let into_later_call = l.holders.is_empty() && !l.end_lines.is_empty()
-                && l.end_lines.iter().all(|&e| e > l.line)
+                && ends_later
                 && l.to_call.as_deref().is_some_and(|c| {
                     let rows = call_rows(c.rsplit("::").next().unwrap_or(c).trim_end_matches("()"));
                     l.end_lines.iter().all(|e| rows.contains(e))
@@ -7988,7 +8033,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             let line = cx.row_of(*e);
             let succs = adjacent.map_or_else(|| cx.r.real_succs(*e), |next| vec![next[e]]);
-            let later: Vec<Location> = succs.iter().copied().filter(|s| cx.row_of(*s) > line).collect();
+            let later: Vec<Location> = succs.iter().copied()
+                .filter(|s| cx.row_of(*s) != line && exec_order.strictly_acyclic_reaches(*e, *s)).collect();
             let at = match point {
                 Some(SegmentPoint::Edge { to, .. }) => vec![to],
                 Some(_) => Vec::new(),
@@ -8026,7 +8072,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 let line = cx.row_of(*e);
                 let succs = adjacent.map_or_else(|| cx.r.real_succs(*e), |next| vec![next[e]]);
-                let later: Vec<Location> = succs.iter().copied().filter(|s| cx.row_of(*s) > line).collect();
+                let later: Vec<Location> = succs.iter().copied()
+                    .filter(|s| cx.row_of(*s) != line && exec_order.strictly_acyclic_reaches(*e, *s)).collect();
                 let at = match point {
                     Some(SegmentPoint::Edge { to, .. }) => vec![to],
                     Some(_) => Vec::new(),
@@ -9017,12 +9064,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let (source, target) = (&paths[&from], &paths[&to]);
             let enters = source.len() < target.len() && source.iter().all(|arm| target.contains(arm));
             let leaves = target.len() < source.len() && target.iter().all(|arm| source.contains(arm));
-            if !target.is_empty() && (line < next || line == next && enters)
+            let forward = exec_order.strictly_acyclic_reaches(from, to);
+            if !target.is_empty() && (line != next && forward || line == next && enters)
                 && !cx.rows.exit_only.contains(&to)
             {
                 arm_row_entries.entry(next).or_default().insert(to);
             }
-            if !source.is_empty() && (line < next || line == next && leaves)
+            if !source.is_empty() && (line != next && forward || line == next && leaves)
                 && !cx.rows.exit_only.contains(&from)
             {
                 arm_row_exits.entry(line).or_default().insert(from);
@@ -9058,7 +9106,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             if let [exit] = exits.as_slice() {
                 if let [next] = cx.r.real_succs(*exit).as_slice() {
                     let next_line = cx.row_of(*next);
-                    if next_line > line && (next.block == exit.block || body.basic_blocks.predecessors()[next.block].len() == 1) {
+                    if next_line != line && exec_order.strictly_acyclic_reaches(*exit, *next)
+                        && (next.block == exit.block || body.basic_blocks.predecessors()[next.block].len() == 1)
+                    {
                         row.continues_to = Some(next_line);
                     }
                 }
@@ -9738,8 +9788,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             while let Some(loc) = work.pop() {
                 if !seen.insert(loc) { continue; }
                 for next in cx.r.real_succs(loc) {
-                    if cx.row_of(next) > line
-                        || (next.block != loc.block && !body.basic_blocks.dominators().dominates(at.block, next.block)) {
+                    if (cx.row_of(next) != line && exec_order.strictly_acyclic_reaches(loc, next))
+                        || (next.block != loc.block && !exec_order.block_dominates(at.block, next.block)) {
                         exits.push(next);
                     } else {
                         work.push(next);
@@ -10751,7 +10801,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         residual_drops,
         skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),
         short_call_borrows,
-        kept_call_borrows,
         drop_holders,
         reassign_drop_loans,
         drop_moves,

@@ -190,9 +190,6 @@ pub(crate) struct SingleBody {
     pub refcell_borrow_mut_calls: BTreeSet<CallArgKey>,
     /// MIR-typed reference locals whose pointee type has interior mutability.
     pub interior_mut_pointee_locals: BTreeSet<rustc_middle::mir::Local>,
-    /// MIR/borrowck-backed mutable call argument keys whose loan stays live
-    /// past the call's normal return edge.
-    pub kept_mut_call_borrows: BTreeSet<CallArgKey>,
     /// cx-rv3-lfL K2: an element store written `v[0] = &u`, by its row and
     /// the indexed variable: the place as written.
     pub index_stores: BTreeMap<(usize, String), String>,
@@ -1971,7 +1968,6 @@ pub(crate) fn single_body<'tcx>(
         take_calls: mir_take_calls(body, facts),
         refcell_borrow_mut_calls: mir_refcell_borrow_mut_calls(tcx, body),
         interior_mut_pointee_locals: mir_interior_mut_pointee_locals(tcx, body),
-        kept_mut_call_borrows: mir_kept_mut_call_borrows(body, facts),
         arg_stores: {
             let mut out: BTreeMap<(usize, CallId), Option<(PlaceId, crate::svg_generator::data::StoreDestination)>> = BTreeMap::new();
             for (call, st) in facts.call_relationships.calls.iter().filter_map(|c| {
@@ -2799,9 +2795,13 @@ fn scope_end_binds(body: &SingleBody, place: &crate::facts::draw_model::PlaceMod
     let normal = place.locals.iter().flat_map(|&local| body.scope_ends.for_place(local, &place.name))
         .any(|e| e.inputs.iter().any(|i| matches!(i, ScopeInput::Normal { .. })));
     let runs = |o: &ModelBoundary| runs_exit_end(body, place, o, end);
+    // Layout: `runs(o)` already proves MIR exit-path membership (`runs_exit_end`);
+    // `o.row > t.row` checks whether the visual lane continues downward below
+    // `t` to a lower drop/storage-end row (in MIR, `StorageDead` at a closing
+    // brace executes before `return`, even though it is drawn below `return`).
     let past = |t: &ModelBoundary| place.boundaries.iter().any(|o| o.leg == t.leg && o.row > t.row && runs(o));
     let lane_end = |o: &ModelBoundary| !normal && runs(o) && !past(o)
-        && place.boundaries.iter().any(|t| terminal(t) && t.leg == o.leg && t.row < o.row);
+        && place.boundaries.iter().any(|t| terminal(t) && t.leg == o.leg && o.row > t.row);
     terminal(b) || lane_end(b) || !place.boundaries.iter().any(terminal) && runs(b)
 }
 
@@ -3962,24 +3962,6 @@ fn mir_interior_mut_pointee_locals<'tcx>(
     }).collect()
 }
 
-fn mir_kept_mut_call_borrows<'tcx>(
-    body: &rustc_middle::mir::Body<'tcx>,
-    facts: &crate::facts::BodyFacts,
-) -> BTreeSet<CallArgKey> {
-    use rustc_middle::mir::TerminatorKind;
-    let mut out = BTreeSet::new();
-    for &(call_loc, arg_index) in &facts.kept_call_borrows {
-        out.insert(CallArgKey::Operand(call_loc, arg_index));
-        let TerminatorKind::Call { args, .. } = &body[call_loc.block].terminator().kind else { continue };
-        if let Some(arg_place) = args.get(arg_index).and_then(|a| a.node.place()) {
-            for borrow_at in operand_borrows(body, call_loc, arg_place) {
-                out.insert(CallArgKey::Borrow(call_loc, borrow_at));
-            }
-        }
-    }
-    out
-}
-
 fn model_arrow_events(
     bodies: &[SingleBody], vd: &VisualizationData, columns: &BTreeMap<(rustc_hir::def_id::DefIndex, String), (u64, f64)>,
     y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
@@ -4893,16 +4875,28 @@ fn model_arrow_events(
                 if let (Arrow::Borrow { lender, holder, kind, row: made_row }, true, Some(column_name)) = (arrow, to_fn, shown(&from_name)) {
                     let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
                     let call_row = (!loans.is_empty() && recs.iter().all(|r| r.call.is_none())).then(|| body.model.arrow_records.iter()
-                        .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender: l, holder: h, row: rr, .. } if l == lender && h == holder && rr > made_row)
+                        .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender: l, holder: h, row: rr, .. } if l == lender && h == holder && rr != made_row)
+                            && recs.iter().any(|issue| match (body.model.record_pos(issue), body.model.record_pos(r)) {
+                                (Some(a), Some(b)) => body.model.exec_order.strictly_can_reach(a, b),
+                                _ => arrow_row(&r.arrow) > *made_row,
+                            })
                             // (The call's operand record names no loan, `look(move
                             // _5)`: it reads the reference the issue stored,
                             // `one_transfer`'s `source_stores`.)
                             && r.call.is_some() && (r.loan.is_some_and(|l| loans.contains(&l))
                                 || recs.iter().any(|issue| crate::facts::draw_model::one_transfer(issue, r))))
-                        .filter_map(|r| match &r.arrow { Arrow::Borrow { row, .. } => Some(*row), _ => None }).min()
+                        .min_by_key(|r| (body.model.record_pos(r).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| body.model.exec_order.key(p)), arrow_row(&r.arrow)))
+                        .map(|r| arrow_row(&r.arrow))
                         // (bkfix 15: a method receiver's borrow whose call-row
                         // record isn't drawn names that call's row itself.)
-                        .or_else(|| recs.iter().filter_map(|r| r.receiver_call_row).filter(|r| r > made_row).min())).flatten();
+                        .or_else(|| recs.iter().filter_map(|r| {
+                            let call_row = r.receiver_call_row?;
+                            let after = match (body.model.record_pos(r), r.receiver_call_at) {
+                                (Some(a), Some(b)) => call_row != *made_row && body.model.exec_order.strictly_can_reach(a, b),
+                                _ => call_row > *made_row,
+                            };
+                            after.then(|| (r.receiver_call_at.map_or(crate::facts::draw_model::exec::ExecKey::MAX, |at| body.model.exec_order.key(at)), call_row))
+                        }).min().map(|(_, row)| row))).flatten();
                     let kind = LoanKind::from_fact(kind);
                     let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: kind.exclusive() });
                     // (Not a shared borrow of a value with interior
@@ -5104,11 +5098,64 @@ fn model_arrow_events(
                                 })
                             })
                         };
-                        let result_keeps_borrow = capture_of.is_some() || matches_call_set(&body.kept_mut_call_borrows);
-                        let released_later = body.model.arrows.iter().any(|a| matches!(a,
-                            Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), row: rr, .. }
-                            if *rr > row && from.extract_rap().is_some_and(|rap| l.place().is_some_and(|p| registered_places(vd, body.function.body, rap).contains(p)))));
-                        let ends_at_call = !result_keeps_borrow && !released_later;
+                        // A borrow that outlives the call (e.g., `iter_mut` / `deref_mut`
+                        // feeding an iterator or returned ref, a same-row `IndexMut`
+                        // feeding an outer call, or a loop-bottom reborrow whose end is
+                        // reached at the loop's top) does NOT end when the call returns.
+                        let call_pos: Vec<_> = recs.iter().filter_map(|r| body.model.record_pos(r)).collect();
+                        let call_loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
+                        let released_later = if !call_loans.is_empty() {
+                            call_loans.iter().any(|&loan| {
+                                vd.state_table.loan(body.function, loan)
+                                    .is_some_and(|info| !info.via_call.is_empty() || info.outlives_call)
+                            }) || body.model.ends.iter().any(|end| {
+                                !end.hold_end && call_loans.contains(&end.loan) && end.row != row
+                                    && if !call_pos.is_empty() {
+                                        call_pos.iter().any(|&cp| body.model.exec_order.strictly_can_reach(cp, end.occurrence.at))
+                                    } else {
+                                        end.row > row
+                                    }
+                            })
+                        } else {
+                            from.extract_rap().is_some_and(|rap| {
+                                let places = registered_places(vd, body.function.body, rap);
+                                body.model.arrow_records.iter().any(|rec| {
+                                    let Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), row: rr, .. } = &rec.arrow else { return false };
+                                    if *rr == row || !l.place().is_some_and(|p| places.contains(p)) { return false; }
+                                    let rel_pos = body.model.record_pos(rec)
+                                        .or_else(|| rec.ends.iter().filter_map(|&e| body.model.ends.get(e))
+                                            .map(|e| crate::facts::draw_model::exec::ExecPos::from(e.occurrence.at)).next());
+                                    match (call_pos.is_empty(), rel_pos) {
+                                        (false, Some(rp)) => call_pos.iter().any(|&cp| body.model.exec_order.strictly_can_reach(cp, rp)),
+                                        _ => *rr > row,
+                                    }
+                                })
+                            })
+                        };
+                        let ends_at_call = capture_of.is_none() && !released_later;
+                        // (str8b / P01: a mutable reference binding whose MIR local
+                        // is assigned while the reborrow is live — e.g. cursor walks
+                        // `cur = &mut n.next` or in-place reslicing `slice = &mut slice[1..]`
+                        // — or repointed on a reachable path after the borrow can itself
+                        // be given a new reference while the borrow is live.)
+                        let repointed_reborrow = is_reborrow && !ends_at_call && from.extract_rap().is_some_and(|r| r.is_mutref()) && call_loans.iter().any(|&loan| {
+                            vd.state_table.loan(body.function, loan).is_some_and(|info| {
+                                info.lender_reassigned_while_live || info.lender_local.zip(info.issue).is_some_and(|(local, issue)| {
+                                    let pass_local = body.model.pass_locals.contains(&local);
+                                    body.model.place_at(&PlaceId::local(local)).is_some_and(|place| {
+                                        place.boundaries.iter().any(|o| {
+                                            o.effects.contains(&Fx::Repoint) && body.model.boundary_pos(o).is_some_and(|op| {
+                                                if pass_local {
+                                                    body.model.exec_order.strictly_acyclic_reaches(issue, op)
+                                                } else {
+                                                    body.model.exec_order.strictly_can_reach(issue, op)
+                                                }
+                                            })
+                                        })
+                                    })
+                                })
+                            })
+                        });
                         if let Some(effect) = recs.iter().find_map(|r| {
                             operand_key(r).and_then(|k| body.mem_arg_effects.get(&k).cloned()).or_else(|| {
                                 borrow_locs(r).find_map(|b| match r.consumer {
@@ -5135,7 +5182,7 @@ fn model_arrow_events(
                         let stored_in_lfl = if capture_of.is_none() && (!from.is_ref() || of_ref_var) { stored_in_of(body, &vd.state_table, &recs) } else { Default::default() };
                         GivenArrow::PassByMutableReference {
                             manually_takes: matches_call_set(&body.take_calls),
-                            from, to, is_reborrow, ends_at_call,
+                            from, to, is_reborrow, ends_at_call, repointed_reborrow,
                             implicit, stored_in: stored_in_lfl,
                             break_alt: break_alt_of(&anns),
                             of_ref_var, deep, id,
@@ -5398,8 +5445,15 @@ fn model_arrow_events(
                                             // `o.inner = mk(&t)` leaves the old loan kept only
                                             // by the holder's lifetime, D2; the holder no
                                             // longer points to it.)
-                                            && from.extract_rap().and_then(|rap| body.model.column_place(&registered_places(vd, body.function.body, rap), None).map(|(p, _)| p)).is_none_or(|p| p.boundaries.iter().filter(|b| b.row >= *lent && b.row <= end.row
-                                                && (b.effects.contains(&Fx::Init) || b.effects.contains(&Fx::Repoint))).count() <= 1)));
+                                            && from.extract_rap().and_then(|rap| body.model.column_place(&registered_places(vd, body.function.body, rap), None).map(|(p, _)| p)).is_none_or(|p| p.boundaries.iter().filter(|b| {
+                                                let in_span = match (body.model.record_pos(r), body.model.boundary_pos(b)) {
+                                                    (Some(lend_pos), Some(b_pos)) => body.model.exec_order.can_reach(b_pos, end.occurrence.at)
+                                                        && (body.model.exec_order.can_reach(lend_pos, b_pos)
+                                                            || !body.model.exec_order.strictly_acyclic_reaches(b_pos, lend_pos)),
+                                                    _ => b.row >= *lent && b.row <= end.row,
+                                                };
+                                                in_span && (b.effects.contains(&Fx::Init) || b.effects.contains(&Fx::Repoint))
+                                            }).count() <= 1)));
                             let definite = !alternatives && !ends.is_empty() && ends.iter().all(|end|
                                 end.holders.iter().any(|h| h.place.name == from_name && h.live
                                     && (h.proven || direct(end.loan) && holds_only_ended(h) || holds_only_this(h, end.loan) || carries_only(h, end) || lend_drawn(h, end))
@@ -6822,10 +6876,11 @@ fn arm_gives(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_m
     if !arm_changes(place, arm) { return false; }
     let holds = |leg: &Leg, upto: usize| place.cell_after.range((leg.to_owned(), 0)..=(leg.to_owned(), upto)).next_back()
         .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).and_then(|o| o.cell.ok()).map(|c| c.holds.clone());
-    let Some(last) = arm.legs.iter().filter_map(|l| place.cell_after.range((l.clone(), 0)..=(l.clone(), usize::MAX)).next_back().map(|((_, r), _)| (*r, l)))
-        .max_by_key(|(r, _)| *r) else { return false };
-    let entry = arm.rows.map_or(last.0, |(first, _)| first.saturating_sub(1));
-    holds(last.1, last.0) != holds(source, entry)
+    let Some(last) = arm.legs.iter().flat_map(|l| place.cell_after.range((l.clone(), 0)..=(l.clone(), usize::MAX))
+        .map(move |((_, r), &cref)| (body.model.cell_ref_pos(cref).map(|p| body.model.exec_order.key(p)), *r, l)))
+        .max_by_key(|(k, r, _)| (*k, *r)) else { return false };
+    let entry = arm.rows.map_or(last.1, |(first, _)| first.saturating_sub(1));
+    holds(last.2, last.1) != holds(source, entry)
 }
 
 fn stroke_cell<'a>(
@@ -7120,7 +7175,15 @@ fn inherited_lenders(body: &SingleBody, table: &StateTable, place: &crate::facts
         if let Some(((_, from), contents)) = latest {
             let targets = contents.as_ref()?;
             if targets.is_empty() { return None; }
-            if place.boundaries.iter().any(|b| b.structure != "fn_entry" && b.row > *from && b.row <= rows.end && on_path(&b.leg)
+            let from_pos = place.cell_after.get(&(lane.to_owned(), *from)).and_then(|&c| body.model.cell_ref_pos(c));
+            let end_pos = place.cell_after.get(&(leg.to_owned(), rows.end)).and_then(|&c| body.model.cell_ref_pos(c))
+                .or_else(|| place.cell_before.get(&(leg.to_owned(), rows.end)).copied().map(crate::facts::draw_model::exec::ExecPos::from));
+            if place.boundaries.iter().any(|b| b.structure != "fn_entry" && on_path(&b.leg)
+                && match (from_pos, body.model.boundary_pos(b)) {
+                    (Some(fp), Some(bp)) => b.row != *from && body.model.exec_order.strictly_acyclic_reaches(fp, bp)
+                        && end_pos.map_or(b.row <= rows.end, |ep| body.model.exec_order.acyclic_reaches(bp, ep)),
+                    _ => b.row > *from && b.row <= rows.end,
+                }
                 && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Repoint))) { return None; }
             if !targets.iter().all(|t| t.caller) {
                 // (The stroke's own cell on its lane, else the observation's.)
@@ -8001,8 +8064,15 @@ fn entry_join_maybe(body: &SingleBody, table: &StateTable, place: &crate::facts:
     leg: &Leg, row: usize, lane_of: &dyn Fn(&Leg, usize) -> Leg) -> bool {
     let column = place_column(body, place);
     place.boundaries.iter().filter(|b| b.entry && b.merge && !b.imaginary && b.row <= row && lane_of(&b.leg, b.row) == *leg)
-        .max_by_key(|b| b.row)
-        .filter(|b| !place.boundaries.iter().any(|o| !o.effects.is_empty() && o.row >= b.row && o.row <= row && lane_of(&o.leg, o.row) == *leg))
+        .max_by_key(|b| (body.model.boundary_pos(b).map(|p| body.model.exec_order.key(p)), b.row))
+        .filter(|b| {
+            let b_pos = body.model.boundary_pos(b);
+            !place.boundaries.iter().any(|o| !o.effects.is_empty() && lane_of(&o.leg, o.row) == *leg
+                && match (b_pos, body.model.boundary_pos(o)) {
+                    (Some(bp), Some(op)) => body.model.exec_order.acyclic_reaches(bp, op) && o.row <= row,
+                    _ => o.row >= b.row && o.row <= row,
+                })
+        })
         .is_some_and(|b| b.entering.iter().any(|p| table.row_plan_cell(body.function, column, *p)
             .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Own && !titles::has_partial_move(c))))
 }
@@ -8018,18 +8088,32 @@ pub(super) fn join_why(body: &SingleBody, table: &StateTable, place: &crate::fac
     if state.init != "maybe" || rap.is_ref() { return None; }
     let join = place.boundaries.iter().filter(|b| b.row <= row && (b.structure == "join" || b.merge)).max_by_key(|b| b.row)?;
     // (Nothing of the place's own happens between the join and the stroke.)
-    if place.boundaries.iter().any(|b| b.row > join.row && b.row <= row
-        && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::Repoint | Fx::Drop))) { return None; }
+    let join_pos = body.model.boundary_pos(join);
+    if place.boundaries.iter().any(|b| {
+        let after_join = match (join_pos, body.model.boundary_pos(b)) {
+            (Some(jp), Some(bp)) => b.row != join.row && body.model.exec_order.strictly_acyclic_reaches(jp, bp) && b.row <= row,
+            _ => b.row > join.row && b.row <= row,
+        };
+        after_join && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::Repoint | Fx::Drop))
+    }) { return None; }
     // (A loop's head, where a later time round comes back: maybe moved where
     // the loop's body moves the place, else not yet given a value, as the
     // head's own dot says, `event_dot_loop_head_maybe_*`.)
     if let Some(lp) = join.looped.as_ref().filter(|_| join.structure == "join" && join.changed && join.branch.is_none()) {
-        let moves = place.boundaries.iter().any(|o| o.row >= lp.head && o.row <= lp.end && o.effects.contains(&Fx::Move));
+        let moves = place.boundaries.iter().any(|o| o.effects.contains(&Fx::Move)
+            && match (lp.head_at, body.model.boundary_pos(o)) {
+                (Some(head), Some(pos)) => body.model.exec_order.in_loop(head.block, pos),
+                _ => o.row >= lp.head && o.row <= lp.end,
+            });
         if moves { return Some("moved"); }
         // (Entered without one: what last left it empty above the loop, a
         // move, or no assignment at all.)
-        let above = place.boundaries.iter().filter(|o| o.row < lp.head && o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Init)))
-            .max_by_key(|o| o.row);
+        let above = place.boundaries.iter().filter(|o| o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Init))
+                && match (lp.head_at, body.model.boundary_pos(o)) {
+                    (Some(head), Some(pos)) => body.model.exec_order.before_loop(head.block, pos),
+                    _ => o.row < lp.head,
+                })
+            .max_by_key(|o| (body.model.boundary_pos(o).map(|p| body.model.exec_order.key(p)), o.row));
         return match above {
             Some(o) if o.effects.contains(&Fx::Move) => Some("moved"),
             Some(_) => None,
@@ -8955,7 +9039,8 @@ impl<'a> Ctx<'a> {
         row_ends: &[usize], h: &crate::facts::draw_model::EndHolder) -> bool {
         !lender_side && !self.owns(&h.place)
             && end.columns.contains(&h.place.name) && self.cols.column_for_place(self.body.function.body, &h.place.id()).is_some()
-            && h.last_use.is_some_and(|l| l <= row)
+            && h.last_at.map_or_else(|| h.last_use.is_some_and(|l| l <= row),
+                |last_at| self.body.model.exec_order.can_reach(last_at, end.occurrence.at))
             && row_ends.iter().any(|&i| self.body.model.ends[i].holders.iter().any(|o| self.owns(&o.place) && o.live && o.last_use == Some(row)))
             && self.table.loans(self.body.function).any(|(_, i)| self.body.model.sites.places[self.place.place_ix.0 as usize].typed.iter().any(|p| i.holders.contains(p))
                 && i.through.as_deref() == Some(h.place.name.as_str()))
@@ -9341,7 +9426,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn cell_before_at(&self, leg: &Leg, row: usize) -> Option<ObservedCell<'a>> {
+    fn cell_before_at(&self, leg: &Leg, row: usize, target_pos: Option<crate::facts::draw_model::exec::ExecPos>) -> Option<ObservedCell<'a>> {
         let col = self.column_key();
         if let Some(&pt) = self.place.cell_before.get(&(leg.to_owned(), row)) {
             if let Some(obs) = self.table.row_plan_cell(self.body.function, col, pt) {
@@ -9349,8 +9434,14 @@ impl<'a> Ctx<'a> {
             }
         }
         self.place.cell_after.iter()
-            .filter(|((l, r), _)| *r < row && (l == leg || l.is_empty() || leg.starts_with(l)))
-            .max_by_key(|((l, r), _)| (*r, l == leg))
+            .filter(|((l, r), &cref)| (l == leg || l.is_empty() || leg.starts_with(l))
+                && match (target_pos, self.body.model.cell_ref_pos(cref)) {
+                    (Some(tp), Some(cp)) => *r != row
+                        && (self.body.model.exec_order.strictly_acyclic_reaches(cp, tp)
+                            || (cp.at == tp.at && *r < row)),
+                    _ => *r < row,
+                })
+            .max_by_key(|((l, r), &cref)| (self.body.model.cell_ref_pos(cref).map(|p| self.body.model.exec_order.key(p)), *r, l == leg))
             .and_then(|(_, &cref)| resolve_cell(self.table, self.body.function, col, cref))
     }
 
@@ -9586,7 +9677,7 @@ impl<'a> Ctx<'a> {
         // interval goes on over the row.)
         let moved_parts = |o: Option<ObservedCell<'_>>| o.and_then(|o| o.cell.ok()).and_then(|c| c.parts.as_ref()).map(|p| p.moved.clone()).unwrap_or_default();
         let further = before.state.partial && {
-            let (was, now) = (moved_parts(self.cell_before_at(&b.leg, b.row)), moved_parts(self.cell_after_at(&b.leg, b.row)));
+            let (was, now) = (moved_parts(self.cell_before_at(&b.leg, b.row, self.body.model.boundary_pos(b))), moved_parts(self.cell_after_at(&b.leg, b.row)));
             now.len() > was.len() && was.iter().all(|p| now.contains(p))
         };
         let Some(after) = ivs.iter().filter(|iv| iv.from == b.row).last().or_else(|| further.then_some(before).filter(|iv| iv.to > b.row)) else { return Vec::new() };
@@ -9900,8 +9991,14 @@ impl<'a> Ctx<'a> {
             // else arm is entered when a later test fails.)
             let moved_before: Option<usize> = (moves.is_empty()).then(|| {
                 let (fork, join) = self.body.branches.get(&key).copied().unwrap_or((None, None));
+                let fork_at = self.body.model.branch_forks.get(&key).copied();
+                let join_at = self.body.model.branch_joins.get(&key).copied();
                 let region = self.body.before_arm.get(&(key.clone(), arm.index))?;
-                self.place.boundaries.iter().filter(|b| b.effects.contains(&Fx::Move) && Some(b.row) >= fork && Some(b.row) <= join.or(Some(usize::MAX)))
+                self.place.boundaries.iter().filter(|b| b.effects.contains(&Fx::Move) && match (b.at, fork_at) {
+                    (Some(at), Some(f)) => self.body.model.exec_order.acyclic_reaches(f, at)
+                        && join_at.map_or(true, |j| self.body.model.exec_order.acyclic_reaches(at, j)),
+                    _ => Some(b.row) >= fork && Some(b.row) <= join.or(Some(usize::MAX)),
+                })
                     .find(|b| b.at.is_some_and(|at| region.contains(&at.block))).map(|b| b.row)
             }).flatten();
             if let Some(row) = moved_before.filter(|_| !self.body.fieldless_arms.contains(&(key.clone(), arm.index))) {
@@ -9954,8 +10051,15 @@ impl<'a> Ctx<'a> {
             .and_then(|e| (e.effect == crate::facts::ScopeDrop::Empty).then_some("nothing_to_drop"))) == Some("nothing_to_drop");
         if !here.is_empty() { return here.iter().any(nothing); }
         if !runtime { return false; }
-        let after = |o: &&ModelBoundary| o.row > row && o.after_join.is_none() && lane_at(o) == lane;
-        let Some(first) = self.place.boundaries.iter().filter(after).map(|o| o.row).min() else { return false };
+        let join_at = branch.and_then(|key| self.body.model.branch_joins.get(key).copied());
+        let after = |o: &&ModelBoundary| o.after_join.is_none() && lane_at(o) == lane
+            && match (join_at, self.body.model.boundary_pos(o)) {
+                (Some(j), Some(p)) => o.row != row && self.body.model.exec_order.acyclic_reaches(j, p),
+                _ => o.row > row,
+            };
+        let Some(first) = self.place.boundaries.iter().filter(after)
+            .min_by_key(|o| (self.body.model.boundary_pos(o).map_or((u32::MAX, usize::MAX), |p| self.body.model.exec_order.location_key(p.at)), o.row))
+            .map(|o| o.row) else { return false };
         let next: Vec<&ModelBoundary> = self.place.boundaries.iter().filter(after).filter(|o| o.row == first).collect();
         // (Every drop there drops nothing: not where a path that left the
         // join's lane, a `break` that moved the place, has its own drop on
@@ -10103,8 +10207,15 @@ impl<'a> Ctx<'a> {
             // to the place's next new value: those of the test's new loans
             // (by their lenders' locals), then the rest, which it referred
             // to before. With no other, every way here assigned it.)
-            let next = self.place.boundaries.iter().filter(|o| o.leg == b.leg && o.row > b.row
-                && o.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Repoint))).map(|o| o.row).min().unwrap_or(usize::MAX);
+            let b_pos = self.body.model.boundary_pos(b);
+            let next = self.place.boundaries.iter().filter(|o| o.leg == b.leg
+                    && match (b_pos, self.body.model.boundary_pos(o)) {
+                        (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.strictly_acyclic_reaches(bp, op),
+                        _ => o.row > b.row,
+                    }
+                    && o.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Repoint)))
+                .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
+                .map(|o| o.row).unwrap_or(usize::MAX);
             // (A row's contents can hold one incoming path's only, the
             // entry row's: their union up to the next new value.)
             let targets: Vec<crate::facts::draw_model::ReferenceTarget> = (b.row..(b.row + 8).min(next))
@@ -10293,7 +10404,7 @@ impl<'a> Ctx<'a> {
             }
         }
 
-        let before_obs = self.cell_before_at(&b.leg, b.row);
+        let before_obs = self.cell_before_at(&b.leg, b.row, self.body.model.boundary_pos(b));
         let after_obs = self.cell_after_at(&b.leg, b.row);
         let before_cell = before_obs.and_then(|o| o.cell.ok());
         let after_cell = after_obs.and_then(|o| o.cell.ok());
@@ -10378,9 +10489,17 @@ impl<'a> Ctx<'a> {
                     use crate::facts::table::Init;
                     let cell = b.point.and_then(|p| self.table.row_plan_cell(self.body.function, self.column_key(), p)).and_then(|o| o.cell.ok());
                     let points = self.place.observations.get(&b.leg).map(Vec::as_slice).unwrap_or(&[]);
-                    let whole = points.iter().filter(|o| o.row <= b.row && o.state.is_some()).last()
+                    let b_pos = self.body.model.boundary_pos(b);
+                    let whole = points.iter().filter(|o| o.state.is_some() && match (b_pos, self.body.model.observation_pos(o)) {
+                            (Some(bp), Some(op)) => self.body.model.exec_order.strictly_acyclic_reaches(op, bp)
+                                || (op == bp && o.row <= b.row),
+                            _ => o.row <= b.row,
+                        }).max_by_key(|o| (self.body.model.observation_pos(o).map(|p| self.body.model.exec_order.key(p)), o.row))
                         .and_then(|o| o.state.as_ref()).is_some_and(|s| s.init == "own" && !s.partial);
-                    let next = whole.then(|| points.iter().find(|o| o.row > b.row && o.state.is_some()))
+                    let next = whole.then(|| points.iter().filter(|o| o.state.is_some() && match (b_pos, self.body.model.observation_pos(o)) {
+                            (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.acyclic_reaches(bp, op),
+                            _ => o.row > b.row,
+                        }).min_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row)))
                         .flatten().and_then(|o| self.table.row_plan_cell(self.body.function, self.column_key(), SegmentPoint::Before(o.at?)))
                         .and_then(|o| o.cell.ok());
                     match next {
@@ -10596,7 +10715,11 @@ impl<'a> Ctx<'a> {
                     use crate::svg_generator::data::LoopExits;
                     events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
                     let owns = !self.rap.is_ref() && !self.rap.drops_nothing();
-                    let moved = self.place.boundaries.iter().any(|o| o.row >= lp.head && o.row <= lp.end && o.effects.contains(&Fx::Move));
+                    let moved = self.place.boundaries.iter().any(|o| o.effects.contains(&Fx::Move)
+                        && match (lp.head_at, self.body.model.boundary_pos(o)) {
+                            (Some(head), Some(pos)) => self.body.model.exec_order.in_loop(head.block, pos),
+                            _ => o.row >= lp.head && o.row <= lp.end,
+                        });
                     // (lfQ: an empty `loop {}` has no exit of any kind.)
                     let exits = if lp.returns { LoopExits::Dropping } else if lp.empty { LoopExits::None } else { LoopExits::Other };
                     lines.push(hm::event_dot_loop_runs_on(name, owns, exits, moved));
@@ -10611,20 +10734,33 @@ impl<'a> Ctx<'a> {
         // as a join mark says them (`state_maybe`).
         // (Only the first mark from the row the "maybe" starts on, with no
         // join mark of the place since: a later one is the same state.)
+        let b_pos = self.body.model.boundary_pos(b);
         let maybe_from = self.place.observations.get(&b.leg).and_then(|obs| {
             let maybe = |o: &&crate::facts::draw_model::Observation| o.state.as_ref().is_some_and(|p| p.init == "maybe");
-            let mut from = None;
-            for o in obs.iter().filter(|o| o.row < b.row) {
-                if !maybe(&o) { from = None; } else if from.is_none() { from = Some(o.row); }
+            let mut before_obs: Vec<_> = obs.iter().filter(|o| match (b_pos, self.body.model.observation_pos(o)) {
+                (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.strictly_acyclic_reaches(op, bp),
+                _ => o.row < b.row,
+            }).collect();
+            before_obs.sort_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row));
+            let mut from: Option<(usize, Option<crate::facts::draw_model::exec::ExecPos>)> = None;
+            for o in before_obs {
+                if !maybe(&o) { from = None; } else if from.is_none() { from = Some((o.row, self.body.model.observation_pos(o))); }
             }
             // (On the mark's own row, the join comes first: what follows
             // it there is the mark's own effect.)
-            from.or_else(|| obs.iter().filter(|o| o.row == b.row).find(maybe).map(|o| o.row))
+            from.or_else(|| obs.iter().filter(|o| o.row == b.row).find(maybe).map(|o| (o.row, self.body.model.observation_pos(o))))
         });
         if b.structure != "join" && !self.rap.is_ref()
             && before_cell.is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("imaginary"))
-            && maybe_from.is_some_and(|from| !self.place.boundaries.iter().any(|o| o.row >= from && o.row < b.row
-                || o.row == b.row && o.structure == "join"))
+            && maybe_from.is_some_and(|(from_row, from_pos)| !self.place.boundaries.iter().any(|o| {
+                let between = match (from_pos, b_pos, self.body.model.boundary_pos(o)) {
+                    (Some(fp), Some(bp), Some(op)) => o.row != b.row
+                        && self.body.model.exec_order.acyclic_reaches(SegmentPoint::Before(fp.at), op)
+                        && self.body.model.exec_order.strictly_acyclic_reaches(op, bp),
+                    _ => o.row >= from_row && o.row < b.row,
+                };
+                between || o.row == b.row && o.structure == "join"
+            }))
         {
             let text = hm::state_maybe(name, Some("imaginary"));
             if !lines.contains(&text) { lines.push(text); }
@@ -11186,8 +11322,14 @@ impl<'a> Ctx<'a> {
                         .filter(|_| before.is_some_and(has_value));
                     // (The place's next own store, where the statement
                     // finishes; none of this where that is on this row.)
-                    let assigned_at = self.place.boundaries.iter().filter(|o| o.row >= b.row && o.effects.contains(&Fx::Init) && o.staged.is_none())
-                        .map(|o| o.row).min().filter(|&at| at > b.row);
+                    let assigned_at = self.place.boundaries.iter().filter(|o| o.effects.contains(&Fx::Init) && o.staged.is_none()
+                            && match (self.body.model.boundary_pos(b), self.body.model.boundary_pos(o)) {
+                                (Some(bp), Some(op)) => self.body.model.exec_order.can_reach(bp, op),
+                                _ => o.row >= b.row,
+                            })
+                        .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
+                        .map(|o| o.row)
+                        .filter(|&at| at != b.row);
                     if let (Some(t), Some(_)) = (staged_from, assigned_at) {
                         // (A described source, "field 0 of the value returned
                         // by pair", is named as is; a place by its value.)
@@ -11882,7 +12024,11 @@ impl<'a> Ctx<'a> {
                             };
                             let borrowed = if self.rap.is_ref() && through { format!("the value reached through {n}") }
                                 else { format!("{n}'s {res}") };
-                            lines.push(if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
+                            let repointed_while_live = mutable && self.rap.is_mutref() && through
+                                && lend_loans.iter().any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.lender_reassigned_while_live));
+                            lines.push(if repointed_while_live {
+                                format!("{borrowed} is {how} borrowed by {what}; the reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference")
+                            } else if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
                                 else if self.interior_or_generic() { format!("{borrowed} is {how} borrowed by {what}; {}", hm::shared_borrow_interior_clause(&n)) }
                                 else { format!("{borrowed} is {how} borrowed by {what}; {n} is read-only while the borrow is live") });
                             continue;
@@ -12175,8 +12321,23 @@ impl<'a> Ctx<'a> {
                                 // itself receives, `r = &mut *r;`: it goes on
                                 // being used through the new reference.)
                                 lines.push(hm::event_dot_self_reborrow_lend(name, mutable, value_type.is_none_or(|t| !t.resource)));
-                            } else if through && mutable && self.rap.is_mutref() && self.place.boundaries.iter()
-                                .any(|o| o.row > b.row && (o.effects.contains(&Fx::Init) || o.effects.contains(&Fx::Repoint))) {
+                            } else if through && mutable && self.rap.is_mutref() && (
+                                lend_loans.iter().any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.lender_reassigned_while_live))
+                                || {
+                                    let pass_local = self.place.locals.iter().any(|l| self.body.model.pass_locals.contains(l));
+                                    self.place.boundaries.iter().any(|o| match (self.body.model.boundary_pos(b), self.body.model.boundary_pos(o)) {
+                                        (Some(bp), Some(op)) if o.row != b.row =>
+                                            (o.effects.contains(&Fx::Repoint) && if pass_local {
+                                                self.body.model.exec_order.strictly_acyclic_reaches(bp, op)
+                                            } else {
+                                                self.body.model.exec_order.strictly_can_reach(bp, op)
+                                            })
+                                            || (o.effects.contains(&Fx::Init) && self.body.model.exec_order.strictly_acyclic_reaches(bp, op)),
+                                        (None, _) | (_, None) => o.row > b.row && (o.effects.contains(&Fx::Init) || o.effects.contains(&Fx::Repoint)),
+                                        _ => false,
+                                    })
+                                }
+                            ) {
                                 // (P01: the loan is of what the reference points to,
                                 // not of the variable: `slot = next;` gives slot a
                                 // new reference while kept's borrow is live, and
@@ -13336,13 +13497,26 @@ impl<'a> Ctx<'a> {
                                 // (And the holder's last use is here: a reborrow used
                                 // later, `*a = 2` after `r = &mut y`, keeps its access
                                 // through the original loan, #1625.)
-                                let used_later = self.place.boundaries.iter().any(|o| o.row > b.row
-                                    && (!o.last_uses.is_empty() || o.effects.iter().any(|e| !matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop))));
+                                let end_pos = self.body.model.boundary_pos(b)
+                                    .unwrap_or_else(|| crate::facts::draw_model::exec::ExecPos::from(end.occurrence.at));
+                                let used_later = self.place.boundaries.iter().any(|o| {
+                                    let later = match self.body.model.boundary_pos(o) {
+                                        Some(op) => o.row != b.row && self.body.model.exec_order.strictly_can_reach(end_pos, op),
+                                        None => o.row > b.row,
+                                    };
+                                    later && (!o.last_uses.is_empty() || o.effects.iter().any(|e| !matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop)))
+                                });
                                 let repointed_here = info.lender_local.and_then(|local| self.body.model.place_at(&PlaceId::local(local))).is_some_and(|p| p.boundaries.iter()
                                     // (Repointed on the end's own row, where the end is the
                                     // repoint's: `r = &mut y; …; println!("{old}")`.)
-                                    .any(|o| o.row > info.line && o.row == b.row && o.effects.contains(&Fx::Repoint)
-                                        && (o.leg.is_empty() || o.leg == b.leg || b.leg.starts_with(&o.leg))));
+                                    .any(|o| {
+                                        let after_issue = match (info.issue, self.body.model.boundary_pos(o)) {
+                                            (Some(issue), Some(op)) => o.row != info.line && self.body.model.exec_order.strictly_can_reach(issue, op),
+                                            _ => o.row > info.line,
+                                        };
+                                        after_issue && o.row == b.row && o.effects.contains(&Fx::Repoint)
+                                            && (o.leg.is_empty() || o.leg == b.leg || b.leg.starts_with(&o.leg))
+                                    }));
                                 let repointed = !used_later && repointed_here;
                                 // (lfP, #1182: used after r is given another
                                 // reference, `first = &*r; r = &mut b; … first`:
@@ -13621,7 +13795,7 @@ impl<'a> Ctx<'a> {
                     // (Its parts the right-hand side moves out on this row,
                     // before the store runs: `t = (t.1, t.0)`.)
                     let read_out: Vec<String> = b.at.map(|at| self.body.model.transfer_inventory.iter().filter(|i| i.how == "move" && i.runs
-                        && i.from.starts_with(&format!("{name}.")) && i.row == b.row && self.body.model.exec_key(i.id.occurrence.at) < self.body.model.exec_key(at)
+                        && i.from.starts_with(&format!("{name}.")) && i.row == b.row && self.body.model.exec_order.strictly_acyclic_reaches(i.id.occurrence.at, at)
                         && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local)))
                         .map(|i| styled_name_html(&i.from)).fold(Vec::new(), |mut v, p| { if !v.contains(&p) { v.push(p); } v })).unwrap_or_default();
                     // (lfJ, K15: a store that drops nothing is no drop mark,
@@ -13822,12 +13996,20 @@ impl<'a> Ctx<'a> {
         // `panic!` in an arm the student wrote, on a row of its own, is
         // where that path's line ends, and its scope end is said there.)
         let lane_of_b = crate::facts::draw_model::lane_of(&self.place.plan.branches, &b.leg, b.row, true);
+        let fork_at = leg_arms(&b.leg).into_iter()
+            .filter(|(branch, _)| self.body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(b.row)))
+            .find_map(|(branch, _)| self.body.model.branch_forks.get(&branch).copied());
         let diverging_exit = b.structure == "fn_exit" && b.at.is_none()
             && segment_location(b.point).is_some_and(|at| self.body.diverging.contains_key(&at))
             && leg_arms(&b.leg).iter().any(|(branch, _)| self.body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(b.row)))
-            && self.place.boundaries.iter().any(|o| o.row > b.row
-                && o.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
-                && crate::facts::draw_model::lane_of(&self.place.plan.branches, &o.leg, o.row, true) == lane_of_b);
+            && self.place.boundaries.iter().any(|o| {
+                let later = match (fork_at, self.body.model.boundary_pos(o)) {
+                    (Some(f), Some(op)) => o.row != b.row && self.body.model.exec_order.strictly_can_reach(f, op),
+                    _ => o.row > b.row,
+                };
+                later && o.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
+                    && crate::facts::draw_model::lane_of(&self.place.plan.branches, &o.leg, o.row, true) == lane_of_b
+            });
         // (D59, lanerev §3.4: the end of the path a panic the program writes
         // leaves an arm by, the place divided there: its line ends at the
         // panic, and what the unwind drops is stated as the panic's, below,
@@ -15151,8 +15333,13 @@ fn render_with(
             // (lfS: also an interval of an enclosing leg, whose storage end
             // is on that leg: the column's earlier `let p` in a block
             // before an `if` whose arm holds this `let p`.)
-            let storage_ended = |legs: &[&Leg], from: usize| place.boundaries.iter()
-                .any(|o| legs.contains(&&o.leg) && o.row >= from && o.row < b.row && o.effects.contains(&Fx::StorageDead));
+            let storage_ended = |legs: &[&Leg], from: usize| place.boundaries.iter().any(|o| {
+                let before_b = match (body.model.boundary_pos(o), body.model.boundary_pos(b)) {
+                    (Some(op), Some(bp)) => o.row != b.row && body.model.exec_order.strictly_acyclic_reaches(op, bp),
+                    _ => o.row < b.row,
+                };
+                legs.contains(&&o.leg) && o.row >= from && before_b && o.effects.contains(&Fx::StorageDead)
+            });
             let ended = |iv: &&Interval<Permission>| iv.to < b.row && storage_ended(&[&b.leg], iv.to);
             // Before the row: on the boundary's path, else (an arm that
             // starts on this row) on the legs it branches from.
@@ -15168,10 +15355,23 @@ fn render_with(
                 // first observed state, before the row's effects. (Only on
                 // a leg drawn as itself: an undivided arm's point is one
                 // path's, not the drawn line's.)
-                .or_else(|| (lane_at(&b.leg, b.row) == b.leg && place.boundaries.iter().any(|o| o.row < b.row && o.effects.contains(&Fx::Init)
-                        && canon(&o.leg).iter().all(|x| canon(&b.leg).contains(x))
-                        // (lfN: whose storage hasn't ended since, as above.)
-                        && !place.boundaries.iter().any(|sd| (sd.leg == b.leg || sd.leg == o.leg) && sd.row >= o.row && sd.row < b.row && sd.effects.contains(&Fx::StorageDead)))
+                .or_else(|| (lane_at(&b.leg, b.row) == b.leg && place.boundaries.iter().any(|o| {
+                        let before_b = match (body.model.boundary_pos(o), body.model.boundary_pos(b)) {
+                            (Some(op), Some(bp)) => o.row != b.row && body.model.exec_order.strictly_acyclic_reaches(op, bp),
+                            _ => o.row < b.row,
+                        };
+                        before_b && o.effects.contains(&Fx::Init)
+                            && canon(&o.leg).iter().all(|x| canon(&b.leg).contains(x))
+                            // (lfN: whose storage hasn't ended since, as above.)
+                            && !place.boundaries.iter().any(|sd| (sd.leg == b.leg || sd.leg == o.leg)
+                                && match (body.model.boundary_pos(o), body.model.boundary_pos(sd), body.model.boundary_pos(b)) {
+                                    (Some(op), Some(sp), Some(bp)) => sd.row != b.row
+                                        && body.model.exec_order.acyclic_reaches(op, sp)
+                                        && body.model.exec_order.strictly_acyclic_reaches(sp, bp),
+                                    _ => sd.row >= o.row && sd.row < b.row,
+                                }
+                                && sd.effects.contains(&Fx::StorageDead))
+                    })
                     ).then(|| path.iter().find(|iv| iv.from == b.row)).flatten())
                 .map(|iv| &iv.state));
             // The place keeps a value on this leg past the row (a point
@@ -16822,11 +17022,15 @@ fn render_with(
                 // of the arm holds the place: a scrutinee temporary whose
                 // payload the arm's pattern took, leaving nothing to drop.
                 // The arm runs those rows; its line ended at the move.)
-                let empties_at = |r: usize| at.get(&(lane.clone(), r)).is_some_and(|e| e.events.contains(&"move")) && {
+                let empties_at = |r: usize| at.get(&(lane.clone(), r)).filter(|e| e.events.contains(&"move")).is_some_and(|e| {
                     let after: Vec<&crate::facts::draw_model::Observation> = arm.legs.iter()
-                        .filter_map(|l| place.observations.get(l)).flatten().filter(|o| o.row > r).collect();
+                        .filter_map(|l| place.observations.get(l)).flatten()
+                        .filter(|o| o.row != r && match (e.at.is_empty(), body.model.observation_pos(o)) {
+                            (false, Some(op)) => e.at.iter().any(|&at_loc| body.model.exec_order.strictly_acyclic_reaches(at_loc, op)),
+                            _ => o.row > r,
+                        }).collect();
                     !after.is_empty() && after.iter().all(|o| o.state.as_ref().is_none_or(|s| !has_value(s)))
-                };
+                });
                 let ended_at = (fork..=join).find(|&r| ends_at(&at, &lane, r) || empties_at(r));
                 // (Or another such stretch of the arm's that it meets: kept
                 // until every one left reaches ports at both ends.)

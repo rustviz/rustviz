@@ -252,10 +252,6 @@ pub struct BodyFacts {
     /// Mutable call operands whose own loan ends on the normal return edge.
     #[serde(skip)]
     pub short_call_borrows: BTreeSet<(rustc_span::Span, usize)>,
-    /// Mutable call operands (`(call_loc, arg_index)`) whose own loan remains
-    /// in scope on the normal return edge (borrowck `Borrows` dataflow).
-    #[serde(skip)]
-    pub kept_call_borrows: BTreeSet<(Location, usize)>,
     /// Executable ends of named locals and their owned field columns, including
     /// storage with no drop glue. Each binding keeps its own MIR identity.
     #[serde(skip)]
@@ -1367,6 +1363,17 @@ pub struct LoanInfo {
     /// `Holder { r }`, `f(m)` with `m: &mut T`), a macro's. (Not for a
     /// parameter's, a constant's or a temporary's loan.)
     pub implicit: bool,
+    /// Borrowck keeps this mutable call-argument loan in scope at the call's
+    /// normal return block (e.g. `IndexMut::index_mut(&mut *rv, 0)` passed
+    /// to `add(&mut rv[0])` or `rv[0].push('y')` on the same source row).
+    #[serde(skip)]
+    pub(crate) outlives_call: bool,
+    /// A reborrow through a reference local (`*local`) whose local is directly
+    /// assigned in MIR while this loan is still in scope in borrowck (e.g.
+    /// `while let Some(n) = cur.as_mut() { cur = &mut n.next; }` or
+    /// `slice = &mut slice[1..];`).
+    #[serde(skip)]
+    pub(crate) lender_reassigned_while_live: bool,
 }
 
 impl LoanInfo {
