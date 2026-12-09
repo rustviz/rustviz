@@ -70014,7 +70014,9 @@ fn intq_a_store_in_code_that_never_runs_is_exempt_from_the_store_census() {
     let rv = run_with_local_backend(fixture);
     let contract = rv.facts().unwrap()["contract"].clone();
     let stores: Vec<&serde_json::Value> = contract["census"].as_array().into_iter().flatten().filter(|c| s5(c)).collect();
-    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "verify:carrying_mark"), "{fixture}: {stores:?}");
+    // (S5e: a runtime store is checked on its tagged statement, `verify:tagged`;
+    // was `verify:carrying_mark`, the renderer's record of its mark.)
+    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "verify:tagged"), "{fixture}: {stores:?}");
     let svg = rv.timeline_panel_string();
     let (required, missing) = judged_s5(fixture, &svg, &contract);
     assert!(required > 0 && missing == 0, "{fixture}: the runtime store is required and stated ({required}, {missing})");
