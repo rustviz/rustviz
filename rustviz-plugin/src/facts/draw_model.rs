@@ -13099,7 +13099,9 @@ impl BodyModel {
                 // (Not a compiler temporary's column: its samples in the arms
                 // are on the leg the branch leaves, so lanes of its own would be
                 // drawn empty; see the geo7a report.)
-                let exit_drops = column.synthetic.is_none() && exit_at.is_some_and(|at| Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.exit_drops.contains(&(at, l))));
+                // (Nor a field's column: the record is its parent local's, and a
+                // `Copy` field has nothing dropped with it.)
+                let exit_drops = column.synthetic.is_none() && column.places.iter().all(|p| p.projection.is_empty()) && exit_at.is_some_and(|at| Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.exit_drops.contains(&(at, l))));
                 boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, call, never_returns,
                     exit_drops, sites: vec![site], ..Default::default() });
             }
@@ -13201,7 +13203,7 @@ impl BodyModel {
             // arms its path resumes from, as `fn_exit` boundaries take it.)
             let drawn_on = |leg: &Vec<SourceArm>, point: &SegmentPoint, arm: &SourceArm| leg.contains(arm) && !continuations.contains(arm)
                 && !resumes.iter().any(|(r, to)| r == arm && point_locations(*point).first().is_some_and(|l| after_join(*l, *to)));
-            let exit_drops = |arm: &SourceArm| column.synthetic.is_none() && terminals.iter().any(|(_, leg, point)| drawn_on(leg, point, arm)
+            let exit_drops = |arm: &SourceArm| column.synthetic.is_none() && column.places.iter().all(|p| p.projection.is_empty()) && terminals.iter().any(|(_, leg, point)| drawn_on(leg, point, arm)
                 && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.exit_drops.contains(&(at, l)))) && has_value(point));
             if exits.iter().all(Option::is_none) && !boundary_legs.iter().any(|leg| leg.contains(branch)) && !arms.iter().any(exit_drops) { continue; }
             // (A variable declared before the branch and assigned in some
