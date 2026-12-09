@@ -4216,6 +4216,11 @@ pub(crate) fn plan_branches(
         // (geo7a, D48: an exit inside whose path drops the place, a cleanup
         // shared with another exit's included, `ModelBoundary::exit_drops`.)
         let exit_drops = |b: &ModelBoundary| b.exit_drops && leaves(b, &key);
+        // (An arm that leaves the branch and drops or moves the place on its
+        // exit's row, on its exit's path.)
+        let exit_departs = arms.iter().any(|&i| boundaries.iter().any(|b| leg_arm_list(&b.leg).last() == Some(&(key.clone(), i))
+            && (exit_drops(b) || boundaries.iter().any(|x| x.structure == "fn_exit" && x.leg == b.leg && x.row == b.row && leaves(x, &key))
+                && b.effects.iter().any(|e| matches!(e, EffectKind::Drop | EffectKind::Move)))));
         let acts_in = departs || boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
             && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || attached(b)
                 || moved_with_parent(b) && arms_seen > 1 || exit_drops(b)));
@@ -4277,7 +4282,11 @@ pub(crate) fn plan_branches(
         let (forks, why) = if loop_heads.contains(&key) { (false, "a for loop's head") }
             else if one_arm_runs { (false, "only one arm runs") }
             else if one_path { (false, "one path goes on") }
-            else if fork == join && !arms_after { (false, "no rows for its arms") }
+            // (geo7a, D48: an arm that departs with the place dropped or moved
+            // on the fork's own row, `if c { return s; }` on one line or a `?`
+            // whose branch joins on its row, still divides it: the exit's
+            // lane is a stub on that row, as a `?`'s is.)
+            else if fork == join && !arms_after && !(departs || exit_departs) { (false, "no rows for its arms") }
             // (lfN: by the branch as well as by its join's row, which another
             // branch's join can share: a `?` inside a loop ends on the
             // loop's closing row.)
@@ -4612,8 +4621,8 @@ pub(crate) fn lane_plan(
         }
         eprintln!("RV3_DEAD sites {:?} rows {:?}", dead_sites.iter().map(|s| s.0).collect::<Vec<_>>(), dead_rows);
         for (k, b) in branches {
-            eprintln!("RV3_BRANCH {k} forks {} ({}) fork {:?} join {:?} cjoin {:?} lane {:?} arms {:?}", b.forks, b.why, b.fork, b.join, b.compiler_join, b.lane,
-                b.arms.iter().map(|a| (a.index, a.rows, a.exit_row(), a.leaves_branch(), a.breaks_to)).collect::<Vec<_>>());
+            eprintln!("RV3_BRANCH {k} forks {} ({}) fork {:?} join {:?} cjoin {:?} lane {:?} forkcell {} arms {:?}", b.forks, b.why, b.fork, b.join, b.compiler_join, b.lane, st(&b.fork_cell),
+                b.arms.iter().map(|a| (a.index, a.rows, a.exit_row(), a.leaves_branch(), a.breaks_to, st(&a.entry), st(&a.exit))).collect::<Vec<_>>());
         }
     }
     // geoR (M2, D30.2): a reference's line ends at its last use on the path
@@ -10644,6 +10653,12 @@ impl BodyModel {
             .collect();
         routes.exit_drops = drop_records.iter().filter(|d| d.route != DropRoute::Unwind && d.how != DropHow::NothingToDrop)
             .filter_map(|d| d.id.occurrence.exit.map(|at| (at, d.place.local))).collect();
+        if debug().lane {
+            for d in drop_records.iter() {
+                eprintln!("RV3_DROPREC row {} local {:?} route {:?} how {:?} at {:?} exit {:?} temp {}", d.row, d.place.local, d.route, d.how, d.id.occurrence.at, d.id.occurrence.exit, d.temporary);
+            }
+            for (row, leg, point) in terminals.iter() { eprintln!("RV3_TERMINAL row {row} legs {} {point:?}", leg.len()); }
+        }
         routes.never_on_shared_row = routes.diverging.iter()
             .filter(|(_, _, at, panics)| !*panics && panic_decided_on_its_row(tcx, body, at.block).is_some()).map(|d| d.2).collect();
         routes.panic_departures = routes.diverging.iter()
@@ -13111,7 +13126,15 @@ impl BodyModel {
             let exits: Vec<Option<Permission>> = exits.into_iter()
                 .map(|e| e.map(|p| Permission { reference_live: None, ..p })).collect();
             // (A place no arm's cells mention isn't in this branch at all.)
-            if exits.iter().all(Option::is_none) && !boundary_legs.iter().any(|leg| leg.contains(branch)) { continue; }
+            // (geo7a, D48: an arm every path of which leaves by a written exit
+            // whose path drops the place, `Routes::exit_drops`, a `?`'s or a
+            // `return`'s cleanup shared with another exit included: it
+            // departs with the place dropped, though no sample of the place's
+            // runs in the branch.)
+            let has_value = |point: &SegmentPoint| table.row_plan_cell(function, column, *point).is_some_and(|c| Drawn::of(c.cell).has_value());
+            let exit_drops = |arm: &SourceArm| terminals.iter().any(|(_, leg, point)| leg.contains(arm)
+                && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.exit_drops.contains(&(at, l)))) && has_value(point));
+            if exits.iter().all(Option::is_none) && !boundary_legs.iter().any(|leg| leg.contains(branch)) && !arms.iter().any(exit_drops) { continue; }
             // (A variable declared before the branch and assigned in some
             // of its arms, `let s; if c { s = … }`, exists at the fork too: its
             // arms leave it with and without a value, and the join says so.)
@@ -13152,15 +13175,26 @@ impl BodyModel {
             // holds a value (`Routes::never_departures`): its lane ends at
             // the call, whose mark says what happens to the place; the
             // exit state only tells that arm from the one that goes on.
+            // (geo7a, D48: likewise an arm that departs with the place dropped
+            // by its exit's path, `exit_drops` above; that drop acts on the
+            // place inside the branch, as a drop sampled on the arm's leg
+            // does, `boundary_legs`.)
+            let mut exit_departed = false;
             let fork_exits: Vec<Option<(Permission, Vec<usize>)>> = arms.iter().zip(fork_exits).map(|(arm, exit)| exit.or_else(|| {
-                let departs = terminals.iter().any(|(_, leg, point)| leg.contains(arm)
+                let exit_drops = exit_drops(arm);
+                let departs = exit_drops || terminals.iter().any(|(_, leg, point)| leg.contains(arm)
                     && point_locations(*point).first().is_some_and(|&at| locals.iter().any(|&l| routes.panic_departures.contains(&(at, l))
-                        || routes.never_departures.contains(&(at, l)) && !routes.never_on_shared_row.contains(&at)
-                            && table.row_plan_cell(function, column, *point).is_some_and(|c| Drawn::of(c.cell).has_value()))));
+                        || routes.never_departures.contains(&(at, l)) && !routes.never_on_shared_row.contains(&at) && has_value(point))));
+                exit_departed |= exit_drops;
                 if departs { departures.insert((branch_key(arm.branch), arm.index)); }
                 departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
             })).collect();
-            if forks(branch, on_entry, &boundary_legs, &fork_exits) {
+            if debug().lane {
+                eprintln!("RV3_MFORK {name} {} on_entry {on_entry} exit_departed {exit_departed} arms {:?} exits {:?} in_legs {}", branch_key(*branch),
+                    arms.iter().map(|a| a.index).collect::<Vec<_>>(), fork_exits.iter().map(|e| e.as_ref().map(|(p, _)| p.init)).collect::<Vec<_>>(),
+                    boundary_legs.iter().any(|leg| leg.contains(branch)));
+            }
+            if forks(branch, on_entry, &boundary_legs, &fork_exits) || on_entry && exit_departed {
                 forked_keys.insert(branch_key(*branch));
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
                 joins.push(join);
