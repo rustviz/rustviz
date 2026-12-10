@@ -14390,7 +14390,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "animal is bound to an immutable reference"
             "animal holds an immutable reference; it can read the borrowed value",
             "animal is immutably borrowed by println!; animal is read-only while the borrow is live",
-            "println! borrows animal for formatting through an implicit shared reference, so animal isn't moved",
+            // (clfix1: animal is a shared reference, Copy: never "not moved".)
+            "println! borrows animal for formatting through an implicit shared reference",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "animal's immutable borrow ends"
             // D39/D57: retired; covered by the contract census (DROP.R1): "animal goes out of scope"
         ],
@@ -62948,7 +62949,10 @@ fn single_capture_contract_unique_reference() {
     // borrows r itself, and lets the closure write through r to n.
     let svg = run_with_local_backend("known_bugs/1627_closure_unique_capture").timeline_panel_string();
     let titles = timeline_tooltips(&svg).join(" | ");
-    assert_review_title(&titles, &["r is uniquely borrowed by the closure", "write through its captured reference to r", "r is captured by a unique immutable borrow"], &["r's resource", "r is read-only"]);
+    // (clfix1 class 4: the closure writes through r to what r points to, n,
+    // never to r: "write through its captured reference to r" was wrong.)
+    assert_review_title(&titles, &["r is uniquely borrowed by the closure", "which can write through r to what it points to", "r is captured by a unique immutable borrow"],
+        &["r's resource", "r is read-only", "write through its captured reference to r"]);
 }
 
 #[test]

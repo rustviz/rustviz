@@ -1936,7 +1936,9 @@ const BOOK: &[Snippet] = &[
             "L4 Copy from GREETING to g",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "L4 g is initialized with a copy of GREETING"
             // D39/D57: retired (Book pass list); the same sentence as L3 above, which has no column row of its own (D40.3): "L6 GREETING is a static: it lives for the whole program and is never dropped"
-            "println! borrows g for formatting through an implicit shared reference, so g isn't moved",
+            // (clfix1: g is a `&str`, Copy: "so g isn't moved" said nothing true
+            // a shared reference could do otherwise. Book wording change.)
+            "println! borrows g for formatting through an implicit shared reference",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "L5 g's borrow of what the static GREETING points to ends (it lives for the whole program)"
         ],
         must_not_contain: &[
