@@ -32615,6 +32615,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["On the If path, panic! doesn't return here, so the code after it never runs: it starts a panic. n holds no resource to drop."],
         must_not_contain: &["^panic! doesn't return here, so the code after it never runs: it starts a panic. n holds"],
     },
+    // txfix3 item 3: t was moved into `h` (`move || { drop(t); panic!() }`)
+    // before `h()`: why it holds nothing, as base said it.
+    TooltipExpect {
+        name: "closure_never_call_1562",
+        must_contain: &["On the If path, h doesn't return here, so the code after it never runs. t holds no resource to drop: its value was moved out earlier"],
+        must_not_contain: &["=h doesn't return here, so the code after it never runs. t holds no resource to drop"],
+    },
     // txfix3 item 4: inside `if n == 6 { break j; } else { continue; }`, the
     // move into the loop's value runs only on the If path, the pass that
     // ends the loop.

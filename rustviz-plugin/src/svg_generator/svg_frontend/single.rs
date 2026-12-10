@@ -17015,6 +17015,10 @@ impl<'a> Ctx<'a> {
                 } else {
                     format!("{called} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
                 };
+                // (txfix3 item 3: a value moved out earlier, into the closure
+                // the call runs or the call itself, holds nothing: why.)
+                let moved_out = !self.rap.is_ref() && !self.rap.drops_nothing() && (moved_here || before.is_some_and(|p| !has_value(p)));
+                let text = if moved_out && text.ends_with("holds no resource to drop") { format!("{text}: its value was moved out earlier") } else { text };
                 // (txfix3 item 2: on a row another arm of the branch goes on
                 // from, `if k > 3 { panic!() } else { loop {} }`, the path the
                 // call is on, as `panic_unwinds` names it.)
