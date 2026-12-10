@@ -10318,6 +10318,27 @@ fn op_assign_index_writes<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rust
     out
 }
 
+/// fubatch3 item 1: the call that never returns a place's path ends at,
+/// with nothing after it on the place's lane: the body of a function or
+/// closure that never returns (`if k > 3 { panic!() } else { loop {} }`),
+/// a panic in an arm. MIR has no scope end there, only the call's cleanup
+/// edge: the place is dropped only as a panic unwinds, if its cleanup drops
+/// it. The call is the terminator of the block the path ends in. (Not a
+/// macro's own failing path, `assert!`'s, nor a panic decided inside its
+/// macro invocation: D41.1 keeps their unwind a note. Not a call that ends
+/// the process, which R12 states. Not a temporary, whose exit note says
+/// what the call's cleanup does with it.) The renderer also requires that
+/// no other account of the end applies (`diverging_exit`, `panic_exit`).
+pub(super) fn never_exit_call(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, b: &ModelBoundary) -> Option<rustc_middle::mir::Location> {
+    if b.structure != "fn_exit" || b.at.is_some() || b.never_returns.is_some() { return None; }
+    if leg_arms(&b.leg).iter().any(|(branch, _)| body.macro_branches.contains(branch)) { return None; }
+    if crate::svg_generator::hover_messages::is_temporary_name(&place.name) || place.locals.iter().any(|l| body.temp_sources.contains_key(l))
+        || place.locals.first().is_some_and(|l| body.model.temporaries.get(&l.index()).is_some_and(|t| t.name == place.name)) { return None; }
+    let at = segment_location(b.point)?;
+    let call = body.diverging.keys().copied().find(|d| d.block == at.block && d.statement_index >= at.statement_index)?;
+    (process_exit_call(body, call).is_none() && body.diverging.get(&call).is_some_and(|(_, _, checked)| *checked != Some("panics"))).then_some(call)
+}
+
 /// agg5 (1682): the call a path end of a place with nothing to drop is at,
 /// where that call never returns and doesn't start a panic (`quit()`, a
 /// closure that loops forever): the end of an arm's path whose model
@@ -16166,26 +16187,10 @@ impl<'a> Ctx<'a> {
                 // lane, which states it: a local of the arm the panic is in.)
                 && !self.place.boundaries.iter().any(|o| o.at == Some(*at) && o.leg == b.leg));
         // (fubatch3 item 1: the end of a path that leaves the function by a
-        // call that never returns, `panic!` or a `-> !` call, with nothing
-        // after it on the place's lane: the body of a function or closure
-        // that never returns, `if k > 3 { panic!() } else { loop {} }`. MIR
-        // has no scope end there, only the call's cleanup edge: the place is
-        // dropped only as a panic unwinds, if its cleanup drops it. The call
-        // is the terminator of the block the path ends in.)
-        // (Not a macro's own failing path, `assert!`'s: D41.1 keeps its
-        // unwind a note.)
-        let never_exit = (b.structure == "fn_exit" && b.at.is_none() && !closure_end && !diverging_exit && panic_exit.is_none() && !early_exit
-            && !leg_arms(&b.leg).iter().any(|(branch, _)| self.body.macro_branches.contains(branch))
-            // (Nor a temporary's: its own exit note says what the call's
-            // cleanup does with it.)
-            && !is_temp && temp_creator.is_none() && self.temporary().is_none())
-            .then(|| segment_location(b.point)).flatten()
-            .and_then(|at| self.body.diverging.keys().copied().find(|d| d.block == at.block && d.statement_index >= at.statement_index))
-            // (Not a call that ends the process, which R12 states as the
-            // scope end it is not; nor a panic decided inside its macro
-            // invocation, `assert!`'s, whose unwind D41.1 keeps a note.)
-            .filter(|at| process_exit_call(self.body, *at).is_none()
-                && self.body.diverging.get(at).is_some_and(|(_, _, checked)| *checked != Some("panics")));
+        // call that never returns, with nothing after it on the place's
+        // lane, `never_exit_call`: no scope ends there.)
+        let never_exit = (!closure_end && !diverging_exit && panic_exit.is_none() && !early_exit)
+            .then(|| never_exit_call(self.body, self.place, b)).flatten();
         let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit && !closure_end && panic_exit.is_none() && never_exit.is_none()
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
                 || b.effects.contains(&Fx::Drop) && !drop_reassigns);
@@ -16947,10 +16952,10 @@ impl<'a> Ctx<'a> {
                 };
                 if !lines.contains(&text) { lines.push(text); }
             }
-            // (The path ends here, but no scope does: the contract owes no
-            // "goes out of scope", DROP.R1, as at a `never_returns` mark.)
-            if never_exit.is_some() && !stated && !events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop" | "exit_path_scope_end")) {
-                events.push("exit_path_scope_end");
+            // (The column ends here; the contract owes no "goes out of
+            // scope" for it, `never_exit_call`, as at a `never_returns` mark.)
+            if never_exit.is_some() && !events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) {
+                events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
             }
             if stated && !events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) {
                 events.push(if exit_continues { "exit_path_drop" } else { "owner_go_out_of_scope" });

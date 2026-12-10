@@ -1836,7 +1836,10 @@ fn dot(
     // (agg5, 1682: nor a nothing-to-drop place's path end at a call that
     // never returns, which the mark states as that call's, `quiet_never_return`.)
     let exits_fn = members.iter().any(|b| b.structure == "fn_exit" && b.never_returns.is_none()
-        && super::single::quiet_never_return(ctx.body, ctx.rap, b).is_none());
+        && super::single::quiet_never_return(ctx.body, ctx.rap, b).is_none()
+        // (fubatch3 item 1: nor a path's end at a call that never returns
+        // with nothing after it on the lane, `never_exit_call`.)
+        && super::single::never_exit_call(ctx.body, ctx.place, b).is_none());
     if (exits_fn || structures.contains("cleanup")) && !m.kinds.contains(&"dot:drop")
         && events.iter().any(|e| e.ends_with("go_out_of_scope"))
     {
