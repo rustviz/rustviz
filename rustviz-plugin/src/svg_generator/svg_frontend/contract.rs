@@ -1181,7 +1181,10 @@ fn end_requirements(&self, body: &SingleBody, end: &crate::facts::draw_model::En
     for h in &end.holders {
         // (bkfix 10: owed on that holder's own mark, never this one.)
         if own_mark(h) { continue; }
-        if h.last_use.is_some() && (h.proven || h.live) && end.region_holder.is_none() {
+        // (txfix6 item 1: not a holder whose borrow another place it
+        // flowed into reads later on the path, `superseded`: its last read
+        // is not the borrow's last use, and the later reader's is owed.)
+        if h.last_use.is_some() && (h.proven || h.live) && !h.superseded && end.region_holder.is_none() {
             let last = format!("last_use:{}", h.place.name);
             let mut alternatives = vec![last.as_str()];
             alternatives.extend(call.as_deref());

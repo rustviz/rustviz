@@ -70,6 +70,13 @@ pub(crate) struct EndHolder {
     /// the holder's lifetime alone (D2), not by its reference.
     #[serde(skip)]
     pub rewritten: bool,
+    /// txfix6 item 1: another place this borrow flowed into (a copy of the
+    /// holder's reference, a reborrow through it) reads it later on the
+    /// end's path, by MIR order within one pass and MIR value flow: the
+    /// holder's last read is not the borrow's last use, so it is no reason
+    /// for the end (`let mut cur = list;` then `match cur`).
+    #[serde(skip)]
+    pub superseded: bool,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -1174,7 +1181,7 @@ pub(super) fn resolve<'tcx>(
                     defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through)));
         EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
             before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away: repointed_away || rewritten,
-            unused_store: false, contents, rewritten }
+            unused_store: false, contents, rewritten, superseded: false }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
     holders.extend(unused_coholders.into_iter().map(|place| EndHolder { unused_store: true, ..holder(place) }));
@@ -1306,7 +1313,22 @@ pub(super) fn resolve<'tcx>(
         let slot = EndPlace { local: p.local.index(), projection: p.projection.clone(), name: String::new(), phrase: None };
         if let Some(read) = last_read(tcx, body, &slot, at, runs) { flowed_reads.push((p.clone(), read, derived_from(p, read))); }
     }
-    let mut why = end_why(tcx, body, ev, row, &reason, &holders, &flowed_reads, info.region_holder.as_ref().and_then(|place| info.place_wording(place)), written_call.as_deref().or(call_return.as_deref()), operator,
+    // (Only a place whose value there comes from h's, directly or through
+    // another such place: `best = &list[0]` read in `*other > *best`
+    // doesn't use other's borrow. Later by MIR order within one pass of
+    // every loop.)
+    let later = |h_at: Location, g_at: Location| super::reaches_in_pass(body, h_at, g_at) && !super::reaches_in_pass(body, g_at, h_at);
+    for h in &mut holders {
+        let Some(h_at) = h.last_at else { continue };
+        let mut derived = BTreeSet::from([h.place.local]);
+        loop {
+            let before = derived.len();
+            for (p, _, from) in &flowed_reads { if from.iter().any(|l| derived.contains(l)) { derived.insert(p.local.index()); } }
+            if derived.len() == before { break; }
+        }
+        h.superseded = flowed_reads.iter().any(|(p, g_at, from)| *p != h.place.id() && from.iter().any(|l| derived.contains(l)) && later(h_at, *g_at));
+    }
+    let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_ref().and_then(|place| info.place_wording(place)), written_call.as_deref().or(call_return.as_deref()), operator,
         borrowed_place(tcx, body, bwf, info));
     // (mf7: an end at a MIR `Drop` of a holder, or of the value a holder is
     // part of: the drop is why, not the holder's last read. Its drop fact
@@ -1402,7 +1424,7 @@ fn caller_loan_tied_to_result<'tcx>(bwf: &BodyWithBorrowckFacts<'tcx>, param: Op
 /// holder the facts name by its last read.
 #[expect(clippy::too_many_arguments, reason = "the resolved end's parts")]
 fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reason: &EndReason,
-    holders: &[EndHolder], flowed_reads: &[(PlaceId, Location, BTreeSet<usize>)], region: Option<&str>, call: Option<&str>, operator: Option<String>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
+    holders: &[EndHolder], region: Option<&str>, call: Option<&str>, operator: Option<String>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
     let at = ev.occurrence.at;
     // (fubatch1 item 1: a holder given another value through a reference
     // keeps the loan by its lifetime: D2's region, where the facts name
@@ -1416,23 +1438,7 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
     let exhausted = ev.occurrence.successor.is_some_and(|to| crate::facts::iterator_exhaustion(tcx, body, to).is_some());
     // (txfix6 item 1: a holder's last read is the borrow's last use only
     // where no other place the borrow flowed into reads it later on the
-    // path: `let mut cur = list;` copies the reference, and `match cur`
-    // uses the borrow after list's last read; a reborrow `&mut *a` held by
-    // r is used after a's last read. Its last use would be false. Later
-    // by MIR order within one pass of every loop.)
-    // (Only a place whose value there comes from h's, directly or through
-    // another such place: `best = &list[0]` read in `*other > *best`
-    // doesn't use other's borrow.)
-    let later = |h_at: Location, g_at: Location| super::reaches_in_pass(body, h_at, g_at) && !super::reaches_in_pass(body, g_at, h_at);
-    let used_later = |h: &EndHolder| h.last_at.is_some_and(|h_at| {
-        let mut derived = BTreeSet::from([h.place.local]);
-        loop {
-            let before = derived.len();
-            for (p, _, from) in flowed_reads { if from.iter().any(|l| derived.contains(l)) { derived.insert(p.local.index()); } }
-            if derived.len() == before { break; }
-        }
-        flowed_reads.iter().any(|(p, g_at, from)| *p != h.place.id() && from.iter().any(|l| derived.contains(l)) && later(h_at, *g_at))
-    });
+    // path, `EndHolder::superseded`: its last use would be false.)
     // (A holder given another value, `rewritten`, keeps the loan by its
     // lifetime, the Region reason above: it doesn't use this borrow.)
     for h in holders.iter().filter(|h| !h.rewritten && (h.live || h.proven || h.last_use.is_some() || h.unused_store)) {
@@ -1441,7 +1447,7 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
         if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); continue; }
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
-            Some(line) if line != row && used_later(h) => {}
+            Some(line) if line != row && h.superseded => {}
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
             Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
             Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),

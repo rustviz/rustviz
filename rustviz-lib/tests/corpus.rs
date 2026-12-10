@@ -54876,8 +54876,12 @@ fn pattern_return_and_empty_arm_end_separately_1884() {
         // (lfO: the hand-off in plain words, never the jargon "A holder stops
         // keeping this loan live".)
         // (D71.3: an `if let` without `else`.)
-        check_review_tip(&svg, "o@L184:dot:borrow_end+hold_end", &["If the pattern doesn't match", "the borrow goes on through another reference", "caller's borrow continues at least until the call returns"],
-            &["On an outgoing branch", "holder stops keeping this loan live"]);
+        // (txfix6 item 2: on that path nothing in `pattern_copy` holds the
+        // caller's reference after o (`if let Some(x) = o` binds nothing),
+        // so it goes on only as the caller's borrow; this pinned the false
+        // "the borrow goes on through another reference" before.)
+        check_review_tip(&svg, "o@L184:dot:", &["If the pattern doesn't match", "o was last used at L182 on this path", "caller's borrow continues at least until the call returns"],
+            &["On an outgoing branch", "holder stops keeping this loan live", "the borrow goes on through another reference"]);
         check_review_tip(&svg, "s@L180:dot:", &["after passing it to m", "borrow continues"], &["s's immutable borrow ends"]);
         return;
     }
