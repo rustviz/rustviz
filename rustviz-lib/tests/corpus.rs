@@ -36355,6 +36355,30 @@ fn call_logo_side_ignores_exit_stubs() {
     assert!(logo.0 < *dx, "o.unwrap()'s logo at {logo:?} is right of o's dot at ({dx}, {dy})");
 }
 
+/// geo7b: around a loop, no line starts or ends at no mark. In
+/// vfix2_loop_cursor_insert (`loop { match slot { Some(node) => { slot =
+/// …; } None => break, } }`) the `Some` arm's path goes round with slot
+/// still holding a reference (MIR: its block goes to the loop's head, never
+/// past the loop): its line runs to the loop's closing brace (L18) and ends
+/// at the goes-round mark there. The only way past the loop is the
+/// `None => break` at L16, so the line after the loop starts at slot's mark
+/// on the first row past it (L19), not at L17 in mid-air. In
+/// scope_drop_review's `folded` (`for (s, skip) in items { if skip {
+/// drop(s); continue; } … }`), skip is held until the `continue` at L62,
+/// where its scope-end mark is: the `if` arm's line reaches it.
+#[test]
+fn loop_lines_end_at_marks() {
+    let svg = run_with_local_backend("vfix2_loop_cursor_insert").timeline_panel_string();
+    let ids: Vec<&str> = svg.split("data-rv-id=\"").skip(1).filter_map(|t| t.split('"').next()).collect();
+    assert!(drawn_clauses(&svg, "slot", "18").iter().any(|(_, _, tip)| tip.contains("slot still holds its reference where the loop goes back to its start")),
+        "slot's goes-round mark at L18: {:?}", drawn_clauses(&svg, "slot", "18"));
+    assert!(ids.iter().any(|id| id.starts_with("slot@L") && id.contains("-18:branch_line")), "the Some arm's line reaches L18: {ids:?}");
+    assert!(!ids.iter().any(|id| id.starts_with("slot@L17-")), "no slot line starts at L17: {ids:?}");
+    let svg = run_with_local_backend("scope_drop_review").timeline_panel_string();
+    let ids: Vec<&str> = svg.split("data-rv-id=\"").skip(1).filter_map(|t| t.split('"').next()).collect();
+    assert!(ids.iter().any(|id| id.starts_with("skip@L60-62:branch_line")), "skip's if arm reaches the continue's mark at L62: {ids:?}");
+}
+
 /// geo7a3/geo7b: a let-chain binding is dropped where a later part of the
 /// condition fails, on the way into the `else` (or past the body, an
 /// implicit `else`), while the body's path goes on holding it (#281's
