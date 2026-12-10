@@ -75018,3 +75018,19 @@ fn clfix1_closure_returns_its_captured_reference() {
     check_review_tip(&svg, "r@L4:dot:", &["it returns the reference the closure captured from r, a mutable reference to what r points to, to the caller"],
         &["returns a mutable reference to the closure's captured r"]);
 }
+
+/// clfix1 class 4: a closure that captures `h` (or `p`, `s.r`) by unique
+/// borrow and writes `*h.r` (MIR: the store's place is the capture's place
+/// followed by a `Deref`) changes what h.r points to, not h; a unique
+/// capture of a `&mut` binding writes through it, never to it.
+#[test]
+fn clfix1_write_through_a_captured_reference_changes_its_referent() {
+    let svg = run_with_local_backend("rv3_issues/1716_closure_unique_capture_of_struct").timeline_panel_string();
+    check_review_tip(&svg, "h@L6:dot:", &["it changes *h.r (what h.r points to), reached through the closure's captured reference to h; h itself is not changed"],
+        &["writes through the closure's captured reference to h"]);
+    let svg = run_with_local_backend("stored_inputs_1888").timeline_panel_string();
+    check_review_tip(&svg, "p@L34:dot:", &["it changes *p (what p points to), reached through the closure's captured reference to p; p itself is not changed"],
+        &["writes through the closure's captured reference to p"]);
+    let svg = run_with_local_backend("rtfix1_rt03_closure_unique_immutable_capture").timeline_panel_string();
+    forbid_on(&svg, "", &["The closure can write through its captured reference to r"]);
+}

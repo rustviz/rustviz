@@ -28,7 +28,10 @@ pub(crate) struct TeachingEffects {
     /// lfQ: a binding moved out as the callee of a written call that never
     /// starts, because an argument diverges (`f(return)`): by name and row.
     pub never_calls: BTreeSet<(String, usize)>,
-    pub writes: BTreeSet<(String, usize, CaptureWrite)>,
+    /// A write in a closure's body to a place it captures: the captured
+    /// variable's column, the row, how, and the place written as the
+    /// closure's code names it (`*h.r`).
+    pub writes: BTreeSet<(String, usize, CaptureWrite, String)>,
     pub guards: BTreeSet<(String, usize, GuardEffect)>,
     /// The MIR TempDrop occurrences behind the guard drops above: the
     /// RefCell's column and row that state each.
@@ -36,7 +39,11 @@ pub(crate) struct TeachingEffects {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum CaptureWrite { Value, Reference, ThroughValue }
+pub(crate) enum CaptureWrite { Value, Reference, ThroughValue,
+    /// clfix1 class 4: through a reference stored in what the closure
+    /// captured by reference (`*h.r += 1` with `h` captured): the write
+    /// changes what that reference points to, not the captured place.
+    ThroughCapturedReference }
 
 /// bkfix3 (c13_04): when a value moved into a closure that is passed to a
 /// call is dropped. The closure's body never takes it out (`moves_out_of`), and its type
@@ -309,10 +316,14 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                     let line = tcx.row_of(stmt.source_info.span.source_callsite()).0;
                     // A one-line closure shares its creation row. State its body
                     // condition explicitly; never claim the write runs at capture.
-                    let how = if *kind != super::places::Capture::ByValue { CaptureWrite::Reference }
-                        else if a.0.projection[alias.projection.len()..].contains(&ProjectionElem::Deref) { CaptureWrite::ThroughValue }
+                    let through = a.0.projection[alias.projection.len()..].contains(&ProjectionElem::Deref);
+                    let how = if *kind != super::places::Capture::ByValue {
+                        if through { CaptureWrite::ThroughCapturedReference } else { CaptureWrite::Reference }
+                    }
+                        else if through { CaptureWrite::ThroughValue }
                         else { CaptureWrite::Value };
-                    out.writes.insert((source.clone(), line, how));
+                    let written = child_names.name(tcx, child, a.0).unwrap_or_default();
+                    out.writes.insert((source.clone(), line, how, written));
                 }
             }
         }

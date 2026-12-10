@@ -9766,7 +9766,9 @@ fn stroke_title_inner(
         && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| LoanKind::from(loan.kind) == LoanKind::Unique));
     let mut title = if unique_capture {
         let n = styled_name_html(rap.name());
-        format!("{n} is uniquely borrowed by the closure. The closure can write through its captured reference to {n}; other code cannot use {n} while this borrow is live")
+        // (clfix1 class 4: a unique capture of a `&mut` binding: the closure
+        // writes through it to what it points to, never to the binding.)
+        format!("{n} is uniquely borrowed by the closure, which can write through {n} to what it points to ({n} itself can't be changed); other code cannot use {n} while this borrow is live")
     } else if let Some(obs) = obs {
         let unreached = vd
             .approx_notes
@@ -18644,7 +18646,7 @@ fn render_with(
         // place on the model's live leg. A closure-body mark explicitly
         // describes its capture, never the outer binding (D8).
         let mut extra = Vec::new();
-        for (name, row, how) in &body.teaching.writes {
+        for (name, row, how, written) in &body.teaching.writes {
             if name != rap.name() { continue; }
             let n = styled_name_html(name);
             let text = match how {
@@ -18654,6 +18656,13 @@ fn render_with(
                     format!("When this assignment in the closure body runs, it writes through the closure's captured reference to {n}"),
                 crate::facts::teaching::CaptureWrite::ThroughValue =>
                     format!("When this assignment in the closure body runs, it changes the value reached through the closure's captured {n}; the capture itself is not reassigned"),
+                // (clfix1 class 4: `*h.r += 1` with h captured by reference
+                // writes what h.r points to, through it; h is unchanged.)
+                crate::facts::teaching::CaptureWrite::ThroughCapturedReference => match written.strip_prefix('*').filter(|r| !r.is_empty()) {
+                    Some(reference) => format!("When this assignment in the closure body runs, it changes {} (what {} points to), reached through the closure's captured reference to {n}; {n} itself is not changed",
+                        styled_name_html(written), styled_name_html(reference)),
+                    None => format!("When this assignment in the closure body runs, it changes a value reached through a reference stored in {n}, through the closure's captured reference to {n}; {n} itself is not changed"),
+                },
             };
             extra.push((*row, "closure_write", text, "teaching:closure_write", Vec::new()));
         }
