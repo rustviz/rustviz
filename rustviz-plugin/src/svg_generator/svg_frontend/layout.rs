@@ -504,7 +504,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     if decorative {
         for l in &mut lines {
             *l = strip_attr(&strip_attr(&l.replace(" tooltip-trigger\"", "\""), "data-tooltip-text"), "data-rv-mark")
-                .replace("style=\"", "data-rv-exit-stub=\"true\" style=\"pointer-events: none; ");
+                .replace("style=\"", "style=\"pointer-events: none; ").replace("<line ", "<line data-rv-exit-stub=\"true\" ");
         }
         for p in &mut polys { p.clear(); }
     }

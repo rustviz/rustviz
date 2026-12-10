@@ -452,7 +452,8 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     leg: a("data-rv-leg"),
                     imaginary: n.parent().is_some_and(|g| g.attribute("data-rv-cause") == Some("imaginary")),
                     claims_reference,
-                    exit_stub: n.attribute("data-rv-exit-stub").is_some(),
+                    // (A lent stub is one line in its group: read its lines.)
+                    exit_stub: n.attribute("data-rv-exit-stub").is_some() || n.descendants().any(|c| c.attribute("data-rv-exit-stub").is_some()),
                     arm_rows: n.parent().and_then(|g| g.attribute("data-arm-rows")).map(str::to_owned),
                     state: a("data-rv-state"), a: (0.0, 0.0), b: (0.0, 0.0),
                 }, BTreeMap::new()));
