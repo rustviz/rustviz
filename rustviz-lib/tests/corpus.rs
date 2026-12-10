@@ -32599,6 +32599,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["On the early-return `?` at L4 path, the reservation of out for push's mutable borrow ends: push is never called on this path, so that borrow never starts."],
         must_not_contain: &["this was the borrow push took", "the mutable borrow of out ends"],
     },
+    // txfix3 item 1: `x` from `if let Some(x) = o2.as_ref()` points to o2's
+    // Some payload (MIR: `x = copy ((_t as Some).0)`, `_t = as_ref(&o2)`):
+    // the capture's referent is named as the model's reference contents name
+    // it, not by the loan's whole lender, o2.
+    TooltipExpect {
+        name: "edition2024/progen_1906_2711_42_oracle_borrowed",
+        must_contain: &["When this call in the closure body runs, len immutably borrows what x pointed to when the closure was created (the Some payload of o2), through the closure's captured reference, until len returns."],
+        must_not_contain: &["when the closure was created (o2)"],
+    },
     // txfix3 item 5 (maintainer 12-11, "that's not an end of scope"): on an
     // `assert!` failure path or a panic's unwind, what is dropped, never "s
     // goes out of scope". MIR (`assert_ne!`): `assert_failed(..) -> bb9`,
