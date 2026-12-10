@@ -250,12 +250,27 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                         let call = info.and_then(|i| i.to_call.clone().or_else(|| i.in_macro.clone()))
                             .or_else(|| holder.strip_suffix("()").map(str::to_owned));
                         let text = if let Some(call) = call.filter(|_| holder.ends_with("()") || holder == "<temp>") {
-                            // (The call's borrow ends on its own row: when it returns.)
-                            let ends: Vec<_> = row.facts.iter().filter(|e| matches!(&e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
-                                .map(|e| e.occurrence).collect();
+                            // (clfix1 class 2: where the borrow ends, by its end's MIR
+                            // location: on the call's return edge, "until it returns";
+                            // at a temporary's drop the call's result keeps it to
+                            // (a `MutexGuard`), "until that temporary is dropped"; a
+                            // call that never returns ends it only by unwinding.)
+                            let ends: Vec<&crate::facts::schema::Ev> = row.facts.iter().filter(|e| matches!(&e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan)).collect();
                             let call = styled_name_html(call.trim_end_matches("()"));
-                            let until = if ends.is_empty() { String::new() } else { format!(", until {call} returns") };
-                            occurrences.extend(ends);
+                            let is_call_return = |at: rustc_middle::mir::Location| at.statement_index == mir[at.block].statements.len()
+                                && matches!(mir[at.block].terminator().kind, rustc_middle::mir::TerminatorKind::Call { .. });
+                            let temp_at = |at: rustc_middle::mir::Location| row.facts.iter().find_map(|e| match &e.fact {
+                                Fact::TempDrop { what, .. } if e.occurrence.at == at => Some(what.clone()), _ => None });
+                            let until = match ends.as_slice() {
+                                [] => String::new(),
+                                [e] if matches!(&e.fact, Fact::BorrowEnd { why, .. } if why == "non-returning call") =>
+                                    format!("; {call} never returns, so this borrow ends only if it unwinds"),
+                                [e] if temp_at(e.occurrence.at).is_some() => format!(", until the temporary created by {} is dropped at the end of this statement",
+                                    crate::facts::draw_model::temporary_source_words(&temp_at(e.occurrence.at).unwrap_or_default())),
+                                ends if ends.iter().all(|e| is_call_return(e.occurrence.at)) => format!(", until {call} returns"),
+                                _ => String::new(),
+                            };
+                            occurrences.extend(ends.iter().map(|e| e.occurrence));
                             format!("When this call in the closure body runs, {call} {verb} {what}{until}")
                         } else if !holder.starts_with('<') && !ev.loan_holders.is_empty() {
                             named_loans.insert(*loan, (source.clone(), holder.clone(), by_value, written.clone()));

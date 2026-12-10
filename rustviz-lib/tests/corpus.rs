@@ -74992,3 +74992,16 @@ fn clfix1_capture_method_borrows_the_referent() {
     check_review_tip(&svg, "r@L6:dot:", &["len immutably borrows what r pointed to when the closure was created (s), through the closure's captured reference"],
         &["len immutably borrows *r"]);
 }
+
+/// clfix1 class 2: a call whose result keeps the borrow (`m.lock()` returns
+/// a `MutexGuard`) doesn't end it when the call returns: the closure's facts
+/// end the loan where the guard temporary is dropped (the `BorrowEnd` and
+/// the `TempDrop` share the MIR location), at the end of the statement.
+#[test]
+fn clfix1_lock_guard_borrow_ends_with_the_guard() {
+    for (fixture, call) in [("closure_mutex_795", "lock"), ("closure_rwlock_795", "write")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, "m@L10:dot:", &[&format!("{call} immutably borrows the closure's captured m, until the temporary created by m.{call}().unwrap() is dropped at the end of this statement")],
+            &[&format!("until {call} returns")]);
+    }
+}
