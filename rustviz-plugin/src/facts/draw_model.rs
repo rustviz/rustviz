@@ -2102,6 +2102,10 @@ pub(crate) struct Routes {
     /// The loop tests (`loop_branches`: a branch whose switch decides each
     /// pass of a loop, a `while`'s condition), by key.
     pub loop_tests: BTreeSet<BranchId>,
+    /// txfix5: the loop tests no student wrote, a `while` / `while let`'s
+    /// condition or a `for` loop's `next()` match (desugared), as opposed
+    /// to a `match` or `if` written inside a `loop`.
+    pub desugared_tests: BTreeSet<BranchId>,
     /// The drawn short circuits (`c && { … }`), by key: the operand that may
     /// be skipped is an arm, but the boolean result is the expression's own.
     pub short_circuits: BTreeSet<BranchId>,
@@ -10611,6 +10615,14 @@ impl BodyModel {
         };
         let mut routes = Routes::default();
         routes.loop_tests = loop_branches.iter().map(|b| branch_key(*b)).collect();
+        routes.desugared_tests = loop_branches.iter().copied().filter(|b| match tcx.hir_node(*b) {
+            rustc_hir::Node::Expr(e) => match e.kind {
+                rustc_hir::ExprKind::If(..) => e.span.is_desugaring(rustc_span::DesugaringKind::WhileLoop),
+                rustc_hir::ExprKind::Match(_, _, source) => source != rustc_hir::MatchSource::Normal,
+                _ => true,
+            },
+            _ => true,
+        }).map(branch_key).collect();
         for (to, ..) in &targets {
             let span = body.source_info(*to).span.source_callsite();
             routes.target_rows.insert(*to, tcx.end_row_of(span).0);
@@ -12925,22 +12937,26 @@ impl BodyModel {
         // (txfix5: an arm's switch edge whose only effects on the place are
         // loan ends, `None => break` after `match cur.as_mut()`: rustc's
         // region of the loan holds the switch and no point of the arm (NLL
-        // `'?3` ∌ bb6), so the loan ends at the match: on the branch's fork
-        // row, on the arm's own leg (not the leg it goes on as, a loop's
-        // continuation, whose state at the fork the other arms leave from),
-        // never on the arm's first row, after it.)
+        // `'?3` ∌ bb6), so the loan ends at the match. An arm that goes on
+        // as the leg it leaves (a loop's `break` arm, drawn on that leg) has
+        // no line of its own to carry the end's mark down to its first row:
+        // the mark is on the branch's fork row, in the fork's dot, never
+        // floating below it (a `match` in a `loop`, not the loop's test). (An arm with a lane of its own states it on the
+        // arm's first row, the arm-entry convention; its lane from the fork
+        // is not lent.) The states the lanes are drawn from stay put.)
         let fork_end = |index: usize| -> Option<usize> {
             let LegBoundary::ArmEntry(arm) = samples[index].boundary else { return None };
+            // (Not a loop's own test, `while let` / `for`: its exit path is
+            // drawn after the loop's last pass, and its mark with it.)
+            if routes.desugared_tests.contains(&branch_key(arm.branch))
+                || canonical_sample_leg(&samples[index], index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm).contains(&arm) { return None; }
             let mut kinds = by_sample.get(&index).into_iter().flatten()
                 .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l))).map(|(_, kind, _)| *kind).peekable();
-            // (Only where the arm's entry row is below its fork: on the
-            // fork's own row, a one-row arm, the end is there already.)
             (kinds.peek().is_some() && kinds.all(|k| matches!(k, EffectKind::BorrowEnd | EffectKind::HoldEnd)))
-                .then(|| head_of(&arm)).flatten().filter(|fork| *fork < entry_row(&samples[index]))
+                .then(|| head_of(&arm)).flatten()
         };
         let drawn_row = |index: usize| {
             let sample = &samples[index];
-            if let Some(fork) = fork_end(index) { return fork; }
             // (A `for` loop's `None` edge is drawn at the loop's end only on a
             // place still in use there: a reference whose last use came
             // earlier has no line there, and states the end on its own row.)
@@ -12964,8 +12980,7 @@ impl BodyModel {
             let row = drawn_row(index);
             // The leg as the place's timeline sees it: a loop's arm that
             // continues after it is its parent leg's continuation.
-            let sample_leg = if fork_end(index).is_some() { sample.leg.clone() }
-                else { canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm) };
+            let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
 
             for (depth, arm) in sample_leg.iter().enumerate() {
                 let parent = leg_label(&sample_leg[..depth]);
@@ -13282,7 +13297,9 @@ impl BodyModel {
                 let loans: BTreeSet<usize> = point_locations(sample.output).iter().flat_map(|l| ctx.by_location.get(l).into_iter().flatten())
                     .map(|&i| &ctx.records[i]).filter(|r| r.places.iter().any(|p| p == name)).filter_map(|r| r.loan).collect();
                 let staged = staging.filter(|_| effects.iter().any(|e| matches!(e, EffectKind::Init | EffectKind::Borrow | EffectKind::Copy | EffectKind::Move)));
-                boundaries.push(ModelBoundary { sample: Some(index), row, leg: label, assigned_part, unbound, staged, drops, reassigned_value, changed: key_changed, selection, attachment, at, effects, occurrences,
+                // (Where the mark would be drawn below the fork: a one-row
+                // arm's is on the fork's row already.)
+                boundaries.push(ModelBoundary { sample: Some(index), row: fork_end(index).filter(|fork| *fork < row).unwrap_or(row), leg: label, assigned_part, unbound, staged, drops, reassigned_value, changed: key_changed, selection, attachment, at, effects, occurrences,
                     structure: structure(sample.boundary), point: Some(sample.output), loans, sites: sample_sites, ..Default::default() });
             }
         }
