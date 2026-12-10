@@ -895,6 +895,12 @@ pub const NO_ELSE_ARM: &str = "condition false";
 /// boolean condition to be false.
 pub const NO_ELSE_LET_ARM: &str = "pattern unmatched";
 
+/// fubatch2 item 4: the clause for the implicit-else path of an `if`
+/// whose condition is the literal `false` (or `true`): "false is false"
+/// says nothing, so the path is said by what happens on it. Its label is
+/// `condition false: ` and this clause.
+pub const SKIPPED_BODY_CASE: &str = "the if body is skipped (its condition is false)";
+
 /// The clause an implicit-else arm label (`NO_ELSE_ARM`,
 /// `NO_ELSE_LET_ARM`) is said by ("If {it}", "the path where {it}"), or
 /// None for a written arm.

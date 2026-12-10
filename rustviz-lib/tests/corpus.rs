@@ -43072,14 +43072,14 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
         "expected the guard's reference-assignment refusal, got:\n{}", msg);
 }
 
-/// #1068 (cx-rv3-smallx probe): `r = q` in a let-chain part is still
-/// refused, as a known limitation. Lifted, the path that falls through the
-/// failed condition drew r's lane as "r is a shared reference to s (reborrowed
-/// through *q)" alone, while r can still hold &t there.
+/// #1068 (cx-rv3-smallx probe; non-loop `r = q` lifted in fubatch2 and
+/// pinned in `fubatch2_lane_past_a_failed_test_names_every_referent`):
+/// `r = q` inside a loop's let-chain part is still refused as a clean
+/// user-facing unsupported message (not a crash).
 #[test]
 fn let_chain_assigning_a_reference_variable_is_still_refused_1068() {
-    let src = "fn main() {\n    let s = String::from(\"a\");\n    let t = String::from(\"b\");\n    let y = Some(1);\n    let q = &s;\n    let mut r = &t;\n    if let Some(_n) = y && { r = q; r.len() > 3 } {\n        println!(\"{}\", r);\n    } else {\n        println!(\"{}\", r);\n    }\n}\n";
-    let err = render_source(src).expect_err("#1068's program renders now: judge the fall-through path's lane, then pin it");
+    let src = "fn main() {\n    let s = String::from(\"a\");\n    let t = String::from(\"b\");\n    let q = &s;\n    let mut r = &t;\n    for n in 0..2 {\n        if let Some(_n) = Some(n) && { r = q; r.len() > 3 } {\n            println!(\"{}\", r);\n        } else {\n            println!(\"{}\", r);\n        }\n    }\n}\n";
+    let err = render_source(src).expect_err("#1068's in-loop program renders now: judge the loop-carried lanes, then pin it");
     assert_eq!(err.to_string(), "RustViz can't visualize this program yet: `if let` chains that assign a new reference to a variable \
         declared outside the condition (`r`, line 7) aren't supported yet.");
 }
@@ -43707,27 +43707,13 @@ fn outer_borrow_ends_at_exit() {
 /// The `if` counterpart of `guard_that_assigns_a_reference_in_a_loop_is_refused`
 /// (#198, #281, #603): the lasting effects of a let-chain's condition
 /// that the else branch still can't be drawn with are refused, rather
-/// than drawn in the if branch only: a new reference copied from another
-/// reference (`r = q`: s's loan is then held by q and maybe by r, and
-/// its end on the else path is the later of their last uses, #1068),
-/// and `r = &s` in a loop's body. (A call's result, `r = first(&v)`,
-/// and references with several lenders are drawn since #1068.)
+/// than drawn in the if branch only: `r = &s` in a loop's body. (A
+/// call's result, `r = first(&v)`, and references with several lenders
+/// are drawn since #1068; a new reference copied from another one,
+/// `r = q`, since fubatch2: `fubatch2_lane_past_a_failed_test_names_every_referent`.)
 #[test]
 fn if_let_chain_lasting_effects_still_refused() {
     let cases = [
-        ("fn main() {\n\
-          \x20   let s = String::from(\"a\");\n\
-          \x20   let t = String::from(\"b\");\n\
-          \x20   let y = Some(1);\n\
-          \x20   let q = &s;\n\
-          \x20   let mut r = &t;\n\
-          \x20   if let Some(_n) = y && { r = q; r.len() > 3 } {\n\
-          \x20       println!(\"{}\", r);\n\
-          \x20   } else {\n\
-          \x20       println!(\"{}\", r);\n\
-          \x20   }\n\
-          }\n",
-         "`if let` chains that assign a new reference to a variable declared outside the condition (`r`, line 7)"),
         ("fn main() {\n\
           \x20   let s = String::from(\"a\");\n\
           \x20   let t = String::from(\"b\");\n\
@@ -74865,4 +74851,82 @@ fn fubatch1_line_below_a_loop_states_its_exit_paths() {
         assert!(tip.contains("The borrow checker keeps *words borrowed while target is in use"), "{id}: {tip}");
         assert!(!tip.contains("It holds no reference here"), "{id}: {tip}");
     }
+}
+
+// fubatch2 item 1 (#1068): the lane on the path past a test that assigned
+// `r` a new reference and then turned out false names every referent the
+// paths that meet there bring, as the `guard_fail` mark does: the `else`
+// (or the arm after a failed guard) is also reached with `r = &t` (MIR:
+// the switch's `otherwise` edge and the failed test's edge both go to the
+// arm's first block). The arm whose test succeeded keeps its own referent.
+// `r = q` forms (a reborrow `&(*q)` in MIR) were refused before.
+#[test]
+fn fubatch2_lane_past_a_failed_test_names_every_referent() {
+    let cases: &[(&str, &str, &str, &str)] = &[
+        ("edition2024/fubatch2_chain_ref_else_lane", "r@L8-9:branch_line:partial_privilege", "r can refer to s or t", "r is a shared reference to s"),
+        ("fubatch2_guard_ref_arm_lanes", "r@L6-7:branch_line:partial_privilege#2", "On the _ path: r holds an immutable reference; it can read the borrowed resource. r can refer to s or t", "r is a shared reference to s"),
+        ("fubatch2_guard_ref_arm_lanes", "r@L6-7:branch_line:partial_privilege", "r is a shared reference to s", "r can refer to s or t"),
+        ("edition2024/fubatch2_chain_copies_ref_1068", "r@L9-10:branch_line:partial_privilege", "r can refer to s (reborrowed through *q) or t", "r is a shared reference to s"),
+        ("edition2024/fubatch2_chain_copies_ref_1068", "r@L7-8:branch_line:partial_privilege", "r is a shared reference to s (reborrowed through *q)", " or t"),
+        ("fubatch2_guard_copies_ref_1068", "r@L7-8:branch_line:partial_privilege", "On the _ path: r holds an immutable reference; it can read the borrowed resource. r can refer to s (reborrowed through *q) or t", "r is a shared reference to s"),
+        ("edition2024/fubatch2_chain_moves_mut_ref_1068", "r@L7-8:branch_line:full_privilege", "r is a mutable reference to s (reborrowed through *q)", " or t"),
+    ];
+    for (fixture, id, want, not) in cases {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let tip = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(*id))
+            .and_then(|n| tooltip_lines(&svg[n.range()]).into_iter().next().map(|l| l.join(" ")))
+            .unwrap_or_else(|| panic!("{fixture}: no {id} in {:#?}", timeline_tooltips(&svg)));
+        assert!(tip.contains(want), "{fixture} {id}: {tip}");
+        assert!(!tip.contains(not), "{fixture} {id}: {tip}");
+    }
+}
+
+// fubatch2 item 4: the path past `if false { … }` (its body skipped) was
+// "If false is false"; it is said by what happens on it.
+#[test]
+fn fubatch2_literal_condition_path_says_the_body_is_skipped() {
+    let svg = run_with_local_backend("fubatch2_if_false_skipped_path").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(!tips.iter().any(|t| t.contains("false is false")), "{tips:#?}");
+    let end = tooltip_of_id(&svg, "r@L6:dot:").expect("r's borrow end past the if");
+    assert!(end.starts_with("On the path where the if body is skipped (its condition is false):"), "{end}");
+    assert!(end.contains("r's immutable borrow ends; this is the borrow of s"), "{end}");
+}
+
+// fubatch2 item 2 (fubatch1 item 4, str3d follow-up): slots.1's loan lasts
+// until L4 because NLL keeps every region of `slots` live while any part
+// of it is used (`&*slots.0`), not because slots.0 uses it (slots.0 holds
+// the other loan). rustc: `b.push('x')` between `let slots = (&a, &b)` and
+// `&*slots.0` is E0502; after that read it compiles.
+#[test]
+fn fubatch2_tuple_field_loan_kept_while_the_tuple_is_in_use() {
+    let svg = run_with_local_backend("fubatch2_two_slot_tuple_reborrow").timeline_panel_string();
+    let whole = "The borrow checker keeps this borrow while slots is in use, because it tracks the tuple slots as a whole.";
+    for id in ["value@L4:dot:", "slots@L4:dot:", "slots.1@L4:dot:"] {
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no {id}"));
+        assert!(tip.contains(whole), "{id}: {tip}");
+        assert!(!tip.contains("slots.0 uses this borrow for the last time"), "{id}: {tip}");
+    }
+}
+
+// fubatch2 item 3 (D46.1): a macro's result passed straight into a call in
+// a `main` that draws nothing (no variables, so no mark and no ƒ there,
+// D46.4) was stated nowhere. It is stated where the value goes: the
+// callee parameter's arrival from the caller, as D58.4 states another
+// function's statement ("Inside `main`: …"). The census finds it there.
+#[test]
+fn fubatch2_macro_result_passed_on_is_stated_where_it_goes() {
+    let fixture = "fubatch2_macro_result_into_call";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let v = tooltip_of_id(&svg, "v@L1:dot:").expect("v's arrival");
+    assert!(v.contains("Inside main: the value created by vec! is passed to total"), "{v}");
+    let s = tooltip_of_id(&svg, "s@L6:dot:").expect("s's arrival");
+    assert!(s.contains("Inside main: the value returned by format! is passed to shout"), "{s}");
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let unstated: Vec<_> = common::contract::check(fixture, &svg, &contract).into_iter()
+        .filter(|j| j.kinds.iter().any(|k| k == "census:result") && (!j.missing.is_empty() || j.info.iter().any(|i| i.contains("no_home"))))
+        .map(|j| format!("{}@L{}: {:?} {:?}", j.var, j.line, j.missing, j.info)).collect();
+    assert!(unstated.is_empty(), "{unstated:#?}");
 }

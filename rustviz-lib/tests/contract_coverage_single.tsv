@@ -235,6 +235,9 @@
 #     referent (true before the write), while the check reads the row's post-store contents.
 #   - Up 2 in ref_copy_outlives_scope_913 (fubatch1 item 1): REF.R1 0->1 (x3's stroke names its referents instead of "holds a shared reference")
 #     and REL.C2 0->1 (the model now names x3 as the continuing holder; r3's dot text is unchanged).
+# intR31 (cx-rv3-intR31, merge fubatch2 onto intR30): two new guard fixtures add one REF.R2 row each (r's bracket over the rows before
+#   the guard says "r is a shared reference to t", true before the guard runs; the check also reads the match row's merged contents where
+#   the failed guard's `s` meets). Same miss on base for fubatch2_guard_ref_arm_lanes (`r = &s`); `r = q` twin is drawn since fubatch2.
 aggregate_operand_loans_1657	G3	1	0
 approx_async_135	CENSUS.DROP	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
@@ -330,6 +333,8 @@ for_element_move_forms	REL.R2	1	0
 for_head_moved_1129_1164	PART.R2	1	0
 for_tuple_pattern_borrow	HOLD.R2	2	0
 fubatch1_rt38_shared_of_mut_vs_mut_of_shared	REF.R2	1	0
+fubatch2_guard_copies_ref_1068	REF.R2	1	0
+fubatch2_guard_ref_arm_lanes	REF.R2	1	0
 fx5_try_in_heads	ARROW.R1	1	0
 geometry_1907/rv3_1907_1127_19_arrow_along_leg	REL.R2	3	0
 guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0

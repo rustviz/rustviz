@@ -2046,11 +2046,14 @@ pub fn state_arm_split(label: &str) -> String {
     format!("This segment leads into the {} branch.", arm_name_html(label))
 }
 
-fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str)) -> String {
+fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str), skipped: (&str, &str)) -> String {
     let mut out = String::new();
     for part in no_else_parts(labels) {
         let (first, next, body) = match part {
             PathPart::Written(segs) => (written.0, written.1, segs.iter().map(|s| name(s)).collect::<Vec<_>>().join(" / ")),
+            // (A literal condition's path is said by what happens on it,
+            // never "If the if body is skipped".)
+            PathPart::Case(c) if c == crate::svg_generator::data::SKIPPED_BODY_CASE => (skipped.0, skipped.1, c),
             PathPart::Case(c) => (case.0, case.1, case_code(&c, &name)),
         };
         if out.is_empty() { out = first.replace("{}", &body); } else { out += &next.replace("{}", &body); }
@@ -2061,12 +2064,12 @@ fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, 
 /// D71.3: "On the X path" for an arm's label (`labels` joined by " / ",
 /// each rendered by `name`), and for the path of an `if` with no `else`.
 pub fn on_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
-    format_arm_path(labels, name, ("On the {} path", ", on the {} path"), ("If {}", ", if {}"))
+    format_arm_path(labels, name, ("On the {} path", ", on the {} path"), ("If {}", ", if {}"), ("On the path where {}", ", on the path where {}"))
 }
 
 /// D71.3: "the X path" inside a sentence ("on the X path").
 pub fn the_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
-    format_arm_path(labels, name, ("the {} path", ", then the {} path"), ("the path where {}", " where {}"))
+    format_arm_path(labels, name, ("the {} path", ", then the {} path"), ("the path where {}", " where {}"), ("the path where {}", ", then the path where {}"))
 }
 
 /// Code in a compiler-sourced condition label. The label stays plain in
@@ -4988,6 +4991,16 @@ mod implicit_else_path_tests {
         for s in [on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM, "If"]), n), the_arm_path(&path(&["Else", NO_ELSE_LET_ARM, "0"]), n)] {
             assert!(!s.contains(NO_ELSE_ARM) && !s.contains(NO_ELSE_LET_ARM), "{s}");
         }
+    }
+
+    // fubatch2 item 4: `if false { … }`'s other path is said by what
+    // happens on it, never "If false is false".
+    #[test]
+    fn literal_condition_path_says_the_body_is_skipped() {
+        let label = format!("condition false: {}", crate::svg_generator::data::SKIPPED_BODY_CASE);
+        assert_eq!(on_arm_path(&label, n), "On the path where the if body is skipped (its condition is false)");
+        assert_eq!(the_arm_path(&label, n), "the path where the if body is skipped (its condition is false)");
+        assert_eq!(on_arm_path(&format!("If / {label}"), n), "On the If path, on the path where the if body is skipped (its condition is false)");
     }
 }
 

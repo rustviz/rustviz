@@ -337,6 +337,9 @@ pub(crate) struct SingleBody {
     /// by the impl's method it resolves to), by MIR location (`{:?}`): its
     /// row and the callee, for a statement of a callee that draws nothing.
     pub local_calls: Vec<(Location, usize, rustc_span::def_id::DefId)>,
+    /// fubatch2 item 3: each of those calls' arguments that is a whole
+    /// local moved or copied in (`consume_once(move _2)`), by position.
+    pub local_call_args: BTreeMap<Location, Vec<Option<rustc_middle::mir::Local>>>,
     /// agg2 (D82.2): what the function's code does to each `static` it
     /// uses, which has no column (`static_statements`): (source line,
     /// static, sentence), in MIR order.
@@ -1159,7 +1162,12 @@ pub(crate) fn arm_labels(
                     else { crate::svg_generator::data::NO_ELSE_ARM };
                 // The switch identifies the branch; its condition span only
                 // supplies the words, never the path's identity.
-                let second = if second == crate::svg_generator::data::NO_ELSE_ARM && !cond.span.from_expansion() {
+                let mut test = cond;
+                while let ExprKind::DropTemps(inner) = test.kind { test = inner; }
+                let literal = matches!(test.kind, ExprKind::Lit(lit) if matches!(lit.node, rustc_ast::LitKind::Bool(_)));
+                let second = if second == crate::svg_generator::data::NO_ELSE_ARM && literal {
+                    format!("condition false: {}", crate::svg_generator::data::SKIPPED_BODY_CASE)
+                } else if second == crate::svg_generator::data::NO_ELSE_ARM && !cond.span.from_expansion() {
                     tcx.sess.source_map().span_to_snippet(cond.span).ok()
                         .map(|s| format!("condition false: `{}` is false", crate::utils::one_line(&s).replace('`', "&#96;")))
                         .unwrap_or_else(|| second.to_owned())
@@ -2635,6 +2643,7 @@ pub(crate) fn single_body<'tcx>(
         static_reference_stores: BTreeMap::new(),
         wild_params: Vec::new(),
         local_calls: local_calls(tcx, body),
+        local_call_args: local_call_args(body),
         static_statements: static_statements(tcx, body),
         manual_drops: manual_drops(tcx, body).into_iter().chain(op_assign_index_writes(tcx, body)).collect(),
         never_drops: never_drops(tcx, body, &model),
@@ -3870,6 +3879,9 @@ fn end_why_line(body: &SingleBody, why: &crate::facts::draw_model::EndWhy, end: 
         EndWhy::Dead(h) if going_on || column.contains(&h.id()) => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
+        // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
+        // is used, not only the field that holds it.)
+        EndWhy::TupleWhole(_, tuple) => format!("The borrow checker keeps this borrow while {t} is in use, because it tracks the tuple {t} as a whole.", t = styled_name_html(tuple)),
         // (Where the loan goes on, a caller's, the iterator's last use is
         // its holder's stop, D14: said by its line.)
         EndWhy::Exhausted(_) if going_on => return None,
@@ -18543,7 +18555,7 @@ fn render_with(
                 // (REL.C3: whose last use or store ends it, `EndWhy`.)
                 use crate::facts::draw_model::EndWhy;
                 let mut said_holder = named.is_some();
-                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Dropped(..))) {
+                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..))) {
                     let Some((text, wk)) = end_why_stmt(body, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
                     said_holder = true;
                     let (text, meta) = apply_cond(text, wk);
@@ -21635,6 +21647,32 @@ fn render_with(
                 continue;
             }
         }
+        // (fubatch2 item 3, D46.1: a macro's result passed straight into a
+        // call of a function of this crate, in a function that draws
+        // nothing, `consume_once(vec![1])` in a `main` with no variables:
+        // where the value goes, the callee's parameter, whose first mark
+        // is its arrival from the caller. Said as D58.4 says a statement
+        // of another function, "Inside `main`: …", never "At L<n>:" on a
+        // mark of another row. A call's result, `show(id(3))`, stays
+        // no_home (D46.4, `d46_statements_have_a_home_in_their_function_on_their_row`).)
+        if class == NoHomeClass::PassedResult {
+            let param_dot = u.stated.results.iter().find_map(|arrow| {
+                let r = u.body.model.arrow_records.iter().find(|r| r.arrow == *arrow)?;
+                r.from_call.as_deref().filter(|c| c.trim_end_matches("()").ends_with('!'))?;
+                let consumer = r.consumer?;
+                let result = r.call_result.as_ref().filter(|o| o.place.projection.is_empty())?.place.local;
+                let (_, _, callee) = u.body.local_calls.iter().find(|(at, _, _)| *at == consumer)?;
+                let position = u.body.local_call_args.get(&consumer)?.iter().position(|l| *l == Some(result))?;
+                let param = rustc_middle::mir::Local::from_usize(position + 1);
+                let callee = bodies.iter().find(|b| b.function.body == *callee)?.function.body.index;
+                pending_dots.iter().enumerate().filter(|(_, d)| d.body == callee && !d.dead && d.locals.contains(&param))
+                    .min_by_key(|(_, d)| (d.row, d.x)).map(|(i, _)| i)
+            });
+            if let Some(i) = param_dot {
+                append_drop_note_meta(&mut pending_dots, i, &inside_text, &MarkIdentity::default(), None, LineMeta { tokens: u.tokens.clone(), ..Default::default() });
+                continue;
+            }
+        }
         let why = if called {
             "its function draws nothing, and its calls have no mark in their callers: no ƒ and no dot of the call (D46.4's correction: no new ƒ)"
         } else {
@@ -22056,6 +22094,20 @@ fn local_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let at = body.terminator_loc(bb);
         let row = tcx.row_of(body.source_info(at).span.source_callsite()).0;
         Some((at, row, callee))
+    }).collect()
+}
+
+/// fubatch2 item 3: every call's arguments that are whole locals, by
+/// position (`SingleBody::local_call_args`).
+fn local_call_args(body: &rustc_middle::mir::Body<'_>) -> BTreeMap<Location, Vec<Option<rustc_middle::mir::Local>>> {
+    use rustc_middle::mir::{Operand, TerminatorKind};
+    body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
+        let TerminatorKind::Call { args, .. } = &data.terminator().kind else { return None };
+        let locals = args.iter().map(|a| match &a.node {
+            Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => Some(p.local),
+            _ => None,
+        }).collect();
+        Some((body.terminator_loc(bb), locals))
     }).collect()
 }
 
