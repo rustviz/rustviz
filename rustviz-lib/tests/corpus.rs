@@ -75601,3 +75601,32 @@ fn clfix1_one_off_closure_body_wording() {
     let svg = run_with_local_backend("vfix1_closure_question_owned").timeline_panel_string();
     assert!(tooltip_of_id(&svg, "hdr:(temporary)").is_some_and(|t| t.contains("(temporary), mutable")), "the for loop's iterator is mutable");
 }
+
+// txfix5 item 1: a loan rustc ends on the switch edge into an arm ends at
+// the switch, on the branch's fork row, never on the arm's first row
+// below it. rustc's NLL dump (`-Zdump-mir=nll`) for `last_val`: `bw0:
+// issued at bb2[2] in '?3` (`_7 = &'?3 mut (*_2)`, as_mut's reborrow), `'?3
+// = {bb0[2..=7], bb1[0], bb2[0..=3], bb3[0..=3], bb4[0], bb5[0],
+// bb7[0..=16]}`: the match's switch (bb3[3]) and the Some arm, no point of
+// the None arm (bb6, `None => break`). intR37 drew the None arm's line
+// borrowed down to an end mark on L13 (the first point outside the region,
+// bb6[0], has the `break`'s span). cons_walks_2026's `sum`: rustc tracks no
+// loan (shared reads behind `&`), and cur's own region `'?7` holds the match
+// read (bb2[0..=2]) but not the `List::Nil` arm (bb5): cur's hold ends at the
+// match, L20; intR37 ran cur's line to a mark on L22.
+#[test]
+fn txfix5_arm_entry_loan_ends_where_rustc_ends_them() {
+    let svg = run_with_local_backend("cursor_loop_match_2023").timeline_panel_string();
+    assert!(rv_elements(&svg, "cur@L8:dot:").iter().any(|(_, t, ..)| t.contains("On the None path") && t.contains("This is the end of the borrow as_mut took")),
+        "{:?}", rv_elements(&svg, "cur@L8:dot:"));
+    assert!(rv_elements(&svg, "cur@L13:").is_empty(), "{:?}", rv_elements(&svg, "cur@L13:"));
+    assert!(rv_elements(&svg, "cur@L12-13:").is_empty(), "{:?}", rv_elements(&svg, "cur@L12-13:"));
+    // (cons_walks_2026's `sum`'s `cur`, by row: ids carry body indices.
+    // `bump`'s `while let` exit is drawn on the loop's end row, L13, by the
+    // loop-exit rule, unchanged since intR36: no line claims the loan there.)
+    let svg = run_with_local_backend("cons_walks_2026").timeline_panel_string();
+    let cur = rv_elements(&svg, "cur@");
+    let dots_at = |line: usize| cur.iter().filter(move |(id, ..)| id.contains(&format!("@L{line}:dot:"))).collect::<Vec<_>>();
+    assert!(dots_at(20).iter().any(|(_, t, ..)| t.contains("On the List::Nil path")), "{:?}", dots_at(20));
+    assert!(!cur.iter().any(|(id, ..)| id.contains("@L22:")), "{:?}", cur);
+}

@@ -3701,12 +3701,6 @@ pub(crate) struct ModelBoundary {
     /// its mark is drawn after the join, on the lane the branch leaves
     /// (`mark_lane`), never above the join in its band: that lane.
     pub after_join: Option<Leg>,
-    /// geo7d: a loan's end on the edge into an arm of a branch that divides
-    /// the place (`arm_entry`, on the leg the branch leaves): the mark is
-    /// drawn on that arm's lane (`mark_lane`), where the arm's line runs to
-    /// it. Its sentences read `leg`, as before.
-    #[serde(skip)]
-    pub drawn_lane: Option<Leg>,
     /// A call that never returns (`never_returns`), as written.
     pub call: Option<String>,
     /// That call's MIR location, and whether it starts a panic.
@@ -3727,7 +3721,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: Leg::default(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, drawn_lane: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }
     }
 }
 
@@ -4680,7 +4674,7 @@ pub(crate) fn division_lane_of(branches: &BTreeMap<BranchId, PlaceBranch>, leg: 
 /// (`lane_of`), or past the join for an end after the join
 /// (`ModelBoundary::after_join`).
 pub(crate) fn mark_lane(branches: &BTreeMap<BranchId, PlaceBranch>, b: &ModelBoundary) -> Leg {
-    b.drawn_lane.clone().or_else(|| b.after_join.clone()).unwrap_or_else(|| lane_of(branches, &b.leg, b.row, true))
+    b.after_join.clone().unwrap_or_else(|| lane_of(branches, &b.leg, b.row, true))
 }
 
 /// An arm's lane label: the lane its branch leaves, then the arm.
@@ -5109,7 +5103,6 @@ pub(crate) fn lane_plan(
         let Some((key, _)) = leg_arm_list(leg).last().cloned() else { continue };
         let through_sibling = leg_arm_list(leg).iter().filter(|(b, _)| *b == key).count() > 1;
         let fork = branches.get(&key).and_then(|b| b.split).filter(|f| *f <= first.row).unwrap_or(first.row.saturating_sub(1));
-        let unlent_unlived = |p: &Permission| Permission { shared: false, mutable: false, reference_live: None, ..p.clone() };
         if let Some(prev) = ancestors.iter().filter(|_| !through_sibling).find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= fork && o.row < first.row.max(1))) {
             if let (Some(state), true) = (prev.state.as_ref(), prev.state == first.state) {
                 runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: state.clone(),
@@ -5130,20 +5123,6 @@ pub(crate) fn lane_plan(
                     && !boundaries.iter().any(|x| x.leg == *leg && x.row < first.row) {
                     runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: arrives.clone(),
                         sites: RowSites { from: Some(first.site), to: Some(first.site), rule: "merge" } });
-                }
-                // geo7d (D30.2 decision): an arm entered by an edge on which
-                // a loan the place holds or is lent to ends (the edge's
-                // `BorrowEnd`/`HoldEnd`, on the arm's first row): the place
-                // holds the same value up to that end, in the state the leg
-                // it leaves has, however long ago its reference was last
-                // used. The borrow lasts until rustc ends it, so the arm's
-                // line runs to the end's mark.
-                else if prev.row < first.row && unlent_unlived(state) == unlent_unlived(arrives) && state.has_value()
-                    && boundaries.iter().any(|x| x.row == first.row && x.structure == "arm_entry"
-                        && (x.leg == *leg || ancestors.first() == Some(&x.leg))
-                        && x.effects.iter().any(|e| matches!(e, EffectKind::BorrowEnd | EffectKind::HoldEnd))) {
-                    runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: state.clone(),
-                        sites: RowSites { from: Some(prev.site), to: Some(first.site), rule: "entry_loan_end" } });
                 }
             }
         }
@@ -12943,8 +12922,25 @@ impl BodyModel {
             }
         }
         let attempt_row = |sample: &Sample| attempt_ends.iter().filter(|(arm, _)| sample.leg.contains(arm)).map(|(_, row)| *row).max().unwrap_or(0);
+        // (txfix5: an arm's switch edge whose only effects on the place are
+        // loan ends, `None => break` after `match cur.as_mut()`: rustc's
+        // region of the loan holds the switch and no point of the arm (NLL
+        // `'?3` ∌ bb6), so the loan ends at the match: on the branch's fork
+        // row, on the arm's own leg (not the leg it goes on as, a loop's
+        // continuation, whose state at the fork the other arms leave from),
+        // never on the arm's first row, after it.)
+        let fork_end = |index: usize| -> Option<usize> {
+            let LegBoundary::ArmEntry(arm) = samples[index].boundary else { return None };
+            let mut kinds = by_sample.get(&index).into_iter().flatten()
+                .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l))).map(|(_, kind, _)| *kind).peekable();
+            // (Only where the arm's entry row is below its fork: on the
+            // fork's own row, a one-row arm, the end is there already.)
+            (kinds.peek().is_some() && kinds.all(|k| matches!(k, EffectKind::BorrowEnd | EffectKind::HoldEnd)))
+                .then(|| head_of(&arm)).flatten().filter(|fork| *fork < entry_row(&samples[index]))
+        };
         let drawn_row = |index: usize| {
             let sample = &samples[index];
+            if let Some(fork) = fork_end(index) { return fork; }
             // (A `for` loop's `None` edge is drawn at the loop's end only on a
             // place still in use there: a reference whose last use came
             // earlier has no line there, and states the end on its own row.)
@@ -12968,7 +12964,8 @@ impl BodyModel {
             let row = drawn_row(index);
             // The leg as the place's timeline sees it: a loop's arm that
             // continues after it is its parent leg's continuation.
-            let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
+            let sample_leg = if fork_end(index).is_some() { sample.leg.clone() }
+                else { canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm) };
 
             for (depth, arm) in sample_leg.iter().enumerate() {
                 let parent = leg_label(&sample_leg[..depth]);
@@ -14278,22 +14275,6 @@ impl BodyModel {
                 .and_then(|(key, _)| plan_branches.get(key)?.lane.clone())
                 .or_else(|| plan_branches.values().any(|pb| pb.divides() && pb.join == Some(b.row) && pb.parent == b.leg && held_at_fork(pb))
                     .then(|| lane_of(&plan_branches, &b.leg, b.row, true)));
-        }
-        // geo7d: a loan's end on the edge into an arm of a branch that
-        // divides the place, on the leg the branch leaves (the switch edge
-        // into `None => break`, where as_mut's borrow ends): the arm's path
-        // runs it, so its mark is on the arm's lane, at the end of the
-        // arm's line (`RunKind::Entry`'s `entry_loan_end`).
-        for b in boundaries.iter_mut().filter(|b| b.structure == "arm_entry" && b.drawn_lane.is_none() && b.after_join.is_none()
-            && b.effects.iter().any(|e| matches!(e, EffectKind::BorrowEnd | EffectKind::HoldEnd))) {
-            let Some(LegBoundary::ArmEntry(arm)) = b.sample.map(|i| samples[i].boundary) else { continue };
-            let key = branch_key(arm.branch);
-            let Some(pb) = plan_branches.get(&key).filter(|pb| pb.divides() && pb.parent == b.leg) else { continue };
-            let Some(parent) = pb.lane.clone() else { continue };
-            if lane_of(&plan_branches, &b.leg, b.row, true) != parent { continue; }
-            let observed = lane_points.keys().any(|l| leg_arm_list(l).last() == Some(&(key.clone(), arm.index)));
-            if !observed || pb.arms.iter().all(|a| a.index != arm.index) { continue; }
-            b.drawn_lane = Some(arm_lane(&parent, &key, arm.index));
         }
         // geoM (M1): a `break`'s jump to a break target that is a join of its
         // own: a mark where the path leaves (the `break`, stating what it
