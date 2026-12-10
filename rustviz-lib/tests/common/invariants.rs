@@ -252,6 +252,11 @@ struct Seg {
     state: String,
     tip: String,
     lines: Vec<(f64, f64, f64, f64)>,
+    /// geo7a2: an exit fork's stub (`data-rv-exit-stub`): the leg an exit's
+    /// path leaves its line by, to the exit's mark. It reaches that mark;
+    /// it is no continuation of a mark it leaves from (the line the mark is
+    /// on is), and it states nothing of its own.
+    exit_stub: bool,
 }
 
 impl Seg {
@@ -436,7 +441,8 @@ pub fn parse(svg: &str) -> Fig {
                     (hash, n.descendants().filter(|c| c.has_tag_name("line")).collect())
                 };
                 let lines = strokes.into_iter().map(|l| (num(l, "x1"), num(l, "y1"), num(l, "x2"), num(l, "y2"))).collect();
-                fig.segs.push(Seg { id, var, hash, main: kind == "line", state: a("data-rv-state"), tip: plain(&a("data-tooltip-text")), lines });
+                let exit_stub = n.attribute("data-rv-exit-stub").is_some() || n.descendants().any(|c| c.attribute("data-rv-exit-stub").is_some());
+                fig.segs.push(Seg { id, var, hash, main: kind == "line", state: a("data-rv-state"), tip: plain(&a("data-tooltip-text")), lines, exit_stub });
             }
             "arrow" => {
                 let columns = fig.geo.arrow_column_hashes(&id).map(|(a, b)| (a.to_owned(), b.to_owned()));
@@ -783,7 +789,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             // Gray padding draws an approach along that arm. It carries no
             // claim that the dot's value remains usable after the event.
             r |= a;
-            c |= b && !s.gray();
+            c |= b && !s.gray() && !s.exit_stub;
         }
         (r, c)
     };
@@ -839,7 +845,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             }
         }
         let outgoing = || live.get(d.hash.as_str()).into_iter().flatten()
-            .copied().filter(|s| !s.gray() && meets(s, d.x, d.y).1);
+            .copied().filter(|s| !s.gray() && !s.exit_stub && meets(s, d.x, d.y).1);
         if continues && !inits && d.has_any(END) && !split_or_join {
             let restricted = outgoing().all(describes_partial_move);
             let ends_here = d.events.iter().any(|event| match event.as_str() {

@@ -57,6 +57,20 @@ pub(crate) const BRANCH_WEIGHT: i64 = 25;
 /// A conditional on a column: its arms.
 pub(crate) struct BranchTree {
     pub arms: Vec<ArmTree>,
+    /// geo7a2: an exit fork's lone stub (`cells::EXIT_FORK`), placed left
+    /// of the line it leaves, as a `?`'s is (a lone arm otherwise sits to
+    /// its right, where the line's return arrows go).
+    pub stub_left: bool,
+}
+
+impl BranchTree {
+    /// Each arm's centre, `branch_centers`, with a lone exit stub mirrored
+    /// to the left (`stub_left`).
+    fn centers(&self) -> Vec<i64> {
+        let mut centers = branch_centers(&self.arms);
+        if self.stub_left && centers.len() == 1 { centers[0] = -centers[0]; }
+        centers
+    }
 }
 
 /// One arm of a conditional: the conditionals nested in it, in the order
@@ -169,7 +183,7 @@ pub(crate) fn extent(branches: &[BranchTree]) -> (i64, i64) {
     let mut max_left: i64 = 0;
     let mut max_right: i64 = 0;
     for branch in branches {
-        let centers = branch_centers(&branch.arms);
+        let centers = branch.centers();
         for (i, center) in centers.iter().enumerate() {
             let (cl, cr) = extent(&branch.arms[i].nested);
             let left_leaf = -center + cl;
@@ -185,7 +199,7 @@ pub(crate) fn extent(branches: &[BranchTree]) -> (i64, i64) {
 /// `parent_x`. Every `BranchType` uses the same fanned-out layout (for
 /// two arms it is the old `if` layout).
 pub(crate) fn arm_xs(branch: &BranchTree, parent_x: i64) -> Vec<i64> {
-    branch_centers(&branch.arms).iter().map(|center| parent_x + center * BRANCH_WEIGHT).collect()
+    branch.centers().iter().map(|center| parent_x + center * BRANCH_WEIGHT).collect()
 }
 
 // ── Fork, join and event anchors ───────────────────────────────────
@@ -485,11 +499,12 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     }
 
     // (geo7a2: a decorative stub's lines carry no hover text nor contract
-    // handle, and it has no hover polygons: nothing to hover.)
+    // handle, and it has no hover polygons: nothing to hover. They say
+    // they are an exit's stub, `data-rv-exit-stub`, for the checks.)
     if decorative {
         for l in &mut lines {
             *l = strip_attr(&strip_attr(&l.replace(" tooltip-trigger\"", "\""), "data-tooltip-text"), "data-rv-mark")
-                .replace("style=\"", "style=\"pointer-events: none; ");
+                .replace("style=\"", "data-rv-exit-stub=\"true\" style=\"pointer-events: none; ");
         }
         for p in &mut polys { p.clear(); }
     }
@@ -676,7 +691,7 @@ mod tests {
     use super::*;
 
     fn leaves(n: usize) -> Vec<BranchTree> {
-        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect() }]
+        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect(), stub_left: false }]
     }
 
     #[test]
@@ -698,7 +713,7 @@ mod tests {
         // around it): the outer arms clear its leaves by 2 units.
         let branches = vec![BranchTree { arms: vec![
             ArmTree::new(Vec::new()), ArmTree::new(leaves(2)), ArmTree::new(Vec::new()),
-        ] }];
+        ], stub_left: false }];
         assert_eq!(branch_centers(&branches[0].arms), vec![-3, 0, 3]);
         assert_eq!(extent(&branches), (3, 3));
     }

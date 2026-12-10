@@ -4357,7 +4357,14 @@ pub(crate) fn plan_branches(
             // (Not a loop's test, a `while`'s or a `while let`'s: its body
             // arm goes round to the test (geoM's latch), and its lanes are
             // laid out by the loop's own rules.)
-            Some(at) if !forks && !matches!(why, "a for loop's head" | "only one arm runs") && !routes.loop_tests.contains(&key) => (true, cells::EXIT_FORK, Some(at)),
+            // (Nor a branch entered without a value of the place, `let acc;
+            // if c { acc = …; return; }`: the path that goes on gets its
+            // value later; nothing goes on beside the stub from the fork.)
+            Some(at) if !forks && !matches!(why, "a for loop's head" | "only one arm runs") && !routes.loop_tests.contains(&key)
+                && fork_cells.get(&key).is_some_and(Permission::has_value)
+                // (Nor one whose join row is above the exit's: a `while let`'s
+                // match, joined at its head.)
+                && join.is_none_or(|j| j >= at) => (true, cells::EXIT_FORK, Some(at)),
             _ => (forks, why, fork),
         };
         let parent = legs.keys().find_map(|l| {
@@ -5541,7 +5548,7 @@ pub(crate) fn lane_plan(
         let b = &branches[key];
         let Some(fork) = b.fork.filter(|_| b.why == cells::EXIT_FORK) else { continue };
         let held = out.get(parent).and_then(|l| l.spans.iter().find(|sp| !sp.jump && sp.from <= fork && fork <= sp.to))
-            .map(|sp| sp.state.clone()).filter(Permission::has_value);
+            .map(|sp| sp.state.clone()).filter(live_value);
         for arm in b.arms.iter().filter(|a| a.exit_stub) {
             let label = parent.child(*key, arm.index);
             let Some(entry) = out.get_mut(&label) else { continue };
@@ -14005,9 +14012,17 @@ impl BodyModel {
         // from no line. Its plan is the one it had (`base_why`, its own
         // fork row).
         {
+            let ends_something = |row: usize| boundaries.iter().any(|b| b.row == row && (b.effects.contains(&EffectKind::Move)
+                || b.effects.iter().any(|e| matches!(e, EffectKind::Drop | EffectKind::TempDrop))
+                    && b.drops.iter().any(|d| d.how != DropHow::NothingToDrop && d.route != DropRoute::Unwind)));
             let folded: Vec<BranchId> = plan_branches.iter().filter(|(_, pb)| pb.why == cells::EXIT_FORK && pb.fork.is_some_and(|r|
                 !pb.lane.as_ref().and_then(|lane| lanes.get(lane)).is_some_and(|l| l.spans.iter()
-                    .any(|sp| !sp.jump && sp.from <= r && r <= sp.to && sp.state.has_value()))))
+                    .any(|sp| !sp.jump && sp.from <= r && r <= sp.to && live_value(&sp.state)
+                        // (Nor a stub from a line in a partly moved state
+                        // that the exit ends with nothing dropped: a struct
+                        // whose fields have all been moved out has no line
+                        // drawn there.)
+                        && !(sp.state.partial && !ends_something(r))))))
                 .map(|(key, _)| key.clone()).collect();
             for key in folded {
                 lanes.retain(|_, l| !l.arm.as_ref().is_some_and(|a| a.branch == key));

@@ -2926,8 +2926,22 @@ fn dividing<'a>(plan: &'a BTreeMap<BranchId, PlaceBranch>, lane: &Leg) -> Vec<(&
 /// `layout`: one tree reserves the column's width and places its lanes.
 fn lane_tree(plan: &BTreeMap<BranchId, PlaceBranch>, lane: &Leg) -> Vec<layout::BranchTree> {
     dividing(plan, lane).into_iter().map(|(key, b)| layout::BranchTree {
-        arms: b.arms.iter().map(|arm| layout::ArmTree::new(lane_tree(plan, &arm_lane(lane, key, arm.index)))).collect(),
+        arms: drawn_arms(b).map(|arm| layout::ArmTree::new(lane_tree(plan, &arm_lane(lane, key, arm.index)))).collect(),
+        // (On the side of the lane it leaves away from that lane's sibling
+        // arms, so they keep their places: to the left on the trunk and in a
+        // left arm, to the right in a right arm.)
+        stub_left: b.why == crate::facts::draw_model::cells::EXIT_FORK && lane.0.last().is_none_or(|(pk, pi)| plan.get(pk).is_none_or(|pb| {
+            let drawn: Vec<usize> = drawn_arms(pb).map(|a| a.index).collect();
+            drawn.iter().position(|i| i == pi).is_none_or(|at| 2 * at + 1 <= drawn.len())
+        })),
     }).collect()
+}
+
+/// The arms of a dividing branch that have lanes of their own: every arm,
+/// except for an exit fork (`cells::EXIT_FORK`), whose arms that go on stay
+/// on the lane it leaves and take no room beside it: only its stubs.
+fn drawn_arms(b: &PlaceBranch) -> impl Iterator<Item = &crate::facts::draw_model::PlaceArm> {
+    b.arms.iter().filter(move |a| b.why != crate::facts::draw_model::cells::EXIT_FORK || a.exit_stub)
 }
 
 /// Where one place's marks are drawn: the band layout and its registry.
@@ -2991,10 +3005,14 @@ impl SiteLayout {
             if let Some(fork) = fork { self.fork.insert(key.clone(), fork); }
             if let Some(join) = join { self.join.insert(key.clone(), join); }
             let xs = layout::arm_xs(node, parent_x as i64);
-            for (arm, (x, sub)) in branch.arms.iter().zip(xs.into_iter().zip(&node.arms)) {
+            for (arm, (x, sub)) in drawn_arms(branch).zip(xs.into_iter().zip(&node.arms)) {
                 let label = arm_lane(lane, key, arm.index);
                 self.x.insert(label.clone(), x as f64);
                 let (column_top, column_bottom) = match (fork, join) {
+                    // (geo7a2: an exit fork's stub slants down from the line
+                    // it leaves on the exit's row to the exit's mark, as a
+                    // `?`'s does, whatever row the branch joins on.)
+                    (Some(fork), _) if branch.why == crate::facts::draw_model::cells::EXIT_FORK => (Some(fork + SLANT), Some(fork + SLANT)),
                     (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (Some(fork + SLANT), Some(join - SLANT)),
                     (Some(fork), Some(join)) => (Some((fork + join) / 2), Some((fork + join) / 2)),
                     (Some(fork), None) => (Some(fork + SLANT), before),
