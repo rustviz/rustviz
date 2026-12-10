@@ -9295,7 +9295,7 @@ fn with_stroke_loans(
     let lines = stroke_loan_lines(body, table, columns, place, rap, lane, rows, state, &title);
     if lines.is_empty() { return title; }
     let mut title = title.trim_end_matches('.').to_owned();
-    for line in lines { title.push_str(". "); title.push_str(&line); }
+    for line in lines { title = crate::svg_generator::svg_frontend::statement::then_sentence(&format!("{title}."), &line); }
     title
 }
 
@@ -19792,9 +19792,9 @@ fn render_with(
                             // (OWN.C3, OWN.C2, mf7: a maybe or partly moved state says
                             // why, or which part left, as its stroke does.)
                             // (OWN.C5: a closure's, what it captures, as its stroke does.)
-                            if staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial { return format!("{path} {}", seg_title()); }
+                            if staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial { return crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()); }
                             with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
-                                format!("{path} {}", fallback_permission_title(rap, state)))
+                                crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, state)))
                         });
                         top = anchors.top.get(lane).copied().unwrap_or(y1 + SLANT).clamp(y1, y2);
                         parts.push((parent_x, y1, x, top, title, state.clone()));
@@ -19827,20 +19827,20 @@ fn render_with(
                         };
                         let title = match label.as_deref() {
                             // (with the state the dot left, where it changed)
-                            Some(label) if out != *state => format!("{} {}", crate::svg_generator::hover_messages::state_arm_join(label), out_title()),
+                            Some(label) if out != *state => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_join(label), &out_title()),
                             Some(label) => {
                                 let path = crate::svg_generator::hover_messages::state_arm_join(label);
                                 // (S2: not the binding's value or reference yet, before its `let` finishes:
                                 // the arm's value, as its stroke says it.)
                                 let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
                                 let unnamed = out.partial && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell);
-                                if staged || rap.is_ref() || rap.is_closure() || out.init == "maybe" || out.partial && !unnamed { format!("{path} {}", seg_title()) } else {
+                                if staged || rap.is_ref() || rap.is_closure() || out.init == "maybe" || out.partial && !unnamed { crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()) } else {
                                     // (intK: after an entry join some way into which
                                     // leaves the place whole, a part may have been moved.)
                                     let held = if out.partial && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell) {
                                         crate::svg_generator::hover_messages::state_unnamed_part(rap.name(), true)
                                     } else { fallback_permission_title(rap, &out) };
-                                    with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, &out, format!("{path} {held}"))
+                                    with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, &out, crate::svg_generator::svg_frontend::statement::then_sentence(&path, &held))
                                 }
                             },
                             None => out_title(),
@@ -19929,7 +19929,7 @@ fn render_with(
                 .then(|| stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row));
             let title = if let Some(staged) = staged {
                 match label.as_deref() {
-                    Some(label) => format!("{} {staged}", crate::svg_generator::hover_messages::state_arm_split(label)),
+                    Some(label) => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_split(label), &staged),
                     None => staged,
                 }
             } else { label.as_deref().map_or_else(
@@ -19949,14 +19949,14 @@ fn render_with(
                         return match at_fork {
                             Some(ls) => {
                                 let lender = titles::reference_lender_title(rap, &ls);
-                                if own.contains(&lender) { format!("{path} {own}") }
-                                else { format!("{path} {}. {lender}", own.trim_end_matches('.')) }
+                                if own.contains(&lender) { crate::svg_generator::svg_frontend::statement::then_sentence(&path, &own) }
+                                else { crate::svg_generator::svg_frontend::statement::then_sentence(&path, &format!("{}. {}", own.trim_end_matches('.'), crate::svg_generator::svg_frontend::statement::upper_first_plain(&lender))) }
                             }
-                            None => format!("{path} {own}"),
+                            None => crate::svg_generator::svg_frontend::statement::then_sentence(&path, &own),
                         };
                     }
                     let path = match arm_entry {
-                        Some(state) => format!("{path} {}", fallback_permission_title(rap, state)),
+                        Some(state) => crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, state)),
                         None => path,
                     };
                     // (The cell after the fork row alone, as the slant's own.)

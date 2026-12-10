@@ -32737,6 +32737,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "^w goes out of scope. w.t was moved out earlier. Any remaining initialized fields",
         ],
     },
+    // txfix5 item 2: a segment's path sentence joined to the stroke's own
+    // text (a message that starts lowercase, "the resource cur points to
+    // is …") starts a new sentence: never "… None branch. the resource".
+    TooltipExpect {
+        name: "cursor_loop_match_2023",
+        must_contain: &["This segment leads into the None branch. The resource cur points to is mutably borrowed through cur. Until the borrow ends, the reference in cur can't be read, moved, or used to access the resource. A mutable binding can still be assigned a new reference if the binding itself is unborrowed. cur holds a mutable reference"],
+        must_not_contain: &["branch. the resource"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
