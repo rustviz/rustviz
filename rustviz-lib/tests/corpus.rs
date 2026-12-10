@@ -32652,6 +32652,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["As the panic unwinds on the 0 path, t's resource is dropped here"],
         must_not_contain: &["unwinds on the 0 path, t goes out of scope"],
     },
+    // txfix4 item 1: the `else` of `let Ok(n) = r` runs when r is Err; no
+    // part of r was moved on that path, so the panic's unwinding drops r
+    // whole. MIR (multi_line): the cleanup's `switchInt(discriminant(_1))`
+    // goes to `drop(_1)` for Err; only Ok's payload has a flagged drop.
+    // (The runtime flow marks the inactive Ok payload uninitialized; that
+    // isn't a move.)
+    TooltipExpect {
+        name: "let_else_exit_drops_906",
+        must_contain: &["As the panic unwinds, r's resource is dropped here"],
+        must_not_contain: &["As the panic unwinds, the initialized parts remaining in r"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

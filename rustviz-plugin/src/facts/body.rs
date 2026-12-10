@@ -5529,8 +5529,29 @@ pub fn body_facts<'tcx>(
         }
         DropHow::NothingToDrop
     };
+    // txfix4 item 1: whether a part of `top` that needs drop and is
+    // uninitialized at `at` was moved out on a path reaching it. The runtime
+    // flow also marks the payload of an enum variant that isn't the active
+    // one as uninitialized (`mark_inactive_variants_as_uninit`: `(r as
+    // Ok).0` in the `else` of `let Ok(n) = r`, where r is `Err`): that part
+    // was never moved, and r is whole on that path. `None` where the move
+    // dataflow has no entry for a site's block (a cleanup block reached only
+    // from other cleanup blocks): unknown.
+    let parts_moved = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Option<bool> {
+        if !at.iter().all(|l| rt_moved_entry.contains_key(&l.block)) { return None; }
+        let st = rt.state(at, after, top);
+        let missing: BTreeSet<_> = st.sub_moved.iter().chain(&st.sub_maybe).copied()
+            .filter(|&p| ty_info(rt_md.move_paths[p].place.ty(&body.local_decls, tcx).ty).1).collect();
+        Some(!missing.is_empty() && at.iter().any(|&l|
+            !may_after(&rt_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after).is_disjoint(&missing)))
+    };
+    // What a `Drop` of `top` does at `at` (`remaining`). "The rest" only
+    // where a part that needs drop was moved out on a path reaching it: a
+    // value whose only missing parts are inactive variants' payloads (or
+    // parts that need no drop) is dropped whole.
     let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| {
-        remaining(rt, at, after, top, true)
+        let how = remaining(rt, at, after, top, true);
+        if how == DropHow::DropsRest && parts_moved(rt, at, after, top) == Some(false) { DropHow::Drops } else { how }
     };
     // Walk backwards to the last effect on each field. A join can
     // hide that the two fields are initialized on complementary paths,
@@ -6308,8 +6329,12 @@ pub fn body_facts<'tcx>(
                 payload_moved: exact && state.may_init && state.payload_moved, payload_maybe: exact && state.may_init && state.payload_maybe,
             };
             if needs_drop && !storage {
+                // (Elaboration's own walk, `remaining`: a struct whose only
+                // missing part is an inactive variant's payload keeps its
+                // per-part wording below, "No value inside p.a remains to
+                // drop here. p.b is dropped"; an enum is made whole there.)
                 end.effect = if exact {
-                    ScopeDrop::from_how(rest_how(rt, sites, after, path))
+                    ScopeDrop::from_how(remaining(rt, sites, after, path, true))
                 } else {
                     match (state.may_init, state.may_uninit) {
                         (true, true) => ScopeDrop::Conditional,
