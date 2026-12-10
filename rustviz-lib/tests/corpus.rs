@@ -74419,13 +74419,13 @@ fn fubatch1_line_below_a_loop_states_its_exit_paths() {
 #[test]
 fn fubatch2_lane_past_a_failed_test_names_every_referent() {
     let cases: &[(&str, &str, &str, &str)] = &[
-        ("fubatch2_chain_ref_else_lane", "r@L8-9:branch_line:partial_privilege", "r can refer to s or t", "r is a shared reference to s"),
+        ("edition2024/fubatch2_chain_ref_else_lane", "r@L8-9:branch_line:partial_privilege", "r can refer to s or t", "r is a shared reference to s"),
         ("fubatch2_guard_ref_arm_lanes", "r@L6-7:branch_line:partial_privilege#2", "On the _ path: r holds an immutable reference; it can read the borrowed resource. r can refer to s or t", "r is a shared reference to s"),
         ("fubatch2_guard_ref_arm_lanes", "r@L6-7:branch_line:partial_privilege", "r is a shared reference to s", "r can refer to s or t"),
-        ("fubatch2_chain_copies_ref_1068", "r@L9-10:branch_line:partial_privilege", "r can refer to s (reborrowed through *q) or t", "r is a shared reference to s"),
-        ("fubatch2_chain_copies_ref_1068", "r@L7-8:branch_line:partial_privilege", "r is a shared reference to s (reborrowed through *q)", " or t"),
+        ("edition2024/fubatch2_chain_copies_ref_1068", "r@L9-10:branch_line:partial_privilege", "r can refer to s (reborrowed through *q) or t", "r is a shared reference to s"),
+        ("edition2024/fubatch2_chain_copies_ref_1068", "r@L7-8:branch_line:partial_privilege", "r is a shared reference to s (reborrowed through *q)", " or t"),
         ("fubatch2_guard_copies_ref_1068", "r@L7-8:branch_line:partial_privilege", "On the _ path: r holds an immutable reference; it can read the borrowed resource. r can refer to s (reborrowed through *q) or t", "r is a shared reference to s"),
-        ("fubatch2_chain_moves_mut_ref_1068", "r@L7-8:branch_line:full_privilege", "r is a mutable reference to s (reborrowed through *q)", " or t"),
+        ("edition2024/fubatch2_chain_moves_mut_ref_1068", "r@L7-8:branch_line:full_privilege", "r is a mutable reference to s (reborrowed through *q)", " or t"),
     ];
     for (fixture, id, want, not) in cases {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
