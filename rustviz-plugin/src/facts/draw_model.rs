@@ -14004,7 +14004,7 @@ impl BodyModel {
         }
         let mut lanes = lane_plan(&lane_points, &join_sites, &exit_sites, &after_loop_sites, &dead_sites, &never_rows, &run_rows, &mut plan_branches, &boundaries, &carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), &merge_sites, &site_loans);
         // geo7a2 (D48): no exit fork where the lane its stub would leave
-        // has no stroke on the exit's row (a `?` in a `while let` body whose
+        // has no stroke going on past the exit's row (a `?` in a `while let` body whose
         // path the model draws on the lane the loop's test divides): a stub
         // from no line. Its plan is the one it had (`base_why`, its own
         // fork row).
@@ -14014,7 +14014,7 @@ impl BodyModel {
                     && b.drops.iter().any(|d| d.how != DropHow::NothingToDrop && d.route != DropRoute::Unwind)));
             let folded: Vec<BranchId> = plan_branches.iter().filter(|(_, pb)| pb.why == cells::EXIT_FORK && pb.fork.is_some_and(|r|
                 !pb.lane.as_ref().and_then(|lane| lanes.get(lane)).is_some_and(|l| l.spans.iter()
-                    .any(|sp| !sp.jump && sp.from <= r && r <= sp.to && live_value(&sp.state)
+                    .any(|sp| !sp.jump && sp.from <= r && r < sp.to && live_value(&sp.state)
                         // (Nor a stub from a line in a partly moved state
                         // that the exit ends with nothing dropped: a struct
                         // whose fields have all been moved out has no line

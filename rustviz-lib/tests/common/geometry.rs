@@ -707,6 +707,10 @@ impl Geo {
                     || self.stops.iter().any(|(hash, p)| same_column(hash) && near(end, *p))
                     || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
                         && (near(end, other.a) || near(end, other.b)))
+                    // (geo7a2: an exit's stub leaves its line from a point on
+                    // that line, a slant above the exit's row.)
+                    || s.exit_stub && self.segs.iter().any(|other| !std::ptr::eq(s, other) && !other.exit_stub && same_column(&other.hash)
+                        && along(end, other.a, other.b, TOL).is_some_and(|t| t >= -TOL && t <= len(other.a, other.b) + TOL))
                     // (rowplan: the invariants' convention, `check`'s
                     // line-ends-nowhere, d3c2472b: a struct's column stops
                     // on the row an event of a field or of the struct
@@ -830,6 +834,9 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
             let anchored = g.dots.iter().any(|d| d.hash == s.hash && near(end, (d.x, d.y)))
                 || col().any(|o| !std::ptr::eq(o, s) && (near(end, o.a) || near(end, o.b)))
                 || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
+                // (geo7a2: an exit's stub leaves the line it goes on from a
+                // point on that line, a slant above the exit's row.)
+                || (s.exit_stub && col().any(|o| !std::ptr::eq(o, s) && !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
                 // A struct's column stops on the row its field is moved out
                 // (and starts again where the field gets a value back): the
                 // event is on the field's dot.

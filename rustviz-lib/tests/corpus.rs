@@ -32882,7 +32882,8 @@ fn let_else_slice_binding_is_on_the_success_continuation_1934() {
     let borrower = rv_elements(&timeline, "x@L3:dot:");
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let failure = doc.descendants().find(|n|
-        common::svg::matches_id(n, "v@L3:dot:static_lend+static_reacquire+exit_path_drop"))
+        // (geo7a2, D48: the failed edge's drop ends its own stub.)
+        common::svg::matches_id(n, "v@L3:dot:static_reacquire+exit_path_drop"))
         .and_then(|n| n.descendants().find(|c| c.has_tag_name("circle"))).expect("v's drop on the failed edge");
     let failure_x: f64 = failure.attribute("cx").unwrap().parse().unwrap();
     let failure_y: f64 = failure.attribute("cy").unwrap().parse().unwrap();
@@ -33866,8 +33867,9 @@ fn enum_payload_drop_flags_follow_the_exit_1904() {
     ], &["No resource is dropped."]);
     // The let-else and success exits have only discriminant checks and
     // no Boolean drop flag. Some transfers its String to value.
-    // the let-else return is a D10 exit on the binding's dot.
-    check_review_tip(&svg, "maybe@L9:dot:move+exit_path_scope_end", &[
+    // the let-else return is a D10 exit; geo7a2 (D48): its mark ends the
+    // return's own stub, apart from the success path's move dot.
+    check_review_tip(&svg, "maybe@L9:dot:exit_path_scope_end", &[
         "If the function returns through the `return` at L9, maybe goes out of scope here; no payload remains to drop (the selected variant has no fields)",
     ], &["drop flag", "the String payload was moved out"]);
     check_review_tip(&svg, "maybe@L11:dot:owner_go_out_of_scope", &[
@@ -36325,6 +36327,19 @@ fn private_field_shows_the_whole_place_borrow() {
 /// around a circle), not counting its approximation notes: lines of
 /// their own, one parenthesised sentence each ("(RustViz draws one pass
 /// through this loop, …)", #853).
+/// geo7a2 (D48): where the exit stub (`data-rv-exit-stub`) that ends at
+/// the mark at `(x, y)` leaves its line: the stub's other end (the middle
+/// of a hollow stub's two sides).
+fn exit_stub_start(svg: &str, x: f64, y: f64) -> Option<(f64, f64)> {
+    let doc = roxmltree::Document::parse(svg).ok()?;
+    let n = |e: roxmltree::Node, k: &str| e.attribute(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let ends: Vec<((f64, f64), (f64, f64))> = doc.descendants().filter(|e| e.has_tag_name("line") && e.attribute("data-rv-exit-stub").is_some())
+        .map(|e| ((n(e, "x1"), n(e, "y1")), (n(e, "x2"), n(e, "y2")))).collect();
+    let near = |p: (f64, f64)| (p.0 - x).abs() <= 4.0 && (p.1 - y).abs() <= 4.0;
+    let starts: Vec<(f64, f64)> = ends.iter().filter_map(|&(a, b)| if near(b) { Some(a) } else if near(a) { Some(b) } else { None }).collect();
+    (!starts.is_empty()).then(|| (starts.iter().map(|p| p.0).sum::<f64>() / starts.len() as f64, starts.iter().map(|p| p.1).sum::<f64>() / starts.len() as f64))
+}
+
 fn dots_with_tooltip(svg: &str, text: &str) -> Vec<(f64, f64)> {
     dots_where(svg, |lines| {
         let events: Vec<&String> = lines.iter().filter(|l| !is_approx_note(l) && !is_end_qualifier(l)).collect();
@@ -39639,14 +39654,20 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
         .find(|(_, _, tip)| tip.contains("If the function returns through the `return` at L24"))
         .expect("the successful pattern's join is on the let-else row");
     let join = (f64::from(x), f64::from(y));
-    assert!(geometry.main_segments("v", "full_privilege").any(|(_, end)| common::geometry::near(end, join)), "the success arm reaches its join");
+    // (geo7a2, D48: that dot ends the return's stub; the success path's
+    // line runs on through the stub's start.)
+    let at = exit_stub_start(&svg, join.0, join.1);
+    assert!(geometry.main_segments("v", "full_privilege").any(|(start, end)| common::geometry::near(end, join)
+        || at.is_some_and(|(sx, sy)| (start.0 - sx).abs() <= 4.0 && start.1 <= sy && sy <= end.1)), "the success arm reaches its join");
     let moves: Vec<_> = drawn_clauses(&svg, "v", "25").into_iter()
         .filter(|(_, _, tip)| tip.contains("v's resource is moved into drop"))
         .collect();
     let [(x, y, _)] = moves.as_slice() else { panic!("expected one move into drop: {moves:?}") };
     let moved = (f64::from(*x), f64::from(*y));
     assert!(geometry.main_segments("v", "full_privilege")
-        .any(|(start, end)| common::geometry::near(start, join) && common::geometry::near(end, moved)),
+        .any(|(start, end)| (common::geometry::near(start, join)
+            // (from the stub's start, or the row's point a slant below it)
+            || at.is_some_and(|(sx, sy)| (start.0 - sx).abs() <= 4.0 && start.1 <= sy + 12.0 && sy <= end.1)) && common::geometry::near(end, moved)),
         "the value leaves the join and reaches drop(v)");
 
     let svg = run_with_local_backend("known_bugs/1643_join_before_return").timeline_panel_string();
@@ -41354,8 +41375,11 @@ fn progen_1906_owner_legs_meet_the_value_on_their_path() {
         if !starts_at_dot {
             // D10: the returning path's drop is an exit dot on tp's
             // unforked owner stroke, which runs through it.
+            // (geo7a2, D48: or the exit's stub ends at it, off the owner
+            // stroke that runs on past the stub's start.)
+            let (lx, ly) = exit_stub_start(&svg, x, y).unwrap_or((x, y));
             assert!(rv_elements(&svg, &format!("{var}@L")).iter().any(|(id, t, xs, ys)| id.contains(":line:full_privilege")
-                && t.contains("is the owner") && (xs.0 - x).abs() < 4.0 && ys.0 <= y && y <= ys.1), "{case}: no owner stroke through {dot}");
+                && t.contains("is the owner") && (xs.0 - lx).abs() < 4.0 && ys.0 <= ly && ly <= ys.1), "{case}: no owner stroke through {dot}");
             continue;
         }
         assert!(branch_leg_centrelines(&svg).iter().any(|(_, id, [x1, y1, x2, y2])| {
@@ -44529,7 +44553,9 @@ fn loop_iterator_drop_dots_sit_where_the_loop_is_left() {
         // On the iterator's own column: the one whose dot on the loop's
         // head row says it holds the loop's iterator.
         let column = dots_with_tooltip(&timeline, holds);
-        assert!(column.iter().any(|&(cx, cy)| cy == head_row && cx == x),
+        // (geo7a2, D48: or at the end of the exit's stub off that column.)
+        let stub_x = exit_stub_start(&timeline, x, y).map(|(sx, _)| sx);
+        assert!(column.iter().any(|&(cx, cy)| cy == head_row && (cx == x || stub_x.is_some_and(|sx| (sx - cx).abs() <= 4.0))),
             "{:?} at x={} is off the iterator column made on y={} ({:?})", text, x, head_row, column);
     };
     // `for s in it3 {` .. `}`: the closing brace is two rows down.
@@ -49370,8 +49396,17 @@ fn branch_legs_in_mid_air(svg: &str) -> Vec<String> {
     let mut sides: BTreeMap<String, (String, Vec<((f64, f64), (f64, f64))>)> = BTreeMap::new();
     let mut segs: Vec<(String, String, (f64, f64), (f64, f64))> = Vec::new();
     let mut anchors: Vec<(String, (f64, f64))> = Vec::new();
+    // (geo7a2: an exit's stub, `data-rv-exit-stub`, leaves its line from a
+    // point on that line, a slant above the exit's row: its start is checked
+    // against the line, below.)
+    let mut stubs: Vec<(String, (f64, f64), (f64, f64))> = Vec::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         let (Some(kind), Some(var)) = (n.attribute("data-rv-kind"), n.attribute("data-rv-var")) else { continue };
+        if n.attribute("data-rv-exit-stub").is_some() {
+            let (a, b) = ends(n);
+            stubs.push((var.to_owned(), a, b));
+            continue;
+        }
         let var = var.to_owned();
         match kind {
             "branch_line" if n.has_tag_name("line") => {
@@ -49415,7 +49450,9 @@ fn branch_legs_in_mid_air(svg: &str) -> Vec<String> {
         let (top, bottom) = if a.1 <= b.1 { (*a, *b) } else { (*b, *a) };
         for (what, end) in [("starts", top), ("ends", bottom)] {
             let anchored = anchors.iter().any(|(v, p)| v == var && near(*p, end))
-                || segs.iter().enumerate().any(|(j, (v, _, c, d))| j != i && v == var && (near(*c, end) || near(*d, end)));
+                || segs.iter().enumerate().any(|(j, (v, _, c, d))| j != i && v == var && (near(*c, end) || near(*d, end)))
+                // (A stub's start on this stroke: an exit leaves the line here.)
+                || stubs.iter().any(|(v, p, q)| v == var && [*p, *q].iter().any(|s| near(*s, end)));
             if !anchored {
                 out.push(format!("{} {} at ({:.0}, {:.0})", id, what, end.0, end.1));
             }
@@ -55646,7 +55683,8 @@ fn scope_review_let_else_dots_describe_the_selected_pattern() {
     // D39: retired; the else path's exit (L32) is a D10 exit dot that says
     // "the initialized parts remaining in opts are dropped here", true and
     // less specific (D18); the forbidden texts are still checked on it.
-    check_review_tip(&svg, "opts@L32:dot:move+exit_path_drop", &["the initialized parts remaining in opts are dropped here"],
+    // (geo7a2, D48: on the return's own stub, apart from the move dot.)
+    check_review_tip(&svg, "opts@L32:dot:exit_path_drop", &["the initialized parts remaining in opts are dropped here"],
         &["so only opts[1] is dropped", "drop flag", "payload of opts[0] was moved out"]);
     check_review_tip(&svg, "opts@L34:dot:owner_go_out_of_scope", &["payload of opts[0] was moved out"], &["opts[0] holds None"]);
     let svg = run_with_local_backend("let_else_exit_drops_906").timeline_panel_string();
@@ -56904,9 +56942,12 @@ fn fieldless_sibling_returns_cover_both_mir_calls_1884() {
     // renderer).
     let _ = retired("is passed to see");
     assert_eq!(rv_elements(&svg, "r>s@L6:arrow:static_die").len(), 1);
-    check_review_tip(&svg, "s@L6:dot:", &["On the If let path: This borrow ends when see returns",
-        "On the If let path: r uses this borrow for the last time here",
-        "On the If path, the shared borrow of s ends", "On the If path, r uses this borrow for the last time here"], &[]);
+    // (geo7a2, D48: the `return` path's statements are on the mark that
+    // ends its stub, the fall-through's on the line's own dot.)
+    check_review_tip(&svg, "s@L6:dot:static_reacquire", &["On the If let path:", "This borrow ends when see returns",
+        "r uses this borrow for the last time here"], &["On the If path,"]);
+    check_review_tip(&svg, "s@L6:dot:exit_path_drop", &["On the If path, the shared borrow of s ends",
+        "On the If path, r uses this borrow for the last time here"], &["On the If let path"]);
     // On Some the reference is copied out of value on L5. None has no
     // payload, so that handoff is the only one from the aggregate; single
     // states it on value's dot (no value>s arrow: the reference is copied
@@ -60170,10 +60211,21 @@ fn issue_1966_nested_join_reaches_the_enclosing_diagonal() {
     let (inner_x, inner_y) = (&((x0 + x1) / 2.0), &((y0 + y1) / 2.0));
     let [(_, _, (outer_x, _), (outer_y, _))] = outer.as_slice() else { panic!("{outer:?}") };
     assert!(inner_tip.contains("If the function returns through the `return` at L5, s goes out of scope here; s's resource is dropped here"), "{inner_tip}");
-    assert!(drawing.branch_segments("s").any(|(from, end, _)| {
-        common::geometry::near(from, (*inner_x, *inner_y)) && (common::geometry::near(end, (*outer_x, *outer_y))
-            || drawing.branch_segments("s").any(|(start, end2, _)| common::geometry::near(start, end) && common::geometry::near(end2, (*outer_x, *outer_y))))
-    }), "the owner must reach the enclosing join from the exit dot: {:?} {:?} {:?}", (inner_x, inner_y), (outer_x, outer_y), drawing.branch_segments("s").collect::<Vec<_>>());
+    // (geo7a2, D48: the exit dot ends its own stub; the stroke the stub
+    // leaves goes on to the enclosing join.)
+    let (inner_x, inner_y) = exit_stub_start(&svg, *inner_x, *inner_y).map_or((*inner_x, *inner_y), |p| p);
+    // (Followed along the branch strokes, from the one through that point.)
+    let segs: Vec<((f64, f64), (f64, f64))> = drawing.branch_segments("s").map(|(from, end, _)| (from, end)).collect();
+    let mut reached: Vec<(f64, f64)> = segs.iter().filter(|(from, end)| common::geometry::near(*from, (inner_x, inner_y))
+        || (from.0 - inner_x).abs() <= 4.0 && (end.0 - inner_x).abs() <= 4.0 && from.1 <= inner_y && inner_y <= end.1).map(|(_, end)| *end).collect();
+    let mut i = 0;
+    while i < reached.len() {
+        let at = reached[i];
+        for (from, end) in &segs { if common::geometry::near(*from, at) && !reached.iter().any(|r| common::geometry::near(*r, *end)) { reached.push(*end); } }
+        i += 1;
+    }
+    assert!(reached.iter().any(|r| common::geometry::near(*r, (*outer_x, *outer_y))),
+        "the owner must reach the enclosing join from the exit dot: {:?} {:?} {:?}", (inner_x, inner_y), (outer_x, outer_y), segs);
     check_review_tip(&svg, "s@L5-6:branch_line:full_privilege",
         &["s is the owner of the resource"], &["has no value yet", "may have been moved"]);
 }
@@ -61562,7 +61614,9 @@ fn single_w2_write_contract_uses_occurrences() {
 #[test]
 fn single_exit_path_drop_draws_its_triangle_1966() {
     for (fixture, id) in [
-        ("arm_value_after_early_exit_1501", "s@L9:dot:static_reacquire+exit_path_drop"),
+        // (geo7a2, D48: the drop ends the `return`'s stub, apart from the
+        // borrow's end on the line that goes on.)
+        ("arm_value_after_early_exit_1501", "s@L9:dot:exit_path_drop"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -61977,9 +62031,12 @@ fn value_origins_exact_variant_payloads() {
     // not introduce a drop claim on that other exit.
     // (intT1e: ast-exit's per-exit wording for that return is on this dot,
     // and it truly says "No resource is dropped".)
-    let tip = origin_tip("known_bugs/1594_let_else_one_line_binds_at_join", "p@L41:dot:move+duplicate+exit_path_scope_end");
+    // (geo7a2, D48: the return's mark ends its own stub, apart from the
+    // success path's move dot.)
+    let tip = origin_tip("known_bugs/1594_let_else_one_line_binds_at_join", "p@L41:dot:move+duplicate");
     assert!(tip.contains("field 0 of the Some payload of p"), "{tip}");
-    assert!(!tip.replace("No resource is dropped", "").contains("resource is dropped"), "the None exit holds no String: {tip}");
+    let exit_tip = origin_tip("known_bugs/1594_let_else_one_line_binds_at_join", "p@L41:dot:exit_path_scope_end");
+    assert!(!exit_tip.replace("No resource is dropped", "").contains("resource is dropped"), "the None exit holds no String: {exit_tip}");
     // Both MIR predecessors assign the same binding, from different enum
     // variants. The coalesced arrow must not pick just the first variant.
     let tip = origin_tip("rv3_value_origins", "choice>value@L46:arrow:copy");

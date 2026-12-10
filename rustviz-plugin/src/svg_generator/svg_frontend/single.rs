@@ -2999,7 +2999,10 @@ impl SiteLayout {
         let not_after = |v: i64, bound: Option<i64>| bound.map_or(v, |b| v.min(b));
         for ((key, branch), node) in dividing(plan, lane).into_iter().zip(tree) {
             let parent_x = self.x[lane];
-            let fork = branch.fork.and_then(y).map(|f| not_after(not_before(f, after), before));
+            // (geo7a2: an exit fork's stub leaves the line a slant above the
+            // exit's row and ends at the exit's mark on the row.)
+            let exit_fork = branch.why == crate::facts::draw_model::cells::EXIT_FORK;
+            let fork = branch.fork.and_then(y).map(|f| if exit_fork { f - SLANT } else { f }).map(|f| not_after(not_before(f, after), before));
             // (A branch whose arms all leave has no join.)
             let join = fork.zip(branch.join.and_then(y)).map(|(fork, j)| not_after(j, before).max(fork));
             if let Some(fork) = fork { self.fork.insert(key.clone(), fork); }
@@ -3010,9 +3013,9 @@ impl SiteLayout {
                 self.x.insert(label.clone(), x as f64);
                 let (column_top, column_bottom) = match (fork, join) {
                     // (geo7a2: an exit fork's stub slants down from the line
-                    // it leaves on the exit's row to the exit's mark, as a
-                    // `?`'s does, whatever row the branch joins on.)
-                    (Some(fork), _) if branch.why == crate::facts::draw_model::cells::EXIT_FORK => (Some(fork + SLANT), Some(fork + SLANT)),
+                    // to the exit's mark on the exit's row, as a `?`'s does,
+                    // whatever row the branch joins on.)
+                    (Some(fork), _) if exit_fork => (Some(fork + SLANT), Some(fork + SLANT)),
                     (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (Some(fork + SLANT), Some(join - SLANT)),
                     (Some(fork), Some(join)) => (Some((fork + join) / 2), Some((fork + join) / 2)),
                     (Some(fork), None) => (Some(fork + SLANT), before),
@@ -19132,7 +19135,9 @@ fn render_with(
         // its row, else at its run's own end site where that is painted on
         // the lane in the row's band, else at the lane's band port.
         let stroke_end_y = |lane: &Leg, row: usize, row_y: i64, start: bool, site: Option<SiteId>| -> i64 {
-            let branch = dividing(plan, lane).into_iter().find(|(_, b)| if start { b.join == Some(row) } else { b.fork == Some(row) });
+            // (Not an exit fork's: the line it leaves goes on through the row.)
+            let branch = dividing(plan, lane).into_iter().filter(|(_, b)| b.why != crate::facts::draw_model::cells::EXIT_FORK)
+                .find(|(_, b)| if start { b.join == Some(row) } else { b.fork == Some(row) });
             match branch {
                 Some((key, _)) => (if start { anchors.join.get(key) } else { anchors.fork.get(key) }).copied().unwrap_or(row_y),
                 None => anchors.dots.get(&(lane.to_owned(), row)).copied()
