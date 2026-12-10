@@ -4338,6 +4338,10 @@ pub(crate) fn plan_branches(
             // stubs on one spot: the 2.2 line's single lane stays.)
             else if d48_only && shares_row { (false, "D48 exit fork shares its row") }
             else if d48_only && latch_join { (false, "D48 exit fork joins at a loop's latch") }
+            // (Nor an exit in an arm that never runs, an irrefutable `let …
+            // else`'s: D15 jumps code that never runs, it draws no lane there.)
+            else if d48_only && routes.dead_arms.get(&key).is_some_and(|dead| arms.iter().any(|i| dead.contains(i) && leaving(*i))) {
+                (false, "D48 exit fork in an arm that never runs") }
             // (geo7a, D48: an arm that departs with the place dropped or moved
             // on the fork's own row, `if c { return s; }` on one line or a `?`
             // whose branch joins on its row, still divides it: the exit's
