@@ -1,8 +1,5 @@
 # fixture	function	place	kind	cause	row	path	lane (corpus_cells_consistent_with_lanes: where the drawn strokes disagree with the cell table; geo7's drawing work)
 approx_loop_one_pass_853	main	n	cell-without-stroke	A	22	[]x0	
-box_payload_write_through_ref_941	main	rb	stroke-without-cell	-	16	[]	
-box_payload_write_through_ref_941	main	rc	stroke-without-cell	-	22	[]	
-box_payload_write_through_ref_941	main	rrc	stroke-without-cell	-	22	[]	
 break_field_out_1280	after_partial	b	cell-without-stroke	B	61	[32.0]	
 break_field_out_1280	after_partial	b	cell-without-stroke	B	61	[]	
 break_field_out_1280	after_partial	b	exit-end-off-lane	B	61	[]x0	
@@ -12,21 +9,13 @@ breakless_loop_return_1041	esc	(temporary)	exit-end-on-going-lane	C	68	[45.1]x1
 breakless_loop_return_1041	esc	e	exit-drop-on-going-lane	A	68	[45.1]x1	
 breakless_loop_return_1041	infor	(temporary)	exit-end-on-going-lane	C	80	[50.1]x0	
 breakless_loop_return_1041	infor	f	exit-drop-on-going-lane	A	80	[50.1]x0	
-chain_writes_1082	moved	x	stroke-without-cell	-	13	[]	
-copy_write_contract_1966	main	slot	stroke-without-cell	-	15	[]	
-copy_write_contract_1966	main	xs	stroke-without-cell	-	18	[]	
 deferred_init_loop_break	main	s	stroke-without-cell	B	11	[]	
-deref_write_drops_old	main	q	stroke-without-cell	-	33	[]	
-destructure_assign_literal_temp_1387	d2	s	stroke-without-cell	-	25	[]	
+edition2024/cn2w2_producers_batch_b	reassign_drops_nothing	a	cell-without-stroke	K	67	[37.1]	
+edition2024/cn2w2_producers_batch_b	reassign_drops_nothing	a.0	cell-without-stroke	K	67	[37.1]	
+edition2024/if_let_chain_else_move	main	a	cell-without-stroke	K	16	[14.1]	
+edition2024/if_let_chain_no_else_move	main	a	cell-without-stroke	K	12	[14.1]	
 edition2024/loop_always_breaks_1467	while_let_return	d	exit-drop-on-going-lane	A	53	[39.0]x0	
 edition2024/loop_always_breaks_1467	while_let_return	it	exit-drop-on-going-lane	A	53	[39.0]x0	
-edition2024/opaque_fork_end_1884	main	a	stroke-without-cell	B	31	[]	
-edition2024/opaque_fork_end_1884	main	a.0	stroke-without-cell	B	31	[]	
-edition2024/opaque_fork_end_1884	main	a.1	stroke-without-cell	B	31	[]	
-edition2024/opaque_fork_end_1884	main	b	stroke-without-cell	B	31	[]	
-edition2024/opaque_fork_end_1884	main	b.0	stroke-without-cell	B	31	[]	
-edition2024/opaque_fork_end_1884	main	b.1	stroke-without-cell	B	31	[]	
-edition2024/progen_1906_1127_01_copied_parameter	run	l	stroke-without-cell	-	35	[]	
 edition2024/progen_1906_1127_08_oracle_usable	run	p	exit-end-off-lane	A	17	[57.0/65.0]x0	57.0
 edition2024/progen_1906_1127_51_oracle_moved	main	tp.1	exit-end-on-going-lane	A	13	[29.0]x0	
 edition2024/progen_1906_1127_remaining_02	main	tp	exit-end-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
@@ -45,29 +34,9 @@ exit_arm_binding_nested_return	plain	x	exit-end-on-going-lane	A	8	[15.0/24.0]x0	
 exit_break_continue_drops	main	c	exit-drop-on-going-lane	A	17	[61.1]x1	
 exit_loop_body_temporary	h	(temporary)	cell-without-stroke	C	14	[8.0/37.1]	
 exit_loop_body_temporary	h	(temporary)	exit-end-off-lane	C	14	[8.0/37.1]x1	
-field_mut_borrow_through_ref	main	f	stroke-without-cell	-	36	[]	
-field_mut_borrow_through_ref	main	g	stroke-without-cell	-	42	[]	
-field_mut_borrow_through_ref	main	q	stroke-without-cell	-	42	[]	
-field_mut_borrow_through_ref	main	r	stroke-without-cell	-	42	[]	
-field_mut_borrow_through_ref	main	w	stroke-without-cell	-	55	[]	
-field_mut_borrow_through_ref	main	w2	stroke-without-cell	-	55	[]	
-field_write_through_local_ref	main	q	stroke-without-cell	-	25	[]	
-field_write_through_local_ref	main	r	stroke-without-cell	-	23	[]	
-field_write_through_local_ref	main	w	stroke-without-cell	-	27	[]	
-field_write_through_ref	update	t	stroke-without-cell	-	41	[]	
-field_write_through_ref_column	main	r3	stroke-without-cell	-	39	[]	
-field_write_through_ref_column	main	r4	stroke-without-cell	-	39	[]	
-field_write_through_ref_column	main	r6	stroke-without-cell	-	44	[]	
 fub3_break_return	collect	item	exit-end-off-lane	B	15	[]x0	
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.1	exit-end-on-going-lane	A	10	[23.1/32.0/40.0]x0	23.1/32.0
-get_mut_param_967	rename	n	stroke-without-cell	-	20	[]	
-get_mut_param_967	rename	names	stroke-without-cell	-	20	[]	
-get_mut_write_861	main	it	stroke-without-cell	-	27	[]	
-get_mut_write_861	main	n	stroke-without-cell	-	24	[]	
 if_let_temp_exit_fork_1360	in_loop	(temporary)	exit-end-off-lane	C	72	[]x0	
-index_assign_through_ref	main	r	stroke-without-cell	-	22	[]	
-intj_d33_pass_guard	early	past	stroke-without-cell	B	29	[]	
-intj_d33_pass_guard	main	late	stroke-without-cell	B	17	[]	
 issue_1909_review_drop	fully_consumed	p	cell-without-stroke	-	11	[]	
 issue_1909_review_drop	partial	p	cell-without-stroke	-	7	[]	
 issue_1909_review_drop	partial	p.1	cell-without-stroke	-	7	[]	
@@ -77,12 +46,9 @@ issue_1909_sibling_move	main	tp.1	exit-end-on-going-lane	A	8	[46.0]x0
 issue_1909_sibling_move	reads_copy_field	tp	exit-end-on-going-lane	A	19	[46.0]x0	
 issue_1909_sibling_move	reads_copy_field	tp.1	exit-end-on-going-lane	A	19	[46.0]x0	
 issue_1909_true_assignment	run	s	cell-without-stroke	-	11	[]	
-join_after_early_exit	mixed	m	stroke-without-cell	B	55	[]	
 known_bugs/1585_unused_ref_binding_nested_return	in_if_let	o	exit-end-on-going-lane	A	16	[8.0/23.0]x0	8.0
 known_bugs/1585_unused_ref_binding_nested_return	ref_mut	o2	exit-end-on-going-lane	A	38	[8.0/23.0]x0	8.0
 known_bugs/1585_unused_ref_binding_nested_return	same_line	o5	exit-end-on-going-lane	A	52	[8.0/23.0]x0	8.0
-known_bugs/1626_repoint_return_let_else	main	r	stroke-without-cell	-	11	[]	
-known_bugs/1626_repoint_return_let_else	match_write	cursor	stroke-without-cell	-	28	[]	
 known_bugs/1653_or_pattern_unreachable	after_let_else	else_pair.2	exit-end-on-going-lane	A	36	[22.0]x0	
 known_bugs/1686_move_after_loop	main	n	cell-without-stroke	L	13	[36.1]	
 known_bugs/1686_move_after_loop	main	s	cell-without-stroke	L	13	[36.1]	36.1
@@ -125,9 +91,6 @@ maybe_held_if_1034	after_inner_loop	x	cell-without-stroke	L	88	[106.1/82.0]
 maybe_held_if_1034	after_inner_loop	x	cell-without-stroke	L	88	[106.1/82.1]	
 n2_note_lanes	guard_fails	s	cell-without-stroke	-	38	[]	
 p4_replay_review	partial_array_on_return	q	exit-end-off-lane	A	19	[18.0]x0	
-param_writes_1046	replace	q	stroke-without-cell	-	26	[]	
-param_writes_1046	replace	u	stroke-without-cell	-	26	[]	
-ref_copy_referent_wording	bump	s	stroke-without-cell	-	12	[]	
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	
 return_if_value	either	s	exit-end-off-lane	A	7	[]x0	
 return_if_value	either	t	exit-end-off-lane	A	7	[]x0	
@@ -140,7 +103,6 @@ return_in_loop_1020	nested	(temporary 2)	exit-end-on-going-lane	C	47	[79.1/54.1]
 rv3_1935_45	main	s5	cell-without-stroke	-	18	[]	
 rv3_1935_return_before_join	run	out	cell-without-stroke	-	30	[25.1]	
 rv3_issues/1585_unused_ref_binding_nested_return	run	o	exit-end-on-going-lane	A	5	[8.0/23.0]x0	8.0
-rv3_issues/1626_let_else_repoint_return	main	r	stroke-without-cell	-	9	[]	
 rv3_issues/1686_a_while_borrow_then_move_in_else	main	n	cell-without-stroke	L	11	[20.1]	
 rv3_issues/1686_a_while_borrow_then_move_in_else	main	s	cell-without-stroke	L	11	[20.1]	20.1
 rv3_issues/1686_a_while_borrow_then_move_in_else	main	s2	cell-without-stroke	L	11	[20.1]	20.1
@@ -158,8 +120,6 @@ rv3_projection_identity	main	(temporary 3)	cell-without-stroke	C	16	[133.0]	133.
 rv3_projection_identity	main	(temporary 3)	cell-without-stroke	C	17	[133.0]	133.0
 rv3_projection_identity	main	(temporary)	cell-without-stroke	C	10	[2.0]	2.0
 rv3_projection_identity	main	(temporary)	cell-without-stroke	C	11	[2.0]	2.0
-rv3_temporary_review	overwrite	p	stroke-without-cell	-	70	[]	
-rv3_transfer_destinations_tr1	write_slot	slot	stroke-without-cell	-	24	[]	
 scope_drop_review	early	plain	cell-without-stroke	A	56	[15.0]x0	
 scope_drop_review	early	plain.0	cell-without-stroke	A	56	[15.0]x0	
 scrutinee_temp_split_1386	if_let_else	(temporary)	cell-without-stroke	C	53	[2.0]	2.0
@@ -170,12 +130,7 @@ scrutinee_temp_split_1386	in_loop	(temporary)	exit-end-off-lane	C	112	[]x0
 scrutinee_temp_split_1386	nested_same_line	(temporary)	cell-without-stroke	C	120	[2.0/16.0]	2.0
 scrutinee_temp_split_1386	nested_same_line	(temporary)	cell-without-stroke	C	121	[2.0/16.1]	2.0
 scrutinee_temp_split_1386	nested_same_line	(temporary)	cell-without-stroke	C	122	[2.0]	2.0
-skip_field_move_fresh_loop_1869	main	s	stroke-without-cell	B	15	[]	
-skip_field_move_fresh_loop_1869	main	t	stroke-without-cell	B	15	[]	
 staged_residual_drop_1911	extracted	(temporary)	exit-end-off-lane	C	41	[18.0]x0	
-struct_parts_follow_moves_1154_1168	let_array	q5	stroke-without-cell	-	34	[]	
-struct_parts_follow_moves_1154_1168	let_array	q5.s	stroke-without-cell	-	34	[]	
-struct_update_unbound	main	q.tag	stroke-without-cell	-	14	[]	
 temporary_drop_if_while_for	main	(temporary 4)	cell-without-stroke	C	27	[81.0]	81.0
 temporary_scrutinee_partly_moved	main	(temporary 3)	cell-without-stroke	C	25	[110.0]	110.0
 temporary_scrutinee_partly_moved	main	(temporary 3)	cell-without-stroke	C	26	[110.0]	110.0

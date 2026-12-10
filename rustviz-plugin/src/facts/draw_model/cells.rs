@@ -56,8 +56,9 @@ impl std::fmt::Display for PathKey {
 /// One `(row, path)` cell of a place.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cell {
-    /// The place's state entering the row's first observation on the path,
-    /// and leaving its last (`None`: no state-table cell there).
+    /// The place's state entering the row's first observation on the path
+    /// that has a state-table cell of the place, and leaving its last
+    /// (`None`: no state-table cell there).
     pub before: Option<Permission>,
     pub after: Option<Permission>,
     /// The samples observed in the cell, in MIR order.
@@ -128,7 +129,11 @@ impl PlaceCells {
         let mut cells: BTreeMap<(PathKey, usize), Cell> = BTreeMap::new();
         for input in inputs {
             let cell = cells.entry((input.path, input.row)).or_default();
-            if cell.samples.is_empty() { cell.before = input.before; }
+            // (geo7c: the state entering the row is the first sample's that
+            // has one: a row's first observation can be a point the state
+            // table has no cell of the place at, a temporary's `StorageLive`
+            // before the write through `r` on `r[0] = …`'s row.)
+            if cell.before.is_none() { cell.before = input.before; }
             if input.after.is_some() || cell.after.is_none() { cell.after = input.after; }
             cell.runs |= input.runs;
             cell.samples.push(input.sample);

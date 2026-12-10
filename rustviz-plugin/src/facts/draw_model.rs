@@ -13768,6 +13768,10 @@ impl BodyModel {
             // checked-only cell, `Cell::runs` false.)
             let runs = point_locations(sample.output).iter().all(|l| routes.runs.contains(&l.block));
             if input.is_none() && output.is_none() && !runs { return None; }
+            // (geo7c: no cell on a row above the function's: a location whose
+            // span lies outside the body, row 1 of the file, is on no row
+            // the body draws.)
+            if drawn_row(r.sample) < function.line { return None; }
             let at = point_locations(sample.output).first().copied();
             // (The path has left an arm the model's leg rules say it has
             // (`canonical_sample_leg`): a loop arm that goes on after its
@@ -13780,7 +13784,7 @@ impl BodyModel {
                     && !resumes.iter().any(|(a, to)| a == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
             for arm in kept.into_iter().flatten() { if !route.contains(arm) { route.push(*arm); } }
             if std::env::var("RV3_CELLS_DUMP").is_ok_and(|n| n == name) {
-                eprintln!("RV3_CELL_ROUTE {} raw [{}] routed [{}] cell [{}] exit {:?} cont [{}] resumes [{}]", r.sample, leg_label(&sample.leg), leg_label(&r.route), leg_label(&route), r.exit,
+                eprintln!("RV3_CELL_ROUTE {} row {} at {:?} raw [{}] routed [{}] cell [{}] exit {:?} cont [{}] resumes [{}]", r.sample, sample.row, sample.output, leg_label(&sample.leg), leg_label(&r.route), leg_label(&route), r.exit,
                     leg_label(continuations), resumes.iter().map(|(a, to)| format!("{}@{to:?}", leg_label(&[*a]))).collect::<Vec<_>>().join(" "));
             }
             Some(cells::CellInput { sample: r.sample, path: cells::PathKey { route: leg_label(&route), exit: r.exit }, row: drawn_row(r.sample),
