@@ -8,7 +8,6 @@ aggregate_operand_loans_1657	mixed_arms	q	cell-without-stroke	-	24	[40.0]	40.0
 approx_loop_one_pass_853	main	n	cell-without-stroke	A	22	[]	
 approx_loop_one_pass_853	main	n	cell-without-stroke	A	22	[]x0	
 arm_binding_value_1327	pick	r8	stroke-without-cell	-	65	[]	
-arm_join_boundaries_1966	let_else_store	input	exit-end-on-going-lane	A	53	[7.0]x0	
 arm_join_boundaries_1966	loop_in_arm	saved	stroke-without-cell	-	84	[]	
 arm_join_boundaries_1966	nested_join	saved	stroke-without-cell	-	70	[]	
 arm_local_ref_caller_end_1502	slice_arms	m	cell-without-stroke	-	19	[37.0]	37.0
@@ -18,14 +17,12 @@ arm_local_ref_caller_end_1502	slice_arms	v	cell-without-stroke	-	20	[]
 arm_ref_handoff_1333	if_let_arm	o2	cell-without-stroke	-	18	[26.1]	26.1
 arm_ref_handoff_1333	if_let_arm	s2	cell-without-stroke	-	18	[26.1]	26.1
 arm_value_after_early_exit_1501	first	r	cell-without-stroke	-	11	[20.1]	20.1
-arm_value_after_early_exit_1501	first	s	exit-drop-on-going-lane	A	9	[20.0/24.0]x0	20.0
 arm_value_after_early_exit_1501	first	t	cell-without-stroke	-	13	[20.1]	20.1
 arm_value_after_early_exit_1501	first	t	stroke-without-cell	-	13	[]	
 arm_value_after_early_exit_1501	fourth	s4	cell-without-stroke	A	45	[16.0/20.0]	16.0/20.0
 arm_value_after_early_exit_1501	fourth	s4	exit-end-off-lane	A	45	[16.0/20.0]x0	16.0/20.0
 arm_value_after_early_exit_1501	fourth	t4	cell-without-stroke	-	49	[16.1]	16.1
 arm_value_after_early_exit_1501	fourth	t4	stroke-without-cell	-	49	[]	
-arm_value_after_early_exit_1501	second	s2	exit-drop-on-going-lane	A	22	[20.0/28.0]x0	20.0
 array_moved_mut_params_one_end_1337	in_branch	b	cell-without-stroke	-	18	[20.1]	20.1
 array_moved_mut_params_one_end_1337	in_branch	c	cell-without-stroke	-	18	[20.1]	20.1
 array_of_strings_drop	main	maybe	cell-without-stroke	-	25	[147.1]	147.1
@@ -66,11 +63,7 @@ assign_branch_struct_fields_1483	let_drop	h2.0	stroke-without-cell	-	50	[]
 assign_branch_vec_holder_1477	muts	s1	cell-without-stroke	-	57	[104.1]	104.1
 assign_branch_vec_holder_1477	muts	y	cell-without-stroke	-	57	[104.1]	104.1
 assign_diverging_rhs_1142	exits	e	cell-without-stroke	-	39	[13.1]	13.1
-assign_diverging_rhs_1142	field	p	exit-drop-on-going-lane	A	46	[16.0]x0	
-assign_diverging_rhs_1142	field	p.f	exit-drop-on-going-lane	A	46	[16.0]x0	
 assign_diverging_rhs_1142	panics	b	cell-without-stroke	-	23	[13.1]	13.1
-assign_diverging_rhs_1142	ret	a	exit-drop-on-going-lane	A	14	[13.0]x0	
-assign_diverging_rhs_1142	through_ref	u	exit-drop-on-going-lane	A	55	[19.0]x0	
 basic_if2	main	x	cell-without-stroke	-	5	[6.1]	6.1
 bk1_book_pass	main	opt	cell-without-stroke	-	41	[295.1]	295.1
 bk1_book_pass	main	s	cell-without-stroke	A	25	[32.0]	32.0
@@ -83,30 +76,15 @@ block_break_and_tail_move_1504	fourth	t4	cell-without-stroke	A	36	[28.0]x1
 block_break_and_tail_move_1504	third	t3	cell-without-stroke	A	27	[16.0]	
 block_break_and_tail_move_1504	third	t3	cell-without-stroke	A	27	[16.0]x0	
 block_break_and_tail_move_1504	third	t3	cell-without-stroke	A	28	[]	
-block_break_local_1288	field	g	exit-drop-on-going-lane	A	23	[26.0]x0	
-block_break_local_1288	field	g.bio	exit-drop-on-going-lane	A	23	[26.0]x0	
-block_break_local_1288	tail_is_local	y	exit-drop-on-going-lane	A	67	[25.0]x0	
-block_break_local_1288	tuple_field	t	exit-drop-on-going-lane	A	31	[23.0]x0	
-block_break_local_1288	tuple_field	t.1	exit-drop-on-going-lane	A	31	[23.0]x0	
 block_break_skips_move_1286	both	b	cell-without-stroke	-	109	[16.1]	16.1
 blocks_basic	main	inner	cell-without-stroke	-	4	[]	
 blocks_basic	main	outer	cell-without-stroke	-	8	[]	
-book/c6_08_let_else	describe	s	exit-end-on-going-lane	A	3	[7.0]x0	
 book/c9_06_panic_branch	main	v	cell-without-stroke	-	5	[26.1]	26.1
 book/m_04_loop_break_string	main	s	cell-without-stroke	A	6	[14.0]	
 borrow_end_join_else	main	c	cell-without-stroke	-	9	[20.0]	20.0
 borrow_ends_at_condition_exit_1525	f_1525a	s	cell-without-stroke	-	11	[14.1]	14.1
-borrow_ends_at_condition_exit_1525	f_1525f	s	exit-drop-on-going-lane	A	59	[40.1/49.0]x0	40.1
-borrow_ends_at_condition_exit_1525	f_1525f	vr	exit-drop-on-going-lane	A	59	[40.1/49.0]x0	40.1
 borrow_ends_at_condition_exit_1525	f_1525g	o	cell-without-stroke	-	68	[14.0/58.1/40.1]	14.0/40.1
 borrow_ends_at_condition_exit_1525	f_1525h	n	stroke-without-cell	-	81	[]	
-borrow_ends_at_condition_exit_1525	r_1525b	s	exit-drop-on-going-lane	A	19	[37.1/61.0]x0	37.1
-borrow_ends_at_condition_exit_1525	r_1525b	vr	exit-drop-on-going-lane	A	19	[37.1/61.0]x0	37.1
-borrow_ends_at_condition_exit_1525	r_1525c	s2	exit-drop-on-going-lane	A	26	[38.0/44.0]x0	38.0
-borrow_ends_at_condition_exit_1525	r_1525c	vr	exit-drop-on-going-lane	A	26	[38.0/44.0]x0	38.0
-borrow_ends_at_condition_exit_1525	r_1525d	s	exit-drop-on-going-lane	A	41	[89.0]x0	
-borrow_ends_at_condition_exit_1525	r_1525d	vr	exit-drop-on-going-lane	A	41	[89.0]x0	
-borrow_ends_at_condition_exit_1525	r_1525e	vr	exit-drop-on-going-lane	A	50	[60.0]x0	
 borrow_made_in_arm_else	main	c	cell-without-stroke	-	8	[20.1]	20.1
 borrow_made_in_arm_if	main	c	cell-without-stroke	-	6	[20.0]	20.0
 borrow_read_in_arm_repoint_else	main	c	cell-without-stroke	-	11	[20.1]	20.1
@@ -152,12 +130,6 @@ branch_dead_loan_move_1178	mutable	u	cell-without-stroke	-	23	[28.1]	28.1
 branch_dead_loan_move_1178	mutable	w	cell-without-stroke	-	23	[28.1]	28.1
 branch_dead_loan_move_1178	shared	s	cell-without-stroke	-	13	[28.1]	28.1
 branch_dead_loan_move_1178	shared	t	cell-without-stroke	-	13	[28.1]	28.1
-branch_destructure_lenders_1405	main	s1	exit-drop-on-going-lane	A	31	[314.0]x0	
-branch_destructure_lenders_1405	main	s2	exit-drop-on-going-lane	A	31	[314.0]x0	
-branch_destructure_lenders_1405	main	t1	exit-drop-on-going-lane	A	31	[314.0]x0	
-branch_destructure_lenders_1405	main	t2	exit-drop-on-going-lane	A	31	[314.0]x0	
-branch_destructure_lenders_1405	main	u1	exit-drop-on-going-lane	A	31	[314.0]x0	
-branch_destructure_lenders_1405	main	u2	exit-drop-on-going-lane	A	31	[314.0]x0	
 branch_destructure_lenders_1405	main	w1	cell-without-stroke	-	30	[314.1]	314.1
 branch_destructure_lenders_1405	main	w1	cell-without-stroke	-	32	[314.1]	314.1
 branch_destructure_lenders_1405	main	w2	cell-without-stroke	-	30	[314.1]	314.1
@@ -276,9 +248,7 @@ cn1_census_producers	closure_lane	c	cell-without-stroke	-	45	[15.1]	15.1
 cn1_census_producers	else_end	v	cell-without-stroke	-	21	[4.1]	4.1
 cn1_census_producers	let_else_keeper	v	cell-without-stroke	-	49	[9.1]	9.1
 cn1_census_producers	let_else_keeper	v	cell-without-stroke	-	51	[9.1]	9.1
-code_panel_colours_1189_1190	guard_and_else	w	exit-drop-on-going-lane	A	34	[131.0]x0	
 code_panel_tabs_1160	main	t	cell-without-stroke	-	9	[16.1]	16.1
-collection_drop_holds_exit	g	w	exit-drop-on-going-lane	A	23	[61.1/32.0]x0	
 collection_drop_holds_exit	h	names	cell-without-stroke	A	33	[38.0]	38.0
 collection_drop_holds_exit	h	names	exit-end-off-lane	A	33	[38.0]x0	38.0
 collection_drop_holds_flag	main	maybe	cell-without-stroke	-	11	[57.1]	57.1
@@ -319,8 +289,6 @@ copy_write_contract_1966	main	xs	stroke-without-cell	-	18	[]
 crfix2_strlit_arm	main	s	cell-without-stroke	-	15	[12.0]	12.0
 crfix3_if_let_no_else_label	main	list	cell-without-stroke	-	11	[25.1]	25.1
 crfix3_if_no_else_label	main	s	cell-without-stroke	-	9	[14.1]	14.1
-crfix3_labeled_continue_break	main	row	exit-drop-on-going-lane	A	10	[62.0]x1	
-crfix3_labeled_continue_break	main	row	exit-drop-on-going-lane	A	9	[51.0]x0	
 ctor_cond_assign_holder_1470	mutable	a	cell-without-stroke	-	48	[54.1]	54.1
 ctor_cond_assign_holder_1470	mutable	b	cell-without-stroke	-	48	[54.1]	54.1
 ctor_cond_assign_holder_1470	mutable	mq	cell-without-stroke	-	48	[54.1]	54.1
@@ -393,7 +361,6 @@ destructure_assign_parts_1412	in_arm	x	cell-without-stroke	-	60	[91.1]	91.1
 destructure_assign_parts_1412	in_arm	y	cell-without-stroke	-	60	[91.1]	91.1
 destructure_cond_struct_1471	struct_pattern	m1	cell-without-stroke	-	18	[71.1]	71.1
 destructure_cond_struct_1471	struct_pattern	m2	cell-without-stroke	-	18	[71.1]	71.1
-diverging_branch_stops	check	s	exit-drop-on-going-lane	A	9	[15.0]x0	
 diverging_field_holder_1884	use_field	s	cell-without-stroke	-	17	[22.1]	22.1
 diverging_field_holder_1884	use_field	w	cell-without-stroke	-	17	[22.1]	22.1
 diverging_field_holder_1884	use_field	w.r	cell-without-stroke	-	17	[22.1]	22.1
@@ -405,10 +372,7 @@ downgraded_ref_unused_end_1571	copy_in_loop	r0	cell-without-stroke	-	28	[23.1]	2
 downgraded_ref_unused_end_1571	copy_in_loop	s	cell-without-stroke	-	28	[23.1]	23.1
 downgraded_ref_unused_end_1571	copy_in_loop	v	cell-without-stroke	-	28	[23.1]	23.1
 drop_exit_sites_1904	boxed	p	cell-without-stroke	-	98	[22.1]	22.1
-drop_exit_sites_1904	boxed	p	exit-drop-on-going-lane	A	94	[10.0]x0	
-drop_exit_sites_1904	boxed	p.0	exit-drop-on-going-lane	A	94	[10.0]x0	
 drop_exit_sites_1904	boxed	p.1	cell-without-stroke	-	98	[22.1]	22.1
-drop_exit_sites_1904	boxed	p.1	exit-drop-on-going-lane	A	94	[10.0]x0	
 drop_exit_sites_1904	intervening_drop	x	cell-without-stroke	-	17	[29.1]	29.1
 drop_exit_sites_1904	loop_write	x	cell-without-stroke	-	28	[22.1]	22.1
 drop_exit_sites_1904	may_exit	replacement	cell-without-stroke	-	44	[36.1]	36.1
@@ -419,34 +383,15 @@ drop_exit_sites_1904	residual_at_brace	s	cell-without-stroke	A	68	[25.0]	25.0
 drop_exit_sites_1904	residual_at_brace	s	cell-without-stroke	A	68	[25.0]x0	25.0
 drop_exit_sites_1904	residual_at_brace	s	stroke-without-cell	-	67	[]	
 drop_exit_sites_1904	two_residuals	s	stroke-without-cell	-	75	[]	
-drop_flag_payload_1904	known_some	maybe	exit-end-on-going-lane	A	9	[7.0]x0	
 drop_flag_payload_1904	residual	maybe	cell-without-stroke	A	18	[26.0]	26.0
 drop_flag_payload_1904	residual	maybe	exit-end-off-lane	A	18	[26.0]x0	26.0
 drop_paths_1904	move_join	s	cell-without-stroke	-	17	[13.1]	13.1
 drop_paths_1904	struct_early_exit	p	cell-without-stroke	-	39	[8.1]	8.1
-drop_paths_1904	struct_early_exit	p	exit-drop-on-going-lane	A	41	[21.0]x0	
-drop_paths_1904	struct_early_exit	p.kept	exit-drop-on-going-lane	A	41	[21.0]x0	
 drop_paths_1904	struct_early_exit	p.taken	cell-without-stroke	-	39	[8.1]	8.1
-drop_paths_1904	struct_early_exit	p.taken	exit-drop-on-going-lane	A	41	[21.0]x0	
 drop_paths_1904	struct_early_exit	p.taken.0	cell-without-stroke	-	39	[8.1]	8.1
-early_return_field_1141	boxed	b	exit-drop-on-going-lane	A	50	[28.0]x0	
-early_return_field_1141	boxed	b.bio	exit-drop-on-going-lane	A	50	[28.0]x0	
 early_return_field_1141	either	e	cell-without-stroke	-	44	[25.1]	25.1
 early_return_field_1141	either	e.bio	cell-without-stroke	-	44	[25.1]	25.1
 early_return_field_1141	either	e.name	cell-without-stroke	-	44	[25.1]	25.1
-early_return_field_1141	in_if	p	exit-drop-on-going-lane	A	9	[23.0]x0	
-early_return_field_1141	in_if	p.bio	exit-drop-on-going-lane	A	9	[23.0]x0	
-early_return_field_1141	in_match	q	exit-drop-on-going-lane	A	16	[23.0]x0	
-early_return_field_1141	in_match	q.bio	exit-drop-on-going-lane	A	16	[23.0]x0	
-early_return_field_1141	nested	o	exit-drop-on-going-lane	A	30	[33.0]x0	
-early_return_field_1141	nested	o.inner	exit-drop-on-going-lane	A	30	[33.0]x0	
-early_return_field_1141	nested	o.inner.tag	exit-drop-on-going-lane	A	30	[33.0]x0	
-early_return_field_1141	nested	o.note	exit-drop-on-going-lane	A	30	[33.0]x0	
-early_return_field_1141	tuple_field	t	exit-drop-on-going-lane	A	24	[20.0]x0	
-early_return_field_1141	tuple_field	t.1	exit-drop-on-going-lane	A	24	[20.0]x0	
-early_return_field_1141	wrapped	w	exit-drop-on-going-lane	A	36	[23.0]x0	
-early_return_field_1141	wrapped	w.bio	exit-drop-on-going-lane	A	36	[23.0]x0	
-edition2024/assignment_replacements_p4	early	value	exit-drop-on-going-lane	A	38	[15.0]x0	
 edition2024/assignment_replacements_p4	partial	array	cell-without-stroke	-	52	[37.1]	37.1
 edition2024/assignment_replacements_p4	partial	boxed	cell-without-stroke	-	52	[37.1]	37.1
 edition2024/assignment_replacements_p4	partial	boxed.0	cell-without-stroke	-	52	[37.1]	37.1
@@ -584,7 +529,6 @@ edition2024/cn2w2_producers_batch_b	referent_on_arm	s	cell-without-stroke	-	80	[
 edition2024/ctor_let_chain_949	chain_later	k	cell-without-stroke	-	23	[6.0]	6.0
 edition2024/dead_else_987	tuple_else	r	cell-without-stroke	-	25	[]	
 edition2024/dead_else_987	var_else	g	cell-without-stroke	-	15	[]	
-edition2024/dead_else_review_1873	aggregate_initializer	binding	exit-drop-on-going-lane	A	135	[7.0/13.0]x0	
 edition2024/dead_else_review_1873	chain	kept	cell-without-stroke	-	85	[]	
 edition2024/dead_else_review_1873	chain	t	cell-without-stroke	-	85	[]	
 edition2024/dead_else_review_1873	chain	t.0	cell-without-stroke	-	85	[]	
@@ -621,7 +565,6 @@ edition2024/entry_join_unborrowed_fx7	main	a	cell-without-stroke	-	5	[27.1]	27.1
 edition2024/entry_join_unborrowed_fx7	main	t	cell-without-stroke	-	5	[27.0]	27.0
 edition2024/entry_join_unborrowed_fx7	main	t	cell-without-stroke	-	5	[27.1]	27.1
 edition2024/entry_join_unborrowed_fx7	main	y	cell-without-stroke	-	5	[27.1]	27.1
-edition2024/fieldless_sibling_returns_1884	check	s	exit-drop-on-going-lane	A	6	[18.0/26.0]x0	18.0
 edition2024/fork_edge_places_1884	nested_lenders	r	stroke-without-cell	-	52	[]	
 edition2024/fubatch2_chain_copies_ref_1068	main	r	cell-without-stroke	-	7	[39.1]	39.1
 edition2024/fubatch2_chain_copies_ref_1068	main	s	cell-without-stroke	-	7	[39.1]	39.1
@@ -704,10 +647,8 @@ edition2024/if_let_chain_temp_exit_fork_1360	chain	(temporary)	cell-without-stro
 edition2024/if_let_chain_temp_exit_fork_1360	chain	(temporary)	cell-without-stroke	C	10	[]	
 edition2024/if_let_chain_temp_exit_fork_1360	chain	(temporary)	cell-without-stroke	C	15	[4.1]	4.1
 edition2024/if_let_chain_temp_exit_fork_1360	chain	(temporary)	cell-without-stroke	C	15	[]	
-edition2024/if_let_chain_temp_exit_fork_1360	chain	(temporary)	exit-end-on-going-lane	C	12	[4.0/20.0]x0	4.0
 edition2024/if_let_chain_temp_exit_fork_1360	chain	n	cell-without-stroke	-	10	[4.1]	4.1
 edition2024/if_let_chain_temp_exit_fork_1360	chain	n	cell-without-stroke	-	15	[]	
-edition2024/if_let_chain_temp_exit_fork_1360	chain	s	exit-drop-on-going-lane	A	12	[4.0/20.0]x0	
 edition2024/join_write_review	chain	input	cell-without-stroke	-	5	[15.1]	15.1
 edition2024/let_chain_join_before_if_1460	both	b	cell-without-stroke	-	61	[16.1]	16.1
 edition2024/let_chain_join_before_if_1460	both	b	cell-without-stroke	-	62	[16.1]	16.1
@@ -739,7 +680,6 @@ edition2024/let_chain_use_before_end_1424	let_chain_after_first	v1	cell-without-
 edition2024/let_chain_use_before_end_1424	let_chain_after_first	v1	cell-without-stroke	-	9	[37.1]	37.1
 edition2024/let_chain_use_before_end_1424	let_chain_after_let_else	v2	cell-without-stroke	-	16	[41.1]	41.1
 edition2024/let_chain_use_before_end_1424	let_chain_after_let_else	v2	cell-without-stroke	-	17	[41.1]	41.1
-edition2024/let_chain_use_before_end_1424	let_chain_after_let_else	v2	exit-drop-on-going-lane	A	15	[34.0]x0	
 edition2024/let_chain_use_before_end_1424	three_part_chain	c	cell-without-stroke	-	1	[]	
 edition2024/let_chain_use_before_end_1424	three_part_chain	v4	cell-without-stroke	-	1	[]	
 edition2024/let_chain_use_before_end_1424	three_part_chain	v4	cell-without-stroke	-	32	[41.1]	41.1
@@ -801,9 +741,7 @@ edition2024/progen_1906_1127_01_copied_parameter	run	v	cell-without-stroke	-	15	
 edition2024/progen_1906_1127_01_copied_parameter	run	v	cell-without-stroke	-	21	[112.1]	112.1
 edition2024/progen_1906_1127_01_copied_parameter	run	v	cell-without-stroke	-	29	[157.1/279.1]	157.1/279.1
 edition2024/progen_1906_1127_01_copied_parameter	run	v	cell-without-stroke	-	36	[157.1/279.1/315.1]	157.1/279.1/315.1
-edition2024/progen_1906_1127_01_event_on_dead_column	run	c	exit-drop-on-going-lane	A	6	[15.0/33.0]x0	
 edition2024/progen_1906_1127_01_event_on_dead_column	run	o	cell-without-stroke	-	8	[15.1]	15.1
-edition2024/progen_1906_1127_01_event_on_dead_column	run	o	exit-drop-on-going-lane	A	6	[15.0/33.0]x0	15.0
 edition2024/progen_1906_1127_01_event_on_dead_column	run	o2	cell-without-stroke	-	5	[15.0/33.1]	15.0/33.1
 edition2024/progen_1906_1127_01_event_on_dead_column	run	o2	cell-without-stroke	-	7	[15.0/33.1]	15.0/33.1
 edition2024/progen_1906_1127_01_event_on_dead_column	run	o2	cell-without-stroke	-	8	[15.1]	15.1
@@ -816,14 +754,11 @@ edition2024/progen_1906_1127_03_drop_without_value	main	v	cell-without-stroke	-	
 edition2024/progen_1906_1127_03_drop_without_value	main	v	cell-without-stroke	-	9	[45.1]	45.1
 edition2024/progen_1906_1127_06_borrow_kind_mismatch	run	v	cell-without-stroke	-	3	[6.1]	6.1
 edition2024/progen_1906_1127_08_oracle_usable	run	p	exit-end-on-going-lane	A	17	[57.0/65.0]x0	57.0
-edition2024/progen_1906_1127_08_oracle_usable	run	s	exit-drop-on-going-lane	A	17	[57.0/65.0]x0	57.0
-edition2024/progen_1906_1127_08_oracle_usable	run	s3	exit-drop-on-going-lane	A	17	[57.0/65.0]x0	57.0
 edition2024/progen_1906_1127_14_event_on_dead_column	main	v	cell-without-stroke	-	12	[14.1]	14.1
 edition2024/progen_1906_1127_14_event_on_dead_column	main	v	cell-without-stroke	-	8	[14.0/24.1]	14.0/24.1
 edition2024/progen_1906_1127_17_oracle_moved	run	r	cell-without-stroke	-	13	[73.0]	73.0
 edition2024/progen_1906_1127_17_oracle_moved	run	s2	cell-without-stroke	-	18	[73.1/113.0]	113.0
 edition2024/progen_1906_1127_17_oracle_moved	run	s2	stroke-without-cell	-	20	[73.1]	
-edition2024/progen_1906_1127_43_drop_without_value	main	s	exit-drop-on-going-lane	A	16	[11.0]x0	
 edition2024/progen_1906_1127_44_event_on_dead_column	main	o	cell-without-stroke	-	1	[31.2]	
 edition2024/progen_1906_1127_44_event_on_dead_column	main	v	cell-without-stroke	-	1	[31.2]	
 edition2024/progen_1906_1127_44_event_on_dead_column	main	v	cell-without-stroke	-	12	[]	
@@ -835,7 +770,6 @@ edition2024/progen_1906_1127_46_invalid_state	main	m	cell-without-stroke	-	16	[4
 edition2024/progen_1906_1127_46_invalid_state	main	m	cell-without-stroke	-	16	[44.1]	44.1
 edition2024/progen_1906_1127_46_invalid_state	main	m	cell-without-stroke	-	19	[44.1]	44.1
 edition2024/progen_1906_1127_46_invalid_state	main	m	cell-without-stroke	-	21	[103.0]	103.0
-edition2024/progen_1906_1127_46_invalid_state	main	s	exit-drop-on-going-lane	A	18	[44.0]x0	
 edition2024/progen_1906_1127_46_invalid_state	main	s3	cell-without-stroke	-	16	[44.1]	44.1
 edition2024/progen_1906_1127_46_invalid_state	main	s3	cell-without-stroke	-	19	[44.1]	44.1
 edition2024/progen_1906_1127_46_invalid_state	main	s4	cell-without-stroke	-	16	[44.1]	44.1
@@ -846,8 +780,6 @@ edition2024/progen_1906_1127_49_oracle_moved	run	o	cell-without-stroke	-	6	[8.0/
 edition2024/progen_1906_1127_49_oracle_moved	run	o	cell-without-stroke	-	8	[8.1]	8.1
 edition2024/progen_1906_1127_50_oracle_moved	main	s2	cell-without-stroke	-	12	[33.1]	33.1
 edition2024/progen_1906_1127_50_oracle_moved	main	s4	cell-without-stroke	-	14	[]	
-edition2024/progen_1906_1127_51_oracle_moved	main	tp	exit-drop-on-going-lane	A	13	[29.0]x0	
-edition2024/progen_1906_1127_51_oracle_moved	main	tp.0	exit-drop-on-going-lane	A	13	[29.0]x0	
 edition2024/progen_1906_1127_51_oracle_moved	main	tp.1	exit-end-on-going-lane	A	13	[29.0]x0	
 edition2024/progen_1906_1127_53_oracle_usable	main	o	cell-without-stroke	-	1	[31.2]	
 edition2024/progen_1906_1127_53_oracle_usable	main	v	cell-without-stroke	-	1	[31.2]	
@@ -874,11 +806,8 @@ edition2024/progen_1906_1127_remaining_01	main	s	cell-without-stroke	-	13	[30.1/
 edition2024/progen_1906_1127_remaining_01	main	s	cell-without-stroke	-	13	[30.1]	30.1
 edition2024/progen_1906_1127_remaining_02	main	s	cell-without-stroke	-	16	[37.0/45.1]	37.0/45.1
 edition2024/progen_1906_1127_remaining_02	main	s	cell-without-stroke	-	17	[37.1]	37.1
-edition2024/progen_1906_1127_remaining_02	main	s	exit-drop-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
 edition2024/progen_1906_1127_remaining_02	main	s3	cell-without-stroke	-	16	[37.0/45.1]	37.0/45.1
 edition2024/progen_1906_1127_remaining_02	main	s3	cell-without-stroke	-	17	[37.1]	37.1
-edition2024/progen_1906_1127_remaining_02	main	s3	exit-drop-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
-edition2024/progen_1906_1127_remaining_02	main	s4	exit-drop-on-going-lane	A	14	[37.0/45.0/60.0]x0	
 edition2024/progen_1906_1127_remaining_02	main	tp	cell-without-stroke	-	16	[37.0/45.1]	37.0/45.1
 edition2024/progen_1906_1127_remaining_02	main	tp	cell-without-stroke	-	17	[37.1]	37.1
 edition2024/progen_1906_1127_remaining_02	main	tp	exit-end-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
@@ -890,15 +819,12 @@ edition2024/progen_1906_1127_remaining_02	main	tp.1	exit-end-on-going-lane	A	14	
 edition2024/progen_1906_1127_remaining_03	main	s2	cell-without-stroke	-	16	[]	
 edition2024/progen_1906_2711_01_event_on_dead_column	run	o	cell-without-stroke	-	4	[27.1]	27.1
 edition2024/progen_1906_2711_01_event_on_dead_column	run	o	cell-without-stroke	-	7	[27.1]	27.1
-edition2024/progen_1906_2711_01_event_on_dead_column	run	o	exit-drop-on-going-lane	A	5	[27.0/51.0]x0	27.0
 edition2024/progen_1906_2711_01_event_on_dead_column	run	s	cell-without-stroke	-	1	[]	
 edition2024/progen_1906_2711_01_event_on_dead_column	run	s	cell-without-stroke	-	4	[27.1]	27.1
 edition2024/progen_1906_2711_01_event_on_dead_column	run	s	cell-without-stroke	-	7	[27.1]	27.1
-edition2024/progen_1906_2711_01_event_on_dead_column	run	s	exit-drop-on-going-lane	A	5	[27.0/51.0]x0	27.0
 edition2024/progen_1906_2711_01_event_on_dead_column	run	v	cell-without-stroke	-	1	[]	
 edition2024/progen_1906_2711_01_event_on_dead_column	run	v	cell-without-stroke	-	4	[27.1]	27.1
 edition2024/progen_1906_2711_01_event_on_dead_column	run	v	cell-without-stroke	-	7	[27.1]	27.1
-edition2024/progen_1906_2711_01_event_on_dead_column	run	v	exit-drop-on-going-lane	A	5	[27.0/51.0]x0	27.0
 edition2024/progen_1906_2711_01_late_copy	run	m	cell-without-stroke	-	30	[]	
 edition2024/progen_1906_2711_01_late_copy	run	m	cell-without-stroke	-	35	[70.1/120.1]	70.1/120.1
 edition2024/progen_1906_2711_01_late_copy	run	r	cell-without-stroke	-	1	[]	
@@ -907,18 +833,14 @@ edition2024/progen_1906_2711_01_late_copy	run	r	cell-without-stroke	-	30	[]
 edition2024/progen_1906_2711_01_late_copy	run	r	cell-without-stroke	-	35	[70.1/120.1]	70.1/120.1
 edition2024/progen_1906_2711_01_late_copy	run	s	cell-without-stroke	-	1	[]	
 edition2024/progen_1906_2711_01_late_copy	run	s	cell-without-stroke	-	30	[]	
-edition2024/progen_1906_2711_01_late_copy	run	s	exit-drop-on-going-lane	A	23	[49.0]x0	
 edition2024/progen_1906_2711_01_late_copy	run	s2	stroke-without-cell	-	47	[]	
 edition2024/progen_1906_2711_01_late_copy	run	v	cell-without-stroke	-	1	[]	
 edition2024/progen_1906_2711_01_late_copy	run	v	cell-without-stroke	-	30	[]	
-edition2024/progen_1906_2711_01_late_copy	run	v	exit-drop-on-going-lane	A	23	[49.0]x0	
 edition2024/progen_1906_2711_02_oracle_moved	run	s5	cell-without-stroke	-	6	[40.0]	
 edition2024/progen_1906_2711_02_oracle_moved	run	v	cell-without-stroke	-	8	[40.1]	40.1
 edition2024/progen_1906_2711_03_drop_without_value	run	s5	cell-without-stroke	-	6	[40.0]	
 edition2024/progen_1906_2711_03_drop_without_value	run	v	cell-without-stroke	-	8	[40.1]	40.1
 edition2024/progen_1906_2711_09_borrow_kind_mismatch	run	v	cell-without-stroke	-	6	[]	
-edition2024/progen_1906_2711_12_oracle_usable	main	c	exit-drop-on-going-lane	A	14	[53.0]x0	
-edition2024/progen_1906_2711_12_oracle_usable	main	s	exit-drop-on-going-lane	A	14	[53.0]x0	
 edition2024/progen_1906_2711_37_caller_return	run	m	cell-without-stroke	-	7	[15.0/19.1]	15.0/19.1
 edition2024/progen_1906_2711_38_event_on_dead_column	run	m2	cell-without-stroke	-	10	[17.1]	17.1
 edition2024/progen_1906_2711_38_event_on_dead_column	run	m2	cell-without-stroke	-	9	[17.0/28.1]	17.0/28.1
@@ -926,15 +848,10 @@ edition2024/progen_1906_2711_38_event_on_dead_column	run	o	cell-without-stroke	-
 edition2024/progen_1906_2711_38_event_on_dead_column	run	o	cell-without-stroke	-	9	[17.0/28.1]	17.0/28.1
 edition2024/progen_1906_2711_38_event_on_dead_column	run	v	cell-without-stroke	-	10	[17.1]	17.1
 edition2024/progen_1906_2711_38_event_on_dead_column	run	v	cell-without-stroke	-	9	[17.0/28.1]	17.0/28.1
-edition2024/progen_1906_2711_39_invalid_state	main	o	exit-end-on-going-lane	A	3	[14.0]x0	
 edition2024/progen_1906_2711_42_oracle_borrowed	run	o2	cell-without-stroke	-	30	[50.1]	50.1
-edition2024/progen_1906_2711_42_oracle_borrowed	run	o2	exit-drop-on-going-lane	A	28	[50.0/97.0]x0	50.0
 edition2024/progen_1906_2711_42_oracle_borrowed	run	p	cell-without-stroke	-	30	[50.1]	50.1
-edition2024/progen_1906_2711_42_oracle_borrowed	run	p	exit-drop-on-going-lane	A	28	[50.0/97.0]x0	50.0
 edition2024/progen_1906_2711_42_oracle_borrowed	run	p.b	cell-without-stroke	-	30	[50.1]	50.1
-edition2024/progen_1906_2711_42_oracle_borrowed	run	p.b	exit-drop-on-going-lane	A	28	[50.0/97.0]x0	50.0
 edition2024/progen_1906_2711_42_oracle_borrowed	run	s	cell-without-stroke	-	30	[50.1]	50.1
-edition2024/progen_1906_2711_42_oracle_borrowed	run	s	exit-drop-on-going-lane	A	28	[50.0/97.0]x0	50.0
 edition2024/progen_1906_2711_42_oracle_borrowed	run	s4	cell-without-stroke	-	30	[50.1]	50.1
 edition2024/progen_1906_2711_42_oracle_borrowed	run	s5	cell-without-stroke	-	30	[50.0]	
 edition2024/progen_1906_2711_42_oracle_borrowed	run	s5	cell-without-stroke	A	28	[50.0/97.0]	
@@ -943,20 +860,14 @@ edition2024/progen_1906_2711_42_oracle_borrowed	run	s5	cell-without-stroke	A	28	
 edition2024/progen_1906_2711_42_oracle_borrowed	run	s5	cell-without-stroke	B	29	[50.0/97.1]	
 edition2024/progen_1906_2711_42_oracle_borrowed	run	s5	exit-end-off-lane	A	28	[50.0/97.0]x0	
 edition2024/progen_1906_2711_42_oracle_borrowed	run	v	cell-without-stroke	-	30	[50.1]	50.1
-edition2024/progen_1906_2711_42_oracle_borrowed	run	v	exit-drop-on-going-lane	A	28	[50.0/97.0]x0	50.0
-edition2024/progen_1906_2711_42_oracle_borrowed	run	x3	exit-drop-on-going-lane	A	28	[50.0/97.0]x0	
 edition2024/progen_1906_2711_43_oracle_borrowed	run	o	cell-without-stroke	-	11	[6.1]	6.1
 edition2024/progen_1906_2711_43_oracle_borrowed	run	o	cell-without-stroke	-	6	[6.1]	6.1
 edition2024/progen_1906_2711_43_oracle_borrowed	run	v	cell-without-stroke	-	11	[6.1]	6.1
 edition2024/progen_1906_2711_43_oracle_borrowed	run	v	cell-without-stroke	-	6	[6.1]	6.1
 edition2024/progen_1906_2711_44_oracle_usable	run	o2	cell-without-stroke	-	22	[50.1]	50.1
-edition2024/progen_1906_2711_44_oracle_usable	run	o2	exit-drop-on-going-lane	A	20	[50.0/76.0]x0	50.0
 edition2024/progen_1906_2711_44_oracle_usable	run	p	cell-without-stroke	-	22	[50.1]	50.1
-edition2024/progen_1906_2711_44_oracle_usable	run	p	exit-drop-on-going-lane	A	20	[50.0/76.0]x0	50.0
 edition2024/progen_1906_2711_44_oracle_usable	run	p.b	cell-without-stroke	-	22	[50.1]	50.1
-edition2024/progen_1906_2711_44_oracle_usable	run	p.b	exit-drop-on-going-lane	A	20	[50.0/76.0]x0	50.0
 edition2024/progen_1906_2711_44_oracle_usable	run	s	cell-without-stroke	-	22	[50.1]	50.1
-edition2024/progen_1906_2711_44_oracle_usable	run	s	exit-drop-on-going-lane	A	20	[50.0/76.0]x0	50.0
 edition2024/progen_1906_2711_44_oracle_usable	run	s4	cell-without-stroke	-	22	[50.1]	50.1
 edition2024/progen_1906_2711_44_oracle_usable	run	s5	cell-without-stroke	-	22	[50.0]	
 edition2024/progen_1906_2711_44_oracle_usable	run	s5	cell-without-stroke	A	20	[50.0/76.0]	
@@ -965,8 +876,6 @@ edition2024/progen_1906_2711_44_oracle_usable	run	s5	cell-without-stroke	A	20	[5
 edition2024/progen_1906_2711_44_oracle_usable	run	s5	cell-without-stroke	B	21	[50.0/76.1]	
 edition2024/progen_1906_2711_44_oracle_usable	run	s5	exit-end-off-lane	A	20	[50.0/76.0]x0	
 edition2024/progen_1906_2711_44_oracle_usable	run	v	cell-without-stroke	-	22	[50.1]	50.1
-edition2024/progen_1906_2711_44_oracle_usable	run	v	exit-drop-on-going-lane	A	20	[50.0/76.0]x0	50.0
-edition2024/progen_1906_2711_44_oracle_usable	run	x3	exit-drop-on-going-lane	A	20	[50.0/76.0]x0	
 edition2024/progen_1906_2711_45_oracle_usable	run	p	cell-without-stroke	A	21	[26.1/36.0]	26.1/36.0
 edition2024/progen_1906_2711_45_oracle_usable	run	p	cell-without-stroke	A	21	[26.1/36.0]x0	26.1/36.0
 edition2024/progen_1906_2711_45_oracle_usable	run	p.b	cell-without-stroke	A	21	[26.1/36.0]	26.1/36.0
@@ -976,23 +885,18 @@ edition2024/progen_1906_2711_remaining_01	run	m	cell-without-stroke	-	27	[29.1]	
 edition2024/progen_1906_2711_remaining_01	run	o	cell-without-stroke	-	27	[29.1]	29.1
 edition2024/progen_1906_2711_remaining_01	run	o	cell-without-stroke	-	32	[29.1/34.1]	29.1/34.1
 edition2024/progen_1906_2711_remaining_01	run	o	cell-without-stroke	-	32	[29.1]	29.1
-edition2024/progen_1906_2711_remaining_01	run	o	exit-drop-on-going-lane	A	29	[29.1/34.0/47.0]x0	29.1/34.0
 edition2024/progen_1906_2711_remaining_01	run	p	cell-without-stroke	-	27	[29.1]	29.1
 edition2024/progen_1906_2711_remaining_01	run	p	cell-without-stroke	-	32	[29.1/34.1]	29.1/34.1
 edition2024/progen_1906_2711_remaining_01	run	p	cell-without-stroke	-	32	[29.1]	29.1
-edition2024/progen_1906_2711_remaining_01	run	p	exit-drop-on-going-lane	A	29	[29.1/34.0/47.0]x0	29.1/34.0
 edition2024/progen_1906_2711_remaining_01	run	p.a	cell-without-stroke	-	27	[29.1]	29.1
 edition2024/progen_1906_2711_remaining_01	run	p.a	cell-without-stroke	-	32	[29.1/34.1]	29.1/34.1
 edition2024/progen_1906_2711_remaining_01	run	p.a	cell-without-stroke	-	32	[29.1]	29.1
-edition2024/progen_1906_2711_remaining_01	run	p.a	exit-drop-on-going-lane	A	29	[29.1/34.0/47.0]x0	29.1/34.0
 edition2024/progen_1906_2711_remaining_01	run	p.b	cell-without-stroke	-	27	[29.1]	29.1
 edition2024/progen_1906_2711_remaining_01	run	p.b	cell-without-stroke	-	32	[29.1/34.1]	29.1/34.1
 edition2024/progen_1906_2711_remaining_01	run	p.b	cell-without-stroke	-	32	[29.1]	29.1
-edition2024/progen_1906_2711_remaining_01	run	p.b	exit-drop-on-going-lane	A	29	[29.1/34.0/47.0]x0	29.1/34.0
 edition2024/progen_1906_2711_remaining_01	run	s2	cell-without-stroke	-	27	[29.1]	29.1
 edition2024/progen_1906_2711_remaining_01	run	s2	cell-without-stroke	-	32	[29.1/34.1]	29.1/34.1
 edition2024/progen_1906_2711_remaining_01	run	s2	cell-without-stroke	-	32	[29.1]	29.1
-edition2024/progen_1906_2711_remaining_01	run	s2	exit-drop-on-going-lane	A	29	[29.1/34.0/47.0]x0	29.1/34.0
 edition2024/progen_1906_2711_remaining_01	run	v	cell-without-stroke	-	27	[29.1]	29.1
 edition2024/progen_1906_2711_remaining_01	run	v	cell-without-stroke	-	28	[29.1/34.0/47.1]	29.1/34.0/47.1
 edition2024/progen_1906_2711_remaining_01	run	v	cell-without-stroke	-	30	[29.1/34.0/47.1]	29.1/34.0/47.1
@@ -1027,9 +931,6 @@ edition2024/progen_1906_2711_remaining_03	run	o	cell-without-stroke	-	2	[6.1]	6.
 edition2024/progen_1906_2711_remaining_03	run	o	cell-without-stroke	-	3	[]	
 edition2024/progen_1906_2711_remaining_03	run	v	cell-without-stroke	-	2	[6.1]	6.1
 edition2024/progen_1906_2711_remaining_03	run	v	cell-without-stroke	-	3	[]	
-edition2024/progen_1906_2711_remaining_05	run	b	exit-drop-on-going-lane	A	13	[62.0]x1	
-edition2024/progen_1906_2711_remaining_05	run	o	exit-end-on-going-lane	A	13	[62.0]x1	
-edition2024/progen_1906_2711_remaining_05	run	s	exit-drop-on-going-lane	A	13	[62.0]x1	
 edition2024/progen_1906_closure_branch	run	c	cell-without-stroke	-	9	[14.1]	14.1
 edition2024/progen_1906_closure_branch	run	consume	cell-without-stroke	-	9	[14.1]	14.1
 edition2024/progen_1906_closure_branch	run	n	cell-without-stroke	-	6	[14.0]	
@@ -1043,13 +944,10 @@ edition2024/progen_1906_restored_closure	run	c	cell-without-stroke	-	6	[17.1]	17
 edition2024/progen_1906_restored_closure	run	c	cell-without-stroke	-	9	[34.1]	34.1
 edition2024/progen_1906_review_iterator_break	run	e	cell-without-stroke	-	7	[8.0/64.1/25.1]	25.1
 edition2024/progen_1906_review_iterator_break	run	o	cell-without-stroke	-	7	[8.0/64.1/25.1]	8.0/25.1
-edition2024/progen_1906_review_payload_entry	run	o	exit-end-on-going-lane	A	2	[8.0/15.0]x0	
-edition2024/progen_1906_review_payload_entry	run	o.0	exit-end-on-going-lane	A	2	[8.0/15.0]x0	
 edition2024/progen_1906_review_payload_entry	run	o.1	exit-end-on-going-lane	A	2	[8.0/15.0]x0	
 edition2024/progen_1967_6607_let_chain_projected_release	run	m	cell-without-stroke	-	10	[27.1]	27.1
 edition2024/progen_1967_6607_let_chain_projected_release	run	o	cell-without-stroke	-	10	[27.1]	27.1
 edition2024/progen_1968_6607_conditional_shared_end_before_move	main	s	cell-without-stroke	-	12	[49.1]	49.1
-edition2024/progen_1968_6607_conditional_shared_end_before_move	main	v	exit-drop-on-going-lane	A	11	[49.0]x0	
 edition2024/progen_1968_6607_conditional_shared_end_before_move	main	x	cell-without-stroke	-	10	[49.0]	49.0
 edition2024/progen_1968_6607_conditional_shared_end_before_move	main	x	cell-without-stroke	-	12	[49.1]	49.1
 edition2024/progen_1968_6607_field_release_on_sibling_leg	main	h	cell-without-stroke	-	16	[32.1]	32.1
@@ -1079,7 +977,6 @@ edition2024/progen_6607_field_release_with_return	run	h	cell-without-stroke	-	15
 edition2024/progen_6607_field_release_with_return	run	h.r	cell-without-stroke	-	10	[20.1]	20.1
 edition2024/progen_6607_field_release_with_return	run	s	cell-without-stroke	-	10	[20.1]	20.1
 edition2024/progen_6607_field_release_with_return	run	s	cell-without-stroke	-	15	[20.1]	20.1
-edition2024/progen_6607_field_release_with_return	run	t	exit-drop-on-going-lane	A	12	[20.1/75.0]x0	20.1
 edition2024/rv3_1907_shared_row_reservation	run	c	cell-without-stroke	-	1	[]	
 edition2024/rv3_1907_shared_row_reservation	run	c	cell-without-stroke	-	24	[210.1]	210.1
 edition2024/rv3_1907_shared_row_reservation	run	c	cell-without-stroke	-	37	[210.1]	210.1
@@ -1133,7 +1030,6 @@ edition2024/rv3_1955_08	main	r	cell-without-stroke	-	15	[35.0]	35.0
 edition2024/rv3_1955_09	main	v	cell-without-stroke	-	21	[60.0/70.1]	60.0/70.1
 edition2024/rv3_1955_09	main	v	cell-without-stroke	-	23	[60.0/70.1]	60.0/70.1
 edition2024/rv3_1955_09	main	v	cell-without-stroke	-	24	[60.1]	60.1
-edition2024/rv3_1955_09	main	v	exit-drop-on-going-lane	A	17	[47.0]x0	
 edition2024/rv3_1955_13	run	s	cell-without-stroke	A	15	[32.1/44.0]	32.1/44.0
 edition2024/rv3_1955_13	run	s	exit-end-off-lane	A	15	[32.1/44.0]x0	32.1/44.0
 edition2024/rv3_1955_13	run	s2	cell-without-stroke	-	16	[32.1/72.1]	32.1/72.1
@@ -1234,11 +1130,8 @@ edition2024/rv3_1969_00001	run	s3	cell-without-stroke	-	1	[]
 edition2024/rv3_1969_00001	run	s3	cell-without-stroke	-	35	[145.1]	145.1
 edition2024/rv3_1969_00008	main	r	cell-without-stroke	-	19	[78.0]	78.0
 edition2024/rv3_1969_00008	main	s	cell-without-stroke	-	23	[78.0/86.1]	78.0/86.1
-edition2024/rv3_1969_00008	main	s	exit-drop-on-going-lane	A	22	[78.0/86.0/101.0]x0	78.0/86.0
 edition2024/rv3_1969_00008	main	s2	cell-without-stroke	-	23	[78.0/86.1]	78.0/86.1
-edition2024/rv3_1969_00008	main	s2	exit-drop-on-going-lane	A	22	[78.0/86.0/101.0]x0	78.0/86.0
 edition2024/rv3_1969_00008	main	v	cell-without-stroke	-	23	[78.0/86.1]	78.0/86.1
-edition2024/rv3_1969_00008	main	v	exit-drop-on-going-lane	A	22	[78.0/86.0/101.0]x0	78.0/86.0
 edition2024/rv3_1969_00011	run	m	cell-without-stroke	-	19	[143.1]	143.1
 edition2024/rv3_1969_00011	run	s2	cell-without-stroke	-	19	[143.1]	143.1
 edition2024/rv3_1969_00011	run	v	cell-without-stroke	-	19	[143.1]	143.1
@@ -1250,13 +1143,9 @@ edition2024/rv3_1969_00108	run	s2	cell-without-stroke	-	28	[171.1]	171.1
 edition2024/rv3_1969_00108	run	s2	stroke-without-cell	-	28	[]	
 edition2024/rv3_1969_00108	run	v	cell-without-stroke	-	19	[128.1]	128.1
 edition2024/rv3_1969_00108	run	v	cell-without-stroke	-	22	[128.1]	128.1
-edition2024/rv3_1969_00113	run	e	exit-drop-on-going-lane	A	11	[154.1/44.0]x0	
-edition2024/rv3_1969_00113	run	o	exit-drop-on-going-lane	A	36	[277.0]x3	
-edition2024/rv3_1969_00113	run	s2	exit-drop-on-going-lane	A	36	[277.0]x3	
 edition2024/rv3_1969_00113	run	s4	stroke-without-cell	-	30	[]	
 edition2024/rv3_1969_00272	run	b	cell-without-stroke	-	31	[196.1]	196.1
 edition2024/rv3_1969_00272	run	b	cell-without-stroke	-	39	[196.1]	196.1
-edition2024/rv3_1969_00272	run	b	exit-drop-on-going-lane	A	46	[365.0]x1	
 edition2024/rv3_1969_00272	run	b2	cell-without-stroke	-	31	[196.1]	196.1
 edition2024/rv3_1969_00272	run	b2	cell-without-stroke	-	39	[196.1]	196.1
 edition2024/rv3_1969_00272	run	m2	cell-without-stroke	-	28	[196.0]	196.0
@@ -1264,12 +1153,8 @@ edition2024/rv3_1969_00272	run	m2	cell-without-stroke	-	31	[196.1]	196.1
 edition2024/rv3_1969_00272	run	s	cell-without-stroke	-	23	[40.1]	40.1
 edition2024/rv3_1969_00272	run	s	cell-without-stroke	-	31	[196.1]	196.1
 edition2024/rv3_1969_00272	run	s	cell-without-stroke	-	39	[196.1]	196.1
-edition2024/rv3_1969_00272	run	s	exit-drop-on-going-lane	A	46	[365.0]x1	
 edition2024/rv3_1969_00272	run	s2	cell-without-stroke	-	31	[196.1]	196.1
 edition2024/rv3_1969_00272	run	s2	cell-without-stroke	-	39	[196.1]	196.1
-edition2024/rv3_1969_00272	run	s2	exit-drop-on-going-lane	A	46	[365.0]x1	
-edition2024/rv3_1969_00272	run	s3	exit-drop-on-going-lane	A	46	[365.0]x1	
-edition2024/rv3_1969_00272	run	s5	exit-drop-on-going-lane	A	46	[365.0]x1	
 edition2024/rv3_1969_00283	run	flag	cell-without-stroke	-	59	[153.1]	153.1
 edition2024/rv3_1969_00283	run	h	cell-without-stroke	-	52	[153.0/199.1]	199.1
 edition2024/rv3_1969_00283	run	h	cell-without-stroke	-	58	[153.0/199.1]	199.1
@@ -1411,30 +1296,25 @@ else_if_chain	main	s	cell-without-stroke	-	15	[15.1]	15.1
 else_if_chain_in_left_arm_1539	closure_in_last_else	o	cell-without-stroke	-	56	[23.0/33.1]	23.0/33.1
 else_if_chain_in_left_arm_1539	closure_in_last_else	o	cell-without-stroke	-	60	[23.0/33.1]	23.0/33.1
 else_if_chain_in_left_arm_1539	closure_in_last_else	o	cell-without-stroke	-	61	[23.1]	23.1
-else_if_chain_in_left_arm_1539	closure_in_last_else	o	exit-drop-on-going-lane	A	58	[23.0/33.1/40.1/49.0]x0	23.0/33.1/40.1
 else_if_chain_in_left_arm_1539	closure_in_last_else	s	cell-without-stroke	-	56	[23.0/33.1]	23.0/33.1
 else_if_chain_in_left_arm_1539	closure_in_last_else	s	cell-without-stroke	-	60	[23.0/33.1]	23.0/33.1
 else_if_chain_in_left_arm_1539	closure_in_last_else	s	cell-without-stroke	-	61	[23.1]	23.1
-else_if_chain_in_left_arm_1539	closure_in_last_else	s	exit-drop-on-going-lane	A	58	[23.0/33.1/40.1/49.0]x0	23.0/33.1/40.1
 else_if_chain_in_left_arm_1539	in_if_let	_x	cell-without-stroke	-	38	[15.0/23.1]	23.1
 else_if_chain_in_left_arm_1539	in_if_let	_x	cell-without-stroke	-	42	[15.0/23.1]	23.1
 else_if_chain_in_left_arm_1539	in_if_let	d	cell-without-stroke	-	38	[15.0/23.1]	15.0/23.1
 else_if_chain_in_left_arm_1539	in_if_let	d	cell-without-stroke	-	42	[15.0/23.1]	15.0/23.1
 else_if_chain_in_left_arm_1539	in_if_let	s	cell-without-stroke	-	38	[15.0/23.1]	15.0/23.1
 else_if_chain_in_left_arm_1539	in_if_let	s	cell-without-stroke	-	42	[15.0/23.1]	15.0/23.1
-else_if_chain_in_left_arm_1539	in_if_let	s	exit-drop-on-going-lane	A	40	[15.0/23.1/28.1/35.0]x0	15.0/23.1/28.1
 else_if_chain_in_left_arm_1539	in_match	d	cell-without-stroke	-	24	[15.0/23.1]	15.0/23.1
 else_if_chain_in_left_arm_1539	in_match	d	cell-without-stroke	-	28	[15.0/23.1]	15.0/23.1
 else_if_chain_in_left_arm_1539	in_match	s	cell-without-stroke	-	24	[15.0/23.1]	15.0/23.1
 else_if_chain_in_left_arm_1539	in_match	s	cell-without-stroke	-	28	[15.0/23.1]	15.0/23.1
-else_if_chain_in_left_arm_1539	in_match	s	exit-drop-on-going-lane	A	26	[15.0/23.1/28.1/35.0]x0	15.0/23.1/28.1
 else_if_chain_in_left_arm_1539	run	d	cell-without-stroke	-	12	[15.0/19.1]	15.0/19.1
 else_if_chain_in_left_arm_1539	run	d	cell-without-stroke	-	16	[15.0/19.1]	15.0/19.1
 else_if_chain_in_left_arm_1539	run	d	cell-without-stroke	-	17	[15.1]	15.1
 else_if_chain_in_left_arm_1539	run	s	cell-without-stroke	-	12	[15.0/19.1]	15.0/19.1
 else_if_chain_in_left_arm_1539	run	s	cell-without-stroke	-	16	[15.0/19.1]	15.0/19.1
 else_if_chain_in_left_arm_1539	run	s	cell-without-stroke	-	17	[15.1]	15.1
-else_if_chain_in_left_arm_1539	run	s	exit-drop-on-going-lane	A	14	[15.0/19.1/24.1/31.0]x0	15.0/19.1/24.1
 else_if_condition_row_1380	in_arm	e	cell-without-stroke	-	43	[16.1]	16.1
 else_if_condition_row_1380	three_level	e	cell-without-stroke	-	29	[16.1]	16.1
 else_if_condition_row_1380	three_level	e	cell-without-stroke	-	32	[16.1]	16.1
@@ -1488,17 +1368,10 @@ exit_after_nested_reinit_1135	next	f	cell-without-stroke	-	78	[119.1/27.1]	27.1
 exit_after_nested_reinit_1135	next	f	cell-without-stroke	A	75	[119.1/27.0/37.0/37.1]x0	27.0/37.0
 exit_after_nested_reinit_1135	next	f	cell-without-stroke	A	76	[119.1/27.0/37.0/37.1]x0	27.0/37.0
 exit_after_nested_reinit_1135	panics	b	cell-without-stroke	-	29	[15.1]	15.1
-exit_arm_binding_nested_return	plain	a	exit-drop-on-going-lane	A	8	[15.0/24.0]x0	
-exit_arm_binding_nested_return	plain	t	exit-drop-on-going-lane	A	8	[15.0/24.0]x0	15.0
 exit_arm_binding_nested_return	plain	x	exit-end-on-going-lane	A	8	[15.0/24.0]x0	15.0
 exit_borrowed_owner_panic	g	t	cell-without-stroke	-	9	[13.0]	13.0
-exit_branch_local_moved	f	t	exit-drop-on-going-lane	A	10	[13.0]x0	
 exit_branch_local_panic	f	s	cell-without-stroke	-	12	[13.0]	13.0
-exit_break_continue_drops	main	b	exit-drop-on-going-lane	A	16	[61.0]x0	
-exit_break_continue_drops	main	c	exit-drop-on-going-lane	A	16	[61.0]x0	
 exit_break_continue_drops	main	c	exit-drop-on-going-lane	A	17	[61.1]x1	
-exit_continue_in_match	main	(temporary)	exit-end-on-going-lane	C	20	[25.1]x0	
-exit_continue_in_match	main	guess	exit-drop-on-going-lane	A	20	[25.1]x0	
 exit_if_let_local_break	f	n	cell-without-stroke	-	13	[54.1/20.1]	20.1
 exit_if_let_local_break	f	o	cell-without-stroke	-	13	[54.1/20.1]	20.1
 exit_if_let_local_break	g	o	cell-without-stroke	-	29	[75.1]	
@@ -1507,16 +1380,9 @@ exit_if_let_no_else_return	first	opt	cell-without-stroke	-	10	[13.1]	13.1
 exit_if_let_no_else_return	first	t	cell-without-stroke	-	10	[13.1]	13.1
 exit_if_let_scrutinee_move_return	first	(temporary)	cell-without-stroke	C	10	[13.1]	13.1
 exit_if_let_scrutinee_move_return	first	(temporary)	cell-without-stroke	C	8	[]	
-exit_if_let_scrutinee_move_return	first	t	exit-drop-on-going-lane	A	9	[13.0]x0	
-exit_if_no_else_break	main	u	exit-drop-on-going-lane	A	12	[46.0]x1	
-exit_if_no_else_break	main	u	exit-drop-on-going-lane	A	9	[36.0]x0	
 exit_if_no_else_nested	check	t	cell-without-stroke	-	13	[24.1]	24.1
-exit_if_no_else_nested	check	t	exit-drop-on-going-lane	A	10	[24.0/28.0]x0	24.0
 exit_if_no_else_nested	check	u	cell-without-stroke	-	13	[24.1]	24.1
-exit_if_no_else_nested	check	u	exit-drop-on-going-lane	A	10	[24.0/28.0]x0	24.0
-exit_if_no_else_one_line	pick	t	exit-drop-on-going-lane	A	8	[13.0]x0	
 exit_if_no_else_panic	main	v	cell-without-stroke	-	9	[26.1]	26.1
-exit_if_no_else_return	pick	t	exit-drop-on-going-lane	A	9	[15.0]x0	
 exit_loop_body_temporary	h	(temporary)	cell-without-stroke	C	14	[8.0/37.1]	
 exit_loop_body_temporary	h	(temporary)	exit-end-off-lane	C	14	[8.0/37.1]x1	
 exit_maybe_init_1436	at_panic	s	cell-without-stroke	-	60	[66.1]	66.1
@@ -1525,11 +1391,9 @@ exit_maybe_init_1436	at_return	s	stroke-without-cell	-	18	[]
 exit_maybe_init_1436	at_try	s	cell-without-stroke	A	31	[65.0]	65.0
 exit_maybe_init_1436	at_try	s	cell-without-stroke	A	31	[65.0]x0	65.0
 exit_maybe_init_1436	at_try	s	stroke-without-cell	-	30	[]	
-exit_maybe_init_1436	every_branch	s	exit-drop-on-going-lane	A	101	[37.0]x0	
 exit_maybe_init_1436	every_branch	s	stroke-without-cell	-	99	[]	
 exit_maybe_init_1436	in_loop	s	stroke-without-cell	-	41	[122.1]	
 exit_maybe_init_1436	temp_break	(temporary 2)	cell-without-stroke	C	121	[106.1/88.1]	88.1
-exit_maybe_init_1436	temp_try	(temporary)	exit-end-on-going-lane	C	110	[75.0]x0	
 exit_maybe_init_1436	temp_try	s	cell-without-stroke	A	110	[75.0]	75.0
 exit_maybe_init_1436	temp_try	s	exit-end-off-lane	A	110	[75.0]x0	75.0
 exit_maybe_init_1436	whole_struct	p	stroke-without-cell	-	86	[]	
@@ -1548,7 +1412,6 @@ exit_maybe_moved_1194	at_try	t	cell-without-stroke	A	25	[28.0]	28.0
 exit_maybe_moved_1194	at_try	t	exit-end-off-lane	A	25	[28.0]x0	28.0
 exit_maybe_moved_1194	in_arm	a	cell-without-stroke	-	82	[15.1]	15.1
 exit_maybe_moved_1194	let_else	b	cell-without-stroke	-	97	[20.1]	20.1
-exit_maybe_moved_1194	let_else	b	exit-drop-on-going-lane	A	99	[35.0]x0	
 exit_maybe_moved_1194	maybe_init	c2	cell-without-stroke	-	48	[21.1]	21.1
 exit_maybe_moved_1194	try_plain	u	cell-without-stroke	-	34	[13.1]	13.1
 exit_maybe_moved_1194	try_plain	u	cell-without-stroke	A	35	[26.0]	26.0
@@ -1556,12 +1419,6 @@ exit_maybe_moved_1194	try_plain	u	exit-end-off-lane	A	35	[26.0]x0	26.0
 exit_outer_borrow_loop	brk	r	cell-without-stroke	-	9	[77.1/35.0]	35.0
 exit_outer_borrow_loop	cont	q	cell-without-stroke	A	24	[77.1/35.0]	35.0
 exit_outer_borrow_unused	early	r	cell-without-stroke	-	7	[19.0]	19.0
-exit_path_dependent_drops	g	m	exit-drop-on-going-lane	A	41	[38.0]x0	
-exit_return_borrowed_value	first_len	t	exit-drop-on-going-lane	A	8	[15.0]x0	
-exit_return_in_let_if	f	t	exit-drop-on-going-lane	A	11	[16.0/20.0]x0	16.0
-exit_temporary_drops	f	s	exit-drop-on-going-lane	A	22	[21.0]x0	
-exit_temporary_drops	g	(temporary)	exit-end-on-going-lane	C	31	[5.1]x0	
-exit_temporary_drops	g	s	exit-drop-on-going-lane	A	31	[5.1]x0	
 exit_unreachable_else	check	s	cell-without-stroke	-	14	[15.0]	15.0
 exit_unreachable_else	check	t	cell-without-stroke	-	14	[15.0]	15.0
 ext_temp_in_some_or_array_1357	mutable	(temporary)	cell-without-stroke	C	31	[13.1]	13.1
@@ -1672,24 +1529,10 @@ for_break_borrow_end	first_long	u	cell-without-stroke	-	43	[72.1/48.1]	48.1
 for_break_borrow_end	main	v	cell-without-stroke	-	11	[109.1/89.1]	89.1
 for_break_borrow_end	main	v	cell-without-stroke	-	17	[192.1/174.1]	174.1
 for_break_borrow_end	main	v	cell-without-stroke	-	23	[279.1]	
-for_break_drops	find	copy	exit-drop-on-going-lane	A	7	[91.1/30.0]x0	
-for_break_drops	find	w	exit-drop-on-going-lane	A	7	[91.1/30.0]x0	
 for_copy_elems_1372	main	y	cell-without-stroke	-	17	[95.1/38.1]	38.1
 for_head_temp_in_arm_1535	in_if	d	cell-without-stroke	-	10	[28.1]	28.1
 for_head_temp_in_arm_1535	in_if	v	cell-without-stroke	-	10	[28.1]	28.1
 for_head_temp_in_arm_1535	in_let_if	x	stroke-without-cell	-	35	[]	
-for_head_temp_in_arm_1535	in_match	(temporary)	exit-end-on-going-lane	C	18	[28.0/66.1/48.0]x0	
-for_iterator_break_outer	first_x	(temporary)	exit-end-on-going-lane	C	20	[112.1/51.0]x0	
-for_iterator_break_outer	first_x	s	exit-drop-on-going-lane	A	20	[112.1/51.0]x0	
-for_iterator_break_outer	main	s	exit-drop-on-going-lane	A	6	[174.1/156.1/95.0]x0	
-for_iterator_continue_outer	inner_continue	s	exit-drop-on-going-lane	A	36	[150.1/132.1/71.0]x0	
-for_iterator_continue_outer	main	(temporary 2)	exit-end-on-going-lane	C	6	[174.1/156.1/95.0]x0	
-for_iterator_continue_outer	main	s	exit-drop-on-going-lane	A	6	[174.1/156.1/95.0]x0	
-for_iterator_continue_outer	named	(temporary)	exit-end-on-going-lane	C	22	[6.0/125.1/64.0]x0	
-for_iterator_continue_outer	named	s	exit-drop-on-going-lane	A	22	[6.0/125.1/64.0]x0	
-for_iterator_drop	first_long	(temporary)	exit-end-on-going-lane	C	31	[90.1/23.0]x0	
-for_iterator_try_panic	total	(temporary)	exit-end-on-going-lane	C	9	[68.1/30.0]x0	
-for_iterator_try_panic	total	w	exit-drop-on-going-lane	A	9	[68.1/30.0]x0	
 fork_release_marks_1884	handoff	r	cell-without-stroke	-	32	[18.1]	18.1
 fork_write_ends_1884	replace_or_reborrow	original	cell-without-stroke	-	9	[22.1]	22.1
 fubatch1_loop_exit_lines	loop_keep	i	cell-without-stroke	-	26	[34.1]	34.1
@@ -1705,18 +1548,11 @@ fubatch2_if_false_skipped_path	main	r	cell-without-stroke	-	6	[17.1]
 fx3_followups	or_chain	s	cell-without-stroke	-	8	[21.1]	21.1
 fx5_loop_phrases	main	o	cell-without-stroke	-	10	[110.1]	110.1
 fx5_try_in_heads	f	t	cell-without-stroke	-	8	[15.1]	15.1
-geometry_1907/rv3_1907_1127_04_arrow_along_leg	run	o	exit-drop-on-going-lane	A	5	[17.0/26.0]x0	17.0
-geometry_1907/rv3_1907_1127_04_arrow_along_leg	run	s	exit-drop-on-going-lane	A	5	[17.0/26.0]x0	17.0
-geometry_1907/rv3_1907_1127_04_arrow_along_leg	run	v	exit-drop-on-going-lane	A	5	[17.0/26.0]x0	17.0
 geometry_1907/rv3_1907_1127_05_line_through_fork	main	o	cell-without-stroke	-	5	[30.1]	30.1
 geometry_1907/rv3_1907_1127_05_line_through_fork	main	s	cell-without-stroke	-	5	[30.1]	30.1
 geometry_1907/rv3_1907_1127_09_arrow_along_leg	run	o	cell-without-stroke	-	6	[4.1]	4.1
 geometry_1907/rv3_1907_1127_10_arrow_along_leg	run	o	cell-without-stroke	-	4	[22.1]	22.1
 geometry_1907/rv3_1907_1127_10_arrow_along_leg	run	s	cell-without-stroke	-	4	[22.1]	22.1
-geometry_1907/rv3_1907_1127_11_arrow_along_leg	main	b	exit-drop-on-going-lane	A	12	[55.1/107.0]x0	55.1
-geometry_1907/rv3_1907_1127_11_arrow_along_leg	main	o	exit-end-on-going-lane	A	12	[55.1/107.0]x0	55.1
-geometry_1907/rv3_1907_1127_11_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	12	[55.1/107.0]x0	55.1
-geometry_1907/rv3_1907_1127_11_arrow_along_leg	main	s3	exit-drop-on-going-lane	A	12	[55.1/107.0]x0	55.1
 geometry_1907/rv3_1907_1127_12_arrow_along_leg	main	v	cell-without-stroke	-	9	[14.0/31.1]	14.0/31.1
 geometry_1907/rv3_1907_1127_16_line_starts_nowhere	run	r	cell-without-stroke	-	15	[45.0]	45.0
 geometry_1907/rv3_1907_1127_16_line_starts_nowhere	run	s2	cell-without-stroke	A	16	[45.0/59.0]	59.0
@@ -1725,25 +1561,19 @@ geometry_1907/rv3_1907_1127_16_line_starts_nowhere	run	s3	cell-without-stroke	A	
 geometry_1907/rv3_1907_1127_16_line_starts_nowhere	run	s3	exit-end-off-lane	A	16	[45.0/59.0]x1	59.0
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	b	cell-without-stroke	-	14	[55.0/63.1]	55.0/63.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	b	cell-without-stroke	-	17	[55.0/63.1]	55.0/63.1
-geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	b	exit-drop-on-going-lane	A	16	[55.0/63.1/70.1/79.0]x0	55.0/63.1/70.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p	cell-without-stroke	-	14	[55.0/63.1]	55.0/63.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p	cell-without-stroke	-	17	[55.0/63.1]	55.0/63.1
-geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p	exit-drop-on-going-lane	A	16	[55.0/63.1/70.1/79.0]x0	55.0/63.1/70.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p.a	cell-without-stroke	-	14	[55.0/63.1]	55.0/63.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p.a	cell-without-stroke	-	17	[55.0/63.1]	55.0/63.1
-geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p.a	exit-drop-on-going-lane	A	16	[55.0/63.1/70.1/79.0]x0	55.0/63.1/70.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p.b	cell-without-stroke	-	14	[55.0/63.1]	55.0/63.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p.b	cell-without-stroke	-	17	[55.0/63.1]	55.0/63.1
-geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	p.b	exit-drop-on-going-lane	A	16	[55.0/63.1/70.1/79.0]x0	55.0/63.1/70.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	r	cell-without-stroke	-	13	[55.0/63.0]	55.0/63.0
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	r	cell-without-stroke	-	14	[55.0/63.1]	55.0/63.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	r	cell-without-stroke	-	18	[55.1]	55.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	s	cell-without-stroke	-	14	[55.0/63.1]	55.0/63.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	s	cell-without-stroke	-	17	[55.0/63.1]	55.0/63.1
-geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	s	exit-drop-on-going-lane	A	16	[55.0/63.1/70.1/79.0]x0	55.0/63.1/70.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	s2	cell-without-stroke	-	14	[55.0/63.1]	55.0/63.1
 geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	s2	cell-without-stroke	-	17	[55.0/63.1]	55.0/63.1
-geometry_1907/rv3_1907_1127_18_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	16	[55.0/63.1/70.1/79.0]x0	55.0/63.1/70.1
 geometry_1907/rv3_1907_1127_19_arrow_along_leg	main	m	cell-without-stroke	-	11	[50.1/69.1]	50.1/69.1
 geometry_1907/rv3_1907_1127_19_arrow_along_leg	main	m	cell-without-stroke	-	7	[50.0]	50.0
 geometry_1907/rv3_1907_1127_19_arrow_along_leg	main	m	cell-without-stroke	-	9	[50.1]	50.1
@@ -1755,10 +1585,8 @@ geometry_1907/rv3_1907_1127_21_arrow_along_leg	run	o	cell-without-stroke	-	20	[2
 geometry_1907/rv3_1907_1127_21_arrow_along_leg	run	o	cell-without-stroke	-	20	[20.1]	20.1
 geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	o	cell-without-stroke	-	11	[21.0/36.1]	21.0/36.1
 geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	o	cell-without-stroke	-	17	[21.0/36.1]	21.0/36.1
-geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	o	exit-drop-on-going-lane	A	14	[21.0/36.1/43.1/52.0]x0	21.0/36.1/43.1
 geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	s2	cell-without-stroke	-	11	[21.0/36.1]	21.0/36.1
 geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	s2	cell-without-stroke	-	17	[21.0/36.1]	21.0/36.1
-geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	14	[21.0/36.1/43.1/52.0]x0	21.0/36.1/43.1
 geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	x6	cell-without-stroke	-	10	[21.0/36.0]	36.0
 geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	x6	cell-without-stroke	-	11	[21.0/36.1/43.0]	36.1/43.0
 geometry_1907/rv3_1907_1127_22_arrow_along_leg	main	x6	cell-without-stroke	-	11	[21.0/36.1]	36.1
@@ -1788,19 +1616,15 @@ geometry_1907/rv3_1907_1127_28_arrow_along_leg	run	o	cell-without-stroke	-	3	[13
 geometry_1907/rv3_1907_1127_28_arrow_along_leg	run	s2	cell-without-stroke	-	3	[13.1]	13.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p	cell-without-stroke	-	13	[82.1]	82.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p	cell-without-stroke	-	16	[82.1]	82.1
-geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p	exit-drop-on-going-lane	A	15	[82.1/96.1/107.0]x0	82.1/96.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p.a	cell-without-stroke	-	13	[82.1]	82.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p.a	cell-without-stroke	-	16	[82.1]	82.1
-geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p.a	exit-drop-on-going-lane	A	15	[82.1/96.1/107.0]x0	82.1/96.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p.b	cell-without-stroke	-	13	[82.1]	82.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p.b	cell-without-stroke	-	16	[82.1]	82.1
-geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	p.b	exit-drop-on-going-lane	A	15	[82.1/96.1/107.0]x0	82.1/96.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	r	cell-without-stroke	-	11	[82.0]	82.0
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	r	cell-without-stroke	-	13	[82.1/96.0]	82.1/96.0
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	r	cell-without-stroke	-	13	[82.1]	82.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	s2	cell-without-stroke	-	13	[82.1]	82.1
 geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	s2	cell-without-stroke	-	16	[82.1]	82.1
-geometry_1907/rv3_1907_1127_29_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	15	[82.1/96.1/107.0]x0	82.1/96.1
 geometry_1907/rv3_1907_1127_30_arrow_along_leg	run	s2	cell-without-stroke	-	1	[]	
 geometry_1907/rv3_1907_1127_30_arrow_along_leg	run	s2	cell-without-stroke	-	11	[13.0/42.1]	13.0/42.1
 geometry_1907/rv3_1907_1127_30_arrow_along_leg	run	s2	cell-without-stroke	-	12	[13.1]	13.1
@@ -1829,10 +1653,8 @@ geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	r2	cell-without-stroke	-	16	
 geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	s	cell-without-stroke	-	13	[41.1]	41.1
 geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	s	cell-without-stroke	-	19	[41.1/60.1/121.1]	41.1/60.1/121.1
 geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	s	cell-without-stroke	-	20	[41.1]	41.1
-geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	s	exit-drop-on-going-lane	A	15	[41.1/60.0/109.0]x0	41.1/60.0
 geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	s2	cell-without-stroke	-	13	[41.1]	41.1
 geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	s2	cell-without-stroke	-	20	[41.1]	41.1
-geometry_1907/rv3_1907_1127_34_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	15	[41.1/60.0/109.0]x0	41.1/60.0
 geometry_1907/rv3_1907_1127_35_arrow_along_leg	main	s	cell-without-stroke	-	12	[20.1]	20.1
 geometry_1907/rv3_1907_1127_35_arrow_along_leg	main	s	cell-without-stroke	-	16	[20.1]	20.1
 geometry_1907/rv3_1907_1127_35_arrow_along_leg	main	s3	cell-without-stroke	-	12	[20.1]	20.1
@@ -1848,33 +1670,23 @@ geometry_1907/rv3_1907_1127_36_arrow_along_leg	main	vr	cell-without-stroke	-	15	
 geometry_1907/rv3_1907_1127_36_arrow_along_leg	main	vr	cell-without-stroke	-	8	[46.1]	46.1
 geometry_1907/rv3_1907_1127_37_arrow_along_leg	main	s2	cell-without-stroke	-	12	[28.1]	28.1
 geometry_1907/rv3_1907_1127_37_arrow_along_leg	main	s2	cell-without-stroke	-	6	[28.1]	28.1
-geometry_1907/rv3_1907_1127_37_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	8	[28.1/37.0/45.0]x0	28.1/37.0
 geometry_1907/rv3_1907_1127_37_arrow_along_leg	main	v	cell-without-stroke	-	12	[28.1]	28.1
 geometry_1907/rv3_1907_1127_37_arrow_along_leg	main	v	cell-without-stroke	-	6	[28.1]	28.1
-geometry_1907/rv3_1907_1127_37_arrow_along_leg	main	v	exit-drop-on-going-lane	A	8	[28.1/37.0/45.0]x0	28.1/37.0
 geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	o	cell-without-stroke	-	11	[81.1]	81.1
 geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	o	cell-without-stroke	-	5	[81.1]	81.1
-geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	o	exit-end-on-going-lane	A	7	[81.1/90.0/97.0]x0	81.1/90.0
 geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	s	cell-without-stroke	-	11	[81.1]	81.1
 geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	s	cell-without-stroke	-	5	[81.1]	81.1
-geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	s	exit-drop-on-going-lane	A	7	[81.1/90.0/97.0]x0	81.1/90.0
 geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	vr	cell-without-stroke	-	11	[81.1]	81.1
 geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	vr	cell-without-stroke	-	5	[81.1]	81.1
-geometry_1907/rv3_1907_1127_38_arrow_along_leg	run	vr	exit-drop-on-going-lane	A	7	[81.1/90.0/97.0]x0	81.1/90.0
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	s	cell-without-stroke	-	13	[23.1]	23.1
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	s	cell-without-stroke	-	9	[23.1]	23.1
-geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	s	exit-drop-on-going-lane	A	10	[23.1/32.0/40.0]x0	23.1/32.0
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp	cell-without-stroke	-	13	[23.1]	23.1
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp	cell-without-stroke	-	9	[23.1]	23.1
-geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp	exit-drop-on-going-lane	A	10	[23.1/32.0/40.0]x0	23.1/32.0
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.0	cell-without-stroke	-	13	[23.1]	23.1
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.0	cell-without-stroke	-	9	[23.1]	23.1
-geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.0	exit-drop-on-going-lane	A	10	[23.1/32.0/40.0]x0	23.1/32.0
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.1	cell-without-stroke	-	13	[23.1]	23.1
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.1	cell-without-stroke	-	9	[23.1]	23.1
 geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.1	exit-end-on-going-lane	A	10	[23.1/32.0/40.0]x0	23.1/32.0
-geometry_1907/rv3_1907_1127_40_arrow_along_leg	main	b	exit-drop-on-going-lane	A	14	[34.1/63.0]x0	34.1
-geometry_1907/rv3_1907_1127_40_arrow_along_leg	main	s4	exit-drop-on-going-lane	A	14	[34.1/63.0]x0	34.1
 geometry_1907/rv3_1907_1127_40_arrow_along_leg	main	x5	cell-without-stroke	-	9	[34.0]	34.0
 geometry_1907/rv3_1907_1127_41_arrow_along_leg	main	s	cell-without-stroke	-	6	[37.1]	37.1
 geometry_1907/rv3_1907_1127_41_arrow_along_leg	main	s	cell-without-stroke	-	9	[37.1]	37.1
@@ -1882,8 +1694,6 @@ geometry_1907/rv3_1907_1127_41_arrow_along_leg	main	vr	cell-without-stroke	-	6	[
 geometry_1907/rv3_1907_1127_41_arrow_along_leg	main	vr	cell-without-stroke	-	9	[37.1]	37.1
 geometry_1907/rv3_1907_1127_42_arrow_along_leg	main	v	cell-without-stroke	-	1	[]	
 geometry_1907/rv3_1907_1127_42_arrow_along_leg	main	v	cell-without-stroke	-	12	[]	
-geometry_1907/rv3_1907_1127_48_line_through_fork	main	o	exit-drop-on-going-lane	A	11	[21.0/30.0]x0	21.0
-geometry_1907/rv3_1907_1127_48_line_through_fork	main	s	exit-drop-on-going-lane	A	11	[21.0/30.0]x0	21.0
 geometry_1907/rv3_1907_1127_55_outside_figure	main	o	cell-without-stroke	-	1	[31.2]	
 geometry_1907/rv3_1907_1127_55_outside_figure	main	v	cell-without-stroke	-	1	[31.2]	
 geometry_1907/rv3_1907_1127_55_outside_figure	main	v	cell-without-stroke	-	12	[]	
@@ -1893,46 +1703,32 @@ geometry_1907/rv3_1907_1127_55_outside_figure	main	x21	cell-without-stroke	-	15	
 geometry_1907/rv3_1907_1127_55_outside_figure	main	x21	cell-without-stroke	-	15	[31.2/52.1]	52.1
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	o	cell-without-stroke	-	4	[27.1]	27.1
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	o	cell-without-stroke	-	7	[27.1]	27.1
-geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	o	exit-drop-on-going-lane	A	5	[27.0/51.0]x0	27.0
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	s	cell-without-stroke	-	1	[]	
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	s	cell-without-stroke	-	4	[27.1]	27.1
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	s	cell-without-stroke	-	7	[27.1]	27.1
-geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	s	exit-drop-on-going-lane	A	5	[27.0/51.0]x0	27.0
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	v	cell-without-stroke	-	1	[]	
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	v	cell-without-stroke	-	4	[27.1]	27.1
 geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	v	cell-without-stroke	-	7	[27.1]	27.1
-geometry_1907/rv3_1907_2711_04_arrow_along_leg	run	v	exit-drop-on-going-lane	A	5	[27.0/51.0]x0	27.0
 geometry_1907/rv3_1907_2711_05_arrow_along_leg	run	o	cell-without-stroke	-	7	[46.1]	46.1
-geometry_1907/rv3_1907_2711_05_arrow_along_leg	run	o	exit-drop-on-going-lane	A	10	[46.1/71.0]x0	46.1
 geometry_1907/rv3_1907_2711_05_arrow_along_leg	run	s2	cell-without-stroke	-	7	[46.1]	46.1
-geometry_1907/rv3_1907_2711_05_arrow_along_leg	run	s2	exit-drop-on-going-lane	A	10	[46.1/71.0]x0	46.1
 geometry_1907/rv3_1907_2711_05_arrow_along_leg	run	s3	cell-without-stroke	-	7	[46.1]	46.1
-geometry_1907/rv3_1907_2711_05_arrow_along_leg	run	s3	exit-drop-on-going-lane	A	10	[46.1/71.0]x0	46.1
 geometry_1907/rv3_1907_2711_06_arrow_along_leg	run	b	cell-without-stroke	-	19	[39.1/57.1]	39.1/57.1
 geometry_1907/rv3_1907_2711_06_arrow_along_leg	run	m2	cell-without-stroke	-	16	[39.1]	39.1
 geometry_1907/rv3_1907_2711_06_arrow_along_leg	run	o	cell-without-stroke	-	19	[39.1/57.1]	39.1/57.1
 geometry_1907/rv3_1907_2711_06_arrow_along_leg	run	s	cell-without-stroke	-	19	[39.1/57.1]	39.1/57.1
 geometry_1907/rv3_1907_2711_06_arrow_along_leg	run	s	cell-without-stroke	-	20	[39.1/57.1]	39.1
 geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	o	cell-without-stroke	-	6	[]	
-geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	o	exit-end-on-going-lane	A	5	[24.0/46.0]x0	24.0
 geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	r	cell-without-stroke	-	1	[]	
 geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	r	cell-without-stroke	-	4	[24.0]	24.0
 geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	r	cell-without-stroke	-	6	[]	
 geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	s3	cell-without-stroke	-	1	[]	
 geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	s3	cell-without-stroke	-	6	[]	
-geometry_1907/rv3_1907_2711_07_arrow_along_leg	run	s3	exit-drop-on-going-lane	A	5	[24.0/46.0]x0	24.0
 geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s	cell-without-stroke	-	14	[29.1]	29.1
 geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s	cell-without-stroke	-	6	[29.1]	29.1
-geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s	exit-drop-on-going-lane	A	10	[29.1/38.0/55.0]x0	29.1/38.0
 geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s2	cell-without-stroke	-	14	[29.1]	29.1
 geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s2	cell-without-stroke	-	6	[29.1]	29.1
 geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s3	cell-without-stroke	-	14	[29.1]	29.1
 geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s3	cell-without-stroke	-	6	[29.1]	29.1
-geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s3	exit-drop-on-going-lane	A	10	[29.1/38.0/55.0]x0	29.1/38.0
-geometry_1907/rv3_1907_2711_08_arrow_along_leg	main	s4	exit-drop-on-going-lane	A	10	[29.1/38.0/55.0]x0	
-geometry_1907/rv3_1907_2711_11_line_through_fork	main	p	exit-drop-on-going-lane	A	27	[59.0]x0	
-geometry_1907/rv3_1907_2711_11_line_through_fork	main	p.a	exit-drop-on-going-lane	A	27	[59.0]x0	
-geometry_1907/rv3_1907_2711_11_line_through_fork	main	p.b	exit-drop-on-going-lane	A	27	[59.0]x0	
 geometry_1907/rv3_1907_2711_13_arrow_along_leg	main	b	cell-without-stroke	-	18	[28.1]	28.1
 geometry_1907/rv3_1907_2711_13_arrow_along_leg	main	b	cell-without-stroke	-	23	[28.1]	28.1
 geometry_1907/rv3_1907_2711_13_arrow_along_leg	main	s2	cell-without-stroke	-	13	[]	
@@ -1971,24 +1767,16 @@ geometry_1907/rv3_1907_2711_16_arrow_along_leg	run	o	cell-without-stroke	-	7	[8.
 geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	h	cell-without-stroke	-	19	[29.0]	29.0
 geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	h.n	cell-without-stroke	-	19	[29.0]	29.0
 geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	s	cell-without-stroke	-	19	[29.0]	29.0
-geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	s	exit-drop-on-going-lane	A	16	[29.0/37.0/55.0]x0	29.0/37.0
 geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	s2	cell-without-stroke	-	19	[29.0]	29.0
-geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	s2	exit-drop-on-going-lane	A	16	[29.0/37.0/55.0]x0	29.0/37.0
-geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	s4	exit-drop-on-going-lane	A	16	[29.0/37.0/55.0]x0	
 geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	v	cell-without-stroke	-	19	[29.0]	29.0
-geometry_1907/rv3_1907_2711_18_arrow_along_leg	run	v	exit-drop-on-going-lane	A	16	[29.0/37.0/55.0]x0	29.0/37.0
 geometry_1907/rv3_1907_2711_19_arrow_along_leg	main	v	cell-without-stroke	-	22	[32.0]	32.0
 geometry_1907/rv3_1907_2711_20_arrow_along_leg	run	o	cell-without-stroke	-	18	[49.1]	49.1
 geometry_1907/rv3_1907_2711_20_arrow_along_leg	run	s2	cell-without-stroke	-	18	[49.1]	49.1
 geometry_1907/rv3_1907_2711_20_arrow_along_leg	run	v	cell-without-stroke	-	18	[49.1]	49.1
 geometry_1907/rv3_1907_2711_21_arrow_along_leg	main	o	cell-without-stroke	-	12	[36.1]	36.1
 geometry_1907/rv3_1907_2711_21_arrow_along_leg	main	o	cell-without-stroke	-	16	[36.1]	36.1
-geometry_1907/rv3_1907_2711_21_arrow_along_leg	main	o	exit-drop-on-going-lane	A	9	[29.0]x0	
 geometry_1907/rv3_1907_2711_21_arrow_along_leg	main	x	cell-without-stroke	-	12	[36.1]	36.1
 geometry_1907/rv3_1907_2711_21_arrow_along_leg	main	x	cell-without-stroke	-	16	[36.1]	36.1
-geometry_1907/rv3_1907_2711_22_arrow_along_leg	run	o	exit-drop-on-going-lane	A	5	[17.1/30.0]x0	17.1
-geometry_1907/rv3_1907_2711_22_arrow_along_leg	run	s	exit-drop-on-going-lane	A	5	[17.1/30.0]x0	17.1
-geometry_1907/rv3_1907_2711_22_arrow_along_leg	run	s2	exit-drop-on-going-lane	A	5	[17.1/30.0]x0	17.1
 geometry_1907/rv3_1907_2711_23_arrow_along_leg	run	o	cell-without-stroke	-	14	[13.1]	13.1
 geometry_1907/rv3_1907_2711_23_arrow_along_leg	run	o	cell-without-stroke	-	7	[13.1]	13.1
 geometry_1907/rv3_1907_2711_23_arrow_along_leg	run	s2	cell-without-stroke	-	14	[13.1]	13.1
@@ -2004,16 +1792,12 @@ geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	r	cell-without-stroke	-	18	[
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	r	cell-without-stroke	-	25	[79.1]	79.1
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s	cell-without-stroke	-	25	[79.1]	79.1
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s	cell-without-stroke	-	33	[79.1]	79.1
-geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s	exit-drop-on-going-lane	A	26	[79.1/116.0/122.0]x0	79.1/116.0
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s2	cell-without-stroke	-	25	[79.1]	79.1
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s2	cell-without-stroke	-	33	[79.1]	79.1
-geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	26	[79.1/116.0/122.0]x0	79.1/116.0
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s3	cell-without-stroke	-	25	[79.1]	79.1
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s3	cell-without-stroke	-	33	[79.1]	79.1
-geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s3	exit-drop-on-going-lane	A	26	[79.1/116.0/122.0]x0	79.1/116.0
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s4	cell-without-stroke	-	25	[79.1]	79.1
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s4	cell-without-stroke	-	33	[79.1]	79.1
-geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s4	exit-drop-on-going-lane	A	26	[79.1/116.0/122.0]x0	79.1/116.0
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s5	cell-without-stroke	-	24	[79.0/94.1]	94.1
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	main	s5	stroke-without-cell	-	24	[79.0]	
 geometry_1907/rv3_1907_2711_25_arrow_along_leg	main	p	cell-without-stroke	-	26	[37.1]	37.1
@@ -2028,8 +1812,6 @@ geometry_1907/rv3_1907_2711_25_arrow_along_leg	main	tp.0	cell-without-stroke	-	2
 geometry_1907/rv3_1907_2711_25_arrow_along_leg	main	tp.0	cell-without-stroke	-	30	[37.1]	37.1
 geometry_1907/rv3_1907_2711_25_arrow_along_leg	main	tp.1	cell-without-stroke	-	26	[37.1]	37.1
 geometry_1907/rv3_1907_2711_25_arrow_along_leg	main	tp.1	cell-without-stroke	-	30	[37.1]	37.1
-geometry_1907/rv3_1907_2711_26_arrow_along_leg	run	s	exit-drop-on-going-lane	A	9	[13.1/31.0]x0	13.1
-geometry_1907/rv3_1907_2711_26_arrow_along_leg	run	v	exit-drop-on-going-lane	A	9	[13.1/31.0]x0	13.1
 geometry_1907/rv3_1907_2711_27_arrow_along_leg	run	s	cell-without-stroke	A	12	[19.0]	19.0
 geometry_1907/rv3_1907_2711_27_arrow_along_leg	run	s	exit-end-off-lane	A	12	[19.0]x0	19.0
 geometry_1907/rv3_1907_2711_27_arrow_along_leg	run	s4	cell-without-stroke	-	19	[45.1/68.1]	45.1/68.1
@@ -2041,22 +1823,17 @@ geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	r	cell-without-stroke	-	6	[4
 geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	r	cell-without-stroke	-	7	[48.1]	48.1
 geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	s2	cell-without-stroke	-	11	[48.1]	48.1
 geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	s2	cell-without-stroke	-	7	[48.1]	48.1
-geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	8	[48.1/57.0/63.0]x0	48.1/57.0
 geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	vr	cell-without-stroke	-	11	[48.1]	48.1
 geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	vr	cell-without-stroke	-	7	[48.1]	48.1
-geometry_1907/rv3_1907_2711_29_arrow_along_leg	main	vr	exit-drop-on-going-lane	A	8	[48.1/57.0/63.0]x0	48.1/57.0
 geometry_1907/rv3_1907_2711_30_arrow_along_leg	main	s	cell-without-stroke	-	15	[58.1]	58.1
 geometry_1907/rv3_1907_2711_30_arrow_along_leg	main	s	cell-without-stroke	-	8	[58.1]	58.1
-geometry_1907/rv3_1907_2711_30_arrow_along_leg	main	s	exit-drop-on-going-lane	A	13	[58.1/73.1/110.0]x0	58.1/73.1
 geometry_1907/rv3_1907_2711_30_arrow_along_leg	main	s2	cell-without-stroke	-	15	[58.1]	58.1
 geometry_1907/rv3_1907_2711_30_arrow_along_leg	main	s2	cell-without-stroke	-	8	[58.1]	58.1
-geometry_1907/rv3_1907_2711_30_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	13	[58.1/73.1/110.0]x0	58.1/73.1
 geometry_1907/rv3_1907_2711_31_arrow_along_leg	main	s2	cell-without-stroke	-	26	[88.1]	88.1
 geometry_1907/rv3_1907_2711_31_arrow_along_leg	main	s2	cell-without-stroke	-	29	[88.1]	88.1
 geometry_1907/rv3_1907_2711_31_arrow_along_leg	main	v	cell-without-stroke	-	26	[88.1]	88.1
 geometry_1907/rv3_1907_2711_31_arrow_along_leg	main	v	cell-without-stroke	-	29	[88.1]	88.1
 geometry_1907/rv3_1907_2711_32_arrow_along_leg	main	h.r	cell-without-stroke	-	18	[28.0]	28.0
-geometry_1907/rv3_1907_2711_32_arrow_along_leg	main	s2	exit-drop-on-going-lane	A	20	[28.0/45.0]x0	28.0
 geometry_1907/rv3_1907_2711_33_arrow_along_leg	run	s	cell-without-stroke	-	18	[19.1]	19.1
 geometry_1907/rv3_1907_2711_33_arrow_along_leg	run	s	cell-without-stroke	-	9	[19.0]	19.0
 geometry_1907/rv3_1907_2711_33_arrow_along_leg	run	s2	cell-without-stroke	-	18	[19.1]	19.1
@@ -2122,15 +1899,8 @@ holder_scrutinee_1447	option_of_next	o	cell-without-stroke	-	48	[42.1]	42.1
 holder_scrutinee_1447	option_of_next	v	cell-without-stroke	-	48	[42.1]	42.1
 holder_tuple_literal_1459	if_let	c	cell-without-stroke	-	23	[33.1]	33.1
 holder_tuple_literal_1459	if_let	d	cell-without-stroke	-	23	[33.1]	33.1
-holder_tuple_literal_1459	mutable	h	exit-drop-on-going-lane	A	44	[36.0]x0	
-holder_tuple_literal_1459	mutable	k	exit-drop-on-going-lane	A	44	[36.0]x0	
-holder_tuple_literal_1459	ok_assigned	e	exit-drop-on-going-lane	A	34	[97.0]x0	
-holder_tuple_literal_1459	ok_assigned	g	exit-drop-on-going-lane	A	34	[97.0]x0	
 holds_all_literal_arg	main	s	cell-without-stroke	-	7	[33.1]	33.1
 holds_all_literal_arg	main	t	cell-without-stroke	-	7	[33.1]	33.1
-identity_cleanup_places	nested_empty	pair	exit-drop-on-going-lane	A	19	[21.0]x0	
-identity_cleanup_places	nested_empty	pair.0	exit-drop-on-going-lane	A	19	[21.0]x0	
-identity_cleanup_places	nested_empty	pair.1	exit-drop-on-going-lane	A	19	[21.0]x0	
 if_arm_on_split_line	main	s	cell-without-stroke	-	9	[15.0]	15.0
 if_arm_on_split_line_cond_event	main	s	cell-without-stroke	-	10	[11.0]	11.0
 if_body_on_split_line	main	s	cell-without-stroke	-	9	[15.0]	15.0
@@ -2156,42 +1926,30 @@ if_let_no_else_move	main	opt	cell-without-stroke	-	12	[23.1]	23.1
 if_let_no_else_move	main	s	cell-without-stroke	-	12	[23.1]	23.1
 if_let_scrutinee_move	first	(temporary)	cell-without-stroke	C	10	[13.1]	13.1
 if_let_scrutinee_move	first	(temporary)	cell-without-stroke	C	8	[]	
-if_let_scrutinee_move	first	t	exit-drop-on-going-lane	A	9	[13.0]x0	
 if_let_struct_fields_unused	main	o	cell-without-stroke	-	13	[14.1]	14.1
 if_let_temp_exit_fork_1360	both_exit	(temporary)	cell-without-stroke	C	105	[]	
 if_let_temp_exit_fork_1360	both_exit	(temporary)	cell-without-stroke	C	111	[4.1]	4.1
 if_let_temp_exit_fork_1360	deeper	(temporary)	cell-without-stroke	C	52	[]	
 if_let_temp_exit_fork_1360	deeper	(temporary)	cell-without-stroke	C	59	[4.1]	4.1
-if_let_temp_exit_fork_1360	deeper	(temporary)	exit-end-on-going-lane	C	55	[4.0/15.0/21.0]x0	4.0
 if_let_temp_exit_fork_1360	deeper	s	cell-without-stroke	-	57	[4.0/15.1]	15.1
-if_let_temp_exit_fork_1360	deeper	s	exit-drop-on-going-lane	A	55	[4.0/15.0/21.0]x0	15.0
 if_let_temp_exit_fork_1360	direct	(temporary)	cell-without-stroke	C	24	[]	
 if_let_temp_exit_fork_1360	direct	(temporary)	cell-without-stroke	C	26	[4.1]	4.1
 if_let_temp_exit_fork_1360	else_if_let	(temporary)	cell-without-stroke	C	120	[6.1]	
 if_let_temp_exit_fork_1360	else_if_let	(temporary)	cell-without-stroke	C	125	[6.1/12.1]	12.1
-if_let_temp_exit_fork_1360	else_if_let	(temporary)	exit-end-on-going-lane	C	122	[6.1/12.0/23.0]x0	12.0
-if_let_temp_exit_fork_1360	else_if_let	s	exit-drop-on-going-lane	A	122	[6.1/12.0/23.0]x0	
 if_let_temp_exit_fork_1360	in_loop	(temporary)	cell-without-stroke	C	67	[]	
 if_let_temp_exit_fork_1360	in_loop	(temporary)	cell-without-stroke	C	72	[6.1]	6.1
 if_let_temp_exit_fork_1360	in_loop	(temporary)	cell-without-stroke	C	72	[]	
 if_let_temp_exit_fork_1360	in_loop	(temporary)	exit-end-off-lane	C	72	[]x0	
 if_let_temp_exit_fork_1360	match_in_block	(temporary)	cell-without-stroke	C	92	[]	
 if_let_temp_exit_fork_1360	match_in_block	(temporary)	cell-without-stroke	C	98	[4.1]	4.1
-if_let_temp_exit_fork_1360	match_in_block	(temporary)	exit-end-on-going-lane	C	94	[4.0/15.0]x0	4.0
-if_let_temp_exit_fork_1360	match_in_block	s	exit-drop-on-going-lane	A	94	[4.0/15.0]x0	
 if_let_temp_exit_fork_1360	nested	(temporary)	cell-without-stroke	C	12	[]	
 if_let_temp_exit_fork_1360	nested	(temporary)	cell-without-stroke	C	17	[4.1]	4.1
-if_let_temp_exit_fork_1360	nested	(temporary)	exit-end-on-going-lane	C	14	[4.0/15.0]x0	4.0
-if_let_temp_exit_fork_1360	nested	s	exit-drop-on-going-lane	A	14	[4.0/15.0]x0	
 if_let_temp_exit_fork_1360	no_else_direct	(temporary)	cell-without-stroke	C	33	[]	
 if_let_temp_exit_fork_1360	no_else_direct	(temporary)	cell-without-stroke	C	35	[4.1]	4.1
 if_let_temp_exit_fork_1360	no_else_nested	(temporary)	cell-without-stroke	C	41	[]	
 if_let_temp_exit_fork_1360	no_else_nested	(temporary)	cell-without-stroke	C	46	[4.1]	4.1
-if_let_temp_exit_fork_1360	no_else_nested	(temporary)	exit-end-on-going-lane	C	43	[4.0/15.0]x0	4.0
-if_let_temp_exit_fork_1360	no_else_nested	s	exit-drop-on-going-lane	A	43	[4.0/15.0]x0	
 if_let_temp_exit_fork_1360	try_in_block	(temporary)	cell-without-stroke	C	82	[]	
 if_let_temp_exit_fork_1360	try_in_block	(temporary)	cell-without-stroke	C	85	[4.1]	4.1
-if_let_temp_exit_fork_1360	try_in_block	(temporary)	exit-end-on-going-lane	C	83	[4.0/16.0]x0	4.0
 if_let_temp_exit_fork_1360	try_in_block	s	cell-without-stroke	A	83	[4.0/16.0]	16.0
 if_let_temp_exit_fork_1360	try_in_block	s	exit-end-off-lane	A	83	[4.0/16.0]x0	16.0
 if_no_else	main	s	cell-without-stroke	-	13	[15.1]	15.1
@@ -2206,9 +1964,7 @@ iflet_copy_ref_out_of_option	main	v	cell-without-stroke	-	6	[39.1]	39.1
 iflet_copy_ref_out_of_option	main	v	cell-without-stroke	-	9	[90.1]	90.1
 iflet_tuple_pattern	main	entry	cell-without-stroke	-	19	[208.1]	208.1
 index_assign_through_ref	main	r	stroke-without-cell	-	22	[]	
-inline_exit_nested_1013	block_in_branch	b	exit-drop-on-going-lane	A	40	[8.0]x0	
 inline_exit_nested_1013	in_loop	(temporary)	cell-without-stroke	C	67	[]	
-inline_exit_nested_1013	nested_arm	q	exit-drop-on-going-lane	A	25	[8.0]x0	
 inner_block_before_all_exit_1139	panics	t	cell-without-stroke	-	37	[112.0]	112.0
 intR12_chain_part_conditions	and_in_if_body	s	cell-without-stroke	-	12	[15.1]	15.1
 intR12_chain_part_conditions	and_in_if_body	stop	cell-without-stroke	-	12	[15.1]	15.1
@@ -2219,9 +1975,7 @@ intR12_chain_part_conditions	move_into_call_in_arm	stop	cell-without-stroke	-	47
 intR12_chain_part_conditions	or_in_if_body	go	cell-without-stroke	-	21	[15.1]	15.1
 intR12_chain_part_conditions	or_in_if_body	s	cell-without-stroke	-	21	[15.1]	15.1
 intj_d33_pass_guard	early	past	stroke-without-cell	B	29	[20.1]	
-intj_d33_pass_guard	main	before	exit-drop-on-going-lane	A	7	[118.1/27.0]x0	
 intj_d33_pass_guard	main	late	stroke-without-cell	B	17	[139.1]	
-intj_d33_pass_guard	tried	(temporary)	exit-end-on-going-lane	C	46	[100.1/16.0]x0	
 issue_1909_closure_break	main	s2	cell-without-stroke	A	5	[20.0]	
 issue_1909_review_binding	borrowed	s	cell-without-stroke	A	11	[5.0]	
 issue_1909_review_binding	consumed	s	cell-without-stroke	-	5	[]	
@@ -2249,11 +2003,8 @@ issue_1909_true_assignment	run	s	cell-without-stroke	-	11	[]
 issue_1909_true_assignment	run	s	cell-without-stroke	-	5	[13.1]	13.1
 iter_mut_holder_1399	more	o	cell-without-stroke	-	71	[87.1]	87.1
 iter_mut_holder_1399	more	refs	cell-without-stroke	-	71	[87.1]	87.1
-iter_mut_holder_1399	patterns	a1	exit-drop-on-going-lane	A	52	[146.0]x0	
 iter_mut_holder_1399	patterns	refs	cell-without-stroke	-	41	[51.1]	51.1
-iter_mut_holder_1399	patterns	refs	exit-drop-on-going-lane	A	52	[146.0]x0	
 iter_mut_holder_1399	patterns	t1	cell-without-stroke	-	41	[51.1]	51.1
-iter_mut_holder_1399	patterns	t1	exit-drop-on-going-lane	A	52	[146.0]x0	
 iter_next_into_holder_1395	f5	o	cell-without-stroke	-	63	[53.1]	53.1
 iter_next_into_holder_1395	f5	p	cell-without-stroke	-	67	[78.1]	78.1
 iter_next_into_holder_1395	f5	refs	cell-without-stroke	-	63	[53.1]	53.1
@@ -2268,12 +2019,7 @@ join_after_early_exit	ref_kept	r	cell-without-stroke	-	62	[6.1]	6.1
 join_below_arm_on_closing_row_1374	let_else_call	n	cell-without-stroke	-	36	[14.1]	14.1
 join_below_arm_on_closing_row_1374	let_else_call	n	stroke-without-cell	-	36	[]	
 join_dot_fallback_1612	repointed	p	cell-without-stroke	-	92	[28.1]	28.1
-join_dot_fallback_1612	returns	s	exit-drop-on-going-lane	A	77	[13.1/68.1]x0	13.1
 join_type_wording	replaced	s	cell-without-stroke	-	6	[13.1]	13.1
-join_unassigned_after_return_919	g	o2	exit-end-on-going-lane	A	27	[19.0]x0	
-join_unassigned_after_return_919	g	s2	exit-drop-on-going-lane	A	27	[19.0]x0	
-join_unassigned_after_return_919	h	o	exit-drop-on-going-lane	A	13	[16.0]x0	
-join_unassigned_after_return_919	h	s	exit-drop-on-going-lane	A	13	[16.0]x0	
 joined_call_histories_1884	inside_arm	a	cell-without-stroke	A	38	[36.0/52.0]	36.0/52.0
 joined_call_histories_1884	inside_arm	a	cell-without-stroke	A	38	[36.0/52.1]	36.0/52.1
 joined_call_histories_1884	inside_arm	b	cell-without-stroke	A	38	[36.0/52.0]	36.0/52.0
@@ -2319,7 +2065,6 @@ known_bugs/1580_repoint_nested_arm_live_loan	shared_line_use	s2	cell-without-str
 known_bugs/1580_repoint_nested_arm_live_loan	shared_line_use	s2	cell-without-stroke	-	55	[12.0/26.1]	12.0/26.1
 known_bugs/1580_repoint_nested_arm_live_loan	shared_line_use	s2	cell-without-stroke	-	56	[12.1]	12.1
 known_bugs/1581_nested_shared_ends	nested_let_else	m	cell-without-stroke	-	18	[10.0/21.1]	10.0/21.1
-known_bugs/1581_nested_shared_ends	nested_let_else	o2	exit-end-on-going-lane	A	20	[10.0/21.0]x0	10.0
 known_bugs/1582_maybe_held_assign_move_join	deferred_local	x	cell-without-stroke	A	79	[51.0]	51.0
 known_bugs/1582_maybe_held_assign_move_join	deferred_local	x	cell-without-stroke	A	79	[51.0]x0	51.0
 known_bugs/1582_maybe_held_assign_move_join	deferred_local	x	stroke-without-cell	-	73	[]	
@@ -2345,18 +2090,12 @@ known_bugs/1585_unused_ref_binding_nested_return	field	p.b	cell-without-stroke	-
 known_bugs/1585_unused_ref_binding_nested_return	in_if_let	o	cell-without-stroke	-	19	[8.1]	8.1
 known_bugs/1585_unused_ref_binding_nested_return	in_if_let	o	exit-end-on-going-lane	A	16	[8.0/23.0]x0	8.0
 known_bugs/1585_unused_ref_binding_nested_return	in_if_let	s	cell-without-stroke	-	19	[8.1]	8.1
-known_bugs/1585_unused_ref_binding_nested_return	in_if_let	s	exit-drop-on-going-lane	A	16	[8.0/23.0]x0	8.0
-known_bugs/1585_unused_ref_binding_nested_return	in_if_let	x3	exit-drop-on-going-lane	A	16	[8.0/23.0]x0	
 known_bugs/1585_unused_ref_binding_nested_return	ref_mut	o2	cell-without-stroke	-	42	[8.1]	8.1
 known_bugs/1585_unused_ref_binding_nested_return	ref_mut	o2	exit-end-on-going-lane	A	38	[8.0/23.0]x0	8.0
 known_bugs/1585_unused_ref_binding_nested_return	ref_mut	t	cell-without-stroke	-	42	[8.1]	8.1
-known_bugs/1585_unused_ref_binding_nested_return	ref_mut	t	exit-drop-on-going-lane	A	38	[8.0/23.0]x0	8.0
-known_bugs/1585_unused_ref_binding_nested_return	ref_mut	x4	exit-drop-on-going-lane	A	38	[8.0/23.0]x0	
 known_bugs/1585_unused_ref_binding_nested_return	same_line	o5	cell-without-stroke	-	55	[8.1]	8.1
 known_bugs/1585_unused_ref_binding_nested_return	same_line	o5	exit-end-on-going-lane	A	52	[8.0/23.0]x0	8.0
 known_bugs/1585_unused_ref_binding_nested_return	same_line	s5	cell-without-stroke	-	55	[8.1]	8.1
-known_bugs/1585_unused_ref_binding_nested_return	same_line	s5	exit-drop-on-going-lane	A	52	[8.0/23.0]x0	8.0
-known_bugs/1585_unused_ref_binding_nested_return	same_line	x5	exit-drop-on-going-lane	A	52	[8.0/23.0]x0	
 known_bugs/1586_cond_last_use_repointed_after	drop_in_arm	s	cell-without-stroke	-	13	[10.1]	10.1
 known_bugs/1587_loop_two_conditionals	run	s	cell-without-stroke	-	11	[66.1]	66.1
 known_bugs/1587_loop_two_conditionals	variable_length	t	cell-without-stroke	-	27	[68.1]	68.1
@@ -2370,25 +2109,7 @@ known_bugs/1588_field_repoint_in_arm	copied_in_final_else	t	cell-without-stroke	
 known_bugs/1588_field_repoint_in_arm	copied_in_final_else	t	cell-without-stroke	-	64	[24.1]	24.1
 known_bugs/1588_field_repoint_in_arm	read_after_the_write	h.r	cell-without-stroke	-	50	[18.1]	18.1
 known_bugs/1594_let_else_one_line_binds_at_join	assigned_in_arm	n	stroke-without-cell	-	99	[]	
-known_bugs/1594_let_else_one_line_binds_at_join	assigned_in_arm	s	exit-drop-on-going-lane	A	96	[17.0/24.0]x0	17.0
-known_bugs/1594_let_else_one_line_binds_at_join	block_before	s	exit-drop-on-going-lane	A	86	[26.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	by_call	s	exit-drop-on-going-lane	A	23	[17.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	by_call	v	exit-drop-on-going-lane	A	23	[17.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	by_move	o	exit-end-on-going-lane	A	17	[15.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	by_move	s	exit-drop-on-going-lane	A	17	[15.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	copy_out	s	exit-drop-on-going-lane	A	11	[15.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	holder	o	exit-drop-on-going-lane	A	29	[16.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	holder	s	exit-drop-on-going-lane	A	29	[16.0]x0	
 known_bugs/1594_let_else_one_line_binds_at_join	in_arm	s	cell-without-stroke	-	50	[14.1]	14.1
-known_bugs/1594_let_else_one_line_binds_at_join	in_arm	s	exit-drop-on-going-lane	A	48	[14.0/21.0]x0	14.0
-known_bugs/1594_let_else_one_line_binds_at_join	in_block	s	exit-drop-on-going-lane	A	107	[21.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	in_match_arm	s	exit-drop-on-going-lane	A	65	[14.0/25.0]x0	14.0
-known_bugs/1594_let_else_one_line_binds_at_join	local_before	s	exit-drop-on-going-lane	A	78	[19.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	take_call	o	exit-drop-on-going-lane	A	35	[17.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	take_call	s	exit-drop-on-going-lane	A	35	[17.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	then_more	s	exit-drop-on-going-lane	A	56	[23.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	tuple	p	exit-end-on-going-lane	A	41	[15.0]x0	
-known_bugs/1594_let_else_one_line_binds_at_join	tuple	s	exit-drop-on-going-lane	A	41	[15.0]x0	
 known_bugs/1595_struct_arm_parts_moved	after_join	aj.a	cell-without-stroke	-	235	[]	
 known_bugs/1595_struct_arm_parts_moved	brace_code	jl	cell-without-stroke	-	272	[6.1]	6.1
 known_bugs/1595_struct_arm_parts_moved	brace_code	jl.a	cell-without-stroke	-	272	[6.1]	6.1
@@ -2415,12 +2136,10 @@ known_bugs/1595_struct_arm_parts_moved	if_let	l	cell-without-stroke	-	69	[6.1]	6
 known_bugs/1595_struct_arm_parts_moved	if_let	l.a	cell-without-stroke	-	69	[6.1]	6.1
 known_bugs/1595_struct_arm_parts_moved	leaves	r	cell-without-stroke	-	86	[6.1]	6.1
 known_bugs/1595_struct_arm_parts_moved	leaves	r.a	cell-without-stroke	-	86	[6.1]	6.1
-known_bugs/1595_struct_arm_parts_moved	leaves	r.b	exit-drop-on-going-lane	A	85	[6.0]x0	
 known_bugs/1595_struct_arm_parts_moved	let_else	f	cell-without-stroke	-	134	[9.1]	9.1
 known_bugs/1595_struct_arm_parts_moved	let_else	f	cell-without-stroke	-	137	[9.1]	9.1
 known_bugs/1595_struct_arm_parts_moved	let_else	f.a	cell-without-stroke	-	134	[9.1]	9.1
 known_bugs/1595_struct_arm_parts_moved	let_else	f.a	cell-without-stroke	-	137	[9.1]	9.1
-known_bugs/1595_struct_arm_parts_moved	let_else	f.b	exit-drop-on-going-lane	A	136	[9.0]x0	
 known_bugs/1595_struct_arm_parts_moved	match_self	y.a	cell-without-stroke	-	143	[6.0]	6.0
 known_bugs/1595_struct_arm_parts_moved	nested	d	cell-without-stroke	-	79	[8.1]	8.1
 known_bugs/1595_struct_arm_parts_moved	nested	e	cell-without-stroke	-	77	[8.0/12.1]	8.0/12.1
@@ -2488,12 +2207,9 @@ known_bugs/1638_chain_ref_scrutinee	chain	link	cell-without-stroke	-	7	[]
 known_bugs/1638_chain_ref_scrutinee	chain	reference	cell-without-stroke	-	7	[14.1]	14.1
 known_bugs/1638_chain_ref_scrutinee	chain	reference	cell-without-stroke	-	9	[14.1]	14.1
 known_bugs/1642_projected_branch_writes	main	replacement	stroke-without-cell	-	44	[]	
-known_bugs/1643_join_before_return	let_else	x	exit-drop-on-going-lane	A	22	[30.0]x0	
-known_bugs/1643_join_before_return	maybe_moved	s	exit-drop-on-going-lane	A	7	[35.0]x0	
 known_bugs/1653_or_pattern_unreachable	after_if_let	if_pair	cell-without-stroke	-	31	[19.1]	19.1
 known_bugs/1653_or_pattern_unreachable	after_if_let	if_pair.0	cell-without-stroke	-	29	[19.0]	19.0
 known_bugs/1653_or_pattern_unreachable	after_if_let	if_pair.0	cell-without-stroke	-	31	[19.1]	19.1
-known_bugs/1653_or_pattern_unreachable	after_let_else	else_pair	exit-drop-on-going-lane	A	36	[22.0]x0	
 known_bugs/1653_or_pattern_unreachable	after_let_else	else_pair.2	exit-end-on-going-lane	A	36	[22.0]x0	
 known_bugs/1653_or_pattern_unreachable	before_try	pending	cell-without-stroke	A	43	[39.0]	39.0
 known_bugs/1653_or_pattern_unreachable	before_try	pending	exit-end-off-lane	A	43	[39.0]x0	39.0
@@ -2612,8 +2328,6 @@ known_bugs/1750_chain_mixed	chain	shared	cell-without-stroke	-	6	[13.1]	13.1
 known_bugs/1753_initialized_reference_join	f	r	stroke-without-cell	-	9	[]	
 known_bugs/1789_join_after_arm_loop	loop_in_arm_then_assign	items	cell-without-stroke	-	9	[9.1]	9.1
 known_bugs/1789_join_after_arm_loop	loop_in_arm_then_assign	s	stroke-without-cell	-	9	[]	
-known_bugs/1796_dead_loan_maybe_repoint	assign	a	exit-drop-on-going-lane	A	21	[16.0/36.0]x0	16.0
-known_bugs/1796_dead_loan_maybe_repoint	assign	b	exit-drop-on-going-lane	A	21	[16.0/36.0]x0	16.0
 known_bugs/1796_dead_loan_maybe_repoint	push	r	cell-without-stroke	-	5	[16.0]	16.0
 known_bugs/1796_dead_loan_maybe_repoint	push	y	cell-without-stroke	-	10	[16.0/26.1]	16.0/26.1
 known_bugs/1823_shared_ref_of_mut_siblings	through_refs	o12	stroke-without-cell	-	121	[]	
@@ -2681,12 +2395,7 @@ let_else_borrow_ends_in_else_1573	shared_write_in_else	r	cell-without-stroke	-	2
 let_else_borrow_ends_in_else_1573	shared_write_in_else	r	cell-without-stroke	-	24	[16.1]	16.1
 let_else_borrow_ends_in_else_1573	shared_write_in_else	s	cell-without-stroke	-	21	[16.1]	16.1
 let_else_borrow_ends_in_else_1573	shared_write_in_else	s	cell-without-stroke	-	24	[16.1]	16.1
-let_else_exit_drops_906	boxed	b	exit-drop-on-going-lane	A	36	[8.0]x0	
-let_else_exit_drops_906	boxed	b.0	exit-drop-on-going-lane	A	36	[8.0]x0	
 let_else_exit_drops_906	boxed	b.1	exit-end-on-going-lane	A	36	[8.0]x0	
-let_else_exit_drops_906	if_return	q	exit-drop-on-going-lane	A	43	[26.0]x0	
-let_else_exit_drops_906	if_return	q.a	exit-drop-on-going-lane	A	43	[26.0]x0	
-let_else_exit_drops_906	if_return	q.b	exit-drop-on-going-lane	A	43	[26.0]x0	
 let_else_exit_drops_906	looped	o	cell-without-stroke	-	53	[96.1]	
 let_else_exit_drops_906	looped	o	cell-without-stroke	A	52	[96.1/28.1]	28.1
 let_else_exit_drops_906	looped	o	cell-without-stroke	B	54	[96.1]	
@@ -2699,12 +2408,6 @@ let_else_exit_drops_906	multi_line	k	cell-without-stroke	-	22	[16.1]	16.1
 let_else_exit_drops_906	multi_line	k	cell-without-stroke	-	25	[16.1]	16.1
 let_else_exit_drops_906	multi_line	r	cell-without-stroke	-	22	[16.1]	16.1
 let_else_exit_drops_906	multi_line	r	cell-without-stroke	-	25	[16.1]	16.1
-let_else_exit_drops_906	one_line	opt	exit-end-on-going-lane	A	15	[16.0]x0	
-let_else_exit_drops_906	one_line	s	exit-drop-on-going-lane	A	15	[16.0]x0	
-let_else_exit_drops_906	parts	p	exit-drop-on-going-lane	A	31	[7.0]x0	
-let_else_exit_drops_906	parts	p.a	exit-drop-on-going-lane	A	31	[7.0]x0	
-let_else_exit_drops_906	parts	p.b	exit-drop-on-going-lane	A	31	[7.0]x0	
-let_else_holder_1446	copied	v	exit-drop-on-going-lane	A	9	[39.0]x0	
 let_else_holder_1446	in_loop	p	cell-without-stroke	-	29	[111.1]	
 let_else_holder_1446	in_loop	p	cell-without-stroke	A	28	[111.1/55.1]	55.1
 let_else_holder_1446	in_loop	p	cell-without-stroke	B	30	[111.1/55.0]x0	
@@ -2712,18 +2415,12 @@ let_else_holder_1446	in_loop	p	cell-without-stroke	B	30	[111.1]
 let_else_holder_1446	in_loop	v	cell-without-stroke	-	29	[111.1]	
 let_else_holder_1446	in_loop	v	cell-without-stroke	A	1	[111.1/55.0]x0	
 let_else_holder_1446	in_loop	v	cell-without-stroke	A	28	[111.1/55.1]	55.1
-let_else_holder_1446	moved	v	exit-drop-on-going-lane	A	18	[39.0]x0	
-let_else_holder_return_1458	direct	s	exit-drop-on-going-lane	A	55	[34.0]x0	
-let_else_holder_return_1458	direct_shared	t	exit-drop-on-going-lane	A	64	[34.0]x0	
-let_else_holder_return_1458	moved	v	exit-drop-on-going-lane	A	11	[39.0]x0	
 let_else_holder_return_1458	read_in_else	o	cell-without-stroke	-	30	[39.1]	39.1
 let_else_holder_return_1458	read_in_else	o	cell-without-stroke	-	33	[39.1]	39.1
 let_else_holder_return_1458	read_in_else	u	cell-without-stroke	-	30	[39.1]	39.1
 let_else_holder_return_1458	read_in_else	u	cell-without-stroke	-	33	[39.1]	39.1
 let_else_holder_return_1458	two_lenders	a	cell-without-stroke	-	46	[58.1]	58.1
-let_else_holder_return_1458	two_lenders	a	exit-drop-on-going-lane	A	44	[58.0/78.0]x0	58.0
 let_else_holder_return_1458	two_lenders	b	cell-without-stroke	-	46	[58.1]	58.1
-let_else_holder_return_1458	two_lenders	b	exit-drop-on-going-lane	A	44	[58.0/78.0]x0	58.0
 let_else_move_1133	dropped	a	cell-without-stroke	-	10	[16.1]	16.1
 let_else_move_1133	dropped	a	cell-without-stroke	-	13	[16.1]	16.1
 let_else_move_1133	in_if	e	cell-without-stroke	-	39	[15.0/22.1]	15.0/22.1
@@ -2738,7 +2435,6 @@ let_else_move_1133	panics	b	cell-without-stroke	-	19	[16.1]	16.1
 let_else_move_1133	panics	b	cell-without-stroke	-	22	[16.1]	16.1
 let_else_move_reborrowed_param_1537	run	m	cell-without-stroke	-	3	[16.1]	16.1
 let_else_move_reborrowed_param_1537	run	m	cell-without-stroke	-	6	[16.1]	16.1
-let_else_move_reborrowed_param_1537	run	o	exit-end-on-going-lane	A	5	[16.0]x0	
 let_else_move_reborrowed_param_1537	run	r2	cell-without-stroke	-	3	[16.0]	16.0
 let_else_move_reborrowed_param_1537	run	r2	cell-without-stroke	-	3	[16.1]	16.1
 let_else_move_reborrowed_param_1537	run	r2	cell-without-stroke	-	6	[16.1]	16.1
@@ -2748,25 +2444,17 @@ let_else_nested_exit_1500	second	p	cell-without-stroke	-	14	[10.1]	10.1
 let_else_nested_exit_1500	second	p	cell-without-stroke	-	20	[10.1]	10.1
 let_else_nested_exit_1500	third	q	cell-without-stroke	-	26	[11.1]	11.1
 let_else_nested_exit_1500	third	q	cell-without-stroke	-	29	[11.1]	11.1
-let_else_nested_part_899	main	a	exit-drop-on-going-lane	A	26	[257.0]x3	
-let_else_nested_part_899	main	u	exit-drop-on-going-lane	A	26	[257.0]x3	
 let_else_nested_part_899	main	u.0	exit-end-on-going-lane	A	26	[257.0]x3	
-let_else_repoint_unused_1579	from_a_call	s2	exit-drop-on-going-lane	A	9	[11.0]x0	
 let_else_repoint_unused_1579	from_a_call	v	cell-without-stroke	-	10	[11.1]	11.1
 let_else_repoint_unused_1579	from_a_call	v	cell-without-stroke	-	8	[11.1]	11.1
-let_else_repoint_unused_1579	in_a_tuple_pattern	s2	exit-drop-on-going-lane	A	25	[13.0]x0	
 let_else_repoint_unused_1579	in_a_tuple_pattern	v	cell-without-stroke	-	24	[13.1]	13.1
 let_else_repoint_unused_1579	in_a_tuple_pattern	v	cell-without-stroke	-	26	[13.1]	13.1
 let_else_repoint_unused_1579	repointed_in_an_arm	s2	cell-without-stroke	-	38	[20.1]	20.1
-let_else_repoint_unused_1579	repointed_in_an_arm	s2	exit-drop-on-going-lane	A	33	[13.0]x0	
 let_else_repoint_unused_1579	repointed_in_an_arm	v	cell-without-stroke	-	32	[13.1]	13.1
 let_else_repoint_unused_1579	repointed_in_an_arm	v	cell-without-stroke	-	34	[13.1]	13.1
 let_else_repoint_unused_1579	through_as_ref	o	cell-without-stroke	-	16	[11.1]	11.1
 let_else_repoint_unused_1579	through_as_ref	o	cell-without-stroke	-	18	[11.1]	11.1
-let_else_repoint_unused_1579	through_as_ref	s2	exit-drop-on-going-lane	A	17	[11.0]x0	
-let_else_slice_1934	run	v	exit-drop-on-going-lane	A	3	[19.0]x0	
 let_else_temp_fork_1481	in_arm	s	cell-without-stroke	-	50	[13.1]	13.1
-let_else_temp_fork_1481	in_arm	s	exit-drop-on-going-lane	A	47	[13.0/21.0]x0	13.0
 let_else_temp_fork_1481	in_loop	(temporary)	cell-without-stroke	C	35	[121.1/40.1]	40.1
 let_else_temp_fork_1481	in_loop	(temporary)	cell-without-stroke	C	35	[121.1]	
 let_else_temp_fork_1481	in_loop	(temporary)	cell-without-stroke	C	37	[121.1/40.1]	40.1
@@ -2775,19 +2463,14 @@ let_else_temp_fork_1481	in_loop	s	cell-without-stroke	-	35	[121.1/40.1]	40.1
 let_else_temp_fork_1481	in_loop	s	cell-without-stroke	-	37	[121.1/40.1]	40.1
 let_else_temp_fork_1481	in_loop	t	cell-without-stroke	-	35	[121.1/40.1]	40.1
 let_else_temp_fork_1481	in_loop	t	cell-without-stroke	-	37	[121.1/40.1]	40.1
-let_else_temp_fork_1481	method_call	w	exit-drop-on-going-lane	A	25	[9.0]x0	
-let_else_temp_fork_1481	method_call	w.v	exit-drop-on-going-lane	A	25	[9.0]x0	
-let_else_temp_fork_1481	one_line_branch	s	exit-drop-on-going-lane	A	18	[15.0]x0	
 let_else_temp_fork_1481	ref_binding	(temporary)	cell-without-stroke	C	57	[15.0]	15.0
 let_else_temp_fork_1481	ref_binding	(temporary)	cell-without-stroke	C	57	[15.1]	15.1
 let_else_temp_fork_1481	ref_binding	(temporary)	cell-without-stroke	C	57	[]	
 let_else_temp_fork_1481	ref_binding	(temporary)	cell-without-stroke	C	59	[15.1]	15.1
-let_else_temp_fork_1481	ref_binding	s	exit-drop-on-going-lane	A	58	[15.0]x0	
 let_else_temp_fork_1481	result_multi	(temporary)	cell-without-stroke	C	11	[15.1]	15.1
 let_else_temp_fork_1481	result_multi	(temporary)	cell-without-stroke	C	9	[15.0]	15.0
 let_else_temp_fork_1481	result_multi	(temporary)	cell-without-stroke	C	9	[15.1]	15.1
 let_else_temp_fork_1481	result_multi	(temporary)	cell-without-stroke	C	9	[]	
-let_else_temp_fork_1481	result_multi	s	exit-drop-on-going-lane	A	10	[15.0]x0	
 let_move_in_diverging_arm_reborrow_1537	main	m	cell-without-stroke	-	9	[28.1]	28.1
 let_move_in_diverging_arm_reborrow_1537	main	r	cell-without-stroke	-	6	[28.0]	28.0
 let_move_in_diverging_arm_reborrow_1537	main	r	cell-without-stroke	-	9	[28.1]	28.1
@@ -2965,12 +2648,9 @@ loop_drop_flags_1026	nested_after_struct	p.name	cell-without-stroke	-	34	[20.1]	
 loop_exit_kept_1000	mixed	w	cell-without-stroke	-	80	[]	
 loop_exit_kept_1000	ret	r	cell-without-stroke	-	36	[15.1]	15.1
 loop_exit_texts_1043	closure_try	(temporary)	exit-end-on-going-lane	C	123	[99.1]x0	
-loop_exit_texts_1043	in_for	(temporary)	exit-end-on-going-lane	C	34	[57.1/31.0]x0	
-loop_exit_texts_1043	in_for	f	exit-drop-on-going-lane	A	34	[57.1/31.0]x0	
 loop_exit_texts_1043	in_for	u	cell-without-stroke	A	35	[57.1/31.1]	31.1
 loop_exit_texts_1043	local	h	cell-without-stroke	A	22	[17.1]	17.1
 loop_exit_texts_1043	local	p	cell-without-stroke	A	22	[17.1]	17.1
-loop_exit_texts_1043	only_try	w	exit-drop-on-going-lane	A	53	[8.0]x0	
 loop_exit_texts_1043	onlybr	g	cell-without-stroke	-	12	[8.1]	8.1
 loop_exit_texts_1043	try_after	(temporary)	exit-end-on-going-lane	C	113	[50.1]x0	
 loop_given_round_1001	wh	t	cell-without-stroke	B	32	[]	
@@ -2984,12 +2664,9 @@ loop_move_before_break_980	in_while	w	cell-without-stroke	B	63	[17.0]	17.0
 loop_move_before_break_980	in_while	w	cell-without-stroke	B	63	[17.1]	17.1
 loop_move_before_break_980	some_breaks	t	cell-without-stroke	-	39	[]	
 loop_panic_exhaustion_1884	scan	x	cell-without-stroke	A	4	[49.1/16.1]	16.1
-loop_runs_on_1057	in_for	(temporary)	exit-end-on-going-lane	C	87	[57.1/31.0]x0	
-loop_runs_on_1057	in_for	f	exit-drop-on-going-lane	A	87	[57.1/31.0]x0	
 loop_runs_on_1057	in_for	u	cell-without-stroke	A	88	[57.1/31.1]	31.1
 loop_runs_on_1057	moved_before	h	cell-without-stroke	-	59	[13.1]	13.1
 loop_runs_on_1057	nested	s	cell-without-stroke	-	70	[15.1]	15.1
-loop_runs_on_1057	only_try	w	exit-drop-on-going-lane	A	21	[8.0]x0	
 loop_runs_on_1057	onlybr	g	cell-without-stroke	-	14	[8.1]	8.1
 loop_struct_line_1031	field_join	x	cell-without-stroke	-	92	[20.0/38.1]	20.0/38.1
 loop_struct_line_1031	field_join	x.name	cell-without-stroke	-	92	[20.0/38.1]	20.0/38.1
@@ -3034,7 +2711,6 @@ match_arm_nested_if_let	main	b	cell-without-stroke	-	8	[21.0/30.1]	21.0/30.1
 match_arm_nested_if_let	main	x	cell-without-stroke	-	8	[21.0/30.1]	30.1
 match_binding_end_in_nested_arm_1513	binding_else	x	cell-without-stroke	-	21	[14.0/25.1]	25.1
 match_binding_end_in_nested_arm_1513	binding_return	t	cell-without-stroke	-	10	[14.0/25.1]	14.0/25.1
-match_binding_end_in_nested_arm_1513	binding_return	t.0	exit-drop-on-going-lane	A	9	[14.0/25.0]x0	14.0
 match_binding_end_in_nested_arm_1513	binding_return	t.1	exit-end-on-going-lane	A	9	[14.0/25.0]x0	14.0
 match_binding_end_in_nested_arm_1513	binding_return	x	cell-without-stroke	-	10	[14.0/25.1]	25.1
 match_binding_end_in_nested_arm_1513	field_copy_in_arm	m	cell-without-stroke	-	48	[20.1]	20.1
@@ -3086,11 +2762,7 @@ maybe_held_if_1034	one_armed	s	cell-without-stroke	-	18	[27.1]	27.1
 maybe_held_if_1034	with_else	t	cell-without-stroke	-	26	[15.1]	15.1
 maybe_held_then_exit_1533	deferred_init	t	stroke-without-cell	-	22	[]	
 maybe_held_then_exit_1533	deferred_init	t2	cell-without-stroke	-	22	[18.1]	18.1
-maybe_held_then_exit_1533	deferred_init	t2	exit-drop-on-going-lane	A	24	[30.0/34.0]x0	30.0
-maybe_held_then_exit_1533	nested_return	s	exit-drop-on-going-lane	A	11	[32.0/36.0]x0	32.0
 maybe_held_then_exit_1533	nested_return	s2	cell-without-stroke	-	9	[20.1]	20.1
-maybe_held_then_exit_1533	nested_return	s2	exit-drop-on-going-lane	A	11	[32.0/36.0]x0	32.0
-maybe_held_then_exit_1533	plain_return	u	exit-drop-on-going-lane	A	36	[37.0]x0	
 maybe_init_join_1293	in_match	w	stroke-without-cell	-	33	[]	
 maybe_init_join_1293	panics	w	cell-without-stroke	-	14	[25.1]	25.1
 maybe_init_join_1293	panics	w	stroke-without-cell	-	10	[]	
@@ -3196,7 +2868,6 @@ n2_note_lanes	guard_fails	s	cell-without-stroke	-	33	[6.1]	6.1
 n2_note_lanes	guard_fails	s	cell-without-stroke	-	38	[]	
 n2_note_lanes	let_else_paths	keep	cell-without-stroke	-	11	[9.1]	9.1
 n2_note_lanes	let_else_paths	keep	cell-without-stroke	-	8	[9.1]	9.1
-n2_note_lanes	let_else_paths	o	exit-end-on-going-lane	A	10	[9.0]x0	
 nested_arm_lender_end_1418	in_else_arm	t	cell-without-stroke	-	29	[42.1/54.1]	54.1
 nested_arm_lender_end_1418	in_else_arm	v	cell-without-stroke	-	29	[42.1/54.1]	42.1/54.1
 nested_arm_lender_end_1418	in_then_arm	s	cell-without-stroke	-	17	[42.1]	42.1
@@ -3240,7 +2911,6 @@ nested_arm_local_borrowed_1522	r_1522f	s4	cell-without-stroke	-	69	[6.1/11.1]	6.
 nested_arm_local_borrowed_1522	r_1522f	s4	cell-without-stroke	-	69	[6.1]	6.1
 nested_arm_local_borrowed_1522	r_s1522_letelse	o	cell-without-stroke	-	82	[6.1]	6.1
 nested_arm_local_borrowed_1522	r_s1522_letelse	o	cell-without-stroke	-	89	[6.1]	6.1
-nested_arm_local_borrowed_1522	r_s1522_letelse	o	exit-end-on-going-lane	A	86	[6.1/13.0/30.0]x0	6.1/13.0
 nested_arm_local_borrowed_1522	r_s1522_letelse	s4	cell-without-stroke	-	84	[6.1/13.0/30.1]	30.1
 nested_arm_local_borrowed_1522	r_s1522_letelse	s4	cell-without-stroke	-	87	[6.1/13.0/30.1]	30.1
 nested_arm_reads_lender_1520	f_1520a	m	cell-without-stroke	-	7	[21.0/27.0]	21.0/27.0
@@ -3305,16 +2975,8 @@ one_line_arms_review_1871	early_exit_arm	r	cell-without-stroke	A	37	[22.0/26.0]	
 one_line_arms_review_1871	early_exit_arm	s	cell-without-stroke	A	37	[22.0/26.0]	26.0
 one_line_arms_review_1871	early_exit_arm	s	exit-end-off-lane	A	37	[22.0/26.0]x0	26.0
 one_line_diamond_1306_1308_1309	deferred	s	stroke-without-cell	-	85	[]	
-one_line_diverging_arm_1295	ret_if	s	exit-drop-on-going-lane	A	11	[17.0]x0	
 one_line_join_below_1392	nested_in_arm	k2	cell-without-stroke	-	35	[22.1]	22.1
 one_line_join_below_1392	nested_in_arm	s	cell-without-stroke	-	35	[22.1]	22.1
-one_line_nested_if_return_1534	else_arm	s2	exit-drop-on-going-lane	A	14	[13.1/25.0]x0	
-one_line_nested_if_return_1534	empty_else	s2	exit-drop-on-going-lane	A	18	[13.0/17.0]x0	
-one_line_nested_if_return_1534	generated	s	exit-drop-on-going-lane	A	39	[18.0/26.0]x0	
-one_line_nested_if_return_1534	generated	s2	exit-drop-on-going-lane	A	39	[18.0/26.0]x0	
-one_line_nested_if_return_1534	if_let	s2	exit-drop-on-going-lane	A	30	[13.0/21.0]x0	
-one_line_nested_if_return_1534	match_arm	s2	exit-drop-on-going-lane	A	26	[13.0/19.0]x0	
-one_line_nested_if_return_1534	then_arm	s2	exit-drop-on-going-lane	A	10	[13.0/17.0]x0	
 or_pattern_arms	main	n	cell-without-stroke	-	14	[]	
 or_pattern_arms	main	o	cell-without-stroke	-	4	[]	
 or_pattern_if_let	main	r	cell-without-stroke	-	5	[20.1]	20.1
@@ -3334,9 +2996,6 @@ or_pattern_if_let_struct_different_places	main	t.0	cell-without-stroke	-	4	[30.0
 or_pattern_if_let_struct_different_places	main	t.0	cell-without-stroke	-	6	[30.1]	30.1
 or_pattern_if_let_struct_different_places	main	t.1	cell-without-stroke	-	6	[30.1]	30.1
 or_pattern_let_different_places_copy	main	x	cell-without-stroke	-	6	[19.1]	19.1
-or_pattern_let_else_ref_different_places	main	t	exit-drop-on-going-lane	A	3	[27.0]x0	
-or_pattern_let_else_ref_different_places	main	t.0	exit-drop-on-going-lane	A	3	[27.0]x0	
-or_pattern_let_else_ref_different_places	main	t.1	exit-drop-on-going-lane	A	3	[27.0]x0	
 or_pattern_nested_if_let	main	t	cell-without-stroke	-	5	[26.1]	26.1
 or_pattern_nested_if_let	main	t.1	cell-without-stroke	-	5	[26.1]	26.1
 or_pattern_nested_if_let	main	t.1.0	cell-without-stroke	-	3	[26.0]	26.0
@@ -3352,8 +3011,6 @@ p4_arm_identity	closure_slots	held	cell-without-stroke	-	20	[]
 p4_arm_identity	closure_slots	held	cell-without-stroke	-	21	[]	
 p4_arm_identity	closure_slots	x	cell-without-stroke	-	20	[]	
 p4_arm_identity	closure_slots	x	cell-without-stroke	-	21	[]	
-p4_arm_identity	let_else	v	exit-end-on-going-lane	A	11	[7.0]x0	
-p4_arm_identity	let_else_empty	v	exit-drop-on-going-lane	A	24	[7.0]x0	
 p4_array_branch	array_arm	a	cell-without-stroke	-	8	[15.1]	15.1
 p4_box_join	boxes	b	cell-without-stroke	-	6	[19.1]	19.1
 p4_conditional_joins	absent	assigned	stroke-without-cell	-	48	[]	
@@ -3363,23 +3020,14 @@ p4_conditional_joins	replace_after_residual	after	cell-without-stroke	-	59	[16.1
 p4_conditional_joins	replace_after_residual	after	cell-without-stroke	-	59	[16.1]	16.1
 p4_conditional_joins	residual	value	cell-without-stroke	A	38	[14.1/27.0]	14.1/27.0
 p4_conditional_joins	residual	value	exit-end-off-lane	A	38	[14.1/27.0]x0	14.1/27.0
-p4_direct_holders	payload_restriction	pack	exit-drop-on-going-lane	A	97	[26.0]x0	
-p4_direct_holders	payload_restriction	value	exit-drop-on-going-lane	A	97	[26.0]x0	
 p4_direct_holders	staged_constant	x	cell-without-stroke	A	107	[35.0]	35.0
-p4_iterator_review	partial	(temporary)	exit-end-on-going-lane	C	82	[54.1/38.0]x0	
-p4_iterator_review	partial	pair	exit-drop-on-going-lane	A	82	[54.1/38.0]x0	
-p4_iterator_review	temporary	(temporary)	exit-end-on-going-lane	C	72	[56.1/40.0]x0	
-p4_iterator_review	temporary	word	exit-drop-on-going-lane	A	72	[56.1/40.0]x0	
 p4_iterator_storage	early	(temporary 2)	cell-without-stroke	C	42	[106.1/81.1/54.1]	54.1
 p4_iterator_storage	early	(temporary)	cell-without-stroke	C	42	[106.1/81.1/54.1]	54.1
-p4_iterator_storage	early	a	exit-drop-on-going-lane	A	41	[106.1/81.1/54.0]x0	
-p4_iterator_storage	early	b	exit-drop-on-going-lane	A	41	[106.1/81.1/54.0]x0	
 p4_join_review	leaver	s	cell-without-stroke	-	56	[8.1]	8.1
 p4_join_review	leaver	s	cell-without-stroke	-	59	[8.1/29.1]	8.1/29.1
 p4_join_review	leaver	s	cell-without-stroke	-	59	[8.1]	8.1
 p4_join_review	partial	pair	cell-without-stroke	-	39	[6.1]	6.1
 p4_join_review	partial	pair.0	cell-without-stroke	-	39	[6.1]	6.1
-p4_join_review	pattern	opt	exit-end-on-going-lane	A	20	[7.0]x0	
 p4_join_review	shared	s	cell-without-stroke	-	10	[8.1]	8.1
 p4_loop_continuation	nested	result	cell-without-stroke	-	33	[29.0]	
 p4_loop_continuation	refutable	item	cell-without-stroke	B	13	[6.1]	6.1
@@ -3437,7 +3085,6 @@ p4_reference_segments	break_value	right	cell-without-stroke	A	134	[15.1]x1	15.1
 p4_reference_segments	sibling_live	held	stroke-without-cell	-	160	[]	
 p4_reference_segments	sibling_live	r	cell-without-stroke	-	160	[9.1]	9.1
 p4_replay_review	partial_array_on_return	q	exit-end-off-lane	A	19	[18.0]x0	
-p4_replay_review	partial_array_on_return	v	exit-drop-on-going-lane	A	19	[18.0]x0	
 p4_result_loans	deferred	first	cell-without-stroke	-	28	[16.1]	16.1
 p4_scope_and_private_field	conditional_value	resource	cell-without-stroke	-	35	[13.1]	13.1
 p4_write_loan	writes	x	cell-without-stroke	-	12	[]	
@@ -3455,7 +3102,6 @@ pattern_columns_lenders_1201_1222	block_init	b	cell-without-stroke	-	50	[]
 pattern_columns_lenders_1201_1222	call_scrutinee	a	cell-without-stroke	-	73	[186.1]	186.1
 pattern_columns_lenders_1201_1222	call_scrutinee	b	cell-without-stroke	-	73	[186.1]	186.1
 pattern_columns_lenders_1201_1222	call_scrutinee	o	cell-without-stroke	-	63	[72.1]	72.1
-pattern_let_else_struct_ref	main	t	exit-drop-on-going-lane	A	13	[102.0]x1	
 pattern_ref_into_call_lenders_1368	if_let	a1	cell-without-stroke	-	27	[26.1]	26.1
 pattern_ref_into_call_lenders_1368	if_let	b1	cell-without-stroke	-	27	[26.1]	26.1
 pattern_ref_into_call_lenders_1368	mutable	a6	cell-without-stroke	-	78	[26.1]	26.1
@@ -3486,7 +3132,6 @@ process_exit_no_drops_1172	in_loop	y	cell-without-stroke	-	66	[79.1/16.1]	16.1
 process_exit_no_drops_1172	let_else	w	cell-without-stroke	-	56	[16.1]	16.1
 process_exit_no_drops_1172	let_else	w	cell-without-stroke	-	58	[16.1]	16.1
 process_exit_no_drops_1172	minigrep	log	cell-without-stroke	-	21	[20.1]	20.1
-process_exit_no_drops_1172	run	name	exit-drop-on-going-lane	A	9	[4.0]x0	
 range_loop_continue_2020	moves_then_breaks	s	cell-without-stroke	-	8	[57.1/32.1]	32.1
 range_loop_continue_2020	moves_then_breaks	s	cell-without-stroke	A	6	[57.1/32.0]	32.0
 range_loop_continue_2020	moves_then_breaks	s	cell-without-stroke	A	6	[57.1/32.0]x0	32.0
@@ -3561,7 +3206,6 @@ ref_subpattern_copy_874	main	p	cell-without-stroke	-	22	[162.1]	162.1
 ref_subpattern_copy_874	main	p.0	cell-without-stroke	-	22	[162.1]	162.1
 ref_subpattern_copy_874	main	p.1	cell-without-stroke	-	22	[162.1]	162.1
 ref_subpattern_copy_874	main	v	cell-without-stroke	-	28	[271.1]	271.1
-ref_subpattern_copy_874	main	v	exit-drop-on-going-lane	A	29	[331.0]x1	
 ref_to_call_temp_1209	mutable	w	cell-without-stroke	-	15	[34.1]	34.1
 ref_write_through_local_mut_ref_1361	element_in_branch	refs	cell-without-stroke	-	91	[46.1]	46.1
 ref_write_through_local_mut_ref_1361	element_in_branch	t1	cell-without-stroke	-	91	[46.1]	46.1
@@ -3635,14 +3279,11 @@ return_if_value	early	q	cell-without-stroke	-	15	[24.1]	24.1
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	
 return_if_value	either	s	exit-end-off-lane	A	7	[]x0	
 return_if_value	either	t	exit-end-off-lane	A	7	[]x0	
-return_in_arm_drops	pick	v	exit-drop-on-going-lane	A	13	[50.0]x0	
 return_in_loop_1020	first_len	(temporary)	exit-end-on-going-lane	C	12	[33.1]x0	
 return_in_loop_1020	first_len	g	exit-drop-on-going-lane	A	12	[33.1]x0	
 return_in_loop_1020	first_nonempty	(temporary)	cell-without-stroke	C	37	[]	
 return_in_loop_1020	first_with	(temporary)	exit-end-on-going-lane	C	23	[59.1]x0	
 return_in_loop_1020	first_with	g	exit-drop-on-going-lane	A	23	[59.1]x0	
-return_in_loop_1020	last_len	g	exit-drop-on-going-lane	A	57	[6.0]x0	
-return_in_loop_1020	last_len	stack	exit-drop-on-going-lane	A	57	[6.0]x0	
 return_in_loop_1020	nested	(temporary 2)	exit-end-on-going-lane	C	47	[79.1/54.1]x0	
 return_reborrow_tail_784	Holder::early	self	cell-without-stroke	-	42	[]	
 return_reborrow_tail_784	Holder::early	self	cell-without-stroke	A	42	[6.0]x0	
@@ -3660,7 +3301,6 @@ rtfix1_rt18_iter_mut_break_keep_ref	main	words	cell-without-stroke	-	16	[104.1]	
 rtfix1_rt33_early_return_inside_loop_partial_move	handle	owner_ref	cell-without-stroke	-	10	[111.1/35.1]	35.1
 rtfix1_rt33_early_return_inside_loop_partial_move	handle	step	cell-without-stroke	-	10	[111.1/35.1]	35.1
 rtfix1_rt33_early_return_inside_loop_partial_move	handle	step	cell-without-stroke	-	12	[111.1/35.1]	35.1
-rtfix1_rt33_early_return_inside_loop_partial_move	handle	t	exit-drop-on-going-lane	A	11	[111.1/35.0]x0	
 rtfix1_rt33_early_return_inside_loop_partial_move	handle	t.owner	cell-without-stroke	-	10	[111.1/35.1]	35.1
 rtfix1_rt33_early_return_inside_loop_partial_move	handle	t.owner	cell-without-stroke	-	12	[111.1/35.1]	35.1
 rtfix1_rt33_early_return_inside_loop_partial_move	handle	title	cell-without-stroke	-	10	[111.1/35.1]	35.1
@@ -3701,21 +3341,13 @@ rv3_1921_drop_holder_short_circuit	same_holder	h.0	cell-without-stroke	-	20	[25.
 rv3_1921_drop_holder_short_circuit	same_holder	h.0	cell-without-stroke	-	24	[25.1]	25.1
 rv3_1921_drop_holder_short_circuit	same_holder	taken	cell-without-stroke	-	23	[25.0]	
 rv3_1935_17	main	v	cell-without-stroke	-	8	[]	
-rv3_1935_27	main	o	exit-drop-on-going-lane	A	9	[71.0]x0	
-rv3_1935_27	main	s	exit-drop-on-going-lane	A	9	[71.0]x0	
 rv3_1935_33	main	s2	cell-without-stroke	-	9	[]	
 rv3_1935_38	run	h	cell-without-stroke	-	11	[20.1]	20.1
 rv3_1935_38	run	h	cell-without-stroke	-	8	[20.1]	20.1
 rv3_1935_38	run	h.n	cell-without-stroke	-	11	[20.1]	20.1
 rv3_1935_38	run	h.n	cell-without-stroke	-	8	[20.1]	20.1
 rv3_1935_38	run	h.r	cell-without-stroke	-	8	[20.1]	20.1
-rv3_1935_38	run	o	exit-end-on-going-lane	A	10	[20.0]x0	
 rv3_1935_45	main	s5	cell-without-stroke	-	18	[]	
-rv3_1935_46	run	o	exit-end-on-going-lane	A	19	[48.0]x1	
-rv3_1935_46	run	p	exit-drop-on-going-lane	A	19	[48.0]x1	
-rv3_1935_46	run	p.a	exit-drop-on-going-lane	A	19	[48.0]x1	
-rv3_1935_46	run	p.b	exit-drop-on-going-lane	A	19	[48.0]x1	
-rv3_1935_46	run	s	exit-drop-on-going-lane	A	19	[48.0]x1	
 rv3_1935_53	run	o	cell-without-stroke	A	17	[62.1/74.0]	62.1/74.0
 rv3_1935_53	run	o	exit-end-off-lane	A	17	[62.1/74.0]x0	62.1/74.0
 rv3_1935_53	run	p	cell-without-stroke	A	17	[62.1/74.0]	62.1/74.0
@@ -3733,15 +3365,11 @@ rv3_1935_field_alternatives	run	h	cell-without-stroke	-	9	[39.1]	39.1
 rv3_1935_field_alternatives	run	h.n	cell-without-stroke	-	12	[39.1]	39.1
 rv3_1935_field_alternatives	run	h.n	cell-without-stroke	-	9	[39.1]	39.1
 rv3_1935_field_alternatives	run	h.r	cell-without-stroke	-	9	[39.1]	39.1
-rv3_1935_field_alternatives	run	o	exit-end-on-going-lane	A	11	[39.0]x0	
 rv3_1935_field_alternatives	run	r	cell-without-stroke	-	12	[39.1]	39.1
 rv3_1935_field_alternatives	run	r	cell-without-stroke	-	9	[39.1]	39.1
 rv3_1935_field_alternatives	run	s	cell-without-stroke	-	12	[39.1]	39.1
 rv3_1935_field_alternatives	run	s	cell-without-stroke	-	9	[39.1]	39.1
 rv3_1935_return_before_join	run	out	cell-without-stroke	-	30	[25.1]	
-rv3_1935_return_before_join	run	p	exit-drop-on-going-lane	A	25	[22.0/25.0]x0	
-rv3_1935_return_before_join	run	p.a	exit-drop-on-going-lane	A	25	[22.0/25.0]x0	
-rv3_1935_return_before_join	run	p.b	exit-drop-on-going-lane	A	25	[22.0/25.0]x0	
 rv3_1957_shared_payload_swap	nested_payload	other	cell-without-stroke	-	108	[39.1]	39.1
 rv3_1957_shared_payload_swap	nested_payload	outer	cell-without-stroke	-	108	[39.1]	39.1
 rv3_1957_shared_payload_swap	same_row_sibling	other	cell-without-stroke	-	120	[37.1]	37.1
@@ -3803,7 +3431,6 @@ rv3_closure_review	staged_borrow	sum	cell-without-stroke	A	19	[26.0]	26.0
 rv3_closure_review	staged_borrow	sum	cell-without-stroke	A	19	[26.0]x0	26.0
 rv3_closure_review	staged_move	bail	cell-without-stroke	-	29	[47.1]	47.1
 rv3_closure_review	staged_move	f	cell-without-stroke	-	29	[47.1]	47.1
-rv3_facts_constructs	early	s	exit-drop-on-going-lane	A	44	[13.0]x0	
 rv3_facts_constructs	main	o	cell-without-stroke	-	34	[266.1]	266.1
 rv3_facts_holds	skipped	r	cell-without-stroke	-	22	[28.0]	28.0
 rv3_facts_holds	skipped	r	cell-without-stroke	-	25	[28.1]	28.1
@@ -3817,7 +3444,6 @@ rv3_facts_review_1833	two_returns	s	cell-without-stroke	A	194	[13.0]	13.0
 rv3_facts_review_1833	two_returns	s	cell-without-stroke	A	194	[13.1]	13.1
 rv3_facts_review_1850	box_order	b	cell-without-stroke	-	29	[18.1]	18.1
 rv3_facts_review_1850	exit_payload	b	cell-without-stroke	-	62	[29.1]	29.1
-rv3_facts_review_1851	break_in_loop	s	exit-drop-on-going-lane	A	66	[34.1/16.0]x0	
 rv3_facts_review_1851	letelse_return	(temporary)	cell-without-stroke	C	21	[7.0]	7.0
 rv3_facts_review_1851	letelse_return	(temporary)	cell-without-stroke	C	21	[7.1]	7.1
 rv3_facts_review_1851	letelse_return	(temporary)	cell-without-stroke	C	21	[]	
@@ -3848,12 +3474,10 @@ rv3_issues/1560_three_returns_into_arm_dot	main	s	cell-without-stroke	-	13	[29.1
 rv3_issues/1560_three_returns_into_arm_dot	main	s	cell-without-stroke	-	8	[29.1]	29.1
 rv3_issues/1566_ref_copy_end_later_arm	run	v	cell-without-stroke	-	4	[12.0]	12.0
 rv3_issues/1566_ref_copy_end_later_arm	run	v	cell-without-stroke	-	5	[]	
-rv3_issues/1569_nested_return_other_arm	run	vr	exit-drop-on-going-lane	A	6	[37.0/47.0]x0	37.0
 rv3_issues/1569_nested_return_other_arm_b	main	b	cell-without-stroke	-	13	[27.1]	27.1
 rv3_issues/1569_nested_return_other_arm_b	main	c	cell-without-stroke	-	13	[27.1]	27.1
 rv3_issues/1569_nested_return_other_arm_b	main	m	cell-without-stroke	-	6	[27.0/37.0]	37.0
 rv3_issues/1569_nested_return_other_arm_b	main	s	cell-without-stroke	-	13	[27.1]	27.1
-rv3_issues/1569_nested_return_other_arm_b	main	s	exit-drop-on-going-lane	A	8	[27.0/37.0/41.0]x0	27.0/37.0
 rv3_issues/1574_iflet_nested_if	run	c	cell-without-stroke	-	7	[8.1]	8.1
 rv3_issues/1574_iflet_nested_if	run	s2	cell-without-stroke	-	6	[8.0/18.1]	8.0/18.1
 rv3_issues/1574_iflet_nested_if	run	s2	cell-without-stroke	-	7	[8.1]	8.1
@@ -3864,15 +3488,11 @@ rv3_issues/1575_dead_first_loan_mut_in_if	main	s	cell-without-stroke	-	8	[21.1]	
 rv3_issues/1580_repoint_else_if_dead_old	run	t	cell-without-stroke	-	4	[14.1]	14.1
 rv3_issues/1580_repoint_else_if_dead_old	run	t	cell-without-stroke	-	7	[14.1]	14.1
 rv3_issues/1581_letelse_in_arm_two_refs	run	m	cell-without-stroke	-	4	[10.0/21.1]	10.0/21.1
-rv3_issues/1581_letelse_in_arm_two_refs	run	o2	exit-end-on-going-lane	A	6	[10.0/21.0]x0	10.0
-rv3_issues/1581_letelse_ref_mut_then_if	f	opt	exit-drop-on-going-lane	A	3	[9.0]x0	
 rv3_issues/1582_maybe_held_second_if_moves_b	run	s	cell-without-stroke	A	9	[39.1/47.0]	39.1/47.0
 rv3_issues/1582_maybe_held_second_if_moves_b	run	s	exit-end-off-lane	A	9	[39.1/47.0]x0	39.1/47.0
 rv3_issues/1585_unused_ref_binding_nested_return	run	o	cell-without-stroke	-	8	[8.1]	8.1
 rv3_issues/1585_unused_ref_binding_nested_return	run	o	exit-end-on-going-lane	A	5	[8.0/23.0]x0	8.0
 rv3_issues/1585_unused_ref_binding_nested_return	run	s	cell-without-stroke	-	8	[8.1]	8.1
-rv3_issues/1585_unused_ref_binding_nested_return	run	s	exit-drop-on-going-lane	A	5	[8.0/23.0]x0	8.0
-rv3_issues/1585_unused_ref_binding_nested_return	run	x3	exit-drop-on-going-lane	A	5	[8.0/23.0]x0	
 rv3_issues/1585_unused_ref_binding_nested_return_b	run	p	cell-without-stroke	-	10	[6.1]	6.1
 rv3_issues/1585_unused_ref_binding_nested_return_b	run	p.a	cell-without-stroke	-	10	[6.1]	6.1
 rv3_issues/1585_unused_ref_binding_nested_return_b	run	p.b	cell-without-stroke	-	10	[6.1]	6.1
@@ -3881,7 +3501,6 @@ rv3_issues/1587_loop_then_two_ifs	run	s	cell-without-stroke	-	9	[69.1]	69.1
 rv3_issues/1589_copied_ref_repoint_read_other_arm	run	r	cell-without-stroke	-	4	[19.0]	19.0
 rv3_issues/1590_box_rebox_in_arm	run	b	cell-without-stroke	-	5	[20.1]	20.1
 rv3_issues/1590_box_rebox_in_arm	run	b	cell-without-stroke	-	8	[32.1]	32.1
-rv3_issues/1594_letelse_binding_row	f	s	exit-drop-on-going-lane	A	3	[15.0]x0	
 rv3_issues/1595_struct_moved_in_arm	run	p	cell-without-stroke	-	9	[6.1]	6.1
 rv3_issues/1595_struct_moved_in_arm	run	p.a	cell-without-stroke	-	9	[6.1]	6.1
 rv3_issues/1595_struct_moved_in_arm	run	p.b	cell-without-stroke	-	9	[6.1]	6.1
@@ -3905,9 +3524,7 @@ rv3_issues/1601_box_contents_leg	run	v	cell-without-stroke	A	11	[57.1/65.0]	57.1
 rv3_issues/1601_box_contents_leg	run	v	exit-end-off-lane	A	11	[57.1/65.0]x0	57.1/65.0
 rv3_issues/1606_two_bindings_one_arm_dot	run	m	cell-without-stroke	-	6	[15.1]	15.1
 rv3_issues/1606_two_bindings_one_arm_dot	run	s	cell-without-stroke	-	6	[15.1]	15.1
-rv3_issues/1606_two_bindings_one_arm_dot	run	s	exit-drop-on-going-lane	A	5	[15.0/31.0]x0	15.0
 rv3_issues/1606_two_bindings_one_arm_dot	run	v	cell-without-stroke	-	6	[15.1]	15.1
-rv3_issues/1606_two_bindings_one_arm_dot	run	v	exit-drop-on-going-lane	A	5	[15.0/31.0]x0	15.0
 rv3_issues/1609_else_if_bool_no_else	else_if_bool	m	cell-without-stroke	-	2	[8.0]	8.0
 rv3_issues/1609_else_if_bool_no_else	else_if_bool	m	cell-without-stroke	-	3	[8.1]	8.1
 rv3_issues/1609_else_if_bool_no_else	else_if_bool	m	cell-without-stroke	-	5	[8.1/13.1]	8.1/13.1
@@ -3917,9 +3534,6 @@ rv3_issues/1609_else_if_bool_no_else_b	else_if_bool	m	cell-without-stroke	-	7	[2
 rv3_issues/1609_else_if_bool_no_else_b	else_if_bool	s	cell-without-stroke	-	5	[21.1]	21.1
 rv3_issues/1609_else_if_bool_no_else_b	else_if_bool	s	cell-without-stroke	-	7	[21.1/26.1]	21.1/26.1
 rv3_issues/1609_else_if_bool_no_else_b	else_if_bool	s	cell-without-stroke	-	7	[21.1]	21.1
-rv3_issues/1617_return_in_loop_before_push	run	s2	exit-drop-on-going-lane	A	6	[49.0]x0	
-rv3_issues/1617_return_in_loop_before_push	run	s3	exit-drop-on-going-lane	A	6	[49.0]x0	
-rv3_issues/1617_return_in_loop_before_push	run	vr	exit-drop-on-going-lane	A	6	[49.0]x0	
 rv3_issues/1626_let_else_repoint_return	main	(temporary 2)	cell-without-stroke	C	5	[35.0]	35.0
 rv3_issues/1626_let_else_repoint_return	main	(temporary 2)	cell-without-stroke	C	5	[35.1]	35.1
 rv3_issues/1626_let_else_repoint_return	main	(temporary 2)	cell-without-stroke	C	5	[]	
@@ -3942,7 +3556,6 @@ rv3_issues/1637_drop_holder_return	main	n	cell-without-stroke	-	11	[15.1]	15.1
 rv3_issues/1637_drop_holder_return	main	n	cell-without-stroke	-	8	[15.1]	15.1
 rv3_issues/1639_try_box_deref	main	b	cell-without-stroke	A	3	[20.0]	20.0
 rv3_issues/1639_try_box_deref	main	b	exit-end-off-lane	A	3	[20.0]x0	20.0
-rv3_issues/1643_join_then_return_then_reassign	main	s	exit-drop-on-going-lane	A	5	[46.0]x0	
 rv3_issues/1650_lender_in_outer_arm	run	c	cell-without-stroke	-	11	[8.1]	8.1
 rv3_issues/1650_lender_in_outer_arm	run	c	cell-without-stroke	-	9	[8.0/39.1]	8.0/39.1
 rv3_issues/1650_lender_in_outer_arm	run	s2	cell-without-stroke	-	11	[8.1]	8.1
@@ -3951,8 +3564,6 @@ rv3_issues/1650_lender_in_outer_arm	run	s2	cell-without-stroke	-	9	[8.0/39.1]	8.
 rv3_issues/1650_lender_in_outer_arm	run	v	cell-without-stroke	-	8	[8.0/39.0/49.1]	39.0/49.1
 rv3_issues/1650_lender_in_outer_arm	run	v	cell-without-stroke	-	9	[8.0/39.1]	39.1
 rv3_issues/1650_lender_in_outer_arm	run	x	cell-without-stroke	-	8	[8.0/39.0/49.1]	49.1
-rv3_issues/1658_repoint_both_arms_dead_old	run	a	exit-drop-on-going-lane	A	11	[58.0]x0	
-rv3_issues/1658_repoint_both_arms_dead_old	run	b	exit-drop-on-going-lane	A	11	[58.0]x0	
 rv3_issues/1658_repoint_both_arms_dead_old	run	r	stroke-without-cell	-	10	[]	
 rv3_issues/1660_try_after_returning_assign	run	e	cell-without-stroke	-	11	[28.1]	28.1
 rv3_issues/1660_try_after_returning_assign	run	s	cell-without-stroke	-	10	[28.0/32.1]	28.0/32.1
@@ -4012,7 +3623,6 @@ rv3_issues/1699_try_box_deref_early_drop	run	b	cell-without-stroke	A	2	[4.0]	4.0
 rv3_issues/1699_try_box_deref_early_drop	run	b	exit-end-off-lane	A	2	[4.0]x0	4.0
 rv3_issues/1710_borrow_join_uncorrelated	f	s	cell-without-stroke	-	6	[13.1]	13.1
 rv3_issues/1710_borrow_join_uncorrelated	f	t	cell-without-stroke	-	13	[67.1]	67.1
-rv3_issues/1713_block_end_after_letelse	f	s	exit-drop-on-going-lane	A	5	[26.0]x0	
 rv3_issues/1722_repoint_arm_read_other_then_reassign	f	r	cell-without-stroke	-	3	[16.0]	16.0
 rv3_issues/1725_try_box_contents_moved	run	b	cell-without-stroke	A	4	[24.0]	24.0
 rv3_issues/1725_try_box_contents_moved	run	b	exit-end-off-lane	A	4	[24.0]x0	24.0
@@ -4049,11 +3659,6 @@ rv3_issues/1762_ref_valued_field_borrows	closure	h.s	stroke-without-cell	-	9	[]
 rv3_issues/1762_ref_valued_field_borrows	refpat	h.s	stroke-without-cell	-	4	[]	
 rv3_issues/1762_ref_valued_field_borrows	refpat	h.s	stroke-without-cell	-	5	[]	
 rv3_issues/1763_box_field_reinit_one_arm	reinit	b	cell-without-stroke	-	6	[12.1]	12.1
-rv3_issues/1767_letelse_col_before_after	local_before	s	exit-drop-on-going-lane	A	3	[19.0]x0	
-rv3_issues/1767_letelse_temp_b	temp	s	exit-drop-on-going-lane	A	5	[15.0]x0	
-rv3_issues/1768_or_pattern_ref_nested_return	or_pattern	t8	exit-drop-on-going-lane	A	4	[23.0]x0	
-rv3_issues/1768_or_pattern_ref_nested_return	or_pattern	t8.0	exit-drop-on-going-lane	A	4	[23.0]x0	
-rv3_issues/1768_or_pattern_ref_nested_return	or_pattern	t8.1	exit-drop-on-going-lane	A	4	[23.0]x0	
 rv3_issues/1768_or_pattern_ref_nested_return	or_pattern	t8.2	exit-end-on-going-lane	A	4	[23.0]x0	
 rv3_issues/1782_iflet_brace_own_line	main	s	cell-without-stroke	-	12	[44.1]	44.1
 rv3_issues/1782_iflet_brace_own_line	main	s	cell-without-stroke	-	8	[44.0/54.1]	44.0/54.1
@@ -4096,7 +3701,6 @@ rv3_issues/1816_letelse_receiver_temp	f	(temporary)	cell-without-stroke	C	5	[]
 rv3_issues/1816_letelse_receiver_temp	f	(temporary)	cell-without-stroke	C	8	[7.1]	7.1
 rv3_issues/1816_letelse_receiver_temp	f	(temporary)	cell-without-stroke	C	8	[]	
 rv3_issues/1845_guard_and_return_causes	check	guarded	cell-without-stroke	-	4	[16.1]	16.1
-rv3_issues/1845_guard_and_return_causes	check	guarded	exit-drop-on-going-lane	A	13	[50.0]x0	
 rv3_issues/1847_join_repointed_b	repointed	p	cell-without-stroke	-	9	[28.1]	28.1
 rv3_iterator_item_1972	exclusive	item	cell-without-stroke	-	38	[207.1/157.1]	157.1
 rv3_iterator_item_1972	exclusive	item	cell-without-stroke	-	42	[207.1/178.1]	178.1
@@ -4142,7 +3746,6 @@ rv3_table_titles_1848	sibling_maybe	t.b	cell-without-stroke	-	74	[12.1]	12.1
 rv3_temporary_places	alternatives	(temporary)	cell-without-stroke	C	84	[]	
 rv3_temporary_places	alternatives	(temporary)	cell-without-stroke	C	85	[]	
 rv3_temporary_places	alternatives	(temporary)	cell-without-stroke	C	87	[]	
-rv3_temporary_places	shared	inner	exit-drop-on-going-lane	A	31	[41.1/18.0]x0	
 rv3_temporary_review	continuing	(temporary)	cell-without-stroke	C	30	[]	
 rv3_temporary_review	continuing	(temporary)	cell-without-stroke	C	34	[]	
 rv3_temporary_review	continuing	(temporary)	cell-without-stroke	C	36	[]	
@@ -4183,9 +3786,6 @@ same_name_bindings_1400	others	q	cell-without-stroke	-	70	[150.1]	150.1
 same_name_bindings_1400	others	v	cell-without-stroke	-	58	[65.1]	65.1
 same_name_bindings_1400	others	v	cell-without-stroke	-	70	[150.1]	150.1
 same_name_bindings_1400	others	w	cell-without-stroke	-	63	[88.1]	88.1
-scope_drop_review	early	p	exit-drop-on-going-lane	A	53	[15.0]x0	
-scope_drop_review	early	p.a	exit-drop-on-going-lane	A	53	[15.0]x0	
-scope_drop_review	early	p.z	exit-drop-on-going-lane	A	53	[15.0]x0	
 scope_drop_review	early	plain	cell-without-stroke	-	56	[]	
 scope_drop_review	early	plain	cell-without-stroke	A	56	[15.0]x0	
 scope_drop_review	early	plain.0	cell-without-stroke	-	56	[]	
@@ -4286,7 +3886,6 @@ skip_field_move_guards_1869	partial	other.inner.r	cell-without-stroke	-	23	[54.1
 skip_field_move_guards_1869	short_circuit	combined	cell-without-stroke	-	34	[50.1]	50.1
 skip_field_move_guards_1869	short_circuit	combined.r	cell-without-stroke	-	34	[50.1]	50.1
 slice_elem_moves_1285	if_let_refutable	opts	cell-without-stroke	-	21	[17.1]	17.1
-slice_elem_moves_1285	let_else	opts	exit-drop-on-going-lane	A	32	[20.0]x0	
 staged_residual_drop_1911	extracted	(temporary)	exit-end-off-lane	C	41	[18.0]x0	
 staged_residual_drop_1911	maybe_replaced	s	cell-without-stroke	A	57	[31.0]	31.0
 staged_residual_drop_1911	maybe_replaced	s	exit-end-off-lane	A	57	[31.0]x0	31.0
@@ -4341,7 +3940,6 @@ struct_update_after_return_1530	assigned_after_return	g	cell-without-stroke	-	78
 struct_update_after_return_1530	assigned_after_return	g.r	cell-without-stroke	-	76	[88.0]	88.0
 struct_update_after_return_1530	assigned_after_return	g.r	cell-without-stroke	-	78	[88.1]	88.1
 struct_update_after_return_1530	assigned_after_return	s	cell-without-stroke	-	78	[88.1]	88.1
-struct_update_after_return_1530	assigned_after_return	t	exit-drop-on-going-lane	A	77	[88.0]x0	
 struct_update_after_return_1530	moved_whole_after_return	s	cell-without-stroke	-	54	[25.1]	25.1
 struct_update_after_return_1530	moved_whole_after_return	w	cell-without-stroke	-	54	[25.1]	25.1
 struct_update_after_return_1530	moved_whole_after_return	w.r	cell-without-stroke	-	52	[25.0]	25.0
@@ -4371,14 +3969,8 @@ temporary_drop_early_exit	f	(temporary)	cell-without-stroke	C	15	[21.1]	21.1
 temporary_drop_early_exit	f	(temporary)	cell-without-stroke	C	20	[8.1]	8.1
 temporary_drop_early_exit	f	(temporary)	cell-without-stroke	C	20	[]	
 temporary_drop_early_exit	f	s	cell-without-stroke	B	20	[]	
-temporary_drop_early_exit	f	s	exit-drop-on-going-lane	A	16	[21.1/34.0]x1	21.1
-temporary_drop_early_exit	g	(temporary)	exit-end-on-going-lane	C	27	[83.1/17.0]x0	
-temporary_drop_early_exit	g	s	exit-drop-on-going-lane	A	27	[83.1/17.0]x0	
 temporary_drop_early_exit	h	(temporary)	cell-without-stroke	C	36	[]	
 temporary_drop_early_exit	h	(temporary)	cell-without-stroke	C	42	[4.1]	4.1
-temporary_drop_early_exit	h	(temporary)	exit-end-on-going-lane	C	38	[4.0/15.0]x0	4.0
-temporary_drop_early_exit	h	s	exit-drop-on-going-lane	A	38	[4.0/15.0]x0	
-temporary_drop_early_exit	k	(temporary 2)	exit-end-on-going-lane	C	53	[41.0]x1	
 temporary_drop_early_exit	k	(temporary)	cell-without-stroke	C	48	[]	
 temporary_drop_if_while_for	main	(temporary 2)	cell-without-stroke	C	13	[]	
 temporary_drop_if_while_for	main	(temporary 2)	cell-without-stroke	C	15	[2.1]	2.1
@@ -4390,7 +3982,6 @@ temporary_drop_if_while_for	main	(temporary 4)	cell-without-stroke	C	27	[81.0]	8
 temporary_drop_if_while_for	main	(temporary 4)	cell-without-stroke	C	27	[81.1]	81.1
 temporary_let_else_update_matched_field	main	(temporary 7)	cell-without-stroke	C	82	[]	
 temporary_let_else_update_matched_field	main	(temporary 7)	cell-without-stroke	C	84	[126.1]	126.1
-temporary_let_else_update_matched_field	main	b	exit-drop-on-going-lane	A	73	[31.0]x2	
 temporary_scrutinee_partly_moved	main	(temporary 2)	cell-without-stroke	C	20	[]	
 temporary_scrutinee_partly_moved	main	(temporary 2)	cell-without-stroke	C	23	[]	
 temporary_scrutinee_partly_moved	main	(temporary 3)	cell-without-stroke	C	24	[110.0]	110.0
@@ -4409,9 +4000,7 @@ temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	35	[18
 temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	36	[183.0]	183.0
 temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	36	[183.1]	183.1
 temporary_scrutinee_partly_moved	main	(temporary 4)	exit-end-off-lane	C	33	[183.0/197.0]x0	183.0
-temporary_scrutinee_partly_moved	main	w	exit-drop-on-going-lane	A	33	[183.0/197.0]x0	
 testScope	main	s2	cell-without-stroke	-	5	[]	
-trunk_cleanup_boundaries_1966	finish	value	exit-end-on-going-lane	A	11	[7.0]x0	
 try_after_fnonce_call_1136	earlier_branch	m	cell-without-stroke	-	49	[22.1]	22.1
 try_after_fnonce_call_1136	earlier_branch	m	cell-without-stroke	A	50	[32.0]	32.0
 try_after_fnonce_call_1136	earlier_branch	m	exit-end-off-lane	A	50	[32.0]x0	32.0
@@ -4492,8 +4081,6 @@ tuple_elem_holder_1454	main	k.0	stroke-without-cell	-	37	[]
 tuple_elem_holder_1454	main	k.1	stroke-without-cell	-	37	[]	
 tuple_scrutinee_call_field_1350	main	(temporary)	cell-without-stroke	C	10	[]	
 tuple_scrutinee_call_field_1350	main	(temporary)	cell-without-stroke	C	12	[14.1]	14.1
-tuple_scrutinee_exit_drops	iflet_nested	r	exit-drop-on-going-lane	A	28	[8.0/23.0]x0	
-tuple_scrutinee_exit_drops	nested_return	a	exit-drop-on-going-lane	A	5	[8.0/22.0]x0	
 tuple_scrutinee_field_bind_976	main	(temporary)	cell-without-stroke	C	12	[]	
 tuple_scrutinee_field_bind_976	main	(temporary)	cell-without-stroke	C	14	[14.1]	14.1
 two_ends_nested_arm_1559	else_if_chain	h	cell-without-stroke	-	11	[29.1]	29.1
@@ -4586,7 +4173,6 @@ vfix7_unreachable_after_diverging	after_endless_loop	s	cell-without-stroke	-	61	
 vfix7_unreachable_after_diverging	after_exit	s	cell-without-stroke	-	52	[13.1]	13.1
 vfix7_unreachable_after_diverging	after_never_call	s	cell-without-stroke	-	70	[13.1]	13.1
 vfix7_unreachable_after_diverging	after_panic	s	cell-without-stroke	-	43	[13.1]	13.1
-vfix7_unreachable_after_diverging	after_return	s	exit-drop-on-going-lane	A	14	[13.0]x0	
 vfix7_unreachable_in_dead_region	after_continue	v	cell-without-stroke	-	66	[13.1]	13.1
 vfix8_while_true_back_edge	nested_while_true	s	cell-without-stroke	-	27	[18.1/29.0]	
 vfix8_while_true_back_edge	nested_while_true	s	cell-without-stroke	-	27	[29.0]	
@@ -4594,5 +4180,3 @@ vfix8_while_true_back_edge	nested_while_true	s	cell-without-stroke	-	27	[]
 vfix8_while_true_back_edge	while_true_reference	r	cell-without-stroke	-	44	[63.0]	63.0
 write_after_reborrow_1516	in_branches	m	cell-without-stroke	-	35	[26.1]	26.1
 write_through_mut_ref_to_ref_897	get_mut_elem	words	cell-without-stroke	-	24	[25.1]	25.1
-y2_owner_value	controls	a	exit-drop-on-going-lane	A	22	[51.1]x0	
-y2_owner_value	controls	b	exit-drop-on-going-lane	A	22	[51.1]x0	

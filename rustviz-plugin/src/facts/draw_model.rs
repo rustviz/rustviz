@@ -4354,13 +4354,10 @@ pub(crate) fn plan_branches(
         let split = fork;
         let base_why = why;
         let (forks, why, fork) = match exit_fork {
-            // (Not a loop's test, a `while`'s or a `while let`'s: its body
-            // arm goes round to the test (geoM's latch), and its lanes are
-            // laid out by the loop's own rules.)
-            // (Nor a branch entered without a value of the place, `let acc;
+            // (Not a branch entered without a value of the place, `let acc;
             // if c { acc = …; return; }`: the path that goes on gets its
             // value later; nothing goes on beside the stub from the fork.)
-            Some(at) if !forks && !matches!(why, "a for loop's head" | "only one arm runs") && !routes.loop_tests.contains(&key)
+            Some(at) if !forks && !matches!(why, "a for loop's head" | "only one arm runs")
                 && fork_cells.get(&key).is_some_and(Permission::has_value)
                 // (Nor one whose join row is above the exit's: a `while let`'s
                 // match, joined at its head.)
