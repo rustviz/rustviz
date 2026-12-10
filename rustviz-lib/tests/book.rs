@@ -403,7 +403,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "black is initialized with a Color value"
             "Copy from black.0 to r",
-            "println! borrows black.2 for formatting through an implicit shared reference, so black.2 isn't moved",
+            "println! borrows black.2 for formatting through an implicit shared reference",
             "black goes out of scope",
         ],
         // #873: `Color(0, 0, 0)` builds a new value; the constructor is
@@ -1568,7 +1568,7 @@ const BOOK: &[Snippet] = &[
             "value is passed to Rc::clone by shared reference. Rc::clone may read it",
             "borrow_mut borrows value immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "Rc::clone makes another Rc to the same value (nothing is copied), now owned by a",
-            "println! borrows a for formatting through an implicit shared reference, so a isn't moved",
+            "println! borrows a for formatting through an implicit shared reference",
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
         ],
@@ -1687,7 +1687,7 @@ const BOOK: &[Snippet] = &[
             "Copy from tup.0 to x",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "z is initialized with a copy of tup.2"
             "Copy from tup.0 to five_hundred",
-            "println! borrows five_hundred for formatting through an implicit shared reference, so five_hundred isn't moved",
+            "println! borrows five_hundred for formatting through an implicit shared reference",
         ],
         ..E
     },
@@ -1857,7 +1857,7 @@ const BOOK: &[Snippet] = &[
             "self is a mutable borrow from the caller",
             "L13 c.n is mutably borrowed along with c by reset, which may change c.n; the borrow ends here",
             "c is passed to reset by mutable reference (as self, implicitly borrowed). reset may read or write it",
-            "println! borrows c.n for formatting through an implicit shared reference, so c.n isn't moved",
+            "println! borrows c.n for formatting through an implicit shared reference",
         ],
         ..E
     },
@@ -1879,7 +1879,7 @@ const BOOK: &[Snippet] = &[
         id: "x04_tuple_field_simple",
         status: Missing,
         note: "was a crash at c2037dd. `let t = (1, 2)` and `let a = t.0` have no events (#189)",
-        must_contain: &["println! borrows a for formatting through an implicit shared reference, so a isn't moved"],
+        must_contain: &["println! borrows a for formatting through an implicit shared reference"],
         ..E
     },
     Snippet {

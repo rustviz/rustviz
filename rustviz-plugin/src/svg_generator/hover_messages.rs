@@ -4626,9 +4626,9 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                         let how = if *m { "mutable" } else { "shared" };
                         vec![Clause::new(format!("The {how} reference {} is passed to {styled_fn_name}{purpose}{alt_suffix}, so {kept}{tail_suffix}", styled_name_html(w)))]
                     }
-                    // (clfix1: a shared reference variable formatted itself is
-                    // Copy: it could never be moved.)
-                    _ if from_variable.extract_rap().is_some_and(|r| r.is_ref() && !r.is_mutref()) && place.as_deref() == Some(from_variable.name().as_str()) =>
+                    // (clfix1, maintainer 12-10: a Copy variable passed itself,
+                    // a shared reference or an `i32`, could never be moved.)
+                    _ if from_variable.extract_rap().is_some_and(|r| r.is_copy_owner() || r.is_ref() && !r.is_mutref()) && place.as_deref() == Some(from_variable.name().as_str()) =>
                         vec![Clause::new(format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}{tail_suffix}"))],
                     _ => vec![Clause::new(format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}, so {kept}{tail_suffix}"))],
                 }

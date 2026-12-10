@@ -2267,7 +2267,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "macro_format_args_borrow",
         must_contain: &[
             "println! borrows s for formatting through an implicit shared reference, so s isn't moved",
-            "println! borrows n for formatting through an implicit shared reference, so n isn't moved",   // inline `{n}`
+            "println! borrows n for formatting through an implicit shared reference",   // inline `{n}`
             "format! borrows s for formatting through an implicit shared reference, so s isn't moved",
             "eprintln! borrows t for formatting through an implicit shared reference, so t isn't moved",
             "println! borrows r.w for formatting through an implicit shared reference, so r.w isn't moved",   // `r.w` through a reference
@@ -6968,7 +6968,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "show! borrows w for formatting through an implicit shared reference, so w isn't moved",
             "show_block! borrows v for formatting through an implicit shared reference, so v isn't moved",
-            "println! borrows n for formatting through an implicit shared reference, so n isn't moved",
+            "println! borrows n for formatting through an implicit shared reference",
         ],
         must_not_contain: &[],
     },
@@ -14385,7 +14385,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "animals goes out of scope. Its resource is dropped.",
             "index is bound to a copyable value",
             "index holds a copyable value",
-            "println! borrows index for formatting through an implicit shared reference, so index isn't moved",
+            "println! borrows index for formatting through an implicit shared reference",
             // D39/D57: retired; covered by the contract census (DROP.R1): "index goes out of scope"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1): "animal is bound to an immutable reference"
             "animal holds an immutable reference; it can read the borrowed value",
@@ -75074,6 +75074,10 @@ fn clfix1_return_move_on_one_path_is_qualified() {
 fn clfix1_one_off_closure_body_wording() {
     let svg = run_with_local_backend("closure_call_shared_ref_arg").timeline_panel_string();
     check_review_tip(&svg, "t@L6:dot:", &["println! borrows t for formatting through an implicit shared reference."], &["so t isn't moved"]);
+    // (Maintainer 12-10: no "isn't moved" of any Copy value; a String keeps it.)
+    let tips = timeline_tooltips(&run_with_local_backend("macro_format_args_borrow").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("so n isn't moved")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("println! borrows s for formatting through an implicit shared reference, so s isn't moved")), "{tips:#?}");
     let svg = run_with_local_backend("shapes/v13_s39_big150").timeline_panel_string();
     check_review_tip(&svg, "i@L35:dot:", &["The shared borrow of i.name that the comparison i.name == name took ends; i.name stays borrowed through i"],
         &["i.name is no longer immutably borrowed"]);

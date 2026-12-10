@@ -14503,9 +14503,10 @@ impl<'a> Ctx<'a> {
                                                 let text = match written.as_ref().filter(|_| place.is_some()) {
                                                     Some((w, mutable)) => format!("The {} reference {} is passed to {} for formatting, so {operand_html} isn't moved",
                                                         if *mutable { "mutable" } else { "shared" }, PlacePhrase::code(w.clone()).to_html(), styled_name_html(m)),
-                                                    // (clfix1: a shared reference is Copy: formatting
-                                                    // the reference itself could never move it.)
-                                                    None if self.rap.is_ref() && !self.rap.is_mutref() && plain_place == *name =>
+                                                    // (clfix1, maintainer 12-10: a Copy value, a shared
+                                                    // reference or an `i32`, could never be moved: "isn't
+                                                    // moved" is said only of a value that could be.)
+                                                    None if (self.rap.is_copy_owner() || self.rap.is_ref() && !self.rap.is_mutref()) && plain_place == *name =>
                                                         format!("{} borrows {operand_html} for formatting through an implicit shared reference", styled_name_html(m)),
                                                     None => format!("{} borrows {operand_html} for formatting through an implicit shared reference, so {operand_html} isn't moved", styled_name_html(m)),
                                                 };
