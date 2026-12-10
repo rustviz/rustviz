@@ -48,3 +48,13 @@ fn main() {
     else_branch(Ok(String::new()), false);
     field(W { r: Ok(String::new()), t: String::new() });
 }
+
+// txfix4 follow-up: with every part that needs drop moved out (w.r's active
+// Ok payload, then w.t), nothing of w is dropped at its scope end (MIR: the
+// end's drop of w.r switches on the discriminant and drops nothing for Ok).
+// On the `else` path nothing was moved, so w is dropped whole there.
+fn field_all(w: W) {
+    let W { r: Ok(n), t } = w else { return; };
+    consume(n);
+    consume(t);
+}

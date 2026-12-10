@@ -32690,6 +32690,30 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "As the panic unwinds, the initialized parts remaining in w",
         ],
     },
+    // txfix4 follow-up: after `let Ok(n) = r else { .. panic!(..) }` only the
+    // Ok path reaches r's scope end, with Ok's payload moved; MIR (multi_line
+    // bb9): `switchInt(discriminant(_1))` 0 → `return`, nothing of r is
+    // dropped. "the initialized parts remaining" only where something is.
+    TooltipExpect {
+        name: "let_else_exit_drops_906",
+        must_contain: &["r goes out of scope. No resource is dropped. For Ok, the String payload was moved out."],
+        must_not_contain: &["the initialized parts remaining in r are dropped here"],
+    },
+    // The same for a struct whose every part that needs drop was moved out
+    // (w.r's active Ok payload, w.t); on the `else` path nothing was moved,
+    // so w is dropped whole there, never "A value inside w.r was moved out".
+    TooltipExpect {
+        name: "txfix4_unwind_drops",
+        must_contain: &[
+            "w goes out of scope. w.t was moved out earlier. No resource is dropped. For w.r's Ok variant, the String payload was moved out.",
+            "If the function returns through the `return` at L57, w goes out of scope here; w's resource is dropped here",
+        ],
+        must_not_contain: &[
+            "A value inside w.r was moved out earlier",
+            "^If the function returns through the `return` at L57, w goes out of scope here; the initialized parts remaining in w",
+            "^w goes out of scope. w.t was moved out earlier. Any remaining initialized fields",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

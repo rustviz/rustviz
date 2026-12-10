@@ -2151,6 +2151,43 @@ fn may_entry(
     entry
 }
 
+/// txfix4 follow-up: which move paths were moved out on every path (and
+/// not given a value since), at each block's entry: a forward "must"
+/// dataflow (intersection at joins) of `moved_transfer` over the
+/// non-cleanup blocks. Only moves count, never an inactive variant's
+/// payload. A block no non-cleanup block reaches has no entry.
+fn must_moved_entry(body: &Body<'_>, md: &MoveData<'_>) -> BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> {
+    let mut entry: BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> = BTreeMap::new();
+    entry.insert(rustc_middle::mir::START_BLOCK, BTreeSet::new());
+    let rpo: Vec<_> = body.basic_blocks.reverse_postorder().to_vec();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &bb in &rpo {
+            let data = &body.basic_blocks[bb];
+            if data.is_cleanup { continue; }
+            let Some(mut set) = entry.get(&bb).cloned() else { continue };
+            for i in 0..=data.statements.len() {
+                moved_transfer(md, body, &mut set, Location { block: bb, statement_index: i });
+            }
+            for succ in data.terminator().successors() {
+                match entry.get_mut(&succ) {
+                    Some(e) => {
+                        let before = e.len();
+                        e.retain(|m| set.contains(m));
+                        changed |= e.len() != before;
+                    }
+                    None => {
+                        entry.insert(succ, set.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    entry
+}
+
 /// The set of a [`may_entry`] dataflow after `loc`.
 fn may_after(
     entry: &BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>>,
@@ -2509,6 +2546,7 @@ pub fn body_facts<'tcx>(
     };
     let rt_md = MoveData::gather_moves(&rt_body, tcx, |_| true);
     let rt_moved_entry = maybe_moved_entry(&rt_body, &rt_md);
+    let rt_must_moved_entry = must_moved_entry(&rt_body, &rt_md);
     // Keep the row and loan model's executable edges. Repeated Boolean
     // tests refine only the move and next-write explanations.
     let mut wording_body = rt_body.clone();
@@ -5459,7 +5497,21 @@ pub fn body_facts<'tcx>(
                 // Visit every field needing drop. A missing payload path
                 // may still hold a value (e.g. the wildcard in Both(s, _)).
                 let root = rt.md.move_paths[m].place;
+                // (txfix4 follow-up: a variant a part of which was moved out
+                // on every path is the active one on every path, and the
+                // others hold nothing: after `let Ok(n) = r`, nothing of r
+                // is left to drop. Only moves count: an inactive variant's
+                // payload is uninitialized too, but was never moved.)
+                let gone = at.iter().map(|&l| if rt_must_moved_entry.contains_key(&l.block) {
+                    may_after(&rt_must_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after)
+                } else { BTreeSet::new() }).reduce(|a, b| a.intersection(&b).copied().collect()).unwrap_or_default();
+                let active = st.sub_moved.iter().filter(|g| gone.contains(g)).find_map(|&g|
+                    match rt.md.move_paths[g].place.projection.get(root.projection.len()) {
+                        Some(ProjectionElem::Downcast(_, index)) => Some(*index),
+                        _ => None,
+                    });
                 for (variant, v) in def.variants().iter_enumerated() {
+                    if active.is_some_and(|a| a != variant) { continue; }
                     for (f, field) in v.fields.iter_enumerated() {
                         let ty = field.ty(tcx, args);
                         if !ty_info(ty).1 { continue; }
@@ -5867,13 +5919,17 @@ pub fn body_facts<'tcx>(
                                 }) && !split.payloads_moved.contains(name) {
                                     split.payloads_moved.push(name.clone());
                                 }
-                            } else {
+                            } else if at.iter().any(|&l| may_after(&rt_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after).contains(&ch)) {
                                 let names = if conditional { &mut split.payloads_conditional } else { &mut split.payloads_moved };
                                 if !names.contains(name) {
                                     names.push(name.clone());
                                 }
                                 split.incomplete = true;
                             }
+                            // (txfix4 follow-up: else an inactive variant's
+                            // payload, uninitialized but never moved: the
+                            // `else` of `let W { r: Ok(n), t } = w`, where
+                            // w.r is Err and dropped whole. Nothing to say.)
                         } else {
                             split.incomplete = true;
                         }
@@ -6371,12 +6427,22 @@ pub fn body_facts<'tcx>(
                         .filter(|&p| ty_info(rt_md.move_paths[p].place.ty(&body.local_decls, tcx).ty).1).collect();
                     if missing.is_empty() {
                         end.effect = ScopeDrop::Whole;
-                    } else if ty.ty_adt_def().is_some_and(|d| d.is_enum()) && !sites.iter().any(|&at| {
+                    } else if !sites.iter().any(|&at| {
                         let moved = may_after(&rt_moved_entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), at, after);
                         !moved.is_disjoint(&missing)
                     }) {
-                        end.effect = ScopeDrop::Whole;
-                        end.partial = None;
+                        // (Nothing was moved on any path here: an enum, or
+                        // a struct with no per-part detail to give (txfix4:
+                        // w.r is Err in the `else` of `let W { r: Ok(n), t }
+                        // = w`), is dropped whole. A struct whose detail
+                        // says why, "No value inside p.a remains to drop
+                        // here. p.b is dropped", keeps it.)
+                        if ty.ty_adt_def().is_some_and(|d| d.is_enum()) {
+                            end.effect = ScopeDrop::Whole;
+                            end.partial = None;
+                        } else if end.partial.is_none() {
+                            end.effect = ScopeDrop::Whole;
+                        }
                     }
                 }
                 if end.effect == ScopeDrop::Conditional && rt.unwind_from.is_none() {
