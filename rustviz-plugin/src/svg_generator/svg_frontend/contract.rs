@@ -2130,6 +2130,9 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
 
     for crate::facts::draw_model::InventoryTransfer { row, from, to, how: transfer, loan_kind, id, runs, consumer } in &body.model.transfer_inventory {
         let (row, transfer, loan_kind) = (*row, *transfer, *loan_kind);
+        // (clos1: the code of a closure created only where nothing runs
+        // never runs.)
+        let runs = &(*runs && !body.never_created);
         match transfer {
             "end" => { self.loan_end(body, table, drawn, panel, row, from, to, id, *runs, &census_req); continue }
             "param" => { self.param_arrival(body, panel, row, to, id, &census_req); continue }
@@ -2270,6 +2273,8 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             // call, or the aggregate it goes into (`a tuple`). None known:
             // the kind alone (say less).
             let mut destinations: Vec<String> = t.iter().cloned().collect();
+            // (The caller, in words: "returned to the caller", clos1.)
+            if t.as_deref() == Some("<caller>") { destinations.push("caller".to_owned()); }
             if let Some(Consumer::Aggregate(built)) = consumed { destinations.push(built.clone()); }
             // (A destination the facts name in words, `the Some payload of
             // o`: those words.)

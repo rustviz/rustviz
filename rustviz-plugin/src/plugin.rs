@@ -158,8 +158,21 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
   // (`facts::body_owners`), so facts and drawing cover the same bodies:
   // free fns (nested and in inline `mod`s too), impl methods and trait
   // default methods. Closures are drawn inside the body they are in.
-  let drawn: HashSet<rustc_hir::def_id::LocalDefId> = crate::facts::body_owners(tcx, &in_target).into_iter()
+  let owners = crate::facts::body_owners(tcx, &in_target);
+  let mut drawn: HashSet<rustc_hir::def_id::LocalDefId> = owners.iter().copied()
     .filter(|d| !tcx.is_closure_like(d.to_def_id())).collect();
+  // clos1: a closure written directly in a drawn body (not an `async`
+  // block's or closure's coroutine) is drawn inline, right after that body:
+  // its own locals get columns on its rows, and its captures' effects are
+  // drawn on the enclosing body's columns (`single::closure_captures`).
+  let mut inline_closures: HashMap<rustc_hir::def_id::LocalDefId, Vec<rustc_hir::def_id::LocalDefId>> = HashMap::new();
+  for d in owners.iter().copied().filter(|d| crate::facts::draws_inline(tcx, *d)) {
+    let Some(parent) = tcx.opt_parent(d.to_def_id()).and_then(|p| p.as_local()) else { continue };
+    if drawn.contains(&parent) {
+      inline_closures.entry(parent).or_default().push(d);
+      drawn.insert(d);
+    }
+  }
   // What to do, in item order (struct fields' annotations and the bodies
   // share the hash counter): `// rustviz: hide` markers are applied here.
   enum Step<'a> { Fields(&'a [rustc_hir::FieldDef<'a>]), Body(rustc_hir::def_id::LocalDefId) }
@@ -212,6 +225,15 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
       _ => {}
     }
   }
+  // (clos1: each body's inline closures follow it, in source order.)
+  let steps: Vec<Step<'_>> = steps.into_iter().flat_map(|step| {
+    let closures = match &step { Step::Body(d) => inline_closures.get(d).cloned().unwrap_or_default(), Step::Fields(_) => Vec::new() };
+    std::iter::once(step).chain(closures.into_iter().map(Step::Body))
+  }).collect();
+  // (A closure of a body left un-traced by its marker is left too.)
+  let mut untraced: HashSet<rustc_hir::def_id::LocalDefId> = HashSet::new();
+  // (Each drawn body's start line, for its inline closures' headers.)
+  let mut body_lines: HashMap<rustc_hir::def_id::LocalDefId, usize> = HashMap::new();
 
   for step in steps {
     let def_id = match step {
@@ -228,15 +250,23 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
       Step::Body(def_id) if drawn.contains(&def_id) => def_id,
       Step::Body(_) => continue,
     };
-    let Some(fn_sig) = tcx.hir_node_by_def_id(def_id).fn_sig() else { continue };
+    let closure = tcx.is_closure_like(def_id.to_def_id());
+    if closure && tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).is_some_and(|p| untraced.contains(&p)) {
+      continue;
+    }
     let hir_body = tcx.hir_body_owned_by(def_id);
-    let fn_start_line = tcx.row_of(fn_sig.span).0;
+    let fn_start_line = match tcx.hir_node_by_def_id(def_id).fn_sig() {
+      Some(fn_sig) => tcx.row_of(fn_sig.span).0,
+      None if closure => tcx.row_of(tcx.def_span(def_id)).0,
+      None => continue,
+    };
 
     // Marker on the fn signature line — leave the body un-traced. Call
     // sites in non-skipped fns will still emit events whose endpoint is
     // the Function RAP for this fn (created by `add_fn` when the call is
     // visited), so moves into / out of it still appear.
-    if skip_lines.contains(&fn_start_line) {
+    if !closure && skip_lines.contains(&fn_start_line) {
+      untraced.insert(def_id);
       if hide_marker_lines.contains(&fn_start_line) {
         let body_end_line = tcx.end_row_of(hir_body.value.span).0;
         for l in fn_start_line..=body_end_line {
@@ -252,6 +282,12 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
       continue;
     }
 
+    body_lines.insert(def_id, fn_start_line);
+    if closure {
+      if let Some(&parent_line) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).and_then(|p| body_lines.get(&p)) {
+        drawing_columns.inline_parents.insert(def_id.to_def_id(), parent_line);
+      }
+    }
     let bwf = portable::get_body_with_borrowck_facts(tcx, def_id);
     let body = &bwf.body;
     let facts = body_facts(def_id);
@@ -273,6 +309,20 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
         let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
           tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, &ctx.bindings);
         single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
+        {
+          use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
+          single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings)
+            .into_iter().filter(|m| !m.local).collect();
+          if closure {
+            single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
+            single_body.capture_marks.extend(crate::svg_generator::svg_frontend::timeline_panel::single::closure_param_marks(tcx, def_id, facts));
+            if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
+              single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings)
+                .into_iter().filter(|m| m.local && m.closure == Some(def_id.to_def_id())));
+              single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
+            }
+          }
+        }
         single_body
       }));
       let single_body = match built {
@@ -291,6 +341,9 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
       single_bodies.push(single_body);
     }
   }
+
+  // (clos1: the capture marks' statement tags, from their closures' models.)
+  crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::tag_capture_marks(&mut single_bodies);
 
   // #135 (walkthrough item 8): an async body RustViz omits with no note
   // saying so is refused, never drawn as an empty or partial figure.

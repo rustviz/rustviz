@@ -47,6 +47,10 @@ use crate::facts::place_wording::PlacePhrase;
 use crate::facts::semantics::{BorrowTarget, LoanKind, TransferKind};
 use crate::facts::draw_model::sites::{effect_token, sites_token, EffectIx, FlowRole, PlaceIx, SiteId, SiteOrigin};
 
+/// clos1: closures drawn inline in the body they are written in.
+#[path = "closure_inline.rs"]
+pub(crate) mod closure_inline;
+
 /// The teaching-contract coverage check's model side (`RV3_CONTRACT=1`).
 #[path = "contract.rs"]
 pub(crate) mod contract;
@@ -229,6 +233,16 @@ pub(crate) struct SingleBody {
     /// F8 (cn2, D46.3): the normal-route drops of the closures written in
     /// this body, which have no panel of their own (set by the driver).
     pub closure_drops: Vec<ClosureDrop>,
+    /// clos1: what the code of the closures written in this body (and drawn
+    /// inline) does to the variables they capture, drawn on those
+    /// variables' columns (set by the driver, `closure_inline::capture_marks`).
+    pub capture_marks: Vec<closure_inline::CaptureMark>,
+    /// clos1: for a closure drawn inline, the frame around its rows (set by
+    /// the driver, `closure_inline::frame`).
+    pub closure_frame: Option<closure_inline::ClosureFrame>,
+    /// clos1: a closure drawn inline that is created only in code that
+    /// never runs: its code never runs either.
+    pub never_created: bool,
     pub whole_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     pub aggregate_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     /// Box writes retain the existing Box replacement wording.
@@ -771,6 +785,15 @@ impl Exit {
     }
 }
 
+impl SingleBody {
+    /// D10's path condition of an exit of this body: a `return` in a
+    /// closure drawn inline returns from the closure (clos1).
+    fn exit_cond_text(&self, exit: Exit, row: usize) -> String {
+        let text = exit.condition(row);
+        if self.closure_frame.is_some() { text.replacen("If the function returns", "If the closure returns", 1) } else { text }
+    }
+}
+
 /// Whether scope ends leave different things (what they drop, whether the
 /// value was moved, what part remains).
 fn ends_differ(ends: &[&crate::facts::ScopeEnd]) -> bool {
@@ -879,7 +902,7 @@ impl SingleBody {
             Exit::BreakLoop => Some((LoopExitKind::Break, row)),
             _ => None,
         };
-        ExitCond { text: exit.condition(row), loop_exit }
+        ExitCond { text: self.exit_cond_text(exit, row), loop_exit }
     }
 
     /// cn2 F7: the D10 condition of the exit written at `at`, where its row
@@ -891,7 +914,7 @@ impl SingleBody {
         let w = self.exit_words.get(&at)?;
         let col = at.1;
         let (how, kind) = match (w.kind, w.target) {
-            (ExitKind::Return, _) => (format!("the function returns through the `return` at L{row}:C{col}"), None),
+            (ExitKind::Return, _) => (format!("the {} returns through the `return` at L{row}:C{col}", if self.closure_frame.is_some() { "closure" } else { "function" }), None),
             (ExitKind::Break, ExitTarget::LoopExit(_)) => (format!("the loop ends through the `break` at L{row}:C{col}"), Some((LoopExitKind::Break, row))),
             (ExitKind::Break, ExitTarget::BlockEnd(_)) => (format!("the block ends through the `break` at L{row}:C{col}"), None),
             (ExitKind::Break, _) => (format!("the path leaves through the `break` at L{row}:C{col}"), None),
@@ -2379,6 +2402,24 @@ fn closure_param_sources(tcx: rustc_middle::ty::TyCtxt<'_>, parent: rustc_span::
     out
 }
 
+/// clos1 (bkfix3, c9_08): for a closure drawn inline, what its parameters
+/// receive where the signature of the function it is passed to says so
+/// (`closure_param_sources`), on each parameter's own column, on the row
+/// the closure is written on.
+pub(crate) fn closure_param_marks(tcx: rustc_middle::ty::TyCtxt<'_>, closure: rustc_span::def_id::LocalDefId, facts: &crate::facts::BodyFacts) -> Vec<closure_inline::CaptureMark> {
+    let Some(parent) = tcx.opt_parent(closure.to_def_id()).and_then(|p| p.as_local()) else { return Vec::new() };
+    let row = tcx.sess.source_map().row_of(tcx.def_span(closure)).0;
+    closure_param_sources(tcx, parent, closure.to_def_id()).into_iter().filter_map(|(local, (callee, variant, receiver))| {
+        let name = facts.bindings.locals.get(&local)?.clone();
+        // (A Copy payload is copied in: nothing to own.)
+        let copy = facts.vars.iter().any(|v| v.local == local.as_usize() && v.capture.is_none() && v.copy);
+        let verb = if copy { "receives" } else { "takes ownership of" };
+        let text = format!("When {} calls the closure, its parameter {} {verb} the {} payload of {}",
+            styled_name_html(&callee), styled_name_html(&name), styled_name_html(&variant), styled_name_html(&receiver));
+        Some(closure_inline::CaptureMark { source: name, row, event: "closure_param", text, closure: None, occurrences: Vec::new(), tokens: Vec::new(), local: true })
+    }).collect()
+}
+
 /// F8: the closures written directly in `def_id`'s body (by their MIR
 /// facts' def parent), and each normal-route drop that drops something in
 /// them. Unwind-only drops stay with `RV_UNWIND_NOTES` (D41).
@@ -2386,7 +2427,14 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
     use crate::facts::draw_model::{EffectId, EffectKind, EffectSlot};
     let mut out = Vec::new();
     // (A closure the student wrote: not an `async` block's coroutine.)
+    // (clos1: of one drawn inline, whose drops its own columns draw, only a
+    // temporary's drop on a row where neither its own drawing nor a capture
+    // mark has a mark, `closure_inline::capture_marks`.)
+    let capture_rows: BTreeSet<(u32, usize)> = closure_inline::capture_marks(tcx, def_id, bodies, &crate::expr_visitor_utils::BindingNameCache::default())
+        .iter().filter(|m| !m.local).filter_map(|m| Some((m.closure?.index.as_u32(), m.row))).collect();
     for b in bodies.iter().filter(|b| b.kind == BodyKind::Closure && tcx.coroutine_kind(b.def_id).is_none() && tcx.opt_parent(b.def_id) == Some(def_id.to_def_id())) {
+        let inline = b.def_id.as_local().is_some_and(|l| crate::facts::draws_inline(tcx, l));
+        let homed: BTreeSet<usize> = if inline { closure_inline::local_rows(b) } else { BTreeSet::new() };
         let sm = tcx.sess.source_map();
         let row = sm.row_of(tcx.def_span(b.def_id).source_callsite()).0;
         let exits = b.def_id.as_local().map(|local| exit_rows(tcx, local)).unwrap_or_default();
@@ -2413,6 +2461,7 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
         });
         for (line, ev) in b.rows.iter().flat_map(|r| r.facts.iter().map(move |ev| (r.line, ev))) {
             if ev.drop_route == crate::facts::schema::DropRoute::Unwind { continue; }
+            if inline && (!matches!(ev.fact, crate::facts::Fact::TempDrop { .. }) || homed.contains(&line) || capture_rows.contains(&(b.def_id.index.as_u32(), line))) { continue; }
             let (text, role) = match &ev.fact {
                 crate::facts::Fact::Drop { path, how, early_exit, .. } if *how != DropHow::NothingToDrop => {
                     let label = styled_name_html(&crate::expr_visitor_utils::display_text(path));
@@ -2595,6 +2644,9 @@ pub(crate) fn single_body<'tcx>(
         writes: reference_writes(tcx, body, facts),
         component_dests: crate::facts::component_dests(tcx, body, facts),
         closure_drops: Vec::new(),
+        capture_marks: Vec::new(),
+        closure_frame: None,
+        never_created: false,
         whole_copies: facts.value_flow.whole_copies.clone(),
         aggregate_copies: facts.value_flow.aggregate_copies.clone(),
         deref_writes: deref_writes(tcx, body, facts),
@@ -5908,6 +5960,11 @@ fn model_arrow_events(
             // (D10: alternatives on exclusive paths folded into one arrow,
             // `ArrowInstance::folded`, cite the decision.)
             let identity = if alternatives { rv_attrs::merge_identity([identity.as_str(), " data-rv-fold=\"D10\""]) } else { identity };
+            // (clos1: an inline closure's arrow names its body: its effect
+            // tokens are its body's, as on the enclosing body's rows.)
+            let identity = if body.closure_frame.is_some() {
+                identity + &rv_attrs::identity_attrs(&[("body", body.function.body.index.as_u32().to_string())])
+            } else { identity };
             {
                 let (from, to) = (from_base.clone(), to_base.clone());
                 // (One move, one arrow, `moved_into_call`: a later record of a
@@ -6948,7 +7005,7 @@ fn model_arrow_events(
                     let mut chars = value.chars();
                     let value_cap = chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default();
                     let cond = match (sb.init, body.exits.get(&row).map(Vec::as_slice)) {
-                        (LetInit::Block, Some([exit @ Exit::BreakBlock])) | (LetInit::Loop, Some([exit @ Exit::BreakLoop])) => Some(exit.condition(row)),
+                        (LetInit::Block, Some([exit @ Exit::BreakBlock])) | (LetInit::Loop, Some([exit @ Exit::BreakLoop])) => Some(body.exit_cond_text(*exit, row)),
                         _ => None,
                     };
                     let title = match &ev {
@@ -10846,7 +10903,7 @@ impl<'a> Ctx<'a> {
         let exit = d.id.occurrence.exit.and_then(|_| self.body.exits.get(&d.row)).and_then(|exits| match exits.as_slice() {
             [exit] => Some((*exit, self.body.exit_words_at(self.body.drops.exit_position_of(d.id.occurrence), *self.source_to_panel.get(&d.row).unwrap_or(&d.row))
                 .map(|(t, _)| t)
-                .unwrap_or_else(|| exit.condition(*self.source_to_panel.get(&d.row).unwrap_or(&d.row))))),
+                .unwrap_or_else(|| self.body.exit_cond_text(*exit, *self.source_to_panel.get(&d.row).unwrap_or(&d.row))))),
             _ => None,
         });
         // (Where: the loop's end for its iterator, the end of the statement
@@ -15489,7 +15546,8 @@ impl<'a> Ctx<'a> {
                             let original = info.is_some_and(|info| info.lender_local.is_some() && info.lender_local == local);
                             if holder.is_some_and(|h| h.last_use == Some(b.row)) && original {
                                 push_end_kind(&mut end_lines,
-                                    format!("{n}'s last use of the caller's {kind_word}reference in this function; the caller's borrow continues at least until the call returns"),
+                                    format!("{n}'s last use of the caller's {kind_word}reference in this {}; the caller's borrow continues at least until the call returns",
+                                        if self.body.closure_frame.is_some() { "closure" } else { "function" }),
                                     StmtKind::CallerHoldEnd { holder: name.clone(), last_use: true });
                             } else if holder.is_some_and(|h| h.live || h.proven) {
                                 push_end_kind(&mut end_lines,
@@ -16821,7 +16879,7 @@ impl<'a> Ctx<'a> {
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead)))
             && before.is_some_and(|p| p.init != "unassigned")
         {
-            let cond = Exit::Return.condition(b.row);
+            let cond = self.body.exit_cond_text(Exit::Return, b.row);
             let text = hm::scope_end_lead(name, temp_creator, true);
             let bare_exit = (self.rap.is_ref() || !self.value_type(self.column_key().local()).is_some_and(|t| t.needs_drop))
                 .then(|| cond.clone());
@@ -18621,7 +18679,12 @@ fn render_with(
                 crate::facts::teaching::CaptureWrite::ThroughValue =>
                     format!("When this assignment in the closure body runs, it changes the value reached through the closure's captured {n}; the capture itself is not reassigned"),
             };
-            extra.push((*row, "closure_write", text, "teaching:closure_write"));
+            extra.push((*row, "closure_write", text, "teaching:closure_write", Vec::new()));
+        }
+        // (clos1: what an inline closure's code does to this captured
+        // variable, on the row it is written on.)
+        for mark in body.capture_marks.iter().filter(|m| m.source == *rap.name()) {
+            extra.push((mark.row, mark.event, mark.text.clone(), if mark.event == "closure_param" { "closure_body:param" } else { "closure_body:capture" }, mark.tokens.clone()));
         }
         for (name, row, how) in &body.teaching.guards {
             if name != rap.name() { continue; }
@@ -18632,21 +18695,28 @@ fn render_with(
                 GuardEffect::Drop => ("temporary_drop", format!("The temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
                 GuardEffect::ConditionalDrop => ("temporary_drop", format!("If initialized on this path, the temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
             };
-            extra.push((*row, event, text, "teaching:refmut_guard"));
+            extra.push((*row, event, text, "teaching:refmut_guard", Vec::new()));
         }
-        for (row, event, text, origin) in extra {
+        for (row, event, text, origin, tokens) in extra {
             let leg = place.live.get(&row).map(|live| lane_at(&live.leg, row)).or_else(|| {
                 let mut keys = at.keys().filter(|(_, r)| *r == row);
                 let (leg, _) = keys.next()?;
                 keys.next().is_none().then(|| leg.clone())
             });
+            // (clos1: a closure's code acts on the closure's own captured
+            // value, which runs where the closure is called: it is drawn on
+            // the column where the code is written even where the column's
+            // own line doesn't reach, its value having been moved into the
+            // closure, on the column's main lane.)
+            let in_closure_body = matches!(origin, "closure_body:capture" | "closure_body:param" | "teaching:closure_write");
+            let leg = leg.or_else(|| in_closure_body.then(Leg::default));
             let Some(leg) = leg else { continue };
             let entry = at.entry((leg, row)).or_default();
             // (A clause the facts have no effect of this place for: its
             // source is named, no site is borrowed from the dot.)
             entry.identity.origin(origin);
             if !entry.events.contains(&event) { entry.events.push(event); }
-            entry.add_line(text, None);
+            entry.add_line_meta(text, None, LineMeta { tokens, ..LineMeta::default() });
         }
         // Every MIR reference store gets its own clause, including Copy
         // stores and compound updates whose only old mark was a read.
@@ -19024,7 +19094,7 @@ fn render_with(
             let x = body.model.exit_points.get(exit)?;
             let exit_row = x.written.0;
             if exit_row < *row { return None; }
-            let cond = Exit::Return.condition(exit_row);
+            let cond = body.exit_cond_text(Exit::Return, exit_row);
             let qual = Some(PathQualifier::phrase(cond.clone(), cond.clone(), true));
             let text = exit_end_clause(body, &vd.state_table, rap.name(), &e.ends)?;
             Some((key, ExitFold { row: exit_row, ..fold(cond, qual, Some(text), identity, Vec::new()) }))
@@ -22498,7 +22568,8 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
         let h = holder?;
         let unused = info.lender_local.is_some_and(|local| body.model.unused_args.contains(&local));
         let n = styled_name_html(&h);
-        return unused.then(|| (h, format!("{n} isn't used in this function; the caller's borrow continues at least until the call returns")));
+        let here = if body.closure_frame.is_some() { "closure" } else { "function" };
+        return unused.then(|| (h, format!("{n} isn't used in this {here}; the caller's borrow continues at least until the call returns")));
     }
     let lender_column = match end.and_then(|e| e.lender.as_ref()) {
         Some(Lender::Column(c @ Endpoint::Place(_)) | Lender::Deref(c @ Endpoint::Place(_))) => Some(body.model.endpoint_wording(c).to_owned()),

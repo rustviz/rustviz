@@ -13,7 +13,7 @@ use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{BodyKind, ColumnKind, DropHow, FactBorrowKind, LentKind, LoanSource, SegmentPoint, ReferenceType, ReferenceTarget, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
+use super::schema::{ColumnKind, DropHow, FactBorrowKind, LentKind, LoanSource, SegmentPoint, ReferenceType, ReferenceTarget, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -682,9 +682,10 @@ pub struct StateTable {
 
 impl StateTable {
     pub fn from_facts(facts: &CrateFacts) -> StateTable {
-        let bodies = facts.bodies.iter().filter(|b| b.kind == BodyKind::Fn)
+        // (clos1: closures' too, which are drawn inline.)
+        let bodies = facts.bodies.iter()
             .map(|b| (b.def_id, body_table(b))).collect();
-        let drop_wording = facts.bodies.iter().filter(|b| b.kind == BodyKind::Fn)
+        let drop_wording = facts.bodies.iter()
             .map(|b| (b.def_id, DropWording::from_body(b))).collect();
         let joins = facts.bodies.iter().filter(|b| !b.joins.is_empty())
             .map(|b| (b.def_id, body_joins(b))).collect();
@@ -1522,7 +1523,7 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::schema::{Arm, BodyFacts, ColumnInfo, Ev, LoanInfo, Row, State};
+    use crate::facts::schema::{Arm, BodyFacts, BodyKind, ColumnInfo, Ev, LoanInfo, Row, State};
 
     fn state(cols: &[(&str, &'static str)], lent: &[(&str, usize, LentKind)]) -> State {
         let mut after = State::default();

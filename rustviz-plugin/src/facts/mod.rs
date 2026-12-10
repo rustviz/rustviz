@@ -87,6 +87,19 @@ pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rus
     owners
 }
 
+/// clos1: a closure the drawing draws inline in the body it is written
+/// in: a plain closure the student wrote (not an `async` block, an `async`
+/// closure or a coroutine), written directly in a `fn` or method body. A
+/// closure inside another closure is not drawn: its parent's drawing states
+/// its drops (`single::closure_drops`).
+pub(crate) fn draws_inline(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> bool {
+    let d = def_id.to_def_id();
+    tcx.def_kind(d) == DefKind::Closure
+        && matches!(tcx.hir_node_by_def_id(def_id), rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Closure(c), .. })
+            if c.kind == rustc_hir::ClosureKind::Closure)
+        && tcx.opt_parent(d).is_some_and(|p| matches!(tcx.def_kind(p), DefKind::Fn | DefKind::AssocFn))
+}
+
 /// Facts of every body `body_owners` lists. A body the fact layer panics
 /// on is recorded in `errors` (the drawing then fails, naming it).
 pub fn collect_crate(

@@ -639,7 +639,8 @@ pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData
     }
     render_labels_string(&mut output, &labelled, &header_segs, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry, &ctx.column_ids, ctx.contract.enabled());
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
-    let mut output_string = String::new();
+    // (clos1: inline closures' frames, beneath every mark.)
+    let mut output_string = single::closure_inline::frames_svg(visualization_data, &ctx.bodies, width);
     for (hash, (timelinepanel, member_timelinepanel)) in output {
         let struct_name = if hash == -1 { String::from("non-struct") } else {
             visualization_data.get_name_from_hash(&(hash as u64)).unwrap_or_default()

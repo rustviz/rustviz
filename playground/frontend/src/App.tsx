@@ -357,8 +357,9 @@ const Description: React.FC = () => (
     </p>
     <ul>
       <li>
-        Closures: captures are drawn, but what the closure body does when it
-        runs isn&apos;t shown on the captured variables&apos; timelines.
+        Closures: a closure&apos;s body is drawn where it is written, in a
+        frame, not where the closure is called. A closure inside another
+        closure isn&apos;t drawn.
       </li>
       <li>
         Macros: standard macros like <code>println!</code> and <code>vec!</code>{' '}

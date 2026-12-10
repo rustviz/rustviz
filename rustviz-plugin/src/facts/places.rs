@@ -55,8 +55,19 @@ impl<'tcx> Names<'tcx> {
                     let Some(cap) = field.and_then(|f| tcx.closure_captures(owner).get(f)) else { continue };
                     // Projected captures have their own debug label. For a whole
                     // variable keep the outer binding's shadow suffix.
+                    // (clos1: a field of a variable, `p.name` of a disjoint
+                    // capture, as written, not the debug name `p__name`: the
+                    // closure's body is drawn, and its facts name the place.)
+                    let fields_only = cap.place.projections.iter().all(|p| matches!(p.kind, rustc_middle::hir::place::ProjectionKind::Field(..)));
                     let label = if cap.place.projections.is_empty() {
                         binding_cache.binding_name(&tcx, cap.get_root_variable())
+                    } else if fields_only {
+                        let written = cap.to_string(tcx);
+                        let var = tcx.hir_name(cap.get_root_variable()).to_string();
+                        match written.strip_prefix(var.as_str()) {
+                            Some(rest) => binding_cache.binding_name(&tcx, cap.get_root_variable()) + rest,
+                            None => vdi.name.to_string(),
+                        }
                     } else { vdi.name.to_string() };
                     aliases.push((place, label, capture_kind(cap.info.capture_kind)));
                 }

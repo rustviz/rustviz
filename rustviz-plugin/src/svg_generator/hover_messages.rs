@@ -4894,6 +4894,15 @@ pub fn approx_note_closure(name: &str) -> String {
     )
 }
 
+// clos1: the same, for a closure whose body is drawn inline, in a frame
+// over the rows it is written on (`closure_inline`).
+pub fn approx_note_closure_inline(name: &str) -> String {
+    format!(
+        "(RustViz draws {0}'s captures here and {0}'s body in the frame where it is written; that code runs each time {0} is called.)",
+        styled_name_html(name)
+    )
+}
+
 // On the first dot of a variable holding an async block (#135).
 pub fn approx_note_async_block(name: &str) -> String {
     format!(

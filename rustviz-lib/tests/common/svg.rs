@@ -83,6 +83,7 @@ pub fn rv_elements(svg: &str) -> Vec<RvElement> {
 /// drawn as marks of their own.)
 pub const RV_KINDS: &[&str] = &[
     "header", "dot", "call", "fn", "arrow", "line", "branch_line", "stop_bar", "bracket", "code_line", "note",
+    "closure_frame",
 ];
 
 /// What's wrong with a panel's `data-rv-*` attributes: a hover target

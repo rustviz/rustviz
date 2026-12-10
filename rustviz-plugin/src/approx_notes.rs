@@ -397,7 +397,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         });
         if !stored { return; }
         let text = match c.kind {
-          ClosureKind::Closure if !self.tcx.closure_captures(c.def_id).is_empty() && !self.is_fn_once(init) => hover_messages::approx_note_closure(&name),
+          ClosureKind::Closure if !self.tcx.closure_captures(c.def_id).is_empty() && !self.is_fn_once(init) =>
+            if crate::facts::draws_inline(self.tcx, c.def_id) { hover_messages::approx_note_closure_inline(&name) } else { hover_messages::approx_note_closure(&name) },
           ClosureKind::Coroutine(CoroutineKind::Desugared(CoroutineDesugaring::Async, _)) => {
             self.async_explained.insert(c.def_id.to_def_id());
             hover_messages::approx_note_async_block(&name)
