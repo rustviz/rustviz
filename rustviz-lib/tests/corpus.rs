@@ -55974,12 +55974,14 @@ fn scope_review_let_else_dots_describe_the_selected_pattern() {
         check_review_tip(&svg, &format!("opts@L{row}:dot:owner_go_out_of_scope"),
             &["No payload remains to drop in opts[0]", "opts[1] is dropped"], &["so only opts[1] is dropped", "drop flag"]);
     }
-    // D39: retired; the else path's exit (L32) is a D10 exit dot that says
-    // "the initialized parts remaining in opts are dropped here", true and
-    // less specific (D18); the forbidden texts are still checked on it.
-    // (geo7a2, D48: on the return's own stub, apart from the move dot.)
-    check_review_tip(&svg, "opts@L32:dot:exit_path_drop", &["the initialized parts remaining in opts are dropped here"],
-        &["so only opts[1] is dropped", "drop flag", "payload of opts[0] was moved out"]);
+    // D39: retired; the else path's exit (L32) is a D10 exit dot (D18); the
+    // forbidden texts are still checked on it. (geo7a2, D48: on the return's
+    // own stub, apart from the move dot.) (txfix4 follow-up: on that path
+    // opts[0] is None and nothing was moved, so opts is dropped whole, not
+    // "the initialized parts remaining in opts"; MIR `discriminant(_1[0 of
+    // 2])` 0 → `drop(_1[1..2])` → return.)
+    check_review_tip(&svg, "opts@L32:dot:exit_path_drop", &["opts's resource (including every Option<String> it holds) is dropped here"],
+        &["so only opts[1] is dropped", "drop flag", "payload of opts[0] was moved out", "the initialized parts remaining in opts"]);
     check_review_tip(&svg, "opts@L34:dot:owner_go_out_of_scope", &["payload of opts[0] was moved out"], &["opts[0] holds None"]);
     let svg = run_with_local_backend("let_else_exit_drops_906").timeline_panel_string();
     // lfM (R3, D54.1 extended to `continue`): fixed. The `continue` at L52
