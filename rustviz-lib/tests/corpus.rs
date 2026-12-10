@@ -74975,3 +74975,20 @@ fn clos1_closure_bodies_are_drawn_inline() {
     check_review_tip(&svg, "s@L10:dot:move", &["s's resource is moved to the caller"], &[]);
     check_review_tip(&svg, "s@L11:dot:owner_go_out_of_scope", &["No resource is dropped: its value was moved to the caller at L10."], &[]);
 }
+
+/// clfix1 class 1: a method called on a captured reference borrows what the
+/// reference points to, never the reference (MIR: `&(*(_1.0))` for a copied
+/// `r: &String`, `&mut (*(_1.0))` for a moved `r: &mut String`): named with
+/// its referent from the enclosing body's loans (`capture_referent`).
+#[test]
+fn clfix1_capture_method_borrows_the_referent() {
+    let svg = run_with_local_backend("move_closure_copy_capture").timeline_panel_string();
+    check_review_tip(&svg, "r@L19:dot:", &["len immutably borrows what r points to (t), through the closure's copy of r"],
+        &["borrows the closure's copy of r"]);
+    let svg = run_with_local_backend("known_bugs/1148_move_closure_mut_ref").timeline_panel_string();
+    check_review_tip(&svg, "r@L7:dot:", &["push mutably borrows what r points to (s), through the reference the closure captured from r"],
+        &["mutably borrows the closure's captured r"]);
+    let svg = run_with_local_backend("rv3_issues/1734_boxed_closure_captures_deref_of_ref").timeline_panel_string();
+    check_review_tip(&svg, "r@L6:dot:", &["len immutably borrows what r pointed to when the closure was created (s), through the closure's captured reference"],
+        &["len immutably borrows *r"]);
+}

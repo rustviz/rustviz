@@ -179,6 +179,8 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
         // variable it starts at, by the capture's source local: a capture of
         // `*r` is drawn on r's column, named `*r`.)
         let mut captured: Vec<(PlaceId, Capture, String, bool, String)> = Vec::new();
+        // (clfix1: what each captured reference points to, by field.)
+        let mut referents: std::collections::BTreeMap<usize, Option<String>> = std::collections::BTreeMap::new();
         for (alias, _, kind) in &names.aliases {
             let Some(field) = alias.projection.iter().find_map(|p| match p {
                 rustc_middle::mir::ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
@@ -193,6 +195,7 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                 root.clone()
             };
             captured.push((PlaceId::new(tcx, *alias), *kind, column, cap.transfer == CaptureTransfer::Copy, source));
+            referents.insert(field, capture_referent(tcx, parent, parent_facts, cap));
         }
         // (Longest first: a capture of `p.a` before one of `p`.)
         captured.sort_by_key(|(p, ..)| std::cmp::Reverse(p.projection.len()));
@@ -210,7 +213,24 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                 // from the variable, its copy, or the variable itself
                 // through the reference the closure captured.)
                 let captured_value = if *copy { format!("the closure's copy of {n}") } else { format!("the closure's captured {n}") };
-                let whole = place.projection.len() == captured.iter().find(|(a, ..)| a.contains(place)).map_or(0, |(a, ..)| a.projection.len());
+                let alias_len = captured.iter().find(|(a, ..)| a.contains(place)).map_or(0, |(a, ..)| a.projection.len());
+                let whole = place.projection.len() == alias_len;
+                // (clfix1: a place reached through a reference the closure
+                // holds, `*r` of a captured `r: &String`, or a capture of
+                // `*r` itself: the code acts on what the reference points to,
+                // never on the reference.)
+                let through_ref = place.projection[alias_len..].contains(&crate::facts::schema::EndProjection::Deref);
+                let deref_capture = written.starts_with('*');
+                let field = place.projection.iter().find_map(|p| match p { crate::facts::schema::EndProjection::Field(f) => Some(*f), _ => None });
+                let referent = field.and_then(|f| referents.get(&f).cloned().flatten()).map(|r| format!(" ({r})")).unwrap_or_default();
+                let reached: Option<String> = if through_ref && by_value {
+                    Some(format!("what {n} points to{referent}, through the {}", if *copy { format!("closure's copy of {n}") } else { format!("reference the closure captured from {n}") }))
+                } else if through_ref {
+                    Some(format!("what {n} points to{referent}, through the closure's captured reference to {n}"))
+                } else if deref_capture {
+                    let r = styled_name_html(written.trim_start_matches('*'));
+                    Some(format!("what {r} pointed to when the closure was created{referent}, through the closure's captured reference"))
+                } else { None };
                 let mut occurrences = vec![ev.occurrence];
                 let (event, text) = match &ev.fact {
                     Fact::Move { to, .. } if by_value => {
@@ -226,7 +246,7 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                     Fact::Borrow { loan, kind: bk, holder, .. } => {
                         let info = b.loans.iter().find(|l| l.loan == *loan);
                         let verb = match bk { FactBorrowKind::Shared => "immutably borrows", FactBorrowKind::Mut => "mutably borrows", FactBorrowKind::Unique => "uniquely borrows" };
-                        let what = if by_value { captured_value.clone() } else { format!("{n} through the closure's captured reference") };
+                        let what = reached.clone().unwrap_or_else(|| if by_value { captured_value.clone() } else { format!("{n} through the closure's captured reference") });
                         let call = info.and_then(|i| i.to_call.clone().or_else(|| i.in_macro.clone()))
                             .or_else(|| holder.strip_suffix("()").map(str::to_owned));
                         let text = if let Some(call) = call.filter(|_| holder.ends_with("()") || holder == "<temp>") {
@@ -387,4 +407,31 @@ pub(crate) fn never_created(closure: LocalDefId, parent: LocalDefId, bodies: &[B
     let Some(parent_facts) = bodies.iter().find(|b| b.def_id == parent.to_def_id()) else { return false };
     let created: Vec<_> = parent_facts.call_relationships.captures.iter().filter(|c| c.closure == closure.to_def_id()).map(|c| c.aggregate.block).collect();
     !created.is_empty() && created.iter().all(|block| parent_facts.dead_blocks.contains(block))
+}
+
+/// clfix1: what a captured reference points to as the closure is created,
+/// by the enclosing body's loans: for a capture by reference, the loans its
+/// borrow is made through (`made_through`, rustc's borrow set); for one by
+/// value (a copied or moved reference), the loans held both by the source
+/// variable and by the closure the environment is built into. A caller's
+/// loan is "the caller's value". None where the facts name none.
+fn capture_referent(tcx: TyCtxt<'_>, parent: LocalDefId, parent_facts: &BodyFacts, cap: &crate::facts::call_relationships::Capture) -> Option<String> {
+    use crate::facts::schema::LoanSource;
+    let words = |ids: &mut dyn Iterator<Item = &crate::facts::schema::LoanInfo>| -> Option<String> {
+        let mut names: Vec<String> = ids.map(|l| if l.source == LoanSource::Caller { "the caller's value".to_owned() } else { l.lender.clone() }).collect();
+        names.sort(); names.dedup();
+        (!names.is_empty() && names.iter().all(|n| !n.starts_with('*'))).then(|| names.iter().map(|n| if n.starts_with("the ") { n.clone() } else { styled_name_html(n) }).collect::<Vec<_>>().join(" or "))
+    };
+    if let Some(issue) = cap.issue {
+        let through: Vec<usize> = parent_facts.loans.iter().filter(|l| l.issue == Some(issue)).flat_map(|l| l.made_through.iter().copied()).collect();
+        if !through.is_empty() {
+            return words(&mut parent_facts.loans.iter().filter(|l| through.contains(&l.loan)));
+        }
+    }
+    let src = cap.source_place.as_ref()?.local();
+    let mir = &crate::portable::get_body_with_borrowck_facts(tcx, parent).body;
+    let rustc_middle::mir::StatementKind::Assign(a) = &mir[cap.aggregate.block].statements.get(cap.aggregate.statement_index)?.kind else { return None };
+    let dest = PlaceId::local(a.0.local);
+    let src = PlaceId::local(src);
+    words(&mut parent_facts.loans.iter().filter(|l| l.holders.contains(&src) && l.holders.contains(&dest)))
 }
