@@ -17333,8 +17333,8 @@ pub(crate) fn collapsed_branches(vd: &VisualizationData, bodies: &[SingleBody]) 
                 if let (Some(fork), Some(join)) = (fork, join) {
                     let is_one_line_diamond = places.iter().any(|p| {
                         p.plan.branches.get(bid).is_some_and(|pb| {
-                            pb.why == "no rows for its arms"
-                                && pb.fork == Some(fork)
+                            pb.base_why == "no rows for its arms"
+                                && pb.split == Some(fork)
                                 && pb.join == Some(join)
                         })
                     });
@@ -17399,7 +17399,7 @@ pub(crate) fn line_arm_gap_rows(vd: &VisualizationData, source_line: usize, bodi
                                 p.plan
                                     .branches
                                     .get(bid)
-                                    .is_some_and(|pb| pb.why == "no rows for its arms")
+                                    .is_some_and(|pb| pb.base_why == "no rows for its arms")
                             }))
                         .then_some(bid)
                     })
