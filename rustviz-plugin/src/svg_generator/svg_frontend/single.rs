@@ -11994,6 +11994,7 @@ impl<'a> Ctx<'a> {
         before: Option<&Permission>,
         continues: bool,
         continues_on_drawing: bool,
+        exit_continues: bool,
         reassigned: bool,
         leaves_undivided: bool,
     ) -> (Vec<&'static str>, Vec<String>, bool, Vec<Option<LineKey>>, Vec<LineMeta>) {
@@ -12105,9 +12106,9 @@ impl<'a> Ctx<'a> {
         // (rgap2, D29: such a path on a row the place's line goes on past,
         // a one-row arm, `let Some(n) = o else { fail() };`: the line can't
         // divide there, so its mark says which path ends at the call.)
-        let never_path = closure_end && continues_on_drawing
+        let never_path = closure_end && exit_continues
             && b.never_returns.is_some_and(|(at, _)| !self.body.model.never_returning.calls.contains(&at));
-        let closure_mark = closure_end && (!continues_on_drawing || never_path);
+        let closure_mark = closure_end && (!exit_continues || never_path);
 
         match if closure_mark { "never_returns" } else { b.structure } {
             "fork" => {
@@ -16605,7 +16606,7 @@ impl<'a> Ctx<'a> {
                 self.stated_effects.borrow_mut().push(d.id.clone());
                 if !has_rendered(&lines, &metas, &rendered_line(&text, &tmeta)) { push_meta(&mut lines, &mut metas, text, tmeta); }
                 if !temporary_exit {
-                    events.push(if early_exit || continues_on_drawing { "exit_path_drop" } else { "owner_go_out_of_scope" });
+                    events.push(if early_exit || exit_continues { "exit_path_drop" } else { "owner_go_out_of_scope" });
                 }
                 temporary_exit = true;
                 draw_drop |= d.how == DropHow::Drops;
@@ -16734,7 +16735,7 @@ impl<'a> Ctx<'a> {
                 };
                 if !has_rendered(&lines, &metas, &rendered_line(&text, &meta)) { push_meta(&mut lines, &mut metas, text, meta); }
                 for clause in staged_extra { if !lines.contains(&clause) { lines.push(clause); } }
-                events.push(if !early_exit && !continues_on_drawing {
+                events.push(if !early_exit && !exit_continues {
                     if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" }
                 } else if drops { "exit_path_drop" } else { "exit_path_scope_end" });
                 // A shared cleanup can also anchor a later model row.
@@ -16796,11 +16797,11 @@ impl<'a> Ctx<'a> {
                 }
                 self.stated_effects.borrow_mut().push(d.id.clone());
                 self.stated_cleanup.borrow_mut().insert(d.id.clone());
-                draw_drop |= *panics && checked.is_none() && whole && !continues_on_drawing;
+                draw_drop |= *panics && checked.is_none() && whole && !exit_continues;
                 stated = true;
             }
             if stated && !events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) {
-                events.push(if continues_on_drawing { "exit_path_drop" } else { "owner_go_out_of_scope" });
+                events.push(if exit_continues { "exit_path_drop" } else { "owner_go_out_of_scope" });
             }
         }
         if exit_ends.is_empty() && !temporary_exit && self.body.exits.get(&b.row).is_some_and(|exits|
@@ -16821,7 +16822,7 @@ impl<'a> Ctx<'a> {
                 qualifiers: vec![PathQualifier::phrase(cond.clone(), cond, true)],
                 ..LineMeta::default()
             });
-            events.push(if early_exit || continues_on_drawing { "exit_path_scope_end" }
+            events.push(if early_exit || exit_continues { "exit_path_scope_end" }
                 else if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
         }
         // D13/T2: a closure call's result, where it has no bind of its own
@@ -17911,25 +17912,26 @@ fn render_with(
                 .map(|o| permission_of(o.cell));
             let before = match &exact_before { Some(p) if !p.has_value() => Some(p), _ => before };
             let continues = path.iter().any(|iv| has_value(&iv.state) && iv.to > b.row);
-            // A boundary on an arm the place isn't divided at, drawn on the
-            // lane the branch leaves: when that arm leaves (a `break`, a
-            // `return`) and the lane keeps a value past the row on another
-            // leg, the arm's scope end is the leaving path's, not the
-            // drawn line's.
-            // (Or a boundary on the leg itself at a written exit: a loop's
+            // geo7core: an exit mark's wording and event come from the cell
+            // table (`cells::exit_wording`), not from whether its drawn lane
+            // goes on. A boundary on an exit's path whose place goes on on
+            // another path of its division group (an arm the place isn't
+            // divided at that leaves, a `break` or a `return`, or a loop's
             // returning arm the model counts as the leg it leaves going on,
-            // `return i;` inside a `for`, whose path ends there by its route.)
+            // `return i;` inside a `for`): the arm's scope end is the leaving
+            // path's (`leaves_undivided`); an end on a row past which the
+            // place goes on is one path's (`exit_continues`).
             let written_exit = place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit"
                 && o.route.as_ref().is_some_and(|r| r.kind.is_some()));
+            let path_end = place.boundaries.iter().find(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit");
+            let exit_id = path_end.and_then(|o| o.route.as_ref()).and_then(|r| r.written).and_then(|w| place.cells.exit_written(w))
+                .or_else(|| path_end.and_then(|_| place.cells.exits.iter()
+                    .find(|(_, e)| e.kind == crate::facts::draw_model::ExitKind::Diverge && e.row == b.row).map(|(id, _)| *id)));
+            let wording = crate::facts::draw_model::cells::exit_wording(&place.cells, plan, &crate::facts::draw_model::cells::ExitMark {
+                leg: &b.leg, row: b.row, after_join: b.after_join.as_ref(), path_ends: path_end.is_some(), written_exit,
+                own_continues: continues, exit: exit_id });
+            let (leaves_undivided, exit_continues) = (wording.leaves_undivided, wording.continues);
             let lane = mark_lane(plan, b);
-            let leaves_undivided = (lane != b.leg || written_exit) && !continues
-                && place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit")
-                && (place.legs.iter().any(|(l, ivs)| *l != b.leg && lane_at(l, b.row) == lane
-                    && ivs.iter().any(|iv| has_value(&iv.state) && iv.to > b.row))
-                    // (or the plan strokes the lane on past the row for
-                    // another route: a pass going round, task B2's latch)
-                    || place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter()
-                        .any(|sp| sp.leg != b.leg && sp.from <= b.row && sp.to > b.row && has_value(&sp.state))));
             // A new value's arrival on the row (the wording of the value a
             // reassignment gives; whether a drop is the reassignment's is
             // `Drop.at_reassign`'s, in `dot`): a value before the row and a
@@ -17940,12 +17942,12 @@ fn render_with(
                 || place.plan.cover.iter().filter(|c| { let (l, own) = (canon(&c.leg), canon(&b.leg));
                         l.iter().all(|x| own.contains(x)) || own.iter().all(|x| l.contains(x)) })
                     .any(|c| c.from <= b.row && c.to > b.row && has_value(&c.state));
-            // Several MIR paths can share one drawn lane. A cleanup on one
-            // leaving path must not terminate that lane's continuing path
-            // (including a successful `?` or the next loop step): a path
-            // the model draws on this lane (`lane_of`) observes a value past
-            // the row. (Not the lane's carried fills: a `for` pass's rows
-            // past a `break` hold no observation.)
+            // Whether the drawn lane goes on past the row: a path the model
+            // draws on this lane (`lane_of`) observes a value past the row.
+            // (Not the lane's carried fills: a `for` pass's rows past a
+            // `break` hold no observation.) Only a reference's liveness end
+            // reads it, about its drawn line; exit marks read the cell table
+            // (`exit_continues`, geo7core).
             let continues_on_drawing = place.legs.iter().any(|(leg, ivs)| ivs.iter().any(|iv|
                 iv.to > b.row && has_value(&iv.state) && lane_at(leg, iv.from) == lane));
             if b.effects.contains(&Fx::Drop) && before.is_some_and(|p| p.init == "own" && !p.partial) {
@@ -17960,13 +17962,13 @@ fn render_with(
             // its line ending there: no scope ends at the call, so its mark
             // is the call's never-returns mark, as for the places rgap2's
             // `never_departures` gives the call, never "c goes out of scope".
-            let never_patched = (!continues_on_drawing).then(|| quiet_never_return(body, rap, b)).flatten()
+            let never_patched = (!exit_continues).then(|| quiet_never_return(body, rap, b)).flatten()
                 .map(|(at, call)| ModelBoundary { call: Some(call), never_returns: Some((at, false)), ..b.clone() });
             let dot_b = never_patched.as_ref().unwrap_or(b);
             ctx.stated_effects.borrow_mut().clear();
             ctx.identity_ends.borrow_mut().clear();
             ctx.stated_ends.borrow_mut().clear();
-            let (events, mut lines, draw_drop, mut keys, mut metas) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing,
+            let (events, mut lines, draw_drop, mut keys, mut metas) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing, exit_continues,
                 reassigned, leaves_undivided);
             // (D82.3: a mark where a test's false path goes on says why,
             // keyed as the mark's last clause.)

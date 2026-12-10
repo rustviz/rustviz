@@ -27,7 +27,7 @@
 //! division.
 
 use super::exits::{ExitId, ExitPoint};
-use super::{BranchId, ExitKind, Leg, Permission};
+use super::{arm_drawn_at, arm_lane, BranchId, ExitKind, Leg, Permission, PlaceBranch};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A path as the cell table keys it: the arms it runs (outer first, as
@@ -163,6 +163,64 @@ impl PlaceCells {
     }
 }
 
+/// geo7core: what an exit mark's wording and event read off the cell table
+/// (`exit_wording`), never off whether its drawn lane goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ExitWording {
+    /// The place goes on holding a value in use past the mark's row on a
+    /// path in the mark's division group (its own path included): an end
+    /// stated there is one path's, `exit_path_drop` / `exit_path_scope_end`.
+    pub continues: bool,
+    /// The mark is on an exit's path that ends the place there while
+    /// another path of its group goes on (past the row, or round its loop):
+    /// its clauses are qualified by the exit's condition (D10).
+    pub leaves_undivided: bool,
+}
+
+/// The mark the exit wording is asked about: its path (the model's leg) and
+/// row, and what the model says of them.
+pub(crate) struct ExitMark<'a> {
+    pub leg: &'a Leg,
+    pub row: usize,
+    /// The group an end after a join is stated in (`ModelBoundary::after_join`).
+    pub after_join: Option<&'a Leg>,
+    /// A path end (`fn_exit`) is on the mark's leg and row.
+    pub path_ends: bool,
+    /// That end is a written exit's (`Route::kind`).
+    pub written_exit: bool,
+    /// The mark's own path holds a value past the row (its intervals).
+    pub own_continues: bool,
+    /// The exit whose path the mark is on (`PlaceCells::exit_written`).
+    pub exit: Option<ExitId>,
+}
+
+/// geo7core: an exit mark's wording, from the cells (`ExitWording`). The
+/// paths that share the mark's cell are those its state divisions don't
+/// separate from the mark's path at its row (`division_of`): a fork drawn
+/// only for an exit's departure (`EXIT_FORK`) doesn't change the wording.
+pub(crate) fn exit_wording(cells: &PlaceCells, branches: &BTreeMap<BranchId, PlaceBranch>, mark: &ExitMark<'_>) -> ExitWording {
+    let own: BTreeSet<(BranchId, usize)> = mark.leg.0.iter().cloned().collect();
+    let group = mark.after_join.cloned().unwrap_or_else(|| division_of(branches, &own, mark.row));
+    let in_group = |path: &PathKey, row: usize| division_of(branches, &path.arms(), row) == group;
+    let continues = mark.own_continues || cells.live_past(mark.row, |path, row| in_group(path, row));
+    // (Another path than the mark's own, an exit's tail on a later row
+    // included, holds a value past the row; or a path that doesn't take the
+    // exit goes round its loop holding it.)
+    // (The mark's own exit path counts where its own end of the place is on
+    // a later row: it ends the place there, or a drop flag decides there
+    // whether it does, `return if c { s } else { t };`'s cleanup at the
+    // closing brace.)
+    let other = |path: &PathKey| !(path.exit.is_none() && path.arms() == own) && in_group(path, mark.row);
+    let own_exit = |path: &PathKey, row: usize| path.exit.is_some() && path.exit == mark.exit
+        && !cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.ends() || c.before.as_ref().is_some_and(|p| p.init == "maybe"));
+    let elsewhere = cells.live_past(mark.row, |path, row| other(path) && !own_exit(path, row))
+        || cells.cells.keys().any(|(path, row)| *row == mark.row && other(path) && cells.goes_round(path, mark.row));
+    // (A mark on its own division group's lane, the group being its leg, is
+    // no undivided arm's, unless a written exit ends its path there.)
+    let undivided = group.0.iter().cloned().collect::<BTreeSet<_>>() != own || mark.written_exit;
+    ExitWording { continues, leaves_undivided: undivided && mark.path_ends && !mark.own_continues && elsewhere }
+}
+
 /// `RV3_CELLS_DUMP=<place or *>`: the place's cells, one line each.
 pub(crate) fn dump(name: &str, cells: &PlaceCells) {
     let Ok(want) = std::env::var("RV3_CELLS_DUMP") else { return };
@@ -175,5 +233,30 @@ pub(crate) fn dump(name: &str, cells: &PlaceCells) {
     }
     for (id, e) in &cells.exits {
         eprintln!("RV3_CELL_EXIT\t{name}\t{}\t{:?}\tL{}:{}\trow {}", id.0, e.kind, e.written.0, e.written.1, e.row);
+    }
+}
+
+/// `PlaceBranch::why` of a fork drawn only because an exit departs with the
+/// place in another state than the path that goes on (D48, geo7a): no
+/// state division, so the exit wording reads through it.
+pub(crate) const EXIT_FORK: &str = "an exit departs";
+
+/// The place's division group a path (by its arms) is in at `row`: the
+/// arms of the branches that divide the place's state (`PlaceBranch::forks`,
+/// not `EXIT_FORK`) while those arms run there (`arm_drawn_at`), nested
+/// under the group their branch leaves. Two paths in one group at a row
+/// share their cell there; the paths a state division separates don't.
+pub(crate) fn division_of(branches: &BTreeMap<BranchId, PlaceBranch>, arms: &BTreeSet<(BranchId, usize)>, row: usize) -> Leg {
+    group_at(branches, arms, row, false)
+}
+
+fn group_at(branches: &BTreeMap<BranchId, PlaceBranch>, arms: &BTreeSet<(BranchId, usize)>, row: usize, exit_forks: bool) -> Leg {
+    let mut group = Leg::default();
+    let mut left: Vec<&(BranchId, usize)> = arms.iter().collect();
+    loop {
+        let Some(at) = left.iter().position(|(b, i)| branches.get(b).is_some_and(|pb| pb.forks && (exit_forks || pb.why != EXIT_FORK)
+            && pb.lane.as_ref() == Some(&group) && arm_drawn_at(pb, *i, row, true))) else { return group };
+        let (b, i) = left.remove(at);
+        group = arm_lane(&group, b, *i);
     }
 }
