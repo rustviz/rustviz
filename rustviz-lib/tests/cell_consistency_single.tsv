@@ -1692,6 +1692,7 @@ for_iterator_try_panic	total	(temporary)	exit-end-on-going-lane	C	9	[68.1/30.0]x
 for_iterator_try_panic	total	w	exit-drop-on-going-lane	A	9	[68.1/30.0]x0	
 fork_release_marks_1884	handoff	r	cell-without-stroke	-	32	[18.1]	18.1
 fork_write_ends_1884	replace_or_reborrow	original	cell-without-stroke	-	9	[22.1]	22.1
+fub3_never_param	main	m	cell-without-stroke	-	26	[35.1]	35.1
 fubatch1_loop_exit_lines	loop_keep	i	cell-without-stroke	-	26	[34.1]	34.1
 fubatch1_loop_exit_lines	loop_keep	target	cell-without-stroke	-	26	[34.1]	34.1
 fubatch1_loop_exit_lines	loop_keep	words	cell-without-stroke	-	26	[34.1]	34.1

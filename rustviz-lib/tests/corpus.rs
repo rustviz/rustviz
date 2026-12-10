@@ -32546,6 +32546,27 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["At L8: some of the code on this line never runs: the condition at L8 is always `true`. The borrow checker still checks it as if it could run."],
         must_not_contain: &["the path on which the condition at L8 is `false` never runs"],
     },
+    // fubatch3 item 1: a parameter of a function or closure that never
+    // returns has no scope end. MIR (`spin`): bb2 `panic_fmt(..) -> unwind
+    // continue`, bb3 `goto -> bb3`, no `Return` and no drop of k; `give_up`'s
+    // panic unwinds to bb5 `drop(_1)`. Base said "k goes out of scope".
+    TooltipExpect {
+        name: "fub3_never_param",
+        must_contain: &[
+            "panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop.",
+            "panic! doesn't return here, so the code after it never runs: it starts a panic. r holds no resource to drop",
+            "`process::exit` ends the program here. r holds no resource to drop",
+            "As the panic unwinds on the If path, s goes out of scope here; s's resource is dropped here.",
+            "give_up doesn't return here, so the code after it never runs. m holds no resource to drop.",
+        ],
+        must_not_contain: &["^k goes out of scope", "^r goes out of scope", "=s goes out of scope.", "^m goes out of scope"],
+    },
+    TooltipExpect {
+        name: "closure_never_call_1562",
+        must_contain: &["panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop."],
+        must_not_contain: &["^k goes out of scope"],
+    },
+
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

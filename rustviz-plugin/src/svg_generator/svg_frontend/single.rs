@@ -16154,7 +16154,28 @@ impl<'a> Ctx<'a> {
                 // (Not where the call has a mark of the place's own on this
                 // lane, which states it: a local of the arm the panic is in.)
                 && !self.place.boundaries.iter().any(|o| o.at == Some(*at) && o.leg == b.leg));
-        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit && !closure_end && panic_exit.is_none()
+        // (fubatch3 item 1: the end of a path that leaves the function by a
+        // call that never returns, `panic!` or a `-> !` call, with nothing
+        // after it on the place's lane: the body of a function or closure
+        // that never returns, `if k > 3 { panic!() } else { loop {} }`. MIR
+        // has no scope end there, only the call's cleanup edge: the place is
+        // dropped only as a panic unwinds, if its cleanup drops it. The call
+        // is the terminator of the block the path ends in.)
+        // (Not a macro's own failing path, `assert!`'s: D41.1 keeps its
+        // unwind a note.)
+        let never_exit = (b.structure == "fn_exit" && b.at.is_none() && !closure_end && !diverging_exit && panic_exit.is_none() && !early_exit
+            && !leg_arms(&b.leg).iter().any(|(branch, _)| self.body.macro_branches.contains(branch))
+            // (Nor a temporary's: its own exit note says what the call's
+            // cleanup does with it.)
+            && !is_temp && temp_creator.is_none() && self.temporary().is_none())
+            .then(|| segment_location(b.point)).flatten()
+            .and_then(|at| self.body.diverging.keys().copied().find(|d| d.block == at.block && d.statement_index >= at.statement_index))
+            // (Not a call that ends the process, which R12 states as the
+            // scope end it is not; nor a panic decided inside its macro
+            // invocation, `assert!`'s, whose unwind D41.1 keeps a note.)
+            .filter(|at| process_exit_call(self.body, *at).is_none()
+                && self.body.diverging.get(at).is_some_and(|(_, _, checked)| *checked != Some("panics")));
+        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit && !closure_end && panic_exit.is_none() && never_exit.is_none()
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
                 || b.effects.contains(&Fx::Drop) && !drop_reassigns);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
@@ -16818,13 +16839,24 @@ impl<'a> Ctx<'a> {
         // edge is the only way on, so its drops aren't an optional unwind.
         // A panic unwinds through them; another such call reaches them only
         // if it panics. (The drop's own record, by the call's location.)
-        if let Some(((call, panics, checked), at)) = b.at.or(panic_exit).and_then(|at| self.body.diverging.get(&at).zip(Some(at))) {
+        if let Some(((call, panics, checked), at)) = b.at.or(panic_exit).or(never_exit).and_then(|at| self.body.diverging.get(&at).zip(Some(at))) {
             let mut stated = false;
+            // (fubatch3 item 1: where the path ends at the call, its panic
+            // is that path's way out, not one decided on a row that goes on.)
+            let checked = if never_exit.is_some() { &None } else { checked };
+            let lines_before = lines.len();
             // (D41: a call that only may panic, `stop()`, reaches them as an
             // unwind note, off unless `RV_UNWIND_NOTES=1`; without it, only
             // that the code after the call never runs. D41.1: so does a
             // panic decided inside its macro invocation, `assert!`'s.)
             let drops = self.cleanup_drops_at(at);
+            // (fubatch3 item 1: a drop another mark of this dot already
+            // states, the call's own mark on the lane that goes on, is said
+            // once.)
+            let drops: Vec<_> = if never_exit.is_some() {
+                let said = !drops.is_empty() && drops.iter().all(|d| self.stated_cleanup.borrow().contains(&d.id));
+                if said { stated = true; Vec::new() } else { drops }
+            } else { drops };
             // (rgap2: not where the place's path ends at this call, on this
             // lane: that end's mark says what happens to it, `never_returns`.)
             let path_end_said = self.place.boundaries.iter().any(|o| o.structure == "fn_exit" && o.row == b.row && o.leg == b.leg
@@ -16845,7 +16877,7 @@ impl<'a> Ctx<'a> {
             if *panics && checked.is_none() && !drops.is_empty() {
                 let releases = self.unwind_releases_at(at);
                 if !releases.is_empty() {
-                    let text = panic_unwinds(self.body, self.column_key().places.first().filter(|_| b.leg.is_empty() || panic_exit.is_some()), b.row, &releases.join("; "));
+                    let text = panic_unwinds(self.body, self.column_key().places.first().filter(|_| b.leg.is_empty() || panic_exit.is_some() || never_exit.is_some()), b.row, &releases.join("; "));
                     if !lines.contains(&text) { lines.push(text); }
                 }
             }
@@ -16854,7 +16886,7 @@ impl<'a> Ctx<'a> {
                 let clause = format!("{clause} here");
                 let scope_here = hm::scope_end_lead(name, temp_creator, true);
                 let (text, is_unwind) = if *panics && checked.is_none() {
-                    (panic_unwinds(self.body, self.column_key().places.first().filter(|_| b.leg.is_empty() || panic_exit.is_some()), b.row, &format!("{scope_here}; {clause}")), false)
+                    (panic_unwinds(self.body, self.column_key().places.first().filter(|_| b.leg.is_empty() || panic_exit.is_some() || never_exit.is_some()), b.row, &format!("{scope_here}; {clause}")), false)
                 } else if let (true, Some(verb)) = (*panics, checked) {
                     // (A panic decided on its row, `assert!`: the row also goes on.)
                     (format!("If {} {verb}, then as the panic unwinds, {scope_here}; {clause}", styled_name_html(call)), true)
@@ -16869,6 +16901,45 @@ impl<'a> Ctx<'a> {
                 self.stated_cleanup.borrow_mut().insert(d.id.clone());
                 draw_drop |= *panics && checked.is_none() && whole && !exit_continues;
                 stated = true;
+            }
+            // (fubatch3 item 1: nothing of the place is dropped on that way
+            // out: said so, never "goes out of scope" as at a scope end.)
+            if never_exit.is_some() && !stated && lines.len() == lines_before {
+                let called = styled_name_html(call);
+                let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                // (Not a value this row moves away, into the call itself.)
+                let held = (!self.rap.is_ref() && !self.rap.drops_nothing() && before.is_some_and(has_value) && !moved_here).then_some((noun(self.rap), owned));
+                // (A local closure whose MIR never returns, `NeverReturning`.)
+                let closure = self.body.model.never_returning.calls.contains(&at);
+                let text = if closure {
+                    let closure_text = format!("The call {} never returns: no path through the closure's body returns, so the code after the call never runs",
+                        styled_name_html(&format!("{call}()")));
+                    if held.is_none() { format!("{closure_text}. {n} holds no resource to drop") } else { closure_text }
+                } else if let Some(kind) = self.body.never_kinds.get(&at) {
+                    never_kind_text(call, *kind, &n, held)
+                } else if let Some((res, owned)) = held {
+                    // (No cleanup drop of the place recorded for this call,
+                    // a cleanup shared with an earlier call's: what its
+                    // state shows, as `never_returns` says it.)
+                    if *panics {
+                        let clauses = if owned { format!("{n}'s {res} is dropped") } else { format!("whatever {n} still holds is dropped") };
+                        format!("{called} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {}; {clauses} here",
+                            hm::scope_end_lead(name, temp_creator, true))
+                    } else {
+                        let rest = if owned { format!("{n}'s {res} is never dropped") } else { format!("whatever {n} still holds is never dropped") };
+                        format!("{called} doesn't return here, so the code after it never runs. If it never ends or ends the program, {rest}")
+                    }
+                } else if *panics {
+                    format!("{called} doesn't return here, so the code after it never runs: it starts a panic. {n} holds no resource to drop")
+                } else {
+                    format!("{called} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
+                };
+                if !lines.contains(&text) { lines.push(text); }
+            }
+            // (The path ends here, but no scope does: the contract owes no
+            // "goes out of scope", DROP.R1, as at a `never_returns` mark.)
+            if never_exit.is_some() && !stated && !events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop" | "exit_path_scope_end")) {
+                events.push("exit_path_scope_end");
             }
             if stated && !events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) {
                 events.push(if exit_continues { "exit_path_drop" } else { "owner_go_out_of_scope" });
