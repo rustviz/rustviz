@@ -3707,6 +3707,18 @@ pub fn event_dot_loop_head_maybe_moved(my_name: &String) -> String {
     )
 }
 
+// geo7d: at the start of a loop's body, for a struct the loop is entered
+// with whole and part of which the body moves out on its way round
+// (`loop { …; drop(p.name); }`): the first time round it is whole here, a
+// later one comes back with that part moved out. The sentence that follows
+// names what may have been moved out and what it still owns.
+pub fn event_dot_loop_head_part_moved(my_name: &String) -> String {
+    format!(
+        "The loop can come back here after part of {0} is moved out further down.",
+        styled_name_html(my_name)
+    )
+}
+
 // At the start of a loop's body, for a variable the loop is entered
 // without (moved, or not yet assigned) and that the body gives a value on
 // its way round: `drop(s); loop { if n >= k { break; } s = …; }`. The

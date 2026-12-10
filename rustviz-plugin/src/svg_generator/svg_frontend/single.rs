@@ -12261,7 +12261,14 @@ impl<'a> Ctx<'a> {
                     // S2: a nested branch's join inside the initializer.
                     hm::staged_binding_value(name, staged_pattern(self.body, sb), self.binding_value(local).0, sb.init)
                 } else if b.changed && b.branch.is_none() && b.looped.is_some() {
-                    if before.is_some_and(|p| !p.has_value()) { hm::event_dot_loop_head_maybe_given(name) } else { hm::event_dot_loop_head_maybe_moved(name) }
+                    // (geo7d: a part moved round to a place entered whole: what
+                    // may have been moved out, and what it still owns, as its
+                    // line from the head says.)
+                    let head_cell = after_cell.filter(|c| c.init == Init::Partly || titles::has_partial_move(c));
+                    let parts = head_cell.zip(after_obs.as_ref()).and_then(|(cell, obs)| titles::partly_moved_cell_title(self.rap, self.table, self.body.function, b.row, cell, &|n| obs.related(n)));
+                    if let Some(parts) = parts.filter(|_| before.is_some_and(|p| p.has_value() && !p.partial)) {
+                        format!("{} {parts}", hm::event_dot_loop_head_part_moved(name))
+                    } else if before.is_some_and(|p| !p.has_value()) { hm::event_dot_loop_head_maybe_given(name) } else { hm::event_dot_loop_head_maybe_moved(name) }
                 } else if b.merge || b.branch.is_none() && self.place.boundaries.iter().any(|o| o.structure == "break_jump" && o.jumps_to == Some(b.row))
                     // (intG2, D37.2: a loop test's own join where the loop's
                     // exits meet, with no join cell: the merged state there.)
@@ -15182,8 +15189,13 @@ impl<'a> Ctx<'a> {
                                     _ => (format!("{n}'s borrow ends here"), StmtKind::Plain),
                                 };
                                 push_end_kind(&mut end_lines, text, sk);
+                                // (geo7d: once, where another end of the mark
+                                // already says when it was last used.)
                                 if let Some(last) = holder.last_use {
-                                    push_end_plain(&mut end_lines, format!("{n} was last used at L{last} on this path."));
+                                    let said = format!("{n} was last used at L{last} on this path");
+                                    if !end_lines.iter().map(|(l, _)| l).chain(&lines).any(|l| l.contains(&said)) {
+                                        push_end_plain(&mut end_lines, format!("{said}."));
+                                    }
                                 }
                             } else if let Some(last) = holder.last_use {
                                 // (The loan goes on: say only when this holder
