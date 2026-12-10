@@ -240,6 +240,9 @@ pub(crate) struct SingleBody {
     /// clos1: for a closure drawn inline, the frame around its rows (set by
     /// the driver, `closure_inline::frame`).
     pub closure_frame: Option<closure_inline::ClosureFrame>,
+    /// clos1: a closure drawn inline that is created only in code that
+    /// never runs: its code never runs either.
+    pub never_created: bool,
     pub whole_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     pub aggregate_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     /// Box writes retain the existing Box replacement wording.
@@ -2405,7 +2408,7 @@ pub(crate) fn closure_param_marks(tcx: rustc_middle::ty::TyCtxt<'_>, closure: ru
         let verb = if copy { "receives" } else { "takes ownership of" };
         let text = format!("When {} calls the closure, its parameter {} {verb} the {} payload of {}",
             styled_name_html(&callee), styled_name_html(&name), styled_name_html(&variant), styled_name_html(&receiver));
-        Some(closure_inline::CaptureMark { source: name, row, event: "closure_param", text, closure: None, occurrences: Vec::new(), tokens: Vec::new() })
+        Some(closure_inline::CaptureMark { source: name, row, event: "closure_param", text, closure: None, occurrences: Vec::new(), tokens: Vec::new(), local: true })
     }).collect()
 }
 
@@ -2420,7 +2423,7 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
     // temporary's drop on a row where neither its own drawing nor a capture
     // mark has a mark, `closure_inline::capture_marks`.)
     let capture_rows: BTreeSet<(u32, usize)> = closure_inline::capture_marks(tcx, def_id, bodies, &crate::expr_visitor_utils::BindingNameCache::default())
-        .iter().filter(|m| m.event != "closure_param").filter_map(|m| Some((m.closure?.index.as_u32(), m.row))).collect();
+        .iter().filter(|m| !m.local).filter_map(|m| Some((m.closure?.index.as_u32(), m.row))).collect();
     for b in bodies.iter().filter(|b| b.kind == BodyKind::Closure && tcx.coroutine_kind(b.def_id).is_none() && tcx.opt_parent(b.def_id) == Some(def_id.to_def_id())) {
         let inline = b.def_id.as_local().is_some_and(|l| crate::facts::draws_inline(tcx, l));
         let homed: BTreeSet<usize> = if inline { closure_inline::local_rows(b) } else { BTreeSet::new() };
@@ -2635,6 +2638,7 @@ pub(crate) fn single_body<'tcx>(
         closure_drops: Vec::new(),
         capture_marks: Vec::new(),
         closure_frame: None,
+        never_created: false,
         whole_copies: facts.value_flow.whole_copies.clone(),
         aggregate_copies: facts.value_flow.aggregate_copies.clone(),
         deref_writes: deref_writes(tcx, body, facts),
