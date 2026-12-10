@@ -2495,6 +2495,8 @@ loan_returned_in_one_arm_1417	rest_of_a_slice_pattern	s2	cell-without-stroke	-	5
 loan_returned_in_one_arm_1417	rest_of_a_slice_pattern	v	cell-without-stroke	-	58	[44.1]	44.1
 loop_back_edge_move_992	cont	t	cell-without-stroke	-	45	[45.1]	45.1
 loop_back_edge_move_992	cont_join	r	cell-without-stroke	-	63	[68.1/25.1]	25.1
+loop_back_edge_move_992	in_for	u	cell-without-stroke	-	87	[]	
+loop_back_edge_move_992	in_for	u	cell-without-stroke	B	86	[]	
 loop_break_after_move	no_else	s	cell-without-stroke	A	17	[22.1]	22.1
 loop_break_after_move	two_breaks	i	cell-without-stroke	-	55	[24.1]	24.1
 loop_break_after_move	two_breaks	w	cell-without-stroke	-	55	[24.1]	24.1
@@ -3679,7 +3681,6 @@ rv3_issues/1789_loop_in_arm_then_assign	loop_in_arm_then_assign	items	cell-witho
 rv3_issues/1789_loop_in_arm_then_assign	loop_in_arm_then_assign	s	stroke-without-cell	-	7	[]	
 rv3_issues/1792_while_let_failed_pattern_temp	f	(temporary)	cell-without-stroke	C	5	[]	
 rv3_issues/1792_while_let_failed_pattern_temp	f	(temporary)	cell-without-stroke	C	7	[]	
-rv3_issues/1794_break_value_if_drops	g	n	stroke-without-cell	A	5	[27.0]	
 rv3_issues/1796_dead_loan_maybe_reassign	f	r	cell-without-stroke	-	3	[16.0]	16.0
 rv3_issues/1796_dead_loan_maybe_reassign	f	y	cell-without-stroke	-	8	[16.0/26.1]	16.0/26.1
 rv3_issues/1798_try_after_extended_cow_temp	f	(temporary)	cell-without-stroke	C	3	[14.0]	14.0
@@ -4163,6 +4164,7 @@ value_if_arm_reads_then_yields_1410	in_let	ta	cell-without-stroke	-	19	[24.1]	24
 value_if_arm_reads_then_yields_1410	in_let	ta	stroke-without-cell	-	19	[]	
 value_if_arm_reads_then_yields_1410	mutated	tg	cell-without-stroke	-	84	[24.1]	24.1
 value_if_arm_reads_then_yields_1410	mutated	tg	stroke-without-cell	-	84	[]	
+vfix2_loop_cursor_insert	insert	slot	cell-without-stroke	-	19	[]	
 vfix2_loop_cursor_insert	insert	slot	cell-without-stroke	A	16	[]	
 vfix2_tree_insert_cursor	insert	slot	cell-without-stroke	-	12	[11.0]	11.0
 vfix2_tree_insert_cursor	insert	slot	cell-without-stroke	B	11	[11.0]	11.0

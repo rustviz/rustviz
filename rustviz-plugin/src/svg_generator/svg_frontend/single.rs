@@ -3016,6 +3016,10 @@ impl SiteLayout {
                     // to the exit's mark on the exit's row, as a `?`'s does,
                     // whatever row the branch joins on.)
                     (Some(fork), _) if exit_fork => (Some(fork + SLANT), Some(fork + SLANT)),
+                    // (geo7b: an edge fork's stub, `EDGE_FORK`, ends at its
+                    // end's mark on the row, the join's for an implicit
+                    // `else`: it never slants back into the join.)
+                    (Some(fork), Some(join)) if branch.why == crate::facts::draw_model::cells::EDGE_FORK && fork + SLANT <= join => (Some(fork + SLANT), Some(join)),
                     (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (Some(fork + SLANT), Some(join - SLANT)),
                     (Some(fork), Some(join)) => (Some((fork + join) / 2), Some((fork + join) / 2)),
                     (Some(fork), None) => (Some(fork + SLANT), before),
