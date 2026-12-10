@@ -318,8 +318,9 @@ RustViz is a research tool. It only visualizes programs that compile (code
 with a borrow-checker error is rejected with rustc's message), and it
 handles a subset of Rust. The main gaps:
 
-- **Closures:** captures are drawn, but what the closure body does when it
-  runs isn't shown on the captured variables' timelines.
+- **Closures:** a closure's body is drawn where it is written, in a frame,
+  not where the closure is called (its calls keep their `f`). A closure
+  written inside another closure isn't drawn; its drops are stated in words.
 - **Macros:** standard macros like `println!` and `vec!` are handled; your
   own `macro_rules!` macros aren't.
 - **Raw pointers and `async` code** aren't modelled: an `async fn`'s body

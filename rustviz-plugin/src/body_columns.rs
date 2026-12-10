@@ -56,14 +56,20 @@ pub struct DrawingColumns {
     pub functions: HashMap<String, u64>,
     /// Let-chain `(source_hash, binding_hash)` pairs drawn side-by-side.
     pub binding_columns: Vec<(u64, u64)>,
+    /// clos1: the enclosing body's start line of each closure drawn inline
+    /// (`facts::draws_inline`), by the closure's body: its columns are
+    /// headed and laid out with that body's, to the right of them.
+    pub inline_parents: HashMap<DefId, usize>,
 }
 
 impl DrawingColumns {
+    /// Each column's header line: its body's start line, or for a closure
+    /// drawn inline, the enclosing body's.
     pub fn fn_start_lines(&self) -> HashMap<u64, usize> {
         #[expect(clippy::disallowed_methods, reason = "copies into HashMap keyed by unique hash")]
         self.fn_source_lines
             .iter()
-            .map(|(&h, start)| (h, start.line))
+            .map(|(&h, start)| (h, self.inline_parents.get(&start.body).copied().unwrap_or(start.line)))
             .collect()
     }
 

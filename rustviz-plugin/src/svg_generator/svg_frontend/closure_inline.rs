@@ -1,0 +1,344 @@
+//! clos1: closures drawn inline in the body they are written in
+//! (`facts::draws_inline`), by the maintainer's design (12-10).
+//!
+//! - A closure's own body is drawn as a body of its own (`plugin.rs`): its
+//!   locals and parameters get columns, laid out after the enclosing
+//!   body's (`DrawingColumns::inline_parents`), whose lines exist only on
+//!   the rows of the closure's code.
+//! - What the closure's code does to a variable it captures (a move, a
+//!   borrow, a drop) is drawn on that variable's own column, on the row
+//!   where the code is written, said as conditional on the closure running
+//!   (`capture_marks`). Writes through a capture are said by
+//!   `teaching::CaptureWrite`.
+//! - A light frame around the rows of the closure's code says that they
+//!   run where the closure is called, not where it is written
+//!   (`ClosureFrame`).
+//!
+//! Every effect comes from the closure's MIR facts: a captured variable
+//! is found by the closure's environment field (rustc's
+//! `closure_captures`, `places::Names::aliases`) and the enclosing body's
+//! capture of that field (`call_relationships::Capture`), never by name.
+
+use crate::facts::call_relationships::CaptureTransfer;
+use crate::facts::places::Capture;
+use crate::facts::schema::{BodyFacts, DropHow, DropRoute, Fact, FactBorrowKind, PlaceId};
+use crate::svg_generator::hover_messages::styled_name_html;
+use rustc_hir::def_id::LocalDefId;
+use rustc_middle::ty::TyCtxt;
+
+/// The frame drawn around an inline closure's rows.
+pub(crate) struct ClosureFrame {
+    /// The first and last source rows the frame covers.
+    pub first: usize,
+    pub last: usize,
+    /// Its hover text.
+    pub text: String,
+    /// The closure's name for `data-rv-var`: its binding, or `closure`.
+    pub label: String,
+}
+
+/// One statement about what a closure's code does to a variable it
+/// captures, drawn on that variable's column (`source`) on `row`.
+pub(crate) struct CaptureMark {
+    pub source: String,
+    pub row: usize,
+    pub event: &'static str,
+    pub text: String,
+    /// The closure whose code it is, and the MIR occurrences of the facts
+    /// it states (a borrow with its end on the same row, a move, ...).
+    pub closure: Option<rustc_hir::def_id::DefId>,
+    pub occurrences: Vec<crate::facts::schema::Occurrence>,
+    /// S5 (`RV3_CONTRACT=1`): the statement tags of those effects in the
+    /// closure's drawn model (`tag_capture_marks`).
+    pub tokens: Vec<String>,
+}
+
+/// S5: tags each capture mark's line with the statement tags of the
+/// effects it states, from the transfer inventory of its closure's drawn
+/// model (by MIR occurrence), so the contract check finds the closure's
+/// transfers of its captured variables stated where they are drawn: on
+/// the enclosing body's columns.
+pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
+    let mut tags: std::collections::BTreeMap<((u32, u32), crate::facts::schema::Occurrence), Vec<String>> = Default::default();
+    let key = |d: rustc_hir::def_id::DefId| (d.krate.as_u32(), d.index.as_u32());
+    for b in bodies.iter().filter(|b| b.closure_frame.is_some()) {
+        for t in &b.model.transfer_inventory {
+            let tag = crate::facts::draw_model::sites::effect_stmt(&t.id);
+            let v = tags.entry((key(b.function.body), t.id.occurrence)).or_default();
+            if !v.contains(&tag) { v.push(tag); }
+        }
+    }
+    for b in bodies.iter_mut() {
+        for m in b.capture_marks.iter_mut() {
+            let Some(closure) = m.closure else { continue };
+            for o in &m.occurrences {
+                for t in tags.get(&(key(closure), *o)).into_iter().flatten() {
+                    if !m.tokens.contains(t) { m.tokens.push(t.clone()); }
+                }
+            }
+        }
+    }
+}
+
+/// How the closure written at `closure` is named: by the variable it is
+/// bound to (`let inc = || ..`), as the closure passed to a call
+/// (`map(|x| ..)`), or neither.
+pub(crate) enum ClosureName {
+    Bound(String),
+    Passed(String),
+    Other,
+}
+
+pub(crate) fn closure_name(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr_visitor_utils::BindingNameCache) -> ClosureName {
+    use rustc_hir::{ExprKind, Node, PatKind};
+    let hir_id = tcx.local_def_id_to_hir_id(closure);
+    match tcx.parent_hir_node(hir_id) {
+        Node::LetStmt(l) if l.init.is_some_and(|e| e.hir_id == hir_id) => match l.pat.kind {
+            PatKind::Binding(..) => ClosureName::Bound(bindings.binding_name(&tcx, l.pat.hir_id)),
+            _ => ClosureName::Other,
+        },
+        Node::Expr(e) => match e.kind {
+            ExprKind::MethodCall(seg, _, args, _) if args.iter().any(|a| a.hir_id == hir_id) => ClosureName::Passed(seg.ident.to_string()),
+            ExprKind::Call(callee, args) if args.iter().any(|a| a.hir_id == hir_id) => match callee.kind {
+                ExprKind::Path(rustc_hir::QPath::Resolved(_, path)) => path.segments.last()
+                    .map_or(ClosureName::Other, |s| ClosureName::Passed(s.ident.to_string())),
+                ExprKind::Path(rustc_hir::QPath::TypeRelative(_, seg)) => ClosureName::Passed(seg.ident.to_string()),
+                _ => ClosureName::Other,
+            },
+            _ => ClosureName::Other,
+        },
+        _ => ClosureName::Other,
+    }
+}
+
+/// The frame of the closure written at `closure`: from the row its code
+/// starts on to its closing row. A closure with parameters binds them
+/// where it is written (`|x| {`), so its frame starts on that row; a
+/// closure without starts on its first statement's row (`let f = || {`
+/// on its own row stays outside, with the captures drawn there).
+pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr_visitor_utils::BindingNameCache) -> ClosureFrame {
+    use crate::row_space::RowOf;
+    let sm = tcx.sess.source_map();
+    let body = tcx.hir_body_owned_by(closure);
+    let def_row = sm.row_of(tcx.def_span(closure)).0;
+    let code_start = match body.value.kind {
+        rustc_hir::ExprKind::Block(block, _) => block.stmts.first().map(|s| s.span)
+            .or(block.expr.map(|e| e.span)).map_or(def_row, |sp| sm.row_of(sp.source_callsite()).0),
+        _ => sm.row_of(body.value.span.source_callsite()).0,
+    };
+    let first = if body.params.is_empty() { code_start.max(def_row) } else { def_row };
+    let last = sm.end_row_of(body.value.span.source_callsite()).0.max(first);
+    // (The row it is written on, where it captures, is inside the frame:
+    // the captures drawn there are made when it is created.)
+    let captures_inside = first == def_row && !tcx.closure_captures(closure).is_empty();
+    let (text, label) = match closure_name(tcx, closure, bindings) {
+        ClosureName::Bound(name) => {
+            let n = styled_name_html(&name);
+            let mut text = format!("Body of {n}: this code runs each time {n} is called, not when {n} is defined.");
+            if captures_inside { text.push_str(&format!(" {n} captures its variables on L{def_row}, when it is defined.")); }
+            (text, name)
+        }
+        ClosureName::Passed(callee) => {
+            let mut text = format!("Body of the closure passed to {}: this code runs each time the closure is called, not when it is created.", styled_name_html(&callee));
+            if captures_inside { text.push_str(&format!(" The closure captures its variables on L{def_row}, when it is created.")); }
+            (text, "closure".to_owned())
+        }
+        ClosureName::Other => {
+            let mut text = "Body of the closure: this code runs each time the closure is called, not when it is created.".to_owned();
+            if captures_inside { text.push_str(&format!(" The closure captures its variables on L{def_row}, when it is created.")); }
+            (text, "closure".to_owned())
+        }
+    };
+    ClosureFrame { first, last, text, label }
+}
+
+/// The capture marks of the closures written directly in `parent` that
+/// are drawn inline (`facts::draws_inline`), from their facts (`bodies`):
+/// each move, borrow (and a named borrow's end) and drop of a captured
+/// variable in the closure's code, on the captured variable's column.
+/// Copies and reads say nothing about ownership; writes through a capture
+/// are `teaching::CaptureWrite`'s.
+pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyFacts], bindings: &crate::expr_visitor_utils::BindingNameCache) -> Vec<CaptureMark> {
+    let mut out: Vec<CaptureMark> = Vec::new();
+    let Some(parent_facts) = bodies.iter().find(|b| b.def_id == parent.to_def_id()) else { return out };
+    for b in bodies {
+        let Some(closure) = b.def_id.as_local() else { continue };
+        if !crate::facts::draws_inline(tcx, closure) || tcx.opt_parent(b.def_id) != Some(parent.to_def_id()) { continue; }
+        // (A closure created only in code that never runs, `if true {} else
+        // { let c = || .. }`, is never called: its code acts on nothing.)
+        let created: Vec<_> = parent_facts.call_relationships.captures.iter().filter(|c| c.closure == b.def_id).map(|c| c.aggregate.block).collect();
+        if !created.is_empty() && created.iter().all(|block| parent_facts.dead_blocks.contains(block)) { continue; }
+        let mir = &crate::portable::get_body_with_borrowck_facts(tcx, closure).body;
+        let names = crate::facts::places::Names::new(tcx, mir, bindings);
+        // (Each captured variable: its place in the closure's environment,
+        // how it is captured, and the enclosing body's column it is
+        // captured from, by the environment field.)
+        let mut captured: Vec<(PlaceId, Capture, String, bool)> = Vec::new();
+        for (alias, _, kind) in &names.aliases {
+            let Some(field) = alias.projection.iter().find_map(|p| match p {
+                rustc_middle::mir::ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
+            }) else { continue };
+            let mut sources = parent_facts.call_relationships.captures.iter().filter(|c| c.closure == b.def_id && c.field == field);
+            let Some(cap) = sources.next() else { continue };
+            let Some(source) = cap.source.clone() else { continue };
+            // (One closure expression captures each field once.)
+            if sources.any(|c| c.source.as_ref() != Some(&source)) { continue; }
+            captured.push((PlaceId::new(tcx, *alias), *kind, source, cap.transfer == CaptureTransfer::Copy));
+        }
+        // (Longest first: a capture of `p.a` before one of `p`.)
+        captured.sort_by_key(|(p, ..)| std::cmp::Reverse(p.projection.len()));
+        let capture_of = |place: &PlaceId| captured.iter().find(|(alias, ..)| alias.contains(place));
+        // (The loans of a captured variable a named local of the closure
+        // holds, by id: their ends are said too.)
+        let mut named_loans: std::collections::BTreeMap<usize, (String, String, bool)> = std::collections::BTreeMap::new();
+        for row in &b.rows {
+            for ev in row.facts.iter().filter(|ev| ev.drop_route != DropRoute::Unwind) {
+                let Some(place) = &ev.place else { continue };
+                let Some((_, kind, source, copy)) = capture_of(place) else { continue };
+                let n = styled_name_html(source);
+                let by_value = *kind == Capture::ByValue;
+                // (What the code acts on: the closure's own value captured
+                // from the variable, its copy, or the variable itself
+                // through the reference the closure captured.)
+                let captured_value = if *copy { format!("the closure's copy of {n}") } else { format!("the closure's captured {n}") };
+                let whole = place.projection.len() == captured.iter().find(|(a, ..)| a.contains(place)).map_or(0, |(a, ..)| a.projection.len());
+                let mut occurrences = vec![ev.occurrence];
+                let (event, text) = match &ev.fact {
+                    Fact::Move { to, .. } if by_value => {
+                        let what = if whole { captured_value.clone() } else { format!("part of {captured_value}") };
+                        let text = match to.as_str() {
+                            "<return>" => format!("When the closure body runs, {what} is moved out as the closure's return value"),
+                            "<temp>" | "<operand>" => format!("When this code in the closure body runs, {what} is moved out"),
+                            call if call.ends_with("()") => format!("When this call in the closure body runs, {what} is moved into {}", styled_name_html(call.trim_end_matches("()"))),
+                            var => format!("When this line of the closure body runs, {what} is moved to {}", styled_name_html(var)),
+                        };
+                        ("closure_body_move", text)
+                    }
+                    Fact::Borrow { loan, kind: bk, holder, .. } => {
+                        let info = b.loans.iter().find(|l| l.loan == *loan);
+                        let verb = match bk { FactBorrowKind::Shared => "immutably borrows", FactBorrowKind::Mut => "mutably borrows", FactBorrowKind::Unique => "uniquely borrows" };
+                        let what = if by_value { captured_value.clone() } else { format!("{n} through the closure's captured reference") };
+                        let call = info.and_then(|i| i.to_call.clone().or_else(|| i.in_macro.clone()))
+                            .or_else(|| holder.strip_suffix("()").map(str::to_owned));
+                        let text = if let Some(call) = call.filter(|_| holder.ends_with("()") || holder == "<temp>") {
+                            // (The call's borrow ends on its own row: when it returns.)
+                            let ends: Vec<_> = row.facts.iter().filter(|e| matches!(&e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
+                                .map(|e| e.occurrence).collect();
+                            let call = styled_name_html(call.trim_end_matches("()"));
+                            let until = if ends.is_empty() { String::new() } else { format!(", until {call} returns") };
+                            occurrences.extend(ends);
+                            format!("When this call in the closure body runs, {call} {verb} {what}{until}")
+                        } else if !holder.starts_with('<') && !ev.loan_holders.is_empty() {
+                            named_loans.insert(*loan, (source.clone(), holder.clone(), by_value));
+                            format!("When this line of the closure body runs, {} {verb} {what}", styled_name_html(holder))
+                        } else { continue };
+                        ("closure_body_borrow", text)
+                    }
+                    Fact::Drop { how, .. } if by_value && *how != DropHow::NothingToDrop => {
+                        let what = if whole { captured_value.clone() } else { format!("part of {captured_value}") };
+                        ("closure_body_drop", format!("When the closure body runs to here, {what} is dropped"))
+                    }
+                    _ => continue,
+                };
+                if let Some(m) = out.iter_mut().find(|m| m.source == *source && m.row == row.line && m.text == text) {
+                    m.occurrences.extend(occurrences);
+                    continue;
+                }
+                out.push(CaptureMark { source: source.clone(), row: row.line, event, text, closure: Some(b.def_id), occurrences, tokens: Vec::new() });
+            }
+        }
+        for row in &b.rows {
+            for ev in row.facts.iter().filter(|ev| ev.drop_route != DropRoute::Unwind) {
+                let Fact::BorrowEnd { loan, .. } = &ev.fact else { continue };
+                let Some((source, holder, by_value)) = named_loans.get(loan) else { continue };
+                let n = styled_name_html(source);
+                let what = if *by_value { format!("the closure's captured {n}") } else { format!("{n} (through the closure's captured reference)") };
+                let text = format!("When the closure body runs, {}'s borrow of {what} ends here", styled_name_html(holder));
+                if let Some(m) = out.iter_mut().find(|m| m.source == *source && m.row == row.line && m.text == text) {
+                    m.occurrences.push(ev.occurrence);
+                    continue;
+                }
+                out.push(CaptureMark { source: source.clone(), row: row.line, event: "closure_body_end", text, closure: Some(b.def_id), occurrences: vec![ev.occurrence], tokens: Vec::new() });
+            }
+        }
+        // (A temporary of the closure's code with nothing of the closure's
+        // own drawn on its row, `*m.lock().unwrap() += 1` with `m` captured:
+        // its drop is said on that row's capture mark, D46.3's statement
+        // moved to where the code is written. Every drop is stated.)
+        let body_id = crate::facts::draw_model::BodyId::new(b.def_id, tcx.def_path_str(b.def_id));
+        for row in &b.rows {
+            if local_rows(b).contains(&row.line) { continue; }
+            let Some(home) = out.iter().position(|m| m.closure == Some(b.def_id) && m.row == row.line && m.event != "closure_param") else { continue };
+            for ev in row.facts.iter().filter(|ev| ev.drop_route != DropRoute::Unwind) {
+                let Fact::TempDrop { place, what, remainder, early_exit: None, .. } = &ev.fact else { continue };
+                if remainder.value == crate::facts::schema::TempValue::Empty { continue; }
+                let text = format!("When the closure body runs, the temporary created by {} is dropped here",
+                    crate::facts::draw_model::temporary_source_words(what));
+                let effect = crate::facts::draw_model::EffectId { body: body_id.clone(), occurrence: ev.occurrence,
+                    slot: crate::facts::draw_model::EffectSlot::Place(place.clone()), role: crate::facts::draw_model::EffectKind::TempDrop };
+                let source = out[home].source.clone();
+                out.push(CaptureMark { source, row: row.line, event: "closure_body_temp_drop", text, closure: Some(b.def_id), occurrences: Vec::new(),
+                    tokens: vec![crate::facts::draw_model::sites::effect_stmt(&effect)] });
+            }
+        }
+    }
+    out
+}
+
+/// The rows where the closure's code acts on a place of its own that has a
+/// column (a local or a parameter, not the captured environment): its
+/// own drawing has a mark there.
+pub(crate) fn local_rows(b: &BodyFacts) -> std::collections::BTreeSet<usize> {
+    b.rows.iter().filter(|row| row.facts.iter().any(|ev| ev.drop_route != DropRoute::Unwind
+        && ev.place.as_ref().is_some_and(|p| p.local.as_usize() != 1 && b.bindings.locals.contains_key(&p.local))))
+        .map(|row| row.line).collect()
+}
+
+/// `data-rv-kind` of a closure body's frame.
+pub(crate) const FRAME: &str = "closure_frame";
+
+/// The frames of the inline closures in `bodies`, as SVG drawn beneath
+/// every mark: a light dashed box across the panel over the closure's
+/// rows, with its hover text. Theme colours only (`--rv-line-number`).
+pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bodies: &[super::SingleBody], width: i32) -> String {
+    use crate::row_space::{ModelRow, SvgRow};
+    use crate::svg_generator::data::LINE_SPACE;
+    use super::super::layout::get_y_axis_pos;
+    let Some(rows) = vd.rows.as_ref() else { return String::new() };
+    let first_rows = rows.first_svg_rows();
+    // (Frames that share a row, two closures written on one line, are
+    // drawn as one, with both texts.)
+    let mut frames: Vec<ClosureFrame> = Vec::new();
+    let mut own: Vec<&ClosureFrame> = bodies.iter().filter_map(|b| b.closure_frame.as_ref()).collect();
+    own.sort_by_key(|f| (f.first, f.last));
+    for f in own {
+        match frames.last_mut() {
+            Some(prev) if f.first <= prev.last => {
+                prev.last = prev.last.max(f.last);
+                if !prev.text.split("&lt;br&gt;").any(|t| t == f.text) { prev.text = format!("{}&lt;br&gt;{}", prev.text, f.text); }
+                if prev.label != f.label { prev.label = "closure".to_owned(); }
+            }
+            _ => frames.push(ClosureFrame { first: f.first, last: f.last, text: f.text.clone(), label: f.label.clone() }),
+        }
+    }
+    let mut out = String::new();
+    for frame in &frames {
+        // (The frame's top row: its first row shown, or the next one.)
+        let Some((_, &SvgRow(top))) = first_rows.range(ModelRow(frame.first)..=ModelRow(frame.last)).next() else { continue };
+        let Some((_, &SvgRow(bottom_first))) = first_rows.range(ModelRow(frame.first)..=ModelRow(frame.last)).next_back() else { continue };
+        // (The last row of the frame's last line: the rows added below it
+        // for its arrows are its own.)
+        let bottom = rows.next_numbered_after(SvgRow(bottom_first)).map_or(bottom_first, |SvgRow(next)| next.saturating_sub(1).max(bottom_first));
+        let half = LINE_SPACE / 2;
+        let y = get_y_axis_pos(top) - half + 2;
+        let h = get_y_axis_pos(bottom) + half - 2 - y;
+        let rv = super::super::rv_attrs::Rv::new(FRAME).var(&frame.label).rows(top, bottom);
+        out.push_str(&format!(
+            "        <rect class=\"closure-frame tooltip-trigger\" x=\"4\" y=\"{y}\" width=\"{}\" height=\"{h}\" rx=\"8\" ry=\"8\" \
+             style=\"fill:var(--rv-line-number);fill-opacity:0.07;stroke:var(--rv-line-number);stroke-opacity:0.7;stroke-width:1;stroke-dasharray:5 3;\" \
+             data-tooltip-text=\"{}\"{}/>\n",
+            (width - 8).max(0), frame.text, rv.attrs()));
+    }
+    if out.is_empty() { return out; }
+    format!("    <g id=\"closure_frames\">\n{out}    </g>\n")
+}
