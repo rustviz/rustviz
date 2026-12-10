@@ -1,0 +1,169 @@
+diff --git a/rustviz-lib/tests/common/oracle.rs b/rustviz-lib/tests/common/oracle.rs
+index a82e6092..474f2ea0 100644
+--- a/rustviz-lib/tests/common/oracle.rs
++++ b/rustviz-lib/tests/common/oracle.rs
+@@ -1125,13 +1125,17 @@ const MAYBE_MOVED: &[&str] = &["moved in at least one branch", "may have been mo
+ const IMAGINARY_MOVE: &str = "considers a move on an unreachable path";
+ 
+ pub type Skips = BTreeMap<&'static str, usize>;
++thread_local! { pub static ORC_CUR: std::cell::RefCell<String> = std::cell::RefCell::new(String::new()); }
++fn trace(t: &str) { if std::env::var_os("ORC_TRACE").is_some() { ORC_CUR.with(|c| eprintln!("ORCTRACE\t{}\t{}", c.borrow(), t)); } }
+ 
+ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+     let mut out = Vec::new();
+     let mut seen = HashSet::new();
++    macro_rules! tr { ($l:expr, $v:expr, $w:expr) => { trace(&format!("{}\t{}\t{}", $l, $v, $w)) } }
+     for p in &pts.points {
+-        let (Some(&ya), Some(&yb)) = (d.row.get(&p.line), d.row.get(&(p.line + 1))) else { continue };
++        let (Some(&ya), Some(&yb)) = (d.row.get(&p.line), d.row.get(&(p.line + 1))) else { tr!(p.line, "*", "point: no drawn row for L or L+1"); continue };
+         if !seen.insert(p.line) {
++            tr!(p.line, "*", "point: duplicate line");
+             continue;
+         }
+         let (fn_start, _, _) = pts.spans[p.func];
+@@ -1139,6 +1143,7 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+         // below a line: the gap's state isn't the one after line L.
+         let next_text = pts.src.get(p.line as usize).map_or("", |l| l.trim());
+         if next_text.is_empty() || next_text.starts_with("//") {
++            tr!(p.line, "*", "point: next row blank or comment");
+             continue;
+         }
+         let y = (ya + yb) / 2.0;
+@@ -1165,10 +1170,11 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+             // Entry snapshots are checked separately, including when
+             // there is no statement-end probe point inside this arm.
+             if d.segs.iter().any(|s| &s.hash == hash && s.imaginary.is_some_and(|e| p.else_arms.contains(&e))) {
++                tr!(p.line, var, "imaginary leg (entry checked separately)");
+                 continue;
+             }
+             if forked && !path_known {
+-                *skips.entry("arm leg: the point's path isn't known").or_default() += 1;
++                *skips.entry("arm leg: the point's path isn't known").or_default() += 1; tr!(p.line, var, "arm leg: the point's path isn't known");
+                 continue;
+             }
+             let segs: Vec<&Seg> = d.segs.iter()
+@@ -1255,7 +1261,7 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+             if segs.is_empty() {
+                 // No line: moved, if the column's last dot so far moved
+                 // it, on this path (not in another arm).
+-                let Some(last) = last else { continue };
++                let Some(last) = last else { tr!(p.line, var, "no line, no dot yet"); continue };
+                 // A move on a fork's row can be inside an arm even
+                 // though the same source row also starts the conditional.
+                 // If every real arm exits, that dot says nothing after
+@@ -1263,6 +1269,7 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+                 if in_arm && (!local || d.segs.iter().any(|s| &s.hash == hash
+                     && s.no_continuation.is_some_and(|(split, end)| split <= last.line && last.line <= end && end <= p.line)))
+                 {
++                    tr!(p.line, var, "no line; last dot in another arm or past an exit");
+                     continue;
+                 }
+                 // `data-rv-event` lists each event name once, so a dot that
+@@ -1270,7 +1277,7 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+                 // with both kinds on the dot, the order says nothing.
+                 let has = |es: &[&str]| last.events.iter().any(|e| es.contains(&e.as_str()));
+                 if has(MOVE_EVENTS) && has(VALUE_EVENTS) {
+-                    *skips.entry("a dot that both moves and gives a value").or_default() += 1;
++                    *skips.entry("a dot that both moves and gives a value").or_default() += 1; tr!(p.line, var, "a dot that both moves and gives a value");
+                     continue;
+                 }
+                 // A join can explain the old value's conditional drop on the
+@@ -1279,6 +1286,7 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+                     || (!has(VALUE_EVENTS) && last.events.iter().any(|e| e == "branch_join")
+                         && MAYBE_MOVED.iter().any(|m| last.tip.contains(m)));
+                 if !moved {
++                    tr!(p.line, var, format!("no line; last dot not a move (events {:?})", last.events));
+                     continue;
+                 }
+                 // An exit can end the drawn path entirely. The missing
+@@ -1291,7 +1299,7 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+                 // reports nothing about the runtime path.)
+                 if pts.body_starts[p.func].is_some_and(|body| d.unreachable.contains(&(body, p.line))
+                     || d.unreachable.contains(&(body, p.line + 1))) {
+-                    *skips.entry("no segment on a runtime-unreachable row").or_default() += 1;
++                    *skips.entry("no segment on a runtime-unreachable row").or_default() += 1; tr!(p.line, var, "no segment on a runtime-unreachable row");
+                     continue;
+                 }
+                 if last.tip.split(" / ").any(|b| b.trim_start_matches("• ").starts_with('*')) {
+@@ -1314,32 +1322,35 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+             };
+             if let Some(why) = why {
+                 *skips.entry(why).or_default() += 1;
++                tr!(p.line, var, format!("{} (drawn {:?})", why, drawn));
+                 continue;
+             }
+             if drawn.is_empty() {
++                tr!(p.line, var, "nothing drawn (no claimable state)");
+                 continue;
+             }
+             let Some(name) = place_name(var) else {
+-                *skips.entry("not a variable or field path").or_default() += 1;
++                *skips.entry("not a variable or field path").or_default() += 1; tr!(p.line, var, "not a variable or field path");
+                 continue;
+             };
+             let root = name.split('.').next().unwrap();
+             if pts.items.contains(root) {
+-                *skips.entry("an item of the same name exists").or_default() += 1;
++                *skips.entry("an item of the same name exists").or_default() += 1; tr!(p.line, var, "an item of the same name exists");
+                 continue;
+             }
+             match pts.bindings[p.func].get(root) {
+                 Some(1) => {}
+                 Some(_) => {
+-                    *skips.entry("name bound more than once in the function").or_default() += 1;
++                    *skips.entry("name bound more than once in the function").or_default() += 1; tr!(p.line, var, "name bound more than once in the function");
+                     continue;
+                 }
+                 None => {
+-                    *skips.entry("not bound in this function").or_default() += 1;
++                    *skips.entry("not bound in this function").or_default() += 1; tr!(p.line, var, "not bound in this function");
+                     continue;
+                 }
+             }
+             let drawn = *drawn.iter().next().unwrap();
++            tr!(p.line, var, format!("claimed {:?} as {}", drawn, name));
+             out.push(Claim { line: p.line, func: p.func, var: name, drawn, in_loop: p.in_loop, tip, strict: false, entry: None });
+         }
+     }
+@@ -1865,6 +1876,7 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
+     };
+     let (claims, dead): (Vec<Claim>, Vec<Claim>) = claims.into_iter().partition(|c| live.contains(&(c.func, c.line, c.entry)));
+     for c in &dead {
++        trace(&format!("{}\t{}\tdead: {}", c.line, c.var, if c.entry.is_some() {"entry"} else {"point"}));
+         let why = if c.entry.is_none() && pts.spans[c.func].2.is_none() { "function body starts on its `{` line" } else { "dead code (after a return, break, panic)" };
+         *st.skips.entry(why).or_default() += 1;
+     }
+@@ -1946,6 +1958,7 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
+     for (p, r) in probes.iter().zip(&res) {
+         let errs = match r {
+             Outcome::Errors(e) => e,
++            o if !matches!(o, Outcome::Errors(_)) && { trace(&format!("{}\t{}\tinconclusive {:?}", claims[p.claim].line, claims[p.claim].var, o)); false } => unreachable!(),
+             Outcome::NoTypecheck => {
+                 unsure.entry(p.claim).or_insert("probe doesn't type-check there (out of scope?)");
+                 continue;
+@@ -2046,11 +2059,12 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
+             _ => "oracle-moved",
+         };
+         match v {
+-            Ok(()) => passed.push((c.line, c.var.clone(), check_of)),
++            Ok(()) => { trace(&format!("{}\t{}\tpassed {} {:?} mut={}", c.line, c.var, check_of, c.drawn, p.mutable)); passed.push((c.line, c.var.clone(), check_of)) },
+             Err(Some(w)) => {
+                 wrong.entry(p.claim).or_insert(w);
+             }
+             Err(None) => {
++                trace(&format!("{}\t{}\tundecided {:?} mut={} errs={:?}", c.line, c.var, c.drawn, p.mutable, errs));
+                 unsure.entry(p.claim).or_insert("rustc's verdict doesn't decide the drawn state");
+             }
+         }
+diff --git a/rustviz-lib/tests/corpus.rs b/rustviz-lib/tests/corpus.rs
+index 3410b90f..4096597d 100644
+--- a/rustviz-lib/tests/corpus.rs
++++ b/rustviz-lib/tests/corpus.rs
+@@ -40400,6 +40400,7 @@ fn corpus_oracle_holds() {
+             sc.spawn(|| loop {
+                 let i = next.fetch_add(1, Ordering::Relaxed);
+                 let Some(name) = names.get(i) else { break };
++                common::oracle::ORC_CUR.with(|c| *c.borrow_mut() = name.clone());
+                 let r = render_cell(name).map(|rv| {
+                     let (v, tested, st) = check(&read_corpus(name), &rv.timeline_panel_string(), &rv.code_panel_string());
+                     ((v, tested), st)
