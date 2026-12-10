@@ -2052,6 +2052,8 @@ struct PendingArm {
     stop_at: Option<(f64, f64)>,
     group_attrs: String,
     segments: Vec<PendingArmSeg>,
+    /// geo7a2: an exit fork's stub (`layout::ArmPaint::decorative`).
+    decorative: bool,
 }
 
 enum PendingStroke {
@@ -2198,7 +2200,7 @@ fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: u
                 append(&mut l.line.title);
                 rv_attrs::add_stmt_segs(&mut l.line.rv, &segs, contract_enabled);
             }
-            PendingStroke::Arm(a) if a.owner_key == owner_key && a.is_member == is_member && a.hash == hash && kind == rv_attrs::BRANCH_LINE => {
+            PendingStroke::Arm(a) if a.owner_key == owner_key && a.is_member == is_member && a.hash == hash && kind == rv_attrs::BRANCH_LINE && !a.decorative => {
                 for ps in &mut a.segments {
                     if ps.seg.rows == rows && ps.sites == sites && rv_attrs::state_name(&ps.seg.state) == state_key {
                         append(&mut ps.seg.title);
@@ -2228,7 +2230,7 @@ fn flush_pending_strokes(
                 let segs: Vec<layout::BranchSeg> = arm.segments.into_iter().map(|ps| ps.seg).collect();
                 let paint = layout::ArmPaint {
                     rap: &arm.rap, hash: arm.hash, branch: arm.branch, arm: arm.arm, own_y: arm.own_y,
-                    split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, column_ids,
+                    split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, decorative: arm.decorative, column_ids,
                 };
                 let svg = layout::paint_arm(&paint, &segs, &arm.group_attrs, "");
                 let entry = ensure_owner_entry(output, arm.owner_key);
@@ -8253,7 +8255,7 @@ fn undivided_arm_cell<'a>(
     lane_of: &dyn Fn(&Leg, usize) -> Leg,
 ) -> Option<ObservedCell<'a>> {
     let lane = lane_of(source, row);
-    let undivided = || place.plan.branches.values().filter(|b| !b.forks && b.parent == *source);
+    let undivided = || place.plan.branches.values().filter(|b| !b.divides() && b.parent == *source);
     let own_row = place.cell_after.range((source.to_owned(), 0)..=(source.to_owned(), row)).map(|((_, r), _)| *r).next_back();
     // (An arm's own rows.)
     if let Some(live) = place.live.get(&row).map(|l| &l.leg).filter(|l| *l != source && lane_of(l, row) == lane) {
@@ -14698,7 +14700,7 @@ impl<'a> Ctx<'a> {
                         // (Or the arm's inactive stretch from its fork, which
                         // runs to the arm's first mark.)
                         || self.place.plan.lanes.get(&mark_lane).and_then(|l| l.arm.as_ref())
-                            .and_then(|a| self.place.plan.branches.get(&a.branch).filter(|pb| pb.forks).zip(Some(a.index)))
+                            .and_then(|a| self.place.plan.branches.get(&a.branch).filter(|pb| pb.divides()).zip(Some(a.index)))
                             .and_then(|(pb, index)| pb.arms.iter().find(|x| x.index == index).map(|arm| (pb, arm)))
                             .is_some_and(|(pb, arm)| pb.fork.is_some_and(|f| f < b.row) && inactive_entry(self.place, pb, arm).is_some())
                         || self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init));
@@ -17762,11 +17764,19 @@ fn render_with(
         // which state (D11, `draw_model::plan_branches`, `lane_plan`); the
         // renderer doesn't rank them.
         let plan = &place.plan.branches;
-        let forked: BTreeSet<&BranchId> = plan.iter().filter(|(_, b)| b.forks).map(|(key, _)| key).collect();
+        // (geo7a2: not a branch divided only for an exit's departure,
+        // `EXIT_FORK`: it has no fork or join mark, no inactive arms and no
+        // stop bars; its leaving arm's lane is a stub to the exit's mark.)
+        let forked: BTreeSet<&BranchId> = plan.iter().filter(|(_, b)| b.divides()).map(|(key, _)| key).collect();
         // (A place given its value in the arms, `deferred`.)
         let deferred = |key: &BranchId| plan.get(key).is_some_and(|b| b.deferred);
         // The lane a leg's mark at a row is drawn on (`draw_model::lane_of`).
         let lane_at = |leg: &Leg, row: usize| lane_of(plan, leg, row, true);
+        // geo7a2: the lane a mark's statements share their row with, as the
+        // place's state divisions draw it: an exit fork's stub
+        // (`cells::EXIT_FORK`) is drawn apart from the line it leaves, but
+        // what its row's other marks say of their path is said as before.
+        let text_lane_at = |leg: &Leg, row: usize| crate::facts::draw_model::division_lane_of(plan, leg, row);
         // Every lane's x and every fork, join and column end, from one
         // branch tree (the one `column_extents` reserved the width with).
         let mut anchors = SiteLayout::new(plan, x0, &|row| y_of(row).map(|(_, y)| y));
@@ -18081,7 +18091,7 @@ fn render_with(
                     else { let base = rendered_line(line, meta); meta.flatten_into(line, format!("On the exit path from {sites}: {base}")); }
                 }
             } else if !b.drops.is_empty() && b.drops.iter().all(|d| d.occurrence.exit.is_none())
-                && place.boundaries.iter().any(|other| other.row == b.row && lane_at(&other.leg, other.row) == lane
+                && place.boundaries.iter().any(|other| other.row == b.row && text_lane_at(&other.leg, other.row) == b.after_join.clone().unwrap_or_else(|| text_lane_at(&b.leg, b.row))
                     && other.drops.iter().any(|d| d.occurrence.exit.is_some())) {
                 metas.resize(lines.len(), LineMeta::default());
                 for (line, meta) in lines.iter_mut().zip(&mut metas) {
@@ -18096,7 +18106,7 @@ fn render_with(
             // (Or the row is one a sibling arm's code is written on too, `if
             // c { a } else { b }` on one line: G3.)
             let shared_path = !b.arms.is_empty() && (place.boundaries.iter().any(|other|
-                other.row == b.row && lane_at(&other.leg, other.row) == lane
+                other.row == b.row && text_lane_at(&other.leg, other.row) == b.after_join.clone().unwrap_or_else(|| text_lane_at(&b.leg, b.row))
                     && b.arms.iter().any(|a| other.arms.iter().any(|o| a.branch == o.branch && a.index != o.index)))
                 || b.arms.iter().any(|a| plan.get(&a.branch).is_some_and(|pb| {
                     let on = |rows: Option<(usize, usize)>| rows.is_some_and(|(lo, hi)| lo <= b.row && b.row <= hi);
@@ -18315,7 +18325,7 @@ fn render_with(
                     None if b.structure == "join" && (place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.to == b.row)
                             && !l.spans.iter().any(|sp| sp.from == b.row))
                             || place.boundaries.iter().any(|o| o.row == b.row && !std::ptr::eq(o, b) && !o.effects.is_empty()
-                                && o.selection.is_dot() && lane_at(&o.leg, o.row) == lane))
+                                && o.selection.is_dot() && text_lane_at(&o.leg, o.row) == lane))
                         && b.branch.as_ref().and_then(|key| body.branch_hirs.get(key)).and_then(|h| vd.state_table.join_cell(body.function.body, *h, &body.model.sites.places[place.place_ix.0 as usize].typed))
                             .is_some_and(|jc| !jc.leaving_moves.is_empty() || jc.has_leaving_paths) => (lane, None),
                     None => { skipped(b, "branch_not_dividing"); continue }
@@ -19130,6 +19140,10 @@ fn render_with(
         // segments below.
         let mut drawn_spans: BTreeMap<Leg, Vec<(usize, usize)>> = BTreeMap::new();
         let mut arm_segments: BTreeMap<Leg, Vec<PendingArmSeg>> = BTreeMap::new();
+        // (geo7a2: an exit fork's stub lane, `EXIT_FORK`: drawn with no text
+        // of its own, so no note is homed on it.)
+        let exit_stub = |lane: &Leg| place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref())
+            .is_some_and(|a| plan.get(&a.branch).is_some_and(|b| b.why == crate::facts::draw_model::cells::EXIT_FORK));
         for (lane, lane_plan) in &place.plan.lanes {
             let x = anchors.x_of(lane);
             let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
@@ -19175,7 +19189,7 @@ fn render_with(
                 .chain(loan_seams(body, &vd.state_table, &body_cols, place, rap, lane))
                 // (lfO, #1880: and where an undivided arm's `break` lands with
                 // what it gave the place, `undivided_arm_cell`)
-                .chain(plan.values().filter(|b| !b.forks).flat_map(|b| b.arms.iter().map(move |a| (b, a)))
+                .chain(plan.values().filter(|b| !b.divides()).flat_map(|b| b.arms.iter().map(move |a| (b, a)))
                     .filter_map(|(b, a)| a.breaks_to.filter(|&to| lane_at(&b.parent, to) == *lane
                         && arm_gives(body, &vd.state_table, place, place_column(body, place), &b.parent, a))))
                 .collect();
@@ -19259,7 +19273,7 @@ fn render_with(
                     // test's arm slants into that test's join port, on the
                     // lane the test leaves.)
                     let port = (span.sites.rules == ["break_port"]).then(|| plan.iter()
-                        .find(|(k, b)| b.forks && b.join == Some(to) && leg_arms(lane).iter().any(|(bk, _)| bk == *k))).flatten()
+                        .find(|(k, b)| b.divides() && b.join == Some(to) && leg_arms(lane).iter().any(|(bk, _)| bk == *k))).flatten()
                         .and_then(|(k, b)| Some((anchors.join.get(k).copied()?, anchors.x_of(b.lane.as_ref().unwrap_or(&Leg::default())))));
                     let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { stroke_end_y(lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
                     let y2 = if let Some((py, _)) = port { py } else if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { stroke_end_y(lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
@@ -19914,7 +19928,7 @@ fn render_with(
                 if best.as_ref().is_none_or(|(k, _)| key < *k) { best = Some((key, target)); }
             };
             for (i, (_, _, rows, ..)) in trunk_lines.iter().enumerate() { consider(*rows, Ok(i)); }
-            for (lane, segs) in &arm_segments {
+            for (lane, segs) in arm_segments.iter().filter(|(lane, _)| !exit_stub(lane)) {
                 for ps in segs { consider((source_line(ps.seg.rows.0), source_line(ps.seg.rows.1)), Err((lane.clone(), ps.seg.rows))); }
             }
             let Some(((below, ..), target)) = best else { continue };
@@ -19977,6 +19991,7 @@ fn render_with(
                 owner_key, is_member, hash, rap: rap.clone(), branch: branch_id as usize, arm: arm.index,
                 own_y, split_row: branch.fork.and_then(|row| y_of(row)).map_or(0.0, |(_, y)| y as f64),
                 stop_at, group_attrs: format!(" data-rv-leg=\"{lane}\""), segments,
+                decorative: branch.why == crate::facts::draw_model::cells::EXIT_FORK,
             }));
         }
         // A reference's bracket spans each run of its live trunk strokes.

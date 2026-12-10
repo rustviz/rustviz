@@ -241,6 +241,30 @@ pub(crate) fn dump(name: &str, cells: &PlaceCells) {
 /// state division, so the exit wording reads through it.
 pub(crate) const EXIT_FORK: &str = "an exit departs";
 
+/// geo7a2 (D48): the arms an exit departs from with the place's value ended
+/// on its path, while another path goes on holding one. Read off the cells
+/// alone: an exit's path (`PathKey::exit`) whose cell ends the place
+/// (`Cell::ends`: its drop, its move or its scope end on the way out), at
+/// the row the exit departs on, and a cell of another path, one that doesn't
+/// take that exit nor run that arm and runs the same enclosing arms, that
+/// holds a value in use on a later row. The arm is the one the exit is
+/// written in directly (the innermost of its path's arms): the branch it
+/// leaves first divides the place there, as a `?`'s does. Each with the
+/// row the exit's path ends the place on.
+pub(crate) fn exit_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize), BTreeSet<usize>> {
+    let mut out: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
+    for ((path, row), _) in cells.cells.iter().filter(|((p, _), c)| p.exit.is_some() && c.runs && c.ends()) {
+        let Some((arm, enclosing)) = path.route.0.split_last() else { continue };
+        // (A path that runs the exit's enclosing arms, or has left them: no
+        // sibling arm of one of them.)
+        let compatible = |q: &PathKey| enclosing.iter().all(|(b, i)| !q.route.0.iter().any(|(qb, qi)| qb == b && qi != i));
+        let goes_on = cells.cells.iter().any(|((q, r), c)| *r > *row && c.runs && c.live() && q.exit != path.exit
+            && !q.route.0.contains(arm) && compatible(q));
+        if goes_on { out.entry(arm.clone()).or_default().insert(*row); }
+    }
+    out
+}
+
 /// The place's division group a path (by its arms) is in at `row`: the
 /// arms of the branches that divide the place's state (`PlaceBranch::forks`,
 /// not `EXIT_FORK`) while those arms run there (`arm_drawn_at`), nested

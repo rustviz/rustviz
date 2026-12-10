@@ -423,7 +423,7 @@ pub(crate) fn painted(b: &ModelBoundary, branches: &BTreeMap<BranchId, PlaceBran
         && b.call.is_none() && b.binds.is_none() && b.staged.is_none() && matches!(b.structure, "row" | "cleanup");
     if silent { return false; }
     if matches!(b.structure, "fork" | "join") {
-        return b.changed || b.branch.as_ref().is_some_and(|k| branches.get(k).is_some_and(|pb| pb.forks));
+        return b.changed || b.branch.as_ref().is_some_and(|k| branches.get(k).is_some_and(|pb| pb.divides()));
     }
     b.selection.is_dot() || matches!(b.structure, "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup" | "loop_end" | "loop_exit" | "never_returns" | "break_jump" | "guard_fail")
 }
@@ -4088,6 +4088,14 @@ pub(crate) struct PlaceBranch {
     pub loop_test: bool,
 }
 
+impl PlaceBranch {
+    /// geo7a2: the branch divides the place's state: it forks for a reason
+    /// other than an exit's departure (`cells::EXIT_FORK`, whose arms that
+    /// go on stay on the lane it leaves, with only the exit's stub drawn
+    /// apart). Everything but the lanes' geometry reads this, not `forks`.
+    pub(crate) fn divides(&self) -> bool { self.forks && self.why != cells::EXIT_FORK }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct PlaceArm {
     pub index: usize,
@@ -4127,6 +4135,11 @@ pub(crate) struct PlaceArm {
     /// geoM (M1): the loop's pass arm: its path goes round at the loop's
     /// closing brace (this row), never reaching the exit join.
     pub latch_row: Option<usize>,
+    /// geo7a2 (D48): in a branch divided only for an exit's departure
+    /// (`cells::EXIT_FORK`), the arm whose exit departs on the fork's row
+    /// with the place ended on its path (`cells::exit_departures`): its
+    /// lane is the exit's stub.
+    pub exit_stub: bool,
 }
 
 impl PlaceArm {
@@ -4191,7 +4204,7 @@ pub(crate) fn plan_branches(
     branch_rows: &BTreeMap<BranchId, (Option<usize>, Option<usize>)>, loop_heads: &BTreeSet<BranchId>,
     join_cells: &BTreeMap<BranchId, Permission>, routes: &Routes,
     arm_cells: &BTreeMap<(BranchId, usize), (Option<Permission>, Option<Permission>)>, fork_cells: &BTreeMap<BranchId, Permission>,
-    departures: &BTreeSet<(BranchId, usize)>,
+    departures: &BTreeSet<(BranchId, usize)>, cells: &cells::PlaceCells,
 ) -> BTreeMap<BranchId, PlaceBranch> {
     let arms_of = |key: &BranchId| -> BTreeSet<usize> { legs.keys().flat_map(|l| leg_arm_list(l)).filter(|(b, _)| b == key).map(|(_, i)| i).collect() };
     let through = |leg: &Leg, key: &BranchId| leg_arm_list(leg).iter().any(|(b, _)| b == key);
@@ -4210,6 +4223,12 @@ pub(crate) fn plan_branches(
     let leaves = |b: &ModelBoundary, key: &BranchId| b.structure == "fn_exit" && b.route.as_ref().is_some_and(|r| r.leaves(key));
     let mut out = BTreeMap::new();
     let keys: BTreeSet<BranchId> = legs.keys().flat_map(|l| leg_arm_list(l)).map(|(b, _)| b).collect();
+    // geo7a2 (D48): the arms an exit departs from with the place ended on
+    // its path while another path goes on holding it (`cells::exit_departures`).
+    let exit_departures = cells::exit_departures(cells);
+    if std::env::var_os("RV3_EXIT_FORKS").is_some() {
+        for ((b, i), rows) in &exit_departures { eprintln!("RV3_EXIT_DEPARTS {b} {i} rows {rows:?} known {}", keys.contains(b)); }
+    }
     for key in keys {
         let (fork, join) = branch_rows.get(&key).copied().unwrap_or((None, None));
         let arms = arms_of(&key);
@@ -4305,6 +4324,19 @@ pub(crate) fn plan_branches(
             else if !(forked.contains(&key) && arm_forks.contains(&join)) && !deferred { (false, "the model doesn't fork it") }
             else if !acts_in { (false, "nothing acts on it inside") }
             else { (true, if deferred { "its value comes from the arms" } else if attached_only { "an attached effect inside" } else { "an effect inside" }) };
+        // geo7a2 (D48): a branch an exit leaves with the place ended on its
+        // path, while another path goes on holding it, divides the place
+        // there even where nothing else does: the exit's leg ends at its
+        // end (a drop, a move), the other goes on. It is no state division
+        // (`cells::EXIT_FORK`): the exit wording reads through it.
+        // (It divides it where the exit departs, D48: at the first row an
+        // exit's path out of the branch ends the place, its leg a stub from
+        // there to the exit's mark; above it, the paths are one.)
+        let exit_fork = exit_departures.iter().filter(|((b, _), _)| *b == key).flat_map(|(_, rows)| rows.iter().copied()).min();
+        let (forks, why, fork) = match exit_fork {
+            Some(at) if !forks && !matches!(why, "a for loop's head" | "only one arm runs") => (true, cells::EXIT_FORK, Some(at)),
+            _ => (forks, why, fork),
+        };
         let parent = legs.keys().find_map(|l| {
             let arms = leg_arm_list(l);
             let at = arms.iter().position(|(b, _)| *b == key)?;
@@ -4327,7 +4359,7 @@ pub(crate) fn plan_branches(
             .filter(|b| !structural(b) && leg_arm_list(&b.leg).last() == Some(&(key.clone(), i)) && (b.selection.is_dot() || !b.effects.is_empty()))
             .map(|b| b.row).min() == fork);
         let lead = first.and_then(|i| nested_of(i).into_iter().find(|n| branch_rows.get(n).is_some_and(|(f, _)| *f == fork && fork.is_some())));
-        let place_arms = all_arms.iter().map(|&i| PlaceArm {
+        let mut place_arms: Vec<PlaceArm> = all_arms.iter().map(|&i| PlaceArm {
             index: i,
             observed: arms.contains(&i),
             nested: nested_of(i),
@@ -4351,7 +4383,11 @@ pub(crate) fn plan_branches(
             exit: arm_cells.get(&(key.clone(), i)).and_then(|(_, exit)| exit.clone()),
             rejoins: false,
             latch_row: None,
+            // (Only an arm that leaves the branch: one whose path goes on to
+            // the join is drawn on the lane the branch leaves.)
+            exit_stub: why == cells::EXIT_FORK && fork.is_some_and(|f| exit_departures.get(&(key.clone(), i)).is_some_and(|rows| rows.first() == Some(&f))),
         }).collect();
+        for arm in &mut place_arms { arm.exit_stub &= arm.leaves_branch(); }
         out.insert(key.clone(), PlaceBranch { forks, why, parent, fork, join, deferred, arms: place_arms, join_cell: join_cells.get(&key).cloned(),
             compiler_join: routes.compiler_joins.get(&key).copied(), binds_at_split, lead, lane: None, fork_cell: fork_cells.get(&key).cloned(),
             live_arm, loop_test: routes.loop_tests.contains(&key) });
@@ -4369,7 +4405,9 @@ pub(crate) fn cover_spans(
 ) -> Vec<CoverSpan> {
     let mut out = Vec::new();
     for (leg, ivs) in legs {
-        let mut cuts: Vec<(usize, usize)> = branches.values().filter(|b| b.forks && b.parent == *leg)
+        // (geo7a2: an exit fork's arms that go on are drawn on the lane it
+        // leaves, `arm_drawn_at`: it owns no rows of it.)
+        let mut cuts: Vec<(usize, usize)> = branches.values().filter(|b| b.divides() && b.parent == *leg)
             .filter_map(|b| Some((b.fork?, b.join?))).filter(|(f, j)| f < j).collect();
         cuts.extend(unobserved.get(leg).into_iter().flatten().copied());
         for iv in ivs.iter().filter(|iv| live_value(&iv.state) || iv.state.has_value()) {
@@ -4528,6 +4566,11 @@ pub(crate) enum Arrival {
 /// path past the exit (a loop's exit, where a `break` goes) is the
 /// lane's it goes on to.
 fn arm_drawn_at(branch: &PlaceBranch, index: usize, row: usize, point: bool) -> bool {
+    // (geo7a2, D48: a branch that divides the place only because an exit
+    // departs from it, `cells::EXIT_FORK`, draws only the leaving arm's
+    // lane, from the fork to its exit; the arms that go on stay on the lane
+    // the branch leaves, which goes on as it did.)
+    if branch.why == cells::EXIT_FORK && !branch.arms.iter().any(|a| a.index == index && a.exit_stub) { return false; }
     let end = branch.arms.iter().find(|a| a.index == index).and_then(PlaceArm::exit_row).or(branch.join);
     branch.fork.is_none_or(|f| f <= row) && end.is_none_or(|e| if point { row <= e } else { row < e })
 }
@@ -4546,6 +4589,19 @@ pub(crate) fn lane_of(branches: &BTreeMap<BranchId, PlaceBranch>, leg: &Leg, row
     let mut lane = Leg::default();
     for (b, i) in leg_arm_list(leg) {
         if branches.get(&b).is_some_and(|pb| pb.forks && pb.lane.as_ref() == Some(&lane) && arm_drawn_at(pb, i, row, point)) {
+            lane = arm_lane(&lane, &b, i);
+        }
+    }
+    lane
+}
+
+/// geo7a2: the lane a leg is on at `row` as the place's state divisions
+/// draw it (`lane_of` through the branches that divide it,
+/// `PlaceBranch::divides`): an exit fork's stub is on the lane it leaves.
+pub(crate) fn division_lane_of(branches: &BTreeMap<BranchId, PlaceBranch>, leg: &Leg, row: usize) -> Leg {
+    let mut lane = Leg::default();
+    for (b, i) in leg_arm_list(leg) {
+        if branches.get(&b).is_some_and(|pb| pb.divides() && pb.lane.as_ref() == Some(&lane) && arm_drawn_at(pb, i, row, true)) {
             lane = arm_lane(&lane, &b, i);
         }
     }
@@ -4613,7 +4669,10 @@ pub(crate) fn lane_plan(
         let mut lane = Leg::default();
         for (c, i) in leg_arm_list(&b.parent) {
             if branches.get(&c).is_some_and(|pc| pc.forks && pc.lane.as_ref() == Some(&lane)
-                && pc.fork.is_none_or(|f| f <= at) && pc.join.is_none_or(|j| at < j)) {
+                && pc.fork.is_none_or(|f| f <= at) && pc.join.is_none_or(|j| at < j)
+                // (geo7a2: an exit fork's arm that goes on is on the lane
+                // the exit fork leaves.)
+                && (pc.why != cells::EXIT_FORK || pc.arms.iter().any(|a| a.index == i && a.exit_stub))) {
                 lane = arm_lane(&lane, &c, i);
             }
         }
@@ -4694,7 +4753,10 @@ pub(crate) fn lane_plan(
     let mut out: BTreeMap<Leg, PlaceLane> = BTreeMap::new();
     out.insert(Leg::default(), PlaceLane { parent: None, arm: None, spans: Vec::new() });
     for (key, parent) in &lanes_of {
-        for arm in &branches[key].arms {
+        // (geo7a2: an exit fork, `EXIT_FORK`, has a lane only for an arm
+        // that leaves: the others go on on the lane it leaves.)
+        let exit_fork = branches[key].why == cells::EXIT_FORK;
+        for arm in branches[key].arms.iter().filter(|a| !exit_fork || a.exit_stub) {
             let label = parent.child(*key, arm.index);
             out.insert(label, PlaceLane { parent: Some(parent.clone()), arm: Some(ArmId { branch: key.clone(), index: arm.index }), spans: Vec::new() });
         }
@@ -4707,7 +4769,7 @@ pub(crate) fn lane_plan(
     // in the state from before the fork.)
     let owned_by_arms = |lane: &Leg, row: usize| lanes_of.iter().any(|(key, l)| l == lane && {
         let b = &branches[key];
-        match (b.fork, b.join) {
+        b.why != cells::EXIT_FORK && match (b.fork, b.join) {
             (Some(f), Some(j)) => f <= row && row < j,
             (Some(f), None) => f <= row && b.compiler_join.is_none()
                 && b.arms.iter().any(|a| !a.leaves_branch() && a.observed && a.exit.is_none()),
@@ -4995,7 +5057,7 @@ pub(crate) fn lane_plan(
                 // doesn't divide the place: a dividing branch's arm entered
                 // from more than one place has its own entry mark, `entry`.)
                 if arrives.init == "maybe" && state.init != "maybe" && prev.row < first.row
-                    && branches.get(&key).is_some_and(|b| !b.forks)
+                    && branches.get(&key).is_some_and(|b| !b.divides())
                     && !boundaries.iter().any(|x| x.leg == *leg && x.row < first.row) {
                     runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: arrives.clone(),
                         sites: RowSites { from: Some(first.site), to: Some(first.site), rule: "merge" } });
@@ -5041,7 +5103,7 @@ pub(crate) fn lane_plan(
                     // (The test is the loop's head, its join the loop's
                     // closing brace, and the `break` leaves that loop.)
                     arms[..arms.len().saturating_sub(1)].iter().rev().find_map(|(k, _)| {
-                        let b = branches.get(k).filter(|b| b.forks)?;
+                        let b = branches.get(k).filter(|b| b.divides())?;
                         let j = b.join.filter(|&j| j <= end && loops.iter().any(|lp| Some(lp.head) == b.fork && lp.end == j))?;
                         let ps = per_leg.get(&b.parent)?;
                         let jo = ps.iter().find(|o| o.row == j && join_sites.get(k).is_some_and(|js| js.contains(&o.site))).or_else(|| ps.iter().find(|o| o.row == j))?;
@@ -5222,7 +5284,7 @@ pub(crate) fn lane_plan(
     //   the order above, then the run from the latest site;
     // - and between runs still tied, the route that held the row before.
     let foreign = |leg: &Leg, row: usize| leg_arm_list(leg).iter().any(|(key, index)| {
-        let Some(branch) = branches.get(key).filter(|b| !b.forks) else { return false };
+        let Some(branch) = branches.get(key).filter(|b| !b.divides()) else { return false };
         let own = |arm: &PlaceArm| arm.rows.is_some_and(|(lo, hi)| if lo == hi { lo <= row + 1 && row <= lo } else { lo <= row && row < hi });
         branch.arms.iter().any(|a| a.index != *index && own(a)) && !branch.arms.iter().any(|a| a.index == *index && own(a))
     });
@@ -5445,6 +5507,28 @@ pub(crate) fn lane_plan(
                 row_sites: sites.from.map(|s| vec![(from, s)]).unwrap_or_default(), cells: Vec::new() });
         }
         entry.spans.sort_by_key(|sp| (sp.from, sp.to));
+    }
+    // geo7a2 (D48): an exit fork's stub leaves the lane the fork leaves on
+    // the exit's row and ends at the exit's mark there (the renderer's
+    // slant from the fork into the arm's first mark). Where no run of the
+    // exit's path holds a row of the stub, its span is that one row: the
+    // exit's path holds the place there, in the state the lane it leaves
+    // has at the fork.
+    for (key, parent) in &lanes_of {
+        let b = &branches[key];
+        let Some(fork) = b.fork.filter(|_| b.why == cells::EXIT_FORK) else { continue };
+        let held = out.get(parent).and_then(|l| l.spans.iter().find(|sp| !sp.jump && sp.from <= fork && fork <= sp.to))
+            .map(|sp| sp.state.clone()).filter(Permission::has_value);
+        for arm in b.arms.iter().filter(|a| a.exit_stub) {
+            let label = parent.child(*key, arm.index);
+            let Some(entry) = out.get_mut(&label) else { continue };
+            if entry.spans.iter().any(|sp| sp.from <= fork && fork <= sp.to) { continue; }
+            let Some(state) = held.clone() else { continue };
+            let leg = arm.legs.first().cloned().unwrap_or_else(|| label.clone());
+            entry.spans.push(LaneSpan { from: fork, to: fork, state, leg, arrival: Arrival::Fork, jump: false,
+                sites: SpanSites { rules: vec!["exit_stub"], ..SpanSites::default() }, row_sites: Vec::new(), cells: Vec::new() });
+            entry.spans.sort_by_key(|sp| (sp.from, sp.to));
+        }
     }
     out
 }
@@ -13624,7 +13708,41 @@ impl BodyModel {
                 arm_cells.insert((branch_key(*branch), index), (cell(false), cell(true)));
             }
         }
-        let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures);
+        // geo7core: the place's cell table, from every routed sample (an
+        // exit's tail on that exit's own path), on the rows `drawn_row`
+        // gives, with the state table's cells at each sample's input and
+        // output.
+        let cell_inputs: Vec<cells::CellInput> = routes.routed.iter().filter_map(|r| {
+            let sample = &samples[r.sample];
+            let input = table.row_plan_cell(function, column, sample.input);
+            let output = table.row_plan_cell(function, column, sample.output);
+            // (Code only borrowck's imaginary edges reach, with no cell for
+            // the place on either side, observes nothing; with one, it is a
+            // checked-only cell, `Cell::runs` false.)
+            let runs = point_locations(sample.output).iter().all(|l| routes.runs.contains(&l.block));
+            if input.is_none() && output.is_none() && !runs { return None; }
+            let at = point_locations(sample.output).first().copied();
+            // (The path has left an arm the model's leg rules say it has
+            // (`canonical_sample_leg`): a loop arm that goes on after its
+            // loop, except on its own code (`Routes::in_arm`), and an arm
+            // past its exit edge into the code after it where its branch has
+            // no join because the other arms leave (`resumes`).)
+            let kept = routes.in_arm.get(&r.sample);
+            let mut route: Vec<SourceArm> = r.route.iter().copied()
+                .filter(|arm| (!continuations.contains(arm) || kept.is_some_and(|k| k.contains(arm)))
+                    && !resumes.iter().any(|(a, to)| a == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
+            for arm in kept.into_iter().flatten() { if !route.contains(arm) { route.push(*arm); } }
+            if std::env::var("RV3_CELLS_DUMP").is_ok_and(|n| n == name) {
+                eprintln!("RV3_CELL_ROUTE {} raw [{}] routed [{}] cell [{}] exit {:?} cont [{}] resumes [{}]", r.sample, leg_label(&sample.leg), leg_label(&r.route), leg_label(&route), r.exit,
+                    leg_label(continuations), resumes.iter().map(|(a, to)| format!("{}@{to:?}", leg_label(&[*a]))).collect::<Vec<_>>().join(" "));
+            }
+            Some(cells::CellInput { sample: r.sample, path: cells::PathKey { route: leg_label(&route), exit: r.exit }, row: drawn_row(r.sample),
+                order: (at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)), at.map_or(0, |l| l.statement_index), 0),
+                before: input.map(|i| Drawn::of(i.cell).permission()), after: output.map(|o| Drawn::of(o.cell).permission()), runs })
+        }).collect();
+        let cells = cells::PlaceCells::build(cell_inputs, &routes.exit_points, routes.loops.iter().map(|lp| (lp.head, lp.end)).collect());
+        cells::dump(name, &cells);
+        let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures, &cells);
         // intG2 (D37.2): a loop test's own join on the loop's closing row
         // (a `while` whose test divides the place, joined at the compiler's
         // join row) is where the loop's exits meet: the test's false edge
@@ -13642,7 +13760,7 @@ impl BodyModel {
         // pass arm goes round there instead (D13). The join's cell merges
         // what arrives: the exit's and the `break`s'.
         if tracked {
-            let keys: Vec<BranchId> = plan_branches.iter().filter(|(_, b)| b.forks && b.join.is_none()).map(|(k, _)| k.clone()).collect();
+            let keys: Vec<BranchId> = plan_branches.iter().filter(|(_, b)| b.divides() && b.join.is_none()).map(|(k, _)| k.clone()).collect();
             for key in keys {
                 let pb = &plan_branches[&key];
                 let Some(lp) = routes.loops.iter().find(|lp| lp.ends && Some(lp.head) == pb.fork).copied() else { continue };
@@ -13707,7 +13825,7 @@ impl BodyModel {
         // join on its first row, in the state merged from all of them; its
         // lane starts there, from that join's mark.
         if tracked {
-            for (key, pb) in plan_branches.iter().filter(|(_, b)| b.forks) {
+            for (key, pb) in plan_branches.iter().filter(|(_, b)| b.divides()) {
                 for arm in &pb.arms {
                     let Some((first, _)) = arm.rows else { continue };
                     // (The arm's entry edges, `ArmEntry` samples, on every
@@ -13829,7 +13947,7 @@ impl BodyModel {
             let shares_lane = |a: &Leg, b: &Leg| {
                 let (la, lb) = (leg_arm_list(a), leg_arm_list(b));
                 let differ: Vec<&BranchId> = la.iter().filter(|x| !lb.contains(x)).chain(lb.iter().filter(|x| !la.contains(x))).map(|(k, _)| k).collect();
-                !differ.is_empty() && differ.iter().all(|k| plan_branches.get(*k).is_some_and(|pb| !pb.forks))
+                !differ.is_empty() && differ.iter().all(|k| plan_branches.get(*k).is_some_and(|pb| !pb.divides()))
             };
             // (Each leg's points so emptied; a path still holds the value
             // where it has a value that isn't one of them.)
@@ -13869,10 +13987,10 @@ impl BodyModel {
         for b in boundaries.iter_mut().filter(|b| b.structure == "cleanup" && painted(b, &plan_branches)
             && b.effects.iter().all(|e| matches!(e, EffectKind::Drop | EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::TempDrop))) {
             // (The outermost such branch's: the lane it leaves.)
-            b.after_join = leg_arm_list(&b.leg).iter().find(|(key, index)| plan_branches.get(key).is_some_and(|pb| pb.forks && pb.join == Some(b.row)
+            b.after_join = leg_arm_list(&b.leg).iter().find(|(key, index)| plan_branches.get(key).is_some_and(|pb| pb.divides() && pb.join == Some(b.row)
                 && pb.arms.iter().any(|a| a.index == *index && !a.leaves_branch()) && held_at_fork(pb)))
                 .and_then(|(key, _)| plan_branches.get(key)?.lane.clone())
-                .or_else(|| plan_branches.values().any(|pb| pb.forks && pb.join == Some(b.row) && pb.parent == b.leg && held_at_fork(pb))
+                .or_else(|| plan_branches.values().any(|pb| pb.divides() && pb.join == Some(b.row) && pb.parent == b.leg && held_at_fork(pb))
                     .then(|| lane_of(&plan_branches, &b.leg, b.row, true)));
         }
         // geoM (M1): a `break`'s jump to a break target that is a join of its
@@ -14035,7 +14153,7 @@ impl BodyModel {
             };
             // (The lanes the false path goes on on: an arm that starts on the
             // row, the next arm's or the `else`'s; else a lane through it.)
-            let mut lanes_at: Vec<Leg> = plan_branches.values().filter(|pb| pb.forks).flat_map(|pb| &pb.arms)
+            let mut lanes_at: Vec<Leg> = plan_branches.values().filter(|pb| pb.divides()).flat_map(|pb| &pb.arms)
                 .filter(|a| matches!(path, CondPathKind::Guard | CondPathKind::Else) && a.rows.is_some_and(|(from, _)| from == row))
                 .filter_map(|a| a.legs.first()).map(|leg| lane_of(&plan_branches, leg, row, true)).collect();
             if lanes_at.is_empty() {
@@ -14185,40 +14303,6 @@ impl BodyModel {
         let mut lanes = lanes;
         span_cells(arena, &mut lanes);
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
-        // geo7core: the place's cell table, from every routed sample (an
-        // exit's tail on that exit's own path), on the rows `drawn_row`
-        // gives, with the state table's cells at each sample's input and
-        // output.
-        let cell_inputs: Vec<cells::CellInput> = routes.routed.iter().filter_map(|r| {
-            let sample = &samples[r.sample];
-            let input = table.row_plan_cell(function, column, sample.input);
-            let output = table.row_plan_cell(function, column, sample.output);
-            // (Code only borrowck's imaginary edges reach, with no cell for
-            // the place on either side, observes nothing; with one, it is a
-            // checked-only cell, `Cell::runs` false.)
-            let runs = point_locations(sample.output).iter().all(|l| routes.runs.contains(&l.block));
-            if input.is_none() && output.is_none() && !runs { return None; }
-            let at = point_locations(sample.output).first().copied();
-            // (The path has left an arm the model's leg rules say it has
-            // (`canonical_sample_leg`): a loop arm that goes on after its
-            // loop, except on its own code (`Routes::in_arm`), and an arm
-            // past its exit edge into the code after it where its branch has
-            // no join because the other arms leave (`resumes`).)
-            let kept = routes.in_arm.get(&r.sample);
-            let mut route: Vec<SourceArm> = r.route.iter().copied()
-                .filter(|arm| (!continuations.contains(arm) || kept.is_some_and(|k| k.contains(arm)))
-                    && !resumes.iter().any(|(a, to)| a == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
-            for arm in kept.into_iter().flatten() { if !route.contains(arm) { route.push(*arm); } }
-            if std::env::var("RV3_CELLS_DUMP").is_ok_and(|n| n == name) {
-                eprintln!("RV3_CELL_ROUTE {} raw [{}] routed [{}] cell [{}] exit {:?} cont [{}] resumes [{}]", r.sample, leg_label(&sample.leg), leg_label(&r.route), leg_label(&route), r.exit,
-                    leg_label(continuations), resumes.iter().map(|(a, to)| format!("{}@{to:?}", leg_label(&[*a]))).collect::<Vec<_>>().join(" "));
-            }
-            Some(cells::CellInput { sample: r.sample, path: cells::PathKey { route: leg_label(&route), exit: r.exit }, row: drawn_row(r.sample),
-                order: (at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)), at.map_or(0, |l| l.statement_index), 0),
-                before: input.map(|i| Drawn::of(i.cell).permission()), after: output.map(|o| Drawn::of(o.cell).permission()), runs })
-        }).collect();
-        let cells = cells::PlaceCells::build(cell_inputs, &routes.exit_points, routes.loops.iter().map(|lp| (lp.head, lp.end)).collect());
-        cells::dump(name, &cells);
         PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, live_within, plan,
             contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches,
             alternative_stores: BTreeSet::new(), cells }
@@ -14631,7 +14715,7 @@ mod tests {
             (Leg(vec![(BranchId(7), 1)]), vec![Interval { from: 2, to: 4, state: own.clone() }]),
         ]);
         let rows = BTreeMap::from([(BranchId(7), (Some(2), Some(5)))]);
-        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &BTreeSet::from([BranchId(7)]), &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new());
+        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &BTreeSet::from([BranchId(7)]), &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new(), &cells::PlaceCells::default());
         // A loan change on the arm with no fact of its own on the place
         // (an attachment rule's effect): the arms' states differ.
         let divided = plan(effect_boundary(3, &Leg(vec![(BranchId(7), 0)]), Attachment::Loan));
@@ -14642,7 +14726,7 @@ mod tests {
         assert!(!undivided[&BranchId(7)].forks);
         // A `for` loop's head never divides it.
         let head = plan_branches(&legs, &[effect_boundary(3, &Leg(vec![(BranchId(7), 0)]), Attachment::Loan)], &[], &[Some(5)], &BTreeSet::from([BranchId(7)]), &rows,
-            &BTreeSet::from([BranchId(7)]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new());
+            &BTreeSet::from([BranchId(7)]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new(), &cells::PlaceCells::default());
         assert!(!head[&BranchId(7)].forks);
     }
 
@@ -14672,7 +14756,7 @@ mod tests {
     }
 
     fn arm(index: usize, rows: Option<(usize, usize)>, exits: Vec<usize>, exit: Option<Permission>) -> PlaceArm {
-        PlaceArm { index, observed: true, nested: Vec::new(), legs: Vec::new(), leaves: Vec::new(), exits, goes_round: false, returns: false, breaks_to: None, rows, entry: None, exit, rejoins: false, latch_row: None }
+        PlaceArm { index, observed: true, nested: Vec::new(), legs: Vec::new(), leaves: Vec::new(), exits, goes_round: false, returns: false, breaks_to: None, rows, entry: None, exit, rejoins: false, latch_row: None, exit_stub: false }
     }
 
     #[test]
