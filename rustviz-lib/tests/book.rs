@@ -1568,7 +1568,7 @@ const BOOK: &[Snippet] = &[
             "value is passed to Rc::clone by shared reference. Rc::clone may read it",
             "borrow_mut borrows value immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "Rc::clone makes another Rc to the same value (nothing is copied), now owned by a",
-            "println! borrows a for formatting through an implicit shared reference",
+            "println! borrows a for formatting through an implicit shared reference, so a isn't moved",
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
         ],
