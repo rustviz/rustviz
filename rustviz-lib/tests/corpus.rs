@@ -36340,6 +36340,21 @@ fn exit_stub_start(svg: &str, x: f64, y: f64) -> Option<(f64, f64)> {
     (!starts.is_empty()).then(|| (starts.iter().map(|p| p.0).sum::<f64>() / starts.len() as f64, starts.iter().map(|p| p.1).sum::<f64>() / starts.len() as f64))
 }
 
+/// geo7a3: an exit's stub is one row's stroke beside its line, not a lane a
+/// call's logo keeps clear of. `o` is moved into `o.unwrap()` at L31, on an
+/// `else if` arm whose `let … else { return None; }` at L29 has a stub on
+/// its left: the logo stays on the left of o's dot, as before the stub,
+/// not on the right, where the other arm's dashed line runs.
+#[test]
+fn call_logo_side_ignores_exit_stubs() {
+    let tl = run_with_local_backend("edition2024/progen_1906_2711_remaining_01").timeline_panel_string();
+    let (dots, logos, _) = marks_and_headers(&tl);
+    let (dx, dy, _) = dots.iter().find(|(_, _, id)| id.starts_with("o@L31:dot")).expect("o's dot at L31");
+    let logo = logos.iter().filter(|(_, y)| (y - dy).abs() < 20.0).min_by(|a, b| (a.0 - dx).abs().total_cmp(&(b.0 - dx).abs()))
+        .expect("the call's logo on L31");
+    assert!(logo.0 < *dx, "o.unwrap()'s logo at {logo:?} is right of o's dot at ({dx}, {dy})");
+}
+
 fn dots_with_tooltip(svg: &str, text: &str) -> Vec<(f64, f64)> {
     dots_where(svg, |lines| {
         let events: Vec<&String> = lines.iter().filter(|l| !is_approx_note(l) && !is_end_qualifier(l)).collect();
