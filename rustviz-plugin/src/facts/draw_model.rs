@@ -6010,6 +6010,10 @@ pub(crate) struct BodyModel {
     /// if c { String::from(..) } else { .. }`), as `staged_branch_result`
     /// marks arrow records: a call's result has no arrow.
     pub branch_result_transfers: BTreeSet<usize>,
+    /// txfix3 item 4: the arms of loop tests whose path goes on after the
+    /// loop (`continuations`): `if n == 6 { …; break j; }`. Code written in
+    /// such an arm runs only on the pass that leaves the loop.
+    pub loop_exit_arms: BTreeSet<(BranchId, usize)>,
     /// Bindings given a newly built aggregate, with its operands.
     pub constructions: Vec<transfers::Construction>,
     /// D13's operator/condition-copy exemptions, decided at MIR occurrences.
@@ -12602,6 +12606,7 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(),
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
+            loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
             transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
             payload_holders: facts.payload_holders.clone(),

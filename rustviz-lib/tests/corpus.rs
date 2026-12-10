@@ -32608,6 +32608,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["When this call in the closure body runs, len immutably borrows what x pointed to when the closure was created (the Some payload of o2), through the closure's captured reference, until len returns."],
         must_not_contain: &["when the closure was created (o2)"],
     },
+    // txfix3 item 4: inside `if n == 6 { break j; } else { continue; }`, the
+    // move into the loop's value runs only on the If path, the pass that
+    // ends the loop.
+    TooltipExpect {
+        name: "loop_break_value_local",
+        must_contain: &["On the If path: Move from j to the value being prepared for q."],
+        must_not_contain: &["=Move from j to the value being prepared for q."],
+    },
+    TooltipExpect {
+        name: "deferred_init_loop_break",
+        must_contain: &["On the If path: Move from the value returned by String::from to t."],
+        must_not_contain: &["=Move from the value returned by String::from to t."],
+    },
     // txfix3 item 5 (maintainer 12-11, "that's not an end of scope"): on an
     // `assert!` failure path or a panic's unwind, what is dropped, never "s
     // goes out of scope". MIR (`assert_ne!`): `assert_failed(..) -> bb9`,

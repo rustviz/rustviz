@@ -4729,9 +4729,14 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
         // (A statement of the whole pattern, `n` of `(n, (Some(x), _) |
         // (_, Some(x)))`, runs whichever alternative matches: the arm's.)
         let alternative = |branch: &BranchId, arm: usize| body.alternative_labels.get(&(branch.clone(), arm)).and_then(|a| a.get(&transfer.at)).cloned();
+        // (txfix3 item 4: but not an arm of a loop test whose path leaves
+        // the loop, `if n == 6 { …; break j; }`: its code runs only on the
+        // pass that ends the loop, which the column's line doesn't show
+        // where the place isn't divided there; its label stays.)
         let labels: Vec<_> = arms.iter()
             .filter_map(|(branch, arm)| alternative(branch, *arm).or_else(||
-                (unlabeled || !inside(branch, *arm)).then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
+                (unlabeled || !inside(branch, *arm) || body.model.loop_exit_arms.contains(&(branch.clone(), *arm)))
+                    .then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
             .collect();
         if !labels.is_empty() {
             let joined = labels.join(" / ");
