@@ -12409,6 +12409,23 @@ impl BodyModel {
                     _ => false,
                 }).map(|t| t.id.clone()).collect();
         }
+        // fubatch3 item 2: a transport after a `loop` runs once the loop has
+        // ended, whichever pass's `break` ended it: the loop's arm that goes
+        // on after it (`continuations`, the `if i == n { break; }` arm) is
+        // not its path there, though the raw leg of its sample still names
+        // that arm. Code after `loop { if i == n { break; } … } out` was
+        // said "On the If path: out is returned". (Only past the loop
+        // expression the arm's branch is in: on the arm's own code, before
+        // its `break`, it is still that arm's path.)
+        for transfer in transfers.iter_mut() {
+            let at_span = body.source_info(transfer.at).span.source_callsite();
+            transfer.leg.0.retain(|(key, index)| !continuations.iter().any(|arm| branch_key(arm.branch) == *key && arm.index == *index && {
+                let branch = tcx.hir_span(arm.branch).source_callsite();
+                routes.loops.iter().filter(|lp| lp.span.contains(branch))
+                    .min_by_key(|lp| lp.span.hi() - lp.span.lo())
+                    .is_some_and(|lp| !lp.span.contains(at_span))
+            }));
+        }
         tell_temporaries_apart(body, facts, &mut drop_records);
         let mut place_phrases: BTreeMap<PlaceId, place_wording::PlacePhrase> = facts.loans.iter()
             .filter(|l| l.source == LoanSource::Temporary)

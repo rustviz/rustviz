@@ -32566,6 +32566,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop."],
         must_not_contain: &["^k goes out of scope"],
     },
+    // fubatch3 item 2: code after a `loop` that a `break` in an `if` (or a
+    // `match` arm) leaves runs once the loop ends, whichever pass ends it.
+    TooltipExpect {
+        name: "fub3_break_return",
+        must_contain: &["out is returned to the caller.", "kept is returned to the caller."],
+        must_not_contain: &["On the If path: out is returned", "On the None path: kept is returned"],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_break_in_loop",
+        must_contain: &["out is returned to the caller."],
+        must_not_contain: &["On the If path: out is returned"],
+    },
 
 ];
 
