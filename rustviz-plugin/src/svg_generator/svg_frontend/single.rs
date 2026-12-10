@@ -12144,15 +12144,26 @@ impl<'a> Ctx<'a> {
         }
         let breaks: Vec<String> = self.place.boundaries.iter().filter(|o| o.structure == "break_jump" && o.jumps_to == Some(b.row))
             .map(|o| format!("L{}", o.row)).collect::<BTreeSet<_>>().into_iter().collect();
-        if breaks.is_empty() && b.looped_exit.is_some() && b.branch.is_some() {
-            text = format!("{}. This is where the paths that leave the loop meet", text.trim_end_matches('.'));
+        // (txfix6 item 3: a loop with a written exit that leaves it for
+        // somewhere else, `break 'search` or a `return`, has paths that
+        // never arrive here: only the ones that leave by the loop's own test
+        // meet here, and a `loop`'s join says nothing of which.)
+        let elsewhere = b.looped_exit.is_some_and(|lp| lp.exits_elsewhere);
+        if breaks.is_empty() && b.branch.is_some() {
+            match b.looped_exit {
+                Some(lp) if lp.exits_elsewhere => if let Some(how) = lp.test_exit {
+                    text = format!("{}. This is where the paths that leave the loop {how} meet", text.trim_end_matches('.'));
+                },
+                Some(_) => text = format!("{}. This is where the paths that leave the loop meet", text.trim_end_matches('.')),
+                None => {}
+            }
         }
         if !breaks.is_empty() {
             let at = if breaks.len() == 1 { format!("the `break` at {}", breaks[0]) } else { format!("the `break`s at {}", breaks.join(", ")) };
             let head = b.looped_exit.is_some_and(|lp| breaks.contains(&format!("L{}", lp.head)));
             text = if head && breaks.len() == 1 {
                 format!("{}. The path that leaves the loop at its head reaches this point without running the loop's body", text.trim_end_matches('.'))
-            } else if b.looped_exit.is_some() {
+            } else if b.looped_exit.is_some() && !elsewhere {
                 format!("{}. This is where the loop's exits meet: the path through {at} reaches this point without running the code in between", text.trim_end_matches('.'))
             } else {
                 format!("{}. The path through {at} reaches this point without running the code in between", text.trim_end_matches('.'))

@@ -75703,3 +75703,14 @@ fn txfix6_callers_borrow_with_no_holder_left_goes_on_as_the_callers() {
         &["On the None path: cur was last used at L8 on this path.", "On the None path: The caller's borrow continues at least until the call returns."],
         &["the borrow goes on through another reference"]);
 }
+
+// txfix6 item 3: v13's inner `while` has two ways out: its condition, which
+// meets at the loop's brace (L12), and `break 'search` (L9), which leaves
+// for the outer loop's end (L14) and never arrives at L12. The join names
+// the exits that arrive.
+#[test]
+fn txfix6_loop_exit_join_names_only_the_exits_that_arrive() {
+    cn2_pin("shapes/v13_s07_labeled_break_value", "words@L12:dot",
+        &["This is where the paths that leave the loop when its condition is false meet"],
+        &["This is where the paths that leave the loop meet", "This is where the loop's exits meet"]);
+}
