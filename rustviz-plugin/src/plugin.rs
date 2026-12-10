@@ -170,10 +170,9 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
     let Some(parent) = tcx.opt_parent(d.to_def_id()).and_then(|p| p.as_local()) else { continue };
     if drawn.contains(&parent) {
       inline_closures.entry(parent).or_default().push(d);
+      drawn.insert(d);
     }
   }
-  #[expect(clippy::iter_over_hash_type, reason = "only inserts into a set")]
-  for v in inline_closures.values() { drawn.extend(v.iter().copied()); }
   // What to do, in item order (struct fields' annotations and the bodies
   // share the hash counter): `// rustviz: hide` markers are applied here.
   enum Step<'a> { Fields(&'a [rustc_hir::FieldDef<'a>]), Body(rustc_hir::def_id::LocalDefId) }
