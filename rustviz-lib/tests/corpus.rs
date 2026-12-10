@@ -75034,3 +75034,13 @@ fn clfix1_write_through_a_captured_reference_changes_its_referent() {
     let svg = run_with_local_backend("rtfix1_rt03_closure_unique_immutable_capture").timeline_panel_string();
     forbid_on(&svg, "", &["The closure can write through its captured reference to r"]);
 }
+
+/// clfix1 class 5: a closure parameter given a reference payload
+/// (`Option<&mut i32>::map(|x| ..)`) receives a reference; references never
+/// own (the closure's `VarInfo` kind is `MutRef`).
+#[test]
+fn clfix1_reference_parameter_receives_its_payload() {
+    let svg = run_with_local_backend("shapes/v13b_f12_iter_mut_find").timeline_panel_string();
+    check_review_tip(&svg, "x@L11:dot:", &["When map calls the closure, its parameter x receives the Some payload of first_even(&mut v)"],
+        &["x takes ownership"]);
+}

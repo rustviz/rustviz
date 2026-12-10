@@ -2404,7 +2404,9 @@ pub(crate) fn closure_param_marks(tcx: rustc_middle::ty::TyCtxt<'_>, closure: ru
     closure_param_sources(tcx, parent, closure.to_def_id()).into_iter().filter_map(|(local, (callee, variant, receiver))| {
         let name = facts.bindings.locals.get(&local)?.clone();
         // (A Copy payload is copied in: nothing to own.)
-        let copy = facts.vars.iter().any(|v| v.local == local.as_usize() && v.capture.is_none() && v.copy);
+        // (clfix1 class 5: nor a reference, `Option<&mut i32>`'s payload:
+        // a reference never owns.)
+        let copy = facts.vars.iter().any(|v| v.local == local.as_usize() && v.capture.is_none() && (v.copy || v.kind != crate::facts::schema::VarKind::Owner));
         let verb = if copy { "receives" } else { "takes ownership of" };
         let text = format!("When {} calls the closure, its parameter {} {verb} the {} payload of {}",
             styled_name_html(&callee), styled_name_html(&name), styled_name_html(&variant), styled_name_html(&receiver));
