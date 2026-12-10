@@ -64355,13 +64355,17 @@ fn single_projection_whole_box_fields() {
     let svg = run_with_local_backend("box_payload_whole_move_898").timeline_panel_string();
     check_review_tip(&svg, "b1.0>s@L12:arrow:", &["Move from b1.0 to s"], &["travels with *b1", "whole value moves"]);
     // A whole Box payload move is still partial relative to the Box.
-    // Preserve its true allocation/remaining-parts cleanup clause. D2's
-    // exact Drop occurrence has its own note when the move/acquire dot
-    // represents the surrounding calls rather than the destructor.
+    // Preserve its true allocation cleanup clause. D2's exact Drop
+    // occurrence has its own note when the move/acquire dot represents the
+    // surrounding calls rather than the destructor. (txfix4 item 2: `*b`
+    // was moved out whole, so the old Box's drop only frees its allocation,
+    // MIR `_4 = move (*_20)` then `<Box<String> as Drop>::drop`: said so,
+    // not "the initialized parts remaining in the previous value of b".)
     let svg = run_with_local_backend("box_rebox_contents_1423").timeline_panel_string();
     check_review_tip(&svg, "b@L6:dot:", &["Part of b's resource (*b) is moved"], &[]);
     let row = single_scope_row_text("box_rebox_contents_1423", 6, Some("b"));
-    assert!(row.contains("initialized parts remaining in the previous value of b") && row.contains("are dropped here"), "{row}");
+    assert!(row.contains("the Box allocation of the previous value of b is freed here; its contents were moved out earlier")
+        && !row.contains("initialized parts remaining in the previous value of b"), "{row}");
 }
 
 // MIR's Downcast(Some), Field(0) selects the single payload, not a
