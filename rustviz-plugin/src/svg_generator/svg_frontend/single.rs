@@ -17971,15 +17971,22 @@ fn render_with(
             eprintln!("RV3_SINGLE_DUMP {} fn {fn_line} branches {:?} loops {:?} JSON {}", rap.name(), body.branches, body.loop_heads,
                 serde_json::to_string(place).unwrap_or_else(|e| format!("unserializable: {e}")));
         }
-        // geo7core: the place's cell table against its lanes (contract
+        // geo7core: the place's cell table against its strokes (contract
         // mode: the corpus check `corpus_cells_consistent_with_lanes`).
+        // (Pushed once the lanes are drawn, with the runs of the plan the
+        // drawing leaves out and why, `CheckContext::undrawn`.)
+        let mut cell_check: Option<contract::PendingCells> = None;
+        // geo7c: judged against the strokes the final SVG draws for the
+        // column (`ContractState::cells_from_svg`), not the lane plan.
         if rctx.contract.enabled() {
             use crate::facts::draw_model::cells;
             let drop_rows: BTreeSet<usize> = place.boundaries.iter().filter(|b| b.effects.contains(&Fx::Drop)
                 && (b.drops.is_empty() || b.drops.iter().any(|d| d.how != DropHow::NothingToDrop))).map(|b| b.row).collect();
-            let cx = cells::CheckContext { temporary: vd.synthetic_places.contains_key(&hash), loop_rows: &body.model.loop_rows, drop_rows: &drop_rows };
-            let found = cells::consistency(&place.cells, &place.plan, &cx);
-            rctx.contract.push_cells(cells::CellReport::new(body.model.function.clone(), rap.name().clone(), &place.cells, found));
+            let cx = cells::CheckContext { temporary: vd.synthetic_places.contains_key(&hash), loop_rows: body.model.loop_rows.clone(), drop_rows,
+                end_row: body.model.last_line, undrawn: Vec::new() };
+            cell_check = Some(contract::PendingCells { hash,
+                function: body.model.function.clone(), place: rap.name().clone(), cells: place.cells.clone(),
+                branches: place.plan.branches.clone(), cx });
         }
         let typed = typed_rap(rap, &vd.state_table, body, Some(place));
         let rap = &typed;
@@ -19489,10 +19496,14 @@ fn render_with(
             // a line ends where its value ends). Its scope end is still a
             // dot.)
             if matches!(rap, ResourceAccessPoint::Struct(s) if !s.is_box) {
-                spans.retain(|sp| sp.jump || sp.state.init != "partly"
-                    || !stroke_cell(body, &vd.state_table, place, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
+                let emptied = |sp: &crate::facts::draw_model::LaneSpan| !sp.jump && sp.state.init == "partly"
+                    && stroke_cell(body, &vd.state_table, place, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
                         .is_some_and(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
-                            && obs.cell.ok().is_some_and(|cell| titles::trunk_ends_at_fields(&vd.state_table, body.function, &cell.place, &|p| obs.related(p)))));
+                            && obs.cell.ok().is_some_and(|cell| titles::trunk_ends_at_fields(&vd.state_table, body.function, &cell.place, &|p| obs.related(p))));
+                if let Some(check) = cell_check.as_mut() {
+                    check.cx.undrawn.extend(spans.iter().filter(|sp| emptied(sp)).map(|sp| (lane.clone(), sp.from, sp.to, "fields_all_moved")));
+                }
+                spans.retain(|sp| !emptied(sp));
             }
             {
                 let dead_at = |row: usize| place.observations.iter().any(|(l, ps)| lane_at(l, row) == *lane
@@ -19509,7 +19520,10 @@ fn render_with(
                         if std::env::var_os("RV3_UNDRAWN_END").is_some() {
                             eprintln!("RV3_UNDRAWN_END\t{}\t{}\t{lane}\t{}\ttrimmed_to_last_use:{cut}", body.model.function, rap.name(), sp.to);
                         }
-                        for p in spans.iter_mut().filter(|p| !p.jump && p.state == sp.state && p.from >= start && p.to <= sp.to) { p.to = p.to.min(cut); p.from = p.from.min(p.to); }
+                        for p in spans.iter_mut().filter(|p| !p.jump && p.state == sp.state && p.from >= start && p.to <= sp.to) {
+                            if let Some(check) = cell_check.as_mut().filter(|_| p.to > cut) { check.cx.undrawn.push((lane.clone(), cut.max(p.from), p.to, "ref_trimmed_to_last_use")); }
+                            p.to = p.to.min(cut); p.from = p.from.min(p.to);
+                        }
                         spans.retain(|p| p.from < p.to);
                         i = 0;
                         continue;
@@ -19533,6 +19547,10 @@ fn render_with(
             }
             for span in &spans {
                 let (from, to) = (span.from.max(first), span.to.min(last));
+                if let Some(check) = cell_check.as_mut().filter(|_| !span.jump) {
+                    if span.from < first { check.cx.undrawn.push((lane.clone(), span.from, first.min(span.to), "outside_marks")); }
+                    if span.to > last { check.cx.undrawn.push((lane.clone(), last.max(span.from), span.to, "outside_marks")); }
+                }
                 if from >= to { continue; }
                 // (Task A: every stroke of the run names the sites it is drawn from.)
                 let span_ident = span_identity(body_ix, &span.sites);
@@ -19652,7 +19670,10 @@ fn render_with(
                     // A line doesn't go on from a dot that ends its scope
                     // (unless the same dot gives it a new value).
                     if at.get(&(lane.clone(), p)).is_some_and(|e| e.events.iter().any(|e| e.ends_with("go_out_of_scope"))
-                        && !e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param"))) { continue; }
+                        && !e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param"))) {
+                        if let Some(check) = cell_check.as_mut() { check.cx.undrawn.push((lane.clone(), p, q, "after_scope_end_dot")); }
+                        continue;
+                    }
                     // (A dot that gives the place its value starts the line.)
                     let gives_value = at.get(&(lane.clone(), p)).is_some_and(|e|
                         e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
@@ -19810,6 +19831,8 @@ fn render_with(
                 }
             }
         }
+        // geo7c: the place's cell check, with the runs the drawing left out.
+        if let Some(check) = cell_check.take() { rctx.contract.push_cell_check(check); }
         // An arm with a dot on its fork row (a loan that ends on the switch
         // edge, ArmEntry) is entered in the branch's fork cell: the slant from
         // the fork to the top of the arm's lane, where that dot sits, when

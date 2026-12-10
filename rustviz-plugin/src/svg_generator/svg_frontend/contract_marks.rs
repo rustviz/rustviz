@@ -165,6 +165,40 @@ impl MarkHandle {
     }
 }
 
+/// geo7c: every stroke the final SVG draws, by its column (the stroke
+/// handle's `h`, `MarkHandle::Stroke`; the element's `data-hash` for an
+/// exit stub, which carries no handle): a line, a branch line (an inactive
+/// arm's dashed lane, a fork's diagonal and an exit's stub included) or a
+/// reference's bracket. A jump stroke (`data-rv-jump`, D15) is marked
+/// so.
+pub(crate) fn drawn_strokes(svg: &str) -> BTreeMap<u64, Vec<crate::facts::draw_model::cells::DrawnStroke>> {
+    use crate::facts::draw_model::cells::DrawnStroke;
+    let mut out: BTreeMap<u64, Vec<DrawnStroke>> = BTreeMap::new();
+    let mut add = |hash: u64, stroke: DrawnStroke| {
+        let list = out.entry(hash).or_default();
+        if !list.contains(&stroke) { list.push(stroke); }
+    };
+    for el in marked_elements(svg) {
+        if !matches!(el.get("data-rv-kind").unwrap_or(""), "line" | "branch_line" | "bracket") { continue; }
+        let jump = el.get("data-rv-jump") == Some("true");
+        for token in el.get("data-rv-mark").unwrap_or("").split(' ').filter(|t| !t.is_empty()) {
+            let Some(MarkHandle::Stroke { hash, leg, row, end, state, .. }) = MarkHandle::parse(&unescape(token)) else { continue };
+            add(hash, DrawnStroke { lane: leg, from: row.min(end), to: row.max(end), jump, holds: state.as_ref().is_none_or(Permission::has_value) });
+        }
+    }
+    // (geo7a2's exit stubs: one row's stroke from the lane the exit leaves
+    // to the exit's mark, on the stub's own lane, in a state that holds the
+    // value the exit ends.)
+    for el in elements_with(svg, " data-rv-exit-stub=\"true\"") {
+        let num = |k: &str| el.get(k).and_then(|v| v.parse::<usize>().ok());
+        let (Some(hash), Some(lane), Some(row)) = (el.get("data-hash").and_then(|h| h.parse::<u64>().ok()),
+            el.get("data-rv-leg").and_then(parse_leg), num("data-rv-line")) else { continue };
+        let end = num("data-rv-line-end").unwrap_or(row);
+        add(hash, DrawnStroke { lane, from: row.min(end), to: row.max(end), jump: false, holds: true });
+    }
+    out
+}
+
 /// One element of the final SVG: its `data-*` attributes (the tooltip's
 /// aside), as written (entities kept).
 struct SvgElement { attrs: BTreeMap<String, String> }
@@ -174,11 +208,14 @@ impl SvgElement {
 }
 
 /// Every element of `svg` with a `data-rv-mark` handle.
-fn marked_elements(svg: &str) -> Vec<SvgElement> {
-    const KEY: &str = " data-rv-mark=\"";
+fn marked_elements(svg: &str) -> Vec<SvgElement> { elements_with(svg, " data-rv-mark=\"") }
+
+/// Every element of `svg` with the attribute `key` (` name="`).
+fn elements_with(svg: &str, key: &str) -> Vec<SvgElement> {
+    let key_len = key.len();
     let mut out = Vec::new();
     let mut from = 0;
-    while let Some(i) = svg[from..].find(KEY).map(|i| from + i) {
+    while let Some(i) = svg[from..].find(key).map(|i| from + i) {
         let start = svg[..i].rfind('<').unwrap_or(0);
         // The tag's end: the first `>` outside a quoted value.
         let mut quoted = false;
@@ -197,7 +234,7 @@ fn marked_elements(svg: &str) -> Vec<SvgElement> {
             rest = &rest[value_start + len + 1..];
         }
         out.push(SvgElement { attrs });
-        from = end.max(i + KEY.len());
+        from = end.max(i + key_len);
     }
     out
 }

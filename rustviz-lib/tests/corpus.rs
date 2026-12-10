@@ -39110,10 +39110,13 @@ fn cells_baseline_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/cell_consistency_single.tsv")
 }
 
-/// geo7core: today's lanes against the drawing model's per-path cell table
-/// (`facts/draw_model/cells.rs`). For every place each fixture draws, the
-/// plugin builds the place's `(row, path)` cells from MIR (every exit a path
-/// of its own) and lists where its lanes disagree (`cells::consistency`):
+/// geo7core: the drawn strokes against the drawing model's per-path cell
+/// table (`facts/draw_model/cells.rs`). For every place each fixture draws,
+/// the plugin builds the place's `(row, path)` cells from MIR (every exit a
+/// path of its own) and lists where the strokes the final SVG draws for its
+/// column disagree (`cells::consistency`; geo7c: the drawn strokes, not the
+/// lane plan, and the drawing conventions `cells::ACCEPTED` names are counted,
+/// not listed):
 /// an exit's end drawn on a lane that goes on past it, or on no stroke; a
 /// cell with a value in use on a row its lane has no stroke at; a stroke on
 /// a row no path drawn on it holds a value at. Those disagreements are
@@ -39149,7 +39152,11 @@ fn corpus_cells_consistent_with_lanes() {
         };
         let mut lines = BTreeSet::new();
         let mut inventory = [0usize; 5];
+        let mut accepted: BTreeMap<String, usize> = BTreeMap::new();
         for r in reports {
+            for (rule, n) in r["accepted"].as_object().into_iter().flatten() {
+                *accepted.entry(rule.clone()).or_default() += n.as_u64().unwrap_or(0) as usize;
+            }
             let (function, place) = (r["function"].as_str().unwrap_or(""), r["place"].as_str().unwrap_or(""));
             inventory[0] += 1;
             for (i, key) in ["paths", "exit_paths", "cells", "live_cells"].iter().enumerate() {
@@ -39160,16 +39167,18 @@ fn corpus_cells_consistent_with_lanes() {
                     d["cause"].as_str().unwrap_or(""), d["row"], d["path"].as_str().unwrap_or(""), d["lane"].as_str().unwrap_or("")));
             }
         }
-        Ok((lines, inventory))
+        Ok((lines, inventory, accepted))
     });
     let mut found: BTreeSet<String> = BTreeSet::new();
     let mut totals = [0usize; 5];
+    let mut accepted_total: BTreeMap<String, usize> = BTreeMap::new();
     let mut failed = Vec::new();
     for result in per_fixture {
         match result {
-            Ok((lines, inventory)) => {
+            Ok((lines, inventory, accepted)) => {
                 found.extend(lines);
                 for (t, n) in totals.iter_mut().zip(inventory) { *t += n; }
+                for (rule, n) in accepted { *accepted_total.entry(rule).or_default() += n; }
             }
             Err(e) => failed.push(e),
         }
@@ -39182,10 +39191,12 @@ fn corpus_cells_consistent_with_lanes() {
         entry.1.insert(f[0].to_owned());
     }
     let mut summary = format!("cell table: {} fixtures, {} places, {} paths ({} exit paths), {} cells ({} with a value in use)\n\
-        disagreements with today's lanes: {} in {} fixtures\n# kind\tcause\tcount\tfixtures\n",
+        disagreements with the drawn strokes: {} in {} fixtures\n# kind\tcause\tcount\tfixtures\n",
         names.len(), totals[0], totals[1], totals[2], totals[3], totals[4], found.len(),
         found.iter().map(|l| l.split('\t').next().unwrap_or("")).collect::<BTreeSet<_>>().len());
     for ((kind, cause), (n, fixtures)) in &by_class { summary.push_str(&format!("{kind}\t{cause}\t{n}\t{}\n", fixtures.len())); }
+    summary.push_str("# accepted drawing convention\tcount\n");
+    for (rule, n) in &accepted_total { summary.push_str(&format!("accepted\t{rule}\t{n}\n")); }
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     fs::write(out.join("cell-consistency-summary.txt"), &summary).unwrap();
     eprintln!("{summary}");
@@ -39197,7 +39208,7 @@ fn corpus_cells_consistent_with_lanes() {
         baseline.retain(|l| !checked.contains(l.split('\t').next().unwrap_or("")));
         baseline.extend(found);
         let mut text = String::from("# fixture\tfunction\tplace\tkind\tcause\trow\tpath\tlane (corpus_cells_consistent_with_lanes: \
-            where today's lanes disagree with the cell table; geo7's drawing work)\n");
+            where the drawn strokes disagree with the cell table; geo7's drawing work)\n");
         for l in &baseline { text.push_str(l); text.push('\n'); }
         fs::write(cells_baseline_path(), text).unwrap();
         return;

@@ -412,6 +412,9 @@ pub(crate) struct Output {
     /// geo7core: each drawn place's cell-table inventory and where today's
     /// lanes disagree with it (`cells::consistency`).
     pub cells: Vec<crate::facts::draw_model::cells::CellReport>,
+    /// geo7c: the drawing conventions the cell check accepts, by name, with
+    /// why (`cells::ACCEPTED`).
+    pub cell_conventions: Vec<(&'static str, &'static str)>,
 }
 
 /// D58.4: a statement recorded as omitted: what `NoHome` records, its
@@ -483,6 +486,21 @@ pub(crate) struct ContractState {
     index: Vec<BodyIndex>,
     out: Output,
     suppressed: bool,
+    /// geo7c: each drawn place's cell check, judged once the final SVG's
+    /// strokes are known (`cells_from_svg`).
+    pending_cells: Vec<PendingCells>,
+}
+
+/// geo7c: one drawn place's cell table, its branches and what the check
+/// needs of its body, waiting for the strokes the final SVG draws for its
+/// column (`hash`: the stroke handles' `h`).
+pub(crate) struct PendingCells {
+    pub hash: u64,
+    pub function: String,
+    pub place: String,
+    pub cells: crate::facts::draw_model::cells::PlaceCells,
+    pub branches: BTreeMap<crate::facts::draw_model::BranchId, crate::facts::draw_model::PlaceBranch>,
+    pub cx: crate::facts::draw_model::cells::CheckContext,
 }
 
 impl ContractState {
@@ -491,9 +509,24 @@ pub(crate) fn enabled(&self) -> bool {
         && std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
 }
 
-/// geo7core: one drawn place's cell report (contract mode only).
-pub(crate) fn push_cells(&mut self, report: crate::facts::draw_model::cells::CellReport) {
-    if self.enabled() { self.out.cells.push(report); }
+/// geo7c: one drawn place's cell check, judged by `cells_from_svg`
+/// (contract mode only).
+pub(crate) fn push_cell_check(&mut self, check: PendingCells) {
+    if self.enabled() { self.pending_cells.push(check); }
+}
+
+/// geo7c: judges each pending cell check against the strokes `svg` (the
+/// final timeline) draws for its column (`marks::drawn_strokes`),
+/// and records its report.
+pub(crate) fn cells_from_svg(&mut self, svg: &str) {
+    use crate::facts::draw_model::cells;
+    if !self.enabled() { self.pending_cells.clear(); return; }
+    let drawn = marks::drawn_strokes(svg);
+    for p in std::mem::take(&mut self.pending_cells) {
+        let strokes = drawn.get(&p.hash).map_or(&[][..], Vec::as_slice);
+        let (found, accepted) = cells::consistency(&p.cells, &p.branches, strokes, &p.cx);
+        self.out.cells.push(cells::CellReport::new(p.function, p.place, &p.cells, found, accepted));
+    }
 }
 
 pub(crate) fn replace_suppressed(&mut self, value: bool) -> bool {
@@ -536,7 +569,8 @@ pub(crate) fn set_facts(&mut self, tcx: rustc_middle::ty::TyCtxt<'_>, facts: &cr
         }
     }).collect();
     self.index = index;
-    self.out = Output { rules: RULES.to_vec(), limitations: TRANSFER_LIMITATIONS.to_vec(), ..Output::default() };
+    self.out = Output { rules: RULES.to_vec(), limitations: TRANSFER_LIMITATIONS.to_vec(),
+        cell_conventions: crate::facts::draw_model::cells::ACCEPTED.to_vec(), ..Output::default() };
 }
 
 /// The records so far, as JSON (and cleared).
