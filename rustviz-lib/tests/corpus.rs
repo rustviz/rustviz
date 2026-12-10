@@ -47595,15 +47595,16 @@ fn a_loop_inside_another_that_may_not_assign_draws_no_owner_line() {
         // clause is one note of the dot's.
         let dots = dots_listing_tooltip(&timeline, &text);
         let near: Vec<_> = dots.iter().filter(|d| d.1 > inner_row && d.1 < after_row).collect();
-        // D39: retired for nested_after's s (both fixtures); its lane states the maybe-moved state after the inner
-        // loop (OWN.C3, no missing record) and its lanes merge at the outer loop's latch, where the
-        // join states why (D54: loop-exit joins on the latch row are post-2.2 geometry) (single renderer)
+        // (geo7e, #2021: nested_after's s too: its inner `while`'s lanes meet
+        // at that loop's closing row, where the join states why.)
         assert!(
-            var == "s" || near.len() == 1 && (near[0].1 - close_row).abs() < 1.0,
+            near.len() == 1 && (near[0].1 - close_row).abs() < 1.0,
             "{name}: {var} should have one maybe-no-value dot on the inner loop's closing row (y={close_row}): {dots:?}",
         );
+        // (The owner line runs from the assignment down to where the pass
+        // lane bends into that join, the closing row's last 10 px.)
         assert!(
-            owner.iter().any(|(a, b)| *a <= inner_row + 0.5 && *b >= close_row - 0.5),
+            owner.iter().any(|(a, b)| *a <= inner_row + 0.5 && *b >= close_row - 10.5),
             "{name}: {var} has no owner line from `{inner_src}` (y={inner_row}) to the inner loop's end (y={close_row}): {owner:?}",
         );
         assert!(
@@ -68609,11 +68610,13 @@ fn single_geor_run_end_contract() {
     let dangling = geob_dangling_ends(&marks, "b", 1..=11);
     check(dangling.is_empty(), format!("1693_returned_first_mut: b: {dangling:?}"));
     // n (declared in the `for` body, L16) goes out of scope at the body's
-    // end (L22), after the inner `while`'s arms meet there: one dot, the
-    // join's clause first.
+    // end (L22). geo7e (#2021): the inner `while`'s arms meet at its own
+    // closing brace (L20), not at L22: L22's one dot is n's scope end only.
     let marks = geob_marks(&run_with_local_backend("loop_drop_flags_1026").timeline_panel_string());
+    let at20 = tips_at(&marks, "n", 20);
+    check(at20.len() == 1 && at20[0].contains("The conditional above ends here"), format!("loop_drop_flags_1026: n at L20: {at20:?}"));
     let at22 = tips_at(&marks, "n", 22);
-    check(at22.len() == 1 && at22[0].find("The conditional above ends here").zip(at22[0].find("n goes out of scope")).is_some_and(|(j, e)| j < e),
+    check(at22.len() == 1 && at22[0].contains("n goes out of scope") && !at22[0].contains("The conditional above ends here"),
         format!("loop_drop_flags_1026: n at L22: {at22:?}"));
     // `if let Packet::One((text, number)) = one() { … }` (L9-11): the
     // scrutinee temporary is dropped where the statement ends (L11), after
@@ -70359,7 +70362,9 @@ fn t5b_a_pass_after_a_maybe_moving_join_goes_round_maybe_moved() {
     check_review_tip(&svg, "m@L30-31:line:", &["m may have been moved out, so it can't be used here"], &["m is the owner of the resource"]);
     assert_eq!(geof1_keys(name, &svg, "owner-after-maybe-moved-join"), Vec::<String>::new());
     let svg = run_with_local_backend("maybe_held_if_1034").timeline_panel_string();
-    check_review_tip(&svg, "q@L85-89:", &["q may have been moved out, so it can't be used here"], &[]);
+    // (geo7e, #2021: the inner `while`'s lanes meet at L85; past it q's one
+    // line is maybe-moved up to the `if x`.)
+    check_review_tip(&svg, "q@L85-86:line:", &["q may have been moved out, so it can't be used here"], &["q is the owner of the resource"]);
     assert!(rv_elements_by_id(&svg, "q@L88-89:").iter().all(|(_, tip, ..)| !tip.contains("q is the owner of the resource")), "q@L88-89");
 }
 
@@ -73046,18 +73051,19 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
         assert!(!tip.contains("q is the owner of the resource"), "{id}: {tip}");
     }
     // (After `q = String::from("c")`, on the `if x` arm's track, q owns
-    // "c": the arm's stroke and the loop lane's piece beside it say so.)
+    // "c": the arm's stroke says so. geo7e, #2021: the `while`'s lanes now
+    // meet at its own brace (L85), so no loop lane runs beside the arm.)
     let assigned = rv_elements_by_id(&svg, "q@L87-88:branch_line:");
-    assert!(assigned.iter().any(|(id, ..)| id.contains("_gray")), "the loop lane's piece at L87-88: {assigned:?}");
+    assert!(!assigned.is_empty() && !assigned.iter().any(|(id, ..)| id.contains("_gray")), "the `if x` arm at L87-88: {assigned:?}");
     for (id, tip, ..) in &assigned {
         assert!(tip.contains("q is the owner of the resource"), "{id}: {tip}");
     }
     // (The same loop, then `s = String::from("c")` on every path (1026's
-    // nested_after): the body lane past the `while` is maybe-moved up to
+    // nested_after): past the `while`'s join (L20) s is maybe-moved up to
     // that assignment, and owns "c" after it.)
     let svg = run_with_local_backend("loop_drop_flags_1026").timeline_panel_string();
-    check_review_tip(&svg, "s@L20-21:branch_line:full_privilege_gray", &["s may have been moved out, so it can't be used here"], &["s is the owner"]);
-    check_review_tip(&svg, "s@L21-22:branch_line:full_privilege_gray", &["s is the owner of the resource"], &["moved out"]);
+    check_review_tip(&svg, "s@L20-21:line:", &["s may have been moved out, so it can't be used here"], &["s is the owner"]);
+    check_review_tip(&svg, "s@L21-22:line:", &["s is the owner of the resource"], &["moved out"]);
     // The whole case: no vertical stroke on a track another lane shares
     // over the same rows says the place owns its resource where the other
     // says it may have been moved out.
