@@ -74449,3 +74449,19 @@ fn fubatch2_literal_condition_path_says_the_body_is_skipped() {
     assert!(end.starts_with("On the path where the if body is skipped (its condition is false):"), "{end}");
     assert!(end.contains("r's immutable borrow ends; this is the borrow of s"), "{end}");
 }
+
+// fubatch2 item 2 (fubatch1 item 4, str3d follow-up): slots.1's loan lasts
+// until L4 because NLL keeps every region of `slots` live while any part
+// of it is used (`&*slots.0`), not because slots.0 uses it (slots.0 holds
+// the other loan). rustc: `b.push('x')` between `let slots = (&a, &b)` and
+// `&*slots.0` is E0502; after that read it compiles.
+#[test]
+fn fubatch2_tuple_field_loan_kept_while_the_tuple_is_in_use() {
+    let svg = run_with_local_backend("fubatch2_two_slot_tuple_reborrow").timeline_panel_string();
+    let whole = "The borrow checker keeps this borrow while slots is in use, because it tracks the tuple slots as a whole.";
+    for id in ["value@L4:dot:", "slots@L4:dot:", "slots.1@L4:dot:"] {
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no {id}"));
+        assert!(tip.contains(whole), "{id}: {tip}");
+        assert!(!tip.contains("slots.0 uses this borrow for the last time"), "{id}: {tip}");
+    }
+}

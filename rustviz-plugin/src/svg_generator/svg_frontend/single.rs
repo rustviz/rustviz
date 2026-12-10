@@ -3811,6 +3811,9 @@ fn end_why_line(body: &SingleBody, why: &crate::facts::draw_model::EndWhy, end: 
         EndWhy::Dead(h) if going_on || column.contains(&h.id()) => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
+        // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
+        // is used, not only the field that holds it.)
+        EndWhy::TupleWhole(_, tuple) => format!("The borrow checker keeps this borrow while {t} is in use, because it tracks the tuple {t} as a whole.", t = styled_name_html(tuple)),
         // (Where the loan goes on, a caller's, the iterator's last use is
         // its holder's stop, D14: said by its line.)
         EndWhy::Exhausted(_) if going_on => return None,
@@ -18310,7 +18313,7 @@ fn render_with(
                 // (REL.C3: whose last use or store ends it, `EndWhy`.)
                 use crate::facts::draw_model::EndWhy;
                 let mut said_holder = named.is_some();
-                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Dropped(..))) {
+                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..))) {
                     let Some((text, wk)) = end_why_stmt(body, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
                     said_holder = true;
                     let (text, meta) = apply_cond(text, wk);

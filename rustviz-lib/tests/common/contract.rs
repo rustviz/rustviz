@@ -531,6 +531,10 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         },
         "end_reason" => args.iter().any(|a| a.split_once(':').is_some_and(|(kind, name)|
             states(if kind == "call" { "call_end" } else { "last_use_of" }, &[name.to_owned()], text))),
+        // (fubatch2 item 2: a loan in one field of a tuple kept while
+        // another part of the tuple is used.)
+        "tuple_whole" => clauses(text).any(|c| names(c, arg(0)) && c.to_lowercase().contains("as a whole")
+            && c.to_lowercase().contains("borrow checker")),
         "last_use_of" => clauses(text).any(|c| names(c, arg(0))
             && any(&c.to_lowercase(), &["last use", "last time", "stops using"]))
             || names(text, arg(0)) && any(&lc, &["this is the last use", "this is its last use"]),
@@ -1591,6 +1595,8 @@ fn fx2_predicates_follow_the_ver9_judgments() {
     let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     // C09/C24: "doesn't use it again" states that the holder is unused after.
     assert!(states("unused_holder", &a(&["m2"]), "The borrow ended here; its holder m2 doesn't use it again on this path."));
+    assert!(states("tuple_whole", &a(&["slots"]), "The borrow ended here; its holder slots.1 doesn't use it again on this path. | The borrow checker keeps this borrow while slots is in use, because it tracks the tuple slots as a whole."));
+    assert!(!states("tuple_whole", &a(&["slots"]), "The borrow ended here; its holder slots.1 doesn't use it again on this path."));
     assert!(!states("unused_holder", &a(&["m2"]), "The borrow ended here; its holder m2 reads it later."));
     // P13: the `t` of "can't" is not the name `t`.
     assert!(!names("p.a can't be used until the borrow ends", "t"));

@@ -1088,6 +1088,13 @@ fn end_requirements(&self, body: &SingleBody, end: &crate::facts::draw_model::En
     if let Some(region) = end.region_holder.as_ref().and_then(|p| body.model.place_wording(p)) {
         m.required.push(req("REL.C3", kind, "region_end", &[region]));
     }
+    // (fubatch2 item 2: a loan in one field of a tuple lasts while another
+    // part of it is used: that is why it ends here.)
+    for why in &end.why {
+        if let crate::facts::draw_model::EndWhy::TupleWhole(_, tuple) = why {
+            m.required.push(req("REL.C3", kind, "tuple_whole", &[tuple]));
+        }
+    }
     let protocol = self.with_index(body.function.body, |ix| ix.evidence.protocol_calls.contains(&end.occurrence.at)).unwrap_or(false);
     // (D19: an operator the student wrote is named by its expression, `item > largest`.)
     let operator = end.why.iter().find_map(|why| match why {
@@ -1550,6 +1557,10 @@ pub(super) fn dot(
     let mut end_args = vec![var.as_str()];
     end_args.extend(allowed_ends.iter().map(String::as_str));
     m.end_args = end_args.iter().map(|a| (*a).to_owned()).collect();
+    // (fubatch2 item 2: the tuples whose unread field's loan ends on this
+    // mark because another part of the tuple is used, `EndWhy::TupleWhole`.)
+    let tuple_ends: Vec<usize> = members.iter().flat_map(|b| &b.ends).flat_map(|&i| &ctx.body.model.ends[i].why)
+        .filter_map(|w| match w { crate::facts::draw_model::EndWhy::TupleWhole(h, _) => Some(h.local), _ => None }).collect();
     for b in members {
         for &i in &b.ends {
             let end = &ctx.body.model.ends[i];
@@ -1573,7 +1584,15 @@ pub(super) fn dot(
             // (Folded off this row's path: the lender's note states it.)
             let folded = end.folded && b.row == end.row;
             if !folded && (holder.is_some() || lender || end.columns.contains(&name)) {
-                self.end_requirements(ctx.body, end, &mut m, kind, &|h| ctx.holder_states_its_own_end(end, lender, b.row, &b.ends, h));
+                // (fubatch2 item 2: on the lender's mark beside such an end,
+                // another field of that tuple stopping while the loan goes on
+                // (a reborrow keeps it) is that field's own mark's (REL.H2):
+                // "slots.0 uses this borrow for the last time" there reads as
+                // the reason the other field's loan ended, which is false; the
+                // tuple's use is, `tuple_whole`.)
+                let tuple_part = |h: &crate::facts::draw_model::EndHolder| lender && end.reason != EndReason::LoanEnds
+                    && !h.place.projection.is_empty() && tuple_ends.contains(&h.place.local);
+                self.end_requirements(ctx.body, end, &mut m, kind, &|h| ctx.holder_states_its_own_end(end, lender, b.row, &b.ends, h) || tuple_part(h));
             }
             if let Some(h) = holder.filter(|_| !folded) {
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
@@ -2491,7 +2510,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
                 match why {
                     EndWhy::Region(h) => holder_names.extend(endpoint(h)),
                     EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
-                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) => holder_names.extend(endpoint(&h.name)),
+                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) | EndWhy::TupleWhole(h, _) => holder_names.extend(endpoint(&h.name)),
                     EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
                 }
             }

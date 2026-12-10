@@ -119,6 +119,13 @@ pub(crate) enum EndWhy {
     /// The call the loan is passed to returns; for an operator the student
     /// wrote, its words (D19: `the comparison `a == b``).
     CallReturns(String, Option<String>),
+    /// fubatch2 item 2: the holder is a field of a tuple variable that
+    /// nothing reads after it got the loan, and the end is at a use of
+    /// another part of that tuple (`let slots = (&v, &v); let c =
+    /// &*slots.0;`: the loan in `slots.1` ends there). NLL keeps every
+    /// region in a local's type live while the local is, so the loan
+    /// lasts while the tuple is in use. The tuple's name.
+    TupleWhole(EndPlace, String),
 }
 
 /// G3: the path an end is on, by compiler identity: the arm a switch edge
@@ -1368,9 +1375,37 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
                 }),
             // (No single earlier read reaches this end; the holder that
             // provably held the loan is dead here.)
-            None if h.proven && !h.live => why.push(EndWhy::Dead(h.place.clone())),
+            None if h.proven && !h.live => {
+                why.push(EndWhy::Dead(h.place.clone()));
+                if let Some(tuple) = tuple_in_use(body, at, h) { why.push(EndWhy::TupleWhole(h.place.clone(), tuple)); }
+            }
             None => {}
         }
     }
     why
+}
+
+/// fubatch2 item 2 (`EndWhy::TupleWhole`): the tuple variable `h` is a
+/// field of, by its name, where the statement or terminator at `at` uses
+/// that variable (another of its parts: `h` itself has no read here).
+/// NLL computes liveness per local, so a loan in one field lasts while
+/// any part of the tuple is still used.
+fn tuple_in_use<'tcx>(body: &Body<'tcx>, at: Location, h: &EndHolder) -> Option<String> {
+    let local = Local::from_usize(h.place.local);
+    if local.index() >= body.local_decls.len() || !matches!(h.place.projection.first(), Some(crate::facts::schema::EndProjection::Field(_))) { return None; }
+    if !matches!(body.local_decls[local].ty.kind(), rustc_middle::ty::TyKind::Tuple(_)) { return None; }
+    struct Uses { local: Local, found: bool }
+    impl<'tcx> Visitor<'tcx> for Uses {
+        fn visit_local(&mut self, l: Local, ctx: PlaceContext, _: Location) {
+            if l == self.local && ctx.is_use() { self.found = true; }
+        }
+    }
+    let mut uses = Uses { local, found: false };
+    let data = &body[at.block];
+    match data.statements.get(at.statement_index) {
+        Some(st) => uses.visit_statement(st, at),
+        None => uses.visit_terminator(data.terminator(), at),
+    }
+    let name = h.place.name.split(['.', '[']).next().unwrap_or(&h.place.name);
+    (uses.found && !name.is_empty() && !name.starts_with('<')).then(|| name.to_owned())
 }
