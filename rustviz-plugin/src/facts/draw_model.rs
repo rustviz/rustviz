@@ -5175,10 +5175,13 @@ pub(crate) fn lane_plan(
                     // its own lane, and slants into that join's port.
                     let arms = leg_arm_list(leg);
                     // (The test is the loop's head, its join the loop's
-                    // closing brace, and the `break` leaves that loop.)
+                    // closing brace, and the `break` leaves that loop. geo7e:
+                    // that loop is its target: a `break 'outer` leaves the
+                    // inner loop too, but its path meets nothing at the inner
+                    // loop's brace.)
                     arms[..arms.len().saturating_sub(1)].iter().rev().find_map(|(k, _)| {
                         let b = branches.get(k).filter(|b| b.divides())?;
-                        let j = b.join.filter(|&j| j <= end && loops.iter().any(|lp| Some(lp.head) == b.fork && lp.end == j))?;
+                        let j = b.join.filter(|&j| j == end && loops.iter().any(|lp| Some(lp.head) == b.fork && lp.end == j))?;
                         let ps = per_leg.get(&b.parent)?;
                         let jo = ps.iter().find(|o| o.row == j && join_sites.get(k).is_some_and(|js| js.contains(&o.site))).or_else(|| ps.iter().find(|o| o.row == j))?;
                         (lane != lane_of(branches, &b.parent, j, true)).then(|| (s.clone(), j, jo.site))
@@ -5281,9 +5284,14 @@ pub(crate) fn lane_plan(
     // (Nor a route through the body of a loop nested in this one, a `for`
     // loop's body arm or a `while` test's pass arm: that pass goes round at
     // its own loop's closing brace, never at this one's.)
+    // (geo7e: also the pass arm of an inner loop's test, a `while` whose
+    // exits meet at its own closing brace, that join an arm's: the branch
+    // forks at that loop's head, and the arm doesn't leave by a `break`.)
     let inner_pass = |leg: &Leg, lp: &LoopSpan| leg_arm_list(leg).iter().any(|(k, i)|
         loop_body.get(k).is_some_and(|(end, body)| body == i && *end < lp.end)
-            || branches.get(k).is_some_and(|b| b.arms.iter().any(|a| a.index == *i && a.latch_row.is_some_and(|r| r < lp.end))));
+            || branches.get(k).is_some_and(|b| b.arms.iter().any(|a| a.index == *i && (a.latch_row.is_some_and(|r| r < lp.end)
+                || a.breaks_to.is_none() && loops.iter().any(|inner| inner.ends && inner.goes_round && Some(inner.head) == b.fork
+                    && b.join == Some(inner.end) && inner.end < lp.end && lp.head <= inner.head)))));
     for lp in loops.iter().filter(|lp| lp.goes_round) {
         for (leg, points) in per_leg.iter().filter(|(leg, _)| !rejoins(leg) && !inner_pass(leg, lp)) {
             let Some(last) = points.iter().rfind(|o| o.row >= lp.head && o.row < lp.end) else { continue };
@@ -10435,6 +10443,30 @@ impl BodyModel {
             // it leaves the function, not the loop.)
             for arm in sample.leg.iter().filter(|arm| loop_branches.contains(&arm.branch) && !arm_only_returns(tcx, **arm)) {
                 if !continuations.contains(arm) { continuations.push(*arm); }
+            }
+        }
+        // geo7e (#2021): likewise a `while` test's arm on code written after
+        // the loop (outside the loop expression's span) before the leg
+        // leaves it: a `while` in a block that goes on after it, `else { …;
+        // while c { … } let b = …; }`, whose exit path carries the arm until
+        // the join of the branch around it. Past the loop it is the leg the
+        // loop left going on, as at the function's level. (Only the exit arm
+        // of a `while`'s or `while let`'s test, its condition's false edge,
+        // which has no rows of its own: a `match` or `if` in a loop keeps its
+        // arms past it, and a `break` out of the pass arm is drawn as one.
+        // And only a loop test, `loop_branches`: a `while` whose body always
+        // leaves never goes round, and its exits don't meet.)
+        let while_test = |branch: rustc_hir::HirId| matches!(tcx.hir_node(branch),
+            rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _), .. }));
+        for sample in samples {
+            let Some(at) = point_locations(sample.output).first().copied() else { continue };
+            if body.basic_blocks[at.block].is_cleanup { continue; }
+            let span = body.source_info(at).span.source_callsite();
+            if span.is_dummy() { continue; }
+            for arm in sample.leg.iter().filter(|arm| while_test(arm.branch) && arm.index == 1 && loop_branches.contains(&arm.branch)) {
+                if !tcx.hir_span(arm.branch).source_callsite().contains(span) && !continuations.contains(arm) {
+                    continuations.push(*arm);
+                }
             }
         }
         // Break targets: in a branch one of whose arms never exits normally
