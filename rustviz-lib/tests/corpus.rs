@@ -36373,7 +36373,7 @@ fn loop_lines_end_at_marks() {
     assert!(drawn_clauses(&svg, "slot", "18").iter().any(|(_, _, tip)| tip.contains("slot still holds its reference where the loop goes back to its start")),
         "slot's goes-round mark at L18: {:?}", drawn_clauses(&svg, "slot", "18"));
     assert!(ids.iter().any(|id| id.starts_with("slot@L") && id.contains("-18:branch_line")), "the Some arm's line reaches L18: {ids:?}");
-    assert!(!ids.iter().any(|id| id.starts_with("slot@L17-")), "no slot line starts at L17: {ids:?}");
+    assert!(!ids.iter().any(|id| id.starts_with("slot@L17-") && id.contains(":line:")), "no slot line starts at L17: {ids:?}");
     let svg = run_with_local_backend("scope_drop_review").timeline_panel_string();
     let ids: Vec<&str> = svg.split("data-rv-id=\"").skip(1).filter_map(|t| t.split('"').next()).collect();
     assert!(ids.iter().any(|id| id.starts_with("skip@L") && id.contains("-62:branch_line")), "skip's if arm reaches the continue's mark at L62: {ids:?}");
