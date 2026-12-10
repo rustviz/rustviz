@@ -75673,3 +75673,22 @@ fn geo7e_while_exits_meet_at_their_own_brace_2021() {
     cn2_pin("shapes/v13_s07_labeled_break_value", "words@L12:dot", &["On every path that reaches this point, words holds its resource"],
         &["the path through the `break` at L9 reaches this point", "If the loop ends through the `break` at L9, words still holds"]);
 }
+
+// txfix6 item 1: a last-use statement for a borrow accounts for every
+// reference the borrow flowed into on that path. In cons_walks_2026's
+// `sum`, `let mut cur = list;` copies list's `&List` (MIR `_3 = copy _1`,
+// bb0[4]), and `match cur` reads it again at L20 (`discriminant((*_3))`,
+// bb2[1]) before the `List::Nil => break` arm (bb5): only the variable
+// list was last used at L18, not the caller's borrow.
+#[test]
+fn txfix6_borrow_last_use_counts_every_holder_on_the_path() {
+    cn2_pin("cons_walks_2026", "cur@b11_p1@L20:dot",
+        &["On the List::Nil path: cur was last used at L20 on this path; the caller's borrow continues at least until the call returns."],
+        &["last used at L18 by list"]);
+    // (A reborrow is a place the borrow flows into too: in
+    // same_dot_reborrow_1888's `sibling`, `let m = &mut *r;` at L5 reads r,
+    // which holds `&mut *a`, after a's last read at L4: on the If path the
+    // caller's borrow was not last used at L4 by a.)
+    cn2_pin("same_dot_reborrow_1888", "m@L6:dot", &["The caller's borrow continues at least until the call returns."],
+        &["this borrow was last used at L4 by a on this path"]);
+}

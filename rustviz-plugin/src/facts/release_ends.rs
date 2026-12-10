@@ -1268,7 +1268,45 @@ pub(super) fn resolve<'tcx>(
                     .map(|s| crate::utils::one_line(&s)).filter(|s| !s.contains('\n') && s.len() <= 40),
                 _ => None,
             }));
-    let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_ref().and_then(|place| info.place_wording(place)), written_call.as_deref().or(call_return.as_deref()), operator,
+    // (txfix6 item 1: the reads, on this path before the end, of the
+    // places this borrow flowed into, each with the locals its value there
+    // comes from (MIR value flow): the end's holders, and, where the loan
+    // goes on past this end (a holder stops, a caller's loan), every place
+    // that holds it (copies, moves, through a reborrow) and the holders of
+    // each reborrow made through it (borrowck's `made_through`): using a
+    // reborrow uses the borrow it was made through. Where the loan ends
+    // here, borrowck's region for it ended after its reborrows' did; the
+    // reborrows' own ends say when.)
+    let mut family: BTreeSet<usize> = if reason == EndReason::LoanEnds { BTreeSet::new() } else { BTreeSet::from([loan]) };
+    while !family.is_empty() {
+        let before = family.len();
+        for l in &facts.loans {
+            if l.made_through.iter().any(|m| family.contains(m)) { family.insert(l.loan); }
+        }
+        if family.len() == before { break; }
+    }
+    let family_places: BTreeSet<&PlaceId> = facts.loans.iter().filter(|l| family.contains(&l.loan))
+        .flat_map(|l| l.holders.iter().chain(&l.direct_holders)).collect();
+    // (Traced back to the nearest of these places, or a parameter's
+    // incoming value: the stops are every holder but the one read.)
+    let places: BTreeSet<Local> = holders.iter().map(|h| Local::from_usize(h.place.local)).chain(family_places.iter().map(|p| p.local)).collect();
+    let derived_from = |p: &PlaceId, read: Location| -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        let stops: BTreeSet<Local> = places.iter().copied().filter(|&l| l != p.local).collect();
+        if let Some(slot) = mir_place(tcx, body, p) {
+            for v in &flow.flow.value(slot, read, crate::facts::flow::Stop::At(&stops)).alternatives { origin_locals(&v.origin, &mut out); }
+        }
+        out
+    };
+    let mut flowed_reads: Vec<(PlaceId, Location, BTreeSet<usize>)> = holders.iter()
+        .filter(|g| !g.rewritten && (g.live || g.proven))
+        .filter_map(|g| g.last_at.map(|read| (g.place.id(), read, derived_from(&g.place.id(), read)))).collect();
+    for p in family_places {
+        if flowed_reads.iter().any(|(q, ..)| q == p) { continue; }
+        let slot = EndPlace { local: p.local.index(), projection: p.projection.clone(), name: String::new(), phrase: None };
+        if let Some(read) = last_read(tcx, body, &slot, at, runs) { flowed_reads.push((p.clone(), read, derived_from(p, read))); }
+    }
+    let mut why = end_why(tcx, body, ev, row, &reason, &holders, &flowed_reads, info.region_holder.as_ref().and_then(|place| info.place_wording(place)), written_call.as_deref().or(call_return.as_deref()), operator,
         borrowed_place(tcx, body, bwf, info));
     // (mf7: an end at a MIR `Drop` of a holder, or of the value a holder is
     // part of: the drop is why, not the holder's last read. Its drop fact
@@ -1323,6 +1361,16 @@ pub(super) fn resolve<'tcx>(
         reserved_only: reserved_only(body, info, ev.occurrence.at) })
 }
 
+/// txfix6 item 1: the locals a traced value comes from: a place's, or a
+/// borrow's referent's (`&mut *a` comes from a).
+fn origin_locals(origin: &crate::facts::flow::Origin<'_>, out: &mut BTreeSet<usize>) {
+    match origin {
+        crate::facts::flow::Origin::Place(p) | crate::facts::flow::Origin::Temporary(p) => { out.insert(p.local.index()); }
+        crate::facts::flow::Origin::Borrow { referent, .. } => origin_locals(referent, out),
+        _ => {}
+    }
+}
+
 /// nfix1 (F3): whether the signature makes the caller keep the loan a
 /// reference parameter (`param`) holds while it uses the function's result:
 /// some region of the return type that the parameter's own region outlives,
@@ -1354,7 +1402,7 @@ fn caller_loan_tied_to_result<'tcx>(bwf: &BodyWithBorrowckFacts<'tcx>, param: Op
 /// holder the facts name by its last read.
 #[expect(clippy::too_many_arguments, reason = "the resolved end's parts")]
 fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reason: &EndReason,
-    holders: &[EndHolder], region: Option<&str>, call: Option<&str>, operator: Option<String>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
+    holders: &[EndHolder], flowed_reads: &[(PlaceId, Location, BTreeSet<usize>)], region: Option<&str>, call: Option<&str>, operator: Option<String>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
     let at = ev.occurrence.at;
     // (fubatch1 item 1: a holder given another value through a reference
     // keeps the loan by its lifetime: D2's region, where the facts name
@@ -1366,6 +1414,25 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
     // (On a `for` loop's `None` edge, the iterator that holds the loan has
     // run out: that is why its use ends, after its last read.)
     let exhausted = ev.occurrence.successor.is_some_and(|to| crate::facts::iterator_exhaustion(tcx, body, to).is_some());
+    // (txfix6 item 1: a holder's last read is the borrow's last use only
+    // where no other place the borrow flowed into reads it later on the
+    // path: `let mut cur = list;` copies the reference, and `match cur`
+    // uses the borrow after list's last read; a reborrow `&mut *a` held by
+    // r is used after a's last read. Its last use would be false. Later
+    // by MIR order within one pass of every loop.)
+    // (Only a place whose value there comes from h's, directly or through
+    // another such place: `best = &list[0]` read in `*other > *best`
+    // doesn't use other's borrow.)
+    let later = |h_at: Location, g_at: Location| super::reaches_in_pass(body, h_at, g_at) && !super::reaches_in_pass(body, g_at, h_at);
+    let used_later = |h: &EndHolder| h.last_at.is_some_and(|h_at| {
+        let mut derived = BTreeSet::from([h.place.local]);
+        loop {
+            let before = derived.len();
+            for (p, _, from) in flowed_reads { if from.iter().any(|l| derived.contains(l)) { derived.insert(p.local.index()); } }
+            if derived.len() == before { break; }
+        }
+        flowed_reads.iter().any(|(p, g_at, from)| *p != h.place.id() && from.iter().any(|l| derived.contains(l)) && later(h_at, *g_at))
+    });
     // (A holder given another value, `rewritten`, keeps the loan by its
     // lifetime, the Region reason above: it doesn't use this borrow.)
     for h in holders.iter().filter(|h| !h.rewritten && (h.live || h.proven || h.last_use.is_some() || h.unused_store)) {
@@ -1374,6 +1441,7 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
         if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); continue; }
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
+            Some(line) if line != row && used_later(h) => {}
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
             Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
             Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),
