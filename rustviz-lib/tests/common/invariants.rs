@@ -100,6 +100,14 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("repeated_field_loan_1888", "heads-or-logos-overlap", 1966),
     ("scope_drop_review", "line-ends-nowhere", 1966),
     ("scrutinee_temp_split_1386", "line-after-column-ends", 1966),
+    // geo7core: the `Err(_) => break` drop of the scrutinee temporary at L111
+    // is now named `exit_path_drop` (the exit wording reads the cell table:
+    // on the `Ok` path the temporary is still held until the pass's end, so
+    // this drop is one path's). Its tooltip is unchanged and true, but the
+    // temporary's single lane ends on it, so the checker sees a column end
+    // with no scope end of its own. The `Ok` path's lane past L111 is the
+    // missing piece: cause C, #2029 (geo7's per-arm temporary lanes).
+    ("scrutinee_temp_split_1386", "column-ends-without-scope-end", 2029),
 ];
 
 /// Former replay diagnostic cases. Run the table boundary invariant on

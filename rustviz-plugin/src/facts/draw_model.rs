@@ -5996,6 +5996,10 @@ pub(crate) struct BodyModel {
     /// leave (`LoopSpan::ends`: every `while` and `for`, a `loop` with a
     /// `break`).
     pub loop_ends: BTreeSet<usize>,
+    /// geo7core: the rows of every loop's head and closing brace, for the
+    /// cell table's consistency check (`cells::CheckContext`).
+    #[serde(skip)]
+    pub loop_rows: BTreeSet<usize>,
     /// S8 (CR50): execution order and CFG dominance/reachability for this body.
     #[serde(skip)]
     pub exec_order: exec::ExecOrder,
@@ -12430,6 +12434,7 @@ impl BodyModel {
             tied_only,
             places_by_locals, loop_heads,
             loop_ends: routes.loops.iter().filter(|lp| lp.ends).map(|lp| lp.end).collect(),
+            loop_rows: routes.loops.iter().flat_map(|lp| [lp.head, lp.end]).collect(),
             let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
             branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))
                 .fold(BTreeMap::new(), |mut acc, (k, loc)| {

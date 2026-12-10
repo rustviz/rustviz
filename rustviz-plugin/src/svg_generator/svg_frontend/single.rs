@@ -17731,6 +17731,16 @@ fn render_with(
             eprintln!("RV3_SINGLE_DUMP {} fn {fn_line} branches {:?} loops {:?} JSON {}", rap.name(), body.branches, body.loop_heads,
                 serde_json::to_string(place).unwrap_or_else(|e| format!("unserializable: {e}")));
         }
+        // geo7core: the place's cell table against its lanes (contract
+        // mode: the corpus check `corpus_cells_consistent_with_lanes`).
+        if rctx.contract.enabled() {
+            use crate::facts::draw_model::cells;
+            let drop_rows: BTreeSet<usize> = place.boundaries.iter().filter(|b| b.effects.contains(&Fx::Drop)
+                && (b.drops.is_empty() || b.drops.iter().any(|d| d.how != DropHow::NothingToDrop))).map(|b| b.row).collect();
+            let cx = cells::CheckContext { temporary: vd.synthetic_places.contains_key(&hash), loop_rows: &body.model.loop_rows, drop_rows: &drop_rows };
+            let found = cells::consistency(&place.cells, &place.plan, &cx);
+            rctx.contract.push_cells(cells::CellReport::new(body.model.function.clone(), rap.name().clone(), &place.cells, found));
+        }
         let typed = typed_rap(rap, &vd.state_table, body, Some(place));
         let rap = &typed;
         let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), cols: &body_cols, stated_cleanup: &stated_cleanup, stated_staged: &stated_staged, part: Default::default() };

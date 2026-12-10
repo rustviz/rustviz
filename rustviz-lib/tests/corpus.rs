@@ -38894,6 +38894,112 @@ fn corpus_teaching_contract_coverage() {
         out.join("contract-coverage.jsonl").display(), worse.join("\n"));
 }
 
+fn cells_baseline_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/cell_consistency_single.tsv")
+}
+
+/// geo7core: today's lanes against the drawing model's per-path cell table
+/// (`facts/draw_model/cells.rs`). For every place each fixture draws, the
+/// plugin builds the place's `(row, path)` cells from MIR (every exit a path
+/// of its own) and lists where its lanes disagree (`cells::consistency`):
+/// an exit's end drawn on a lane that goes on past it, or on no stroke; a
+/// cell with a value in use on a row its lane has no stroke at; a stroke on
+/// a row no path drawn on it holds a value at. Those disagreements are
+/// geo7's drawing work, listed in `tests/cell_consistency_single.tsv`: the
+/// test fails on one not listed (a lane that newly disagrees with what runs)
+/// and on a listed one that is gone (delete its line, or rewrite the file
+/// with `RV_WRITE_CELLS_BASELINE=1`). Writes the inventory (places, paths,
+/// cells, disagreements by kind and cause) to
+/// `$CARGO_TARGET_TMPDIR/cell-consistency-summary.txt`.
+#[test]
+fn corpus_cells_consistent_with_lanes() {
+    let mut names = property_snippets();
+    let issues = corpus_dir().join("rv3_issues");
+    for entry in fs::read_dir(&issues).unwrap_or_else(|e| panic!("read {:?}: {}", issues, e)) {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            names.push(format!("rv3_issues/{}", path.file_stem().unwrap().to_str().unwrap()));
+        }
+    }
+    if let Ok(only) = env::var("RV_INVARIANTS_ONLY") {
+        let prefixes: Vec<&str> = only.split(',').filter(|p| !p.is_empty()).collect();
+        names.retain(|n| prefixes.iter().any(|p| n.starts_with(p)));
+    }
+    names.sort();
+    names.dedup();
+    prerender(names.iter().map(|n| n.as_str()));
+    // Per fixture: its disagreement lines and its inventory (places, paths,
+    // exit paths, cells, live cells).
+    let per_fixture = par_map(&names, |name| {
+        let rv = render_cell(name)?;
+        let Some(reports) = rv.facts().map(|f| &f["contract"]["cells"]).and_then(|c| c.as_array()) else {
+            return Err(format!("{name}: the plugin gave no cell reports (RV3_CONTRACT)"));
+        };
+        let mut lines = BTreeSet::new();
+        let mut inventory = [0usize; 5];
+        for r in reports {
+            let (function, place) = (r["function"].as_str().unwrap_or(""), r["place"].as_str().unwrap_or(""));
+            inventory[0] += 1;
+            for (i, key) in ["paths", "exit_paths", "cells", "live_cells"].iter().enumerate() {
+                inventory[i + 1] += r[*key].as_u64().unwrap_or(0) as usize;
+            }
+            for d in r["disagreements"].as_array().into_iter().flatten() {
+                lines.insert(format!("{name}\t{function}\t{place}\t{}\t{}\t{}\t{}\t{}", d["kind"].as_str().unwrap_or(""),
+                    d["cause"].as_str().unwrap_or(""), d["row"], d["path"].as_str().unwrap_or(""), d["lane"].as_str().unwrap_or("")));
+            }
+        }
+        Ok((lines, inventory))
+    });
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    let mut totals = [0usize; 5];
+    let mut failed = Vec::new();
+    for result in per_fixture {
+        match result {
+            Ok((lines, inventory)) => {
+                found.extend(lines);
+                for (t, n) in totals.iter_mut().zip(inventory) { *t += n; }
+            }
+            Err(e) => failed.push(e),
+        }
+    }
+    let mut by_class: BTreeMap<(String, String), (usize, BTreeSet<String>)> = BTreeMap::new();
+    for line in &found {
+        let f: Vec<&str> = line.split('\t').collect();
+        let entry = by_class.entry((f[3].to_owned(), f[4].to_owned())).or_default();
+        entry.0 += 1;
+        entry.1.insert(f[0].to_owned());
+    }
+    let mut summary = format!("cell table: {} fixtures, {} places, {} paths ({} exit paths), {} cells ({} with a value in use)\n\
+        disagreements with today's lanes: {} in {} fixtures\n# kind\tcause\tcount\tfixtures\n",
+        names.len(), totals[0], totals[1], totals[2], totals[3], totals[4], found.len(),
+        found.iter().map(|l| l.split('\t').next().unwrap_or("")).collect::<BTreeSet<_>>().len());
+    for ((kind, cause), (n, fixtures)) in &by_class { summary.push_str(&format!("{kind}\t{cause}\t{n}\t{}\n", fixtures.len())); }
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    fs::write(out.join("cell-consistency-summary.txt"), &summary).unwrap();
+    eprintln!("{summary}");
+    assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
+    let checked: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+    let text = fs::read_to_string(cells_baseline_path()).unwrap_or_default();
+    let mut baseline: BTreeSet<String> = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(str::to_owned).collect();
+    if env::var("RV_WRITE_CELLS_BASELINE").is_ok_and(|v| v == "1") {
+        baseline.retain(|l| !checked.contains(l.split('\t').next().unwrap_or("")));
+        baseline.extend(found);
+        let mut text = String::from("# fixture\tfunction\tplace\tkind\tcause\trow\tpath\tlane (corpus_cells_consistent_with_lanes: \
+            where today's lanes disagree with the cell table; geo7's drawing work)\n");
+        for l in &baseline { text.push_str(l); text.push('\n'); }
+        fs::write(cells_baseline_path(), text).unwrap();
+        return;
+    }
+    baseline.retain(|l| checked.contains(l.split('\t').next().unwrap_or("")));
+    let new: Vec<&String> = found.difference(&baseline).collect();
+    let gone: Vec<&String> = baseline.difference(&found).collect();
+    assert!(new.is_empty() && gone.is_empty(),
+        "lanes vs cell table differ from tests/cell_consistency_single.tsv (rewrite it with RV_WRITE_CELLS_BASELINE=1 \
+         once each change is explained). NEW (a lane that newly disagrees with the cells):\n{}\nGONE (fixed: delete the line):\n{}",
+        new.iter().take(60).map(|s| s.as_str()).collect::<Vec<_>>().join("\n"),
+        gone.iter().take(60).map(|s| s.as_str()).collect::<Vec<_>>().join("\n"));
+}
+
 #[test]
 fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
     // Rustc moves s into id at L9 and ends r's mutable loan at the
@@ -68352,7 +68458,12 @@ fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
         // `return if b { s } else { t };` is the function's only way out.
         ("return_if_value", "s@L6:dot:", "exits_only"),
         // An irrefutable `if let t = s { return t.len(); }` in a loop body.
-        ("inline_exit_nested_1013", "s@L64:dot:", "exits_only"),
+        // (geo7core: the exit wording reads the cell table, where no path
+        // that runs goes on past the `return` (the code after the `if let`
+        // never runs): s's scope ends there on every path that runs, an
+        // ordinary scope end, no longer the exit-only end the checked-only
+        // path's lane made it.)
+        ("inline_exit_nested_1013", "s@L64:dot:", "owner_go_out_of_scope"),
         // (Migrated, D39, cx-rv3-lf1: as p.0 above, the `break` row's drop.)
         ("or_pattern_while_let_different_places", "x@L5:dot:", "owner_go_out_of_scope"),
     ] {

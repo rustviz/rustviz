@@ -409,6 +409,9 @@ pub(crate) struct Output {
     /// arrow's on a call's icon), by `k=<handle kind>@<mark kind>`: no
     /// record is built for them.
     pub handles_elsewhere: BTreeMap<String, usize>,
+    /// geo7core: each drawn place's cell-table inventory and where today's
+    /// lanes disagree with it (`cells::consistency`).
+    pub cells: Vec<crate::facts::draw_model::cells::CellReport>,
 }
 
 /// D58.4: a statement recorded as omitted: what `NoHome` records, its
@@ -486,6 +489,11 @@ impl ContractState {
 pub(crate) fn enabled(&self) -> bool {
     !self.suppressed
         && std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
+}
+
+/// geo7core: one drawn place's cell report (contract mode only).
+pub(crate) fn push_cells(&mut self, report: crate::facts::draw_model::cells::CellReport) {
+    if self.enabled() { self.out.cells.push(report); }
 }
 
 pub(crate) fn replace_suppressed(&mut self, value: bool) -> bool {
