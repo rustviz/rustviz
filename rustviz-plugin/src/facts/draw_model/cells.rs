@@ -274,12 +274,28 @@ pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize)
     for path in cells.paths().into_iter().filter(|p| p.exit.is_none()) {
         let Some((arm, enclosing)) = path.route.0.split_last() else { continue };
         let own: Vec<(usize, &Cell)> = cells.cells.range((path.clone(), 0)..=(path.clone(), usize::MAX)).map(|((_, r), c)| (*r, c)).collect();
+        let compatible = |q: &PathKey| enclosing.iter().all(|(b, i)| !q.route.0.iter().any(|(qb, qi)| qb == b && qi != i));
+        // (geo7d, tag K: or a path whose first cell ends the value it enters
+        // with, `if let Some(a) = x && c`'s `else` when `c` doesn't touch a:
+        // the binding is made on the edge into the test of `c`, which the
+        // cells route on the arm that goes on, so the row it is held from is
+        // that sibling's last row holding it before the end.)
+        let sibling_held = || {
+            let &(r1, c1) = own.first()?;
+            if !(c1.runs && c1.ends()) { return None; }
+            let sibling = |q: &PathKey| q.exit.is_none() && compatible(q)
+                && q.route.0.iter().any(|(qb, qi)| *qb == arm.0 && *qi != arm.1);
+            // (`plan_branches` takes it only where that row is the branch's
+            // fork, `edge_arm`.)
+            let r0 = cells.cells.iter().filter(|((q, r), c)| *r < r1 && sibling(q) && c.runs && c.after.as_ref().is_some_and(super::live_value))
+                .map(|((_, r), _)| *r).max()?;
+            Some((r0, r1))
+        };
         let Some((held, end)) = own.windows(2).find_map(|w| {
             let ((r0, c0), (r1, c1)) = (w[0], w[1]);
             (c0.runs && c1.runs && c0.after.as_ref().is_some_and(super::live_value)
                 && c1.before.as_ref().is_none_or(super::live_value) && !c1.after.as_ref().is_some_and(Permission::has_value)).then_some((r0, r1))
-        }) else { continue };
-        let compatible = |q: &PathKey| enclosing.iter().all(|(b, i)| !q.route.0.iter().any(|(qb, qi)| qb == b && qi != i));
+        }).or_else(sibling_held) else { continue };
         let other = |q: &PathKey| q.exit.is_none() && !q.route.0.contains(arm) && compatible(q);
         let goes_on = cells.cells.iter().any(|((q, r), c)| *r > held && c.runs && c.live() && other(q));
         // (Not where a sibling path reaches the end's row holding the value:

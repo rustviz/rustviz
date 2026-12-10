@@ -13955,7 +13955,14 @@ impl BodyModel {
             let keys: Vec<BranchId> = plan_branches.iter().filter(|(_, b)| b.divides() && b.join.is_none()).map(|(k, _)| k.clone()).collect();
             for key in keys {
                 let pb = &plan_branches[&key];
-                let Some(lp) = routes.loops.iter().find(|lp| lp.ends && Some(lp.head) == pb.fork).copied() else { continue };
+                // (geo7d, tag M: also a branch in a loop's body every arm of
+                // which breaks out of that loop, `if c { drop(t); break; }
+                // else { …; break; }`: its arms meet where the loop's exits
+                // do, the loop's closing brace, in the state they bring.)
+                let target = pb.arms.first().and_then(|a| a.breaks_to).filter(|t| pb.arms.len() > 1 && pb.arms.iter().all(|a| a.breaks_to == Some(*t)));
+                let Some(lp) = routes.loops.iter().find(|lp| lp.ends && Some(lp.head) == pb.fork)
+                    .or_else(|| target.and_then(|t| routes.loops.iter().filter(|lp| lp.ends && lp.end == t && pb.fork.is_some_and(|f| lp.head <= f && f < lp.end))
+                        .min_by_key(|lp| lp.end - lp.head))).copied() else { continue };
                 let parent = pb.parent.clone();
                 // (The state the parent leg goes on with past the loop, and
                 // each rejoining arm's last state in the loop.)

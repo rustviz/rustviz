@@ -19967,6 +19967,9 @@ fn render_with(
         }
         for (lane, &row) in &exits_at {
             if at.contains_key(&(lane.clone(), row)) { continue; }
+            // (geo7d: not where the arm's line goes on from the exit, a
+            // `break`'s path to the loop's end where the exits meet, geoM.)
+            if drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, q)| p == row && q > row)) { continue; }
             if !bare_exits.contains(lane) && !drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(_, q)| q == row)) { continue; }
             let Some((r, y)) = y_of(row) else { continue };
             let y = anchors.on_lane(lane, y);
