@@ -1034,6 +1034,18 @@ pub(crate) fn event_dot_reserved_lend<'a>(my_name: &str, pointer: &str, by: impl
 /// given a new reference before the call starts (`q = &mut b` inside
 /// `q.push({ q = &mut b; q.len() })`): borrowck stops checking the
 /// reservation against the reference (`by`: the call, styled).
+/// fubatch3 item 3: a two-phase borrow's reservation that ends on a path
+/// where the call that would take it never runs (`out.push(a.parse()?)`'s
+/// early return): no borrow started there. `target` and `by` are HTML;
+/// `kind` is " mutable" (with its leading space) or empty.
+pub fn reservation_ends(target: &str, by: Option<&str>, kind: &str) -> [String; 2] {
+    let first = match by {
+        Some(by) => format!("The reservation of {target} for {by}'s{kind} borrow ends: {by} is never called on this path, so that borrow never starts."),
+        None => format!("The reservation of {target} for a{kind} borrow ends: the borrow never starts on this path."),
+    };
+    [first, "The reservation no longer restricts access.".to_owned()]
+}
+
 pub fn event_dot_reserved_repoint_end(ref_name: &str, pointer: &str, by: Option<&str>, holds_value: bool) -> String {
     let r = styled_name_html(ref_name);
     let ptr = styled_name_html(pointer);

@@ -32578,7 +32578,26 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["out is returned to the caller."],
         must_not_contain: &["On the If path: out is returned"],
     },
-
+    // fubatch3 item 3: on a `?`'s (or a `return`'s) early exit from a call's
+    // argument, the call's two-phase `&mut` was only reserved (MIR `both`:
+    // bb1 `_5 = &mut _3`, the Break arm bb6 returns; push's call, the
+    // activation, is in bb5 only). No borrow started; push took none.
+    TooltipExpect {
+        name: "fub3_reserved_end",
+        must_contain: &[
+            "On the early-return `?` at L7 path, the reservation of out for push's mutable borrow ends: push is never called on this path, so that borrow never starts.",
+            "On the early-return `?` at L8 path, the reservation of out for push's mutable borrow ends: push is never called on this path, so that borrow never starts.",
+            "On the early-return `?` at L15 path, the reservation of nums for push's mutable borrow ends: push is never called on this path, so that borrow never starts.",
+            "On the None path: The reservation of v for push's mutable borrow ends: push is never called on this path, so that borrow never starts.",
+        ],
+        must_not_contain: &["this was the borrow push took", "the mutable borrow of out ends", "the mutable borrow of nums ends",
+            "On the None path: This is the end of the borrow push took", "On the None path: v's resource is no longer mutably borrowed"],
+    },
+    TooltipExpect {
+        name: "vfix1_closure_two_questions",
+        must_contain: &["On the early-return `?` at L4 path, the reservation of out for push's mutable borrow ends: push is never called on this path, so that borrow never starts."],
+        must_not_contain: &["this was the borrow push took", "the mutable borrow of out ends"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

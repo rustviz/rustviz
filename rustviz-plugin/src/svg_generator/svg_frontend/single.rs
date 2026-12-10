@@ -15212,6 +15212,17 @@ impl<'a> Ctx<'a> {
                             // (What the reservation went through, `*r` for `(**r).push(..)`.)
                             let pointer = self.deeper_through([end.loan]).unwrap_or_else(|| name.clone());
                             push_end_plain(&mut end_lines, hm::event_dot_reserved_repoint_end(name, &pointer, by.as_deref(), value));
+                        } else if lender_side && end.reason == EndReason::LoanEnds && end.reserved_only {
+                            // (fubatch3 item 3: a two-phase loan ending on a path
+                            // its call never reaches, `v.push(match o { None =>
+                            // return …, … })`: only its reservation ends; no
+                            // borrow started, and that call took none.)
+                            events.push("mutable_reacquire");
+                            let by = protocol_construct(self.body, end.loan).map(|c| with_code_spans(&c))
+                                .or_else(|| info.and_then(|i| i.to_call.as_deref()).map(|c| styled_name_html(c.trim_end_matches("()"))));
+                            let kind_word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
+                            let [first, second] = hm::reservation_ends(&n, by.as_deref(), &kind_word);
+                            push_end_plain(&mut end_lines, format!("{first} {second}"));
                         } else if lender_side && end.reason == EndReason::LoanEnds {
                             // (agg3, OR-PAT-UNREACHABLE-LEND: a loan made only on a
                             // path that never runs but that the borrow checker
@@ -18648,10 +18659,22 @@ fn render_with(
             let main_kind = if named.is_none() && info.and_then(crate::svg_generator::hover_messages::loan_kind_word).is_some() {
                 StmtKind::LoanNoLongerRestricts { place: strip_html_spans(&target), mutable: info.is_some_and(|i| i.kind.is_exclusive()) }
             } else { StmtKind::Plain };
-            let main_clauses = vec![
-                Clause::new(format!("{whose}{kind} borrow of {target} ends, so that loan no longer restricts access.")),
-                Clause::new("Ending the borrow does not move the borrowed data."),
-            ];
+            // (fubatch3 item 3: a two-phase borrow that ends on a path its
+            // call never reaches, `out.push(a.parse()?)`'s early return, was
+            // only reserved there: no borrow started, and that call took
+            // none. Its reservation is what ends.)
+            let reserved = !note.ends.is_empty() && note.ends.iter().all(|&i| body.model.ends[i].reserved_only);
+            let reserving_call = reserved.then(|| vd.state_table.loan(body.function, *loan).and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()))
+                .or_else(|| loan_call(body, *loan)).filter(|c| !c.starts_with("closure "))
+                .map(|call| protocol_construct(body, *loan).map_or_else(|| styled_name_html(&call), |c| with_code_spans(&c)))).flatten();
+            let main_kind = if reserved { StmtKind::Plain } else { main_kind };
+            let main_clauses = match reserved {
+                true => crate::svg_generator::hover_messages::reservation_ends(&target, reserving_call.as_deref(), &kind).into_iter().map(Clause::new).collect(),
+                false => vec![
+                    Clause::new(format!("{whose}{kind} borrow of {target} ends, so that loan no longer restricts access.")),
+                    Clause::new("Ending the borrow does not move the borrowed data."),
+                ],
+            };
             // R1 (lfD): an end another mark of this place states, by its
             // effect (the same MIR edge, so the same path; a `for` loop's
             // exit row for its `None` edge), gets no second mark; nor, for
@@ -18712,7 +18735,7 @@ fn render_with(
                         let who = held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
                         let (text, meta) = apply_cond(format!("{who} held this borrow."), StmtKind::Plain);
                         entry.add_line_meta(text, None, meta);
-                    } else if end.holders.is_empty() {
+                    } else if end.holders.is_empty() && !end.reserved_only {
                         // (A loan a call took, `b.len()`: that call's, D52's
                         // construct for a desugared one.)
                         let call = vd.state_table.loan(body.function, end.loan).and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()))

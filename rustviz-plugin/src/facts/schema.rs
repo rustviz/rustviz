@@ -1174,6 +1174,10 @@ pub struct LoanInfo {
     /// there; the call still gets the reference reserved before it.
     #[serde(skip)]
     pub(crate) reserved_repoint: Option<Location>,
+    /// fubatch3 item 3: where a two-phase borrow is activated (rustc's
+    /// `TwoPhaseActivation::ActivatedAt`): the call that takes it.
+    #[serde(skip)]
+    pub(crate) activation: Option<Location>,
     /// CR13: the borrowed place is reached through a raw pointer's
     /// dereference (`&*p`): borrowck tracks no conflict with the pointer.
     #[serde(skip)]

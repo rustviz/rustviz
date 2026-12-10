@@ -1641,6 +1641,7 @@ mod tests {
                 two_phase: false,
                 reserved_uses: None,
                 reserved_repoint: None,
+                activation: None,
                 through_raw: false,
                 to_raw_ptr: false,
                 through: None,
