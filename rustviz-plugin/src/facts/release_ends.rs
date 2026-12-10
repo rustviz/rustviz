@@ -686,6 +686,34 @@ pub(crate) struct EndOccurrence {
     /// borrow ended.
     #[serde(skip)]
     pub unblocked_exit: Option<usize>,
+    /// fubatch3 item 3: a two-phase borrow that ends here only reserved,
+    /// on a path its activation (the call that takes it) never reaches:
+    /// `out.push(a.parse()?)`'s early return. No borrow started there.
+    pub reserved_only: bool,
+}
+
+/// fubatch3 item 3: whether a two-phase loan's end at `at` is on a path that
+/// never activated it: no path from its activation (the call that takes the
+/// reference, MIR's `TwoPhaseActivation::ActivatedAt`) reaches `at` without
+/// first passing its issue, where it is reserved anew (a loop's next pass).
+pub(crate) fn reserved_only(body: &Body<'_>, info: &crate::facts::schema::LoanInfo, at: Location) -> bool {
+    let (true, Some(act), Some(issue)) = (info.two_phase, info.activation, info.issue) else { return false };
+    if act == at { return false; }
+    // (Later in the activation's own block, unless reserved anew between.)
+    if act.block == at.block && act.statement_index < at.statement_index
+        && !(issue.block == at.block && act.statement_index < issue.statement_index && issue.statement_index <= at.statement_index) {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<_> = body.basic_blocks[act.block].terminator().successors().collect();
+    while let Some(bb) = work.pop() {
+        if !seen.insert(bb) { continue; }
+        let reissued_before = |index: usize| issue.block == bb && issue.statement_index < index;
+        if bb == at.block && !reissued_before(at.statement_index) { return false; }
+        if issue.block == bb { continue; }
+        work.extend(body.basic_blocks[bb].terminator().successors());
+    }
+    true
 }
 
 /// R2 (lfD): the early `return` (its index in `exits`) `end` is on the
@@ -1291,7 +1319,8 @@ pub(super) fn resolve<'tcx>(
         fieldless: ev.fieldless_operand.clone(), call_return: written_call.or(call_return),
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
-        sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None })
+        sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
+        reserved_only: reserved_only(body, info, ev.occurrence.at) })
 }
 
 /// nfix1 (F3): whether the signature makes the caller keep the loan a

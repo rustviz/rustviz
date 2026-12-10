@@ -3361,6 +3361,7 @@ pub fn body_facts<'tcx>(
             two_phase,
             reserved_uses: None,
             reserved_repoint: None,
+            activation: None,
             through_raw: through_raw_pointer(tcx, body, bp),
             to_raw_ptr,
             through: cx.names.through(tcx, body, bp),
@@ -3482,6 +3483,7 @@ pub fn body_facts<'tcx>(
             two_phase: false,
             reserved_uses: None,
             reserved_repoint: None,
+            activation: None,
             through_raw: u.place.is_some_and(|bp| through_raw_pointer(tcx, body, bp)),
             to_raw_ptr,
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
@@ -3506,6 +3508,7 @@ pub fn body_facts<'tcx>(
     // CR12: where a two-phase borrow's place is used while the borrow is
     // only reserved (after its issue, before its activation).
     reserved_uses(body, &activation, &reserved_places, &mut loans);
+    for l in loans.iter_mut() { l.activation = activation.get(&l.loan).copied(); }
     // The variable holding the loan (`h` for `h.r`): the one a column's
     // segment names. `LoanInfo::holders` keeps the field.
     let primary_holder = |l: &LoanInfo| {

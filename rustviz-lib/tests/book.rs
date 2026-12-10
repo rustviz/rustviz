@@ -403,7 +403,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "black is initialized with a Color value"
             "Copy from black.0 to r",
-            "println! borrows black.2 for formatting through an implicit shared reference, so black.2 isn't moved",
+            "println! borrows black.2 for formatting through an implicit shared reference",
             "black goes out of scope",
         ],
         // #873: `Color(0, 0, 0)` builds a new value; the constructor is
@@ -1687,7 +1687,7 @@ const BOOK: &[Snippet] = &[
             "Copy from tup.0 to x",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "z is initialized with a copy of tup.2"
             "Copy from tup.0 to five_hundred",
-            "println! borrows five_hundred for formatting through an implicit shared reference, so five_hundred isn't moved",
+            "println! borrows five_hundred for formatting through an implicit shared reference",
         ],
         ..E
     },
@@ -1857,7 +1857,7 @@ const BOOK: &[Snippet] = &[
             "self is a mutable borrow from the caller",
             "L13 c.n is mutably borrowed along with c by reset, which may change c.n; the borrow ends here",
             "c is passed to reset by mutable reference (as self, implicitly borrowed). reset may read or write it",
-            "println! borrows c.n for formatting through an implicit shared reference, so c.n isn't moved",
+            "println! borrows c.n for formatting through an implicit shared reference",
         ],
         ..E
     },
@@ -1879,7 +1879,7 @@ const BOOK: &[Snippet] = &[
         id: "x04_tuple_field_simple",
         status: Missing,
         note: "was a crash at c2037dd. `let t = (1, 2)` and `let a = t.0` have no events (#189)",
-        must_contain: &["println! borrows a for formatting through an implicit shared reference, so a isn't moved"],
+        must_contain: &["println! borrows a for formatting through an implicit shared reference"],
         ..E
     },
     Snippet {
@@ -1936,7 +1936,9 @@ const BOOK: &[Snippet] = &[
             "L4 Copy from GREETING to g",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "L4 g is initialized with a copy of GREETING"
             // D39/D57: retired (Book pass list); the same sentence as L3 above, which has no column row of its own (D40.3): "L6 GREETING is a static: it lives for the whole program and is never dropped"
-            "println! borrows g for formatting through an implicit shared reference, so g isn't moved",
+            // (clfix1: g is a `&str`, Copy: "so g isn't moved" said nothing true
+            // a shared reference could do otherwise. Book wording change.)
+            "println! borrows g for formatting through an implicit shared reference",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.TRANSFER/REL.C3/REL.R1/REL.R2): "L5 g's borrow of what the static GREETING points to ends (it lives for the whole program)"
         ],
         must_not_contain: &[

@@ -57,6 +57,20 @@ pub(crate) const BRANCH_WEIGHT: i64 = 25;
 /// A conditional on a column: its arms.
 pub(crate) struct BranchTree {
     pub arms: Vec<ArmTree>,
+    /// geo7a2: an exit fork's lone stub (`cells::EXIT_FORK`), placed left
+    /// of the line it leaves, as a `?`'s is (a lone arm otherwise sits to
+    /// its right, where the line's return arrows go).
+    pub stub_left: bool,
+}
+
+impl BranchTree {
+    /// Each arm's centre, `branch_centers`, with a lone exit stub mirrored
+    /// to the left (`stub_left`).
+    fn centers(&self) -> Vec<i64> {
+        let mut centers = branch_centers(&self.arms);
+        if self.stub_left && centers.len() == 1 { centers[0] = -centers[0]; }
+        centers
+    }
 }
 
 /// One arm of a conditional: the conditionals nested in it, in the order
@@ -169,7 +183,7 @@ pub(crate) fn extent(branches: &[BranchTree]) -> (i64, i64) {
     let mut max_left: i64 = 0;
     let mut max_right: i64 = 0;
     for branch in branches {
-        let centers = branch_centers(&branch.arms);
+        let centers = branch.centers();
         for (i, center) in centers.iter().enumerate() {
             let (cl, cr) = extent(&branch.arms[i].nested);
             let left_leaf = -center + cl;
@@ -185,7 +199,7 @@ pub(crate) fn extent(branches: &[BranchTree]) -> (i64, i64) {
 /// `parent_x`. Every `BranchType` uses the same fanned-out layout (for
 /// two arms it is the old `if` layout).
 pub(crate) fn arm_xs(branch: &BranchTree, parent_x: i64) -> Vec<i64> {
-    branch_centers(&branch.arms).iter().map(|center| parent_x + center * BRANCH_WEIGHT).collect()
+    branch.centers().iter().map(|center| parent_x + center * BRANCH_WEIGHT).collect()
 }
 
 // ── Fork, join and event anchors ───────────────────────────────────
@@ -308,7 +322,7 @@ fn split_centerline_runs<'a>(segs: &'a [BranchSeg]) -> Vec<Vec<&'a BranchSeg>> {
 /// (e.g. diagonal leading meeting vertical body), plus a transparent
 /// hover polygon per segment.
 fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> (String, Vec<String>) {
-    let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable, column_ids } = *paint;
+    let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable, decorative, column_ids } = *paint;
     let mut svg = String::new();
 
     // Classify each segment up front so the bevel pass can
@@ -484,8 +498,33 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
         ));
     }
 
+    // (geo7a2: a decorative stub's lines carry no hover text nor contract
+    // handle, and it has no hover polygons: nothing to hover. They say
+    // they are an exit's stub, `data-rv-exit-stub`, for the checks.)
+    if decorative {
+        for l in &mut lines {
+            *l = strip_attr(&strip_attr(&l.replace(" tooltip-trigger\"", "\""), "data-tooltip-text"), "data-rv-mark")
+                .replace("style=\"", "style=\"pointer-events: none; ").replace("<line ", "<line data-rv-exit-stub=\"true\" ");
+        }
+        for p in &mut polys { p.clear(); }
+    }
     let stretches = lines.iter().zip(&polys).map(|(l, p)| format!("{}{}", l, p)).collect();
     (svg, stretches)
+}
+
+/// Every ` name="…"` attribute removed from `svg` (values are escaped: no
+/// `"` inside one).
+fn strip_attr(svg: &str, name: &str) -> String {
+    let needle = format!(" {name}=\"");
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(at) = rest.find(&needle) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + needle.len()..];
+        rest = after.find('"').map_or("", |end| &after[end + 1..]);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Half the height of the hover polygon over a stop bar (the bar's 3px
@@ -529,6 +568,12 @@ pub(crate) struct ArmPaint<'a> {
     pub stop_at: Option<(f64, f64)>,
     /// The arm never runs: every segment is dashed.
     pub unreachable: bool,
+    /// geo7a2 (D48): the arm is an exit's stub off a line that goes on
+    /// (`cells::EXIT_FORK`): its strokes are drawn with no hover text of
+    /// their own (the mark it ends at states what happens there, and the
+    /// line it leaves states what the place holds), no hover polygon and
+    /// no contract handle.
+    pub decorative: bool,
     /// Figure-local column serialization aliases (`RenderCtx::column_ids`).
     pub column_ids: &'a std::collections::BTreeMap<u64, String>,
 }
@@ -646,7 +691,7 @@ mod tests {
     use super::*;
 
     fn leaves(n: usize) -> Vec<BranchTree> {
-        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect() }]
+        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect(), stub_left: false }]
     }
 
     #[test]
@@ -668,7 +713,7 @@ mod tests {
         // around it): the outer arms clear its leaves by 2 units.
         let branches = vec![BranchTree { arms: vec![
             ArmTree::new(Vec::new()), ArmTree::new(leaves(2)), ArmTree::new(Vec::new()),
-        ] }];
+        ], stub_left: false }];
         assert_eq!(branch_centers(&branches[0].arms), vec![-3, 0, 3]);
         assert_eq!(extent(&branches), (3, 3));
     }

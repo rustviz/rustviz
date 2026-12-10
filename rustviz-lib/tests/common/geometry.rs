@@ -50,6 +50,9 @@ struct Seg {
     leg: String,
     imaginary: bool,
     claims_reference: bool,
+    /// geo7a2: an exit fork's stub (`data-rv-exit-stub`): the leg an exit's
+    /// path leaves its line by, on the exit's row, to the exit's mark.
+    exit_stub: bool,
     state: String,
     a: (f64, f64),
     b: (f64, f64),
@@ -420,7 +423,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 };
                 g.segs.push(Seg {
                     id, var: a("data-rv-var"), hash, main: true, arm_rows: None, sites: sites(n), rule: a("data-rv-rule"),
-                    leg: a("data-rv-leg"), imaginary: false, claims_reference,
+                    leg: a("data-rv-leg"), imaginary: false, claims_reference, exit_stub: false,
                     state: a("data-rv-state"), a: p, b: q,
                 });
             }
@@ -449,6 +452,8 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     leg: a("data-rv-leg"),
                     imaginary: n.parent().is_some_and(|g| g.attribute("data-rv-cause") == Some("imaginary")),
                     claims_reference,
+                    // (A lent stub is one line in its group: read its lines.)
+                    exit_stub: n.attribute("data-rv-exit-stub").is_some() || n.descendants().any(|c| c.attribute("data-rv-exit-stub").is_some()),
                     arm_rows: n.parent().and_then(|g| g.attribute("data-arm-rows")).map(str::to_owned),
                     state: a("data-rv-state"), a: (0.0, 0.0), b: (0.0, 0.0),
                 }, BTreeMap::new()));
@@ -703,6 +708,10 @@ impl Geo {
                     || self.stops.iter().any(|(hash, p)| same_column(hash) && near(end, *p))
                     || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
                         && (near(end, other.a) || near(end, other.b)))
+                    // (geo7a2: an exit's stub leaves its line from a point on
+                    // that line, a slant above the exit's row.)
+                    || s.exit_stub && self.segs.iter().any(|other| !std::ptr::eq(s, other) && !other.exit_stub && same_column(&other.hash)
+                        && along(end, other.a, other.b, TOL).is_some_and(|t| t >= -TOL && t <= len(other.a, other.b) + TOL))
                     // (rowplan: the invariants' convention, `check`'s
                     // line-ends-nowhere, d3c2472b: a struct's column stops
                     // on the row an event of a field or of the struct
@@ -826,6 +835,9 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
             let anchored = g.dots.iter().any(|d| d.hash == s.hash && near(end, (d.x, d.y)))
                 || col().any(|o| !std::ptr::eq(o, s) && (near(end, o.a) || near(end, o.b)))
                 || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
+                // (geo7a2: an exit's stub leaves the line it goes on from a
+                // point on that line, a slant above the exit's row.)
+                || (s.exit_stub && col().any(|o| !std::ptr::eq(o, s) && !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
                 // A struct's column stops on the row its field is moved out
                 // (and starts again where the field gets a value back): the
                 // event is on the field's dot.
@@ -855,8 +867,11 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
     // dot: the conditional's split or join. Without one the diamond starts
     // or ends in mid-line (#1371: a column mutably lent out across an
     // `if let` forked and joined with no dots).
+    // (geo7a2: not an exit's stub, which leaves the line it goes on on the
+    // exit's row and ends at the exit's own mark: that mark says where the
+    // path ends, and the line goes on undivided.)
     let mut forks: Vec<(String, (f64, f64))> = Vec::new();
-    for s in g.segs.iter().filter(|s| len(s.a, s.b) >= TOL) {
+    for s in g.segs.iter().filter(|s| len(s.a, s.b) >= TOL && !s.exit_stub) {
         for (end, other) in [(s.a, s.b), (s.b, s.a)] {
             let down = other.1 > end.1 + TOL;
             let up = other.1 < end.1 - TOL;
@@ -865,7 +880,7 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
             }
             let dir = |p: (f64, f64), q: (f64, f64)| { let l = len(p, q); ((q.0 - p.0) / l, (q.1 - p.1) / l) };
             let d1 = dir(end, other);
-            let splits = g.segs.iter().filter(|o| o.hash == s.hash && !std::ptr::eq(*o, s) && len(o.a, o.b) >= TOL)
+            let splits = g.segs.iter().filter(|o| o.hash == s.hash && !std::ptr::eq(*o, s) && len(o.a, o.b) >= TOL && !o.exit_stub)
                 .filter_map(|o| if near(end, o.a) { Some(o.b) } else if near(end, o.b) { Some(o.a) } else { None })
                 .any(|q| {
                     let same_side = if down { q.1 > end.1 + TOL } else { q.1 < end.1 - TOL };

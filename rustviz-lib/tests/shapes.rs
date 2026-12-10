@@ -193,7 +193,7 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     },
     ShapeExpect {
         name: "v13_s22_shadow_in_loop_call",
-        must_contain: &["println! borrows s₂ for formatting through an implicit shared reference, so s₂ isn't moved"],
+        must_contain: &["println! borrows s₂ for formatting through an implicit shared reference"],
         must_not_contain: &["println! borrows s for formatting", "so s isn't moved"],
     },
     ShapeExpect {
