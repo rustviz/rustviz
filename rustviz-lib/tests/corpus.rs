@@ -32652,6 +32652,28 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["As the panic unwinds on the 0 path, t's resource is dropped here"],
         must_not_contain: &["unwinds on the 0 path, t goes out of scope"],
     },
+    // geo7d item 3: `field`'s loop head (L99), where the first pass brings p
+    // whole and a later one brings it with p.name moved out (`drop(p.name)`
+    // at L104, MIR: `drop(move (_1.0))` on the body's way round). p.n is an
+    // i32 never moved, so p still owns it: never "p may have been moved …
+    // can't be used until it gets a new value", which the plain loop-head
+    // wording says.
+    TooltipExpect {
+        name: "loop_back_edge_move_992",
+        must_contain: &[
+            "The loop can come back here after part of p is moved out further down. p may be partially moved: p.name may have been moved out, so p can't be used as a whole.",
+        ],
+        must_not_contain: &["p may have been moved: the loop can come back here after p is moved further down"],
+    },
+    // geo7d item 5 (tag M): both arms of `owner_moved_before_break_join`'s
+    // `if` break out of the loop, one after `drop(text)` (L28), one holding
+    // text (L32); they meet at the loop's end, where text may have been
+    // moved, and its drop at L35 runs only under the drop flag.
+    TooltipExpect {
+        name: "break_join_boundaries_1966",
+        must_contain: &["The borrow checker can't prove that text holds a value here. This is where the paths that leave the loop meet"],
+        must_not_contain: &[],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

@@ -13960,6 +13960,7 @@ impl BodyModel {
                 // else { …; break; }`: its arms meet where the loop's exits
                 // do, the loop's closing brace, in the state they bring.)
                 let target = pb.arms.first().and_then(|a| a.breaks_to).filter(|t| pb.arms.len() > 1 && pb.arms.iter().all(|a| a.breaks_to == Some(*t)));
+                let at_head = routes.loops.iter().any(|lp| lp.ends && Some(lp.head) == pb.fork);
                 let Some(lp) = routes.loops.iter().find(|lp| lp.ends && Some(lp.head) == pb.fork)
                     .or_else(|| target.and_then(|t| routes.loops.iter().filter(|lp| lp.ends && lp.end == t && pb.fork.is_some_and(|f| lp.head <= f && f < lp.end))
                         .min_by_key(|lp| lp.end - lp.head))).copied() else { continue };
@@ -13967,6 +13968,12 @@ impl BodyModel {
                 // (The state the parent leg goes on with past the loop, and
                 // each rejoining arm's last state in the loop.)
                 let Some(after) = lane_points.get(&parent).and_then(|ps| ps.iter().find(|o| o.row >= lp.end)).cloned() else { continue };
+                // (For a branch in the body, only where what the place meets
+                // next past the loop is its own scope-end cleanup, on the
+                // closing row: a line that would otherwise start at its drop.
+                // Code past the loop that observes the place is drawn as it is.)
+                if !at_head && !boundaries.iter().filter(|b| b.leg == parent && b.row == after.row).all(|b| matches!(b.structure, "cleanup" | "fn_exit")
+                    && b.effects.iter().all(|e| matches!(e, EffectKind::Drop | EffectKind::ScopeEnd | EffectKind::StorageDead))) { continue; }
                 let mut incoming: Vec<Permission> = after.state.iter().cloned().collect();
                 let mut arms_upd: Vec<(usize, bool, Option<usize>)> = Vec::new();
                 for arm in &pb.arms {
@@ -13980,6 +13987,10 @@ impl BodyModel {
                     }
                 }
                 let Some(merged) = merge_permissions(&incoming.iter().map(|p| Permission { reference_live: None, ..p.clone() }).collect::<Vec<_>>()) else { continue };
+                // (geo7d, tag M: for a branch in the body, only a merge that
+                // may leave the place without its value; where every `break`
+                // brings it, the after-loop line already says so.)
+                if !at_head && merged.init != "maybe" { continue; }
                 if let Some(pb) = plan_branches.get_mut(&key) {
                     pb.join = Some(lp.end);
                     for (index, rejoins, latch) in arms_upd {
