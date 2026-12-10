@@ -5568,6 +5568,65 @@ pub(crate) fn lane_plan(
 /// site's. A site's cell is its state after (an observation's output, a
 /// join's snapshot), or before where it has no after (an entry); its
 /// contents are read at the site's own leg and row.
+/// geo7c: a value held to its scope's end past a join or a loop's end.
+/// The scope-end cleanup at the closing brace is observed on a leg whose
+/// previous observation is elsewhere (an arm's, a loop pass's, the join's
+/// on another leg), so the lane plan has no run into it: the line stopped
+/// at the join and the drop dot floated, though the place holds the value
+/// there (`if true { s5 = … }`, `x if false => drop(s)`: s held until `}`).
+/// Such a run is drawn from the last join or loop end before the cleanup
+/// where the lane holds the value (its stroke or its arms end there, or its
+/// cell leaves the value there) to the cleanup's row, in the state the
+/// cleanup's observation enters with, when the cell table agrees: a cell
+/// drawn on the lane holds a value in use entering the row, every cell
+/// drawn on the lane between holds one, and no stroke of the place is drawn
+/// between.
+fn scope_end_runs(lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBoundary], cells: &cells::PlaceCells,
+    branches: &BTreeMap<BranchId, PlaceBranch>, points: &BTreeMap<Leg, Vec<Observation>>) {
+    // (The rows of the place's scope-end cleanups: a drop, a scope end or a
+    // storage end, and nothing else.)
+    let ends: BTreeSet<usize> = boundaries.iter().filter(|b| matches!(b.structure, "cleanup" | "fn_exit") && !b.effects.is_empty()
+        && b.effects.iter().all(|e| matches!(e, EffectKind::Drop | EffectKind::ScopeEnd | EffectKind::StorageDead))).map(|b| b.row).collect();
+    let strokes: Vec<(usize, usize)> = lanes.values().flat_map(|l| l.spans.iter()).filter(|sp| sp.from < sp.to).map(|sp| (sp.from, sp.to)).collect();
+    let on_lane = |lane: &Leg, row: usize| -> Vec<&cells::Cell> { cells.cells.iter().filter(|((path, r), c)| *r == row && c.runs && path.exit.is_none()
+        && cells::drawn_lane_of(branches, &path.arms(), row) == *lane).map(|(_, c)| c).collect() };
+    let holds = |p: &Option<Permission>| p.as_ref().is_none_or(live_value);
+    // (The rows a join or a loop's end is drawn on.)
+    let joins: BTreeSet<usize> = boundaries.iter().filter(|b| matches!(b.structure, "join" | "loop_end")).map(|b| b.row).collect();
+    for (lane, l) in lanes.iter_mut() {
+        let mut added = Vec::new();
+        for &row in &ends {
+            // (Nothing on the lane reaches the row already.)
+            if l.spans.iter().any(|o| o.from < o.to && o.from <= row && row <= o.to) { continue; }
+            // (The last join or loop end before the row where the lane holds
+            // the value: a stroke of the lane ends there, a branch dividing
+            // the lane joins there, or a cell drawn on the lane leaves it in
+            // use there.)
+            let held_at = |f: usize| l.spans.iter().any(|o| o.from < o.to && o.to == f && live_value(&o.state))
+                || branches.values().any(|pb| pb.divides() && pb.lane.as_ref() == Some(lane) && (pb.join == Some(f) || pb.compiler_join == Some(f)))
+                || on_lane(lane, f).iter().any(|c| c.after.as_ref().is_some_and(live_value));
+            let Some(from) = joins.range(..row).next_back().copied().filter(|&f| held_at(f)) else { continue };
+            let prev_to = l.spans.iter().filter(|o| o.from < o.to && o.to <= from).max_by_key(|o| o.to).and_then(|o| o.sites.to);
+            let entering = on_lane(lane, row).iter().any(|c| c.before.as_ref().is_some_and(live_value));
+            let between = (from + 1..row).all(|r| on_lane(lane, r).iter().all(|c| holds(&c.before) && holds(&c.after)));
+            let clear = strokes.iter().all(|&(f, t)| t <= from || f >= row);
+            if !(entering && between && clear) { continue; }
+            // (The cleanup's observation on a leg drawn on the lane there,
+            // holding a value: the run's state and site.)
+            let Some((leg, obs)) = points.iter().flat_map(|(leg, ps)| ps.iter().map(move |o| (leg, o)))
+                .find(|(leg, o)| o.row == row && o.state.as_ref().is_some_and(live_value) && lane_of(branches, leg, row, true) == *lane) else { continue };
+            let Some(state) = obs.state.clone() else { continue };
+            added.push(LaneSpan { from, to: row, state, leg: leg.clone(), arrival: Arrival::Carried,
+                sites: SpanSites { from: prev_to, to: Some(obs.site), through: Vec::new(), rules: vec!["scope_end"] },
+                jump: false, row_sites: vec![(from, obs.site)], cells: Vec::new() });
+        }
+        if !added.is_empty() {
+            l.spans.extend(added);
+            l.spans.sort_by_key(|sp| (sp.from, sp.to));
+        }
+    }
+}
+
 pub(crate) fn span_cells(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>) {
     for lane in lanes.values_mut() {
         for span in &mut lane.spans {
@@ -14382,6 +14441,7 @@ impl BodyModel {
         }
         // cn2 F6: each span row's cell, from its run's first site.
         let mut lanes = lanes;
+        scope_end_runs(&mut lanes, &boundaries, &cells, &plan_branches, &lane_points);
         span_cells(arena, &mut lanes);
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
         PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, live_within, plan,

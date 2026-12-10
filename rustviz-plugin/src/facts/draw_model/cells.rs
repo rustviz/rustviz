@@ -321,7 +321,8 @@ pub(crate) struct Disagreement {
     /// branch whose join is drawn past the loop (#2021), `K` a value
     /// carried from a fork along an edge into an arm (a let-chain's failing
     /// part) with no stroke, `G` a value a failing guard makes before its
-    /// arm's first row, `U` a run of the
+    /// arm's first row, `M` a value that may be held entering the closing
+    /// row's drop with no stroke to it, `U` a run of the
     /// lane plan the renderer leaves undrawn (before its lane's first mark,
     /// after its last, or past a scope-end dot), `-` other.
     pub cause: &'static str,
@@ -423,7 +424,12 @@ pub(crate) fn consistency(cells: &PlaceCells, branches: &BTreeMap<BranchId, Plac
     };
     let base_cause = |path: &PathKey, row: usize| if cx.temporary { "C" } else if cx.loop_rows.contains(&row) { "B" }
         else if path.exit.is_some() || cells.exits.values().any(|e| e.row == row) { "A" } else if late_join(row) { "L" } else { "-" };
-    let cause = |path: &PathKey, row: usize| match base_cause(path, row) { "-" => edge_cause(path, row).unwrap_or("-"), c => c };
+    // (`M`: a value that may be held, entering the closing row's drop, with
+    // no stroke to it: the scope-end run `scope_end_runs` doesn't draw, a
+    // `break`'s path from an arm to the loop's end.)
+    let maybe_end = |path: &PathKey, row: usize| (row == cx.end_row
+        && cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.before.as_ref().is_some_and(|p| p.init == "maybe"))).then_some("M");
+    let cause = |path: &PathKey, row: usize| match base_cause(path, row) { "-" => edge_cause(path, row).or_else(|| maybe_end(path, row)).unwrap_or("-"), c => c };
     let mut out: BTreeSet<Disagreement> = BTreeSet::new();
     let mut accepted: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut push = |kind: &'static str, cause: &'static str, row: usize, path: &PathKey, lane: &Leg| {
