@@ -75005,3 +75005,16 @@ fn clfix1_lock_guard_borrow_ends_with_the_guard() {
             &[&format!("until {call} returns")]);
     }
 }
+
+/// clfix1 class 3: a closure that returns a captured reference returns
+/// that reference (MIR reborrows `*(_1.0)`), not a reference to the
+/// closure's copy of it: `move || p` with `p = &b` returns p's reference to b.
+#[test]
+fn clfix1_closure_returns_its_captured_reference() {
+    let svg = run_with_local_backend("rv3_issues/1691_move_and_named_closure").timeline_panel_string();
+    check_review_tip(&svg, "p@L6:dot:", &["it returns the closure's copy of p, a shared reference to b, to the caller"],
+        &["returns a shared reference to the closure's copy of p"]);
+    let svg = run_with_local_backend("rv3_issues/1701_move_ref_into_closure_arg").timeline_panel_string();
+    check_review_tip(&svg, "r@L4:dot:", &["it returns the reference the closure captured from r, a mutable reference to what r points to, to the caller"],
+        &["returns a mutable reference to the closure's captured r"]);
+}

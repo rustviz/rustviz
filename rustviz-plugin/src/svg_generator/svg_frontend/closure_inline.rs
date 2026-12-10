@@ -278,8 +278,19 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                         } else if holder == "<return>" {
                             // (A reference the closure returns, `|| &mut x`.)
                             let kind = match bk { FactBorrowKind::Mut => "a mutable", FactBorrowKind::Unique => "a unique", FactBorrowKind::Shared => "a shared" };
-                            let through = if by_value { format!("to {captured_value}") } else { format!("to {n}, made through the closure's captured reference,") };
-                            format!("When the closure body runs, it returns {kind} reference {through} to the caller")
+                            let target = field.and_then(|f| referents.get(&f).cloned().flatten()).unwrap_or_else(|| format!("what {n} points to"));
+                            if through_ref && by_value {
+                                // (clfix1 class 3: `move || p` with `p: &i32`
+                                // returns p's reference, not one to the closure's
+                                // copy: MIR reborrows `*(_1.0)`.)
+                                let from = if *copy { format!("the closure's copy of {n}") } else { format!("the reference the closure captured from {n}") };
+                                format!("When the closure body runs, it returns {from}, {kind} reference to {target}, to the caller")
+                            } else if through_ref {
+                                format!("When the closure body runs, it returns {kind} reference to {target}, made through the closure's captured reference to {n}, to the caller")
+                            } else {
+                                let through = if by_value { format!("to {captured_value}") } else { format!("to {n}, made through the closure's captured reference,") };
+                                format!("When the closure body runs, it returns {kind} reference {through} to the caller")
+                            }
                         } else { continue };
                         ("closure_body_borrow", text)
                     }
@@ -449,4 +460,11 @@ fn capture_referent(tcx: TyCtxt<'_>, parent: LocalDefId, parent_facts: &BodyFact
     let dest = PlaceId::local(a.0.local);
     let src = PlaceId::local(src);
     words(&mut parent_facts.loans.iter().filter(|l| l.holders.contains(&src) && l.holders.contains(&dest)))
+        // (A closure passed straight to a call is built into a temporary no
+        // loan names: then the source's loans, where they all lend one place.)
+        .or_else(|| {
+            let held: Vec<&crate::facts::schema::LoanInfo> = parent_facts.loans.iter().filter(|l| l.holders.contains(&src)).collect();
+            let one = held.first().is_some_and(|f| held.iter().all(|l| l.lender == f.lender && l.source == f.source));
+            if one { words(&mut held.into_iter()) } else { None }
+        })
 }
