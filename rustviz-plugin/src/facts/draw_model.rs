@@ -76,6 +76,8 @@ pub(crate) mod sites;
 pub(crate) mod exec;
 #[path = "draw_model/exits.rs"]
 pub(crate) mod exits;
+#[path = "draw_model/cells.rs"]
+pub(crate) mod cells;
 use sites::{EffectIx, FlowRole, Phase, DrawPlace, PlaceIx, SiteArena, SiteId, SiteOrigin};
 pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, Rejoin, guard_binding_loan};
 
@@ -2160,6 +2162,10 @@ pub(crate) struct Routes {
     pub after_loop: BTreeSet<usize>,
     /// geoM: the `match`es with a guard on some arm, by key.
     pub guarded: BTreeSet<BranchId>,
+    /// geo7core: the body's routed samples (`exits::route_samples`) and its
+    /// exit points, for each place's cell table (`cells::PlaceCells`).
+    pub routed: Vec<exits::RoutedSample>,
+    pub exit_points: Vec<exits::ExitPoint>,
 }
 
 /// The locals a MIR statement or terminator names.
@@ -3945,6 +3951,9 @@ pub(crate) struct PlaceModel {
     /// of theirs, G5.
     #[serde(skip)]
     pub alternative_stores: BTreeSet<(Leg, usize)>,
+    /// geo7core: the place's per-path cell table (`cells::PlaceCells`).
+    #[serde(skip)]
+    pub cells: cells::PlaceCells,
 }
 
 /// Place models indexed only by their complete compiler places. Iteration
@@ -5987,6 +5996,10 @@ pub(crate) struct BodyModel {
     /// leave (`LoopSpan::ends`: every `while` and `for`, a `loop` with a
     /// `break`).
     pub loop_ends: BTreeSet<usize>,
+    /// geo7core: the rows of every loop's head and closing brace, for the
+    /// cell table's consistency check (`cells::CheckContext`).
+    #[serde(skip)]
+    pub loop_rows: BTreeSet<usize>,
     /// S8 (CR50): execution order and CFG dominance/reachability for this body.
     #[serde(skip)]
     pub exec_order: exec::ExecOrder,
@@ -11376,6 +11389,8 @@ impl BodyModel {
                 eprintln!("RV3_ROW_ORDER [{route}] {} {:?} row {ra} then {} {:?} row {rb}", a.sample, a.exit, b.sample, b.exit);
             }
         }
+        routes.routed = routed.clone();
+        routes.exit_points = exit_points.clone();
         // Per place: boundaries, intervals per leg, forks, holes.
         // (Task A: every observation is a site of the body's arena.)
         let mut arena = SiteArena::default();
@@ -12475,6 +12490,7 @@ impl BodyModel {
             tied_only,
             places_by_locals, loop_heads,
             loop_ends: routes.loops.iter().filter(|lp| lp.ends).map(|lp| lp.end).collect(),
+            loop_rows: routes.loops.iter().flat_map(|lp| [lp.head, lp.end]).collect(),
             let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
             branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))
                 .fold(BTreeMap::new(), |mut acc, (k, loc)| {
@@ -14169,9 +14185,43 @@ impl BodyModel {
         let mut lanes = lanes;
         span_cells(arena, &mut lanes);
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
+        // geo7core: the place's cell table, from every routed sample (an
+        // exit's tail on that exit's own path), on the rows `drawn_row`
+        // gives, with the state table's cells at each sample's input and
+        // output.
+        let cell_inputs: Vec<cells::CellInput> = routes.routed.iter().filter_map(|r| {
+            let sample = &samples[r.sample];
+            let input = table.row_plan_cell(function, column, sample.input);
+            let output = table.row_plan_cell(function, column, sample.output);
+            // (Code only borrowck's imaginary edges reach, with no cell for
+            // the place on either side, observes nothing; with one, it is a
+            // checked-only cell, `Cell::runs` false.)
+            let runs = point_locations(sample.output).iter().all(|l| routes.runs.contains(&l.block));
+            if input.is_none() && output.is_none() && !runs { return None; }
+            let at = point_locations(sample.output).first().copied();
+            // (The path has left an arm the model's leg rules say it has
+            // (`canonical_sample_leg`): a loop arm that goes on after its
+            // loop, except on its own code (`Routes::in_arm`), and an arm
+            // past its exit edge into the code after it where its branch has
+            // no join because the other arms leave (`resumes`).)
+            let kept = routes.in_arm.get(&r.sample);
+            let mut route: Vec<SourceArm> = r.route.iter().copied()
+                .filter(|arm| (!continuations.contains(arm) || kept.is_some_and(|k| k.contains(arm)))
+                    && !resumes.iter().any(|(a, to)| a == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
+            for arm in kept.into_iter().flatten() { if !route.contains(arm) { route.push(*arm); } }
+            if std::env::var("RV3_CELLS_DUMP").is_ok_and(|n| n == name) {
+                eprintln!("RV3_CELL_ROUTE {} raw [{}] routed [{}] cell [{}] exit {:?} cont [{}] resumes [{}]", r.sample, leg_label(&sample.leg), leg_label(&r.route), leg_label(&route), r.exit,
+                    leg_label(continuations), resumes.iter().map(|(a, to)| format!("{}@{to:?}", leg_label(&[*a]))).collect::<Vec<_>>().join(" "));
+            }
+            Some(cells::CellInput { sample: r.sample, path: cells::PathKey { route: leg_label(&route), exit: r.exit }, row: drawn_row(r.sample),
+                order: (at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)), at.map_or(0, |l| l.statement_index), 0),
+                before: input.map(|i| Drawn::of(i.cell).permission()), after: output.map(|o| Drawn::of(o.cell).permission()), runs })
+        }).collect();
+        let cells = cells::PlaceCells::build(cell_inputs, &routes.exit_points, routes.loops.iter().map(|lp| (lp.head, lp.end)).collect());
+        cells::dump(name, &cells);
         PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, live_within, plan,
             contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches,
-            alternative_stores: BTreeSet::new() }
+            alternative_stores: BTreeSet::new(), cells }
     }
 }
 
