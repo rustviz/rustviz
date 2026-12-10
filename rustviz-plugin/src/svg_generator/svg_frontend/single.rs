@@ -17707,6 +17707,9 @@ fn render_with(
     let mut col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>> = BTreeMap::new();
     let mut site_dots: SiteDots = BTreeMap::new();
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
+    // (The lanes the arrow pass places logos and heads beside: `col_lanes`
+    // less exit stubs.)
+    let mut arrow_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
     let mut pending_dots: Vec<SingleDot> = Vec::new();
     let mut pending_strokes: Vec<PendingStroke> = Vec::new();
     // R2, R3 (lfD): marks an early exit makes redundant, left out; their
@@ -17802,6 +17805,12 @@ fn render_with(
         // branch tree (the one `column_extents` reserved the width with).
         let mut anchors = SiteLayout::new(plan, x0, &|row| y_of(row).map(|(_, y)| y));
         col_lanes.entry(hash).or_default().extend(anchors.x.values().map(|x| *x as i64));
+        // (geo7a3: the arrow pass's lanes leave an exit fork's stub out: a
+        // one-row stroke beside the line, not a lane a logo or head beside
+        // it would run along on another row.)
+        arrow_lanes.entry(hash).or_default().extend(anchors.x.iter().filter(|(lane, _)| !place.plan.lanes.get(*lane)
+            .and_then(|l| l.arm.as_ref()).is_some_and(|a| plan.get(&a.branch).is_some_and(|b| b.why == crate::facts::draw_model::cells::EXIT_FORK)))
+            .map(|(_, x)| *x as i64));
         // Dots: every boundary the selection rule draws, and the
         // structural ones, merged per (lane, row). A fork or join dot sits
         // on the lane its branch leaves, at the branch's anchor.
@@ -22100,7 +22109,7 @@ fn render_with(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, col_lanes, painted, width, rctx);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, arrow_lanes, painted, width, rctx);
     (bottom.max(painted.ceil() as i64), width)
 }
 
