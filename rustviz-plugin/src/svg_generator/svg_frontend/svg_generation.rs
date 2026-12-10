@@ -456,6 +456,8 @@ pub(crate) fn render_svg(
     // (`RV3_CONTRACT=1` only).
     let bodies = std::rc::Rc::clone(&ctx.bodies);
     ctx.contract.marks_from_svg(&timeline, visualization_data, &bodies);
+    // geo7c: the cell checks, against the strokes the final SVG draws.
+    ctx.contract.cells_from_svg(&timeline);
     (
         display_text(&final_code_svg_content),
         timeline,
