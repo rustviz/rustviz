@@ -336,6 +336,9 @@ pub(crate) struct SingleBody {
     /// by the impl's method it resolves to), by MIR location (`{:?}`): its
     /// row and the callee, for a statement of a callee that draws nothing.
     pub local_calls: Vec<(Location, usize, rustc_span::def_id::DefId)>,
+    /// fubatch2 item 3: each of those calls' arguments that is a whole
+    /// local moved or copied in (`consume_once(move _2)`), by position.
+    pub local_call_args: BTreeMap<Location, Vec<Option<rustc_middle::mir::Local>>>,
     /// agg2 (D82.2): what the function's code does to each `static` it
     /// uses, which has no column (`static_statements`): (source line,
     /// static, sentence), in MIR order.
@@ -2590,6 +2593,7 @@ pub(crate) fn single_body<'tcx>(
         static_reference_stores: BTreeMap::new(),
         wild_params: Vec::new(),
         local_calls: local_calls(tcx, body),
+        local_call_args: local_call_args(body),
         static_statements: static_statements(tcx, body),
         manual_drops: manual_drops(tcx, body).into_iter().chain(op_assign_index_writes(tcx, body)).collect(),
         never_drops: never_drops(tcx, body, &model),
@@ -21432,6 +21436,30 @@ fn render_with(
                 continue;
             }
         }
+        // (fubatch2 item 3, D46.1: a call's result passed straight into a
+        // call of a function of this crate, in a function that draws
+        // nothing, `consume_once(vec![1])` in a `main` with no variables:
+        // where the value goes, the callee's parameter, whose first mark
+        // is its arrival from the caller. "At L<n>:" names the call's row.)
+        if class == NoHomeClass::PassedResult {
+            let param_dot = u.stated.results.iter().find_map(|arrow| {
+                let r = u.body.model.arrow_records.iter().find(|r| r.arrow == *arrow)?;
+                let consumer = r.consumer?;
+                let result = r.call_result.as_ref().filter(|o| o.place.projection.is_empty())?.place.local;
+                let (_, _, callee) = u.body.local_calls.iter().find(|(at, _, _)| *at == consumer)?;
+                let position = u.body.local_call_args.get(&consumer)?.iter().position(|l| *l == Some(result))?;
+                let param = rustc_middle::mir::Local::from_usize(position + 1);
+                let callee = bodies.iter().find(|b| b.function.body == *callee)?.function.body.index;
+                pending_dots.iter().enumerate().filter(|(_, d)| d.body == callee && !d.dead && d.locals.contains(&param))
+                    .min_by_key(|(_, d)| (d.row, d.x)).map(|(i, _)| i)
+            });
+            if let Some(i) = param_dot {
+                append_drop_note_meta(&mut pending_dots, i, &at_text, &MarkIdentity::default(), None, at_meta.clone());
+                let homed = contract::Home { elem: "dot", var: crate::expr_visitor_utils::display_text(&pending_dots[i].var), line: line_of_row(pending_dots[i].row), at: Some(u.line), inside: None };
+                record_home(&mut rctx.contract, u.body, &u.stated, transfer, &homed, &mut result_homes);
+                continue;
+            }
+        }
         let why = if called {
             "its function draws nothing, and its calls have no mark in their callers: no ƒ and no dot of the call (D46.4's correction: no new ƒ)"
         } else {
@@ -21863,6 +21891,20 @@ fn local_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let at = body.terminator_loc(bb);
         let row = tcx.row_of(body.source_info(at).span.source_callsite()).0;
         Some((at, row, callee))
+    }).collect()
+}
+
+/// fubatch2 item 3: every call's arguments that are whole locals, by
+/// position (`SingleBody::local_call_args`).
+fn local_call_args(body: &rustc_middle::mir::Body<'_>) -> BTreeMap<Location, Vec<Option<rustc_middle::mir::Local>>> {
+    use rustc_middle::mir::{Operand, TerminatorKind};
+    body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
+        let TerminatorKind::Call { args, .. } = &data.terminator().kind else { return None };
+        let locals = args.iter().map(|a| match &a.node {
+            Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => Some(p.local),
+            _ => None,
+        }).collect();
+        Some((body.terminator_loc(bb), locals))
     }).collect()
 }
 

@@ -74465,3 +74465,16 @@ fn fubatch2_tuple_field_loan_kept_while_the_tuple_is_in_use() {
         assert!(!tip.contains("slots.0 uses this borrow for the last time"), "{id}: {tip}");
     }
 }
+
+// fubatch2 item 3 (D46.1): a macro's result passed straight into a call in
+// a `main` that draws nothing (no variables, so no mark and no ƒ there,
+// D46.4) was stated nowhere. It is stated where the value goes: the
+// callee parameter's arrival from the caller, with the call's line.
+#[test]
+fn fubatch2_macro_result_passed_on_is_stated_where_it_goes() {
+    let svg = run_with_local_backend("fubatch2_macro_result_into_call").timeline_panel_string();
+    let v = tooltip_of_id(&svg, "v@L1:dot:").expect("v's arrival");
+    assert!(v.contains("At L11: the value created by vec! is passed to total"), "{v}");
+    let s = tooltip_of_id(&svg, "s@L6:dot:").expect("s's arrival");
+    assert!(s.contains("At L12: the value returned by format! is passed to shout"), "{s}");
+}
