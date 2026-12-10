@@ -2151,6 +2151,43 @@ fn may_entry(
     entry
 }
 
+/// txfix4 follow-up: which move paths were moved out on every path (and
+/// not given a value since), at each block's entry: a forward "must"
+/// dataflow (intersection at joins) of `moved_transfer` over the
+/// non-cleanup blocks. Only moves count, never an inactive variant's
+/// payload. A block no non-cleanup block reaches has no entry.
+fn must_moved_entry(body: &Body<'_>, md: &MoveData<'_>) -> BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> {
+    let mut entry: BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> = BTreeMap::new();
+    entry.insert(rustc_middle::mir::START_BLOCK, BTreeSet::new());
+    let rpo: Vec<_> = body.basic_blocks.reverse_postorder().to_vec();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &bb in &rpo {
+            let data = &body.basic_blocks[bb];
+            if data.is_cleanup { continue; }
+            let Some(mut set) = entry.get(&bb).cloned() else { continue };
+            for i in 0..=data.statements.len() {
+                moved_transfer(md, body, &mut set, Location { block: bb, statement_index: i });
+            }
+            for succ in data.terminator().successors() {
+                match entry.get_mut(&succ) {
+                    Some(e) => {
+                        let before = e.len();
+                        e.retain(|m| set.contains(m));
+                        changed |= e.len() != before;
+                    }
+                    None => {
+                        entry.insert(succ, set.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    entry
+}
+
 /// The set of a [`may_entry`] dataflow after `loc`.
 fn may_after(
     entry: &BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>>,
@@ -2457,6 +2494,9 @@ pub fn body_facts<'tcx>(
         .iterate_to_fixpoint(tcx, &drop_body, None).into_results_cursor(&drop_body);
     let mut drop_flags = BTreeSet::new();
     let mut drop_part_flags = BTreeSet::new();
+    // txfix4 item 2: drops of a Box whose contents were moved out on
+    // every path there (`emptied_box`), by occurrence and path.
+    let mut emptied_box_drops: BTreeSet<(Occurrence, String)> = BTreeSet::new();
     let mut temp_drop_inputs: BTreeMap<Location, Vec<(Location, bool)>> = BTreeMap::new();
     // Keep the checked CFG for usability and for describing the effects
     // in source arms. Runtime initialization also excludes a switch edge
@@ -2506,6 +2546,7 @@ pub fn body_facts<'tcx>(
     };
     let rt_md = MoveData::gather_moves(&rt_body, tcx, |_| true);
     let rt_moved_entry = maybe_moved_entry(&rt_body, &rt_md);
+    let rt_must_moved_entry = must_moved_entry(&rt_body, &rt_md);
     // Keep the row and loan model's executable edges. Repeated Boolean
     // tests refine only the move and next-write explanations.
     let mut wording_body = rt_body.clone();
@@ -5456,7 +5497,21 @@ pub fn body_facts<'tcx>(
                 // Visit every field needing drop. A missing payload path
                 // may still hold a value (e.g. the wildcard in Both(s, _)).
                 let root = rt.md.move_paths[m].place;
+                // (txfix4 follow-up: a variant a part of which was moved out
+                // on every path is the active one on every path, and the
+                // others hold nothing: after `let Ok(n) = r`, nothing of r
+                // is left to drop. Only moves count: an inactive variant's
+                // payload is uninitialized too, but was never moved.)
+                let gone = at.iter().map(|&l| if rt_must_moved_entry.contains_key(&l.block) {
+                    may_after(&rt_must_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after)
+                } else { BTreeSet::new() }).reduce(|a, b| a.intersection(&b).copied().collect()).unwrap_or_default();
+                let active = st.sub_moved.iter().filter(|g| gone.contains(g)).find_map(|&g|
+                    match rt.md.move_paths[g].place.projection.get(root.projection.len()) {
+                        Some(ProjectionElem::Downcast(_, index)) => Some(*index),
+                        _ => None,
+                    });
                 for (variant, v) in def.variants().iter_enumerated() {
+                    if active.is_some_and(|a| a != variant) { continue; }
                     for (f, field) in v.fields.iter_enumerated() {
                         let ty = field.ty(tcx, args);
                         if !ty_info(ty).1 { continue; }
@@ -5529,8 +5584,37 @@ pub fn body_facts<'tcx>(
         }
         DropHow::NothingToDrop
     };
+    // txfix4 item 1: whether a part of `top` that needs drop and is
+    // uninitialized at `at` was moved out on a path reaching it. The runtime
+    // flow also marks the payload of an enum variant that isn't the active
+    // one as uninitialized (`mark_inactive_variants_as_uninit`: `(r as
+    // Ok).0` in the `else` of `let Ok(n) = r`, where r is `Err`): that part
+    // was never moved, and r is whole on that path. `None` where the move
+    // dataflow has no entry for a site's block (a cleanup block reached only
+    // from other cleanup blocks): unknown.
+    let parts_moved = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Option<bool> {
+        if !at.iter().all(|l| rt_moved_entry.contains_key(&l.block)) { return None; }
+        let st = rt.state(at, after, top);
+        let missing: BTreeSet<_> = st.sub_moved.iter().chain(&st.sub_maybe).copied()
+            .filter(|&p| ty_info(rt_md.move_paths[p].place.ty(&body.local_decls, tcx).ty).1).collect();
+        Some(!missing.is_empty() && at.iter().any(|&l|
+            !may_after(&rt_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after).is_disjoint(&missing)))
+    };
+    // What a `Drop` of `top` does at `at` (`remaining`). "The rest" only
+    // where a part that needs drop was moved out on a path reaching it: a
+    // value whose only missing parts are inactive variants' payloads (or
+    // parts that need no drop) is dropped whole.
     let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| {
-        remaining(rt, at, after, top, true)
+        let how = remaining(rt, at, after, top, true);
+        if how == DropHow::DropsRest && parts_moved(rt, at, after, top) == Some(false) { DropHow::Drops } else { how }
+    };
+    // A Box whose contents (`*b`) were moved out on every path to `at`
+    // (`how`: its drop there): the drop only frees its allocation (txfix4
+    // item 2; a replacement's, `b = Box::new(..)`, too).
+    let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, place: Place<'tcx>, how: DropHow| {
+        how == DropHow::DropsRest && place.ty(&body.local_decls, tcx).ty.is_box()
+            && matches!(rt_md.rev_lookup.find(tcx.mk_place_deref(place).as_ref()),
+                LookupResult::Exact(p) if !rt.state(at, after, p).may_init)
     };
     // Walk backwards to the last effect on each field. A join can
     // hide that the two fields are initialized on complementary paths,
@@ -5835,13 +5919,20 @@ pub fn body_facts<'tcx>(
                                 }) && !split.payloads_moved.contains(name) {
                                     split.payloads_moved.push(name.clone());
                                 }
-                            } else {
+                            } else if conditional || at.iter().any(|&l| may_after(&rt_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after).contains(&ch)) {
                                 let names = if conditional { &mut split.payloads_conditional } else { &mut split.payloads_moved };
                                 if !names.contains(name) {
                                     names.push(name.clone());
                                 }
                                 split.incomplete = true;
                             }
+                            // (txfix4 follow-up: else an inactive variant's
+                            // payload, uninitialized on every path but never
+                            // moved: the `else` of `let W { r: Ok(n), t } =
+                            // w`, where w.r is Err and dropped whole. Not
+                            // "a value inside w.r was moved out earlier". A
+                            // maybe-moved one keeps "may have been moved out
+                            // above" and its drop-flag sentence.)
                         } else {
                             split.incomplete = true;
                         }
@@ -6308,8 +6399,12 @@ pub fn body_facts<'tcx>(
                 payload_moved: exact && state.may_init && state.payload_moved, payload_maybe: exact && state.may_init && state.payload_maybe,
             };
             if needs_drop && !storage {
+                // (Elaboration's own walk, `remaining`: a struct whose only
+                // missing part is an inactive variant's payload keeps its
+                // per-part wording below, "No value inside p.a remains to
+                // drop here. p.b is dropped"; an enum is made whole there.)
                 end.effect = if exact {
-                    ScopeDrop::from_how(rest_how(rt, sites, after, path))
+                    ScopeDrop::from_how(remaining(rt, sites, after, path, true))
                 } else {
                     match (state.may_init, state.may_uninit) {
                         (true, true) => ScopeDrop::Conditional,
@@ -6335,12 +6430,22 @@ pub fn body_facts<'tcx>(
                         .filter(|&p| ty_info(rt_md.move_paths[p].place.ty(&body.local_decls, tcx).ty).1).collect();
                     if missing.is_empty() {
                         end.effect = ScopeDrop::Whole;
-                    } else if ty.ty_adt_def().is_some_and(|d| d.is_enum()) && !sites.iter().any(|&at| {
+                    } else if !sites.iter().any(|&at| {
                         let moved = may_after(&rt_moved_entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), at, after);
                         !moved.is_disjoint(&missing)
                     }) {
-                        end.effect = ScopeDrop::Whole;
-                        end.partial = None;
+                        // (Nothing was moved on any path here: an enum, or
+                        // a struct with no per-part detail to give (txfix4:
+                        // w.r is Err in the `else` of `let W { r: Ok(n), t }
+                        // = w`), is dropped whole. A struct whose detail
+                        // says why, "No value inside p.a remains to drop
+                        // here. p.b is dropped", keeps it.)
+                        if ty.ty_adt_def().is_some_and(|d| d.is_enum()) {
+                            end.effect = ScopeDrop::Whole;
+                            end.partial = None;
+                        } else if end.partial.is_none() {
+                            end.effect = ScopeDrop::Whole;
+                        }
                     }
                 }
                 if end.effect == ScopeDrop::Conditional && rt.unwind_from.is_none() {
@@ -6459,13 +6564,9 @@ pub fn body_facts<'tcx>(
                         LookupResult::Exact(path) => Some(path),
                         LookupResult::Parent(_) => None,
                     };
-                    let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, how| {
-                        how == DropHow::DropsRest && place.ty(&body.local_decls, tcx).ty.is_box()
-                            && exact(tcx.mk_place_deref(place)).is_some_and(|p| !rt.state(&sites, false, p).may_init)
-                    };
                     let how = if previous_option.is_some() { DropHow::NothingToDrop }
                         else { exact(*lhs).map_or(DropHow::Drops, |path| rest_how(&mut rt, &sites, false, path)) };
-                    let contents_gone = emptied_box(&mut rt, *lhs, how);
+                    let contents_gone = emptied_box(&mut rt, &sites, false, *lhs, how);
                     let how = if contents_gone { DropHow::Drops } else { how };
                     #[cfg(test)]
                     let fields = if how == DropHow::NothingToDrop || contents_gone || dest.is_none() {
@@ -6727,6 +6828,7 @@ pub fn body_facts<'tcx>(
                     });
                     event.1.occurrence = Occurrence { at, exit: Some(loc), successor: Some(start.start_location()) };
                     event.1.drop_route = DropRoute::Unwind;
+                    if emptied_box(&mut rt, &sites, true, place, how) { emptied_box_drops.insert((event.1.occurrence, cx.name(place).unwrap_or_default())); }
                     if tests_flag(at, place) { drop_flags.insert(at); }
                     event.1.order = cx.rows.order(at);
                     push(&mut evs, event);
@@ -6943,7 +7045,7 @@ pub fn body_facts<'tcx>(
                                 items.insert(0, (path.clone(), how_there, *place));
                             }
                             for (n, h, dropped) in items {
-                                let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n, how: h, at_reassign: false, early_exit: Some(*r), also_on_exits: Vec::new() });
+                                let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n.clone(), how: h, at_reassign: false, early_exit: Some(*r), also_on_exits: Vec::new() });
                                 ev.0 = *r;
                                 ev.1.col = cx.rows.col.get(at).copied().unwrap_or(0);
                                 ev.1.arm = cx.rows.arm_of(*at);
@@ -6954,6 +7056,7 @@ pub fn body_facts<'tcx>(
                                 ev.1.order = cx.rows.order(loc);
                                 ev.1.display_location = *at;
                                 ev.1.occurrence.exit = Some(*at);
+                                if emptied_box(&mut rt, &edge, true, dropped, h) { emptied_box_drops.insert((ev.1.occurrence, n.clone())); }
                                 push(&mut evs, ev);
                             }
                         }
@@ -6996,8 +7099,10 @@ pub fn body_facts<'tcx>(
                             // (lfJ: nor do its parts, where the previous value
                             // is None or moved out on every path.)
                             let h = if previous_none { DropHow::NothingToDrop } else { h };
-                            let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n, how: h, at_reassign, early_exit, also_on_exits: also });
+                            let emptied = emptied_box(&mut rt, &runtime, false, dropped, h);
+                            let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n.clone(), how: h, at_reassign, early_exit, also_on_exits: also });
                             ev.1.drop_route = route;
+                            if emptied { emptied_box_drops.insert((ev.1.occurrence, n)); }
                             push(&mut evs, ev);
                         }
                     }
@@ -10264,6 +10369,7 @@ pub fn body_facts<'tcx>(
         effect_sites,
         drop_flags,
         drop_part_flags,
+        emptied_box_drops,
         temp_drop_inputs,
         constant_ref_holders,
         constructed_vecs,

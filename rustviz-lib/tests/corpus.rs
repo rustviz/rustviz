@@ -32652,6 +32652,91 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["As the panic unwinds on the 0 path, t's resource is dropped here"],
         must_not_contain: &["unwinds on the 0 path, t goes out of scope"],
     },
+    // geo7d item 3: `field`'s loop head (L99), where the first pass brings p
+    // whole and a later one brings it with p.name moved out (`drop(p.name)`
+    // at L104, MIR: bb5 `_9 = move (_2.0: String)`, then bb8 `goto -> bb2`,
+    // the head). p.n (`_2.1`) is an i32 never moved, so p still owns it:
+    // never "p may have been moved …
+    // can't be used until it gets a new value", which the plain loop-head
+    // wording says.
+    TooltipExpect {
+        name: "loop_back_edge_move_992",
+        must_contain: &[
+            "The loop can come back here after part of p is moved out further down. p may be partially moved: p.name may have been moved out, so p can't be used as a whole.",
+        ],
+        must_not_contain: &["p may have been moved: the loop can come back here after p is moved further down"],
+    },
+    // geo7d item 5 (tag M): both arms of `owner_moved_before_break_join`'s
+    // `if` break out of the loop, one after `drop(text)` (L28), one holding
+    // text (L32); they meet at the loop's end, where text may have been
+    // moved, and its drop at L35 runs only under the drop flag.
+    TooltipExpect {
+        name: "break_join_boundaries_1966",
+        must_contain: &["text may have been moved out, so it can't be used here. This is where the paths that leave the loop meet"],
+        must_not_contain: &[],
+    },
+    // txfix4 item 1: the `else` of `let Ok(n) = r` runs when r is Err; no
+    // part of r was moved on that path, so the panic's unwinding drops r
+    // whole. MIR (multi_line): the cleanup's `switchInt(discriminant(_1))`
+    // goes to `drop(_1)` for Err; only Ok's payload has a flagged drop.
+    // (The runtime flow marks the inactive Ok payload uninitialized; that
+    // isn't a move.)
+    TooltipExpect {
+        name: "let_else_exit_drops_906",
+        must_contain: &["As the panic unwinds, r's resource is dropped here"],
+        must_not_contain: &["As the panic unwinds, the initialized parts remaining in r"],
+    },
+    // txfix4 item 2: `consume(vec![*b])` moved b's whole contents out; the
+    // panic's cleanup runs only `<Box<String> as Drop>::drop` (the
+    // deallocation), `*b`'s drop flag being false on that path.
+    TooltipExpect {
+        name: "move_evaluation_review",
+        must_contain: &["panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, b's Box allocation is freed here; its contents were moved out earlier"],
+        must_not_contain: &["the initialized parts remaining in b are dropped; any Box allocation it still owns is freed"],
+    },
+    // txfix4, the same in a match arm, an `if let`'s else branch, a struct's
+    // enum field (MIR `field`: Err → `drop(w.0)`, `drop(w.1)`), and a Box
+    // with a part left (`b.0` moved: b.1 is dropped, so "the initialized
+    // parts remaining" is true there).
+    TooltipExpect {
+        name: "txfix4_unwind_drops",
+        must_contain: &[
+            "As the panic unwinds on the Err(_) path, r's resource is dropped here",
+            "As the panic unwinds on the If path, r's resource is dropped here",
+            "As the panic unwinds, w's resource is dropped here",
+            "panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, b's Box allocation is freed here; its contents were moved out earlier",
+            "panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, the initialized parts remaining in b are dropped; any Box allocation it still owns is freed here",
+        ],
+        must_not_contain: &[
+            "As the panic unwinds on the Err(_) path, the initialized parts remaining in r",
+            "As the panic unwinds on the If path, the initialized parts remaining in r",
+            "As the panic unwinds, the initialized parts remaining in w",
+        ],
+    },
+    // txfix4 follow-up: after `let Ok(n) = r else { .. panic!(..) }` only the
+    // Ok path reaches r's scope end, with Ok's payload moved; MIR (multi_line
+    // bb9): `switchInt(discriminant(_1))` 0 → `return`, nothing of r is
+    // dropped. "the initialized parts remaining" only where something is.
+    TooltipExpect {
+        name: "let_else_exit_drops_906",
+        must_contain: &["r goes out of scope. No resource is dropped. For Ok, the String payload was moved out."],
+        must_not_contain: &["the initialized parts remaining in r are dropped here"],
+    },
+    // The same for a struct whose every part that needs drop was moved out
+    // (w.r's active Ok payload, w.t); on the `else` path nothing was moved,
+    // so w is dropped whole there, never "A value inside w.r was moved out".
+    TooltipExpect {
+        name: "txfix4_unwind_drops",
+        must_contain: &[
+            "w goes out of scope. w.t was moved out earlier. No resource is dropped. For w.r's Ok variant, the String payload was moved out.",
+            "If the function returns through the `return` at L57, w goes out of scope here; w's resource is dropped here",
+        ],
+        must_not_contain: &[
+            "A value inside w.r was moved out earlier",
+            "^If the function returns through the `return` at L57, w goes out of scope here; the initialized parts remaining in w",
+            "^w goes out of scope. w.t was moved out earlier. Any remaining initialized fields",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -55912,12 +55997,14 @@ fn scope_review_let_else_dots_describe_the_selected_pattern() {
         check_review_tip(&svg, &format!("opts@L{row}:dot:owner_go_out_of_scope"),
             &["No payload remains to drop in opts[0]", "opts[1] is dropped"], &["so only opts[1] is dropped", "drop flag"]);
     }
-    // D39: retired; the else path's exit (L32) is a D10 exit dot that says
-    // "the initialized parts remaining in opts are dropped here", true and
-    // less specific (D18); the forbidden texts are still checked on it.
-    // (geo7a2, D48: on the return's own stub, apart from the move dot.)
-    check_review_tip(&svg, "opts@L32:dot:exit_path_drop", &["the initialized parts remaining in opts are dropped here"],
-        &["so only opts[1] is dropped", "drop flag", "payload of opts[0] was moved out"]);
+    // D39: retired; the else path's exit (L32) is a D10 exit dot (D18); the
+    // forbidden texts are still checked on it. (geo7a2, D48: on the return's
+    // own stub, apart from the move dot.) (txfix4 follow-up: on that path
+    // opts[0] is None and nothing was moved, so opts is dropped whole, not
+    // "the initialized parts remaining in opts"; MIR `discriminant(_1[0 of
+    // 2])` 0 → `drop(_1[1..2])` → return.)
+    check_review_tip(&svg, "opts@L32:dot:exit_path_drop", &["opts's resource (including every Option<String> it holds) is dropped here"],
+        &["so only opts[1] is dropped", "drop flag", "payload of opts[0] was moved out", "the initialized parts remaining in opts"]);
     check_review_tip(&svg, "opts@L34:dot:owner_go_out_of_scope", &["payload of opts[0] was moved out"], &["opts[0] holds None"]);
     let svg = run_with_local_backend("let_else_exit_drops_906").timeline_panel_string();
     // lfM (R3, D54.1 extended to `continue`): fixed. The `continue` at L52
@@ -61336,8 +61423,6 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     // A loop's latch or exit whose `continue` / `break` sits in a `match`
     // or `if` arm, or whose exit merge has no mark (geoM's loop-test join
     // and latch cover a loop's own head only; geo7, post-2.2).
-    ("loop_back_edge_move_992", "p@L100-101:line:full_privilege", 2028),
-    ("loop_break_join_1296", "j@L27-29:branch_line:full_privilege_gray#2", 2028),
     // An `if let` arm in a `loop` whose compiler join is the loop's head
     // (its `else` returns): past the arm's nested `if n == 0 { break; }`,
     // the MIR paths of the arm's code are labelled with the nested branch's
@@ -61407,7 +61492,9 @@ fn branchless_merge_marks_say_why_not_that_a_conditional_ends() {
         // entered with z moved, y None, or reassigned: `drop(z)` there is E0382.)
         ("edition2024/chain_assigns_moved_603", "z@L7:dot:branch_join", "z may have been moved out, so it can't be used here"),
         // (`let r = loop { if c { break a; } else { break b; } };`)
-        ("loop_break_several_values", "a@L14:dot:branch_join", "a may have been moved out, so it can't be used here"),
+        // (geo7d: the loop's exits meet at its closing row, L13, where the
+        // `else` arm's line now runs; the merge's cause is still the move.)
+        ("loop_break_several_values", "a@L13:dot:branch_join", "a may have been moved out, so it can't be used here"),
     ];
     for (name, id, clause) in cases {
         let timeline = run_with_local_backend(name).timeline_panel_string();
@@ -64317,13 +64404,17 @@ fn single_projection_whole_box_fields() {
     let svg = run_with_local_backend("box_payload_whole_move_898").timeline_panel_string();
     check_review_tip(&svg, "b1.0>s@L12:arrow:", &["Move from b1.0 to s"], &["travels with *b1", "whole value moves"]);
     // A whole Box payload move is still partial relative to the Box.
-    // Preserve its true allocation/remaining-parts cleanup clause. D2's
-    // exact Drop occurrence has its own note when the move/acquire dot
-    // represents the surrounding calls rather than the destructor.
+    // Preserve its true allocation cleanup clause. D2's exact Drop
+    // occurrence has its own note when the move/acquire dot represents the
+    // surrounding calls rather than the destructor. (txfix4 item 2: `*b`
+    // was moved out whole, so the old Box's drop only frees its allocation,
+    // MIR `_4 = move (*_20)` then `<Box<String> as Drop>::drop`: said so,
+    // not "the initialized parts remaining in the previous value of b".)
     let svg = run_with_local_backend("box_rebox_contents_1423").timeline_panel_string();
     check_review_tip(&svg, "b@L6:dot:", &["Part of b's resource (*b) is moved"], &[]);
     let row = single_scope_row_text("box_rebox_contents_1423", 6, Some("b"));
-    assert!(row.contains("initialized parts remaining in the previous value of b") && row.contains("are dropped here"), "{row}");
+    assert!(row.contains("the Box allocation of the previous value of b is freed here; its contents were moved out earlier")
+        && !row.contains("initialized parts remaining in the previous value of b"), "{row}");
 }
 
 // MIR's Downcast(Some), Field(0) selects the single payload, not a

@@ -431,6 +431,11 @@ pub struct BodyFacts {
     /// Drop sites where one part of the place has its own flag.
     #[serde(skip)]
     pub drop_part_flags: BTreeSet<(rustc_middle::mir::Location, String)>,
+    /// txfix4 item 2: drops (by occurrence and path) of a Box whose
+    /// contents were moved out on every path there: only its allocation
+    /// is freed.
+    #[serde(skip)]
+    pub emptied_box_drops: BTreeSet<(Occurrence, String)>,
     /// D58.4: a temporary's destructor after a merge of paths (a `match`'s
     /// end): each incoming edge's predecessor (its terminator's location)
     /// and whether the destructor still has something to drop when it is

@@ -68,19 +68,7 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // #1068 was lifted. Geometry, no false text; it needs its own issue.
     ("fubatch2_guard_copies_ref_1068", "event-on-dead-column", 1068),
     ("fubatch2_guard_ref_arm_lanes", "event-on-dead-column", 1068),
-    // vfix3 (#2023's `loop` + `match` cursor, which crashed before): geoM's
-    // loop-exit join and latch don't cover a `match` inside `loop {}` (its
-    // fork isn't the loop's head), so the `None => break` arm has no line
-    // from the match (L8) to its dot at L13, where as_mut's borrow ends.
-    // The same shape as vfix2_loop_cursor_insert. Untidy, not false.
-    ("cursor_loop_match_2023", "event-on-dead-column", 1966),
-    // vfix4: cons_walks_2026's `sum` is the same `match` inside `loop {}`
-    // shape over a recursive enum: the `List::Nil => break` arm's dot
-    // (cur@L22) has no line from the match. Untidy, not false.
-    ("cons_walks_2026", "event-on-dead-column", 1966),
     ("let_else_temp_fork_1481", "column-ends-without-scope-end", 1966),
-    ("loop_back_edge_move_992", "line-starts-nowhere", 1966),
-    ("loop_break_join_1296", "line-ends-nowhere", 1966),
     // D50, D59 (geoW2): with identity (`arrow_cost::one_arrow`), 1888's two
     // loans of t on one row and their two ends were already this key and an
     // `arrows-overlap` (coincident shafts and heads) on the base; the bundle
