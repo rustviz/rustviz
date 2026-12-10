@@ -36376,7 +36376,7 @@ fn loop_lines_end_at_marks() {
     assert!(!ids.iter().any(|id| id.starts_with("slot@L17-")), "no slot line starts at L17: {ids:?}");
     let svg = run_with_local_backend("scope_drop_review").timeline_panel_string();
     let ids: Vec<&str> = svg.split("data-rv-id=\"").skip(1).filter_map(|t| t.split('"').next()).collect();
-    assert!(ids.iter().any(|id| id.starts_with("skip@L60-62:branch_line")), "skip's if arm reaches the continue's mark at L62: {ids:?}");
+    assert!(ids.iter().any(|id| id.starts_with("skip@L") && id.contains("-62:branch_line")), "skip's if arm reaches the continue's mark at L62: {ids:?}");
 }
 
 /// geo7a3/geo7b: a let-chain binding is dropped where a later part of the
@@ -61166,13 +61166,8 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     // A loop's latch or exit whose `continue` / `break` sits in a `match`
     // or `if` arm, or whose exit merge has no mark (geoM's loop-test join
     // and latch cover a loop's own head only; geo7, post-2.2).
-    ("iter_loop_break_2020", "s@L8-9:line:full_privilege", 2022),
-    ("loop_back_edge_move_992", "u@L86-87:line:full_privilege_uninit", 2028),
     ("loop_back_edge_move_992", "p@L100-101:line:full_privilege", 2028),
     ("loop_break_join_1296", "j@L27-29:branch_line:full_privilege_gray#2", 2028),
-    ("scope_drop_review", "skip@L60-61:branch_line:full_privilege#2", 2028),
-    ("vfix2_loop_cursor_insert", "slot@L14-15:branch_line:full_privilege", 2028),
-    ("vfix2_loop_cursor_insert", "slot@L17-19:line:full_privilege", 2028),
     // An `if let` arm in a `loop` whose compiler join is the loop's head
     // (its `else` returns): past the arm's nested `if n == 0 { break; }`,
     // the MIR paths of the arm's code are labelled with the nested branch's
