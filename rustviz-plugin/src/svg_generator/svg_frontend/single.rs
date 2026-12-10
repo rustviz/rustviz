@@ -2286,6 +2286,43 @@ pub(super) fn on_panic_leg(body: &SingleBody, end: &crate::facts::draw_model::En
     body.never_returns.contains(&o.successor.unwrap_or(o.at).block)
 }
 
+/// A cleanup drop's clause (`cleanup_drop_clause`): `text` comes before
+/// the "here" a caller places, `after` (txfix4: why only a Box's
+/// allocation is freed) after it. `whole`: the column's whole value.
+pub(super) struct CleanupClause {
+    text: String,
+    after: Option<String>,
+    whole: bool,
+}
+
+impl CleanupClause {
+    /// "b's Box allocation is freed here; its contents were moved out earlier".
+    fn here(&self) -> String {
+        match &self.after {
+            Some(after) => format!("{} here; {after}", self.text),
+            None => format!("{} here", self.text),
+        }
+    }
+
+    /// Several clauses, with "here" once after them all unless one carries
+    /// its own reason.
+    fn join_here(clauses: &[Self]) -> String {
+        if clauses.iter().all(|c| c.after.is_none()) {
+            format!("{} here", clauses.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("; "))
+        } else {
+            clauses.iter().map(Self::here).collect::<Vec<_>>().join("; ")
+        }
+    }
+
+    /// Without "here", for "If it panics, … as the panic unwinds".
+    fn join_bare(clauses: &[Self]) -> String {
+        clauses.iter().map(|c| match &c.after {
+            Some(after) => format!("{} ({after})", c.text),
+            None => c.text.clone(),
+        }).collect::<Vec<_>>().join("; ")
+    }
+}
+
 /// The label of the arm of one of `column`'s branches whose path leaves on
 /// `row` while another arm of that branch goes on (`panic_unwinds`): the
 /// path a statement about that leaving is on.
@@ -10712,17 +10749,25 @@ impl<'a> Ctx<'a> {
     /// A cleanup drop's clause: "s's resource is dropped" for the whole
     /// column's value, else the drop's own wording ("the initialized parts
     /// remaining in p are dropped", "the value held in p.b is dropped").
-    fn cleanup_drop_clause(&self, d: &crate::facts::draw_model::DropRecord) -> (String, bool) {
+    fn cleanup_drop_clause(&self, d: &crate::facts::draw_model::DropRecord) -> CleanupClause {
         let n = styled_name_html(self.rap.name());
         let whole = d.how == DropHow::Drops && self.column_key().places.contains(&d.place);
         if whole {
-            let mut clause = format!("{n}'s {} is dropped", noun(self.rap));
-            if d.frees_box { clause.push_str(" and any Box allocation it still owns is freed"); }
-            return (clause, true);
+            let mut text = format!("{n}'s {} is dropped", noun(self.rap));
+            if d.frees_box { text.push_str(" and any Box allocation it still owns is freed"); }
+            return CleanupClause { text, after: None, whole: true };
+        }
+        // (txfix4 item 2: a Box whose contents were moved out earlier:
+        // only its allocation is freed, never "the initialized parts
+        // remaining in b".)
+        if let Some(has_allocation) = d.box_emptied {
+            let label = d.label_phrase.as_ref().map_or_else(|| styled_name_html(&d.label), PlacePhrase::to_html);
+            let hedge = crate::svg_generator::hover_messages::box_allocation_hedge(has_allocation);
+            return CleanupClause { text: format!("{label}'s Box allocation{hedge} is freed"), after: Some("its contents were moved out earlier".to_owned()), whole: false };
         }
         let normal = crate::facts::draw_model::DropRecord { route: crate::facts::schema::DropRoute::Normal, ..d.clone() };
         let text = scope::drop_text(&normal);
-        (lower_first(text.strip_suffix('.').unwrap_or(&text)).replace(" is dropped here", " is dropped").replace(" are dropped here", " are dropped"), false)
+        CleanupClause { text: lower_first(text.strip_suffix('.').unwrap_or(&text)).replace(" is dropped here", " is dropped").replace(" are dropped here", " are dropped"), after: None, whole: false }
     }
 
     /// A column's MIR type: its cell's own local's when it has one, else
@@ -12370,9 +12415,8 @@ impl<'a> Ctx<'a> {
                 // (D41: so is a `-> !` call's that may panic, `quit()`; only a
                 // panic it starts, `panic!`, is the path's way on.)
                 let drops = at.filter(|_| (panics && !closure) || unwind_notes()).map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
-                let stated: Vec<(String, bool)> = drops.iter().map(|d| self.cleanup_drop_clause(d)).collect();
-                let whole = stated.iter().all(|(_, whole)| *whole);
-                let clauses: Vec<String> = stated.into_iter().map(|(clause, _)| clause).collect();
+                let stated: Vec<CleanupClause> = drops.iter().map(|d| self.cleanup_drop_clause(d)).collect();
+                let whole = stated.iter().all(|c| c.whole);
                 for d in &drops {
                     self.stated_effects.borrow_mut().push(d.id.clone());
                     self.stated_cleanup.borrow_mut().insert(d.id.clone());
@@ -12410,20 +12454,20 @@ impl<'a> Ctx<'a> {
                 } else if closure {
                     never_unwind = true;
                     let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
-                    format!("{closure_text}. If it panics, {} as the panic unwinds; if it never ends or ends the program, {rest}", clauses.join("; "))
+                    format!("{closure_text}. If it panics, {} as the panic unwinds; if it never ends or ends the program, {rest}", CleanupClause::join_bare(&stated))
                 } else if self.rap.is_ref() || self.rap.drops_nothing() {
                     format!("{call} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
                 } else {
                     // (Without a record of its own (a cleanup shared with an
                     // earlier call's), say only what the place's state shows.)
                     let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
-                    let (clauses, whole) = if !clauses.is_empty() { (clauses.join("; "), whole) }
-                        else if owned { (format!("{n}'s {res} is dropped"), true) }
-                        else { (format!("whatever {n} still holds is dropped"), false) };
+                    let (clauses_here, clauses, whole) = if !stated.is_empty() { (CleanupClause::join_here(&stated), CleanupClause::join_bare(&stated), whole) }
+                        else if owned { (format!("{n}'s {res} is dropped here"), format!("{n}'s {res} is dropped"), true) }
+                        else { (format!("whatever {n} still holds is dropped here"), format!("whatever {n} still holds is dropped"), false) };
                     if panics && !releases.is_empty() {
-                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {}. Then {clauses} here", releases.join("; "))
+                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {}. Then {clauses_here}", releases.join("; "))
                     } else if panics {
-                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {clauses} here")
+                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {clauses_here}")
                     } else {
                         let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
                         // (D41: the panic case is an unwind note; the program
@@ -16941,7 +16985,7 @@ impl<'a> Ctx<'a> {
                 && o.never_returns.is_some_and(|(x, _)| x == at));
             if let (false, false, Some(kind)) = (drops.is_empty(), path_end_said, self.body.never_kinds.get(&at)) {
                 // (agg4, NEVER-FN: the called body says how it leaves.)
-                let whole = drops.iter().all(|d| self.cleanup_drop_clause(d).1);
+                let whole = drops.iter().all(|d| self.cleanup_drop_clause(d).whole);
                 let owned = before.is_some_and(|p| p.init == "own" && !p.partial) && whole;
                 let text = never_kind_text(call, *kind, &n, Some((noun(self.rap), owned)));
                 if !lines.contains(&text) { lines.push(text); }
@@ -16960,8 +17004,8 @@ impl<'a> Ctx<'a> {
                 }
             }
             for d in drops.into_iter().filter(|_| written || unwind_notes()) {
-                let (clause, whole) = self.cleanup_drop_clause(d);
-                let clause = format!("{clause} here");
+                let said = self.cleanup_drop_clause(d);
+                let (clause, whole) = (said.here(), said.whole);
                 // (txfix3 item 5, maintainer 12-11: a drop as a panic unwinds
                 // is no end of scope: never "x goes out of scope" there.)
                 let (text, is_unwind) = if macro_fail {

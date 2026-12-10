@@ -32663,6 +32663,33 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["As the panic unwinds, r's resource is dropped here"],
         must_not_contain: &["As the panic unwinds, the initialized parts remaining in r"],
     },
+    // txfix4 item 2: `consume(vec![*b])` moved b's whole contents out; the
+    // panic's cleanup runs only `<Box<String> as Drop>::drop` (the
+    // deallocation), `*b`'s drop flag being false on that path.
+    TooltipExpect {
+        name: "move_evaluation_review",
+        must_contain: &["panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, b's Box allocation is freed here; its contents were moved out earlier"],
+        must_not_contain: &["the initialized parts remaining in b are dropped; any Box allocation it still owns is freed"],
+    },
+    // txfix4, the same in a match arm, an `if let`'s else branch, a struct's
+    // enum field (MIR `field`: Err → `drop(w.0)`, `drop(w.1)`), and a Box
+    // with a part left (`b.0` moved: b.1 is dropped, so "the initialized
+    // parts remaining" is true there).
+    TooltipExpect {
+        name: "txfix4_unwind_drops",
+        must_contain: &[
+            "As the panic unwinds on the Err(_) path, r's resource is dropped here",
+            "As the panic unwinds on the If path, r's resource is dropped here",
+            "As the panic unwinds, w's resource is dropped here",
+            "panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, b's Box allocation is freed here; its contents were moved out earlier",
+            "panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, the initialized parts remaining in b are dropped; any Box allocation it still owns is freed here",
+        ],
+        must_not_contain: &[
+            "As the panic unwinds on the Err(_) path, the initialized parts remaining in r",
+            "As the panic unwinds on the If path, the initialized parts remaining in r",
+            "As the panic unwinds, the initialized parts remaining in w",
+        ],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

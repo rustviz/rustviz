@@ -3334,6 +3334,10 @@ pub(crate) struct DropRecord {
     pub at_reassign: bool,
     pub flag: bool,
     pub frees_box: bool,
+    /// txfix4 item 2: a Box whose contents were moved out on every path to
+    /// this drop: only its allocation is freed. `Some(has_allocation)`
+    /// (false for a zero-sized payload, which has none).
+    pub box_emptied: Option<bool>,
     pub temporary: bool,
     pub generic: bool,
     pub extended: bool,
@@ -3411,8 +3415,13 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
         Fact::TempDrop { iterator_rest, .. } => iterator_rest.clone(),
         _ => None,
     };
+    let box_emptied = match &ev.fact {
+        Fact::Drop { path, .. } if ty.is_box() && how == DropHow::DropsRest
+            && facts.emptied_box_drops.contains(&(ev.occurrence, path.clone())) => Some(super::body::box_allocates(tcx, body.typing_env(tcx), ty)),
+        _ => None,
+    };
     Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, how, at_reassign,
-        flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, temporary, generic, extended, scope, lent_with, iterator_rest })
+        flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest })
 }
 
 /// The columns whose references are operands of the same aggregate or call

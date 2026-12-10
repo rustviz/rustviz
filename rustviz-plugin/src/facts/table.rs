@@ -1582,6 +1582,7 @@ mod tests {
             effect_sites: Default::default(),
             drop_flags: Default::default(),
             drop_part_flags: Default::default(),
+            emptied_box_drops: Default::default(),
             temp_drop_inputs: Default::default(),
             constant_ref_holders: Default::default(),
             constructed_vecs: Default::default(),

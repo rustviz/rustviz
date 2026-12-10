@@ -485,16 +485,25 @@ pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
     let n = drop.label_phrase.as_ref().map_or_else(|| styled_name_html(&drop.label), crate::facts::place_wording::PlacePhrase::to_html);
     let value = if drop.at_reassign { format!("the previous value of {n}") } else { n };
     use crate::facts::schema::DropHow;
-    let mut text = match drop.how {
-        DropHow::NothingToDrop => return String::new(),
-        DropHow::DropsRest => format!("The initialized parts remaining in {value} are dropped here"),
-        DropHow::DropsIfInit => format!("Any initialized parts still held in {value} are dropped here"),
-        DropHow::Drops if drop.temporary => format!("{value} is dropped here"),
-        DropHow::Drops => format!("The value held in {value} is dropped here"),
+    let mut text = if let Some(has_allocation) = drop.box_emptied {
+        // (txfix4 item 2: a Box whose contents were moved out on every
+        // path here: only its allocation is freed.)
+        let hedge = crate::svg_generator::hover_messages::box_allocation_hedge(has_allocation);
+        if drop.at_reassign { format!("The Box allocation{hedge} of {value} is freed here; its contents were moved out earlier") }
+        else { format!("{value}'s Box allocation{hedge} is freed here; its contents were moved out earlier") }
+    } else {
+        let mut text = match drop.how {
+            DropHow::NothingToDrop => return String::new(),
+            DropHow::DropsRest => format!("The initialized parts remaining in {value} are dropped here"),
+            DropHow::DropsIfInit => format!("Any initialized parts still held in {value} are dropped here"),
+            DropHow::Drops if drop.temporary => format!("{value} is dropped here"),
+            DropHow::Drops => format!("The value held in {value} is dropped here"),
+        };
+        if drop.generic { text.push_str(" if its concrete type needs drop"); }
+        if drop.flag && drop.how == DropHow::DropsIfInit { text.push_str(" (a runtime drop flag decides)"); }
+        if drop.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
+        text
     };
-    if drop.generic { text.push_str(" if its concrete type needs drop"); }
-    if drop.flag && drop.how == DropHow::DropsIfInit { text.push_str(" (a runtime drop flag decides)"); }
-    if drop.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
     text.push('.');
     if drop.extended { text.push_str(" A let binding extended this temporary's lifetime beyond its statement."); }
     if drop.route == DropRoute::Unwind {

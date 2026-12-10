@@ -2457,6 +2457,9 @@ pub fn body_facts<'tcx>(
         .iterate_to_fixpoint(tcx, &drop_body, None).into_results_cursor(&drop_body);
     let mut drop_flags = BTreeSet::new();
     let mut drop_part_flags = BTreeSet::new();
+    // txfix4 item 2: drops of a Box whose contents were moved out on
+    // every path there (`emptied_box`), by occurrence and path.
+    let mut emptied_box_drops: BTreeSet<(Occurrence, String)> = BTreeSet::new();
     let mut temp_drop_inputs: BTreeMap<Location, Vec<(Location, bool)>> = BTreeMap::new();
     // Keep the checked CFG for usability and for describing the effects
     // in source arms. Runtime initialization also excludes a switch edge
@@ -5553,6 +5556,14 @@ pub fn body_facts<'tcx>(
         let how = remaining(rt, at, after, top, true);
         if how == DropHow::DropsRest && parts_moved(rt, at, after, top) == Some(false) { DropHow::Drops } else { how }
     };
+    // A Box whose contents (`*b`) were moved out on every path to `at`
+    // (`how`: its drop there): the drop only frees its allocation (txfix4
+    // item 2; a replacement's, `b = Box::new(..)`, too).
+    let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, place: Place<'tcx>, how: DropHow| {
+        how == DropHow::DropsRest && place.ty(&body.local_decls, tcx).ty.is_box()
+            && matches!(rt_md.rev_lookup.find(tcx.mk_place_deref(place).as_ref()),
+                LookupResult::Exact(p) if !rt.state(at, after, p).may_init)
+    };
     // Walk backwards to the last effect on each field. A join can
     // hide that the two fields are initialized on complementary paths,
     // or that only a field store can supply the value still present.
@@ -6484,13 +6495,9 @@ pub fn body_facts<'tcx>(
                         LookupResult::Exact(path) => Some(path),
                         LookupResult::Parent(_) => None,
                     };
-                    let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, how| {
-                        how == DropHow::DropsRest && place.ty(&body.local_decls, tcx).ty.is_box()
-                            && exact(tcx.mk_place_deref(place)).is_some_and(|p| !rt.state(&sites, false, p).may_init)
-                    };
                     let how = if previous_option.is_some() { DropHow::NothingToDrop }
                         else { exact(*lhs).map_or(DropHow::Drops, |path| rest_how(&mut rt, &sites, false, path)) };
-                    let contents_gone = emptied_box(&mut rt, *lhs, how);
+                    let contents_gone = emptied_box(&mut rt, &sites, false, *lhs, how);
                     let how = if contents_gone { DropHow::Drops } else { how };
                     #[cfg(test)]
                     let fields = if how == DropHow::NothingToDrop || contents_gone || dest.is_none() {
@@ -6752,6 +6759,7 @@ pub fn body_facts<'tcx>(
                     });
                     event.1.occurrence = Occurrence { at, exit: Some(loc), successor: Some(start.start_location()) };
                     event.1.drop_route = DropRoute::Unwind;
+                    if emptied_box(&mut rt, &sites, true, place, how) { emptied_box_drops.insert((event.1.occurrence, cx.name(place).unwrap_or_default())); }
                     if tests_flag(at, place) { drop_flags.insert(at); }
                     event.1.order = cx.rows.order(at);
                     push(&mut evs, event);
@@ -6968,7 +6976,7 @@ pub fn body_facts<'tcx>(
                                 items.insert(0, (path.clone(), how_there, *place));
                             }
                             for (n, h, dropped) in items {
-                                let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n, how: h, at_reassign: false, early_exit: Some(*r), also_on_exits: Vec::new() });
+                                let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n.clone(), how: h, at_reassign: false, early_exit: Some(*r), also_on_exits: Vec::new() });
                                 ev.0 = *r;
                                 ev.1.col = cx.rows.col.get(at).copied().unwrap_or(0);
                                 ev.1.arm = cx.rows.arm_of(*at);
@@ -6979,6 +6987,7 @@ pub fn body_facts<'tcx>(
                                 ev.1.order = cx.rows.order(loc);
                                 ev.1.display_location = *at;
                                 ev.1.occurrence.exit = Some(*at);
+                                if emptied_box(&mut rt, &edge, true, dropped, h) { emptied_box_drops.insert((ev.1.occurrence, n.clone())); }
                                 push(&mut evs, ev);
                             }
                         }
@@ -7021,8 +7030,10 @@ pub fn body_facts<'tcx>(
                             // (lfJ: nor do its parts, where the previous value
                             // is None or moved out on every path.)
                             let h = if previous_none { DropHow::NothingToDrop } else { h };
-                            let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n, how: h, at_reassign, early_exit, also_on_exits: also });
+                            let emptied = emptied_box(&mut rt, &runtime, false, dropped, h);
+                            let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n.clone(), how: h, at_reassign, early_exit, also_on_exits: also });
                             ev.1.drop_route = route;
+                            if emptied { emptied_box_drops.insert((ev.1.occurrence, n)); }
                             push(&mut evs, ev);
                         }
                     }
@@ -10289,6 +10300,7 @@ pub fn body_facts<'tcx>(
         effect_sites,
         drop_flags,
         drop_part_flags,
+        emptied_box_drops,
         temp_drop_inputs,
         constant_ref_holders,
         constructed_vecs,
