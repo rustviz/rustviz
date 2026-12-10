@@ -2930,7 +2930,7 @@ fn lane_tree(plan: &BTreeMap<BranchId, PlaceBranch>, lane: &Leg) -> Vec<layout::
         // (On the side of the lane it leaves away from that lane's sibling
         // arms, so they keep their places: to the left on the trunk and in a
         // left arm, to the right in a right arm.)
-        stub_left: b.why == crate::facts::draw_model::cells::EXIT_FORK && lane.0.last().is_none_or(|(pk, pi)| plan.get(pk).is_none_or(|pb| {
+        stub_left: crate::facts::draw_model::cells::stub_fork(b.why) && lane.0.last().is_none_or(|(pk, pi)| plan.get(pk).is_none_or(|pb| {
             let drawn: Vec<usize> = drawn_arms(pb).map(|a| a.index).collect();
             drawn.iter().position(|i| i == pi).is_none_or(|at| 2 * at + 1 <= drawn.len())
         })),
@@ -2941,7 +2941,7 @@ fn lane_tree(plan: &BTreeMap<BranchId, PlaceBranch>, lane: &Leg) -> Vec<layout::
 /// except for an exit fork (`cells::EXIT_FORK`), whose arms that go on stay
 /// on the lane it leaves and take no room beside it: only its stubs.
 fn drawn_arms(b: &PlaceBranch) -> impl Iterator<Item = &crate::facts::draw_model::PlaceArm> {
-    b.arms.iter().filter(move |a| b.why != crate::facts::draw_model::cells::EXIT_FORK || a.exit_stub)
+    b.arms.iter().filter(move |a| !crate::facts::draw_model::cells::stub_fork(b.why) || a.exit_stub)
 }
 
 /// Where one place's marks are drawn: the band layout and its registry.
@@ -17796,6 +17796,16 @@ fn render_with(
         let deferred = |key: &BranchId| plan.get(key).is_some_and(|b| b.deferred);
         // The lane a leg's mark at a row is drawn on (`draw_model::lane_of`).
         let lane_at = |leg: &Leg, row: usize| lane_of(plan, leg, row, true);
+        // geo7b: the rows where an edge fork's stub (`cells::EDGE_FORK`)
+        // ends at its end's mark, a let-chain binding's drop where a later
+        // part of the condition fails. The line's own mark on that row held
+        // both paths' ends before the stub took one: its path-qualified
+        // statement keeps the prefix form it had there ("On the If path,
+        // a goes out of scope. …"), not a lone mark's suffix.
+        let edge_stub_ends: BTreeSet<(Leg, usize)> = plan.iter().filter(|(_, pb)| pb.why == crate::facts::draw_model::cells::EDGE_FORK)
+            .flat_map(|(key, pb)| pb.arms.iter().filter(|a| a.exit_stub).map(move |a| (key, pb, a)))
+            .filter_map(|(key, pb, a)| { let lane = arm_lane(pb.lane.as_ref()?, key, a.index);
+                Some((pb.lane.clone()?, place.plan.lanes.get(&lane)?.spans.iter().map(|sp| sp.to).max()?)) }).collect();
         // geo7a2: the lane a mark's statements share their row with, as the
         // place's state divisions draw it: an exit fork's stub
         // (`cells::EXIT_FORK`) is drawn apart from the line it leaves, but
@@ -17809,7 +17819,7 @@ fn render_with(
         // one-row stroke beside the line, not a lane a logo or head beside
         // it would run along on another row.)
         arrow_lanes.entry(hash).or_default().extend(anchors.x.iter().filter(|(lane, _)| !place.plan.lanes.get(*lane)
-            .and_then(|l| l.arm.as_ref()).is_some_and(|a| plan.get(&a.branch).is_some_and(|b| b.why == crate::facts::draw_model::cells::EXIT_FORK)))
+            .and_then(|l| l.arm.as_ref()).is_some_and(|a| plan.get(&a.branch).is_some_and(|b| crate::facts::draw_model::cells::stub_fork(b.why))))
             .map(|(_, x)| *x as i64));
         // Dots: every boundary the selection rule draws, and the
         // structural ones, merged per (lane, row). A fork or join dot sits
@@ -18240,8 +18250,14 @@ fn render_with(
                         meta.flatten_into(line, format!("{} ({phrase})", base.trim_end_matches('.')));
                     } else if meta.qualifiers.is_empty() {
                         if let Some(q) = leg_qual.as_ref().filter(|q| q.is_arm()) {
-                            meta.qualifiers.push(q.clone());
-                            meta.suffix_qualifier = true;
+                            match q {
+                                // (geo7b: the prefix form, `edge_stub_ends`.)
+                                PathQualifier::Arm { plain, styled } if edge_stub_ends.contains(&(lane_at(&b.leg, b.row), b.row)) => {
+                                    meta.qualifiers.push(PathQualifier::phrase(format!("On the {styled} path"), format!("On the {plain} path"), true));
+                                    meta.suffix_qualifier = false;
+                                }
+                                _ => { meta.qualifiers.push(q.clone()); meta.suffix_qualifier = true; }
+                            }
                         } else if let Some(q) = leg_qual.as_ref().filter(|q| q.guard_false_test().is_some()) {
                             meta.qualifiers.push(q.clone());
                             meta.suffix_qualifier = false;
@@ -19145,7 +19161,7 @@ fn render_with(
         // the lane in the row's band, else at the lane's band port.
         let stroke_end_y = |lane: &Leg, row: usize, row_y: i64, start: bool, site: Option<SiteId>| -> i64 {
             // (Not an exit fork's: the line it leaves goes on through the row.)
-            let branch = dividing(plan, lane).into_iter().filter(|(_, b)| b.why != crate::facts::draw_model::cells::EXIT_FORK)
+            let branch = dividing(plan, lane).into_iter().filter(|(_, b)| !crate::facts::draw_model::cells::stub_fork(b.why))
                 .find(|(_, b)| if start { b.join == Some(row) } else { b.fork == Some(row) });
             match branch {
                 Some((key, _)) => (if start { anchors.join.get(key) } else { anchors.fork.get(key) }).copied().unwrap_or(row_y),
@@ -19175,7 +19191,7 @@ fn render_with(
         // (geo7a2: an exit fork's stub lane, `EXIT_FORK`: drawn with no text
         // of its own, so no note is homed on it.)
         let exit_stub = |lane: &Leg| place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref())
-            .is_some_and(|a| plan.get(&a.branch).is_some_and(|b| b.why == crate::facts::draw_model::cells::EXIT_FORK));
+            .is_some_and(|a| plan.get(&a.branch).is_some_and(|b| crate::facts::draw_model::cells::stub_fork(b.why)));
         for (lane, lane_plan) in &place.plan.lanes {
             let x = anchors.x_of(lane);
             let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
@@ -19300,7 +19316,8 @@ fn render_with(
                     // join leaves or rejoins the lane its branch leaves.)
                     let key = arm.map(|(a, _)| a.branch);
                     let from_fork = arm.is_some() && fork == Some(from);
-                    let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
+                    let to_join = arm.is_some_and(|(a, b)| !crate::facts::draw_model::cells::stub_fork(b.why)
+                        && b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
                     // (geoR, D35 a: a `break` from an arm nested in a loop
                     // test's arm slants into that test's join port, on the
                     // lane the test leaves.)
@@ -19423,7 +19440,11 @@ fn render_with(
                     let from_fork = arm.is_some() && fork == Some(p) && !own_port;
                     if from_fork { fork_slanted.insert(lane.clone()); }
                     // (An arm whose path leaves the branch never reaches the join.)
-                    let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(q);
+                    // (geo7b: nor an edge fork's stub, `cells::EDGE_FORK`, that
+                    // ends on an implicit `else`'s join row: it ends at its
+                    // end's mark on the row, as an exit's stub does.)
+                    let to_join = arm.is_some_and(|(a, b)| !crate::facts::draw_model::cells::stub_fork(b.why)
+                        && b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(q);
                     let key = arm.map(|(a, _)| a.branch);
                     let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { stroke_end_y(lane, p, row_y1, true, span.sites.from.filter(|_| p == span.from)) };
                     let y2 = if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { stroke_end_y(lane, q, row_y2, false, span.sites.to.filter(|_| q == span.to)) };
@@ -19580,7 +19601,7 @@ fn render_with(
             let entry = arm_entry.cloned().filter(has_value).unwrap_or(fork_cell);
             // (geo7a2: an exit's stub takes the style of the stroke it
             // leaves, a lent line's dotted one included.)
-            let entry = if branch.why == crate::facts::draw_model::cells::EXIT_FORK {
+            let entry = if crate::facts::draw_model::cells::stub_fork(branch.why) {
                 place.plan.lanes.get(lane_plan.parent.as_ref().unwrap_or(&Leg::default())).and_then(|l| l.spans.iter()
                     .find(|sp| !sp.jump && sp.from <= *row && *row < sp.to)).map(|sp| sp.state.clone()).unwrap_or(entry)
             } else { entry };
@@ -20029,7 +20050,7 @@ fn render_with(
                 owner_key, is_member, hash, rap: rap.clone(), branch: branch_id as usize, arm: arm.index,
                 own_y, split_row: branch.fork.and_then(|row| y_of(row)).map_or(0.0, |(_, y)| y as f64),
                 stop_at, group_attrs: format!(" data-rv-leg=\"{lane}\""), segments,
-                decorative: branch.why == crate::facts::draw_model::cells::EXIT_FORK,
+                decorative: crate::facts::draw_model::cells::stub_fork(branch.why),
             }));
         }
         // A reference's bracket spans each run of its live trunk strokes.

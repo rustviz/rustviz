@@ -241,6 +241,51 @@ pub(crate) fn dump(name: &str, cells: &PlaceCells) {
 /// state division, so the exit wording reads through it.
 pub(crate) const EXIT_FORK: &str = "an exit departs";
 
+/// geo7a3: `PlaceBranch::why` of a fork drawn only because one arm's path
+/// ends the place on its way into the arm while a sibling arm's path goes
+/// on holding it (`entry_departures`: a let-chain binding dropped where a
+/// later part of the condition fails). Like `EXIT_FORK`, no state
+/// division: only the ending arm's stub is drawn, from the branch's own
+/// fork to its end's mark.
+pub(crate) const EDGE_FORK: &str = "a path ends it entering its arm";
+
+/// A fork drawn only as one arm's stub off the line that goes on
+/// (`EXIT_FORK`, `EDGE_FORK`): no state division.
+pub(crate) fn stub_fork(why: &str) -> bool { why == EXIT_FORK || why == EDGE_FORK }
+
+/// geo7a3: the arms whose path ends the place on its way into the arm,
+/// while a sibling path goes on holding it. Read off the cells alone: a
+/// path that takes no exit, whose cell on a row holds a value in use
+/// leaving it, and whose next cell has none leaving it with none observed
+/// in between (`before` none or in use: the end is on the edge between the
+/// two rows' code, a let-chain's failing part, where the binding is
+/// dropped); and a cell of another path, one that doesn't run that arm and
+/// runs the same enclosing arms, that holds a value in use on a row after
+/// the first, though none reaches the second holding one (its line ends
+/// before the end's mark). The arm is the path's innermost. Each with the two rows: the
+/// one it last holds the value on and the one its end is drawn on.
+pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize), (usize, usize)> {
+    let mut out = BTreeMap::new();
+    for path in cells.paths().into_iter().filter(|p| p.exit.is_none()) {
+        let Some((arm, enclosing)) = path.route.0.split_last() else { continue };
+        let own: Vec<(usize, &Cell)> = cells.cells.range((path.clone(), 0)..=(path.clone(), usize::MAX)).map(|((_, r), c)| (*r, c)).collect();
+        let Some((held, end)) = own.windows(2).find_map(|w| {
+            let ((r0, c0), (r1, c1)) = (w[0], w[1]);
+            (c0.runs && c1.runs && c0.after.as_ref().is_some_and(super::live_value)
+                && c1.before.as_ref().is_none_or(super::live_value) && !c1.after.as_ref().is_some_and(Permission::has_value)).then_some((r0, r1))
+        }) else { continue };
+        let compatible = |q: &PathKey| enclosing.iter().all(|(b, i)| !q.route.0.iter().any(|(qb, qi)| qb == b && qi != i));
+        let other = |q: &PathKey| q.exit.is_none() && !q.route.0.contains(arm) && compatible(q);
+        let goes_on = cells.cells.iter().any(|((q, r), c)| *r > held && c.runs && c.live() && other(q));
+        // (Not where a sibling path reaches the end's row holding the value:
+        // its line goes there, and the end's mark is on it, the paths'
+        // ends stated together.)
+        let reaches = cells.cells.iter().any(|((q, r), c)| *r == end && other(q) && c.before.as_ref().is_some_and(super::live_value));
+        if goes_on && !reaches { out.entry(arm.clone()).or_insert((held, end)); }
+    }
+    out
+}
+
 /// geo7a2 (D48): the arms an exit departs from with the place's value ended
 /// on its path, while another path goes on holding one. Read off the cells
 /// alone: an exit's path (`PathKey::exit`) whose cell ends the place
@@ -286,7 +331,7 @@ fn group_at(branches: &BTreeMap<BranchId, PlaceBranch>, arms: &BTreeSet<(BranchI
     let mut group = Leg::default();
     let mut left: Vec<&(BranchId, usize)> = arms.iter().collect();
     loop {
-        let Some(at) = left.iter().position(|(b, i)| branches.get(b).is_some_and(|pb| pb.forks && (exit_forks || pb.why != EXIT_FORK)
+        let Some(at) = left.iter().position(|(b, i)| branches.get(b).is_some_and(|pb| pb.forks && (exit_forks || !stub_fork(pb.why))
             && pb.lane.as_ref() == Some(&group) && arm_drawn_at(pb, *i, row, true))) else { return group };
         let (b, i) = left.remove(at);
         group = arm_lane(&group, b, *i);

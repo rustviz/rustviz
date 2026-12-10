@@ -36355,6 +36355,29 @@ fn call_logo_side_ignores_exit_stubs() {
     assert!(logo.0 < *dx, "o.unwrap()'s logo at {logo:?} is right of o's dot at ({dx}, {dy})");
 }
 
+/// geo7a3/geo7b: a let-chain binding is dropped where a later part of the
+/// condition fails, on the way into the `else` (or past the body, an
+/// implicit `else`), while the body's path goes on holding it (#281's
+/// fixtures; MIR: `a`'s drop on the condition's false edge). Its drop's
+/// mark ends a stub off a's line, on the row, and keeps the text the merged
+/// mark said ("If x matches Some(a) and a later part of the condition is
+/// false: …"). The body's path's own scope end, nothing dropped, is another
+/// mark, and its statement keeps the prefix form it had on the merged mark
+/// ("On the If path, a goes out of scope."), not "(on the If path)".
+#[test]
+fn let_chain_failing_part_drop_is_a_stub() {
+    for (name, row) in [("edition2024/if_let_chain_else_move", "16"), ("edition2024/if_let_chain_no_else_move", "12")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let drops: Vec<_> = drawn_clauses(&svg, "a", row).into_iter()
+            .filter(|(_, _, tip)| tip.contains("a later part of the condition is false") && tip.contains("Its resource is dropped")).collect();
+        let [(x, y, _)] = drops.as_slice() else { panic!("{name}: one mark drops a at L{row}: {drops:?}") };
+        assert!(exit_stub_start(&svg, f64::from(*x), f64::from(*y)).is_some(), "{name}: a's drop at L{row} ends a stub");
+        let own: Vec<_> = drawn_clauses(&svg, "a", row).into_iter().filter(|(ox, oy, tip)| (ox, oy) != (x, y) && tip.contains("No resource is dropped")).collect();
+        let [(_, _, tip)] = own.as_slice() else { panic!("{name}: the If path's scope end at L{row} is its own mark: {own:?}") };
+        assert!(tip.starts_with("On the If path, a goes out of scope.") && !tip.contains("(on the If path)"), "{name}: {tip}");
+    }
+}
+
 fn dots_with_tooltip(svg: &str, text: &str) -> Vec<(f64, f64)> {
     dots_where(svg, |lines| {
         let events: Vec<&String> = lines.iter().filter(|l| !is_approx_note(l) && !is_end_qualifier(l)).collect();

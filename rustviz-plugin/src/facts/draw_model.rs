@@ -4102,7 +4102,7 @@ impl PlaceBranch {
     /// other than an exit's departure (`cells::EXIT_FORK`, whose arms that
     /// go on stay on the lane it leaves, with only the exit's stub drawn
     /// apart). Everything but the lanes' geometry reads this, not `forks`.
-    pub(crate) fn divides(&self) -> bool { self.forks && self.why != cells::EXIT_FORK }
+    pub(crate) fn divides(&self) -> bool { self.forks && !cells::stub_fork(self.why) }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -4242,6 +4242,9 @@ pub(crate) fn plan_branches(
     let never: BTreeSet<exits::ExitId> = routes.exit_points.iter()
         .filter(|e| e.departure.iter().all(|(_, to)| !routes.runs.contains(&to.block))).map(|e| e.id).collect();
     let mut exit_departures = cells::exit_departures(cells, &never);
+    // geo7a3: the arms a path ends the place entering, while a sibling's
+    // goes on holding it (`cells::entry_departures`).
+    let edge_departures = cells::entry_departures(cells);
     if ends_nothing {
         let moves = |row: usize| boundaries.iter().any(|b| b.row == row && b.effects.contains(&EffectKind::Move));
         for rows in exit_departures.values_mut() { rows.retain(|&r| moves(r)); }
@@ -4249,6 +4252,7 @@ pub(crate) fn plan_branches(
     }
     if std::env::var_os("RV3_EXIT_FORKS").is_some() {
         for ((b, i), rows) in &exit_departures { eprintln!("RV3_EXIT_DEPARTS {b} {i} rows {rows:?} known {}", keys.contains(b)); }
+        for ((b, i), rows) in &edge_departures { eprintln!("RV3_EDGE_DEPARTS {b} {i} rows {rows:?} known {}", keys.contains(b)); }
     }
     for key in keys {
         let (fork, join) = branch_rows.get(&key).copied().unwrap_or((None, None));
@@ -4367,6 +4371,22 @@ pub(crate) fn plan_branches(
                 && join.is_none_or(|j| j >= at) => (true, cells::EXIT_FORK, Some(at)),
             _ => (forks, why, fork),
         };
+        // geo7a3: a branch one of whose arms' paths ends the place on its way
+        // into the arm (the edge from the branch's fork row into the arm's
+        // first row), while a sibling arm's path goes on holding it, divides
+        // the place there even where nothing else does: a let-chain binding
+        // dropped where a later part of the condition fails, held by the
+        // body. No state division either (`cells::EDGE_FORK`): the ending
+        // arm's stub runs from the fork to its end's mark.
+        let edge_arm = edge_departures.iter().find(|((b, i), (held, end))| *b == key && fork == Some(*held)
+            // (geo7b: an arm with no rows of its own, an implicit `else`,
+            // is entered at the branch's join: its end is drawn there.)
+            && routes.arm_rows.get(&(key.clone(), *i)).map_or(join == Some(*end), |(first, _)| first == end)
+            && join.is_none_or(|j| j >= *end)).map(|((_, i), _)| *i);
+        let (forks, why) = match edge_arm {
+            Some(_) if !forks && !matches!(why, "a for loop's head" | "only one arm runs") => (true, cells::EDGE_FORK),
+            _ => (forks, why),
+        };
         let parent = legs.keys().find_map(|l| {
             let arms = leg_arm_list(l);
             let at = arms.iter().position(|(b, _)| *b == key)?;
@@ -4415,9 +4435,12 @@ pub(crate) fn plan_branches(
             latch_row: None,
             // (Only an arm that leaves the branch: one whose path goes on to
             // the join is drawn on the lane the branch leaves.)
-            exit_stub: why == cells::EXIT_FORK && fork.is_some_and(|f| exit_departures.get(&(key.clone(), i)).is_some_and(|rows| rows.first() == Some(&f))),
+            exit_stub: why == cells::EXIT_FORK && fork.is_some_and(|f| exit_departures.get(&(key.clone(), i)).is_some_and(|rows| rows.first() == Some(&f)))
+                // (geo7a3: an edge fork's ending arm, which goes on to the
+                // join: its lane is the stub.)
+                || why == cells::EDGE_FORK && edge_arm == Some(i),
         }).collect();
-        for arm in &mut place_arms { arm.exit_stub &= arm.leaves_branch(); }
+        if why == cells::EXIT_FORK { for arm in &mut place_arms { arm.exit_stub &= arm.leaves_branch(); } }
         out.insert(key.clone(), PlaceBranch { forks, why, base_why, parent, fork, join, split, deferred, arms: place_arms, join_cell: join_cells.get(&key).cloned(),
             compiler_join: routes.compiler_joins.get(&key).copied(), binds_at_split, lead, lane: None, fork_cell: fork_cells.get(&key).cloned(),
             live_arm, loop_test: routes.loop_tests.contains(&key) });
@@ -4600,7 +4623,7 @@ fn arm_drawn_at(branch: &PlaceBranch, index: usize, row: usize, point: bool) -> 
     // departs from it, `cells::EXIT_FORK`, draws only the leaving arm's
     // lane, from the fork to its exit; the arms that go on stay on the lane
     // the branch leaves, which goes on as it did.)
-    if branch.why == cells::EXIT_FORK && !branch.arms.iter().any(|a| a.index == index && a.exit_stub) { return false; }
+    if cells::stub_fork(branch.why) && !branch.arms.iter().any(|a| a.index == index && a.exit_stub) { return false; }
     let end = branch.arms.iter().find(|a| a.index == index).and_then(PlaceArm::exit_row).or(branch.join);
     branch.fork.is_none_or(|f| f <= row) && end.is_none_or(|e| if point { row <= e } else { row < e })
 }
@@ -4702,7 +4725,7 @@ pub(crate) fn lane_plan(
                 && pc.fork.is_none_or(|f| f <= at) && pc.join.is_none_or(|j| at < j)
                 // (geo7a2: an exit fork's arm that goes on is on the lane
                 // the exit fork leaves.)
-                && (pc.why != cells::EXIT_FORK || pc.arms.iter().any(|a| a.index == i && a.exit_stub))) {
+                && (!cells::stub_fork(pc.why) || pc.arms.iter().any(|a| a.index == i && a.exit_stub))) {
                 lane = arm_lane(&lane, &c, i);
             }
         }
@@ -4785,7 +4808,7 @@ pub(crate) fn lane_plan(
     for (key, parent) in &lanes_of {
         // (geo7a2: an exit fork, `EXIT_FORK`, has a lane only for an arm
         // that leaves: the others go on on the lane it leaves.)
-        let exit_fork = branches[key].why == cells::EXIT_FORK;
+        let exit_fork = cells::stub_fork(branches[key].why);
         for arm in branches[key].arms.iter().filter(|a| !exit_fork || a.exit_stub) {
             let label = parent.child(*key, arm.index);
             out.insert(label, PlaceLane { parent: Some(parent.clone()), arm: Some(ArmId { branch: key.clone(), index: arm.index }), spans: Vec::new() });
@@ -4799,7 +4822,7 @@ pub(crate) fn lane_plan(
     // in the state from before the fork.)
     let owned_by_arms = |lane: &Leg, row: usize| lanes_of.iter().any(|(key, l)| l == lane && {
         let b = &branches[key];
-        b.why != cells::EXIT_FORK && match (b.fork, b.join) {
+        !cells::stub_fork(b.why) && match (b.fork, b.join) {
             (Some(f), Some(j)) => f <= row && row < j,
             (Some(f), None) => f <= row && b.compiler_join.is_none()
                 && b.arms.iter().any(|a| !a.leaves_branch() && a.observed && a.exit.is_none()),
@@ -5546,7 +5569,7 @@ pub(crate) fn lane_plan(
     // has at the fork.
     for (key, parent) in &lanes_of {
         let b = &branches[key];
-        let Some(fork) = b.fork.filter(|_| b.why == cells::EXIT_FORK) else { continue };
+        let Some(fork) = b.fork.filter(|_| cells::stub_fork(b.why)) else { continue };
         let held = out.get(parent).and_then(|l| l.spans.iter().find(|sp| !sp.jump && sp.from <= fork && fork <= sp.to))
             .map(|sp| sp.state.clone()).filter(live_value);
         for arm in b.arms.iter().filter(|a| a.exit_stub) {
@@ -5555,7 +5578,11 @@ pub(crate) fn lane_plan(
             if entry.spans.iter().any(|sp| sp.from <= fork && fork <= sp.to) { continue; }
             let Some(state) = held.clone() else { continue };
             let leg = arm.legs.first().cloned().unwrap_or_else(|| label.clone());
-            entry.spans.push(LaneSpan { from: fork, to: fork, state, leg, arrival: Arrival::Fork, jump: false,
+            // (geo7a3: an edge fork's stub, `cells::EDGE_FORK`, holds the
+            // value from the fork to its end's mark on the arm's first row.)
+            // (geo7b: an arm with no rows, an implicit `else`, to the join.)
+            let to = if b.why == cells::EDGE_FORK { arm.rows.map_or(b.join.unwrap_or(fork), |(first, _)| first).max(fork) } else { fork };
+            entry.spans.push(LaneSpan { from: fork, to, state, leg, arrival: Arrival::Fork, jump: false,
                 sites: SpanSites { rules: vec!["exit_stub"], ..SpanSites::default() }, row_sites: Vec::new(), cells: Vec::new() });
             entry.spans.sort_by_key(|sp| (sp.from, sp.to));
         }
@@ -14015,7 +14042,7 @@ impl BodyModel {
             let ends_something = |row: usize| boundaries.iter().any(|b| b.row == row && (b.effects.contains(&EffectKind::Move)
                 || b.effects.iter().any(|e| matches!(e, EffectKind::Drop | EffectKind::TempDrop))
                     && b.drops.iter().any(|d| d.how != DropHow::NothingToDrop && d.route != DropRoute::Unwind)));
-            let folded: Vec<BranchId> = plan_branches.iter().filter(|(_, pb)| pb.why == cells::EXIT_FORK && pb.fork.is_some_and(|r|
+            let folded: Vec<BranchId> = plan_branches.iter().filter(|(_, pb)| cells::stub_fork(pb.why) && pb.fork.is_some_and(|r|
                 !pb.lane.as_ref().and_then(|lane| lanes.get(lane)).is_some_and(|l| l.spans.iter()
                     .any(|sp| !sp.jump && sp.from <= r && r < sp.to && live_value(&sp.state)
                         // (Nor a stub from a line in a partly moved state
