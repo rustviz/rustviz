@@ -172,6 +172,13 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
         if never_created(closure, parent, bodies) { continue; }
         let mir = &crate::portable::get_body_with_borrowck_facts(tcx, closure).body;
         let names = crate::facts::places::Names::new(tcx, mir, bindings);
+        // (Whether every path that returns from the closure passes `at`:
+        // its block dominates each `Return` block.)
+        let every_return = |at: rustc_middle::mir::Location| {
+            let dominators = mir.basic_blocks.dominators();
+            mir.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, rustc_middle::mir::TerminatorKind::Return))
+                .all(|(block, _)| dominators.dominates(at.block, block))
+        };
         // (Each captured variable: its place in the closure's environment,
         // how it is captured, and the enclosing body's column it is
         // captured from, by the environment field.)
@@ -236,7 +243,10 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                     Fact::Move { to, .. } if by_value => {
                         let what = if whole { captured_value.clone() } else { format!("part of {captured_value}") };
                         let text = match to.as_str() {
-                            "<return>" => format!("When the closure body runs, {what} is moved out as the closure's return value"),
+                            // (clfix1 class 6: said on every path only where the
+                            // move's MIR block dominates each `return`.)
+                            "<return>" if every_return(ev.occurrence.at) => format!("When the closure body returns, {what} is moved out as the closure's return value"),
+                            "<return>" => format!("On the path where the closure body returns it here, {what} is moved out as the closure's return value"),
                             "<temp>" | "<operand>" => format!("When this code in the closure body runs, {what} is moved out"),
                             call if call.ends_with("()") => format!("When this call in the closure body runs, {what} is moved into {}", styled_name_html(call.trim_end_matches("()"))),
                             var => format!("When this line of the closure body runs, {what} is moved to {}", styled_name_html(var)),
@@ -278,18 +288,19 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                         } else if holder == "<return>" {
                             // (A reference the closure returns, `|| &mut x`.)
                             let kind = match bk { FactBorrowKind::Mut => "a mutable", FactBorrowKind::Unique => "a unique", FactBorrowKind::Shared => "a shared" };
+                            let ret_lead = if every_return(ev.occurrence.at) { "When the closure body returns, it returns" } else { "On the path where the closure body returns it here, it returns" };
                             let target = field.and_then(|f| referents.get(&f).cloned().flatten()).unwrap_or_else(|| format!("what {n} points to"));
                             if through_ref && by_value {
                                 // (clfix1 class 3: `move || p` with `p: &i32`
                                 // returns p's reference, not one to the closure's
                                 // copy: MIR reborrows `*(_1.0)`.)
                                 let from = if *copy { format!("the closure's copy of {n}") } else { format!("the reference the closure captured from {n}") };
-                                format!("When the closure body runs, it returns {from}, {kind} reference to {target}, to the caller")
+                                format!("{ret_lead} {from}, {kind} reference to {target}, to the caller")
                             } else if through_ref {
-                                format!("When the closure body runs, it returns {kind} reference to {target}, made through the closure's captured reference to {n}, to the caller")
+                                format!("{ret_lead} {kind} reference to {target}, made through the closure's captured reference to {n}, to the caller")
                             } else {
                                 let through = if by_value { format!("to {captured_value}") } else { format!("to {n}, made through the closure's captured reference,") };
-                                format!("When the closure body runs, it returns {kind} reference {through} to the caller")
+                                format!("{ret_lead} {kind} reference {through} to the caller")
                             }
                         } else { continue };
                         ("closure_body_borrow", text)
@@ -298,7 +309,8 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                     Fact::Copy { to, .. } if to == "<return>" => {
                         let what = if !by_value { format!("{n}, read through the closure's captured reference,") }
                             else if *copy { format!("{n}'s value (the copy the closure holds)") } else { captured_value.clone() };
-                        ("closure_body_copy", format!("When the closure body runs, it returns a copy of {what} to the caller"))
+                        let when = if every_return(ev.occurrence.at) { "When the closure body returns, it returns" } else { "On the path where the closure body returns it here, it returns" };
+                        ("closure_body_copy", format!("{when} a copy of {what} to the caller"))
                     }
                     Fact::Drop { how, .. } if by_value && *how != DropHow::NothingToDrop => {
                         let what = if whole { captured_value.clone() } else { format!("part of {captured_value}") };

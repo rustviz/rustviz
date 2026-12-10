@@ -75044,3 +75044,16 @@ fn clfix1_reference_parameter_receives_its_payload() {
     check_review_tip(&svg, "x@L11:dot:", &["When map calls the closure, its parameter x receives the Some payload of first_even(&mut v)"],
         &["x takes ownership"]);
 }
+
+/// clfix1 class 6: a closure's move of a capture into its return value is
+/// stated for every run only where the move's MIR block dominates each
+/// `return` of the closure: `if take { held } else { drop(held); .. }` moves
+/// held into the return value on one path only.
+#[test]
+fn clfix1_return_move_on_one_path_is_qualified() {
+    let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
+    check_review_tip(&svg, "held@L22:dot:", &["On the path where the closure body returns it here, the closure's captured held is moved out as the closure's return value"],
+        &["When the closure body runs, the closure's captured held is moved out"]);
+    let svg = run_with_local_backend("book/c13_02_fnonce_move_return").timeline_panel_string();
+    check_review_tip(&svg, "s@L3:dot:", &["When the closure body returns, the closure's captured s is moved out as the closure's return value"], &[]);
+}
