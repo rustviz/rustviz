@@ -251,9 +251,11 @@ pub(crate) const EXIT_FORK: &str = "an exit departs";
 /// written in directly (the innermost of its path's arms): the branch it
 /// leaves first divides the place there, as a `?`'s does. Each with the
 /// row the exit's path ends the place on.
-pub(crate) fn exit_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize), BTreeSet<usize>> {
+/// (Not an exit that never runs, `never`: one written in code the borrow
+/// checker checks but no path reaches, an irrefutable pattern's `else`.)
+pub(crate) fn exit_departures(cells: &PlaceCells, never: &BTreeSet<ExitId>) -> BTreeMap<(BranchId, usize), BTreeSet<usize>> {
     let mut out: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
-    for ((path, row), _) in cells.cells.iter().filter(|((p, _), c)| p.exit.is_some() && c.runs && c.ends()) {
+    for ((path, row), _) in cells.cells.iter().filter(|((p, _), c)| p.exit.is_some_and(|e| !never.contains(&e)) && c.runs && c.ends()) {
         let Some((arm, enclosing)) = path.route.0.split_last() else { continue };
         // (A path that runs the exit's enclosing arms, or has left them: no
         // sibling arm of one of them.)

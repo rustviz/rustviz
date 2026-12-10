@@ -4238,7 +4238,10 @@ pub(crate) fn plan_branches(
     // `Copy` value or a reference (`ends_nothing`), departs in another
     // state only where the exit moves it: its scope end on the way out
     // ends no resource, and is said as a clause of the exit's own marks.)
-    let mut exit_departures = cells::exit_departures(cells);
+    // (An exit whose departure no path runs, D15: its code never runs.)
+    let never: BTreeSet<exits::ExitId> = routes.exit_points.iter()
+        .filter(|e| e.departure.iter().all(|(_, to)| !routes.runs.contains(&to.block))).map(|e| e.id).collect();
+    let mut exit_departures = cells::exit_departures(cells, &never);
     if ends_nothing {
         let moves = |row: usize| boundaries.iter().any(|b| b.row == row && b.effects.contains(&EffectKind::Move));
         for rows in exit_departures.values_mut() { rows.retain(|&r| moves(r)); }

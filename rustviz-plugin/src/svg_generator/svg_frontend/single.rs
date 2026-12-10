@@ -19569,6 +19569,12 @@ fn render_with(
             // style, as before: a follow-up is a moved-state slant style.)
             let Some(fork_cell) = branch.fork_cell.clone().filter(has_value) else { continue };
             let entry = arm_entry.cloned().filter(has_value).unwrap_or(fork_cell);
+            // (geo7a2: an exit's stub takes the style of the stroke it
+            // leaves, a lent line's dotted one included.)
+            let entry = if branch.why == crate::facts::draw_model::cells::EXIT_FORK {
+                place.plan.lanes.get(lane_plan.parent.as_ref().unwrap_or(&Leg::default())).and_then(|l| l.spans.iter()
+                    .find(|sp| !sp.jump && sp.from <= *row && *row < sp.to)).map(|sp| sp.state.clone()).unwrap_or(entry)
+            } else { entry };
             let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.fork.get(&arm.branch), anchors.top.get(lane)) else { continue };
             let parent = lane_plan.parent.clone().unwrap_or_default();
             let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
