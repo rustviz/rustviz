@@ -75057,3 +75057,24 @@ fn clfix1_return_move_on_one_path_is_qualified() {
     let svg = run_with_local_backend("book/c13_02_fnonce_move_return").timeline_panel_string();
     check_review_tip(&svg, "s@L3:dot:", &["When the closure body returns, the closure's captured s is moved out as the closure's return value"], &[]);
 }
+
+/// clfix1 class 7 (one-offs the review found in closure bodies, fixed at
+/// their cause for every body):
+/// - a shared reference formatted itself is Copy: "so t isn't moved" is not
+///   said of it;
+/// - a field reached through a shared reference stays borrowed through it
+///   after an operation's reborrow ends;
+/// - a borrow by a call that never returns (`-> !`) ends only by unwinding;
+/// - a `for` loop's iterator temporary is advanced through `&mut`: mutable.
+#[test]
+fn clfix1_one_off_closure_body_wording() {
+    let svg = run_with_local_backend("closure_call_shared_ref_arg").timeline_panel_string();
+    check_review_tip(&svg, "t@L6:dot:", &["println! borrows t for formatting through an implicit shared reference."], &["so t isn't moved"]);
+    let svg = run_with_local_backend("shapes/v13_s39_big150").timeline_panel_string();
+    check_review_tip(&svg, "i@L35:dot:", &["The shared borrow of i.name that the comparison i.name == name took ends; i.name stays borrowed through i"],
+        &["i.name is no longer immutably borrowed"]);
+    let svg = run_with_local_backend("unwind_paths_1884").timeline_panel_string();
+    check_review_tip(&svg, "slot@L37:dot:", &["opaque never returns, so this borrow ends only if it unwinds"], &["until opaque returns"]);
+    let svg = run_with_local_backend("vfix1_closure_question_owned").timeline_panel_string();
+    assert!(tooltip_of_id(&svg, "hdr:(temporary)").is_some_and(|t| t.contains("(temporary), mutable")), "the for loop's iterator is mutable");
+}

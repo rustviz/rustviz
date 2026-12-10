@@ -14503,6 +14503,10 @@ impl<'a> Ctx<'a> {
                                                 let text = match written.as_ref().filter(|_| place.is_some()) {
                                                     Some((w, mutable)) => format!("The {} reference {} is passed to {} for formatting, so {operand_html} isn't moved",
                                                         if *mutable { "mutable" } else { "shared" }, PlacePhrase::code(w.clone()).to_html(), styled_name_html(m)),
+                                                    // (clfix1: a shared reference is Copy: formatting
+                                                    // the reference itself could never move it.)
+                                                    None if self.rap.is_ref() && !self.rap.is_mutref() && plain_place == *name =>
+                                                        format!("{} borrows {operand_html} for formatting through an implicit shared reference", styled_name_html(m)),
                                                     None => format!("{} borrows {operand_html} for formatting through an implicit shared reference, so {operand_html} isn't moved", styled_name_html(m)),
                                                 };
                                                 push_meta(&mut lines, &mut metas, text,
@@ -15328,6 +15332,16 @@ impl<'a> Ctx<'a> {
                                             push_end_plain(&mut end_lines, format!("The {} borrow of {} that {} took ends", if mutable { "mutable" } else { "shared" },
                                                 styled_name_html(part.as_ref().expect("checked")), hm::borrower_html(borrower.as_ref().expect("checked"))));
                                         }
+                                    }
+                                    // (clfix1: through a shared reference the place stays
+                                    // immutably borrowed by the reference's own loan: only
+                                    // the operation's reborrow ends.)
+                                    _ if part.is_some() && !mutable && self.rap.is_ref() && !self.rap.is_mutref() => {
+                                        let p = styled_name_html(part.as_ref().expect("checked"));
+                                        push_end_plain(&mut end_lines, match borrower.as_ref() {
+                                            Some(b) => format!("The shared borrow of {p} that {} took ends; {p} stays borrowed through {}", hm::borrower_html(b), styled_name_html(&name)),
+                                            None => format!("This shared reborrow of {p} ends; {p} stays borrowed through {}", styled_name_html(&name)),
+                                        });
                                     }
                                     _ if part.is_some() => {
                                         let p = part.as_ref().expect("checked");

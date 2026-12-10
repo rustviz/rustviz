@@ -1390,10 +1390,13 @@ fn register_temp_column<'tcx>(
     let ti = facts.temporary(place.local);
     let extended = ti.is_some_and(|t| t.extended || t.extension.is_some());
     let (is_union, union_drop) = ty_union_info(tcx, ty);
+    // (clfix1: a `for` loop's iterator is advanced through `&mut` by each
+    // `next` call, made on the desugaring's own `mut iter` binding.)
     let is_mut = facts
         .loans
         .iter()
-        .any(|l| l.lender_local == Some(place.local) && l.kind == crate::facts::schema::FactBorrowKind::Mut);
+        .any(|l| l.lender_local == Some(place.local) && l.kind == crate::facts::schema::FactBorrowKind::Mut)
+        || ti.is_some_and(|t| t.iterator_binding.is_some());
     let is_struct_temp = extended && has_member_columns(tcx, ty);
     let rap = if is_struct_temp {
         idx.struct_or_member.insert(hash);
