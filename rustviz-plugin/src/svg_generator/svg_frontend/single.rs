@@ -2286,6 +2286,16 @@ pub(super) fn on_panic_leg(body: &SingleBody, end: &crate::facts::draw_model::En
     body.never_returns.contains(&o.successor.unwrap_or(o.at).block)
 }
 
+/// The label of the arm of one of `column`'s branches whose path leaves on
+/// `row` while another arm of that branch goes on (`panic_unwinds`): the
+/// path a statement about that leaving is on.
+fn leaving_arm_label<'b>(body: &'b SingleBody, column: Option<&PlaceId>, row: usize) -> Option<&'b String> {
+    column.and_then(|c| body.model.place_at(c)).and_then(|place| place.plan.branches.iter()
+        .find_map(|(key, b)| b.arms.iter()
+            .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && !o.leaves_branch()))
+            .and_then(|a| body.path_labels.get(key)?.get(a.index))))
+}
+
 /// D41: the drops of a panic the student wrote, `panic!`, as its unwinding
 /// runs them. A panic in an arm of a branch (`if v.len() > 100 {
 /// panic!(..) }`) happens only on that arm's path: the sentence names the
@@ -2293,11 +2303,7 @@ pub(super) fn on_panic_leg(body: &SingleBody, end: &crate::facts::draw_model::En
 /// on the lane that goes on or (D59: the place divided there, the arm
 /// departing with it dropped) at the end of the arm's own lane.
 fn panic_unwinds(body: &SingleBody, column: Option<&PlaceId>, row: usize, clause: &str) -> String {
-    let path = column.and_then(|c| body.model.place_at(c)).and_then(|place| place.plan.branches.iter()
-        .find_map(|(key, b)| b.arms.iter()
-            .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && !o.leaves_branch()))
-            .and_then(|a| body.path_labels.get(key)?.get(a.index))));
-    match path {
+    match leaving_arm_label(body, column, row) {
         Some(label) => format!("As the panic unwinds on the {} path, {clause}", crate::svg_generator::hover_messages::escape_tooltip_name(label)),
         None => format!("As the panic unwinds, {clause}"),
     }
@@ -17008,6 +17014,13 @@ impl<'a> Ctx<'a> {
                     format!("{called} doesn't return here, so the code after it never runs: it starts a panic. {n} holds no resource to drop")
                 } else {
                     format!("{called} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
+                };
+                // (txfix3 item 2: on a row another arm of the branch goes on
+                // from, `if k > 3 { panic!() } else { loop {} }`, the path the
+                // call is on, as `panic_unwinds` names it.)
+                let text = match leaving_arm_label(self.body, self.column_key().places.first(), b.row).filter(|_| !macro_fail) {
+                    Some(label) => format!("On the {} path, {}", hm::escape_tooltip_name(label), lower_first(&text)),
+                    None => text,
                 };
                 if !lines.contains(&text) { lines.push(text); }
             }

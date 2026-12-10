@@ -32554,7 +32554,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "fub3_never_param",
         must_contain: &[
-            "panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop.",
+            "On the If path, panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop.",
             "panic! doesn't return here, so the code after it never runs: it starts a panic. r holds no resource to drop",
             "`process::exit` ends the program here. r holds no resource to drop",
             "As the panic unwinds on the If path, s's resource is dropped here.",
@@ -32564,7 +32564,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "closure_never_call_1562",
-        must_contain: &["panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop."],
+        must_contain: &["On the If path, panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop."],
         must_not_contain: &["^k goes out of scope"],
     },
     // fubatch3 item 2: code after a `loop` that a `break` in an `if` (or a
@@ -32607,6 +32607,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/progen_1906_2711_42_oracle_borrowed",
         must_contain: &["When this call in the closure body runs, len immutably borrows what x pointed to when the closure was created (the Some payload of o2), through the closure's captured reference, until len returns."],
         must_not_contain: &["when the closure was created (o2)"],
+    },
+    // txfix3 item 2: `if n > 3 { panic!() } else { loop {} }` on one row:
+    // the panic is the If path's only; the Else path loops.
+    TooltipExpect {
+        name: "never_fn_call_1553",
+        must_contain: &["On the If path, panic! doesn't return here, so the code after it never runs: it starts a panic. n holds no resource to drop."],
+        must_not_contain: &["^panic! doesn't return here, so the code after it never runs: it starts a panic. n holds"],
     },
     // txfix3 item 4: inside `if n == 6 { break j; } else { continue; }`, the
     // move into the loop's value runs only on the If path, the pass that
