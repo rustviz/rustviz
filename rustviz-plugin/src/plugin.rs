@@ -311,13 +311,13 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
         single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
         {
           use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
-          single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings)
+          single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings, Some(&single_body.model))
             .into_iter().filter(|m| !m.local).collect();
           if closure {
             single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
             single_body.capture_marks.extend(crate::svg_generator::svg_frontend::timeline_panel::single::closure_param_marks(tcx, def_id, facts));
             if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
-              single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings)
+              single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings, None)
                 .into_iter().filter(|m| m.local && m.closure == Some(def_id.to_def_id())));
               single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
             }

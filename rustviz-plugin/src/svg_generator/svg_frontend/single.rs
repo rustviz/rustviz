@@ -2286,6 +2286,16 @@ pub(super) fn on_panic_leg(body: &SingleBody, end: &crate::facts::draw_model::En
     body.never_returns.contains(&o.successor.unwrap_or(o.at).block)
 }
 
+/// The label of the arm of one of `column`'s branches whose path leaves on
+/// `row` while another arm of that branch goes on (`panic_unwinds`): the
+/// path a statement about that leaving is on.
+fn leaving_arm_label<'b>(body: &'b SingleBody, column: Option<&PlaceId>, row: usize) -> Option<&'b String> {
+    column.and_then(|c| body.model.place_at(c)).and_then(|place| place.plan.branches.iter()
+        .find_map(|(key, b)| b.arms.iter()
+            .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && !o.leaves_branch()))
+            .and_then(|a| body.path_labels.get(key)?.get(a.index))))
+}
+
 /// D41: the drops of a panic the student wrote, `panic!`, as its unwinding
 /// runs them. A panic in an arm of a branch (`if v.len() > 100 {
 /// panic!(..) }`) happens only on that arm's path: the sentence names the
@@ -2293,11 +2303,7 @@ pub(super) fn on_panic_leg(body: &SingleBody, end: &crate::facts::draw_model::En
 /// on the lane that goes on or (D59: the place divided there, the arm
 /// departing with it dropped) at the end of the arm's own lane.
 fn panic_unwinds(body: &SingleBody, column: Option<&PlaceId>, row: usize, clause: &str) -> String {
-    let path = column.and_then(|c| body.model.place_at(c)).and_then(|place| place.plan.branches.iter()
-        .find_map(|(key, b)| b.arms.iter()
-            .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && !o.leaves_branch()))
-            .and_then(|a| body.path_labels.get(key)?.get(a.index))));
-    match path {
+    match leaving_arm_label(body, column, row) {
         Some(label) => format!("As the panic unwinds on the {} path, {clause}", crate::svg_generator::hover_messages::escape_tooltip_name(label)),
         None => format!("As the panic unwinds, {clause}"),
     }
@@ -2434,7 +2440,7 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
     // (clos1: of one drawn inline, whose drops its own columns draw, only a
     // temporary's drop on a row where neither its own drawing nor a capture
     // mark has a mark, `closure_inline::capture_marks`.)
-    let capture_rows: BTreeSet<(u32, usize)> = closure_inline::capture_marks(tcx, def_id, bodies, &crate::expr_visitor_utils::BindingNameCache::default())
+    let capture_rows: BTreeSet<(u32, usize)> = closure_inline::capture_marks(tcx, def_id, bodies, &crate::expr_visitor_utils::BindingNameCache::default(), None)
         .iter().filter(|m| !m.local).filter_map(|m| Some((m.closure?.index.as_u32(), m.row))).collect();
     for b in bodies.iter().filter(|b| b.kind == BodyKind::Closure && tcx.coroutine_kind(b.def_id).is_none() && tcx.opt_parent(b.def_id) == Some(def_id.to_def_id())) {
         let inline = b.def_id.as_local().is_some_and(|l| crate::facts::draws_inline(tcx, l));
@@ -2984,7 +2990,7 @@ fn lane_tree(plan: &BTreeMap<BranchId, PlaceBranch>, lane: &Leg) -> Vec<layout::
         // (On the side of the lane it leaves away from that lane's sibling
         // arms, so they keep their places: to the left on the trunk and in a
         // left arm, to the right in a right arm.)
-        stub_left: b.why == crate::facts::draw_model::cells::EXIT_FORK && lane.0.last().is_none_or(|(pk, pi)| plan.get(pk).is_none_or(|pb| {
+        stub_left: crate::facts::draw_model::cells::stub_fork(b.why) && lane.0.last().is_none_or(|(pk, pi)| plan.get(pk).is_none_or(|pb| {
             let drawn: Vec<usize> = drawn_arms(pb).map(|a| a.index).collect();
             drawn.iter().position(|i| i == pi).is_none_or(|at| 2 * at + 1 <= drawn.len())
         })),
@@ -2995,7 +3001,7 @@ fn lane_tree(plan: &BTreeMap<BranchId, PlaceBranch>, lane: &Leg) -> Vec<layout::
 /// except for an exit fork (`cells::EXIT_FORK`), whose arms that go on stay
 /// on the lane it leaves and take no room beside it: only its stubs.
 fn drawn_arms(b: &PlaceBranch) -> impl Iterator<Item = &crate::facts::draw_model::PlaceArm> {
-    b.arms.iter().filter(move |a| b.why != crate::facts::draw_model::cells::EXIT_FORK || a.exit_stub)
+    b.arms.iter().filter(move |a| !crate::facts::draw_model::cells::stub_fork(b.why) || a.exit_stub)
 }
 
 /// Where one place's marks are drawn: the band layout and its registry.
@@ -3070,6 +3076,10 @@ impl SiteLayout {
                     // to the exit's mark on the exit's row, as a `?`'s does,
                     // whatever row the branch joins on.)
                     (Some(fork), _) if exit_fork => (Some(fork + SLANT), Some(fork + SLANT)),
+                    // (geo7b: an edge fork's stub, `EDGE_FORK`, ends at its
+                    // end's mark on the row, the join's for an implicit
+                    // `else`: it never slants back into the join.)
+                    (Some(fork), Some(join)) if branch.why == crate::facts::draw_model::cells::EDGE_FORK && fork + SLANT <= join => (Some(fork + SLANT), Some(join)),
                     (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (Some(fork + SLANT), Some(join - SLANT)),
                     (Some(fork), Some(join)) => (Some((fork + join) / 2), Some((fork + join) / 2)),
                     (Some(fork), None) => (Some(fork + SLANT), before),
@@ -4729,9 +4739,14 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
         // (A statement of the whole pattern, `n` of `(n, (Some(x), _) |
         // (_, Some(x)))`, runs whichever alternative matches: the arm's.)
         let alternative = |branch: &BranchId, arm: usize| body.alternative_labels.get(&(branch.clone(), arm)).and_then(|a| a.get(&transfer.at)).cloned();
+        // (txfix3 item 4: but not an arm of a loop test whose path leaves
+        // the loop, `if n == 6 { …; break j; }`: its code runs only on the
+        // pass that ends the loop, which the column's line doesn't show
+        // where the place isn't divided there; its label stays.)
         let labels: Vec<_> = arms.iter()
             .filter_map(|(branch, arm)| alternative(branch, *arm).or_else(||
-                (unlabeled || !inside(branch, *arm)).then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
+                (unlabeled || !inside(branch, *arm) || body.model.loop_exit_arms.contains(&(branch.clone(), *arm)))
+                    .then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
             .collect();
         if !labels.is_empty() {
             let joined = labels.join(" / ");
@@ -10350,20 +10365,19 @@ fn op_assign_index_writes<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rust
 /// closure that never returns (`if k > 3 { panic!() } else { loop {} }`),
 /// a panic in an arm. MIR has no scope end there, only the call's cleanup
 /// edge: the place is dropped only as a panic unwinds, if its cleanup drops
-/// it. The call is the terminator of the block the path ends in. (Not a
-/// macro's own failing path, `assert!`'s, nor a panic decided inside its
-/// macro invocation: D41.1 keeps their unwind a note. Not a call that ends
-/// the process, which R12 states. Not a temporary, whose exit note says
-/// what the call's cleanup does with it.) The renderer also requires that
+/// it. The call is the terminator of the block the path ends in. (Also a
+/// macro's own failing path, `assert!`'s: txfix3 item 5 lifted D41.1's
+/// exception there, "that's not an end of scope". Not a call that ends the
+/// process, which R12 states. Not a temporary, whose exit note says what
+/// the call's cleanup does with it.) The renderer also requires that
 /// no other account of the end applies (`diverging_exit`, `panic_exit`).
 pub(super) fn never_exit_call(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, b: &ModelBoundary) -> Option<rustc_middle::mir::Location> {
     if b.structure != "fn_exit" || b.at.is_some() || b.never_returns.is_some() { return None; }
-    if leg_arms(&b.leg).iter().any(|(branch, _)| body.macro_branches.contains(branch)) { return None; }
     if crate::svg_generator::hover_messages::is_temporary_name(&place.name) || place.locals.iter().any(|l| body.temp_sources.contains_key(l))
         || place.locals.first().is_some_and(|l| body.model.temporaries.get(&l.index()).is_some_and(|t| t.name == place.name)) { return None; }
     let at = segment_location(b.point)?;
     let call = body.diverging.keys().copied().find(|d| d.block == at.block && d.statement_index >= at.statement_index)?;
-    (process_exit_call(body, call).is_none() && body.diverging.get(&call).is_some_and(|(_, _, checked)| *checked != Some("panics"))).then_some(call)
+    process_exit_call(body, call).is_none().then_some(call)
 }
 
 /// agg5 (1682): the call a path end of a place with nothing to drop is at,
@@ -12377,7 +12391,6 @@ impl<'a> Ctx<'a> {
                 // process drops nothing: said definitely, by the body's MIR.)
                 let known = at.and_then(|at| self.body.never_kinds.get(&at)).zip(b.call.as_deref().filter(|c| !c.is_empty()));
                 let mut never_unwind = false;
-                let never_scope = hm::scope_end_lead(name, temp_creator, true);
                 let line = if let Some(exit) = &exit_call {
                     let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
                     if self.rap.is_ref() || self.rap.drops_nothing() {
@@ -12408,9 +12421,9 @@ impl<'a> Ctx<'a> {
                         else if owned { (format!("{n}'s {res} is dropped"), true) }
                         else { (format!("whatever {n} still holds is dropped"), false) };
                     if panics && !releases.is_empty() {
-                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {}. Then {never_scope}; {clauses} here", releases.join("; "))
+                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {}. Then {clauses} here", releases.join("; "))
                     } else if panics {
-                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {never_scope}; {clauses} here")
+                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {clauses} here")
                     } else {
                         let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
                         // (D41: the panic case is an unwind note; the program
@@ -16901,6 +16914,13 @@ impl<'a> Ctx<'a> {
             let mut stated = false;
             // (fubatch3 item 1: where the path ends at the call, its panic
             // is that path's way out, not one decided on a row that goes on.)
+            // (txfix3 item 5: a macro's own failing path, `assert!`'s, ends at
+            // its panic too: said on that path, "On the path where assert!
+            // panics, …"; the call doesn't panic on the path that goes on.)
+            // (The lane's own arm, its innermost: an outer arm a desugaring
+            // writes, a `for` loop's, says nothing of the panic.)
+            let macro_fail = never_exit.is_some() && (*checked == Some("panics")
+                || leg_arms(&b.leg).last().is_some_and(|(branch, _)| self.body.macro_branches.contains(branch)));
             let checked = if never_exit.is_some() { &None } else { checked };
             let lines_before = lines.len();
             // (D41: a call that only may panic, `stop()`, reaches them as an
@@ -16929,7 +16949,7 @@ impl<'a> Ctx<'a> {
                 let text = format!("{} doesn't return here, so the code after it never runs. If it never ends or ends the program, nothing is dropped", styled_name_html(call));
                 if !lines.contains(&text) { lines.push(text); }
             }
-            let written = *panics && *checked != Some("panics");
+            let written = *panics && *checked != Some("panics") || macro_fail;
             // (rgap, #1884: a loan of this column a holder's drop releases on
             // the panic's way out, before this column's own drop.)
             if *panics && checked.is_none() && !drops.is_empty() {
@@ -16942,14 +16962,17 @@ impl<'a> Ctx<'a> {
             for d in drops.into_iter().filter(|_| written || unwind_notes()) {
                 let (clause, whole) = self.cleanup_drop_clause(d);
                 let clause = format!("{clause} here");
-                let scope_here = hm::scope_end_lead(name, temp_creator, true);
-                let (text, is_unwind) = if *panics && checked.is_none() {
-                    (panic_unwinds(self.body, self.column_key().places.first().filter(|_| b.leg.is_empty() || panic_exit.is_some() || never_exit.is_some()), b.row, &format!("{scope_here}; {clause}")), false)
+                // (txfix3 item 5, maintainer 12-11: a drop as a panic unwinds
+                // is no end of scope: never "x goes out of scope" there.)
+                let (text, is_unwind) = if macro_fail {
+                    (format!("On the path where {} panics, as the panic unwinds, {clause}", styled_name_html(call)), false)
+                } else if *panics && checked.is_none() {
+                    (panic_unwinds(self.body, self.column_key().places.first().filter(|_| b.leg.is_empty() || panic_exit.is_some() || never_exit.is_some()), b.row, &clause), false)
                 } else if let (true, Some(verb)) = (*panics, checked) {
                     // (A panic decided on its row, `assert!`: the row also goes on.)
-                    (format!("If {} {verb}, then as the panic unwinds, {scope_here}; {clause}", styled_name_html(call)), true)
+                    (format!("If {} {verb}, then as the panic unwinds, {clause}", styled_name_html(call)), true)
                 } else {
-                    (format!("{} doesn't return here. If it panics, {scope_here} as the panic unwinds; {clause}. If it never ends or ends the program, nothing is dropped",
+                    (format!("{} doesn't return here. If it panics, {clause} as the panic unwinds. If it never ends or ends the program, nothing is dropped",
                         styled_name_html(call)), true)
                 };
                 if !lines.contains(&text) {
@@ -16957,7 +16980,7 @@ impl<'a> Ctx<'a> {
                 }
                 self.stated_effects.borrow_mut().push(d.id.clone());
                 self.stated_cleanup.borrow_mut().insert(d.id.clone());
-                draw_drop |= *panics && checked.is_none() && whole && !exit_continues;
+                draw_drop |= (*panics && checked.is_none() || macro_fail) && whole && !exit_continues;
                 stated = true;
             }
             // (fubatch3 item 1: nothing of the place is dropped on that way
@@ -16979,18 +17002,33 @@ impl<'a> Ctx<'a> {
                     // (No cleanup drop of the place recorded for this call,
                     // a cleanup shared with an earlier call's: what its
                     // state shows, as `never_returns` says it.)
-                    if *panics {
+                    if macro_fail {
                         let clauses = if owned { format!("{n}'s {res} is dropped") } else { format!("whatever {n} still holds is dropped") };
-                        format!("{called} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {}; {clauses} here",
-                            hm::scope_end_lead(name, temp_creator, true))
+                        format!("On the path where {called} panics, the code after it never runs; as the panic unwinds, {clauses} here")
+                    } else if *panics {
+                        let clauses = if owned { format!("{n}'s {res} is dropped") } else { format!("whatever {n} still holds is dropped") };
+                        format!("{called} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {clauses} here")
                     } else {
                         let rest = if owned { format!("{n}'s {res} is never dropped") } else { format!("whatever {n} still holds is never dropped") };
                         format!("{called} doesn't return here, so the code after it never runs. If it never ends or ends the program, {rest}")
                     }
+                } else if macro_fail {
+                    format!("On the path where {called} panics, the code after it never runs. {n} holds no resource to drop")
                 } else if *panics {
                     format!("{called} doesn't return here, so the code after it never runs: it starts a panic. {n} holds no resource to drop")
                 } else {
                     format!("{called} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
+                };
+                // (txfix3 item 3: a value moved out earlier, into the closure
+                // the call runs or the call itself, holds nothing: why.)
+                let moved_out = !self.rap.is_ref() && !self.rap.drops_nothing() && (moved_here || before.is_some_and(|p| !has_value(p)));
+                let text = if moved_out && text.ends_with("holds no resource to drop") { format!("{text}: its value was moved out earlier") } else { text };
+                // (txfix3 item 2: on a row another arm of the branch goes on
+                // from, `if k > 3 { panic!() } else { loop {} }`, the path the
+                // call is on, as `panic_unwinds` names it.)
+                let text = match leaving_arm_label(self.body, self.column_key().places.first(), b.row).filter(|_| !macro_fail) {
+                    Some(label) => format!("On the {} path, {}", hm::escape_tooltip_name(label), lower_first(&text)),
+                    None => text,
                 };
                 if !lines.contains(&text) { lines.push(text); }
             }
@@ -17960,6 +17998,16 @@ fn render_with(
         let deferred = |key: &BranchId| plan.get(key).is_some_and(|b| b.deferred);
         // The lane a leg's mark at a row is drawn on (`draw_model::lane_of`).
         let lane_at = |leg: &Leg, row: usize| lane_of(plan, leg, row, true);
+        // geo7b: the rows where an edge fork's stub (`cells::EDGE_FORK`)
+        // ends at its end's mark, a let-chain binding's drop where a later
+        // part of the condition fails. The line's own mark on that row held
+        // both paths' ends before the stub took one: its path-qualified
+        // statement keeps the prefix form it had there ("On the If path,
+        // a goes out of scope. …"), not a lone mark's suffix.
+        let edge_stub_ends: BTreeSet<(Leg, usize)> = plan.iter().filter(|(_, pb)| pb.why == crate::facts::draw_model::cells::EDGE_FORK)
+            .flat_map(|(key, pb)| pb.arms.iter().filter(|a| a.exit_stub).map(move |a| (key, pb, a)))
+            .filter_map(|(key, pb, a)| { let lane = arm_lane(pb.lane.as_ref()?, key, a.index);
+                Some((pb.lane.clone()?, place.plan.lanes.get(&lane)?.spans.iter().map(|sp| sp.to).max()?)) }).collect();
         // geo7a2: the lane a mark's statements share their row with, as the
         // place's state divisions draw it: an exit fork's stub
         // (`cells::EXIT_FORK`) is drawn apart from the line it leaves, but
@@ -17973,7 +18021,7 @@ fn render_with(
         // one-row stroke beside the line, not a lane a logo or head beside
         // it would run along on another row.)
         arrow_lanes.entry(hash).or_default().extend(anchors.x.iter().filter(|(lane, _)| !place.plan.lanes.get(*lane)
-            .and_then(|l| l.arm.as_ref()).is_some_and(|a| plan.get(&a.branch).is_some_and(|b| b.why == crate::facts::draw_model::cells::EXIT_FORK)))
+            .and_then(|l| l.arm.as_ref()).is_some_and(|a| plan.get(&a.branch).is_some_and(|b| crate::facts::draw_model::cells::stub_fork(b.why))))
             .map(|(_, x)| *x as i64));
         // Dots: every boundary the selection rule draws, and the
         // structural ones, merged per (lane, row). A fork or join dot sits
@@ -18404,8 +18452,14 @@ fn render_with(
                         meta.flatten_into(line, format!("{} ({phrase})", base.trim_end_matches('.')));
                     } else if meta.qualifiers.is_empty() {
                         if let Some(q) = leg_qual.as_ref().filter(|q| q.is_arm()) {
-                            meta.qualifiers.push(q.clone());
-                            meta.suffix_qualifier = true;
+                            match q {
+                                // (geo7b: the prefix form, `edge_stub_ends`.)
+                                PathQualifier::Arm { plain, styled } if edge_stub_ends.contains(&(lane_at(&b.leg, b.row), b.row)) => {
+                                    meta.qualifiers.push(PathQualifier::phrase(format!("On the {styled} path"), format!("On the {plain} path"), true));
+                                    meta.suffix_qualifier = false;
+                                }
+                                _ => { meta.qualifiers.push(q.clone()); meta.suffix_qualifier = true; }
+                            }
                         } else if let Some(q) = leg_qual.as_ref().filter(|q| q.guard_false_test().is_some()) {
                             meta.qualifiers.push(q.clone());
                             meta.suffix_qualifier = false;
@@ -19340,7 +19394,7 @@ fn render_with(
         // the lane in the row's band, else at the lane's band port.
         let stroke_end_y = |lane: &Leg, row: usize, row_y: i64, start: bool, site: Option<SiteId>| -> i64 {
             // (Not an exit fork's: the line it leaves goes on through the row.)
-            let branch = dividing(plan, lane).into_iter().filter(|(_, b)| b.why != crate::facts::draw_model::cells::EXIT_FORK)
+            let branch = dividing(plan, lane).into_iter().filter(|(_, b)| !crate::facts::draw_model::cells::stub_fork(b.why))
                 .find(|(_, b)| if start { b.join == Some(row) } else { b.fork == Some(row) });
             match branch {
                 Some((key, _)) => (if start { anchors.join.get(key) } else { anchors.fork.get(key) }).copied().unwrap_or(row_y),
@@ -19370,7 +19424,7 @@ fn render_with(
         // (geo7a2: an exit fork's stub lane, `EXIT_FORK`: drawn with no text
         // of its own, so no note is homed on it.)
         let exit_stub = |lane: &Leg| place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref())
-            .is_some_and(|a| plan.get(&a.branch).is_some_and(|b| b.why == crate::facts::draw_model::cells::EXIT_FORK));
+            .is_some_and(|a| plan.get(&a.branch).is_some_and(|b| crate::facts::draw_model::cells::stub_fork(b.why)));
         for (lane, lane_plan) in &place.plan.lanes {
             let x = anchors.x_of(lane);
             let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
@@ -19495,7 +19549,8 @@ fn render_with(
                     // join leaves or rejoins the lane its branch leaves.)
                     let key = arm.map(|(a, _)| a.branch);
                     let from_fork = arm.is_some() && fork == Some(from);
-                    let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
+                    let to_join = arm.is_some_and(|(a, b)| !crate::facts::draw_model::cells::stub_fork(b.why)
+                        && b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
                     // (geoR, D35 a: a `break` from an arm nested in a loop
                     // test's arm slants into that test's join port, on the
                     // lane the test leaves.)
@@ -19618,7 +19673,11 @@ fn render_with(
                     let from_fork = arm.is_some() && fork == Some(p) && !own_port;
                     if from_fork { fork_slanted.insert(lane.clone()); }
                     // (An arm whose path leaves the branch never reaches the join.)
-                    let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(q);
+                    // (geo7b: nor an edge fork's stub, `cells::EDGE_FORK`, that
+                    // ends on an implicit `else`'s join row: it ends at its
+                    // end's mark on the row, as an exit's stub does.)
+                    let to_join = arm.is_some_and(|(a, b)| !crate::facts::draw_model::cells::stub_fork(b.why)
+                        && b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(q);
                     let key = arm.map(|(a, _)| a.branch);
                     let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { stroke_end_y(lane, p, row_y1, true, span.sites.from.filter(|_| p == span.from)) };
                     let y2 = if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { stroke_end_y(lane, q, row_y2, false, span.sites.to.filter(|_| q == span.to)) };
@@ -19775,7 +19834,7 @@ fn render_with(
             let entry = arm_entry.cloned().filter(has_value).unwrap_or(fork_cell);
             // (geo7a2: an exit's stub takes the style of the stroke it
             // leaves, a lent line's dotted one included.)
-            let entry = if branch.why == crate::facts::draw_model::cells::EXIT_FORK {
+            let entry = if crate::facts::draw_model::cells::stub_fork(branch.why) {
                 place.plan.lanes.get(lane_plan.parent.as_ref().unwrap_or(&Leg::default())).and_then(|l| l.spans.iter()
                     .find(|sp| !sp.jump && sp.from <= *row && *row < sp.to)).map(|sp| sp.state.clone()).unwrap_or(entry)
             } else { entry };
@@ -20224,7 +20283,7 @@ fn render_with(
                 owner_key, is_member, hash, rap: rap.clone(), branch: branch_id as usize, arm: arm.index,
                 own_y, split_row: branch.fork.and_then(|row| y_of(row)).map_or(0.0, |(_, y)| y as f64),
                 stop_at, group_attrs: format!(" data-rv-leg=\"{lane}\""), segments,
-                decorative: branch.why == crate::facts::draw_model::cells::EXIT_FORK,
+                decorative: crate::facts::draw_model::cells::stub_fork(branch.why),
             }));
         }
         // A reference's bracket spans each run of its live trunk strokes.
@@ -20835,7 +20894,7 @@ fn render_with(
             }
             let mut text = scope::drop_text(drop);
             let mut drop_has_flag = drop.flag && drop.how == DropHow::DropsIfInit;
-            let mut drop_scope_here = false;
+            let drop_scope_here = false;
             let mut drop_is_unwind = !normal;
             if let Some((call, panics, checked)) = drop.id.occurrence.exit.filter(|_| !normal).and_then(|at| body.diverging.get(&at)) {
                 let normal = crate::facts::draw_model::DropRecord { route: crate::facts::schema::DropRoute::Normal, ..drop.clone() };
@@ -20845,11 +20904,10 @@ fn render_with(
                 let clause = match &rap {
                     Some(rap) => {
                         let n = styled_name_html(rap.name());
-                        let temp_creator = body.temp_sources.get(&drop.place.local).map(String::as_str);
-                        let scope_lead = crate::svg_generator::hover_messages::scope_end_lead(rap.name(), temp_creator, true);
-                        drop_scope_here = true;
+                        // (txfix3 item 5: a drop as a panic unwinds is no end
+                        // of scope.)
                         drop_has_flag = false;
-                        format!("{scope_lead}; {n}'s {} is dropped here", noun(rap))
+                        format!("{n}'s {} is dropped here", noun(rap))
                     }
                     None => { let text = lower_first(&scope::drop_text(&normal)); text.strip_suffix('.').unwrap_or(&text).to_owned() }
                 };

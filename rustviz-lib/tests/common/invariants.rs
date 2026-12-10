@@ -57,17 +57,10 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // The single-source renderer's own violations, listed when it became the only
     // renderer (D38, flip2): its keys beyond rv3, judged in the line's key reviews (D54:
     // the line's geometry is kept for 2.2; none judged false). Tracked under #1966.
-    ("edition2024/if_let_chain_else_move", "drop-without-value", 1966),
-    ("edition2024/if_let_chain_no_else_move", "drop-without-value", 1966),
     ("edition2024/progen_1906_2711_42_oracle_borrowed", "drop-without-value", 1966),
     ("edition2024/progen_1906_2711_44_oracle_usable", "drop-without-value", 1966),
     ("if_let_temp_exit_fork_1360", "drop-without-value", 1966),
     ("if_let_temp_exit_fork_1360", "line-ends-nowhere", 1966),
-    // nrfix3's #2020 control over `v.iter()` (the false sentence is not
-    // drawn there): the None path's "s is the owner" line on the `break`
-    // row starts at no dot of s. crfix1's plugin draws the same; it is the
-    // `v.iter()` sibling of #2020's geometry, tracked as #2022 (D76.2).
-    ("iter_loop_break_2020", "line-starts-nowhere", 2022),
     // fubatch2: a guard that gives r a new reference (`Some(_) if { r = &s;
     // … } => println!("{}", r)`) puts the end of r's old loan of t on the
     // guard arm's row, where r's line on that arm doesn't reach. The base
@@ -86,15 +79,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // (cur@L22) has no line from the match. Untidy, not false.
     ("cons_walks_2026", "event-on-dead-column", 1966),
     ("let_else_temp_fork_1481", "column-ends-without-scope-end", 1966),
-    // vfix2 (NC3's `loop` + `match` sibling): geoM's loop-test join and
-    // latch don't cover a `match` inside `loop {}` (its fork isn't the
-    // loop's head), so the line after the loop starts at no dot of slot
-    // (L17, the same on intR11) and the `Some` arm's line ends at its
-    // closing brace (L15), where the pass goes round. intR11 hid that end
-    // with a false "slot's mutable borrow ends" dot; slot keeps its
-    // reference there. Untidy, not false.
-    ("vfix2_loop_cursor_insert", "line-ends-nowhere", 1966),
-    ("vfix2_loop_cursor_insert", "line-starts-nowhere", 1966),
     ("loop_back_edge_move_992", "line-starts-nowhere", 1966),
     ("loop_break_join_1296", "line-ends-nowhere", 1966),
     // D50, D59 (geoW2): with identity (`arrow_cost::one_arrow`), 1888's two
@@ -105,7 +89,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // text-identity checker missed both (same tooltips). Not a new defect;
     // the drawing needs rows of its own for the bundle (geoW2 report).
     ("repeated_field_loan_1888", "heads-or-logos-overlap", 1966),
-    ("scope_drop_review", "line-ends-nowhere", 1966),
     ("scrutinee_temp_split_1386", "line-after-column-ends", 1966),
     // geo7core: the `Err(_) => break` drop of the scrutinee temporary at L111
     // is now named `exit_path_drop` (the exit wording reads the cell table:

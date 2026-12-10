@@ -1536,7 +1536,10 @@ fn dot(
             Fact::Drop { path, how, at_reassign: false, early_exit, .. } if *path == name || whole(path) => {
                 let kind = "dot:drop";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
-                m.required.push(req("DROP.R1", kind, "scope_end", &[]));
+                // (txfix3 item 5, maintainer 12-11: a drop as a panic unwinds
+                // is no end of scope; the mark says what is dropped, DROP.R2.)
+                let unwind = ctx.body.model.drop_records.iter().any(|d| d.id.occurrence == *occurrence && d.route == crate::facts::schema::DropRoute::Unwind);
+                if !unwind { m.required.push(req("DROP.R1", kind, "scope_end", &[])); }
                 // (Of several drops on the row, one per path, a dot states
                 // the one that drops something; a field is dropped whole
                 // with its variable.)

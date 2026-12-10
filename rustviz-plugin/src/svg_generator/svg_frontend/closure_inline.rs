@@ -161,7 +161,8 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
 /// variable in the closure's code, on the captured variable's column.
 /// Copies and reads say nothing about ownership; writes through a capture
 /// are `teaching::CaptureWrite`'s.
-pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyFacts], bindings: &crate::expr_visitor_utils::BindingNameCache) -> Vec<CaptureMark> {
+pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyFacts], bindings: &crate::expr_visitor_utils::BindingNameCache,
+    parent_model: Option<&crate::facts::draw_model::BodyModel>) -> Vec<CaptureMark> {
     let mut out: Vec<CaptureMark> = Vec::new();
     let Some(parent_facts) = bodies.iter().find(|b| b.def_id == parent.to_def_id()) else { return out };
     for b in bodies {
@@ -202,7 +203,7 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                 root.clone()
             };
             captured.push((PlaceId::new(tcx, *alias), *kind, column, cap.transfer == CaptureTransfer::Copy, source));
-            referents.insert(field, capture_referent(tcx, parent, parent_facts, cap));
+            referents.insert(field, model_referent(tcx, parent, parent_model, cap).or_else(|| capture_referent(tcx, parent, parent_facts, cap)));
         }
         // (Longest first: a capture of `p.a` before one of `p`.)
         captured.sort_by_key(|(p, ..)| std::cmp::Reverse(p.projection.len()));
@@ -445,6 +446,31 @@ pub(crate) fn never_created(closure: LocalDefId, parent: LocalDefId, bodies: &[B
     let Some(parent_facts) = bodies.iter().find(|b| b.def_id == parent.to_def_id()) else { return false };
     let created: Vec<_> = parent_facts.call_relationships.captures.iter().filter(|c| c.closure == closure.to_def_id()).map(|c| c.aggregate.block).collect();
     !created.is_empty() && created.iter().all(|block| parent_facts.dead_blocks.contains(block))
+}
+
+/// txfix3 item 1: what a captured reference points to as the closure is
+/// created, as the enclosing body's model says what the source variable's
+/// reference refers to on the row the closure is built (its column's
+/// reference contents, `PlaceModel::contents`): a part of a place by that
+/// part, "the Some payload of o2", "an element of v", never the whole place
+/// a loan of it is of (`x` from `o2.as_ref()` borrows `o2` but points to its
+/// payload). None where the contents aren't known on every path there, or
+/// name the caller's value or a constant (`capture_referent` says those).
+fn model_referent(tcx: TyCtxt<'_>, parent: LocalDefId, model: Option<&crate::facts::draw_model::BodyModel>, cap: &crate::facts::call_relationships::Capture) -> Option<String> {
+    use crate::row_space::RowOf;
+    let model = model?;
+    let name = cap.source.as_deref()?.trim_start_matches('*');
+    let place = model.places.values().find(|p| p.name == name)?;
+    let mir = &crate::portable::get_body_with_borrowck_facts(tcx, parent).body;
+    let row = tcx.row_of(mir.source_info(cap.aggregate).span.source_callsite()).0;
+    let mut labels: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for ((_, r), targets) in &place.contents {
+        if *r != row { continue; }
+        let targets = targets.as_ref()?;
+        if targets.is_empty() || targets.iter().any(|t| t.caller || t.constant) { return None; }
+        labels.extend(crate::svg_generator::svg_frontend::titles::reference_target_labels(targets));
+    }
+    (!labels.is_empty()).then(|| labels.into_iter().collect::<Vec<_>>().join(" or "))
 }
 
 /// clfix1: what a captured reference points to as the closure is created,

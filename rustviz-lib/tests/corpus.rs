@@ -32554,17 +32554,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "fub3_never_param",
         must_contain: &[
-            "panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop.",
+            "On the If path, panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop.",
             "panic! doesn't return here, so the code after it never runs: it starts a panic. r holds no resource to drop",
             "`process::exit` ends the program here. r holds no resource to drop",
-            "As the panic unwinds on the If path, s goes out of scope here; s's resource is dropped here.",
+            "As the panic unwinds on the If path, s's resource is dropped here.",
             "give_up doesn't return here, so the code after it never runs. m holds no resource to drop.",
         ],
         must_not_contain: &["^k goes out of scope", "^r goes out of scope", "=s goes out of scope.", "^m goes out of scope"],
     },
     TooltipExpect {
         name: "closure_never_call_1562",
-        must_contain: &["panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop."],
+        must_contain: &["On the If path, panic! doesn't return here, so the code after it never runs: it starts a panic. k holds no resource to drop."],
         must_not_contain: &["^k goes out of scope"],
     },
     // fubatch3 item 2: code after a `loop` that a `break` in an `if` (or a
@@ -32598,6 +32598,59 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "vfix1_closure_two_questions",
         must_contain: &["On the early-return `?` at L4 path, the reservation of out for push's mutable borrow ends: push is never called on this path, so that borrow never starts."],
         must_not_contain: &["this was the borrow push took", "the mutable borrow of out ends"],
+    },
+    // txfix3 item 1: `x` from `if let Some(x) = o2.as_ref()` points to o2's
+    // Some payload (MIR: `x = copy ((_t as Some).0)`, `_t = as_ref(&o2)`):
+    // the capture's referent is named as the model's reference contents name
+    // it, not by the loan's whole lender, o2.
+    TooltipExpect {
+        name: "edition2024/progen_1906_2711_42_oracle_borrowed",
+        must_contain: &["When this call in the closure body runs, len immutably borrows what x pointed to when the closure was created (the Some payload of o2), through the closure's captured reference, until len returns."],
+        must_not_contain: &["when the closure was created (o2)"],
+    },
+    // txfix3 item 2: `if n > 3 { panic!() } else { loop {} }` on one row:
+    // the panic is the If path's only; the Else path loops.
+    TooltipExpect {
+        name: "never_fn_call_1553",
+        must_contain: &["On the If path, panic! doesn't return here, so the code after it never runs: it starts a panic. n holds no resource to drop."],
+        must_not_contain: &["^panic! doesn't return here, so the code after it never runs: it starts a panic. n holds"],
+    },
+    // txfix3 item 3: t was moved into `h` (`move || { drop(t); panic!() }`)
+    // before `h()`: why it holds nothing, as base said it.
+    TooltipExpect {
+        name: "closure_never_call_1562",
+        must_contain: &["On the If path, h doesn't return here, so the code after it never runs. t holds no resource to drop: its value was moved out earlier"],
+        must_not_contain: &["=h doesn't return here, so the code after it never runs. t holds no resource to drop"],
+    },
+    // txfix3 item 4: inside `if n == 6 { break j; } else { continue; }`, the
+    // move into the loop's value runs only on the If path, the pass that
+    // ends the loop.
+    TooltipExpect {
+        name: "loop_break_value_local",
+        must_contain: &["On the If path: Move from j to the value being prepared for q."],
+        must_not_contain: &["=Move from j to the value being prepared for q."],
+    },
+    TooltipExpect {
+        name: "deferred_init_loop_break",
+        must_contain: &["On the If path: Move from the value returned by String::from to t."],
+        must_not_contain: &["=Move from the value returned by String::from to t."],
+    },
+    // txfix3 item 5 (maintainer 12-11, "that's not an end of scope"): on an
+    // `assert!` failure path or a panic's unwind, what is dropped, never "s
+    // goes out of scope". MIR (`assert_ne!`): `assert_failed(..) -> bb9`,
+    // bb9 (cleanup) `drop(_1)`.
+    TooltipExpect {
+        name: "assert_macro_args_817",
+        must_contain: &[
+            "On the path where assert! panics, as the panic unwinds, s's resource is dropped here.",
+            "On the path where assert_ne! panics, the code after it never runs; as the panic unwinds, s's resource is dropped here",
+        ],
+        must_not_contain: &["=s goes out of scope", "=s goes out of scope."],
+    },
+    TooltipExpect {
+        name: "exit_panic_drops",
+        must_contain: &["As the panic unwinds on the 0 path, t's resource is dropped here"],
+        must_not_contain: &["unwinds on the 0 path, t goes out of scope"],
     },
 ];
 
@@ -36429,6 +36482,53 @@ fn call_logo_side_ignores_exit_stubs() {
     assert!(logo.0 < *dx, "o.unwrap()'s logo at {logo:?} is right of o's dot at ({dx}, {dy})");
 }
 
+/// geo7b: around a loop, no line starts or ends at no mark. In
+/// vfix2_loop_cursor_insert (`loop { match slot { Some(node) => { slot =
+/// …; } None => break, } }`) the `Some` arm's path goes round with slot
+/// still holding a reference (MIR: its block goes to the loop's head, never
+/// past the loop): its line runs to the loop's closing brace (L18) and ends
+/// at the goes-round mark there. The only way past the loop is the
+/// `None => break` at L16, so the line after the loop starts at slot's mark
+/// on the first row past it (L19), not at L17 in mid-air. In
+/// scope_drop_review's `folded` (`for (s, skip) in items { if skip {
+/// drop(s); continue; } … }`), skip is held until the `continue` at L62,
+/// where its scope-end mark is: the `if` arm's line reaches it.
+#[test]
+fn loop_lines_end_at_marks() {
+    let svg = run_with_local_backend("vfix2_loop_cursor_insert").timeline_panel_string();
+    let ids: Vec<&str> = svg.split("data-rv-id=\"").skip(1).filter_map(|t| t.split('"').next()).collect();
+    assert!(drawn_clauses(&svg, "slot", "18").iter().any(|(_, _, tip)| tip.contains("slot still holds its reference where the loop goes back to its start")),
+        "slot's goes-round mark at L18: {:?}", drawn_clauses(&svg, "slot", "18"));
+    assert!(ids.iter().any(|id| id.starts_with("slot@L") && id.contains("-18:branch_line")), "the Some arm's line reaches L18: {ids:?}");
+    assert!(!ids.iter().any(|id| id.starts_with("slot@L17-") && id.contains(":line:")), "no slot line starts at L17: {ids:?}");
+    let svg = run_with_local_backend("scope_drop_review").timeline_panel_string();
+    let ids: Vec<&str> = svg.split("data-rv-id=\"").skip(1).filter_map(|t| t.split('"').next()).collect();
+    assert!(ids.iter().any(|id| id.starts_with("skip@L") && id.contains("-62:branch_line")), "skip's if arm reaches the continue's mark at L62: {ids:?}");
+}
+
+/// geo7a3/geo7b: a let-chain binding is dropped where a later part of the
+/// condition fails, on the way into the `else` (or past the body, an
+/// implicit `else`), while the body's path goes on holding it (#281's
+/// fixtures; MIR: `a`'s drop on the condition's false edge). Its drop's
+/// mark ends a stub off a's line, on the row, and keeps the text the merged
+/// mark said ("If x matches Some(a) and a later part of the condition is
+/// false: …"). The body's path's own scope end, nothing dropped, is another
+/// mark, and its statement keeps the prefix form it had on the merged mark
+/// ("On the If path, a goes out of scope."), not "(on the If path)".
+#[test]
+fn let_chain_failing_part_drop_is_a_stub() {
+    for (name, row) in [("edition2024/if_let_chain_else_move", "16"), ("edition2024/if_let_chain_no_else_move", "12")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let drops: Vec<_> = drawn_clauses(&svg, "a", row).into_iter()
+            .filter(|(_, _, tip)| tip.contains("a later part of the condition is false") && tip.contains("Its resource is dropped")).collect();
+        let [(x, y, _)] = drops.as_slice() else { panic!("{name}: one mark drops a at L{row}: {drops:?}") };
+        assert!(exit_stub_start(&svg, f64::from(*x), f64::from(*y)).is_some(), "{name}: a's drop at L{row} ends a stub");
+        let own: Vec<_> = drawn_clauses(&svg, "a", row).into_iter().filter(|(ox, oy, tip)| (ox, oy) != (x, y) && tip.contains("No resource is dropped")).collect();
+        let [(_, _, tip)] = own.as_slice() else { panic!("{name}: the If path's scope end at L{row} is its own mark: {own:?}") };
+        assert!(tip.starts_with("On the If path, a goes out of scope.") && !tip.contains("(on the If path)"), "{name}: {tip}");
+    }
+}
+
 fn dots_with_tooltip(svg: &str, text: &str) -> Vec<(f64, f64)> {
     dots_where(svg, |lines| {
         let events: Vec<&String> = lines.iter().filter(|l| !is_approx_note(l) && !is_end_qualifier(l)).collect();
@@ -36516,6 +36616,14 @@ fn exit_drop_clause_is(line: &str, text: &str) -> bool {
     }
     let Some((var, rest)) = text.split_once(" goes out of scope. Its resource is dropped") else { return false };
     let held = match rest { "." => "", " (including every String it holds)." => " (including every String it holds)", _ => return false };
+    // (txfix3 item 5, maintainer 12-11: a drop as a panic unwinds is no end
+    // of scope, "As the panic unwinds on the If path, t's resource is
+    // dropped here": the same drop, without the scope sentence.)
+    let plain = line.trim_end_matches('.');
+    if plain.contains("s the panic unwinds") && (plain.ends_with(&format!(", {var}'s resource{held} is dropped here"))
+        || plain.ends_with(&format!(". Then {var}'s resource{held} is dropped here"))) {
+        return true;
+    }
     // (D20: a list item ends with its period.)
     line.trim_end_matches('.').ends_with(&format!(", {var} goes out of scope here; {var}'s resource{held} is dropped here"))
 }
@@ -44586,7 +44694,11 @@ fn let_else_exit_gives_back_before_drop() {
         let end = format!("If the pattern doesn't match, the {} borrow of {name} ends", if kind == "mutably" { "mutable" } else { "shared" });
         assert!(dots.iter().any(|dot| dot.windows(want.len()).any(|lines| (lines[0] == want[0] || lifecycle_clause_is(&lines[0], &want[0])) && drop_line_is(&lines[1], &want[1]))
             || (dot.iter().any(|l| l.starts_with(&end) || (l.contains("if the pattern doesn't match") && l.contains(&want[0])))
-                && dot.iter().any(|l| drop_line_is(l, &want[1]) || l.contains(&format!("{name} goes out of scope here; {name}'s resource is dropped here"))))),
+                && dot.iter().any(|l| drop_line_is(l, &want[1]) || l.contains(&format!("{name} goes out of scope here; {name}'s resource is dropped here"))
+                    // (txfix3 item 5: w's drop as the panic unwinds is no
+                    // scope end: "As the panic unwinds, w's resource is
+                    // dropped here".)
+                    || l.contains("the panic unwinds") && l.contains(&format!("{name}'s resource is dropped here"))))),
             "no dot of {name} that gets its value back and is dropped: {want:?}");
     }
 }
@@ -53454,7 +53566,7 @@ fn diverging_end_before_unwind_drop_1884() {
     // panic_fmt has no normal successor (target: None), so the cleanup
     // edge bb2 -> bb7 that drops v is the only way on.
     check_review_tip(&svg, "v@L37:dot:mutable_reacquire+exit_path_drop",
-        &["v's resource is no longer mutably borrowed", "As the panic unwinds, v goes out of scope here; v's resource is dropped here"],
+        &["v's resource is no longer mutably borrowed", "As the panic unwinds, v's resource is dropped here"],
         &["If this operation unwinds"]);
 }
 
@@ -61213,13 +61325,8 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     // A loop's latch or exit whose `continue` / `break` sits in a `match`
     // or `if` arm, or whose exit merge has no mark (geoM's loop-test join
     // and latch cover a loop's own head only; geo7, post-2.2).
-    ("iter_loop_break_2020", "s@L8-9:line:full_privilege", 2022),
-    ("loop_back_edge_move_992", "u@L86-87:line:full_privilege_uninit", 2028),
     ("loop_back_edge_move_992", "p@L100-101:line:full_privilege", 2028),
     ("loop_break_join_1296", "j@L27-29:branch_line:full_privilege_gray#2", 2028),
-    ("scope_drop_review", "skip@L60-61:branch_line:full_privilege#2", 2028),
-    ("vfix2_loop_cursor_insert", "slot@L14-15:branch_line:full_privilege", 2028),
-    ("vfix2_loop_cursor_insert", "slot@L17-19:line:full_privilege", 2028),
     // An `if let` arm in a `loop` whose compiler join is the loop's head
     // (its `else` returns): past the arm's nested `if n == 0 { break; }`,
     // the MIR paths of the arm's code are labelled with the nested branch's
@@ -66988,14 +67095,14 @@ fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
     check_review_tip(&svg, "z@L13:dot:staged_init", &["The block's value owns a resource"], &["the closure call returns", "c() returns"]);
     // NLL MIR: `panic_fmt(..) -> unwind bb7`, bb7: drop(v).
     let svg = run_with_local_backend("exit_outer_borrow_return").timeline_panel_string();
-    check_review_tip(&svg, "v@L37:dot:", &["As the panic unwinds, v goes out of scope here; v's resource is dropped here"], &[]);
+    check_review_tip(&svg, "v@L37:dot:", &["As the panic unwinds, v's resource is dropped here"], &[]);
     assert!(!timeline_tooltips(&svg).iter().any(|t| t.contains("cleanup completes, The")), "a clause joined mid-sentence keeps its capital");
     // (s had no mark on the panic's row. D44: no margin note; a panic the
     // student wrote is ordinary control flow, D41, so its drop is stated on
     // a mark of that row: s's own drop mark where its stroke crosses it.)
     let svg = run_with_local_backend("match_diverging_arm").timeline_panel_string();
     // (cx-rv3-lfB: on the `_` path only; s's lane doesn't divide there.)
-    assert!(!d44_marks_stating(&svg, 15, "As the panic unwinds on the _ path, s goes out of scope here; s's resource is dropped here").is_empty(), "s's drop at the panic");
+    assert!(!d44_marks_stating(&svg, 15, "As the panic unwinds on the _ path, s's resource is dropped here").is_empty(), "s's drop at the panic");
     // (process::exit: p.a was moved, so p still holds only p.b. The panic
     // case is an unwind note, D41: only with RV_UNWIND_NOTES=1, cx-rv3-lfC.)
     let svg = run_with_local_backend("drop_hidden_exit_1904").timeline_panel_string();
@@ -69987,7 +70094,7 @@ fn d41_assert_panic_cleanup_is_an_optional_unwind_note() {
         .expect("v's drop mark at L4");
     // (cx-rv3-lfB: the panic is on the If path only, and v's lane doesn't
     // divide there, so the drop names the path.)
-    assert!(v4.text.contains("As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"), "{:?}", v4.text);
+    assert!(v4.text.contains("As the panic unwinds on the If path, v's resource is dropped here"), "{:?}", v4.text);
     let v_census = |judged: &[common::contract::Judged]| judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:drop")
         // (S5: the census item, owed; the check finds its statement by its tag.)
         && j.info.iter().any(|i| i.starts_with("route:unwind")) && j.var == "v" && j.info.iter().any(|i| i == "owed"))
@@ -70090,8 +70197,8 @@ fn d41_written_panic_decided_on_its_own_row_is_optional() {
     let tips = timeline_tooltips(json["timeline_panel"].as_str().unwrap());
     // (cx-rv3-mf8, D41: on a stroke, which spans rows, the note names its
     // row: "At L35: if panic! runs, …".)
-    assert!(tips.iter().any(|t| t.contains("If panic! runs, then as the panic unwinds, s3 goes out of scope here")
-        || t.contains("if panic! runs, then as the panic unwinds, s3 goes out of scope here")), "{tips:?}");
+    assert!(tips.iter().any(|t| t.contains("If panic! runs, then as the panic unwinds, s3's resource is dropped here")
+        || t.contains("if panic! runs, then as the panic unwinds, s3's resource is dropped here")), "{tips:?}");
 }
 
 /// cx-rv3-intO (WRITE.R2): `*q += 1` with `q = &mut *h.r` and `h.r = &mut n`
@@ -71785,7 +71892,7 @@ fn lfb_a_protocol_call_logo_names_its_construct() {
 #[test]
 fn lfb_a_panic_drop_on_an_undivided_lane_names_its_path() {
     let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
-    check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here"], &["As the panic unwinds,"]);
+    check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v's resource is dropped here"], &["As the panic unwinds,"]);
 }
 
 /// cx-rv3-lfB: an enum whose payload may have been moved out after a
@@ -71968,6 +72075,10 @@ fn lfc_never_returning_calls_keep_unwind_drops_to_the_option() {
     for name in &names {
         let Ok(rv) = render_cell(name) else { continue };
         for tip in timeline_tooltips(&rv.timeline_panel_string()) {
+            // (txfix3 item 5, maintainer 12-11: on a macro's own failing
+            // path, `assert!`'s, the drop as its panic unwinds is stated,
+            // "On the path where assert! panics, …": that path does panic.)
+            if tip.contains("On the path where ") { continue; }
             if tip.contains("If it panics") || tip.contains(" panics, ") && tip.contains("as the panic unwinds")
                 || tip.contains("If the call unwinds") || tip.contains("If this operation unwinds") { found.push(format!("{name}: {tip}")); }
         }
@@ -72532,7 +72643,7 @@ fn geow2_distinct_effects_with_one_wording_get_their_own_tracks() {
 fn geow2_a_panic_arm_departs_with_its_drop_on_its_own_lane() {
     let svg = run_with_local_backend("book/c9_06_panic_branch").timeline_panel_string();
     check_review_tip(&svg, "v@L3:dot:", &["v has a separate timeline path for each branch of this conditional"], &[]);
-    check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v goes out of scope here; v's resource is dropped here"], &[]);
+    check_review_tip(&svg, "v@L4:dot:", &["As the panic unwinds on the If path, v's resource is dropped here"], &[]);
     // (D71.3: `if v.len() > 100 { panic!(..) }` has no `else`.)
     check_review_tip(&svg, "v@L3-5:branch_line:full_privilege_gray", &["This segment is for the path where v.len() > 100 is false."], &["panic", "else branch"]);
     // (bkfix2 8: no arm assigns v: the leaving branch takes nothing from
@@ -74104,13 +74215,16 @@ fn str4_no_starters_panic_bullet_or_field_stopword_corruption() {
 
     let assert_svg = run_with_local_backend("assert_macro_args_817").timeline_panel_string();
     let assert_tips = timeline_tooltips(&assert_svg);
+    // (txfix3 item 5, maintainer 12-11: the failing path's end is no end of
+    // scope; its single note is the drop as the panic unwinds.)
+    let note = "On the path where assert_ne! panics, the code after it never runs; as the panic unwinds, s's resource is dropped here";
     assert!(
-        !assert_tips.iter().any(|t| t == "• s goes out of scope"),
-        "stray bullet on single-note scope end after panic-leg filtering: {assert_tips:#?}"
+        !assert_tips.iter().any(|t| *t == format!("• {note}")),
+        "stray bullet on the single-note failing-path end after panic-leg filtering: {assert_tips:#?}"
     );
     assert!(
-        assert_tips.iter().any(|t| t == "s goes out of scope"),
-        "missing clean single-note scope end `s goes out of scope`: {assert_tips:#?}"
+        assert_tips.iter().any(|t| t == note),
+        "missing clean single-note failing-path end: {assert_tips:#?}"
     );
 
     let field_a_svg = run_with_local_backend("temporary_field_moved_out").timeline_panel_string();
