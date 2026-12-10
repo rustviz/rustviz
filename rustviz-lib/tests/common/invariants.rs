@@ -282,7 +282,10 @@ impl LoanIdentity {
         let bodies: BTreeSet<u32> = ["data-rv-site", "data-rv-from-site", "data-rv-to-site"]
             .into_iter().flat_map(|a| n.attribute(a).unwrap_or("").split_whitespace())
             .filter_map(|s| s.split_once(':')?.0.parse().ok()).collect();
-        let mut result = Self { body: (bodies.len() == 1).then(|| *bodies.first().unwrap()), ..Self::default() };
+        // (clos1: or the body an inline closure's arrow names, `data-rv-body`.)
+        let body = (bodies.len() == 1).then(|| *bodies.first().unwrap())
+            .or_else(|| n.attribute("data-rv-body").and_then(|b| b.parse().ok()));
+        let mut result = Self { body, ..Self::default() };
         for effect in n.attribute("data-rv-effect").unwrap_or("").split_whitespace() {
             let Some((role, occurrence)) = effect.split_once('@') else { continue };
             let Some((_, loan)) = occurrence.rsplit_once('/') else { continue };
@@ -729,11 +732,14 @@ fn effects_folded(arrows: &[Arrow]) -> Vec<String> {
             out.push(format!("{} folds {x} and {y}: {}", a.id, short(&a.tip)));
         }
     }
-    let mut drawn: HashMap<(String, &str), &str> = HashMap::new();
+    // (An effect token is local to its body, as a loan id is: two bodies
+    // drawn on one row, two one-line closures `(|| String::new())()` twice,
+    // have their own effects at the same MIR locations, clos1.)
+    let mut drawn: HashMap<(String, Option<u32>, &str), &str> = HashMap::new();
     for a in arrows {
         let base = a.id.split('#').next().unwrap_or(&a.id).to_owned();
         for t in &a.effects {
-            if let Some(other) = drawn.insert((base.clone(), t.as_str()), a.id.as_str()) {
+            if let Some(other) = drawn.insert((base.clone(), a.identity.body, t.as_str()), a.id.as_str()) {
                 if other != a.id { out.push(format!("{other} and {} both draw {t}", a.id)); }
             }
         }

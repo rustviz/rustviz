@@ -163,10 +163,12 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     },
     // NC2 (ver13): out is dropped only when the `?` returns early; on success
     // it is moved into the Ok the closure returns (rustc witness w17.rs).
+    // clos1: the closure's body is drawn inline, each on out's own column.
     ShapeExpect {
         name: "v13_s43_closure_q_returns_local",
         must_contain: &[
-            "if the `?` at L7 returns early, out is dropped before the closure returns; otherwise out is moved into the closure's return value at L9",
+            "On the early-return `?` at L7 path, out goes out of scope here; out's resource is dropped here",
+            "out goes out of scope. No resource is dropped: its value was moved to the caller at L9.",
         ],
         must_not_contain: &["if the closure runs, out is dropped"],
     },

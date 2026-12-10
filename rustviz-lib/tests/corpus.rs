@@ -24256,16 +24256,21 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "approx_closure_body_133",
-        // #133, #278, #347: a closure's captures are drawn; the uses in its body aren't drawn where it is called. Main drew the same dots with no note. Where each note
+        // #133, #278, #347: a closure's captures are drawn where it is made.
+        // clos1: its body is drawn inline, in a frame over the rows it is
+        // written on, and runs where it is called: the note says where each
+        // is, no longer that the body's uses aren't drawn. Where each note
         // sits (and where none does) is pinned by
         // `approximation_notes_sit_on_their_constructs`.
         must_contain: &[
-            "(RustViz draws f's captures here; the uses in f's body aren't drawn where f is called.)",
-            "(RustViz draws g's captures here; the uses in g's body aren't drawn where g is called.)",
+            "(RustViz draws f's captures here and f's body in the frame where it is written; that code runs each time f is called.)",
+            "(RustViz draws g's captures here and g's body in the frame where it is written; that code runs each time g is called.)",
         ],
         must_not_contain: &[
             "add's captures",
             "eat's captures",
+            "the uses in f's body aren't drawn",
+            "the uses in g's body aren't drawn",
         ],
     },
     TooltipExpect {
@@ -31567,54 +31572,70 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // only on the `?`'s early return; of `if flag { a } else { b }` only
     // the other one is dropped; a `return`ed local, an arm's local, are
     // not dropped on the paths that don't reach their scope's end.)
+    // clos1: the closure's body is drawn inline, so each drop is on the
+    // local's own column, on its own path, as in a `fn`'s body; D46.3's
+    // "At L3: if the closure runs, …" on the closure's line is gone, and a
+    // `return` in it returns from the closure, not the function.
     TooltipExpect {
         name: "vfix1_closure_question_owned",
         must_contain: &[
-            "At L3: if the `?` at L6 returns early, out is dropped before the closure returns; otherwise out is moved into the closure's return value at L9",
-            "At L3: if the `?` at L6 returns early, item is dropped before the closure returns",
-            "At L3: if the closure reaches the end of item's scope at L8, item is dropped there",
+            "On the early-return `?` at L6 path, out goes out of scope here; out's resource is dropped here.",
+            "out goes out of scope. No resource is dropped: its value was moved to the caller at L9.",
+            "On the early-return `?` at L6 path, item goes out of scope here; item's resource is dropped here.",
+            "item goes out of scope at the end of each pass. Its resource is dropped.",
         ],
-        must_not_contain: &["if the closure runs, out is dropped", "If the closure runs, out is dropped"],
+        must_not_contain: &["if the closure runs, out is dropped", "If the closure runs, out is dropped", "At L3: if the"],
     },
     TooltipExpect {
         name: "vfix1_closure_branch_return",
         must_contain: &[
-            "At L2: if the closure runs, a is dropped before the closure returns, unless its value was moved out first (at L5, into the closure's return value)",
-            "At L2: if the closure runs, b is dropped before the closure returns, unless its value was moved out first (at L5, into the closure's return value)",
+            "a goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized. On this path, any initialized value still held by a is dropped here.",
+            "b goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized. On this path, any initialized value still held by b is dropped here.",
+            "On the If path: a is returned to the caller.",
+            "On the Else path: b is returned to the caller.",
         ],
-        must_not_contain: &["=pick owns a closure. At L2: if the closure runs, b is dropped before the closure returns. At L2: if the closure runs, a is dropped before the closure returns"],
+        must_not_contain: &["At L2: if the closure runs, b is dropped before the closure returns", "a goes out of scope. Its resource is dropped", "b goes out of scope. Its resource is dropped"],
     },
     TooltipExpect {
         name: "vfix1_closure_question_in_map",
-        must_contain: &["At L3: if the `?` at L6 returns early, nums is dropped before the closure returns; otherwise nums is moved into the closure's return value at L8"],
+        must_contain: &[
+            "On the early-return `?` at L6:C23 path, nums goes out of scope here; nums's resource is dropped here.",
+            "nums goes out of scope. No resource is dropped: its value was moved to the caller at L8.",
+        ],
         must_not_contain: &["if the closure runs, nums is dropped"],
     },
     TooltipExpect {
         name: "vfix1_closure_early_return",
-        must_contain: &["At L2: if the closure reaches the end of short's scope at L9, short is dropped there"],
-        must_not_contain: &["if the closure runs, short is dropped"],
+        must_contain: &[
+            "If the closure returns through the `return` at L5, short's resource is moved to the caller.",
+            "If the closure returns through the `return` at L5, short goes out of scope here; no resource is dropped: its value was moved to the caller at L5.",
+            "short goes out of scope. Its resource is dropped.",
+        ],
+        must_not_contain: &["if the closure runs, short is dropped", "If the function returns through the `return` at L5"],
     },
     TooltipExpect {
         name: "vfix1_closure_break_in_loop",
-        must_contain: &["At L2: if the loop ends through the `break` at L8, item is dropped there"],
-        // (Imprecise rather than false: the last pass's item is dropped at
-        // the break; the others are moved into out.)
+        must_contain: &[
+            "If the loop ends through the `break` at L8, item goes out of scope here; item's resource is dropped here",
+            "On normal completion of this scope: item goes out of scope at the end of each pass. No resource is dropped: its value was moved to push at L10.",
+        ],
         must_not_contain: &["if the closure runs, item is dropped"],
     },
     TooltipExpect {
         name: "vfix1_closure_branch_local",
         must_contain: &[
-            "At L2: if the closure reaches the end of s's scope at L6, s is dropped there",
-            "At L2: if the closure reaches the end of u's scope at L12, u is dropped there",
-            "At L2: if the closure runs, t is dropped before the closure returns, unless its value was moved out first (at L10)",
+            "s goes out of scope. Its resource is dropped.",
+            "u goes out of scope. Its resource is dropped.",
+            "t goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized. On this path, any initialized value still held by t is dropped here.",
         ],
-        must_not_contain: &["if the closure runs, s is dropped", "if the closure runs, u is dropped", "if the closure runs, t is dropped before the closure returns. "],
+        must_not_contain: &["if the closure runs, s is dropped", "if the closure runs, u is dropped", "if the closure runs, t is dropped before the closure returns. ", "t goes out of scope. Its resource is dropped"],
     },
     TooltipExpect {
         name: "vfix1_closure_two_questions",
         must_contain: &[
-            "At L2: if the `?` at L4 returns early, out is dropped before the closure returns",
-            "At L2: if the `?` at L5 returns early, out is dropped before the closure returns",
+            "On the early-return `?` at L4:C18 path, out goes out of scope here; out's resource is dropped here.",
+            "On the early-return `?` at L5:C18 path, out goes out of scope here; out's resource is dropped here.",
+            "out goes out of scope. No resource is dropped: its value was moved to the caller at L6.",
         ],
         // (Two exits drop out: no single "otherwise".)
         must_not_contain: &["if the closure runs, out is dropped", "otherwise out is moved"],
@@ -48316,8 +48337,8 @@ fn approximation_notes_sit_on_their_constructs() {
             ("(RustViz doesn't follow slots[0] to what it points to, so this isn't drawn on the variable it borrows from.)", &["*slots[0] += 10;", "let n = *slots[0];"]),
         ]),
         ("approx_closure_body_133", &[
-            ("(RustViz draws f's captures here; the uses in f's body aren't drawn where f is called.)", &["let f = || show(&s);"]),
-            ("(RustViz draws g's captures here; the uses in g's body aren't drawn where g is called.)", &["let g = || f();"]),
+            ("(RustViz draws f's captures here and f's body in the frame where it is written; that code runs each time f is called.)", &["let f = || show(&s);"]),
+            ("(RustViz draws g's captures here and g's body in the frame where it is written; that code runs each time g is called.)", &["let g = || f();"]),
         ]),
         ("approx_async_135", &[
             // D39: retired; single draws no column for the async fn's parameter (README Limitations:
@@ -50741,6 +50762,15 @@ fn struct_field_moves_and_ends() {
                 // MIR drops the live String on this return. The old negative
                 // incorrectly prohibited that actual destructor.
                 check_review_tip(&tl, id, &["resource is dropped"], &["No resource is dropped"]);
+                continue;
+            }
+            if *id == "w.r@L54:" {
+                // clos1: `c.map(|w| w.n)` draws the closure's own parameter w
+                // on L54, whose field w.r comes from the closure's caller;
+                // local_into_some's w.r (moved into c at L53) has no mark there.
+                let marks = rv_elements(&tl, id);
+                assert!(!marks.is_empty() && marks.iter().all(|(_, tip, ..)| tip.contains("from the caller") && tip.contains("w.r goes out of scope")),
+                    "{snippet}: a w.r mark on L54 that isn't the closure parameter's: {marks:?}");
                 continue;
             }
             assert!(!common::svg::has_id(&tl, id, false), "{}: unexpected {}", snippet, id);
@@ -54681,7 +54711,18 @@ fn sibling_reference_segments_end_at_their_own_last_use() {
 #[test]
 fn closure_parameter_does_not_highlight_the_enclosing_binding() {
     let svg = run_with_local_backend("shadow_matrix_closures").code_panel_string();
-    assert!(svg.contains("|s: &amp;str| s.len()"));
+    // (clos1: the closure's parameter has a column of its own now, and is
+    // highlighted as that column, never as the enclosing `s` of L5.)
+    let hash_of = |needle: &str| -> Option<String> {
+        let at = svg.find(needle)?;
+        let tag = svg[..at].rfind("<tspan")?;
+        svg[tag..at].split("data-hash=\"").nth(1)?.split('"').next().map(str::to_owned)
+    };
+    let outer = hash_of(">s</tspan> = <tspan class=\"fn\"");
+    assert!(outer.is_some(), "the enclosing s isn't highlighted: {svg}");
+    let param = hash_of(">s</tspan>: &amp;str|");
+    assert!(param.is_some(), "the closure parameter isn't highlighted: {svg}");
+    assert_ne!(outer, param, "the closure parameter is highlighted as the enclosing s");
 }
 
 #[test]
@@ -58448,7 +58489,7 @@ fn borrow_spelling_uses_the_compiler_source_node() {
 fn approximation_closure_note_describes_creation_on_a_shared_row() {
     let svg = run_with_local_backend("one_line_move_closure_bindings_1536").timeline_panel_string();
     let notes: Vec<_> = rv_elements(&svg, "f@L23:dot:").into_iter()
-        .filter(|(_, title, ..)| title.contains("the uses in f's body aren't drawn where f is called"))
+        .filter(|(_, title, ..)| title.contains("and f's body in the frame where it is written"))
         .collect();
     // MIR constructs f from a copy of n, then ends f's storage on
     // the same source row. The note explains only the construction.
@@ -65583,17 +65624,19 @@ fn single_d2_box_allocation_after_payload_move() {
     }
 }
 
-/// Closure bodies with no displayed model must remain visible as census
-/// debt. Independently, dropping a String pointee does not drop its reference.
+/// A closure body's drops remain census debt that the drawing must pay.
+/// Independently, dropping a String pointee does not drop its reference.
 #[test]
 fn single_d2_unmodeled_cleanup_is_explicit() {
     let rv = run_with_local_backend("book/c9_08_unwrap_or_else");
     let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
-    // (cn2 F8, D46.3: the closure body's drop of e, which has no panel,
-    // is still an explicit census record: stated on the closure's row in
-    // main. S5: the check finds it there by its tag, as stated.)
-    assert!(census.iter().any(|c| c["disposition"] == "owed:no_body_model" && c["var"] == "e"
+    // (cn2 F8, D46.3: the closure body's drop of e is an explicit census
+    // record. clos1: the body is drawn inline with a model of its own, so it
+    // is owed there, on the closure's row, and stated on e's column. S5: the
+    // check finds it by its tag, as stated.)
+    assert!(census.iter().any(|c| c["disposition"] == "owed" && c["var"] == "e" && c["fn_line"] == 3
         && c["why"].as_str().is_some_and(|w| w.starts_with("route:normal"))), "{census:?}");
+    assert!(!census.iter().any(|c| c["disposition"] == "owed:no_body_model"), "{census:?}");
     let judged = common::contract::check("book/c9_08_unwrap_or_else", &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
     assert!(judged.iter().any(|j| j.var == "e" && j.kinds.iter().any(|k| k == "census:drop") && !j.required.is_empty() && j.missing.is_empty()), "e's drop is stated");
     assert!(common::contract::claims("drop_word", &["r".into()], "r is dropped here").is_some());
@@ -70549,12 +70592,14 @@ fn cn2_checker_noise_rows_are_judged_by_their_facts() {
     assert!(!missing.is_empty(), "{fixture}: with the no-op unstated, DROP.R2 is owed");
     // N2 (D41, D46.3): a closure body's unwind-only drop is an optional
     // note while RV_UNWIND_NOTES is off; its normal-route drop is still owed.
+    // (clos1: the closure's body is drawn inline, with a model of its own:
+    // e's drops are its census items, `fn_line` the closure's row.)
     let fixture = "book/c9_08_unwrap_or_else";
     let rv = run_with_local_backend(fixture);
     let census = rv.facts().unwrap()["contract"]["census"].clone();
     let closure_drops: Vec<(String, String)> = census.as_array().unwrap().iter()
         .filter(|c| c["rule"] == "CENSUS.DROP" && c["why"].as_str().is_some_and(|w| w.starts_with("route:")))
-        .filter(|c| c["fn_line"] == 0)
+        .filter(|c| c["var"] == "e")
         .map(|c| (c["why"].as_str().unwrap_or("").to_owned(), c["disposition"].as_str().unwrap_or("").to_owned())).collect();
     assert!(closure_drops.iter().any(|(w, d)| w.starts_with("route:unwind") && d == "optional:unwind_note_off"), "{fixture}: {closure_drops:?}");
     assert!(closure_drops.iter().all(|(w, d)| !w.starts_with("route:normal") || d != "optional:unwind_note_off"), "{fixture}: {closure_drops:?}");
@@ -70661,14 +70706,18 @@ fn cn2_a_call_results_keeper_is_named_on_its_path() {
         &["x keeps this borrow: v stays borrowed"]);
 }
 
-// cn2 W1.5 (F8, D46.3): a closure body with no panel states its drops on
-// the closure expression's row, "If the closure runs, …" (probes/run/cl1:
+// cn2 W1.5 (F8, D46.3): a closure body's drops are stated (probes/run/cl1:
 // with `Err`, e is dropped when the closure returns; with `Ok` the closure
-// never runs). Never for an `async` block, which is no closure.
+// never runs). clos1: the body is drawn inline, so e's drop is on e's own
+// column where the closure is written; a temporary of the closure's code
+// with nothing of the closure's own on its row (`*m.lock().unwrap() += 1`,
+// m captured) is said on the capture's mark there, as conditional on the
+// closure running. Never for an `async` block, which is no closure.
 #[test]
 fn cn2_a_closure_bodys_drops_are_stated_if_it_runs() {
-    cn2_pin("book/c9_08_unwrap_or_else", "", &["If the closure runs, e is dropped before the closure returns"], &[]);
-    cn2_pin("closure_mutex_795", "", &["if the closure runs, the temporary created by m.lock().unwrap() is dropped before the closure returns"], &[]);
+    cn2_pin("book/c9_08_unwrap_or_else", "e@L3:dot", &["e goes out of scope. Its resource is dropped"], &["If the closure runs, e is dropped"]);
+    cn2_pin("closure_mutex_795", "m@L10:dot", &["When the closure body runs, the temporary created by m.lock().unwrap() is dropped here"],
+        &["if the closure runs, the temporary created by m.lock().unwrap() is dropped before the closure returns"]);
     cn2_pin("approx_async_135", "", &[], &["if the closure runs", "If the closure runs"]);
 }
 
@@ -74770,12 +74819,15 @@ fn bkfix3_items2_3_interior_clause_only_for_callees_that_change() {
 #[test]
 fn bkfix3_item5_closure_parameter_owns_the_receiver_payload() {
     let tips = timeline_tooltips(&run_with_local_backend("bkfix3_review").timeline_panel_string());
-    for want in [
-        "when unwrap_or_else calls the closure, its parameter e takes ownership of the Err payload of res. If the closure runs, e is dropped before the closure returns",
-        "when map calls the closure, its parameter s takes ownership of the Some payload of opt. If the closure runs, s is dropped before the closure returns",
-    ] {
-        assert!(tips.iter().any(|t| t.contains(want)), "missing {want:?}: {tips:#?}");
-    }
+    // (clos1: the closures are drawn inline: each parameter's own dot says
+    // where its value comes from, and that it is dropped there.)
+    let svg = run_with_local_backend("bkfix3_review").timeline_panel_string();
+    check_review_tip(&svg, "e@L42:dot:", &["When unwrap_or_else calls the closure, its parameter e takes ownership of the Err payload of res",
+        "e goes out of scope. Its resource is dropped"], &[]);
+    check_review_tip(&svg, "s@L43:dot:", &["When map calls the closure, its parameter s takes ownership of the Some payload of opt",
+        "s goes out of scope. Its resource is dropped"], &[]);
+    // (A Copy parameter receives a copy: nothing to own, `Some(1).map(move |x| ..)`.)
+    check_review_tip(&svg, "x@L53:dot:", &["When map calls the closure, its parameter x receives the Some payload of Some(1)"], &["x takes ownership"]);
     assert!(!tips.iter().any(|t| t.contains("At L42: if the closure runs, e is dropped")), "e's drop without where e's value comes from: {tips:#?}");
 }
 
@@ -74792,7 +74844,9 @@ fn bkfix3_item5_captured_value_dropped_with_its_closure() {
         "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped",
         "kept's resource is moved into the closure passed to thread::spawn",
     ] {
-        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+        // (clos1: the capture's dot also says what the closure's code does
+        // with the captured value, on its own line.)
+        assert!(tips.iter().any(|t| t.trim_start_matches("• ").trim_end_matches('.') == want.trim_end_matches('.')), "missing {want:?}: {tips:#?}");
     }
     assert!(!tips.iter().any(|t| t.starts_with("kept's resource is moved into the closure passed to thread::spawn. The closure owns it")),
         "kept is returned by the closure, not dropped with it: {tips:#?}");
@@ -74828,7 +74882,7 @@ fn bkfix3_judge_capture_taken_through_mut_is_not_dropped_with_closure() {
     for name in ["text", "slot"] {
         assert!(!tips.iter().any(|t| t.contains(&format!("{name}'s resource is dropped when the closure is dropped"))), "false drop of {name} with the closure: {tips:#?}");
     }
-    assert!(tips.iter().any(|t| t == "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped"),
+    assert!(tips.iter().any(|t| t.trim_start_matches("• ").trim_end_matches('.') == "names's resource is moved into the closure passed to map. The closure owns it now, so names's resource is dropped when the closure is dropped"),
         "a read-only capture still drops with its closure: {tips:#?}");
 }
 
@@ -74865,4 +74919,59 @@ fn fubatch1_line_below_a_loop_states_its_exit_paths() {
         assert!(tip.contains("The borrow checker keeps *words borrowed while target is in use"), "{id}: {tip}");
         assert!(!tip.contains("It holds no reference here"), "{id}: {tip}");
     }
+}
+
+/// clos1 (the maintainer's design, 12-10): a closure written in a fn body
+/// is drawn inline, where it is written.
+/// - Its own locals get columns whose lines exist only on its rows
+///   (clos1_body_local: t is made at L7 and dropped at L9, f's `}`).
+/// - What its code does to a captured variable is drawn on that variable's
+///   column on the row the code is written on, conditional on the closure
+///   running: r's reborrow of s through edit's `&mut` capture (L11) and its
+///   end at r's last use (L12); consume's move of its captured v into
+///   `drop` (L20), below v's own move into consume (L18) (rustc: MIR of the
+///   closures, `_2 = &mut (*((*_1).0))` and `drop(move (_1.0))`).
+/// - A frame over its rows says the code runs where it is called.
+/// - A closure passed to `map` is drawn the same way: its parameter x and
+///   its local s (clos1_map_closure).
+/// The calls keep their ƒ (`f()`), and D46.3's interim sentences on the
+/// closure's own line are gone where the body itself is drawn.
+#[test]
+fn clos1_closure_bodies_are_drawn_inline() {
+    let svg = run_with_local_backend("clos1_body_local").timeline_panel_string();
+    // A body local's column, on the closure's rows only.
+    check_review_tip(&svg, "t@L7:dot:acquire", &["t acquires ownership of a resource"], &[]);
+    check_review_tip(&svg, "t@L9:dot:owner_go_out_of_scope", &["t goes out of scope. Its resource is dropped."], &[]);
+    let t_rows: Vec<String> = rv_elements(&svg, "t@").into_iter().map(|(id, ..)| id).collect();
+    assert!(!t_rows.is_empty() && t_rows.iter().all(|id| ["t@L7", "t@L8", "t@L9"].iter().any(|r| id.starts_with(r))),
+        "t is drawn outside the closure's rows L7-L9: {t_rows:?}");
+    // The frame, and its hover.
+    check_review_tip(&svg, "f@L7-9:closure_frame", &["Body of f: this code runs each time f is called, not when f is defined."], &[]);
+    // A capture's read through the closure's reference, on the body's row.
+    check_review_tip(&svg, "s@L8:dot:closure_body_borrow",
+        &["When this call in the closure body runs, println! immutably borrows s through the closure's captured reference, until println! returns"], &[]);
+    // The calls keep their ƒ.
+    check_review_tip(&svg, "f@L10:call:", &["f is called here"], &[]);
+    check_review_tip(&svg, "f@L11:call:", &["f is called here"], &[]);
+    forbid_on(&svg, "", &["If the closure runs, t is dropped", "the uses in f's body aren't drawn where f is called"]);
+
+    let svg = run_with_local_backend("clos1_capture_events").timeline_panel_string();
+    check_review_tip(&svg, "s@L11:dot:closure_body_borrow",
+        &["When this line of the closure body runs, r mutably borrows s through the closure's captured reference"], &[]);
+    check_review_tip(&svg, "s@L12:dot:closure_body_end",
+        &["When the closure body runs, r's borrow of s (through the closure's captured reference) ends here"], &[]);
+    check_review_tip(&svg, "v@L20:dot:closure_body_move",
+        &["When this call in the closure body runs, the closure's captured v is moved into drop"], &[]);
+    // (v's own line ends at its move into consume; the body's move is the
+    // closure's value's, not a second move of v.)
+    check_review_tip(&svg, "v@L18:dot:move", &["v's resource is moved into closure consume"], &[]);
+    check_review_tip(&svg, "consume@L19-22:closure_frame", &["Body of consume: this code runs each time consume is called, not when consume is defined."], &[]);
+
+    let svg = run_with_local_backend("clos1_map_closure").timeline_panel_string();
+    check_review_tip(&svg, "closure@L8-11:closure_frame",
+        &["Body of the closure passed to map: this code runs each time the closure is called, not when it is created."], &[]);
+    check_review_tip(&svg, "x@L8:dot:init_ref_param", &["x is an immutable borrow from the caller"], &[]);
+    check_review_tip(&svg, "s@L9:dot:acquire", &["s acquires ownership of a resource", "s receives the value returned by x.to_string"], &[]);
+    check_review_tip(&svg, "s@L10:dot:move", &["s's resource is moved to the caller"], &[]);
+    check_review_tip(&svg, "s@L11:dot:owner_go_out_of_scope", &["No resource is dropped: its value was moved to the caller at L10."], &[]);
 }

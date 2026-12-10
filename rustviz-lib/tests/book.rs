@@ -1111,11 +1111,15 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/MOVE.R1/MOVE.R3): "Move from r to unwrap_or_else"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/INIT.R1/INIT.R2): "n receives the value unwrap_or_else() returns"
             "r goes out of scope. No resource is dropped.",
-            // (bkfix3: where e's String comes from)
-            "n holds a copyable value. At L3: when unwrap_or_else calls the closure, its parameter e takes ownership of the Err payload of r. If the closure runs, e is dropped before the closure returns",
+            // (bkfix3: where e's String comes from. clos1: the closure's
+            // body is drawn inline, so it is said on e's own column, with
+            // e's drop, not on n's line.)
+            "When unwrap_or_else calls the closure, its parameter e takes ownership of the Err payload of r.",
+            "e goes out of scope. Its resource is dropped.",
         ],
         // #768: `Err` is a constructor, never an actor.
-        must_not_contain: &["r goes out of scope. Its resource is dropped.", "Move from Err to r", "to Err"],
+        must_not_contain: &["r goes out of scope. Its resource is dropped.", "Move from Err to r", "to Err",
+            "If the closure runs, e is dropped before the closure returns"],
         ..E
     },
     // ─── Chapter 10: generics, traits, lifetimes ──────────────────────

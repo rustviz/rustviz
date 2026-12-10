@@ -1,8 +1,8 @@
 // #133, #278, #347: a closure's captures are drawn where it is made;
-// what its body does when it runs isn't drawn where it is called. The
-// closure's first dot says so. A closure that captures nothing gets no
-// note, nor does an FnOnce one, whose call is drawn with what happens to
-// what it captured.
+// its body is drawn where it is written, in a frame (clos1), and runs
+// where it is called. The closure's first dot says so. A closure that
+// captures nothing gets no note, nor does an FnOnce one, whose call is
+// drawn with what happens to what it captured.
 fn show(_s: &String) {}
 
 fn main() {
