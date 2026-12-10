@@ -15301,9 +15301,16 @@ impl<'a> Ctx<'a> {
                                     && goes_on(other) == goes_on(end)
                             }) {
                             } else {
+                                // (txfix6 item 2: a caller's loan that nothing in this
+                                // body holds after this end, `None => break` past
+                                // `cur.as_mut()`: it goes on only as the caller's
+                                // borrow, which the caller lines below say. No
+                                // "another reference" continues it here.)
+                                let callers_only = end.lender.as_ref().is_some_and(Lender::is_caller)
+                                    && end.continuing.is_empty() && end.later_continuing.is_empty() && !end.continuing_iterator;
                                 // (bkfix 10: the hand-off not where another holder's own
                                 // mark on this row states it, Book c6_11's `self` beside `s`.)
-                                if !end.holders.iter().any(|h| marked_holder(h) && h.last_use == Some(b.row)) {
+                                if !callers_only && !end.holders.iter().any(|h| marked_holder(h) && h.last_use == Some(b.row)) {
                                     events.push("borrow_end");
                                     // (lfO: in plain words, never "A holder stops keeping this
                                     // loan live; the loan continues through another holder".)
@@ -15314,7 +15321,11 @@ impl<'a> Ctx<'a> {
                                 }
                                 // (REL.H1: this column, one of the end's holders, by
                                 // its last read on this path, where the facts have one.)
-                                if let Some(last) = end.holders.iter().filter(|h| self.owns(&h.place)).find_map(|h| h.last_use).filter(|&l| l != b.row) {
+                                // (txfix6 item 2: also a read on this row, for the
+                                // caller's loan, whose end here says nothing else of
+                                // when this column stopped: the end's mark moved to
+                                // the fork, the read's own row, txfix5.)
+                                if let Some(last) = end.holders.iter().filter(|h| self.owns(&h.place)).find_map(|h| h.last_use).filter(|&l| l != b.row || callers_only) {
                                     push_end_plain(&mut end_lines, format!("{n} was last used at L{last} on this path."));
                                 }
                             }

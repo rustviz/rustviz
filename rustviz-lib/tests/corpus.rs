@@ -75692,3 +75692,14 @@ fn txfix6_borrow_last_use_counts_every_holder_on_the_path() {
     cn2_pin("same_dot_reborrow_1888", "m@L6:dot", &["The caller's borrow continues at least until the call returns."],
         &["this borrow was last used at L4 by a on this path"]);
 }
+
+// txfix6 item 2: on cursor_loop_match_2023's `None => break` arm nothing in
+// `last_val` continues the caller's `&mut` (rustc's NLL dump, txfix5: cur's
+// region `'?8` holds no point of the None arm, bb6); it goes on only as the
+// caller's borrow. cur's last use there is `cur.as_mut()` at L8.
+#[test]
+fn txfix6_callers_borrow_with_no_holder_left_goes_on_as_the_callers() {
+    cn2_pin("cursor_loop_match_2023", "cur@L8:dot",
+        &["On the None path: cur was last used at L8 on this path.", "On the None path: The caller's borrow continues at least until the call returns."],
+        &["the borrow goes on through another reference"]);
+}
