@@ -75713,6 +75713,12 @@ fn txfix6_loop_exit_join_names_only_the_exits_that_arrive() {
     cn2_pin("shapes/v13_s07_labeled_break_value", "words@L12:dot",
         &["This is where the paths that leave the loop when its condition is false meet"],
         &["This is where the paths that leave the loop meet", "This is where the loop's exits meet"]);
+    // (temporary_drop_early_exit's `f`: the `while let` body's `return` at
+    // L14 leaves elsewhere; its `break` at L16 arrives at the loop's end,
+    // L20, with the exits of its pattern test.)
+    cn2_pin("temporary_drop_early_exit", "(temporary)@b4_p0@L20:dot",
+        &["This is where the paths that leave the loop when its pattern doesn't match or through its `break` meet"],
+        &["This is where the paths that leave the loop meet"]);
 }
 
 // txfix6 item 4: progen_1968's loan of *b (r = &*b, L21) ends on the

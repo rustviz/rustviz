@@ -12151,8 +12151,10 @@ impl<'a> Ctx<'a> {
         let elsewhere = b.looped_exit.is_some_and(|lp| lp.exits_elsewhere);
         if breaks.is_empty() && b.branch.is_some() {
             match b.looped_exit {
+                // (A `break` of the loop itself arrives here too.)
                 Some(lp) if lp.exits_elsewhere => if let Some(how) = lp.test_exit {
-                    text = format!("{}. This is where the paths that leave the loop {how} meet", text.trim_end_matches('.'));
+                    let by_break = if lp.own_break { " or through its `break`" } else { "" };
+                    text = format!("{}. This is where the paths that leave the loop {how}{by_break} meet", text.trim_end_matches('.'));
                 },
                 Some(_) => text = format!("{}. This is where the paths that leave the loop meet", text.trim_end_matches('.')),
                 None => {}
