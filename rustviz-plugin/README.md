@@ -111,6 +111,14 @@ CLI and mdbook preprocessor show it to the user). To get the stock panic
 output with a backtrace while debugging, set `RUSTVIZ_DEBUG=1` or
 `RUST_BACKTRACE=1`.
 
+A construct RustViz declines to draw on purpose (a known limitation with
+its own issue) is reported on the same kind of line, without the crash
+framing:
+
+```text
+error: rustviz: unsupported: RustViz can't visualize this program yet: user-defined macros that use a variable (`s`, line 8) aren't supported yet (the use inside `take!` isn't visualized).
+```
+
 ## Limitations
 
 What RustViz can't draw correctly yet is tracked as [issues labelled

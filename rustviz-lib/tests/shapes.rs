@@ -70,16 +70,19 @@ struct KnownRefusal {
 }
 
 const KNOWN_REFUSALS: &[KnownRefusal] = &[
-    // ver13b: a common Book-style shape, refused since #565.
-    KnownRefusal {
-        name: "v13b_f07min_m1",
-        message: "or-patterns that bind `x` through different references being matched",
-        issue: 2027,
-    },
     KnownRefusal {
         name: "cr_p09_user_macro",
         message: "user-defined macros that use a variable (`s`, line 8) aren't supported yet",
         issue: 137,
+    },
+    // Walkthrough item 8: `take`'s body (s, moved in and dropped there) is
+    // never drawn, and no variable of a drawn body holds its future, so
+    // nothing said so. (`run`'s future is f's, whose dot says its body
+    // isn't drawn.)
+    KnownRefusal {
+        name: "cr_p06_async",
+        message: "async functions aren't supported yet (RustViz doesn't draw the body of `take`, which runs when the future it returns is polled)",
+        issue: 135,
     },
 ];
 
@@ -248,6 +251,21 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         name: "v13b_d2_vec_of_mut_refs",
         must_contain: &["a's value is modified through r", "b's value is modified through r"],
         must_not_contain: &["refs's resource is modified through r", "refs's value is modified through r"],
+    },
+    // #2027 (ver13b): refused since #565. MIR binds x to `&((*a) as
+    // Some).0` on the first alternative and to `&((*b) as Some).0` on the
+    // second (probes/o1_describe.mir), so x can refer to either.
+    ShapeExpect {
+        name: "v13b_f07min_m1",
+        must_contain: &[
+            "x can refer to the caller's value (initially the Some payload of *a) or the caller's value (initially the Some payload of *b).",
+            "On the (Some(x), None) | (None, Some(x)) path: the value returned by x.clone is returned to the caller.",
+            "a's reference is copied into a tuple (not the resource it points to).",
+        ],
+        must_not_contain: &[
+            "x is a shared reference to the caller's value (initially the Some payload of *a)",
+            "x is a shared reference to the caller's value (initially the Some payload of *b)",
+        ],
     },
     // CR17 (crtri): the trait default method's body is drawn.
     ShapeExpect {

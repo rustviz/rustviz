@@ -54,7 +54,23 @@ const ErrorCard: React.FC<ErrorCardProps> = ({ err_string, kind, code = '' }) =>
   }
 
   if (kind === 'unsupported') {
-    // "RustViz can't visualize this program yet (internal error at
+    // A deliberate refusal (a known limitation with its own issue):
+    // "RustViz can't visualize this program yet: <reason>." Show the
+    // reason; there's nothing new to report.
+    const refusal = err_string.match(/^RustViz can't visualize this program yet: (.*)$/s);
+    if (refusal) {
+      return (
+        <div id="err_card">
+          <p id="err_header">RustViz can't visualize this program yet</p>
+          <p className="err_intro">
+            Your program compiles, but it uses something RustViz doesn't support yet. This is a
+            limitation of RustViz, not a problem with your code.
+          </p>
+          <pre id="error_message">{refusal[1]}</pre>
+        </div>
+      );
+    }
+    // A crash: "RustViz can't visualize this program yet (internal error at
     // visitor.rs:628: <msg>). Please report it at <url> with your snippet."
     const m = err_string.match(/\(internal error at (.*)\)\. Please report it/s);
     const detail = m ? m[1] : null;

@@ -23551,7 +23551,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "b6 is passed to std::mem::replace by shared reference. std::mem::replace may read it; std::mem::replace's signature lets it store this reference in r6, so b6 stays borrowed while r6 is in use",
             // Q7 (P2-1b, ends from the facts): _old is never used; r6 gives b6 back where it is last used. (_old holds r6's old reference to a: it never pointed to b6.)
             // D39/D57: retired; covered by the contract census (REL.C2): "_old's immutable borrow ends"
-            "r6's shared borrow of b6 ends. The borrow checker kept b6 borrowed because r6 could refer to it. This borrow no longer restricts access to b6" /* bkfix2 2, D78 */,
+            /* fubatch1 item 1: after `mem::replace(&mut r6, &b6)` r6 holds b6's reference (MIR value flow through the replace's slot), so its end is definite; a is kept by r6's lifetime alone */ "r6's shared borrow of b6 ends. This borrow no longer restricts access to b6",
         ],
         must_not_contain: &[
             // The stored-in suffix was missing; the borrow ended at the call.
@@ -24020,12 +24020,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // r2 to a: each gives back the borrow the other made. Main's
         // arrows named each variable's old lender.
         must_contain: &[
-            "r1's shared borrow of b ends. The borrow checker kept b borrowed because r1 could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
+            // fubatch1 item 1: the swap's slots are MIR stores (`slot_writes`),
+            // so r1 holds b's reference and m2 c's: definite ends; the old
+            // lenders a and d are kept by r1's and m2's lifetimes (D2).
+            "r1's shared borrow of b ends. This borrow no longer restricts access to b",
+            "The borrow checker kept a borrowed until r1's last use, because r1's single lifetime also covered the reference r1 held before",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If r2 holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "m1 stops using its mutable reference. The borrow checker can keep the loan live through other holders."
-            "m2's mutable borrow of c ends. The borrow checker kept c borrowed because m2 could refer to it. This borrow no longer restricts access to c" /* bkfix2 2, D78 */,
+            "m2's mutable borrow of c ends. This borrow no longer restricts access to c",
+            "The borrow checker kept d borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before",
         ],
         must_not_contain: &[
+            "r1's shared borrow of a ends",
+            "m2's mutable borrow of d ends",
             /* bkfix2 2, D78: the release is definite; forbid the hedge */ "If r1 holds a shared borrow affecting a",
             "r2's shared borrow of b ends",
             "m1's mutable borrow of c ends",
@@ -24055,7 +24062,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r5's shared borrow of e ends. This borrow no longer restricts access to e. Ending the borrow doesn't move the resource"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r6's shared borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource"
             // mem::swap: exactly exchanged (#1230).
-            "r7's shared borrow of h ends. The borrow checker kept h borrowed because r7 could refer to it. This borrow no longer restricts access to h" /* bkfix2 2, D78 */,
+            /* fubatch1 item 1: r7 holds h's reference after the swap (MIR), g is kept by r7's lifetime */ "r7's shared borrow of h ends. This borrow no longer restricts access to h",
+            "The borrow checker kept g borrowed until r7's last use, because r7's single lifetime also covered the reference r7 held before",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3,R1,R2): "If r8 holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g"
         ],
         must_not_contain: &[
@@ -32384,8 +32392,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // is still live: the unsubscripted name named the wrong binding.
     TooltipExpect {
         name: "rtfix1_rt29_shadow_while_borrowed",
-        must_contain: &["label₄ receives the value returned by len"],
-        must_not_contain: &["returned by label.len"],
+        // (fubatch1 item 2: the receiver is named by its MIR local's column,
+        // label₃, not left out.)
+        must_contain: &["label₄ receives the value returned by label₃.len"],
+        must_not_contain: &["returned by label.len", "returned by len"],
     },
     // rtfix1 F16 (red team rt18): `if let Some(found) = target` moves the
     // reference out of target into found (MIR `move ((_7 as Some).0)`);
@@ -32431,6 +32441,89 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "tup is partially moved: tup.0 was moved out and tup.1 may have been moved out, so tup can't be used as a whole.",
         ],
         must_not_contain: &[],
+    },    // fubatch1 item 1 (red team rt23, F4): after `mem::swap(&mut r1, &mut
+    // r2)` r1 holds b's reference and r2 a's (runtime "r1=beta, r2=alpha";
+    // MIR: the swap's slots, `slot_writes`). Both loans stay in both
+    // lifetimes (`&mut &String` is invariant), so b ends at r2's last use
+    // by r2's lifetime alone.
+    TooltipExpect {
+        name: "fubatch1_rt23_mem_swap_references",
+        must_contain: &[
+            "r2's shared borrow of a ends. This borrow no longer restricts access to a",
+            "r2 uses this borrow for the last time here",
+            "b's resource is no longer immutably borrowed. The borrow checker kept it borrowed until r2's last use, because r2's single lifetime also covered the reference r2 held before",
+            "r1 holds an immutable reference; it can read the borrowed resource. r1 is a shared reference to b",
+            "r2 holds an immutable reference; it can read the borrowed resource. r2 is a shared reference to a",
+            "a stays borrowed while r1 is in use. a stays borrowed while r2 is in use",
+        ],
+        must_not_contain: &[
+            "r2's immutable borrow ends; this is the borrow of b",
+            "If r2 holds a shared borrow affecting b",
+            "r1 stops using its shared reference; the borrow continues: a stays borrowed while r2 is in use",
+        ],
+    },
+    // fubatch1 item 1 (red team rt37, F8): `*r2 = &mut b` with `r2 = &mut
+    // r1` gives r1 b's reference (runtime: r1 prints "beta!"); a stays
+    // borrowed until r1's last use by r1's lifetime (E0502 on a before L11).
+    TooltipExpect {
+        name: "fubatch1_rt37_mut_mut_repoint_inner",
+        must_contain: &[
+            "r1's mutable borrow of b ends. This borrow no longer restricts access to b",
+            "a's resource is no longer mutably borrowed. The borrow checker kept it borrowed until r1's last use, because r1's single lifetime also covered the reference r1 held before",
+            "r1 is mutably borrowed by r2; r1 can't be used while the borrow is live. r1 is a mutable reference to b",
+        ],
+        must_not_contain: &[
+            "r1's mutable borrow ends; this is the borrow of a",
+            "If r1 holds a mutable borrow affecting a",
+        ],
+    },
+    // fubatch1 item 1 (red team rt38, F9): `*mut_of_shared = &b` gives
+    // r_shared b's reference (runtime "beta").
+    TooltipExpect {
+        name: "fubatch1_rt38_shared_of_mut_vs_mut_of_shared",
+        must_contain: &[
+            "r_shared's shared borrow of b ends. This borrow no longer restricts access to b",
+            "a's resource is no longer immutably borrowed. The borrow checker kept it borrowed until r_shared's last use, because r_shared's single lifetime also covered the reference r_shared held before",
+            "r_shared holds an immutable reference; it can read the borrowed resource. r_shared is a shared reference to b",
+        ],
+        must_not_contain: &[
+            "r_shared's immutable borrow ends; this is the borrow of a",
+            "If r_shared holds a shared borrow affecting a",
+        ],
+    },
+    // fubatch1 item 5: a shared reborrow through indexing on `s: &str`
+    // restricts the data behind s, not s (s can still be read or given
+    // another reference); "s is read-only" was false.
+    TooltipExpect {
+        name: "book/c4_09_first_word_str",
+        must_contain: &["The value reached through s is immutably borrowed by the indexing s[..]"],
+        must_not_contain: &["s is read-only while the borrow is live"],
+    },
+    // fubatch1 item 6: v and s go into closures passed to apply whose
+    // bodies never take them out (push only lends v; MIR), so they are
+    // dropped with the closure. `mem::take(&mut t)` takes t's String out
+    // and run returns it to out: no such clause for t.
+    TooltipExpect {
+        name: "fubatch1_closure_capture_drops",
+        must_contain: &[
+            "v's resource is moved into the closure passed to apply. The closure owns it now, so v's resource is dropped when the closure is dropped",
+            "s's resource is moved into the closure passed to apply. The closure owns it now, so s's resource is dropped when the closure is dropped",
+        ],
+        must_not_contain: &["t's resource is moved into the closure passed to run. The closure owns it now"],
+    },
+    // fubatch1 item 7: on the path where `o` matches but `c` is false, MIR
+    // drops x on that edge (`Drop(_4)`): its resource is dropped there too.
+    TooltipExpect {
+        name: "edition2024/chain_multiline_split_1291",
+        must_contain: &["On the If path and the path where o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped."],
+        must_not_contain: &["If o matches Some(x) and a later part of the condition is false: x goes out of scope."],
+    },
+    // fubatch1 item 10: one note for L8's code that never runs, not a
+    // second overlapping one about the same path.
+    TooltipExpect {
+        name: "geometry_1907/rv3_1907_2711_10_fork_without_dot",
+        must_contain: &["At L8: some of the code on this line never runs: the condition at L8 is always `true`. The borrow checker still checks it as if it could run."],
+        must_not_contain: &["the path on which the condition at L8 is `false` never runs"],
     },
 ];
 
@@ -40435,10 +40528,11 @@ fn facts_pin_review_1854() {
     assert_eq!(push["made_through"], serde_json::json!([lb["loan"]]), "{push:#}");
 
     // `*z = &c` stores the loan in y, through z: z's own value is still
-    // `&mut y`, so z is not a holder of c's loan.
+    // `&mut y`, so z is not a holder of c's loan. (fubatch1 item 1: the
+    // store through z is y's store, `slot_writes`, so y is named too.)
     let b = body("store_through");
     let c = fact_loan(b, row(b, "*z = &c;"), "c");
-    assert_eq!(loan_words(c, "direct_holders"), ["*z"], "{c:#}");
+    assert_eq!(loan_words(c, "direct_holders"), ["y", "*z"], "{c:#}");
 
     // Guard's `Drop` reads `self.r`: the caller's loan is in use until g is
     // dropped at the end of the body, not given back at `let g`.
@@ -42978,22 +43072,58 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
         "expected the guard's reference-assignment refusal, got:\n{}", msg);
 }
 
+/// #1068 (cx-rv3-smallx probe): `r = q` in a let-chain part is still
+/// refused, as a known limitation. Lifted, the path that falls through the
+/// failed condition drew r's lane as "r is a shared reference to s (reborrowed
+/// through *q)" alone, while r can still hold &t there.
+#[test]
+fn let_chain_assigning_a_reference_variable_is_still_refused_1068() {
+    let src = "fn main() {\n    let s = String::from(\"a\");\n    let t = String::from(\"b\");\n    let y = Some(1);\n    let q = &s;\n    let mut r = &t;\n    if let Some(_n) = y && { r = q; r.len() > 3 } {\n        println!(\"{}\", r);\n    } else {\n        println!(\"{}\", r);\n    }\n}\n";
+    let err = render_source(src).expect_err("#1068's program renders now: judge the fall-through path's lane, then pin it");
+    assert_eq!(err.to_string(), "RustViz can't visualize this program yet: `if let` chains that assign a new reference to a variable \
+        declared outside the condition (`r`, line 7) aren't supported yet.");
+}
+
 /// What an or-pattern arm that binds a name from different places
 /// still can't draw (#565) is refused with a message that says which
-/// case it is, rather than drawn as taken from the first place: a
-/// binding through different references, a `&mut` moved out of one of
-/// the places, and a struct moved into the tuple being matched.
+/// case it is, rather than drawn as taken from the first place: a `&mut`
+/// moved out of one of the places. (A binding through different
+/// reference variables is drawn since #2027:
+/// `or_pattern_through_reference_variables_is_drawn`.)
 #[test]
 fn or_pattern_binding_from_different_places_refusals() {
     for (src, what) in [
-        ("fn main() {\n    let a = Some(String::from(\"a\"));\n    let b = Some(String::from(\"b\"));\n    let (r1, r2) = (&a, &b);\n    match (r1, r2) {\n        (Some(x), _) | (_, Some(x)) => println!(\"{}\", x),\n        _ => {}\n    }\n}\n",
-         "or-patterns that bind `x` through different references being matched"),
         ("fn main() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let t = (Some(&mut a), Some(&mut b));\n    match t {\n        (Some(x), _) | (_, Some(x)) => x.push('!'),\n        _ => {}\n    }\n}\n",
          "or-patterns that bind the mutable reference `x` from different places in the value being matched"),
     ] {
         let err = render_source(src).expect_err("an or-pattern binding of this kind must not render");
         let msg = err.to_string();
         assert!(msg.contains(what), "expected the or-pattern refusal {:?}, got:\n{}", what, msg);
+    }
+}
+
+/// #2027: an or-pattern that binds x through different reference
+/// variables, `match (r1, r2) { (Some(x), _) | (_, Some(x)) => … }`, was
+/// refused. MIR binds x to `&((*r1) as Some).0` on one alternative and to
+/// `&((*r2) as Some).0` on the other, so x's loans keep a and b borrowed
+/// (rustc's region facts), as for `match (&a, &b)`
+/// (`or_pattern_ref_through_refs`). Drawn with D78's "could refer to".
+#[test]
+fn or_pattern_through_reference_variables_is_drawn() {
+    let src = "fn main() {\n    let a = Some(String::from(\"a\"));\n    let b = Some(String::from(\"b\"));\n    let (r1, r2) = (&a, &b);\n    match (r1, r2) {\n        (Some(x), _) | (_, Some(x)) => println!(\"{}\", x),\n        _ => {}\n    }\n}\n";
+    let rv = render_source(src).unwrap_or_else(|e| panic!("#2027 is refused again: {e}"));
+    let lines: Vec<String> = tooltip_lines(&rv.timeline_panel_string()).into_iter().flatten().collect();
+    for want in [
+        "x can refer to the Some payload of a or the Some payload of b.",
+        "x's shared borrow of a ends. The borrow checker kept a borrowed because x could refer to it. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource",
+        "x's shared borrow of b ends. The borrow checker kept b borrowed because x could refer to it. This borrow no longer restricts access to b. Ending the borrow doesn't move the resource",
+    ] {
+        assert!(lines.iter().any(|l| l == want), "missing {want:?} in {lines:#?}");
+    }
+    // x is never said to borrow from one alternative's place alone.
+    for bad in ["x is a shared reference to the Some payload of a", "x is a shared reference to the Some payload of b",
+        "Immutable borrow from a to x", "Immutable borrow from b to x"] {
+        assert!(!lines.iter().any(|l| l.contains(bad)), "{bad:?} in {lines:#?}");
     }
 }
 
@@ -43707,6 +43837,114 @@ fn struct_box_contains_long_member_labels() {
             }
         }
         assert!(checked >= 2, "{}: expected labels inside a struct box", name);
+    }
+}
+
+/// Walkthrough item 4 (Book c10_06): `if x.len() > y.len() { x } else { y }`
+/// on one line returns x on the If path and y on the Else path. Both arrows
+/// to the caller sat at the row's centre, side by side, as if both were
+/// returned. Each arm's arrow is on its own sub-row now: the If arm's on the
+/// row's line, the Else arm's one lane (15) below, still above the next
+/// source row; each starts at its column's dot. The tooltips keep saying
+/// which path returns which.
+#[test]
+fn one_line_if_else_returns_each_arm_on_its_own_sub_row() {
+    let rv = render_source(include_str!("../../rustviz-plugin/tests/book/c10_06_longest.rs")).expect("c10_06 renders");
+    let svg = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    let num = |s: &str| s.split([' ', ',']).filter_map(|t| t.parse::<f64>().ok()).collect::<Vec<_>>();
+    // (The y of an arrow's level stretch, and its tooltip.)
+    let level = |id: &str| -> (f64, String) {
+        let g = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap_or_else(|| panic!("no {id}"));
+        let pts = num(g.children().find(|c| c.attribute("class") == Some("arrow-shaft")).and_then(|c| c.attribute("points")).expect("shaft"));
+        let y = pts.chunks(2).collect::<Vec<_>>().windows(2).find(|w| w[0][1] == w[1][1] && w[0][0] != w[1][0]).map(|w| w[0][1]).expect("a level stretch");
+        let raw = g.attribute("data-tooltip-text").unwrap_or_default();
+        let mut text = String::new();
+        let mut in_tag = false;
+        for c in raw.chars() {
+            match c { '<' => in_tag = true, '>' => in_tag = false, c if !in_tag => text.push(c), _ => {} }
+        }
+        (y, text)
+    };
+    let dot_y = |id: &str| doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|i| i.starts_with(id)))
+        .and_then(|n| n.attribute("cy")).and_then(|y| y.parse::<f64>().ok()).unwrap_or_else(|| panic!("no dot {id}"));
+    let (row, next) = (dot_y("x@L2:dot:"), dot_y("x@L3:dot:"));
+    let (x_level, x_tip) = level("x>caller@L2:arrow:copy");
+    let (y_level, y_tip) = level("y>caller@L2:arrow:copy");
+    assert!(x_tip.starts_with("On the If path:") && y_tip.starts_with("On the Else path:"), "{x_tip:?} / {y_tip:?}");
+    assert_eq!(x_level, row, "the If arm's arrow is on the row's line");
+    assert_eq!(y_level, row + 15.0, "the Else arm's arrow is one lane below");
+    assert!(y_level < (row + next) / 2.0, "the Else arm's arrow stays in its row ({y_level} vs next row at {next})");
+    for arrow in ["x>caller@L2:arrow:copy", "y>caller@L2:arrow:copy"] {
+        let ends = arrow_end_dots(&svg, arrow);
+        assert!(ends.len() == 1 && ends[0].0.is_some(), "{arrow} doesn't start at its column's dot: {ends:?}");
+    }
+}
+
+/// #135 (walkthrough item 8): RustViz doesn't draw an `async fn`'s or an
+/// `async` block's body. Where a variable of a drawn body holds the future,
+/// its dot says so (`approx_async_135`). An async body with variables of its
+/// own that no such note explains used to leave them with no marks and no
+/// word: a crate of async fns alone rendered an empty timeline. Such a
+/// program is refused, with a refusal's wording, not a crash's.
+#[test]
+fn async_body_nothing_explains_is_refused() {
+    let refused = [
+        // only async fns: the empty timeline the walkthrough found
+        ("async fn get(s: String) -> usize { s.len() }\n\
+          async fn run() {\n\
+          \x20   let s = String::from(\"a\");\n\
+          \x20   let n = get(s).await;\n\
+          \x20   println!(\"{n}\");\n\
+          }\n",
+         "async functions aren't supported yet (RustViz doesn't draw the body of `get`, which runs when the future it returns is polled)"),
+        // the future is passed on, never held by a variable
+        ("async fn run() {\n\
+          \x20   let s = String::from(\"a\");\n\
+          \x20   println!(\"{s}\");\n\
+          }\n\
+          fn main() {\n\
+          \x20   drop(run());\n\
+          }\n",
+         "async functions aren't supported yet (RustViz doesn't draw the body of `run`, which runs when the future it returns is polled)"),
+        ("fn main() {\n\
+          \x20   drop(async {\n\
+          \x20       let s = String::from(\"a\");\n\
+          \x20       s.len()\n\
+          \x20   });\n\
+          }\n",
+         "`async` blocks aren't supported yet (RustViz doesn't draw the body of the block at line 2, which runs when its future is polled)"),
+    ];
+    for (src, reason) in refused {
+        let err = render_source(src).expect_err("an async body nothing explains must not render");
+        assert_eq!(err.to_string(), format!("RustViz can't visualize this program yet: {reason}."), "for:\n{src}");
+    }
+    // Still drawn: the variable holding the future says the body isn't
+    // drawn; and an async body with no variables of its own has nothing to
+    // draw.
+    for (src, note) in [
+        ("fn main() {\n\
+          \x20   let f = async {\n\
+          \x20       let s = String::from(\"a\");\n\
+          \x20       s.len()\n\
+          \x20   };\n\
+          \x20   drop(f);\n\
+          }\n",
+         Some("(RustViz doesn't draw the async block's body, which runs when f is polled.)")),
+        ("async fn ping() {}\n\
+          fn main() {\n\
+          \x20   drop(ping());\n\
+          \x20   let n = 1;\n\
+          \x20   println!(\"{n}\");\n\
+          }\n",
+         None),
+    ] {
+        let rv = render_source(src).unwrap_or_else(|e| panic!("refused:\n{src}\n{e}"));
+        let lines: Vec<String> = tooltip_lines(&rv.timeline_panel_string()).into_iter().flatten().collect();
+        assert!(!lines.is_empty(), "empty timeline for:\n{src}");
+        if let Some(note) = note {
+            assert!(lines.iter().any(|l| l == note), "no note {note:?} in {lines:?}");
+        }
     }
 }
 
@@ -59353,7 +59591,11 @@ fn issue_1957_swaps_through_aliases_update_both_reference_slots() {
         // D45: after the swap the borrow checker keeps both lenders borrowed
         // through the holder (invariance merges the regions; E0502 on each,
         // gd1's probe p1.rs), so the stale lender's release is true too.
-        check_review_tip(&svg, &format!("{holder}>{stale}@L{row}:arrow:static_die"), &["shared borrow", "ends"], &[]);
+        // (fubatch1 item 1: the holder's value after the swap is the other
+        // reference, by MIR, so the stale lender's end says the lifetime
+        // kept it, D2.)
+        check_review_tip(&svg, &format!("{holder}>{stale}@L{row}:arrow:static_die"),
+            &[&format!("kept {stale} borrowed until {holder}'s last use"), "ends"], &["shared borrow of b"]);
     }
     check_review_tip(&svg, "via>left@L58:arrow:mutable_die",
         // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
@@ -61759,8 +62001,11 @@ fn single_copy_and_write_contract_1966() {
             &["*slot is assigned a new value through slot, changing text", "old value is dropped and the new one stored there"], &["(moved from"]),
         ("copy_write_contract_1966", "xs", 18,
             &["xs[_] is assigned a new value through xs", "old value is dropped and the new one stored there"], &["(moved from"]),
+        // (fubatch1 item 1: `*alias = &mut other` with `alias = &mut item`
+        // gives item other's reference (MIR store through alias); `*item +=
+        // 1` writes other, runtime `other == 8`, `values == [1]`.)
         ("copy_write_contract_1966", "item", 28,
-            &["The value at *item is modified through item"], &["values[_] is modified through item"]),
+            &["other is modified through item (at *item)"], &["values[_] is modified through item", "values's value is modified through item"]),
         ("edition2024/closure_keeps_param_borrow_1419", "c", 27,
             &["c is bound to a copyable value", "A value is copied for a component of c"], &[]),
     ];
@@ -74605,4 +74850,19 @@ fn rtfix1_lines_through_a_branch_and_past_a_loop_state_every_path() {
     check_review_tip(&svg, "target@L13-14:line",
         &["When present, the reference stored in the Some payload of target refers to an element of words"],
         &["It holds no reference here"]);
+}
+
+// fubatch1 item 3 (rtfix1 F3 for `loop`): the line below a `loop`'s
+// closing brace stands for the paths that leave it; the `break` path stored
+// `Some(&mut words[i])` in target, so "It holds no reference here" (the
+// path going round) was false there.
+#[test]
+fn fubatch1_line_below_a_loop_states_its_exit_paths() {
+    let svg = run_with_local_backend("fubatch1_loop_exit_lines").timeline_panel_string();
+    let below: Vec<_> = rv_elements(&svg, "target@").into_iter().filter(|(id, ..)| id.contains("@L28-29:line")).collect();
+    assert!(!below.is_empty(), "no line below the loop");
+    for (id, tip, ..) in &below {
+        assert!(tip.contains("The borrow checker keeps *words borrowed while target is in use"), "{id}: {tip}");
+        assert!(!tip.contains("It holds no reference here"), "{id}: {tip}");
+    }
 }

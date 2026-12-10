@@ -2387,6 +2387,8 @@ fn expr_is_drawn_temp<'tcx>(
 /// visualize (user-defined `macro_rules!` using a local variable, unsupported
 /// multi-place or-patterns, and match guards / `if let` chains that reassign an
 /// outer reference variable in unsupported positions).
+/// Each refusal goes through `crate::refuse`, which words it as a known
+/// limitation, not as a crash (walkthrough item 7).
 pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx>) {
     use rustc_span::hygiene::{ExpnKind, MacroKind};
 
@@ -2446,7 +2448,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
     }
 
     /// Check `PatKind::Or` bindings in a `match` / `if let` arm.
-    fn check_or_arm<'tcx>(tcx: TyCtxt<'tcx>, pat: &'tcx Pat<'tcx>, scrut: &'tcx Expr<'tcx>) {
+    fn check_or_arm<'tcx>(tcx: TyCtxt<'tcx>, pat: &'tcx Pat<'tcx>) {
         if let PatKind::Or(alts) = pat.kind {
             let typeck = tcx.typeck(pat.hir_id.owner);
             // Collect `(binding_name, hir_id, tuple_index_path)` for each alternative.
@@ -2491,30 +2493,16 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                         continue;
                     }
                     let ty = typeck.node_type(*id);
-                    // Tuple of reference variables scrutinee:
-                    // `let (r1, r2) = (&a, &b); match (r1, r2) { (Some(x), _) | (_, Some(x)) => ... }`
-                    // (NOT `match (&a, &b)`, which is supported in `or_pattern_ref_through_refs`).
-                    let tuple_of_ref_vars = matches!(
-                        scrut.kind,
-                        ExprKind::Tup(es)
-                            if es.iter().any(|e| {
-                                matches!(
-                                    e.kind,
-                                    ExprKind::Path(QPath::Resolved(_, p))
-                                        if matches!(p.res, Res::Local(_))
-                                ) && typeck.expr_ty(e).is_ref()
-                            })
-                    );
-                    if tuple_of_ref_vars {
-                        panic!("or-patterns that bind `{name}` through different references being matched aren't supported yet");
-                    }
+                    // (#2027: a tuple of reference variables, `match (a, b)
+                    // { (Some(x), None) | (None, Some(x)) => … }`, is drawn:
+                    // x's loans come from MIR, as for `match (&a, &b)`.)
                     // Moving a `&mut` reference out of different places:
                     let by_val = matches!(
                         typeck.pat_binding_modes().get(*id).map(|m| m.0),
                         Some(hir::ByRef::No)
                     );
                     if by_val && matches!(ty.kind(), TyKind::Ref(_, _, Mutability::Mut)) {
-                        panic!("or-patterns that bind the mutable reference `{name}` from different places in the value being matched aren't supported yet");
+                        crate::refuse(format!("or-patterns that bind the mutable reference `{name}` from different places in the value being matched aren't supported yet"));
                     }
                 }
             }
@@ -2550,7 +2538,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                                     });
                                 }
                                 if let Some(name) = bind_name {
-                                    panic!("or-patterns that bind `{name}` from different parts of `{src_name}`, which the tuple or struct being matched moves into a temporary aren't supported yet");
+                                    crate::refuse(format!("or-patterns that bind `{name}` from different parts of `{src_name}`, which the tuple or struct being matched moves into a temporary aren't supported yet"));
                                 }
                             }
                         }
@@ -2599,13 +2587,19 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                                             rhs.kind,
                                             ExprKind::Path(QPath::Resolved(_, rp)) if matches!(rp.res, Res::Local(_))
                                         );
+                                        // (#1068, cx-rv3-smallx probe: lifted, `r = q` and the
+                                        // loop forms draw r's lane on the path that falls
+                                        // through a failed guard or condition as "a shared
+                                        // reference to s" alone, where r can still hold its
+                                        // old reference; the `r = &s` forms drawn today print
+                                        // the same, a follow-up. Kept until that is fixed.)
                                         if self.in_loop || rhs_is_ref_var {
                                             let name = self.tcx.hir_name(id).to_string();
                                             let line = span_to_line(&e.span, &self.tcx);
-                                            panic!(
+                                            crate::refuse(format!(
                                                 "{} that assign a new reference to a variable declared outside the {} (`{}`, line {}) aren't supported yet",
                                                 self.kind, self.scope_label, name, line
-                                            );
+                                            ));
                                         }
                                     }
                                 }
@@ -2642,10 +2636,10 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                         if let Some((line, var)) = first_user_local_use(self.tcx, e) {
                             let name =
                                 user_macro_name(stmt.span).unwrap_or_else(|| "a macro!".to_owned());
-                            panic!(
+                            crate::refuse(format!(
                                 "user-defined macros that use a variable (`{}`, line {}) aren't supported yet (the use inside `{}` isn't visualized)",
                                 var, line, name
-                            );
+                            ));
                         }
                     }
                 }
@@ -2673,10 +2667,10 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                 {
                     if let Some((line, var)) = first_user_local_use(self.tcx, expr) {
                         let name = user_macro_name(expr.span).unwrap_or_else(|| "a macro!".to_owned());
-                        panic!(
+                        crate::refuse(format!(
                             "user-defined macros that use a variable (`{}`, line {}) aren't supported yet (the use inside `{}` isn't visualized)",
                             var, line, name
-                        );
+                        ));
                     }
                 }
             }
@@ -2687,9 +2681,9 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                     self.loop_depth -= 1;
                     return;
                 }
-                ExprKind::Match(scrut, arms, hir::MatchSource::Normal) if !expr.span.from_expansion() => {
+                ExprKind::Match(_, arms, hir::MatchSource::Normal) if !expr.span.from_expansion() => {
                     for arm in arms {
-                        check_or_arm(self.tcx, arm.pat, scrut);
+                        check_or_arm(self.tcx, arm.pat);
                         if let Some(g) = arm.guard {
                             self.check_cond_ref_assigns(g, "match guards", "guard");
                         }
@@ -2706,4 +2700,66 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
 
     let mut checker = Checker { tcx, loop_depth: 0 };
     checker.visit_expr(hir_body.value);
+}
+
+/// #135 (walkthrough item 8): RustViz doesn't draw the body of an `async fn`
+/// or an `async` block; it runs when the future is polled. Where a variable
+/// of a drawn body holds the future, that variable's first dot says so
+/// (`approx_notes::collect`, `explained`). An async body that
+/// binds variables (its parameters or its own `let`s) and that no such note
+/// explains would leave the student's code with no marks and no word, an
+/// empty figure when nothing else is drawn. Such a program is refused.
+/// (A body nested in an async fn is the fn's: the fn's note covers it.)
+pub fn check_async<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    explained: &HashSet<DefId>,
+    in_target: &dyn Fn(rustc_span::Span) -> bool,
+    skip_lines: &HashSet<usize>,
+) {
+    use hir::{CoroutineDesugaring, CoroutineKind, CoroutineSource};
+    // (The variables the student wrote: not the desugaring's, the
+    // coroutine's `_task_context` or an async fn's parameters moved into
+    // its body.)
+    struct Binds(bool);
+    impl<'tcx> Visitor<'tcx> for Binds {
+        fn visit_pat(&mut self, p: &'tcx Pat<'tcx>) {
+            if matches!(p.kind, PatKind::Binding(..)) && !p.span.from_expansion() { self.0 = true; }
+            intravisit::walk_pat(self, p);
+        }
+    }
+    for def in tcx.hir_body_owners() {
+        let Some(CoroutineKind::Desugared(CoroutineDesugaring::Async, source)) = tcx.coroutine_kind(def) else { continue };
+        let span = tcx.def_span(def);
+        if span.from_expansion() || !in_target(span) {
+            continue;
+        }
+        let root = tcx.typeck_root_def_id(def.to_def_id());
+        let async_fn = (source == CoroutineSource::Fn).then(|| tcx.local_parent(def));
+        // (A block inside an async fn: the fn decides.)
+        if async_fn.is_none() && matches!(tcx.def_kind(root), DefKind::Fn | DefKind::AssocFn) && tcx.asyncness(root).is_async() {
+            continue;
+        }
+        let owner = async_fn.map_or(def.to_def_id(), LocalDefId::to_def_id);
+        if explained.contains(&owner) || skip_lines.contains(&span_to_line(&tcx.def_span(owner), &tcx)) {
+            continue;
+        }
+        let mut binds = Binds(false);
+        binds.visit_expr(tcx.hir_body_owned_by(def).value);
+        for param in async_fn.map_or(&[][..], |f| tcx.hir_body_owned_by(f).params) {
+            binds.visit_pat(param.pat);
+        }
+        if !binds.0 {
+            continue;
+        }
+        match async_fn {
+            Some(f) => crate::refuse(format!(
+                "async functions aren't supported yet (RustViz doesn't draw the body of `{}`, which runs when the future it returns is polled)",
+                tcx.item_name(f.to_def_id())
+            )),
+            None => crate::refuse(format!(
+                "`async` blocks aren't supported yet (RustViz doesn't draw the body of the block at line {}, which runs when its future is polled)",
+                span_to_line(&span, &tcx)
+            )),
+        }
+    }
 }

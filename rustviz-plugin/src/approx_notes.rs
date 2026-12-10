@@ -12,6 +12,7 @@ use crate::svg_generator::data::{ApproxNote, NoteEvent};
 use crate::svg_generator::hover_messages;
 use rustc_data_structures::fx::FxIndexMap;
 use rustc_hir::def::{DefKind, Res};
+use rustc_hir::def_id::DefId;
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{
   BindingMode, ByRef, ClosureKind, CoroutineDesugaring, CoroutineKind, Expr, ExprKind, HirId,
@@ -96,15 +97,19 @@ pub(crate) fn branch_extended_temps<'tcx>(
 }
 
 /// Collect all live approximation notes for one body directly from MIR, HIR,
-/// and the fact layer (without `ExprVisitor`).
+/// and the fact layer (without `ExprVisitor`), and the `async fn`s and
+/// `async` blocks (#135) whose omitted body one of its notes explains: a
+/// variable of this body holds the future (`closure_let_note`).
+/// `body_columns::check_async` refuses a program with an async body that
+/// binds variables and that no note explains.
 pub fn collect<'tcx>(
   tcx: TyCtxt<'tcx>,
   mir_body: &Body<'tcx>,
   hir_body: &'tcx rustc_hir::Body<'tcx>,
   facts: &BodyFacts,
   cols: &ColumnLookup,
-) -> Vec<ApproxNote> {
-  let mut ctx = Collector { tcx, mir_body, facts, cols, notes: Vec::new() };
+) -> (Vec<ApproxNote>, std::collections::HashSet<DefId>) {
+  let mut ctx = Collector { tcx, mir_body, facts, cols, notes: Vec::new(), async_explained: std::collections::HashSet::new() };
   let mut sites = Sites { exprs: Vec::new(), lets: Vec::new() };
   sites.visit_expr(hir_body.value);
   ctx.async_fn_notes(hir_body);
@@ -125,7 +130,7 @@ pub fn collect<'tcx>(
     ctx.unreached_vec_let_note(l);
   }
   ctx.unreached_vec_transfer_notes(&sites.exprs);
-  ctx.notes
+  (ctx.notes, ctx.async_explained)
 }
 
 struct Collector<'a, 'tcx> {
@@ -134,6 +139,8 @@ struct Collector<'a, 'tcx> {
   facts: &'a BodyFacts,
   cols: &'a ColumnLookup,
   notes: Vec<ApproxNote>,
+  /// The async fns and async blocks whose omitted body a note explains.
+  async_explained: std::collections::HashSet<DefId>,
 }
 
 impl<'a, 'tcx> Collector<'a, 'tcx> {
@@ -391,7 +398,10 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         if !stored { return; }
         let text = match c.kind {
           ClosureKind::Closure if !self.tcx.closure_captures(c.def_id).is_empty() && !self.is_fn_once(init) => hover_messages::approx_note_closure(&name),
-          ClosureKind::Coroutine(CoroutineKind::Desugared(CoroutineDesugaring::Async, _)) => hover_messages::approx_note_async_block(&name),
+          ClosureKind::Coroutine(CoroutineKind::Desugared(CoroutineDesugaring::Async, _)) => {
+            self.async_explained.insert(c.def_id.to_def_id());
+            hover_messages::approx_note_async_block(&name)
+          }
           _ => return,
         };
         (NoteEvent::Initialize, text)
@@ -408,6 +418,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
           let (id, _) = func.const_fn_def()?;
           self.tcx.asyncness(id).is_async().then_some(id)
         }) else { return };
+        self.async_explained.insert(def_id);
         (NoteEvent::Initialize, hover_messages::approx_note_async_call(&name, self.tcx.item_name(def_id).as_str()))
       }
       _ => return,

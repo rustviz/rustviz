@@ -3987,6 +3987,9 @@ struct ModelArrows {
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
+    /// Book c10_06: an arrow to the caller's sub-row on its row, by arrow
+    /// id (`one_line_arm_returns`).
+    arm_tracks: BTreeMap<usize, i64>,
     /// Task A: each arrow's identity attributes (its effects, loans, and
     /// the sites of its two columns at those effects), by arrow id.
     identities: BTreeMap<usize, String>,
@@ -5060,6 +5063,7 @@ fn model_arrow_events(
     let mut named_ends: BTreeMap<usize, bool> = BTreeMap::new();
     let mut paths: BTreeMap<usize, String> = BTreeMap::new();
     let mut end_ys: BTreeMap<(usize, u64), i64> = BTreeMap::new();
+    let mut arm_tracks: BTreeMap<usize, i64> = BTreeMap::new();
     let mut identities: BTreeMap<usize, String> = BTreeMap::new();
     let mut call_titles: BTreeMap<usize, String> = BTreeMap::new();
     let mut reference_arguments = BTreeMap::new();
@@ -5216,6 +5220,9 @@ fn model_arrow_events(
         // (RV3_CONTRACT: the model arrows drawn, and why each other one isn't.)
         let mut drawn: BTreeSet<Arrow> = BTreeSet::new();
         let mut skipped: BTreeMap<Arrow, &'static str> = BTreeMap::new();
+        // (Each arrow to the caller with the one path it returns on: id,
+        // row, the path's branches and arms.)
+        let mut return_arms: Vec<(usize, usize, Leg)> = Vec::new();
         let mut skip = |arrow: &Arrow, why: &'static str| { if std::env::var_os("RV3_SKIP_DUMP").is_some() { eprintln!("RV3_SKIP {why} {:?}", arrow); } skipped.entry(arrow.clone()).or_insert(why); };
         // D43: the transfers from a call into a call (no column at either
         // end), by the MIR locations of the producing calls and of the
@@ -6672,7 +6679,11 @@ fn model_arrow_events(
                             // h.r holds …" hedge, which doubts a known loan.)
                             let region = ends.iter().find_map(|end| end.why.iter().find_map(|w| match w {
                                 crate::facts::draw_model::EndWhy::Region(r) => Some(r.clone()), _ => None }));
-                            let region_title = region.filter(|_| region_only && !definite).map(|region| {
+                            // (fubatch1: the region holder is the arrow's own
+                            // holder; another's lifetime, `outer` for `other`'s
+                            // arrow, would mix two holders in one sentence.)
+                            let region_title = region.filter(|r| region_only && !definite
+                                && from_name.split(['.', '[']).next() == Some(r.as_str())).map(|region| {
                                 let (r, f, l) = (styled_name_html(&region), styled_name_html(&from_name), styled_name_html(&to.name()));
                                 format!("The borrow checker kept {l} borrowed until {r}'s last use, because {r}'s single lifetime also covered the reference {f} held before. That borrow ends here; it no longer restricts access to {l}")
                             });
@@ -7170,6 +7181,11 @@ fn model_arrow_events(
                     }
                 }
                 if matches!(arrow, Arrow::Return { .. }) {
+                    let legs: BTreeSet<&Leg> = body.model.return_paths.iter().filter(|path| path.own
+                        && recs.iter().any(|r| r.at.as_ref() == Some(&path.at))).map(|path| &path.leg).collect();
+                    if let (1, Some(leg)) = (legs.len(), legs.first()) {
+                        return_arms.push((id, row, (*leg).clone()));
+                    }
                     let (from, _) = ev.endpoints();
                     let mut clauses = Vec::new();
                     for transfer in body.model.transfers.iter().filter(|t| t.returned && t.column == from.name()) {
@@ -7389,6 +7405,8 @@ fn model_arrow_events(
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for (arrow, why) in &skipped { eprintln!("RV3_ARROW_SKIP fn {} {:?} {why}", body.fn_line, arrow); }
         }
+        return_arms.retain(|(id, ..)| out.iter().any(|(_, ev)| ev.id() == *id));
+        arm_tracks.extend(one_line_arm_returns(body, &return_arms));
         // (tr2, D25: two results of one callee passed into one call on one
         // row, `take_each(String::new(), String::new())`, are distinct
         // effects: each is told apart by its call's place in evaluation
@@ -7456,7 +7474,48 @@ fn model_arrow_events(
     if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
         for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
     }
-    ModelArrows { events: out, ends, titles, call_titles, reference_arguments, call_store_notes, instances, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, handoffs, census }
+    ModelArrows { events: out, ends, titles, call_titles, reference_arguments, call_store_notes, instances, loans, named_ends, end_ys, arm_tracks, identities, paths, logos, logo_notes, unhomed, handoffs, census }
+}
+
+/// Book c10_06 (walkthrough item 4): `if x.len() > y.len() { x } else { y }`
+/// on one line returns x on the If path and y on the Else path, both on that
+/// row. Drawn at the row's centre, the two arrows to the caller read as two
+/// values returned together. Each arm's arrow goes on its own sub-row: the
+/// If arm's on the row's line, the Else arm's one lane below (the track a
+/// second arrow of a bundle takes), within the row's height. Only an
+/// `if`/`else` that forks on the row, whose two arms are both on that row
+/// and both return (by `return_paths`' legs, the MIR paths). Where such
+/// conditionals nest on the row (`if a { x } else if b { y } else { z }`),
+/// the one whose arms hold the most of these returns, the outer, decides:
+/// y and z are both its Else arm's. Returns each such arrow's track, by id.
+fn one_line_arm_returns(body: &SingleBody, return_arms: &[(usize, usize, Leg)]) -> BTreeMap<usize, i64> {
+    let mut by_branch: BTreeMap<(usize, &BranchId), BTreeMap<usize, BTreeSet<usize>>> = BTreeMap::new();
+    for (id, row, leg) in return_arms {
+        for (branch, arm) in &leg.0 {
+            by_branch.entry((*row, branch)).or_default().entry(*arm).or_default().insert(*id);
+        }
+    }
+    // (Each arrow's track from the qualifying conditional with the most
+    // returns, and that count.)
+    let mut tracks: BTreeMap<usize, (usize, i64)> = BTreeMap::new();
+    for ((row, branch), arms) in by_branch {
+        let Some(labels) = body.arm_labels.get(branch).filter(|l| l.len() == 2 && l[1] == "Else") else { continue };
+        let forks_here = body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(row));
+        let one_line = (0..2).all(|arm| body.model.arm_rows.get(&(branch.clone(), arm)) == Some(&(row, row)));
+        if !forks_here || !one_line || arms.len() != 2 {
+            continue;
+        }
+        let size: usize = arms.values().map(BTreeSet::len).sum();
+        for (arm, ids) in arms {
+            let track = i64::from(labels.get(arm).is_some_and(|l| l == "Else"));
+            for id in ids {
+                if tracks.get(&id).is_none_or(|&(best, _)| size > best) {
+                    tracks.insert(id, (size, track));
+                }
+            }
+        }
+    }
+    tracks.into_iter().map(|(id, (_, track))| (id, track)).collect()
 }
 
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
@@ -8271,10 +8330,13 @@ fn stroke_cell<'a>(
     if moved_inside.is_some() { return moved_inside; }
     // (rtfix1 F3: a loop's closing brace leaves only by the back edge to
     // the loop's head; the line below it is the paths that leave the loop,
-    // `break` and the `for` loop's `None`, which come into the next row:
+    // `break`, the `for` loop's `None`, the `while` loop's false test,
+    // which come into the next row:
     // their state, never the one going round, `target` still `None` there
     // though the `break` path stored `Some(w)`.)
-    if body.loop_heads.values().any(|(end, _)| *end == row) {
+    // (fubatch1 item 3: every loop control can leave, a `while`'s false
+    // test and a `loop`'s `break` as a `for`'s `None`.)
+    if body.model.loop_ends.contains(&row) {
         let after_loop = place.cell_before.range((leg.to_owned(), row + 1)..).next()
             .filter(|((l, _), _)| l == leg)
             .and_then(|(_, &point)| table.row_plan_cell(body.function, col, point)).filter(|&o| matches_state(o));
@@ -13801,6 +13863,11 @@ impl<'a> Ctx<'a> {
                                 format!("{borrowed} is {how} borrowed by {what}; the reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference")
                             } else if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
                                 else if self.interior_or_generic() { format!("{borrowed} is {how} borrowed by {what}; {}", hm::shared_borrow_interior_clause(&n)) }
+                                // (fubatch1 item 5: a shared reborrow of the data
+                                // behind a shared reference, `&v[0]` with `v: &[T]`,
+                                // restricts that data, not the reference: `v` can
+                                // still be read and given another reference.)
+                                else if self.rap.is_ref() && !self.rap.is_mutref() && through { format!("{borrowed} is {how} borrowed by {what}") }
                                 else { format!("{borrowed} is {how} borrowed by {what}; {n} is read-only while the borrow is live") };
                             let sk = match p {
                                 Protocol::Call => StmtKind::LendTo { place: name.clone(), call: Some(name.clone()), through: self.rap.is_ref() && through },
@@ -15423,7 +15490,7 @@ impl<'a> Ctx<'a> {
                         // was given another reference since, `old = &*r; r = &mut
                         // y;`: what ends is the borrow through r's previous
                         // reference, not one of what r holds now.)
-                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| h.live || h.proven) {
+                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| (h.live || h.proven) && !h.rewritten) {
                             if let Some((r, info)) = info.and_then(|i| Some((i.lender.strip_prefix('*')?, i)))
                                 .filter(|(r, _)| !r.contains(['.', '[', '*', '(']))
                             {
@@ -15481,7 +15548,7 @@ impl<'a> Ctx<'a> {
                                 }
                             }
                         }
-                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| h.live || h.proven) {
+                        if end.reason == EndReason::LoanEnds && holder.is_some_and(|h| (h.live || h.proven) && !h.rewritten) {
                             if let Some(lender) = info.map(|info| info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                 Some(Lender::Column(l @ Endpoint::Place(_))) => styled_name_html(self.body.model.endpoint_wording(l)),
                                 Some(Lender::Deref(l @ Endpoint::Place(_))) => crate::facts::place_wording::data_behind(&styled_name_html(self.body.model.endpoint_wording(l))),
@@ -17530,6 +17597,7 @@ pub(super) struct PlannedArrows {
     pub(super) events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
     pub(super) ends: BTreeMap<(usize, u64), i64>,
     pub(super) end_ys: BTreeMap<(usize, u64), i64>,
+    pub(super) arm_tracks: BTreeMap<usize, i64>,
     pub(super) instances: BTreeMap<usize, InstanceKey>,
     pub(super) dots: Vec<(u64, i64, i64, usize)>,
 }
@@ -18084,6 +18152,17 @@ fn render_with(
                         || (all_chain && (line.starts_with("If ") || meta.qualifiers.iter().any(|q| matches!(q, PathQualifier::Phrase { plain_key, .. } if plain_key.starts_with("If ")))))
                     { continue; }
                     if let Some(q) = &unbound_scope_qual {
+                        // (fubatch1 item 7: every drop stated. The binding was
+                        // bound under the condition the qualifier names, and
+                        // MIR drops it on this path, `Drop(x)` on the edge
+                        // where a later part fails: its resource is dropped.)
+                        let bare = rendered_line(line, meta);
+                        if bare.trim_end_matches('.').ends_with("goes out of scope")
+                            && b.drops.iter().any(|d| !d.at_reassign && d.how == crate::facts::DropHow::Drops)
+                        {
+                            let what = if rap.holds_value() { "value" } else { "resource" };
+                            meta.flatten_into(line, format!("{}. Its {what} is dropped.", bare.trim_end_matches('.')));
+                        }
                         if meta.qualifiers.is_empty() {
                             meta.qualifiers.push(q.clone());
                             meta.suffix_qualifier = false;
@@ -20182,6 +20261,7 @@ fn render_with(
             events: arrows.events,
             ends: arrows.ends,
             end_ys: arrows.end_ys,
+            arm_tracks: arrows.arm_tracks,
             instances: arrows.instances,
             dots: pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
         });
@@ -20698,6 +20778,10 @@ fn render_with(
         // else in the margin.
         for &(row, cause) in &body.checked_joins {
             let Some((display_row, _)) = y_of(row) else { continue };
+            // (fubatch1 item 10: a row whose partly-dead note already says
+            // its code never runs for the same reason, and that the borrow
+            // checker still checks it: one sentence, not two that overlap.)
+            if body.partly_dead.iter().any(|region| region.rows.0 == row && region.cause == cause) { continue; }
             let note = crate::svg_generator::hover_messages::note_checked_join(dead_why(cause, &source_to_panel));
             let mut columns: BTreeMap<u64, usize> = BTreeMap::new();
             for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index && d.row == display_row) {
@@ -21922,7 +22006,7 @@ fn render_with(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width, rctx);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, col_lanes, painted, width, rctx);
     (bottom.max(painted.ceil() as i64), width)
 }
 

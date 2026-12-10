@@ -43,6 +43,7 @@ pub(crate) mod notes;
 pub(crate) mod place_wording;
 pub(crate) mod places;
 pub(crate) mod repoints;
+pub(crate) mod slot_writes;
 mod direct_holders;
 mod rows;
 mod runtime;

@@ -63,6 +63,13 @@ pub(crate) struct EndHolder {
     /// lifetime (D2), not by its reference.
     #[serde(skip)]
     pub contents: Option<BTreeSet<usize>>,
+    /// fubatch1 item 1: a store through a reference into the holder
+    /// (`mem::swap(&mut r1, &mut r2)`, `*r2 = &mut b` with `r2 = &mut
+    /// r1`; `slot_writes`) gave it another value, which by MIR value flow
+    /// (`contents`) isn't this loan's: the borrow checker keeps the loan by
+    /// the holder's lifetime alone (D2), not by its reference.
+    #[serde(skip)]
+    pub rewritten: bool,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -1113,8 +1120,26 @@ pub(super) fn resolve<'tcx>(
             }
             (!loans.is_empty()).then_some(loans)
         });
+        // (fubatch1 item 1: given another value by a store through a
+        // reference, one of the slot's reaching definitions here.)
+        // (What it holds, by MIR value flow: no loan of this one, or only
+        // references to places other than this loan's, `&mut *_5` with `_5
+        // = &mut b` stored for a loan of a.)
+        let elsewhere = || mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).zip(borrowed).is_some_and(|(slot, borrowed)| {
+            let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
+            values.complete().is_some_and(|values| values.iter().all(|v| matches!(&v.origin,
+                crate::facts::flow::Origin::Borrow { referent, .. } if matches!(&**referent,
+                    crate::facts::flow::Origin::Place(p) if !crate::facts::flow::encloses_place(p, &borrowed)
+                        && !crate::facts::flow::encloses_place(&borrowed, p)))))
+        });
+        let rewritten = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && place.projection.is_empty()
+            && (contents.as_ref().is_some_and(|c| !c.contains(&loan)) || contents.is_none() && elsewhere())
+            && mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).is_some_and(|slot|
+                flow.flow.definitions_at(slot, SegmentPoint::Before(at)).is_ok_and(|defs|
+                    defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through)));
         EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
-            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away, unused_store: false, contents }
+            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away: repointed_away || rewritten,
+            unused_store: false, contents, rewritten }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
     holders.extend(unused_coholders.into_iter().map(|place| EndHolder { unused_store: true, ..holder(place) }));
@@ -1201,7 +1226,7 @@ pub(super) fn resolve<'tcx>(
     // (D17's naming of its result), not the `FnMut::call_mut` it desugars to.)
     let written_call = call_return.as_ref()
         .filter(|_| crate::facts::draw_model::occurrence_protocol(tcx, body, at) == Some("closure-call"))
-        .and_then(|_| crate::facts::draw_model::written_callee_at(tcx, body, at)
+        .and_then(|_| crate::facts::draw_model::written_callee_at(tcx, body, at, &facts.bindings.locals)
             // (A called expression that isn't a name, `callbacks[0]()`: the call as written.)
             .or_else(|| match &body[at.block].terminator().kind {
                 TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion() => tcx.sess.source_map().span_to_snippet(*fn_span).ok()
@@ -1295,12 +1320,19 @@ fn caller_loan_tied_to_result<'tcx>(bwf: &BodyWithBorrowckFacts<'tcx>, param: Op
 fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reason: &EndReason,
     holders: &[EndHolder], region: Option<&str>, call: Option<&str>, operator: Option<String>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
     let at = ev.occurrence.at;
-    let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
+    // (fubatch1 item 1: a holder given another value through a reference
+    // keeps the loan by its lifetime: D2's region, where the facts name
+    // no region holder.)
+    let rewritten = holders.iter().find(|h| h.rewritten)
+        .map(|h| h.place.name.split(['.', '[']).next().unwrap_or(&h.place.name).to_owned());
+    let mut why: Vec<EndWhy> = region.map(str::to_owned).or(rewritten).map(EndWhy::Region).into_iter().collect();
     why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned(), operator)));
     // (On a `for` loop's `None` edge, the iterator that holds the loan has
     // run out: that is why its use ends, after its last read.)
     let exhausted = ev.occurrence.successor.is_some_and(|to| crate::facts::iterator_exhaustion(tcx, body, to).is_some());
-    for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some() || h.unused_store) {
+    // (A holder given another value, `rewritten`, keeps the loan by its
+    // lifetime, the Region reason above: it doesn't use this borrow.)
+    for h in holders.iter().filter(|h| !h.rewritten && (h.live || h.proven || h.last_use.is_some() || h.unused_store)) {
         // (D61: the `for` loop's iterator ends its loan by running out of
         // items. That sentence says why, so no "last used at" follows it.)
         if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); continue; }

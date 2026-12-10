@@ -72,7 +72,7 @@ impl DropFacts {
             // into the expression as written, not into its trait method.)
             // (D17: moved in as a method call's receiver, into that call
             // as written: `shoes.into_iter()`.)
-            let receiver_call = || crate::facts::draw_model::written_callee_at(tcx, body, *moved_at)
+            let receiver_call = || crate::facts::draw_model::written_callee_at(tcx, body, *moved_at, &facts.bindings.locals)
                 .filter(|w| w.strip_prefix(name.as_str()).and_then(|m| m.strip_prefix('.'))
                     .is_some_and(|m| !m.is_empty() && m.chars().all(|c| c.is_alphanumeric() || c == '_')))
                 .filter(|w| to.strip_suffix("()").is_some_and(|callee| w.rsplit('.').next() == callee.rsplit("::").next()))

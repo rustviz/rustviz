@@ -1112,6 +1112,9 @@ pub(crate) struct ArrowPass {
     named_ends: BTreeMap<usize, bool>,
     /// A given arrow's end on a dot that isn't on its row's line: that dot's y.
     end_ys: BTreeMap<(usize, u64), i64>,
+    /// Book c10_06: an arrow to the caller's sub-row on its row, where its
+    /// arm and another return on one line (`single::one_line_arm_returns`).
+    arm_tracks: BTreeMap<usize, i64>,
     /// The lane x's each column draws (its own and its arms').
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     /// Task A: a given arrow's identity attributes, by event id.
@@ -1371,6 +1374,7 @@ pub(super) fn render_given_arrows(
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
+    arm_tracks: BTreeMap<usize, i64>,
     identities: BTreeMap<usize, String>,
     paths: BTreeMap<usize, String>,
     lanes: BTreeMap<u64, BTreeSet<i64>>,
@@ -1421,6 +1425,7 @@ pub(super) fn render_given_arrows(
         loans,
         named_ends,
         end_ys,
+        arm_tracks,
         lanes,
         identity: identities,
         paths,
@@ -1483,6 +1488,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
         ends,
         bundles,
         end_ys: planned.end_ys,
+        arm_tracks: planned.arm_tracks,
         exec: planned.instances,
         row_dots: row_dots_map,
         ..ArrowPass::default()
@@ -3928,7 +3934,8 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
             bend_x = bend_x.max(GUTTER_SQUEEZED_ARM_BEND_X);
         }
         let vertical_line: f64 = leg / 2.0;
-        let track = ctx.arrows.given_track(*id).map_or(0, |(track, _)| track);
+        let track = ctx.arrows.given_track(*id)
+            .map_or_else(|| ctx.arrows.arm_tracks.get(id).copied().unwrap_or(0), |(track, _)| track);
         let track_y = cy + (track * LANE_STEP) as f64;
         bend_x += side * track as f64 * FN_RESULT_SLOT_DX;
         let head_end_y = track_y - vertical_line;

@@ -336,7 +336,7 @@ impl<'tcx> Labels<'_, 'tcx> {
     /// neither falls back to its method's name (`call`).
     fn returned_by(&self, at: Location) -> Option<String> {
         let callee = self.call(at)?;
-        Some(written_callee_at(self.tcx, self.body, at).unwrap_or_else(|| callee.to_plain()))
+        Some(written_callee_at(self.tcx, self.body, at, &self.facts.bindings.locals).unwrap_or_else(|| callee.to_plain()))
     }
     /// Describe the selected operands of a newly constructed value. Reaching
     /// definitions and selection are exclusively Flow's job; this only
