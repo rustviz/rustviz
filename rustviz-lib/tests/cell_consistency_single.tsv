@@ -15,8 +15,6 @@ edition2024/progen_1906_1127_08_oracle_usable	run	p	exit-end-off-lane	A	17	[57.0
 edition2024/progen_1906_1127_51_oracle_moved	main	tp.1	exit-end-on-going-lane	A	13	[29.0]x0	
 edition2024/progen_1906_1127_remaining_02	main	tp	exit-end-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
 edition2024/progen_1906_1127_remaining_02	main	tp.1	exit-end-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
-edition2024/progen_1906_2711_42_oracle_borrowed	run	s5	exit-end-off-lane	A	28	[50.0/97.0]x0	
-edition2024/progen_1906_2711_44_oracle_usable	run	s5	exit-end-off-lane	A	20	[50.0/76.0]x0	
 edition2024/progen_1906_review_payload_entry	run	o	exit-end-on-going-lane	A	2	[8.0/15.0]x0	
 edition2024/progen_1906_review_payload_entry	run	o.1	exit-end-on-going-lane	A	2	[8.0/15.0]x0	
 edition2024/scrutinee_temp_split_chain_1386	first_part	(temporary)	cell-without-stroke	C	18	[4.0]	4.0
@@ -40,8 +38,6 @@ known_bugs/1585_unused_ref_binding_nested_return	in_if_let	o	exit-end-on-going-l
 known_bugs/1585_unused_ref_binding_nested_return	ref_mut	o2	exit-end-on-going-lane	A	38	[8.0/23.0]x0	8.0
 known_bugs/1585_unused_ref_binding_nested_return	same_line	o5	exit-end-on-going-lane	A	52	[8.0/23.0]x0	8.0
 known_bugs/1653_or_pattern_unreachable	after_let_else	else_pair.2	exit-end-on-going-lane	A	36	[22.0]x0	
-known_bugs/1686_move_after_loop	main	n	cell-without-stroke	L	13	[36.1]	
-known_bugs/1686_move_after_loop	main	s	cell-without-stroke	L	13	[36.1]	36.1
 let_else_exit_drops_906	boxed	b.1	exit-end-on-going-lane	A	36	[8.0]x0	
 let_else_exit_drops_906	looped	o	exit-end-off-lane	B	54	[96.1/28.0]x0	
 let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0	
@@ -56,26 +52,11 @@ loop_break_value_cond_receivers	main	x	stroke-without-cell	B	23	[]
 loop_break_value_cond_receivers	main	z	stroke-without-cell	B	30	[]	
 loop_break_value_local	main	j	stroke-without-cell	A	21	[]	
 loop_break_value_moved	main	r	cell-without-stroke	A	8	[]x0	
-loop_drop_flags_1026	nested_after	n	cell-without-stroke	L	21	[99.1]	
-loop_drop_flags_1026	nested_after	s	cell-without-stroke	L	21	[99.1]	
 loop_exit_texts_1043	closure_try	(temporary)	exit-end-on-going-lane	C	123	[99.1]x0	
 loop_exit_texts_1043	try_after	(temporary)	exit-end-on-going-lane	C	113	[50.1]x0	
 loop_maybe_init_in_arm_1495	while_else_if	w	cell-without-stroke	L	48	[15.0]	15.0
-loop_struct_line_1031	nested_after	n	cell-without-stroke	L	27	[99.1]	
-loop_struct_line_1031	nested_after	s	cell-without-stroke	L	27	[99.1]	
 match_binding_end_in_nested_arm_1513	binding_return	t.1	exit-end-on-going-lane	A	9	[14.0/25.0]x0	14.0
 match_guard_assigns_moved_603	main	z	cell-without-stroke	G	6	[24.1]	24.1
-maybe_held_if_1034	after_inner_loop	n	cell-without-stroke	L	86	[106.1/82.0]	
-maybe_held_if_1034	after_inner_loop	n	cell-without-stroke	L	86	[106.1]	
-maybe_held_if_1034	after_inner_loop	n	cell-without-stroke	L	87	[106.1/82.0]	
-maybe_held_if_1034	after_inner_loop	n	cell-without-stroke	L	88	[106.1/82.0]	
-maybe_held_if_1034	after_inner_loop	n	cell-without-stroke	L	88	[106.1/82.1]	
-maybe_held_if_1034	after_inner_loop	q	cell-without-stroke	L	86	[106.1]	
-maybe_held_if_1034	after_inner_loop	x	cell-without-stroke	L	86	[106.1/82.0]	
-maybe_held_if_1034	after_inner_loop	x	cell-without-stroke	L	86	[106.1]	
-maybe_held_if_1034	after_inner_loop	x	cell-without-stroke	L	87	[106.1/82.0]	
-maybe_held_if_1034	after_inner_loop	x	cell-without-stroke	L	88	[106.1/82.0]	
-maybe_held_if_1034	after_inner_loop	x	cell-without-stroke	L	88	[106.1/82.1]	
 p4_replay_review	partial_array_on_return	q	exit-end-off-lane	A	19	[18.0]x0	
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	
 return_if_value	either	s	exit-end-off-lane	A	7	[]x0	
@@ -87,9 +68,6 @@ return_in_loop_1020	first_with	(temporary)	exit-end-on-going-lane	C	23	[59.1]x0
 return_in_loop_1020	first_with	g	exit-drop-on-going-lane	A	23	[59.1]x0	
 return_in_loop_1020	nested	(temporary 2)	exit-end-on-going-lane	C	47	[79.1/54.1]x0	
 rv3_issues/1585_unused_ref_binding_nested_return	run	o	exit-end-on-going-lane	A	5	[8.0/23.0]x0	8.0
-rv3_issues/1686_a_while_borrow_then_move_in_else	main	n	cell-without-stroke	L	11	[20.1]	
-rv3_issues/1686_a_while_borrow_then_move_in_else	main	s	cell-without-stroke	L	11	[20.1]	20.1
-rv3_issues/1686_a_while_borrow_then_move_in_else	main	s2	cell-without-stroke	L	11	[20.1]	20.1
 rv3_issues/1692_for_collect_through_shared_ref_b	main	(temporary)	cell-without-stroke	C	4	[107.1]	
 rv3_issues/1726_try_block_scope_end	g	d	exit-end-off-lane	A	7	[18.0]x0	
 rv3_issues/1743_return_if_rebox	f	_old	exit-end-off-lane	A	8	[26.0]x0	

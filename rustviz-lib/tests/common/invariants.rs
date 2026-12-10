@@ -57,8 +57,8 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // The single-source renderer's own violations, listed when it became the only
     // renderer (D38, flip2): its keys beyond rv3, judged in the line's key reviews (D54:
     // the line's geometry is kept for 2.2; none judged false). Tracked under #1966.
-    ("edition2024/progen_1906_2711_42_oracle_borrowed", "drop-without-value", 1966),
-    ("edition2024/progen_1906_2711_44_oracle_usable", "drop-without-value", 1966),
+    // (geo7e: progen_1906_2711_42/44's drop-without-value gone: s5's `?` drop
+    // hangs off its trunk now that the `while` no longer divides s5, #2021.)
     ("if_let_temp_exit_fork_1360", "drop-without-value", 1966),
     ("if_let_temp_exit_fork_1360", "line-ends-nowhere", 1966),
     // fubatch2: a guard that gives r a new reference (`Some(_) if { r = &s;

@@ -51,14 +51,9 @@ const SKIP_WELL_FORMED: &[(&str, &str)] = &[];
 /// other check runs on it; the listed check must still fail there (an entry
 /// that passes is stale and fails the test). Every other fixture must pass
 /// every check. Each entry pins known-imperfect geometry whose text is true.
-const KNOWN_WELL_FORMED_FAILURES: &[(&str, &str, u32)] = &[
-    // The `for` loop's `while` body lane runs on past its rows (L85) to the
-    // outer `}` (L89), on the track the `if x` below also draws q's lanes on:
-    // two lanes over the same rows, each true for its own path (nrfix1), so
-    // the hover regions overlap. geo7 (draw strokes only on the rows some
-    // route runs) is the fix. #2021.
-    ("maybe_held_if_1034", STACKED_SEGMENTS, 2021),
-];
+// (geo7e: maybe_held_if_1034's entry, #2021, is gone: the inner `while`'s
+// lanes meet at its own brace, L85, and no longer run beside the `if x`.)
+const KNOWN_WELL_FORMED_FAILURES: &[(&str, &str, u32)] = &[];
 const STACKED_SEGMENTS: &str = "column segments with different tooltips drawn over the same rows";
 
 /// Stems of every fixture, sorted; `edition2024/x` for the subdirectory.
@@ -19652,13 +19647,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "w acquires ownership of a new resource. Its previous resource is dropped here only if w still holds it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "u may have been moved: the loop can end after a time round that left u moved, so u can't be used after the loop"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "u goes out of scope. Its resource is dropped here only if u still holds it (Rust tracks this with a runtime drop flag)."
-            "s may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when s goes out of scope.",
+            // geo7e (#2021): the inner `while`'s exits meet at its own
+            // brace (L23), where s may have no value; the outer loop's next
+            // pass assigns it at L21, which drops what it holds (drop flag).
+            "s may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when s is assigned again (or, if s is never assigned again, when s goes out of scope).",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if the loop above assigned s or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "v goes out of scope. Its resource is dropped here only if the loop above assigned v or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "p.name goes out of scope. Its resource is dropped here only if the loop above assigned p.name or no branch above moved it (Rust tracks this with a runtime drop flag)."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "t acquires ownership of a new resource. Its previous resource is dropped here only if t still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left t holding one."
         ],
         must_not_contain: &[
+            // geo7e (#2021): the join drawn at the outer loop's brace (L24)
+            // said the value is dropped at the scope end; with k = 2 the
+            // next pass's assignment at L21 drops it.
+            "If the loop assigned it or no branch above moved it, its resource is dropped when s goes out of scope",
             "=s was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the branch that ran didn't move it, its resource is dropped when s is assigned again.",
             "=v was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the branch that ran didn't move it, its resource is dropped when v is assigned again.",
             "=p was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the branch that ran didn't move it, its resource is dropped when p is assigned again.",
@@ -32736,6 +32738,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "^If the function returns through the `return` at L57, w goes out of scope here; the initialized parts remaining in w",
             "^w goes out of scope. w.t was moved out earlier. Any remaining initialized fields",
         ],
+    },
+    // txfix5 item 2: a segment's path sentence joined to the stroke's own
+    // text (a message that starts lowercase, "the resource cur points to
+    // is …") starts a new sentence: never "… Some(n) branch. the resource"
+    // (intR37 said it on the None slant too, which item 1 removes).
+    TooltipExpect {
+        name: "cursor_loop_match_2023",
+        must_contain: &["This segment leads into the Some(n) branch. The resource cur points to is mutably borrowed through cur. Until the borrow ends, the reference in cur can't be read, moved, or used to access the resource. A mutable binding can still be assigned a new reference if the binding itself is unborrowed. cur holds a mutable reference"],
+        must_not_contain: &["branch. the resource"],
     },
 ];
 
@@ -47655,15 +47666,16 @@ fn a_loop_inside_another_that_may_not_assign_draws_no_owner_line() {
         // clause is one note of the dot's.
         let dots = dots_listing_tooltip(&timeline, &text);
         let near: Vec<_> = dots.iter().filter(|d| d.1 > inner_row && d.1 < after_row).collect();
-        // D39: retired for nested_after's s (both fixtures); its lane states the maybe-moved state after the inner
-        // loop (OWN.C3, no missing record) and its lanes merge at the outer loop's latch, where the
-        // join states why (D54: loop-exit joins on the latch row are post-2.2 geometry) (single renderer)
+        // (geo7e, #2021: nested_after's s too: its inner `while`'s lanes meet
+        // at that loop's closing row, where the join states why.)
         assert!(
-            var == "s" || near.len() == 1 && (near[0].1 - close_row).abs() < 1.0,
+            near.len() == 1 && (near[0].1 - close_row).abs() < 1.0,
             "{name}: {var} should have one maybe-no-value dot on the inner loop's closing row (y={close_row}): {dots:?}",
         );
+        // (The owner line runs from the assignment down to where the pass
+        // lane bends into that join, the closing row's last 10 px.)
         assert!(
-            owner.iter().any(|(a, b)| *a <= inner_row + 0.5 && *b >= close_row - 0.5),
+            owner.iter().any(|(a, b)| *a <= inner_row + 0.5 && *b >= close_row - 10.5),
             "{name}: {var} has no owner line from `{inner_src}` (y={inner_row}) to the inner loop's end (y={close_row}): {owner:?}",
         );
         assert!(
@@ -68675,11 +68687,13 @@ fn single_geor_run_end_contract() {
     let dangling = geob_dangling_ends(&marks, "b", 1..=11);
     check(dangling.is_empty(), format!("1693_returned_first_mut: b: {dangling:?}"));
     // n (declared in the `for` body, L16) goes out of scope at the body's
-    // end (L22), after the inner `while`'s arms meet there: one dot, the
-    // join's clause first.
+    // end (L22). geo7e (#2021): the inner `while`'s arms meet at its own
+    // closing brace (L20), not at L22: L22's one dot is n's scope end only.
     let marks = geob_marks(&run_with_local_backend("loop_drop_flags_1026").timeline_panel_string());
+    let at20 = tips_at(&marks, "n", 20);
+    check(at20.len() == 1 && at20[0].contains("The conditional above ends here"), format!("loop_drop_flags_1026: n at L20: {at20:?}"));
     let at22 = tips_at(&marks, "n", 22);
-    check(at22.len() == 1 && at22[0].find("The conditional above ends here").zip(at22[0].find("n goes out of scope")).is_some_and(|(j, e)| j < e),
+    check(at22.len() == 1 && at22[0].contains("n goes out of scope") && !at22[0].contains("The conditional above ends here"),
         format!("loop_drop_flags_1026: n at L22: {at22:?}"));
     // `if let Packet::One((text, number)) = one() { … }` (L9-11): the
     // scrutinee temporary is dropped where the statement ends (L11), after
@@ -70425,7 +70439,9 @@ fn t5b_a_pass_after_a_maybe_moving_join_goes_round_maybe_moved() {
     check_review_tip(&svg, "m@L30-31:line:", &["m may have been moved out, so it can't be used here"], &["m is the owner of the resource"]);
     assert_eq!(geof1_keys(name, &svg, "owner-after-maybe-moved-join"), Vec::<String>::new());
     let svg = run_with_local_backend("maybe_held_if_1034").timeline_panel_string();
-    check_review_tip(&svg, "q@L85-89:", &["q may have been moved out, so it can't be used here"], &[]);
+    // (geo7e, #2021: the inner `while`'s lanes meet at L85; past it q's one
+    // line is maybe-moved up to the `if x`.)
+    check_review_tip(&svg, "q@L85-86:line:", &["q may have been moved out, so it can't be used here"], &["q is the owner of the resource"]);
     assert!(rv_elements_by_id(&svg, "q@L88-89:").iter().all(|(_, tip, ..)| !tip.contains("q is the owner of the resource")), "q@L88-89");
 }
 
@@ -73112,18 +73128,19 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
         assert!(!tip.contains("q is the owner of the resource"), "{id}: {tip}");
     }
     // (After `q = String::from("c")`, on the `if x` arm's track, q owns
-    // "c": the arm's stroke and the loop lane's piece beside it say so.)
+    // "c": the arm's stroke says so. geo7e, #2021: the `while`'s lanes now
+    // meet at its own brace (L85), so no loop lane runs beside the arm.)
     let assigned = rv_elements_by_id(&svg, "q@L87-88:branch_line:");
-    assert!(assigned.iter().any(|(id, ..)| id.contains("_gray")), "the loop lane's piece at L87-88: {assigned:?}");
+    assert!(!assigned.is_empty() && !assigned.iter().any(|(id, ..)| id.contains("_gray")), "the `if x` arm at L87-88: {assigned:?}");
     for (id, tip, ..) in &assigned {
         assert!(tip.contains("q is the owner of the resource"), "{id}: {tip}");
     }
     // (The same loop, then `s = String::from("c")` on every path (1026's
-    // nested_after): the body lane past the `while` is maybe-moved up to
+    // nested_after): past the `while`'s join (L20) s is maybe-moved up to
     // that assignment, and owns "c" after it.)
     let svg = run_with_local_backend("loop_drop_flags_1026").timeline_panel_string();
-    check_review_tip(&svg, "s@L20-21:branch_line:full_privilege_gray", &["s may have been moved out, so it can't be used here"], &["s is the owner"]);
-    check_review_tip(&svg, "s@L21-22:branch_line:full_privilege_gray", &["s is the owner of the resource"], &["moved out"]);
+    check_review_tip(&svg, "s@L20-21:line:", &["s may have been moved out, so it can't be used here"], &["s is the owner"]);
+    check_review_tip(&svg, "s@L21-22:line:", &["s is the owner of the resource"], &["moved out"]);
     // The whole case: no vertical stroke on a track another lane shares
     // over the same rows says the place owns its resource where the other
     // says it may have been moved out.
@@ -75600,4 +75617,59 @@ fn clfix1_one_off_closure_body_wording() {
     check_review_tip(&svg, "slot@L37:dot:", &["opaque never returns, so this borrow ends only if it unwinds"], &["until opaque returns"]);
     let svg = run_with_local_backend("vfix1_closure_question_owned").timeline_panel_string();
     assert!(tooltip_of_id(&svg, "hdr:(temporary)").is_some_and(|t| t.contains("(temporary), mutable")), "the for loop's iterator is mutable");
+}
+
+// txfix5 item 1: a loan rustc ends on the switch edge into an arm ends at
+// the switch, on the branch's fork row, never on the arm's first row
+// below it. rustc's NLL dump (`-Zdump-mir=nll`) for `last_val`: `bw0:
+// issued at bb2[2] in '?3` (`_7 = &'?3 mut (*_2)`, as_mut's reborrow), `'?3
+// = {bb0[2..=7], bb1[0], bb2[0..=3], bb3[0..=3], bb4[0], bb5[0],
+// bb7[0..=16]}`: the match's switch (bb3[3]) and the Some arm, no point of
+// the None arm (bb6, `None => break`). intR37 drew the None arm's line
+// borrowed down to an end mark on L13 (the first point outside the region,
+// bb6[0], has the `break`'s span). cons_walks_2026's `sum`: rustc tracks no
+// loan (shared reads behind `&`), and cur's own region `'?7` holds the match
+// read (bb2[0..=2]) but not the `List::Nil` arm (bb5): cur's hold ends at the
+// match, L20; intR37 ran cur's line to a mark on L22.
+#[test]
+fn txfix5_arm_entry_loan_ends_where_rustc_ends_them() {
+    let svg = run_with_local_backend("cursor_loop_match_2023").timeline_panel_string();
+    assert!(rv_elements(&svg, "cur@L8:dot:").iter().any(|(_, t, ..)| t.contains("On the None path") && t.contains("This is the end of the borrow as_mut took")),
+        "{:?}", rv_elements(&svg, "cur@L8:dot:"));
+    assert!(rv_elements(&svg, "cur@L13:").is_empty(), "{:?}", rv_elements(&svg, "cur@L13:"));
+    assert!(rv_elements(&svg, "cur@L12-13:").is_empty(), "{:?}", rv_elements(&svg, "cur@L12-13:"));
+    // (cons_walks_2026's `sum`'s `cur`, by row: ids carry body indices.
+    // `bump`'s `while let` exit is drawn on the loop's end row, L13, by the
+    // loop-exit rule, unchanged since intR36: no line claims the loan there.)
+    let svg = run_with_local_backend("cons_walks_2026").timeline_panel_string();
+    let cur = rv_elements(&svg, "cur@");
+    let dots_at = |line: usize| cur.iter().filter(move |(id, ..)| id.contains(&format!("@L{line}:dot:"))).collect::<Vec<_>>();
+    assert!(dots_at(20).iter().any(|(_, t, ..)| t.contains("On the List::Nil path")), "{:?}", dots_at(20));
+    assert!(!cur.iter().any(|(id, ..)| id.contains("@L22:")), "{:?}", cur);
+}
+
+// geo7e (#2021): a `while` nested in a block that goes on after it (an
+// `else` block, a `for` body) has its exits meet at its own closing brace,
+// not at the end of the enclosing block; the code past the loop is the leg
+// the loop left. Checked against MIR (`-Zunpretty=mir`): in 1026's and
+// 1034's `nested_after` / `after_inner_loop`, the `while`'s false edge goes
+// straight to the code after the loop, whose assignment drops the old value
+// behind the drop flag (1026 bb15 -> bb24 -> bb23 `drop(_4)`; 1034 bb15 ->
+// bb16 -> bb25 -> bb24 `drop(_5)`), so "dropped when s goes out of scope"
+// was false there.
+#[test]
+fn geo7e_while_exits_meet_at_their_own_brace_2021() {
+    // (1686_a: s's while lanes meet at L10, not with the `if`'s at L12.)
+    cn2_pin("rv3_issues/1686_a_while_borrow_then_move_in_else", "s@L10:dot", &["The conditional above ends here"], &[]);
+    cn2_pin("loop_drop_flags_1026", "s@L20:dot", &["it may have none where the loop starts", "dropped when s is assigned again"],
+        &["If the loop assigned it or no branch above moved it, its resource is dropped when s goes out of scope"]);
+    cn2_pin("maybe_held_if_1034", "q@L85:dot", &["it may have none where the loop starts", "dropped when q is assigned again"],
+        &["If the loop assigned it or no branch above moved it, its resource is dropped when q goes out of scope"]);
+    // (Past a maybe join at the inner loop's brace the place stays maybe
+    // moved: the inner pass arm doesn't go round at the outer loop's brace.)
+    cn2_pin("nested_loop_entry_1019", "s@b3_p0@L23-24:line", &["s may have been moved out"], &[]);
+    // (A `break 'search` out of the inner `while` leaves for the outer
+    // loop's end: it doesn't reach the inner loop's brace, L12.)
+    cn2_pin("shapes/v13_s07_labeled_break_value", "words@L12:dot", &["On every path that reaches this point, words holds its resource"],
+        &["the path through the `break` at L9 reaches this point", "If the loop ends through the `break` at L9, words still holds"]);
 }

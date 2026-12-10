@@ -308,6 +308,16 @@ impl Statement {
     }
 }
 
+/// txfix5: a sentence followed by another text, the second's start
+/// capitalized. Messages start lowercase (`the resource cur points to is
+/// …`); `format_note` capitalizes only a tooltip line's start, so a text
+/// joined after a full sentence ("This segment leads into the None
+/// branch.") must start its own sentence here.
+pub(crate) fn then_sentence(first: &str, next: &str) -> String {
+    if next.is_empty() { return first.to_owned(); }
+    format!("{first} {}", upper_first_plain(next))
+}
+
 pub(crate) fn upper_first_plain(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
