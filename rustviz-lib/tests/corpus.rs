@@ -32654,8 +32654,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     // geo7d item 3: `field`'s loop head (L99), where the first pass brings p
     // whole and a later one brings it with p.name moved out (`drop(p.name)`
-    // at L104, MIR: `drop(move (_1.0))` on the body's way round). p.n is an
-    // i32 never moved, so p still owns it: never "p may have been moved …
+    // at L104, MIR: bb5 `_9 = move (_2.0: String)`, then bb8 `goto -> bb2`,
+    // the head). p.n (`_2.1`) is an i32 never moved, so p still owns it:
+    // never "p may have been moved …
     // can't be used until it gets a new value", which the plain loop-head
     // wording says.
     TooltipExpect {
@@ -32671,7 +32672,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // moved, and its drop at L35 runs only under the drop flag.
     TooltipExpect {
         name: "break_join_boundaries_1966",
-        must_contain: &["The borrow checker can't prove that text holds a value here. This is where the paths that leave the loop meet"],
+        must_contain: &["text may have been moved out, so it can't be used here. This is where the paths that leave the loop meet"],
         must_not_contain: &[],
     },
 ];
@@ -61358,8 +61359,6 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     // A loop's latch or exit whose `continue` / `break` sits in a `match`
     // or `if` arm, or whose exit merge has no mark (geoM's loop-test join
     // and latch cover a loop's own head only; geo7, post-2.2).
-    ("loop_back_edge_move_992", "p@L100-101:line:full_privilege", 2028),
-    ("loop_break_join_1296", "j@L27-29:branch_line:full_privilege_gray#2", 2028),
     // An `if let` arm in a `loop` whose compiler join is the loop's head
     // (its `else` returns): past the arm's nested `if n == 0 { break; }`,
     // the MIR paths of the arm's code are labelled with the nested branch's
@@ -61429,7 +61428,9 @@ fn branchless_merge_marks_say_why_not_that_a_conditional_ends() {
         // entered with z moved, y None, or reassigned: `drop(z)` there is E0382.)
         ("edition2024/chain_assigns_moved_603", "z@L7:dot:branch_join", "z may have been moved out, so it can't be used here"),
         // (`let r = loop { if c { break a; } else { break b; } };`)
-        ("loop_break_several_values", "a@L14:dot:branch_join", "a may have been moved out, so it can't be used here"),
+        // (geo7d: the loop's exits meet at its closing row, L13, where the
+        // `else` arm's line now runs; the merge's cause is still the move.)
+        ("loop_break_several_values", "a@L13:dot:branch_join", "a may have been moved out, so it can't be used here"),
     ];
     for (name, id, clause) in cases {
         let timeline = run_with_local_backend(name).timeline_panel_string();

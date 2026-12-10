@@ -13991,6 +13991,10 @@ impl BodyModel {
                 // may leave the place without its value; where every `break`
                 // brings it, the after-loop line already says so.)
                 if !at_head && merged.init != "maybe" { continue; }
+                // (Why it may have none, where the paths without it agree: a
+                // `break` past a move, `state_maybe`'s cause.)
+                let causes: BTreeSet<&'static str> = incoming.iter().filter(|p| !p.has_value()).map(|p| p.init).collect();
+                let cause = (!at_head).then(|| causes.iter().copied().next().filter(|c| causes.len() == 1 && matches!(*c, "moved" | "unassigned"))).flatten();
                 if let Some(pb) = plan_branches.get_mut(&key) {
                     pb.join = Some(lp.end);
                     for (index, rejoins, latch) in arms_upd {
@@ -14004,7 +14008,7 @@ impl BodyModel {
                 points.insert(at, Observation { row: lp.end, state: Some(Permission { reference_live: after.state.as_ref().and_then(|s| s.reference_live), ..merged }), at: None, site });
                 join_sites.entry(key.clone()).or_default().insert(site);
                 boundaries.push(ModelBoundary { row: lp.end, leg: parent.clone(), structure: "join", branch: Some(key.clone()), changed: true, merge: true,
-                    looped_exit: Some(lp), sites: vec![site], ..Default::default() });
+                    looped_exit: Some(lp), merge_cause: cause, sites: vec![site], ..Default::default() });
             }
         }
         // geo7b (item 1): a branch in a loop's body that divides the place,

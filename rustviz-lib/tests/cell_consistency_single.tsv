@@ -3,15 +3,12 @@ approx_loop_one_pass_853	main	n	cell-without-stroke	A	22	[]x0
 break_field_out_1280	after_partial	b	cell-without-stroke	B	61	[32.0]	
 break_field_out_1280	after_partial	b	cell-without-stroke	B	61	[]	
 break_field_out_1280	after_partial	b	exit-end-off-lane	B	61	[]x0	
-break_join_boundaries_1966	owner_moved_before_break_join	text	cell-without-stroke	M	35	[]	
 breakless_loop_return_1041	brk	b	exit-drop-on-going-lane	A	46	[]x1	
 breakless_loop_return_1041	esc	(temporary)	exit-end-on-going-lane	C	68	[45.1]x1	
 breakless_loop_return_1041	esc	e	exit-drop-on-going-lane	A	68	[45.1]x1	
 breakless_loop_return_1041	infor	(temporary)	exit-end-on-going-lane	C	80	[50.1]x0	
 breakless_loop_return_1041	infor	f	exit-drop-on-going-lane	A	80	[50.1]x0	
 deferred_init_loop_break	main	s	stroke-without-cell	B	11	[]	
-edition2024/cn2w2_producers_batch_b	reassign_drops_nothing	a	cell-without-stroke	K	67	[37.1]	
-edition2024/cn2w2_producers_batch_b	reassign_drops_nothing	a.0	cell-without-stroke	K	67	[37.1]	
 edition2024/loop_always_breaks_1467	while_let_return	d	exit-drop-on-going-lane	A	53	[39.0]x0	
 edition2024/loop_always_breaks_1467	while_let_return	it	exit-drop-on-going-lane	A	53	[39.0]x0	
 edition2024/progen_1906_1127_08_oracle_usable	run	p	exit-end-off-lane	A	17	[57.0/65.0]x0	57.0
@@ -51,7 +48,6 @@ let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0
 let_else_nested_part_899	main	u.0	exit-end-on-going-lane	A	26	[257.0]x3	
 loop_back_edge_move_992	in_for	u	cell-without-stroke	B	86	[]	
 loop_back_edge_move_992	in_for	u	cell-without-stroke	M	87	[]	
-loop_break_join_1296	break_continue_match	j	exit-end-off-lane	B	31	[22.1]x1	
 loop_break_join_1296	break_or_continue	j	stroke-without-cell	A	14	[]	
 loop_break_reassign_drop	main	a	stroke-without-cell	B	14	[]	
 loop_break_ref_lender	in_branch	rc	stroke-without-cell	B	31	[]	

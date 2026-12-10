@@ -382,7 +382,7 @@ let_else_temp_fork_1481	JOIN.R1	1	0
 lifetime_inside_arg_1084	CENSUS.TRANSFER	5	0
 loan_returned_in_one_arm_1417	OWN.C5	4	0
 loop_break_borrow_alt	INIT.R2	1	0
-loop_break_join_1296	DROP.R2	1	0
+loop_break_join_1296	DROP.R2	2	0
 loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	MOVE.R3	1	0
 loop_break_value_local	DROP.R2	1	0
