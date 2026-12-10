@@ -1400,11 +1400,28 @@ fn tuple_in_use<'tcx>(body: &Body<'tcx>, at: Location, h: &EndHolder) -> Option<
             if l == self.local && ctx.is_use() { self.found = true; }
         }
     }
+    // (A read the code makes: an assignment's value, a write through a
+    // reference the tuple holds, a call's arguments, a test. Not the
+    // tuple's own store, `let t = (r, 1);`, nor its `let`'s FakeRead: an
+    // unread tuple keeps nothing.)
     let mut uses = Uses { local, found: false };
     let data = &body[at.block];
-    match data.statements.get(at.statement_index) {
-        Some(st) => uses.visit_statement(st, at),
-        None => uses.visit_terminator(data.terminator(), at),
+    let through = |p: &Place<'tcx>| p.local == local && p.projection.iter().any(|e| matches!(e, rustc_middle::mir::ProjectionElem::Deref));
+    match data.statements.get(at.statement_index).map(|st| &st.kind) {
+        Some(StatementKind::Assign(a)) => {
+            uses.visit_rvalue(&a.1, at);
+            uses.found |= through(&a.0);
+        }
+        Some(_) => {}
+        None => match &data.terminator().kind {
+            TerminatorKind::Call { func, args, destination, .. } => {
+                uses.visit_operand(func, at);
+                for arg in args.iter() { uses.visit_operand(&arg.node, at); }
+                uses.found |= through(destination);
+            }
+            TerminatorKind::Drop { .. } => {}
+            _ => uses.visit_terminator(data.terminator(), at),
+        },
     }
     let name = h.place.name.split(['.', '[']).next().unwrap_or(&h.place.name);
     (uses.found && !name.is_empty() && !name.starts_with('<')).then(|| name.to_owned())

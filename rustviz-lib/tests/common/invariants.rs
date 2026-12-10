@@ -68,6 +68,13 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // row starts at no dot of s. crfix1's plugin draws the same; it is the
     // `v.iter()` sibling of #2020's geometry, tracked as #2022 (D76.2).
     ("iter_loop_break_2020", "line-starts-nowhere", 2022),
+    // fubatch2: a guard that gives r a new reference (`Some(_) if { r = &s;
+    // … } => println!("{}", r)`) puts the end of r's old loan of t on the
+    // guard arm's row, where r's line on that arm doesn't reach. The base
+    // draws the same for the `r = &s` form; the `r = q` form is drawn since
+    // #1068 was lifted. Geometry, no false text; it needs its own issue.
+    ("fubatch2_guard_copies_ref_1068", "event-on-dead-column", 1068),
+    ("fubatch2_guard_ref_arm_lanes", "event-on-dead-column", 1068),
     // vfix3 (#2023's `loop` + `match` cursor, which crashed before): geoM's
     // loop-exit join and latch don't cover a `match` inside `loop {}` (its
     // fork isn't the loop's head), so the `None => break` arm has no line

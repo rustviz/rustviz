@@ -74469,12 +74469,20 @@ fn fubatch2_tuple_field_loan_kept_while_the_tuple_is_in_use() {
 // fubatch2 item 3 (D46.1): a macro's result passed straight into a call in
 // a `main` that draws nothing (no variables, so no mark and no ƒ there,
 // D46.4) was stated nowhere. It is stated where the value goes: the
-// callee parameter's arrival from the caller, with the call's line.
+// callee parameter's arrival from the caller, as D58.4 states another
+// function's statement ("Inside `main`: …"). The census finds it there.
 #[test]
 fn fubatch2_macro_result_passed_on_is_stated_where_it_goes() {
-    let svg = run_with_local_backend("fubatch2_macro_result_into_call").timeline_panel_string();
+    let fixture = "fubatch2_macro_result_into_call";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
     let v = tooltip_of_id(&svg, "v@L1:dot:").expect("v's arrival");
-    assert!(v.contains("At L11: the value created by vec! is passed to total"), "{v}");
+    assert!(v.contains("Inside main: the value created by vec! is passed to total"), "{v}");
     let s = tooltip_of_id(&svg, "s@L6:dot:").expect("s's arrival");
-    assert!(s.contains("At L12: the value returned by format! is passed to shout"), "{s}");
+    assert!(s.contains("Inside main: the value returned by format! is passed to shout"), "{s}");
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let unstated: Vec<_> = common::contract::check(fixture, &svg, &contract).into_iter()
+        .filter(|j| j.kinds.iter().any(|k| k == "census:result") && (!j.missing.is_empty() || j.info.iter().any(|i| i.contains("no_home"))))
+        .map(|j| format!("{}@L{}: {:?} {:?}", j.var, j.line, j.missing, j.info)).collect();
+    assert!(unstated.is_empty(), "{unstated:#?}");
 }

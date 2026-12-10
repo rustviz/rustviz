@@ -21436,14 +21436,18 @@ fn render_with(
                 continue;
             }
         }
-        // (fubatch2 item 3, D46.1: a call's result passed straight into a
+        // (fubatch2 item 3, D46.1: a macro's result passed straight into a
         // call of a function of this crate, in a function that draws
         // nothing, `consume_once(vec![1])` in a `main` with no variables:
         // where the value goes, the callee's parameter, whose first mark
-        // is its arrival from the caller. "At L<n>:" names the call's row.)
+        // is its arrival from the caller. Said as D58.4 says a statement
+        // of another function, "Inside `main`: …", never "At L<n>:" on a
+        // mark of another row. A call's result, `show(id(3))`, stays
+        // no_home (D46.4, `d46_statements_have_a_home_in_their_function_on_their_row`).)
         if class == NoHomeClass::PassedResult {
             let param_dot = u.stated.results.iter().find_map(|arrow| {
                 let r = u.body.model.arrow_records.iter().find(|r| r.arrow == *arrow)?;
+                r.from_call.as_deref().filter(|c| c.trim_end_matches("()").ends_with('!'))?;
                 let consumer = r.consumer?;
                 let result = r.call_result.as_ref().filter(|o| o.place.projection.is_empty())?.place.local;
                 let (_, _, callee) = u.body.local_calls.iter().find(|(at, _, _)| *at == consumer)?;
@@ -21454,8 +21458,9 @@ fn render_with(
                     .min_by_key(|(_, d)| (d.row, d.x)).map(|(i, _)| i)
             });
             if let Some(i) = param_dot {
-                append_drop_note_meta(&mut pending_dots, i, &at_text, &MarkIdentity::default(), None, at_meta.clone());
-                let homed = contract::Home { elem: "dot", var: crate::expr_visitor_utils::display_text(&pending_dots[i].var), line: line_of_row(pending_dots[i].row), at: Some(u.line), inside: None };
+                let inside_text = format!("Inside {}: {}", with_code_spans(&u.body.label), lower_first(plain));
+                append_drop_note_meta(&mut pending_dots, i, &inside_text, &MarkIdentity::default(), None, LineMeta { tokens: u.tokens.clone(), ..Default::default() });
+                let homed = contract::Home { elem: "dot", var: crate::expr_visitor_utils::display_text(&pending_dots[i].var), line: line_of_row(pending_dots[i].row), at: Some(u.line), inside: Some(name.clone()) };
                 record_home(&mut rctx.contract, u.body, &u.stated, transfer, &homed, &mut result_homes);
                 continue;
             }

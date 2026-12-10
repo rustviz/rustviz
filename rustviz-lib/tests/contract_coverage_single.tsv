@@ -223,6 +223,9 @@
 # to `*r2 = w2;`): the model's contents for that row include the written referent, while the stroke, before the write, names the old one,
 # which is true there (x2 = &a2 until L24); in ref_copy_outlives_scope_913 REF.R1 (x3's stroke names its referents, not "shared") and REL.C2
 # (the model now names x3 as the continuing holder; r3's dot text is unchanged). Per rule: night2/codexfix-cx-rv3-fubatch1.md.
+# fubatch2 (cx-rv3-fubatch2, on fubatch1): two new fixtures add one REF.R2 row each: r's bracket over the rows before the guard says "r is a
+# shared reference to t" (true: the guard hasn't run yet); the check also reads the match row's contents, where the failed guard's `s` meets. The same row
+# is missing on the base for fubatch2_guard_ref_arm_lanes (an `r = &s` form drawn there); the `r = q` twin is drawn since this round. Per rule: night2/codexfix-cx-rv3-fubatch2.md.
 aggregate_operand_loans_1657	G3	1	0
 approx_async_135	CENSUS.DROP	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
@@ -323,6 +326,8 @@ for_element_move_forms	REL.R2	1	0
 for_head_moved_1129_1164	PART.R2	1	0
 for_tuple_pattern_borrow	HOLD.R2	2	0
 fubatch1_rt38_shared_of_mut_vs_mut_of_shared	REF.R2	1	0
+fubatch2_guard_copies_ref_1068	REF.R2	1	0
+fubatch2_guard_ref_arm_lanes	REF.R2	1	0
 fx5_try_in_heads	ARROW.R1	1	0
 geometry_1907/rv3_1907_1127_19_arrow_along_leg	REL.R2	3	0
 guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0
