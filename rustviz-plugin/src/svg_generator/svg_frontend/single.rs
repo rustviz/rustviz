@@ -15551,6 +15551,15 @@ impl<'a> Ctx<'a> {
                                     if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                                     else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) },
                                     StmtKind::NoLongerBorrowed { place: name.clone(), mutable });
+                                // (txfix6 item 4: on the path that leaves a loop the
+                                // end is drawn where that path arrives, a row where
+                                // no code of the loop acts on the lender. As the
+                                // conditional note an exit end at the loop's head
+                                // was (geo7e moved it), the mark says what ending
+                                // the borrow does not do.)
+                                if end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::LoopExit) {
+                                    push_end_plain(&mut end_lines, "Ending the borrow does not move the borrowed data.".to_owned());
+                                }
                             }
                             // (REL.R2: whose borrow ended, where nothing else on the
                             // mark names it: a closure's capture passed to a call,

@@ -75714,3 +75714,14 @@ fn txfix6_loop_exit_join_names_only_the_exits_that_arrive() {
         &["This is where the paths that leave the loop when its condition is false meet"],
         &["This is where the paths that leave the loop meet", "This is where the loop's exits meet"]);
 }
+
+// txfix6 item 4: progen_1968's loan of *b (r = &*b, L21) ends on the
+// `while`'s exit path, drawn where that path arrives at the loop's brace
+// (geo7e moved it there from the loop's head, L23, where a conditional note
+// said "Ending the borrow does not move the borrowed data"). The mark keeps
+// that clause: b still owns its Box after the borrow ends (b@L28 drops it).
+#[test]
+fn txfix6_loop_exit_end_keeps_its_teaching_clause() {
+    cn2_pin("edition2024/progen_1968_6607_repointed_copy_hold_end", "b@L26:dot",
+        &["b's resource is no longer immutably borrowed.", "Ending the borrow does not move the borrowed data."], &[]);
+}
