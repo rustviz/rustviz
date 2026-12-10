@@ -5919,7 +5919,7 @@ pub fn body_facts<'tcx>(
                                 }) && !split.payloads_moved.contains(name) {
                                     split.payloads_moved.push(name.clone());
                                 }
-                            } else if at.iter().any(|&l| may_after(&rt_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after).contains(&ch)) {
+                            } else if conditional || at.iter().any(|&l| may_after(&rt_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after).contains(&ch)) {
                                 let names = if conditional { &mut split.payloads_conditional } else { &mut split.payloads_moved };
                                 if !names.contains(name) {
                                     names.push(name.clone());
@@ -5927,9 +5927,12 @@ pub fn body_facts<'tcx>(
                                 split.incomplete = true;
                             }
                             // (txfix4 follow-up: else an inactive variant's
-                            // payload, uninitialized but never moved: the
-                            // `else` of `let W { r: Ok(n), t } = w`, where
-                            // w.r is Err and dropped whole. Nothing to say.)
+                            // payload, uninitialized on every path but never
+                            // moved: the `else` of `let W { r: Ok(n), t } =
+                            // w`, where w.r is Err and dropped whole. Not
+                            // "a value inside w.r was moved out earlier". A
+                            // maybe-moved one keeps "may have been moved out
+                            // above" and its drop-flag sentence.)
                         } else {
                             split.incomplete = true;
                         }
