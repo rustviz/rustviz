@@ -1720,7 +1720,7 @@ fn build_transfer_or_borrow_event<'b>(
             // `cur = &mut n.next` or in-place reslicing `slice = &mut slice[1..]`
             // — or repointed on a reachable path after the borrow can itself
             // be given a new reference while the borrow is live.)
-            let repointed_reborrow = is_reborrow && !ends_at_call && from.extract_rap().is_some_and(|r| r.is_mutref()) && call_loans.iter().any(|&loan| {
+            let repointed_reborrow = is_reborrow && !ends_at_call && from.extract_rap().is_some_and(|r| r.is_mutref() && r.is_mut()) && call_loans.iter().any(|&loan| {
                 vd.state_table.loan(body.function, loan).is_some_and(|info| {
                     info.lender_reassigned_while_live || info.lender_local.zip(info.issue).is_some_and(|(local, issue)| {
                         let pass_local = body.model.pass_locals.contains(&local);
@@ -2160,6 +2160,12 @@ fn build_release_event<'b>(
         // p10": the holder's region holds that reborrow beside
         // its other loans just the same.)
         let behind = matches!(lender, Some(Lender::Deref(l)) if to.extract_rap().is_some_and(|rap| l.place().is_some_and(|p| registered_places(vd, body.function.body, rap).contains(p))));
+        let shared_only_from = from.extract_rap().is_some_and(|rap| {
+            (rap.is_ref() && !rap.is_mutref())
+                || registered_places(vd, body.function.body, rap).iter()
+                    .any(|p| vd.state_table.option_ref_copy(body.function, p, ends.first().map(|e| e.row)) == Some(true))
+        });
+        let downgraded_end = info.kind == FactBorrowKind::Mut && shared_only_from;
         let possible_title = (!definite && (alternatives || several) && !ends.is_empty() && info.projected.is_none()
             && matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if to.extract_rap().is_some_and(|rap| l.place().is_some_and(|p| registered_places(vd, body.function.body, rap).contains(p))))
             && ends.iter().all(|end| end.reason == crate::facts::draw_model::EndReason::LoanEnds
@@ -2168,10 +2174,18 @@ fn build_release_event<'b>(
                 && end.holders.iter().all(|o| o.place.name == from_name || !o.live)
                 && !end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Region(_)))))
             .then(|| crate::svg_generator::hover_messages::loan_kind_word(info)).flatten()
-            .map(|kind| crate::svg_generator::hover_messages::possible_lender_end_title(&from_name, kind,
-                &if behind { crate::facts::place_wording::data_behind(&styled_name_html(&to.name())) }
-                    else if of_ref_var { crate::facts::place_wording::reference_slot(&styled_name_html(&to.name())) } else { styled_name_html(&to.name()) },
-                if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" }));
+            .map(|kind| {
+                let lender_html = if behind { crate::facts::place_wording::data_behind(&styled_name_html(&to.name())) }
+                    else if of_ref_var { crate::facts::place_wording::reference_slot(&styled_name_html(&to.name())) }
+                    else { styled_name_html(&to.name()) };
+                let val = if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
+                if downgraded_end {
+                    let h = styled_name_html(&from_name);
+                    format!("The mutable borrow of {lender_html} that {h}'s shared reference relies on ends. The borrow checker kept {lender_html} borrowed because {h} could refer to it. This borrow no longer restricts access to {lender_html}. Ending the borrow doesn't move the {val}")
+                } else {
+                    crate::svg_generator::hover_messages::possible_lender_end_title(&from_name, kind, &lender_html, val)
+                }
+            });
         // (bkfix2 9: no "On this path" where the holder is
         // given a value only by this loan, `Message::Write(s)`
         // binding `s = &(*self).0` in Book c6_11: it exists
@@ -2242,8 +2256,15 @@ fn build_release_event<'b>(
                 crate::facts::place_wording::contents_of(&column)
             } else { column };
             let plain = of_ref_var || crate::svg_generator::data::holds_copy_value(&to);
-            titles.insert(id, crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place,
-                if plain { "value" } else { "resource" }, (info.issued_on.is_some() || !info.issuance_path.is_empty()) && !bound_by_loan));
+            let val = if plain { "value" } else { "resource" };
+            let on_path = (info.issued_on.is_some() || !info.issuance_path.is_empty()) && !bound_by_loan;
+            titles.insert(id, if downgraded_end {
+                let prefix = if on_path { "On this path, the" } else { "The" };
+                format!("{prefix} mutable borrow of {place} that {}'s shared reference relies on ends. This borrow no longer restricts access to {place}. Ending the borrow doesn't move the {val}",
+                    styled_name_html(&from.name()))
+            } else {
+                crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place, val, on_path)
+            });
         } else if let Some(proj) = info.projected.as_ref().filter(|_| !alternatives) {
             let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
                 .map_or(String::new(), |k| format!(" {k}"));
@@ -2435,7 +2456,13 @@ fn build_arrow_override_title<'b>(
             (LetInit::Block, Some([exit @ Exit::BreakBlock])) | (LetInit::Loop, Some([exit @ Exit::BreakLoop])) => Some(body.exit_cond_text(*exit, row)),
             _ => None,
         };
+        let shared_only_to = to_ty.extract_rap().is_some_and(|rap| {
+            (rap.is_ref() && !rap.is_mutref())
+                || registered_places(vd, body.function.body, rap).iter()
+                    .any(|p| vd.state_table.option_ref_copy(body.function, p, Some(row)) == Some(true))
+        });
         let title = match &ev {
+            GivenArrow::MutableBorrow { .. } if shared_only_to => format!("{value_cap} relies on a mutable borrow of {src}; {when}"),
             GivenArrow::MutableBorrow { .. } => format!("{value_cap} mutably borrows {src}; {when}"),
             GivenArrow::StaticBorrow { .. } => format!("{value_cap} immutably borrows {src}; {when}"),
             _ if from_fn => match &from_base {
@@ -2462,7 +2489,14 @@ fn build_arrow_override_title<'b>(
         let src_html = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
         let dst_html = to_place_phrase.as_ref().map_or_else(|| styled_name_html(&to_ty.name()), PlacePhrase::to_html);
         let what = if to_ty.extract_rap().is_some_and(|r| r.is_ref()) { "reference" } else { "value" };
+        let shared_only_to = to_ty.extract_rap().is_some_and(|rap| {
+            (rap.is_ref() && !rap.is_mutref())
+                || registered_places(vd, body.function.body, rap).iter()
+                    .any(|p| vd.state_table.option_ref_copy(body.function, p, Some(row)) == Some(true))
+        });
         let title = match &ev {
+            GivenArrow::MutableBorrow { .. } if shared_only_to =>
+                format!("This branch's {what} relies on a mutable borrow of {src_html}; it is stored in {dst_html} after the branches join"),
             GivenArrow::MutableBorrow { .. } =>
                 format!("This branch's {what} mutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
             GivenArrow::StaticBorrow { .. } =>

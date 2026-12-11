@@ -544,8 +544,11 @@ pub(super) fn drop_event<'tcx>(
     let LookupResult::Exact(path) = rt.md.rev_lookup.find(place.as_ref()) else { return None };
     let mut remainder = remainder(cx.tcx, rt, sites, after, path, None);
     // Variant refinement marks inactive payloads uninitialized without
-    // moving them. Keep only absences with a reaching move on this edge.
-    if place.ty(cx.body, cx.tcx).ty.ty_adt_def().is_some_and(|d| d.is_enum())
+    // moving them (including enum fields inside a struct/tuple temporary).
+    // Keep only absences with a reaching move on this edge.
+    let has_downcast = remainder.absent.iter().chain(&remainder.maybe_absent)
+        .any(|p| p.projection.iter().any(|e| matches!(e, EndProjection::Downcast(_))));
+    if (place.ty(cx.body, cx.tcx).ty.ty_adt_def().is_some_and(|d| d.is_enum()) || has_downcast)
         && (!remainder.absent.is_empty() || !remainder.maybe_absent.is_empty()) {
         let moved: BTreeSet<_> = sites.iter().flat_map(|&at|
             may_after(moved_entry, &|st, l| moved_transfer(rt.md, rt.body, st, l), at, after)

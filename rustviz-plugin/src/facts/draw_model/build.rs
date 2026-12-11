@@ -1779,7 +1779,7 @@ fn scan_mir_block_assigns<'a, 'tcx>(
             found.push((tcx.def_path_str(def), "Init"));
         } else if lhs.projection.first() == Some(&ProjectionElem::Deref) && body.local_decls[lhs.local].ty.is_ref() {
             // A store through a reference changes what it borrows.
-            let targets = written_through(facts, lhs.local);
+            let targets = written_through(tcx, facts, &flow, lhs.local, at);
             found.extend(targets.iter().cloned().map(|c| (c, "Init")));
             if runs.contains(&block) {
                 if let Some(ref_col) = facts.bindings.locals.get(&lhs.local).cloned() {

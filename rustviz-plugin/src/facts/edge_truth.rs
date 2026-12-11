@@ -78,13 +78,38 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
         let Fact::BorrowEnd { loan, .. } = ev.fact else { continue };
         let Some(info) = facts.loans.iter().find(|l| l.loan == loan && l.source == LoanSource::Borrow) else { continue };
         let Some(start) = ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none()) else { continue };
-        let mut pending = vec![start];
+        let mut pending = vec![(start, None::<Location>)];
         let mut seen = BTreeSet::new();
         let mut holders = BTreeSet::new();
         let mut at_points = BTreeSet::new();
         let mut reissued = false;
         let mut reaches_exit_free = false;
-        while let Some(at) = pending.pop() {
+        let lender_cols: BTreeSet<&str> = info.columns.iter()
+            .filter_map(|p| facts.column(p).map(|c| c.name.as_str()))
+            .collect();
+        let state_at = |pt: SegmentPoint| facts.row_plan_points.get(&pt).or_else(|| facts.segment_points.get(&pt));
+        let lent_at_start: BTreeSet<usize> = state_at(SegmentPoint::Before(start))
+            .map(|s| lender_cols.iter().flat_map(|col| s.lent.get(*col).into_iter().flatten().map(|l| l.loan)).collect())
+            .unwrap_or_default();
+        let already_lent_on_incoming = |prev: Option<Location>| -> bool {
+            let Some(prev) = prev else { return false };
+            if lender_cols.is_empty() { return false; }
+            // Check the latest sampled point in the incoming block before stepping into the join.
+            let st = (0..=prev.statement_index).rev().find_map(|i| {
+                let loc = Location { block: prev.block, statement_index: i };
+                state_at(SegmentPoint::After(loc)).or_else(|| state_at(SegmentPoint::Before(loc)))
+            });
+            // Only skip the rejoin if a *new* loan (not already live when `loan`
+            // ended at `start`) re-borrowed this place before reaching the join
+            // (e.g. `w = first(r)` at the bottom of an `if` arm).
+            st.is_some_and(|s| lender_cols.iter().any(|col| {
+                s.lent.get(*col).is_some_and(|ls| ls.iter().any(|l|
+                    l.loan != loan
+                        && !lent_at_start.contains(&l.loan)
+                        && (!info.kind.is_exclusive() || l.kind.is_exclusive())))
+            }))
+        };
+        while let Some((at, prev)) = pending.pop() {
             if Some(at) == info.issue { reissued = true; continue; }
             if !seen.insert(at) || body[at.block].is_cleanup { continue; }
             let point = SegmentPoint::Before(at);
@@ -93,6 +118,10 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
             let join = joins_at.get(&at).copied();
             if let Some(state) = join.or_else(|| facts.row_plan_points.get(&point)).or_else(|| facts.segment_points.get(&point)) {
                 if state.lent.values().flatten().any(|l| l.loan == loan) {
+                    // If this path already re-borrowed the same place before reaching
+                    // the join (e.g. `w = first(r)` at the bottom of an `if` arm), the
+                    // join does not make the place "borrowed again" on this path.
+                    if already_lent_on_incoming(prev) { continue; }
                     for (name, loans) in &state.holds {
                         if !loans.contains(&loan) { continue; }
                         let Some(Some(local)) = state.locals.get(name) else { continue };
@@ -108,12 +137,12 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
             }
             let data = &body[at.block];
             if at.statement_index < data.statements.len() {
-                pending.push(at.successor_within_block());
+                pending.push((at.successor_within_block(), Some(at)));
             } else {
                 match data.terminator().kind {
                     TerminatorKind::Return => reaches_exit_free = true,
-                    TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => pending.push(real_target.start_location()),
-                    _ => pending.extend(data.terminator().successors().map(|b| b.start_location())),
+                    TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => pending.push((real_target.start_location(), Some(at))),
+                    _ => pending.extend(data.terminator().successors().map(|b| (b.start_location(), Some(at)))),
                 }
             }
         }

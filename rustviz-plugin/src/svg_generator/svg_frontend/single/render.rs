@@ -204,7 +204,7 @@ struct ColState<'a> {
     cell_check: Option<contract::PendingCells>,
     at: BTreeMap<(Leg, usize), DotEntry>,
     slot_stores: BTreeMap<(Leg, usize), Vec<(String, LineMeta)>>,
-    slot_hold_names: BTreeMap<(Leg, usize), BTreeSet<String>>,
+    slot_hold_ids: BTreeMap<(Leg, usize), BTreeSet<usize>>,
     slot_stored_refs: BTreeMap<(Leg, usize), Vec<crate::facts::draw_model::StoredReference>>,
     exit_drops: BTreeMap<(Leg, usize), Vec<crate::facts::ScopeEnd>>,
     members: BTreeMap<(Leg, usize), Vec<&'a ModelBoundary>>,
@@ -227,7 +227,7 @@ impl<'a> ColState<'a> {
             cell_check,
             at: BTreeMap::new(),
             slot_stores: BTreeMap::new(),
-            slot_hold_names: BTreeMap::new(),
+            slot_hold_ids: BTreeMap::new(),
             slot_stored_refs: BTreeMap::new(),
             exit_drops: BTreeMap::new(),
             members: BTreeMap::new(),
@@ -623,7 +623,7 @@ fn evaluate_boundary_dot<'a>(
 fn qualify_and_record_boundary_dot<'a>(
     cc: &ColCtx<'a>,
     vd: &VisualizationData,
-    body_cols: &BodyColumns<'_>,
+    _body_cols: &BodyColumns<'_>,
     ctx: &Ctx<'_>,
     cs: &mut ColState<'a>,
     b: &'a ModelBoundary,
@@ -645,11 +645,11 @@ fn qualify_and_record_boundary_dot<'a>(
     let _ = (ctx, part);
     let at = &mut cs.at;
     let slot_stores = &mut cs.slot_stores;
-    let slot_hold_names = &mut cs.slot_hold_names;
+    let slot_hold_ids = &mut cs.slot_hold_ids;
     let slot_stored_refs = &mut cs.slot_stored_refs;
     let members = &mut cs.members;
     let mut slot_store: Vec<(String, LineMeta)> = Vec::new();
-    let mut hold_names: BTreeSet<String> = BTreeSet::new();
+    let mut hold_ids: BTreeSet<usize> = BTreeSet::new();
     let mut stored_refs: Vec<crate::facts::draw_model::StoredReference> = Vec::new();
     if rap.is_ref() && events.contains(&"acquire") {
         if let Some(targets) = reference_contents_at(place, &b.leg, b.row).flatten() {
@@ -687,13 +687,7 @@ fn qualify_and_record_boundary_dot<'a>(
                     .flat_map(|o| o.loans.iter().copied().filter(|&l| vd.state_table.loan(body.function, l)
                         .is_some_and(|i| i.issue == o.at && i.lender_local.is_none_or(|lender| !place.locals.contains(&lender))))));
             }
-            hold_names.extend(ids.iter().filter_map(|&id| {
-                // (No loan keeps a constant borrowed: `display_loan_sources`.)
-                let loan = vd.state_table.loan(body.function, id).filter(|_| !vd.state_table.static_data(body.function, id))?;
-                loan.payload.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)
-                    .or_else(|| titles::display_loan_sources(&vd.state_table, body.function,
-                        rap.name(), &BTreeSet::from([id]), body_cols).into_iter().flatten().next())
-            }));
+            hold_ids.extend(ids);
         }
         }
     }
@@ -980,7 +974,7 @@ fn qualify_and_record_boundary_dot<'a>(
     } else { (lane, None) };
     if recording { members.entry((lane.clone(), b.row)).or_default().push(b); }
     if !slot_store.is_empty() { slot_stores.entry((lane.clone(), b.row)).or_insert(slot_store); }
-    if !hold_names.is_empty() { slot_hold_names.entry((lane.clone(), b.row)).or_default().extend(hold_names); }
+    if !hold_ids.is_empty() { slot_hold_ids.entry((lane.clone(), b.row)).or_default().extend(hold_ids); }
     if !stored_refs.is_empty() {
         let acc = slot_stored_refs.entry((lane.clone(), b.row)).or_default();
         for sr in stored_refs {
@@ -1232,8 +1226,20 @@ fn attach_column_returns_and_release_notes(
                 .filter(|i| !i.lender.starts_with('*') && i.lender != body.model.endpoint_wording(lender))
                 .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
                 .collect();
+            let mut held: Vec<String> = note.ends.iter()
+                .flat_map(|&i| end_holder_names(body, &vd.state_table, &body.model.ends[i]))
+                .filter_map(|h| shown(&h))
+                .filter(|h| h != rap.name())
+                .collect();
+            held.sort();
+            held.dedup();
             if !continuing.is_empty() {
-                clauses.push(Clause::new(format!("The underlying borrow of {} continues.", and_list(&continuing.into_iter().collect::<Vec<_>>()))));
+                let in_who = if !held.is_empty() {
+                    format!(" in {}", held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or "))
+                } else {
+                    String::new()
+                };
+                clauses.push(Clause::new(format!("The underlying borrow of {} continues{in_who}.", and_list(&continuing.into_iter().collect::<Vec<_>>()))));
             }
             clauses
         } else {
@@ -1285,8 +1291,8 @@ fn attach_column_returns_and_release_notes(
             }
             // (REL.C3: whose last use or store ends it, `EndWhy`.)
             use crate::facts::draw_model::EndWhy;
-            let mut said_holder = named.is_some();
-            for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Held(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..))) {
+            let mut said_holder = named.is_some() || scope_reborrow_kill;
+            for why in end.why.iter().filter(|why| !scope_reborrow_kill && matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Held(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..))) {
                 let Some((text, wk)) = end_why_stmt(body, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
                 said_holder = true;
                 let (text, meta) = apply_cond(text, wk);
@@ -1483,10 +1489,11 @@ fn attach_column_writes_and_owner_notes(
         if !rap.is_ref() && write.referent.as_deref().is_some_and(|target| !target.starts_with(['*', '(']) && !target.contains("[_]")
             && contract::root_of(target) != contract::root_of(rap.name())) { continue; }
         // (Likewise a store the value flow resolves to the caller's value
-        // a repointed parameter was passed: it lands there, never in
-        // what another column points to now, whatever loans their
-        // shared lifetime makes the writer hold, cx-rv3-lfC W1.)
-        if write.passed_as.is_some() { continue; }
+        // a repointed parameter or nested incoming reference slot was passed:
+        // it lands there, never in what another column points to now, whatever
+        // loans their shared lifetime makes the writer hold, cx-rv3-lfC W1 /
+        // txfix11 C041.)
+        if write.passed_as.is_some() || write.caller_nested_ref { continue; }
         let Some(mine) = exclusive.iter().find(|info| own.lent.iter().chain(lent_before.iter().flat_map(|c| &c.lent))
             .any(|l| l.loan == info.loan)) else { continue };
         // (A loan of data reached through a reference, `&mut *h.r`: the
@@ -3093,13 +3100,15 @@ fn fold_floating_dots_and_emit_pending_dots(
     let body_ix = cc.body_ix;
     let census = cc.census;
     let y_of = |line: usize| rs.display.get(&ModelRow(line)).map(|&SvgRow(row)| (row, get_y_axis_pos(row)));
+    let vd = rs.vd;
+    let body_cols = &rs.body_cols;
     let layout_cols = &rs.layout_cols;
     let mut bottom = rs.bottom;
     let col_dots = &mut rs.col_dots;
     let pending_dots = &mut rs.pending_dots;
     let floating_ends = &mut rs.floating_ends;
     let strokes = &rs.strokes;
-    let ColState { mut at, mut slot_stores, mut slot_hold_names, mut slot_stored_refs, exit_drops, members, drawn_spans, prep_ends, .. } = cs;
+    let ColState { mut at, mut slot_stores, mut slot_hold_ids, mut slot_stored_refs, exit_drops, members, drawn_spans, prep_ends, .. } = cs;
     let scope_only = |e: &DotEntry| !e.drop && e.mark.is_none() && !e.events.is_empty()
         && e.events.iter().all(|ev| matches!(*ev, "ref_go_out_of_scope" | "owner_go_out_of_scope" | "exit_path_scope_end"));
     let reached = |lane: &Leg, row: usize| drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, q)| p <= row && row <= q))
@@ -3218,8 +3227,37 @@ fn fold_floating_dots_and_emit_pending_dots(
             for (line, meta) in store { entry.add_line_meta(line, None, meta); }
         }
     }
-    for (key, names) in std::mem::take(&mut slot_hold_names) {
+    for (key, ids) in std::mem::take(&mut slot_hold_ids) {
         if let Some(entry) = at.get_mut(&key) {
+            let redundant_reborrow = |id: usize| -> bool {
+                let Some(loan) = vd.state_table.loan(body.function, id) else { return false };
+                if loan.payload.is_some() { return false; }
+                let Some(through) = loan.through.as_deref() else { return false };
+                loan.lender == format!("*{through}")
+                    && !loan.made_through.is_empty()
+                    && loan.made_through.iter().all(|&p| {
+                        vd.state_table.loan(body.function, p).is_some_and(|pi| {
+                            pi.source == crate::facts::schema::LoanSource::Borrow
+                                && !vd.state_table.static_data(body.function, p)
+                                && (ids.contains(&p)
+                                    || pi.lender_place.is_some()
+                                        && ids.iter().any(|&other| {
+                                            other != id
+                                                && vd.state_table.loan(body.function, other).is_some_and(|oi| {
+                                                    oi.source == crate::facts::schema::LoanSource::Borrow
+                                                        && oi.lender_place == pi.lender_place
+                                                })
+                                        }))
+                        })
+                    })
+            };
+            let names: BTreeSet<String> = ids.iter().filter(|&&id| !redundant_reborrow(id)).filter_map(|&id| {
+                // (No loan keeps a constant borrowed: `display_loan_sources`.)
+                let loan = vd.state_table.loan(body.function, id).filter(|_| !vd.state_table.static_data(body.function, id))?;
+                loan.payload.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)
+                    .or_else(|| titles::display_loan_sources(&vd.state_table, body.function,
+                        rap.name(), &BTreeSet::from([id]), body_cols).into_iter().flatten().next())
+            }).collect();
             if !names.is_empty() {
                 entry.add_line_meta(
                     format!("The borrow checker keeps {} borrowed while {} is in use",

@@ -150,6 +150,10 @@ pub(crate) struct ReferenceWrite {
     pub referent: Option<String>,
     /// The resolved place is reached through an incoming reference parameter.
     pub caller_referent: bool,
+    /// The resolved place lies behind a nested incoming reference parameter
+    /// (`**slot` for `slot: &mut &mut i32`), whose inner slot may be overwritten
+    /// while this reborrow survives (`txfix11` C041).
+    pub caller_nested_ref: bool,
     /// The parameter whose incoming referent the store reaches, when that
     /// parameter no longer holds it (`old = &mut *slot; slot = next;
     /// old.left += 2` changes the caller's value passed as slot), and
@@ -656,6 +660,8 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         // (Not named by the slot, then, but by the argument it was passed.)
         let passed_as = resolved.filter(|_| caller_referent && !current_parameter)
             .and_then(|p| self.names.name(tcx, body, Place::from(p.local)).map(|name| (name, !self.moved_slots.contains(&p.local))));
+        let caller_nested_ref = caller_referent && resolved.is_some_and(|p|
+            p != normalized && p.projection.iter().filter(|step| *step == ProjectionElem::Deref).count() > 1);
         let referent = resolved.filter(|p| current_parameter
                 // Incoming nested reference slots can be overwritten
                 // through their outer reference while a reborrow of the
@@ -718,7 +724,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             staged = p.local;
         }
         Some(ReferenceWrite { site: self.site(at, 0), inputs, local: written.local, column: written.column,
-            reference, place, referent, caller_referent, passed_as,
+            reference, place, referent, caller_referent, caller_nested_ref, passed_as,
             whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old,
             through_stored_reference: derefs >= 2 })
     }

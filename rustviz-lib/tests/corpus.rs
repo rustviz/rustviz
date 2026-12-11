@@ -29726,7 +29726,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "aggregate_operand_loans_1657",
         must_contain: &[
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
-            "The value behind p is immutably borrowed by this branch's value, which is stored in the S payload of h after the branches join; the borrowed data can only be read through p while the borrow is live",
+            "The value behind p is immutably borrowed by this branch's value, which is stored in the S payload of h after the branches join; the borrowed data is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value through points to is immutably borrowed by raw_pair through through"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from r to refs"
@@ -31338,7 +31338,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // "xs can't be used until the loop ends" is true of those, not pinned.)
     TooltipExpect {
         name: "rv3_iterator_item_1972",
-        must_contain: &["The for loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a break, until the iterator's last use", "The value xs points to is mutably borrowed by iter_mut through xs; the reference xs holds can't be used while the borrow is live, but xs itself can be given a new reference"],
+        must_contain: &["The for loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a break, until the iterator's last use", "The value xs points to is mutably borrowed by iter_mut through xs; xs can't be used while the borrow is live"],
         must_not_contain: &["keeps this borrow live until the loop ends."],
     },
     TooltipExpect {
@@ -52035,7 +52035,7 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
         // (rgap: the 1548 dots' text, for the migrated ids.)
         if snippet == "iflet_call_value_borrow_row_1548" {
             for (id, borrows, from) in [("n@L16:dot:", "n immutably borrows a resource", "Copy from the value returned by id to n"),
-                ("n2@L34:dot:", "The borrow checker keeps *r2 and t borrowed while n2 is in use", "Copy from the value returned by id to n2")] {
+                ("n2@L34:dot:", "The borrow checker keeps t borrowed while n2 is in use", "Copy from the value returned by id to n2")] {
                 check_review_tip(&tl, id, &[borrows, from], &[]);
             }
             // (n2's reference is shared, but the loan of t it keeps is mutable.)
@@ -59321,8 +59321,8 @@ fn issue_1962_empty_one_line_arm_uses_its_own_reference_state() {
     // release at its last use is definite, as o10>a10's and o10>b10's are; was "If o10 holds a mutable
     // borrow affecting the data behind p10" (bkfix's K3 hedge, superseded by D78).
     check_review_tip(&svg, "o10>p10@L109:arrow:mutable_die",
-        &["o10's mutable borrow of the data behind p10 ends. The borrow checker kept the data behind p10 borrowed because o10 could refer to it"],
-        &["If o10 holds"]);
+        &["The mutable borrow of the data behind p10 that o10's shared reference relies on ends. The borrow checker kept the data behind p10 borrowed because o10 could refer to it"],
+        &["If o10 holds", "o10's mutable borrow"]);
 }
 
 #[test]
@@ -61458,10 +61458,10 @@ fn issue_1966_tuple_move_reaches_its_mark_before_the_pattern_test() {
     // resource is moved into the temporary tuple"; the move is z's own dot
     // at L2, required above.)
     let drop = drawn_clauses(&svg, "z", "5");
-    let (_, _, tip) = drop.iter().find(|(_, _, tip)| tip.contains("the temporary created by (z, 1) are dropped"))
+    let (_, _, tip) = drop.iter().find(|(_, _, tip)| tip.contains("the temporary created by (z, 1) is dropped"))
         .expect("the tuple's drop is stated on the failed pattern path");
     // D39: retired; not in contract (marks carry no required init fact) (single renderer)
-    assert_review_title(tip, &["At L4: if the pattern doesn't match, the initialized parts remaining in the temporary created by (z, 1) are dropped",
+    assert_review_title(tip, &["At L4: if the pattern doesn't match, the temporary created by (z, 1) is dropped",
         retired("with it z's resource")], &["On this path", "on this path"]);
     check_review_tip(&svg, "c@L4:dot:owner_go_out_of_scope", &["c goes out of scope"], &["temporary created by (z, 1)"]);
     assert!(!moves.iter().chain(&drop).any(|(_, _, tip)| tip.contains("separate timeline path")),
@@ -61471,7 +61471,7 @@ fn issue_1966_tuple_move_reaches_its_mark_before_the_pattern_test() {
     let svg = run_with_local_backend("iflet_tuple_pattern").timeline_panel_string();
     forbid_on(&svg, "a@L6", &["temporary created by (x, y)"]);
     check_review_tip(&svg, "x@L4:dot:move",
-        &["At L6: if the pattern doesn't match, the initialized parts remaining in the temporary created by (x, y) are dropped"], &[]);
+        &["At L6: if the pattern doesn't match, the temporary created by (x, y) is dropped"], &[]);
 }
 
 #[test]
@@ -75205,8 +75205,8 @@ fn s6fix1_class6_individual_regressions() {
     assert!(!tips.iter().any(|t| t.contains("r points into the resource last or next points to")), "{tips:#?}");
 
     let tips = timeline_tooltips(&run_with_local_backend("rv3_write_targets").timeline_panel_string());
-    assert!(tips.iter().any(|t| t.contains("kept points into the value next or slot points to")), "{tips:#?}");
-    assert!(!tips.iter().any(|t| t.contains("or the resource slot points to")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("The value *slot points to is mutably borrowed by kept through *slot")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("kept points into the value next") || t.contains("or the resource slot points to")), "{tips:#?}");
 
     // 7. `ctor_scrutinee_807`: `match (Some(b), n)` does not invent a bogus
     //    `(temporary)` column for constructor `Some(b)` wrapping user local `b`.
@@ -76828,4 +76828,251 @@ fn txfix10b_e7_ref_guard_method_borrows_through_ref() {
     cn2_pin("geometry_1907/rv3_1907_1127_22_arrow_along_leg", "x6@L9:call:pass_by_static_reference",
         &["A shared reference through x6 is passed to len (as self). len may read through it"],
         &[]);
+}
+
+// txfix11 (judge-r45 C004): `arm_binding_value_1327` `r2@L17` must not double-count
+// the whole-deref reborrow `*d2` alongside its underlying borrow `s2`.
+#[test]
+fn txfix11_r45_c004_arm_binding_no_double_deref_reborrow() {
+    cn2_pin("arm_binding_value_1327", "r2@L17:dot:",
+        &["The borrow checker keeps s2 borrowed while r2 is in use."],
+        &["*d2 and s2"]);
+}
+
+// txfix11 (judge-r45 C006): `assign_branch_reborrow_arm_1431` `x@L19` kills the reborrow
+// through `x` as `x` leaves scope while `s`'s underlying borrow continues in `n`;
+// do not append the misleading past-tense "On the Some(x) path, n held this borrow."
+#[test]
+fn txfix11_r45_c006_reborrow_arm_no_past_held() {
+    cn2_pin("assign_branch_reborrow_arm_1431", "x@L19:dot:",
+        &["On the Some(x) path, the mutable reborrow through x ends as x goes out of scope.",
+          "The underlying borrow of s continues in n."],
+        &["n held this borrow"]);
+}
+
+// txfix11 (judge-r45 C085): `rtfix1_rt06_match_or_pattern_move_and_ref` `s@L11`:
+// guard borrow must not say "s refers to s there", and `s.len()` borrows `*s` through `s`
+// across both arms of the or-pattern (`_28 = &_27` in Ok and Err).
+#[test]
+fn txfix11_r45_c085_or_pattern_guard_borrow_through_ref() {
+    cn2_pin("rtfix1_rt06_match_or_pattern_move_and_ref", "s@b3_p0@L11:dot:",
+        &["the resource s points to is immutably borrowed by len through s",
+          "A shared reference through s is passed to len (as self). len may read through it",
+          "s is immutably borrowed while the guard s.len() < 10 runs; s is read-only while the borrow is live"],
+        &["s refers to s there",
+          "s is immutably borrowed by len",
+          "s is passed to len by shared reference"]);
+}
+
+// txfix11 (judge-r45 C021): `dead_loan_write_796` `m@L61-62`: NLL keeps `m` borrowed because
+// `0 => *p += 1` still points `p` at `m`, not because `p`'s single lifetime keeps a repointed
+// reference live (verified with rustc: repointing both arms compiles with `let _x = m;`).
+#[test]
+fn txfix11_r45_c021_dead_loan_write_not_repointed_away() {
+    cn2_pin("dead_loan_write_796", "m@L61-62:line:revoked_privilege",
+        &["On paths where p still points to m, m's value is mutably borrowed by p."],
+        &["p no longer points to m"]);
+}
+
+// txfix11 (judge-r45 C058): `known_bugs/1823_shared_ref_of_mut_siblings` `o9` (`Option<&String>`):
+// `o9` holds a shared reference relying on a mutable borrow of `a9` (via `downgrade`), never a
+// mutable borrow of its own, and the Else-path boundary must not pull If-path `a9`.
+#[test]
+fn txfix11_r45_c058_1823_o9_shared_ref_relies_on_mut_borrow() {
+    cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "o9@L97:dot:",
+        &["o9 is bound to a new Some value."],
+        &["mutably borrows a9"]);
+    cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "a9>o9@L97:arrow:mutable_borrow",
+        &["This branch's value relies on a mutable borrow of a9; it is stored in o9 after the branches join"],
+        &["mutably borrows a9"]);
+    cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "o9@L98:dot:",
+        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; this is the borrow of a9."],
+        &["o9's mutable borrow ends"]);
+    cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "o9>a9@L98:arrow:mutable_die",
+        &["The mutable borrow of a9 that o9's shared reference relies on ends."],
+        &["o9's mutable borrow of a9 ends"]);
+}
+
+// txfix11 (judge-r45 C059): `known_bugs/projected_receiver_loans_1898` `a.0@L20`:
+// `[&a.0[0].0].into_iter()` takes the array by value as `self`; `a.0` is borrowed by a reference
+// in the array, not passed to `into_iter` by shared reference.
+#[test]
+fn txfix11_r45_c059_projected_array_into_iter_not_borrow_by_into_iter() {
+    let svg = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
+    check_review_tip(&svg, "a.0@L20:dot:static_lend",
+        &["a.0's value is immutably borrowed by a reference in an array"],
+        &["immutably borrowed by into_iter"]);
+    assert!(rv_elements(&svg, "a.0@L20:call:").is_empty(),
+        "must not emit pass_by_static_reference call icon for array-by-value into_iter");
+}
+
+// txfix11 (judge-r45 C092): `rv3_issues/1665_branch_downgrade_in_some` `o9` (`Option<&String>`):
+// same shared-ref downgrade & per-arm loan filtering on `o9` at L5/L6.
+#[test]
+fn txfix11_r45_c092_1665_o9_branch_downgrade_in_some() {
+    cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "o9@L5:dot:",
+        &["o9 is bound to a new Some value."],
+        &["mutably borrows a9"]);
+    cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "a9>o9@L5:arrow:mutable_borrow",
+        &["This branch's value relies on a mutable borrow of a9; it is stored in o9 after the branches join"],
+        &["mutably borrows a9"]);
+    cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "o9@L6:dot:",
+        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; this is the borrow of a9."],
+        &["o9's mutable borrow ends"]);
+    cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "o9>a9@L6:arrow:mutable_die",
+        &["The mutable borrow of a9 that o9's shared reference relies on ends."],
+        &["o9's mutable borrow of a9 ends"]);
+}
+
+// txfix11 (judge-hol2 C002): `assign_branch_holder_1455`: `q@L17-19` (before assignment) and
+// `q@L20-41` (after last use) must not say `q` keeps `a` and `b` borrowed; `r@L26` must not say
+// "can only be read through r" when `v` holds the new shared reference.
+#[test]
+fn txfix11_hol2_c002_assign_branch_holder_dead_q_and_read_only_r() {
+    let svg = run_with_local_backend("assign_branch_holder_1455").timeline_panel_string();
+    check_review_tip(&svg, "q@L17-19:line:full_privilege",
+        &["It holds no reference here"],
+        &["The borrow checker keeps a and b borrowed while q is in use"]);
+    check_review_tip(&svg, "q@L20-24:line:full_privilege",
+        &["q holds a copyable value"],
+        &["The borrow checker keeps a and b borrowed while q is in use"]);
+    check_review_tip(&svg, "r@L26:dot:",
+        &["the borrowed data is read-only while the borrow is live"],
+        &["can only be read through r"]);
+}
+
+// txfix11 (judge-hol2 C003): `assign_branch_reborrow_holder_1482`:
+// scope-exit reborrow kills on `r2@L43`/`y@L43` and `r@L82`/`y@L82` must explain that the
+// reborrow ends as the reference leaves scope while the underlying borrow continues, and
+// `t@L95` must name `t.0` rather than claiming `t`'s own value was mutably borrowed.
+#[test]
+fn txfix11_hol2_c003_reborrow_holder_scope_kill_and_tuple_field() {
+    cn2_pin("assign_branch_reborrow_holder_1482", "r2@L43:dot:",
+        &["The mutable reborrow through r2 ends as r2 goes out of scope. The underlying borrow of s2 continues."],
+        &["its holder y doesn't use it again"]);
+    cn2_pin("assign_branch_reborrow_holder_1482", "y@b4_p0@L43:dot:",
+        &["r2 goes out of scope here, so y's mutable reborrow through r2 ends; y still holds the underlying borrow of s2."],
+        &["y's mutable borrow ends; this is the borrow of the data behind r2"]);
+    cn2_pin("assign_branch_reborrow_holder_1482", "r@b6_p1@L82:dot:",
+        &["The mutable reborrow through r ends as r goes out of scope. The underlying borrow of b continues."],
+        &["its holder y doesn't use it again"]);
+    cn2_pin("assign_branch_reborrow_holder_1482", "y@b6_p1@L82:dot:",
+        &["r goes out of scope here, so y's mutable reborrow through r ends; y still holds the underlying borrow of b."],
+        &["y's mutable borrow ends; this is the borrow of the data behind r"]);
+    cn2_pin("assign_branch_reborrow_holder_1482", "t@L95:dot:",
+        &["push no longer borrows the resource t.0 points to."],
+        &["t's value is no longer mutably borrowed"]);
+}
+
+// txfix11 (judge-hol2 C004): `borrow_struct_moved_holder`:
+// `hold@L42` ends `push`'s borrow of `*hold.r` (not `hold`'s own value), and `p@L84` must not
+// claim the borrow ended after `hold`'s last use at L83 when `other`'s lifetime kept it until L84.
+#[test]
+fn txfix11_hol2_c004_borrow_struct_field_reborrow_and_region_end() {
+    cn2_pin("borrow_struct_moved_holder", "hold@b17_p2@L42:dot:",
+        &["push no longer borrows the resource hold.r points to."],
+        &["hold's value is no longer mutably borrowed"]);
+    cn2_pin("borrow_struct_moved_holder", "p@L84:dot:",
+        &["The borrow checker kept it borrowed until other's last use",
+          "hold held this borrow."],
+        &["The borrow ended after hold's last use at L83"]);
+}
+
+// txfix11 (judge-hol2 C008): `cond_holder_local_ref_1475`: immutable pattern binding `x`
+// cannot be reassigned (rustc E0384), so do not say "x itself can be given a new reference".
+#[test]
+fn txfix11_hol2_c008_cond_holder_immutable_binding_not_repointable() {
+    cn2_pin("cond_holder_local_ref_1475", "x@b3_p0@L18:dot:",
+        &["x can't be used while the borrow is live."],
+        &["x itself can be given a new reference"]);
+    cn2_pin("cond_holder_local_ref_1475", "x@b3_p0@L30:dot:",
+        &["x can't be used while the borrow is live."],
+        &["x itself can be given a new reference"]);
+}
+
+// txfix11 (judge-hol2 C018): `early_return_field_1141::either` `e@L46`: on normal completion
+// neither `e.name` nor `e.bio` was moved out, so `e`'s full resource is dropped (no partial drop).
+#[test]
+fn txfix11_hol2_c018_early_return_field_normal_scope_full_drop() {
+    cn2_pin("early_return_field_1141", "e@L46:dot:owner_go_out_of_scope",
+        &["On normal completion of this scope: e goes out of scope. Its resource is dropped."],
+        &["Exactly one of e.name and e.bio still has a value"]);
+}
+
+// txfix11 (judge-hol2 C028): `loop_break_value_receivers` `z@L20`: `take(loop { ... break z; })`
+// moves `z` into the loop result and then calls `take` on this path, so never say `take()`
+// "doesn't start on this path".
+#[test]
+fn txfix11_hol2_c028_loop_break_value_reaches_call() {
+    cn2_pin("loop_break_value_receivers", "z@L20:dot:",
+        &["its value was moved to take at L20."],
+        &["which doesn't start on this path"]);
+}
+
+// txfix11 (judge-hol2 C030): `mut_ref_to_ref_write_end_904` L36: `q: &mut &String` borrows `z`
+// (outer region), not `c` or `v` (which live in `z`'s inner referent region); `q@L36` must not
+// end shared borrows of `c`/`v` or draw `q>c`/`q>v` release arrows.
+#[test]
+fn txfix11_hol2_c030_mut_ref_to_ref_write_end_no_q_holds_c_or_v() {
+    let svg = run_with_local_backend("mut_ref_to_ref_write_end_904").timeline_panel_string();
+    check_review_tip(&svg, "q@L36:dot:",
+        &["q's mutable borrow ends; this is the borrow of z."],
+        &["q's immutable borrow ends; this is the borrow of c",
+          "q's immutable borrow ends; this is the borrow of v"]);
+    check_review_tip(&svg, "c@L36:dot:",
+        &["c's resource is no longer immutably borrowed."],
+        &["q uses this borrow for the last time here"]);
+    check_review_tip(&svg, "v@L36:dot:",
+        &["v's resource is no longer immutably borrowed."],
+        &["q uses this borrow for the last time here"]);
+    assert!(rv_elements_by_id(&svg, "q>c@L36:arrow:").is_empty(), "must not draw q>c release arrow");
+    assert!(rv_elements_by_id(&svg, "q>v@L36:arrow:").is_empty(), "must not draw q>v release arrow");
+}
+
+// txfix11 (judge-hol2 C033): `ref_swap_keeps_borrow` `q@L18`: `q` was repointed to `t` at L17
+// after `p = q` at L16, so at L18 `p` stops borrowing the resource `q` *previously* pointed to.
+#[test]
+fn txfix11_hol2_c033_ref_swap_previously_pointed_to() {
+    cn2_pin("ref_swap_keeps_borrow", "q@L18:dot:",
+        &["p no longer borrows the resource q previously pointed to."],
+        &["p no longer borrows the resource q points to."]);
+}
+
+// txfix11 (judge-hol2 C041): `rv3_write_targets` `slot@L36` and `next@L38`:
+// `slot` can still be overwritten (`*slot = next` at L37) while `kept = &mut **slot` is live,
+// and `*kept += 1` at L38 writes `**slot` (caller's old value), never `next`.
+#[test]
+fn txfix11_hol2_c041_write_targets_kept_does_not_write_next() {
+    let svg = run_with_local_backend("rv3_write_targets").timeline_panel_string();
+    check_review_tip(&svg, "slot@L36:dot:mutable_lend",
+        &["the original referent can't be accessed through slot while the borrow is live"],
+        &["slot can't be used while the borrow is live"]);
+    assert!(rv_elements_by_id(&svg, "next@L38:dot:write_through_ref").is_empty(),
+        "must not claim `*kept += 1` modifies `next`");
+}
+
+// txfix11 (judge-hol2 C044): `shapes/str8_loop_repoint_bottom_read_top` `r@L26` and `r@L29`:
+// the `if` arm re-borrows `*r` at L28 (`w = first(r)`) before reaching the join at L29, so the
+// join does not make `r` "borrowed again" on that path.
+#[test]
+fn txfix11_hol2_c044_str8_no_spurious_rejoin_after_arm_reborrow() {
+    cn2_pin("shapes/str8_loop_repoint_bottom_read_top", "r@b6_p1@L26:dot:",
+        &["The borrow ended after w's last use at L25 on this path."],
+        &["stops restricting r only until the paths join"]);
+    cn2_pin("shapes/str8_loop_repoint_bottom_read_top", "r@b6_p1@L29:dot:",
+        &["On every path that reaches this point, r holds a mutable reference."],
+        &["Where the paths join here, r is borrowed again"]);
+}
+
+// txfix11 (judge-hol2 C048): `temporary_let_else_update_matched_field` L69 and L73:
+// on the failing `let ... else` path, the scrutinee temporary is dropped before the `else` block
+// runs (not "at the end of this statement"), and at L73 `make_o()` was not partially moved.
+#[test]
+fn txfix11_hol2_c048_let_else_temp_drop_before_else_and_whole() {
+    cn2_pin("temporary_let_else_update_matched_field", "(temporary)@L69:dot:",
+        &["is dropped before the `else` block runs (on this control-flow path)."],
+        &["is dropped at the end of this statement (on this control-flow path)."]);
+    cn2_pin("temporary_let_else_update_matched_field", "(temporary_3)@L73:dot:",
+        &["is dropped before the `else` block runs (on this control-flow path)."],
+        &["is dropped at the end of this statement, with what is left of its value (the parts not moved out) (on this control-flow path)."]);
 }
