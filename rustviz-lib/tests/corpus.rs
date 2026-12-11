@@ -32748,6 +32748,52 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["This segment leads into the Some(n) branch. The resource cur points to is mutably borrowed through cur. Until the borrow ends, the reference in cur can't be read, moved, or used to access the resource. A mutable binding can still be assigned a new reference if the binding itself is unborrowed. cur holds a mutable reference"],
         must_not_contain: &["branch. the resource"],
     },
+    // txp1 class 1 (OWN.C2): a partly moved holder's stroke names the part
+    // that left, where it went and what it referred to, by the MIR move
+    // `x = move ((k2 as Some).0)` at L8 (bb: switchInt on k2's
+    // discriminant; only the Some edge moves), never only "Part of k2".
+    TooltipExpect {
+        name: "one_line_join_below_1392",
+        must_contain: &["At L8, the Some payload of k2 (a reference to s) may have been moved to x"],
+        must_not_contain: &["=Part of k2 may have been moved out, so k2 can't be used as a whole"],
+    },
+    // txp1 class 2 (OWN.C3): the entry into the let-chain's then-branch says
+    // why s may hold nothing: the chain's block `{ if a > 2 { take(s); } … }`
+    // moves s on some paths (E0382 on a use of s there), never only that
+    // the borrow checker can't prove it.
+    TooltipExpect {
+        name: "edition2024/chain_block_if_1287",
+        must_contain: &["This segment leads into the if branch. s may have been moved out, so it can't be used here"],
+        must_not_contain: &["This segment leads into the if branch. The borrow checker can't prove that s holds a value here"],
+    },
+    // txp1 class 3 (OWN.C4): the slant into the `if let` arm states the
+    // loan y's value carries there (`y = { let r3 = &mut c; Some(r3) }` at
+    // L44: c), and the partly moved stroke names the moved payload's
+    // referent at that row only, never the earlier value's `w`.
+    TooltipExpect {
+        name: "assign_block_reborrow_1486",
+        must_contain: &[
+            "This segment leads into the if let branch. y holds a value. The borrow checker keeps c borrowed while y is in use",
+            "At L45, the Some payload of y (a reference to c (reborrowed through *r3)) was moved to q",
+        ],
+        must_not_contain: &["=This segment leads into the if let branch. y holds a value", "or w)"],
+    },
+    // txp1 class 4 (PART.F1): `take(*b)` moves the Box's contents, not b's
+    // resource; the Box stays in b (the clause before says so).
+    TooltipExpect {
+        name: "box_plain_contents_scope_end_929",
+        must_contain: &["*b's value is moved to take"],
+        must_not_contain: &["b's resource is moved."],
+    },
+    // txp1 item 8: on the `break` path out of `while let Some(_) =
+    // Some(make())` the scrutinee temporary is dropped before the jump (MIR:
+    // `bb19: drop(_14) -> bb22`, bb22 the loop's exit), so its L25 dot never
+    // says it still holds its resource.
+    TooltipExpect {
+        name: "temporary_drop_if_while_for",
+        must_contain: &["If the loop ends through the `break` at L25, (temporary 4), the temporary created by Some(make()), is dropped here"],
+        must_not_contain: &["(temporary 4) still holds its resource"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -42244,7 +42290,10 @@ fn owner_titles_explain_cell_qualifiers() {
     assert_owner_title("downgrade_through_call_1510", "s", 25, 26, None, "s's resource is mutably borrowed", "by r2");
     // `[Some(a), _]` moves opts[0]'s payload, not opts[0]; when only an
     // `if let` matched, it may have been.
-    assert_owner_title("slice_elem_moves_1285", "opts", 21, 22, None, "Part of opts may have been moved out", "opts[0]");
+    // (txp1: the stroke now names that payload, "the Some payload of opts[0]
+    // may have been moved to a" (MIR `a = move ((opts[0] as Some).0)`), so
+    // the forbidden text is the element's own move, not its name.)
+    assert_owner_title("slice_elem_moves_1285", "opts", 21, 22, None, "Part of opts may have been moved out", "opts[0] may have been moved out");
     // `(Some(x), _) | (_, Some(x))` moves at most one payload.
     // D39: F (left failing): single's if-let lane says "t is partially
     // moved: part of t.1 was moved out … t still owns t.0", but with t =
@@ -68630,7 +68679,10 @@ fn single_fx5_prose_is_never_in_code_font() {
                 let close = rest[open..].find('»').map_or(rest.len(), |c| open + c);
                 let span = &rest[open + '«'.len_utf8()..close];
                 seen = true;
-                for lead in ["the ", "a ", "an ", "field ", "element ", "each "] {
+                // (txp1: an operator expression as written, `a + 1`, is code,
+                // whatever its first operand is called.)
+                let expression = [" + ", " - ", " * ", " / ", " % "].iter().any(|op| span.contains(op));
+                for lead in ["the ", "a ", "an ", "field ", "element ", "each "].into_iter().filter(|_| !expression) {
                     assert!(!span.starts_with(lead), "{fixture}: {id}: prose in code font: «{span}» in {tip}");
                 }
                 for word in [" of ", " by ", " to ", " from ", " over ", " payload "] {

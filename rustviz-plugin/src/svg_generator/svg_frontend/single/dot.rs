@@ -592,7 +592,14 @@ impl<'a> Ctx<'a> {
                 // (A loop's head: the path where its condition is false.)
                 let head = b.looped.is_some_and(|lp| lp.head == b.row);
                 let what = if self.rap.is_ref() { "reference" } else { res };
+                // (txp1 item 8: a place this row drops on the same path, a
+                // `while let` scrutinee temporary dropped as the `break` leaves
+                // the loop (MIR drops it before the jump), holds nothing on
+                // that path: its drop clause says so, no "still holds".)
+                let dropped_here = self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg
+                    && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::TempDrop)));
                 let holds = match before.map(|p| (p.init, p.partial)) {
+                    _ if dropped_here => String::new(),
                     Some(("maybe", _)) => format!("{n} may hold its {what}"),
                     Some((_, true)) | Some(("partly", _)) => format!("{n} still holds what is left of its {what}"),
                     _ => format!("{n} still holds its {what}"),
@@ -603,15 +610,18 @@ impl<'a> Ctx<'a> {
                 // (G6: no later row is named; the jump's stroke shows where.)
                 let _ = to;
                 let target = if b.looped.is_some() || matches!(self.body.exits.get(&b.row).map(Vec::as_slice), Some([Exit::BreakLoop])) { "where the loop ends" } else { "where the block ends" };
-                let line = if head { format!("On the path that leaves the loop at its head, {holds}: that path skips the loop's body and goes on where the loop ends") }
+                let line = if holds.is_empty() { String::new() }
+                    else if head { format!("On the path that leaves the loop at its head, {holds}: that path skips the loop's body and goes on where the loop ends") }
                     else if prefixed { format!("{holds}: that path skips the code below and goes on {target}") }
                     else { format!("{}, {holds}: that path skips the code below and goes on {target}", cond.text) };
                 metas.resize(lines.len(), LineMeta::default());
                 let meta = if !head && !prefixed && cond.loop_exit.is_some() {
                     LineMeta { loop_exit: cond.loop_exit, exit_core: Some(line.clone()), ..Default::default() }
                 } else { LineMeta::default() };
-                lines.push(line);
-                metas.push(meta);
+                if !line.is_empty() {
+                    lines.push(line);
+                    metas.push(meta);
+                }
             }
             "loop_exit" => if let Some(lp) = b.looped {
                 events.push("loop_exit_kept");
@@ -1757,6 +1767,16 @@ impl<'a> Ctx<'a> {
                         _ if self.consumer_phrase(b, Fx::Move).is_some() => {
                             let into = self.consumer_phrase(b, Fx::Move).unwrap().to_html();
                             if self.rap.is_ref() { format!("{n}'s {reference} is moved into {into} {}", pointee()) } else { format!("{n}'s {res} is moved into {into}") }
+                        }
+                        // (txp1 class 4: a Box's contents moved out, `take(*b)`:
+                        // what moves is `*b`, never b's resource, which the
+                        // clause above says stays in b, PART.F1.)
+                        _ if !self.rap.is_ref() && projected_move && self.table.is_box(self.body.function, self.column_key().places) => {
+                            let contents = styled_name_html(&format!("*{name}"));
+                            match to.as_deref().filter(|t| !t.starts_with('<')) {
+                                Some(t) => format!("{contents}'s value is moved to {}", styled_name_html(t)),
+                                None => format!("{contents}'s value is moved out"),
+                            }
                         }
                         _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                     });

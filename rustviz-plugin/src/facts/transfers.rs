@@ -378,6 +378,37 @@ impl<'tcx> Labels<'_, 'tcx> {
         result
     }
 
+    /// txp1 item 6: an operator's result handed on whole (`_0 = Ok(move
+    /// _k)` with `_k = Mul(copy n, 2)`): "the value computed from `n * 2`",
+    /// its proof's source the first operand that is a displayed binding.
+    fn computed(&self, op: &Operand<'tcx>, at: Location, destination: &PlacePhrase) -> Option<LabelledPart<'tcx>> {
+        let p = op.place()?;
+        let made = match self.flow.flow.value(p, at, crate::facts::flow::Stop::At(&self.stop)).definite()?.origin {
+            crate::facts::flow::Origin::New { at: made, what: "operator" } => made,
+            _ => return None,
+        };
+        let StatementKind::Assign(a) = &self.body[made.block].statements.get(made.statement_index)?.kind else { return None };
+        let operands: Vec<&Operand<'tcx>> = match &a.1 {
+            Rvalue::BinaryOp(_, ops) => vec![&ops.0, &ops.1],
+            Rvalue::UnaryOp(_, o) => vec![o],
+            _ => return None,
+        };
+        let span = self.body.source_info(made).span;
+        if span.from_expansion() { return None; }
+        let text = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        // (Each operand as flow traces it: `copy _12` is a copy of n.)
+        let read = operands.iter().filter_map(|o| o.place()).find_map(|p| {
+            if self.facts.bindings.locals.contains_key(&p.local) { return Some(p); }
+            match self.flow.flow.value(p, made, crate::facts::flow::Stop::At(&self.stop)).definite().map(|v| &v.origin) {
+                Some(crate::facts::flow::Origin::Place(q)) if self.facts.bindings.locals.contains_key(&q.local) => Some(*q),
+                _ => None,
+            }
+        })?;
+        let mut proof = self.proof(op, at);
+        proof.source = Some(PlaceId::new(self.tcx, read));
+        Some((PlacePhrase::plain("the value computed from ").with_code(text), destination.clone(), op.ty(self.body, self.tcx), proof))
+    }
+
     /// A newly constructed aggregate's parts, at their component paths.
     fn built(&self, value: &crate::facts::flow::Traced<'tcx>, destination: &PlacePhrase, seen: &mut BTreeSet<Location>) -> Vec<LabelledPart<'tcx>> {
         let crate::facts::flow::Origin::New { at: built, what: "aggregate" } = value.origin else { return Vec::new() };
@@ -1078,6 +1109,25 @@ fn collect_store_receipts<'a, 'tcx>(
                 }
                 None => labels.aggregate(at, &root, &mut BTreeSet::new()),
             };
+            // (txp1 item 6: the returned value, or an operand of it, an
+            // operator's result, `Ok(n * 2)`: "the value computed from
+            // `n * 2`", homed on the binding it reads.)
+            if returned {
+                match (op, &a.1) {
+                    (Some(op), _) if parts.is_empty() => parts.extend(labels.computed(op, at, &root)),
+                    (None, Rvalue::Aggregate(kind, ops)) => for (i, op) in ops.iter().enumerate() {
+                        if parts.iter().any(|(_, _, _, proof)| proof.operand == Some(i)) { continue; }
+                        let Some(component) = labels.aggregate_part(kind, i) else { continue };
+                        let comp = place_wording::component_phrase(root.clone(), std::slice::from_ref(&component));
+                        if let Some((src, dst, ty, mut proof)) = labels.computed(op, at, &comp) {
+                            proof.operand = Some(i);
+                            proof.destination_component.insert(0, component);
+                            parts.push((src, dst, ty, proof));
+                        }
+                    },
+                    _ => {}
+                }
+            }
             for (_, part, _, _) in &mut parts { if returned && *part == root { part.clone_from(&destination); } }
             if let Rvalue::Cast(_, _, ty) = &a.1 {
                 for (source, _, source_ty, _) in &mut parts {

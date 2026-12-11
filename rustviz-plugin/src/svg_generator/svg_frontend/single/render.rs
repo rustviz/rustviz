@@ -2255,6 +2255,7 @@ fn emit_lane_span_segments(
                             let held = if out.partial && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell) {
                                 crate::svg_generator::hover_messages::state_unnamed_part(rap.name(), true)
                             } else { fallback_permission_title(rap, &out) };
+                            let held = explain_vague(body, &vd.state_table, place, rap, lane, p, q, &out, held);
                             with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, &out, crate::svg_generator::svg_frontend::statement::then_sentence(&path, &held))
                         }
                     },
@@ -2418,7 +2419,8 @@ fn draw_column_entry_and_exit_slants(
                     };
                 }
                 let path = match arm_entry {
-                    Some(state) => crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, state)),
+                    Some(state) => crate::svg_generator::svg_frontend::statement::then_sentence(&path,
+                        &explain_vague(body, &vd.state_table, place, rap, lane, *row, *row, state, fallback_permission_title(rap, state))),
                     None => path,
                 };
                 // (The cell after the fork row alone, as the slant's own.)

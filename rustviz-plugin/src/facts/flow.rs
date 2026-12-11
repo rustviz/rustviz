@@ -936,6 +936,11 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     None => Provenance::unknown(Unknown::Projection(at)),
                 }
             }
+            // (txp1 item 6: the result of an overflow-checked operator, `n * 2`
+            // in a debug build: field 0 of its `(value, overflowed)` pair.)
+            Rvalue::BinaryOp(op, _) if matches!(op, rustc_middle::mir::BinOp::AddWithOverflow | rustc_middle::mir::BinOp::SubWithOverflow
+                    | rustc_middle::mir::BinOp::MulWithOverflow)
+                && matches!(rest, [ProjectionElem::Field(f, _)] if f.index() == 0) => traced(Origin::New { at, what: "operator" }),
             rv if rest.is_empty() => traced(Origin::New { at, what: match rv {
                 Rvalue::Cast(..) => "cast",
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) => "operator",
