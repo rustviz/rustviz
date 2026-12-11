@@ -619,6 +619,12 @@ struct Seg {
     /// A D15 jump (`data-rv-jump`): the path that runs, drawn beside rows
     /// that never run, which it skips; its first line (the row it leaves).
     jump: Option<u32>,
+    /// The lane's branch path (`data-rv-leg`: `16.0`, `24.1/38.0`; empty
+    /// on the column's own line).
+    leg: String,
+    /// An exit stub (`data-rv-exit-stub`, geo7a2): the path that leaves
+    /// there, drawn beside the rows the arm's code runs on, with no hover.
+    stub: bool,
 }
 
 struct Drawing {
@@ -706,7 +712,8 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                 });
                 let jump = n.ancestors().find(|g| g.attribute("data-rv-jump") == Some("true"))
                     .and_then(|g| g.ancestors().find_map(|a| a.attribute("data-rv-line")?.parse().ok()));
-                d.segs.push(Seg { hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump });
+                d.segs.push(Seg { hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
+                    stub: n.descendants().any(|c| c.attribute("data-rv-exit-stub") == Some("true")) });
             }
             "header" => {
                 d.header_x.entry(hash.clone()).or_insert(num(n, "x"));
@@ -796,6 +803,8 @@ const VALUE_EVENTS: &[&str] = &[
 const HOLDS_REF: &[&str] = &["holds an immutable reference", "holds a mutable reference"];
 /// What a struct's line says once a field was moved out of it.
 const PARTLY_MOVED: &[&str] = &["is partially moved", "can't be used as a whole", "part of it may have been moved out", "a move of part of it on an unreachable path"];
+/// A moved column's last dot saying every field was moved out (bk1 W6).
+const ALL_FIELDS_MOVED: &[&str] = &["nor any of its fields can be used", "nothing is left in"];
 const MAYBE_MOVED: &[&str] = &["moved in at least one branch", "may have been moved", "moved out in at least one branch"];
 const IMAGINARY_MOVE: &str = "considers a move on an unreachable path";
 
@@ -842,9 +851,27 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
             if d.segs.iter().any(|s| &s.hash == hash && s.imaginary.is_some_and(|e| p.else_arms.contains(&e))) {
                 continue;
             }
+            // chk1: when the last dot doesn't say which arm the point is on,
+            // the lanes do. On a row inside an arm, only the lane of the
+            // arm whose code that row is drawn in its state; every other
+            // arm's lane is the gray inactive stroke, or an exit stub (the
+            // path leaving, drawn beside). So when the other lanes crossing
+            // the gap are one branch path (`data-rv-leg`, each an ancestor
+            // of the deepest), the point is on it.
+            let mut by_leg: Option<String> = None;
             if forked && !path_known {
-                *skips.entry("arm leg: the point's path isn't known").or_default() += 1;
-                continue;
+                let active: BTreeSet<&str> = d.segs.iter()
+                    .filter(|s| &s.hash == hash && s.imaginary.is_none() && !s.stub && !s.state.ends_with("_gray")
+                        && crossing(s, y).is_some() && !s.jump.is_some_and(|first| p.line > first))
+                    .map(|s| s.leg.as_str()).collect();
+                let deepest = active.iter().copied().max_by_key(|l| l.split('/').count());
+                match deepest {
+                    Some(dl) if !dl.is_empty() && active.iter().all(|l| leg_within(l, dl)) => by_leg = Some(dl.to_owned()),
+                    _ => {
+                        *skips.entry("arm leg: the point's path isn't known").or_default() += 1;
+                        continue;
+                    }
+                }
             }
             let segs: Vec<&Seg> = d.segs.iter()
                 .filter(|s| &s.hash == hash)
@@ -857,6 +884,8 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                     // runs, and where it comes back the borrow checker's
                     // merged state is the join's mark's to state.)
                     (Some(_), _) if s.jump.is_some_and(|first| p.line > first) => false,
+                    // (chk1: another arm's lane, by its branch path.)
+                    (Some(_), _) if by_leg.as_deref().is_some_and(|dl| s.stub || (!s.state.ends_with("_gray") && !leg_within(&s.leg, dl))) => false,
                     (Some(x), Some(l)) if path_known => (x - l.x).abs() < 3.0,
                     _ => true,
                 })
@@ -1020,6 +1049,12 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
     }
     out.extend(imaginary_claims(pts, d, skips));
     out
+}
+
+/// `leg` is the branch path `of` or one of its ancestors (`24.1` within
+/// `24.1/38.0`).
+fn leg_within(leg: &str, of: &str) -> bool {
+    !leg.is_empty() && (leg == of || of.strip_prefix(leg).is_some_and(|rest| rest.starts_with('/')))
 }
 
 fn imaginary_claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
@@ -1374,7 +1409,26 @@ pub struct Stats {
     pub violations: usize,
     pub in_loop_violations: usize,
     pub skips: Skips,
+    /// chk1: claims that pass by a named drawing convention
+    /// (`ORACLE_CONVENTIONS`), by name.
+    pub conventions: Skips,
 }
+
+/// chk1 (coordinator decision 12-11): drawn states rustc's diagnostic
+/// can't tell from the drawing's own, accepted as conventions. Both are
+/// claims that the place can't be used as a whole, which rustc confirms;
+/// they differ only in how much of it the drawing says is gone.
+pub const ORACLE_CONVENTIONS: &[(&str, &str)] = &[
+    ("partly moved, rustc agrees",
+     "drawn partially moved where rustc reports a partial move (\"borrow of partially moved value\"): rustc's \
+      message is the same whether the part moved on every path or on some, so a definite partial claim was \
+      left undecided; the claim that matters, the place can't be used as a whole, is confirmed. A Box whose \
+      contents moved is drawn this way too (rustc: \"moves out of a deref\"): the Box itself wasn't moved, and its \
+      allocation is still freed at its scope end"),
+    ("every field moved",
+     "drawn with no line (moved) after every field was moved out (\"neither p nor any of its fields can be used\"), \
+      where rustc calls the value partially moved: nothing usable and nothing to drop is left (bk1 W6)"),
+];
 
 impl Stats {
     pub fn add(&mut self, o: &Stats) {
@@ -1385,6 +1439,9 @@ impl Stats {
         self.in_loop_violations += o.in_loop_violations;
         for (k, v) in &o.skips {
             *self.skips.entry(k).or_default() += v;
+        }
+        for (k, v) in &o.conventions {
+            *self.conventions.entry(k).or_default() += v;
         }
     }
 }
@@ -1647,6 +1704,7 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
         let said = |e: &(String, String)| format!("rustc: error[{}]: {}", e.0, e.1);
         let none = format!("rustc reports no borrow conflict or move for `{}`", probe);
         // Ok(()) right, Err(Some(..)) wrong, Err(None) inconclusive.
+        let mut convention: Option<&'static str> = None;
         let v: Result<(), Option<(&'static str, String)>> = match (c.drawn, p.mutable) {
             (Drawn::Usable, _) => match conflict.or(novalue) {
                 Some(e) => Err(Some(("oracle-usable", said(&e)))),
@@ -1685,6 +1743,16 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
                 let partly = c.drawn == Drawn::PartlyMoved;
                 match (&e0382, &e0381) {
                     (Some(e), _) if maybe && partly_msg(&e.1, &c.var) == partly => Ok(()),
+                    // (chk1: the conventions, drawings only.)
+                    (Some(e), _) if !c.strict && partly && partly_msg(&e.1, &c.var) => {
+                        convention = Some(ORACLE_CONVENTIONS[0].0);
+                        Ok(())
+                    }
+                    (Some(e), _) if !c.strict && !partly && !maybe && partly_msg(&e.1, &c.var)
+                        && ALL_FIELDS_MOVED.iter().any(|m| c.tip.contains(m)) => {
+                        convention = Some(ORACLE_CONVENTIONS[1].0);
+                        Ok(())
+                    }
                     // A fact: a whole move rustc calls partial is wrong; a
                     // maybe-moved place rustc only calls never assigned on
                     // some path is wrong.
@@ -1721,7 +1789,12 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
             _ => "oracle-moved",
         };
         match v {
-            Ok(()) => passed.push((c.line, c.var.clone(), check_of)),
+            Ok(()) => {
+                if let Some(name) = convention {
+                    *st.conventions.entry(name).or_default() += 1;
+                }
+                passed.push((c.line, c.var.clone(), check_of))
+            }
             Err(Some(w)) => {
                 wrong.entry(p.claim).or_insert(w);
             }
@@ -1903,6 +1976,13 @@ fn list_problems<'a>(entries: impl Iterator<Item = (&'a str, &'a str, u32, &'a s
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    /// chk1: a lane's branch path and its ancestors.
+    #[test]
+    fn leg_paths_nest() {
+        assert!(leg_within("24.1", "24.1/38.0") && leg_within("24.1/38.0", "24.1/38.0"));
+        assert!(!leg_within("24.0", "24.1/38.0") && !leg_within("24.1/3", "24.1/38.0") && !leg_within("", "24.1"));
+    }
 
     /// chk1: a listed entry is gone when its place passed at that line under
     /// any check (the drawing changed kind), and untested when it neither

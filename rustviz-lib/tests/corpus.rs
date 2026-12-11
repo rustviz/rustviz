@@ -40455,9 +40455,15 @@ fn corpus_oracle_holds() {
     failed.sort();
     if env::var("RV_ORACLE_VERBOSE").is_ok_and(|v| !v.is_empty()) {
         // Every violation, listed or not: snippet, check, line, column, text.
-        for (snippet, (vs, _)) in &checked {
+        // (chk1: `RV_ORACLE_VERBOSE=2` also lists every claim that passed.)
+        for (snippet, (vs, passed)) in &checked {
             for v in vs {
                 eprintln!("ALL\t{snippet}\t{}\t{}\t{}\t{}", v.check, v.line, v.var, v.text);
+            }
+            if env::var("RV_ORACLE_VERBOSE").is_ok_and(|v| v == "2") {
+                for (line, var, check) in passed {
+                    eprintln!("PASS\t{snippet}\t{check}\t{line}\t{var}");
+                }
             }
         }
     }
@@ -40467,6 +40473,7 @@ fn corpus_oracle_holds() {
         total.programs, total.claims, total.tested, total.violations, total.in_loop_violations,
         untested_listed(&checked).len(), total.skips
     );
+    eprintln!("oracle: claims passed by a named convention (ORACLE_CONVENTIONS): {:?}", total.conventions);
     let untested = untested_listed(&checked);
     assert!(untested.is_empty(),
         "KNOWN_ORACLE_FAILURES / ORACLE_EXEMPT entries that weren't tested this run: the drawing makes no claim \
