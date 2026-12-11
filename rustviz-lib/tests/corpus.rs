@@ -39303,7 +39303,14 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // listed; a class below its count fails as stale.)
 // (chk1 item 3: end 56 -> 54, two ends held only by a `for` loop's
 // iterator are the `end_held_by_iterator` convention.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 48), ("copy", 8), ("end", 54)];
+// (txp2: end 54 -> 19, a call's or an indexing's own borrow of what a Box
+// or a reference holds, `println!("{}", b.age)`, `r.len()`, `v[0]` in `fn
+// first(v: &Vec<&String>)`, is stated on that column's mark when the call
+// returns; borrow 48 -> 44, the `effect_call_mark` rule (common/contract.rs)
+// reads the argument's call icon, "push's signature lets it store this
+// reference in muts"; copy 8 -> 6, `(*first, *second)` says "into a
+// tuple". night2/codexfix-cx-rv3-txp2.md.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 44), ("copy", 6), ("end", 19)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
