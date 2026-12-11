@@ -1777,3 +1777,98 @@ fn lfh_places_are_compared_as_places_not_spellings() {
     let r = vec!["(*r)".to_owned()];
     assert_eq!(claims("borrow_ends", &r, "*r's shared borrow ends").is_some(), claims("borrow_ends", &r, "(*r)'s shared borrow ends").is_some());
 }
+
+// ─── chk1: named conventions ─────────────────────────────────────────
+
+/// chk1 (coordinator decision 12-11): requirements the contract makes that
+/// the drawing meets in another true way, or can't meet with a name a
+/// student knows. A missing fact (or forbidden claim) one of these explains
+/// is counted under its name (`convention:<name>` in the record's info),
+/// not as missing. Each was judged on orc0's classes plus five more examples
+/// per class (night2/codexfix-cx-rv3-chk1.md).
+pub const CONTRACT_CONVENTIONS: &[(&str, &str)] = &[
+    ("row_target", "REF.R2: a reference's stroke names the place it refers to on its rows (`o is a shared reference to c`, before `*w = &d` re-points it), not every lender its region could hold: wording follows what runs"),
+    ("internal_name", "a holder or lender that is a compiler temporary or a `for` loop's iterator has no name a student knows; the text names the variable that uses the loan"),
+    ("release_names_variable", "REL.R2: a lender's release names the variable that held the loan (`r held this borrow`), not the call that made it (`last_mut`)"),
+    ("holder_end_names_owner", "REL.H1: a holder's end names the owner whose data the loan is of (`this is the borrow of c`), not the reference it reborrowed through"),
+    ("arg_not_a_place", "the requirement's argument isn't a place (`f)`, `(outer`, `(|| String::new())`: a callee's text cut at a parenthesis), so no text can name it"),
+    ("reassign_stated_on_trunk_dot", "REASSIGN.R1 on an exit's mark of `s = f()?`: the mark says what happens on the exit path; the new value is stated on the row's other dot, where the assignment runs"),
+    ("drop_in_unmodelled_fn", "CENSUS.DROP in a function the drawing doesn't model (`// rustviz: hide`, an async fn's body, #135): no mark exists to state it"),
+    ("move_in_source_is_call_result", "MOVEIN.R2: the moved-in value's source is named as the value a call returned (`the Some payload of the value returned by next`), not the call's receiver"),
+    ("lender_names_region_user", "OWN.C1: a lender's stroke names the variable that keeps it borrowed (`stays borrowed while q is in use`), not the holder that first took the loan"),
+    ("unreachable_brace", "DROP.R2 on a loop body's closing brace that no path reaches: its dot says so, and the drops happen at the exits"),
+    ("end_held_by_iterator", "CENSUS.TRANSFER: a borrow end whose only unnamed role is the `for` loop's iterator holding it"),
+];
+
+/// chk1: forbidden claims judged true, one by one: (fixture, rule, column, why).
+pub const CONTRACT_TRUE_TEXT: &[(&str, &str, &str, &str)] = &[
+    ("copy_field_assign", "REASSIGN.F1", "b", "`b.f = 1.5` writes a field of the union b, which replaces b's value: `b is assigned a new value` is true"),
+    ("rv3_issues/1735_deref_deref_write", "REASSIGN.F1", "b", "`**b = String::new()`: the value at **b is replaced; the text says the Box at *b itself is not"),
+    ("or_pattern_join_review", "PART.F1", "t.1", "on the (false, y, (x, _)) path t.1 itself is moved whole to y; the clause is scoped to that path"),
+    ("or_pattern_join_review", "PART.F1", "t.2", "on the (true, (x, _), y) path t.2 itself is moved whole to y; the clause is scoped to that path"),
+    ("arm_binding_value_1327", "STATIC.F1", "r5", "`r5 can refer to \"d\" or data within s5` names the literal as a possible referent, not as a lender or a loan"),
+];
+
+/// The `CONTRACT_CONVENTIONS` rule that explains one missing fact.
+fn missing_convention(j: &Judged, m: &(String, String, String, Vec<String>)) -> Option<&'static str> {
+    let (rule, fact, args) = (m.0.as_str(), m.2.as_str(), &m.3);
+    let says = |w: &[&str]| w.iter().any(|w| j.text.contains(w));
+    let internal = args.iter().any(|a| a == "<temporary>" || a == "<iterator>");
+    match rule {
+        // (A callee's text cut at a parenthesis: unbalanced, or a call
+        // standing where a place name should be.)
+        "INIT.R2" | "HOLD.R2" | "REL.H1" if args.iter().any(|a| a.matches('(').count() != a.matches(')').count() || a.starts_with("(|")
+            || (a.contains('(') && !a.starts_with("(temporary"))) => Some("arg_not_a_place"),
+        "HOLD.R2" | "REL.R2" | "REL.H1" if internal => Some("internal_name"),
+        "REF.R2" if fact == "names_all" && !args.iter().any(|a| a.starts_with('<')) => {
+            // The places the text says it refers to: after "reference to ", up to the sentence's end.
+            let named: Vec<&str> = j.text.split("reference to ").skip(1).map(|t| t.split(['.', '|']).next().unwrap_or("")).collect();
+            named.iter().any(|t| args.iter().any(|a| t.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '"')).any(|w| w == a)))
+                .then_some("row_target")
+        }
+        "REL.R2" if fact == "name" && says(&["held this borrow", "isn't used while it holds", "uses this borrow", "end of the borrow"]) => Some("release_names_variable"),
+        "REL.H1" if fact == "name" && says(&["this is the borrow of", "'s immutable borrow of ", "'s mutable borrow of ", "'s shared borrow of "]) => Some("holder_end_names_owner"),
+        "REASSIGN.R1" if says(&["goes out of scope here"]) => Some("reassign_stated_on_trunk_dot"),
+        "CENSUS.DROP" if j.info.iter().any(|i| i == "owed:no_body_model") => Some("drop_in_unmodelled_fn"),
+        "MOVEIN.R2" if says(&["the value returned by"]) => Some("move_in_source_is_call_result"),
+        "OWN.C1" if says(&["stays borrowed while"]) => Some("lender_names_region_user"),
+        "DROP.R2" if says(&["No path reaches this closing brace"]) => Some("unreachable_brace"),
+        "CENSUS.TRANSFER" if j.info.iter().any(|i| i.strip_prefix("unnamed roles: ").is_some_and(|r| r.starts_with("holder (") && !r.contains("), ") && r.contains("iterator")))
+            => Some("end_held_by_iterator"),
+        _ => None,
+    }
+}
+
+/// chk1: takes the items the conventions explain out of a record's missing
+/// and forbidden lists (noting each in its info), and returns their names.
+pub fn apply_conventions(j: &mut Judged) -> Vec<&'static str> {
+    let mut hit = Vec::new();
+    let missing = std::mem::take(&mut j.missing);
+    for m in missing {
+        match missing_convention(j, &m) {
+            Some(name) => { hit.push(name); j.info.push(format!("convention:{name}:{}", m.0)); }
+            None => j.missing.push(m),
+        }
+    }
+    let forbidden = std::mem::take(&mut j.forbidden);
+    for f in forbidden {
+        if CONTRACT_TRUE_TEXT.iter().any(|(fx, rule, var, _)| *fx == j.fixture && *rule == f.0 && *var == j.var) {
+            hit.push("true_text");
+            j.info.push(format!("convention:true_text:{}", f.0));
+        } else {
+            j.forbidden.push(f);
+        }
+    }
+    hit
+}
+
+#[test]
+fn chk1_conventions_take_only_what_they_name() {
+    let mut j = Judged { fixture: "x".into(), elem: "stroke".into(), var: "o".into(), line: 3, line_end: None, kinds: vec![],
+        text: "o holds an immutable reference. o is a shared reference to c".into(), required: vec![], info: vec![],
+        missing: vec![("REF.R2".into(), "stroke:ref".into(), "names_all".into(), vec!["c".into(), "d".into()]),
+                      ("REF.R2".into(), "stroke:ref".into(), "names_all".into(), vec!["e".into(), "f".into()])],
+        forbidden: vec![] };
+    assert_eq!(apply_conventions(&mut j), vec!["row_target"]);
+    assert_eq!(j.missing.len(), 1, "a reference to c says nothing about e or f");
+}

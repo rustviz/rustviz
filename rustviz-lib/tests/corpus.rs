@@ -39069,7 +39069,9 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // (chk1: the counts must now match. They were stale on txfix6, which
 // draws borrow 48, copy 8, end 56, move 0, where 86 / 10 / 135 / 1 were
 // listed; a class below its count fails as stale.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 48), ("copy", 8), ("end", 56)];
+// (chk1 item 3: end 56 -> 54, two ends held only by a `for` loop's
+// iterator are the `end_held_by_iterator` convention.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 48), ("copy", 8), ("end", 54)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
@@ -39104,6 +39106,7 @@ fn corpus_teaching_contract_coverage() {
     names.dedup();
     prerender(names.iter().map(|n| n.as_str()));
     let mut tally = Tally::default();
+    let mut conventions: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut report = String::new();
     let mut failed = Vec::new();
     // S5c: tagged clauses whose text the tooltip doesn't show (a tagging
@@ -39128,14 +39131,17 @@ fn corpus_teaching_contract_coverage() {
         for (k, n) in contract["handles_elsewhere"].as_object().into_iter().flatten() {
             *elsewhere.lock().unwrap().entry(k.clone()).or_default() += n.as_u64().unwrap_or(0);
         }
-        Ok(check(name, &rv.timeline_panel_string(), contract).into_iter().map(|judged| {
+        Ok(check(name, &rv.timeline_panel_string(), contract).into_iter().map(|mut judged| {
+            // chk1: the named conventions (`CONTRACT_CONVENTIONS`).
+            let names = common::contract::apply_conventions(&mut judged);
             let line = json_line(&judged);
-            (judged, line)
+            (judged, line, names)
         }).collect::<Vec<_>>())
     });
     for judged in judgements {
         let judged = match judged { Ok(judged) => judged, Err(e) => { failed.push(e); continue } };
-        for (judged, line) in judged {
+        for (judged, line, names) in judged {
+            for n in names { *conventions.entry(n).or_default() += 1; }
             tally.add(&judged);
             report.push_str(&line);
             report.push('\n');
@@ -39160,6 +39166,7 @@ fn corpus_teaching_contract_coverage() {
     fs::write(out.join("contract-coverage.jsonl"), &report).unwrap();
     fs::write(out.join("contract-coverage-summary.txt"), &table).unwrap();
     eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
+    eprintln!("contract items a named convention explains (CONTRACT_CONVENTIONS / CONTRACT_TRUE_TEXT): {conventions:?}");
     eprintln!("stmt-tag-errors: {} of {} tagged clauses show no text in their tooltip",
         absent.load(std::sync::atomic::Ordering::Relaxed), segments.load(std::sync::atomic::Ordering::Relaxed));
     eprintln!("mark-handles: unresolved {}; on another kind of mark (no record) {:?}",
