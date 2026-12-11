@@ -121,6 +121,20 @@ impl<'a> PlaceCtx<'a> {
         }
     }
 
+    /// geo9: a sample only exits' paths run (their tails), drawn on a row
+    /// above every such exit's departure (a `continue`'s back edge, whose
+    /// span is its loop's test), where the place has no value on either
+    /// side (the exit has ended it): no point of a line, which would have
+    /// the exit's path hold nothing above where it leaves.
+    fn above_its_exits(&self, index: usize, row: usize) -> bool {
+        let i = self.input;
+        let sample = &i.samples[index];
+        let holds = |p: SegmentPoint| i.table.row_plan_cell(i.function, i.column, p).is_some_and(|c| Drawn::of(c.cell).has_value());
+        if holds(sample.input) || holds(sample.output) { return false; }
+        let mut exits = i.routes.routed.iter().filter(|r| r.sample == index).map(|r| r.exit).peekable();
+        exits.peek().is_some() && exits.all(|e| e.is_some_and(|e| i.routes.exit_points.iter().any(|x| x.id == e && x.row > row)))
+    }
+
     /// geo9: the exits of `exit_arms` for this place, from its cells
     /// without them: those a `Copy` value or a reference departs by only
     /// where the exit moves it (as `plan_branches` reads exit departures).
@@ -296,6 +310,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
     for index in order {
         let sample = &samples[index];
         let row = p.drawn_row(index);
+        if p.above_its_exits(index, row) { continue; }
         // The leg as the place's timeline sees it: a loop's arm that
         // continues after it is its parent leg's continuation.
         let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
