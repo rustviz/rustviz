@@ -243,6 +243,9 @@
 # chk1 (cx-rv3-chk1, coordinator decision 12-11): CONTRACT_CONVENTIONS / CONTRACT_TRUE_TEXT (common/contract.rs) take 102 items out:
 # missing 404 -> 307, forbidden 7 -> 2 (night2/codexfix-cx-rv3-chk1.md lists each convention with its count). From chk1 on, a count
 # above this run's fails as stale, like one below it as a regression.
+# geo8 (cx-rv3-geo8, #2028): if_let_temp_exit_fork_1360 LANE.R1 0 -> 1: the temporary's if-let lane now runs L70-72 to its drop;
+# that segment shares row 72 with the else arm's code, so it is judged an inactive stretch, and its true text "(temporary) is the owner
+# of the resource" names no path ("If let"). A missing path label, not false text.
 aggregate_operand_loans_1657	G3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
 arm_binding_value_1327	OWN.C4	1	0
@@ -319,6 +322,7 @@ holder_scrutinee_1447	OWN.C4	1	0
 holder_tuple_literal_1459	OWN.C4	1	0
 if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
+if_let_temp_exit_fork_1360	LANE.R1	1	0
 issue_1909_review_drop	PART.R2	3	0
 known_bugs/1578_match_scrutinee_ref_repointed	CENSUS.TRANSFER	1	0
 known_bugs/1637_drop_holder_return	CENSUS.TRANSFER	1	0

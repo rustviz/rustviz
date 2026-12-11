@@ -75783,6 +75783,44 @@ fn geo7e_while_exits_meet_at_their_own_brace_2021() {
         &["the path through the `break` at L9 reaches this point", "If the loop ends through the `break` at L9, words still holds"]);
 }
 
+// geo8 item 1: an exit inside a loop that ends the place on its path, while
+// another path goes on holding it, forks a stub off the line that goes on,
+// as geo7a2's exit forks do elsewhere. A `return` in a `for` body (1020
+// first_len: `return s.len()` drops g on that path; with v empty the loop
+// ends and `g.len()` at L14 reads it: MIR bb4 → bb6 `drop(_8)` → bb9
+// `drop(_4)` → bb10 `drop(_2)` on the return, bb5 → bb7 `String::len(&_2)`
+// on the loop's exit), in a `for` body's inner `loop` (1041 esc / infor), and in a
+// `while let` body that always returns (1467: MIR has no back edge there,
+// so the test is found from HIR). The stub leaves the stroke that arrives
+// at the exit's row: d holds the new "b" there (L52), so its stub is drawn
+// in the owner style, not as the may-have-been-moved line below it.
+// geo8 item 3: `for _ in 0..k { u = …; drop(u); }`: with k = 0, u still
+// holds "a" after the loop (MIR: the loop's exit bb7 tests drop flag `_12`,
+// set at L82 and cleared by `_11 = move _2` at L85, then bb12 `drop(_2)`); u's line
+// runs from its L85 mark to that drop, may-have-been-moved.
+// geo8 item 5 (#2028): in 1360's `in_loop`, the `if let` arm's temporary
+// lane runs to the end of the matched block (L72), where it is dropped; the
+// arm was mistaken for the loop's continuation because a `break` nested in
+// it reaches the function's end.
+#[test]
+fn geo8_loop_exits_fork_and_loop_lines_reach_their_drops() {
+    for (name, var, row) in [("return_in_loop_1020", "g", "12"), ("breakless_loop_return_1041", "e", "68"), ("breakless_loop_return_1041", "f", "80"),
+        ("edition2024/loop_always_breaks_1467", "d", "53"), ("edition2024/loop_always_breaks_1467", "it", "53")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let drops: Vec<_> = drawn_clauses(&svg, var, row).into_iter().filter(|(_, _, tip)| tip.contains("dropped here")).collect();
+        let [(x, y, _)] = drops.as_slice() else { panic!("{name}: one mark drops {var} at L{row}: {drops:?}") };
+        assert!(exit_stub_start(&svg, f64::from(*x), f64::from(*y)).is_some(), "{name}: {var}'s drop at L{row} ends a stub");
+    }
+    let svg = run_with_local_backend("edition2024/loop_always_breaks_1467").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let stub = doc.descendants().find(|e| e.attribute("data-rv-exit-stub").is_some() && e.attribute("data-rv-var") == Some("d"))
+        .expect("d's stub at L53");
+    assert_eq!(stub.attribute("data-rv-state"), Some("full_privilege"), "d's stub leaves the owner stroke arriving at L53");
+    cn2_pin("loop_back_edge_move_992", "u@L85-86:line", &["u may have been moved out"], &[]);
+    cn2_pin("loop_back_edge_move_992", "u@L86-87:line", &["u may have been moved out"], &[]);
+    cn2_pin("if_let_temp_exit_fork_1360", "(temporary)@b9_p5@L70-72:branch_line", &["(temporary) is the owner of the resource"], &[]);
+}
+
 // txfix6 item 1: a last-use statement for a borrow accounts for every
 // reference the borrow flowed into on that path. In cons_walks_2026's
 // `sum`, `let mut cur = list;` copies list's `&List` (MIR `_3 = copy _1`,
