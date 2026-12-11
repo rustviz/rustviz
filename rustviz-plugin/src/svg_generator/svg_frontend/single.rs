@@ -6732,8 +6732,9 @@ fn stroke_loan_lines(
     // end, `guard_refs` after the guard's call stored `&guard_t` in it,
     // never the cell above the fork the lane began from. That cell is
     // from an earlier row: a holder it names is one only if it is still
-    // used at or after the stroke's first row, never `q` after `let q =
-    // &b; vec![q]` handed the loan on to the value being built.)
+    // used below the stroke's first row (the stroke is the state after
+    // that row), never `q` after `let q = &b; vec![q]` handed the loan on
+    // to the value being built, nor a loop's `n` after its last use.)
     let mut carried_from: Option<usize> = None;
     if cells.is_empty() && !lane.is_empty() {
         let found = (0..=end).rev().find_map(cell_at).filter(in_state);
@@ -6743,7 +6744,7 @@ fn stroke_loan_lines(
     // (Used: a read, a move or copy of it, a borrow through it, or the
     // end of this loan where it is held, `*cursor = …` at the loan's end.)
     let used_from_start = |holder: Option<&PlaceId>, loan: usize| holder.and_then(|h| body.model.place_at(h)).is_some_and(|p| p.boundaries.iter()
-        .any(|o| o.row >= start && (!o.last_uses.is_empty() || o.loans.contains(&loan)
+        .any(|o| o.row > start && (!o.last_uses.is_empty() || o.loans.contains(&loan)
             || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd | Fx::BorrowEnd)))));
     // (txp1 class 3, OWN.C4: an arm's entry slant, whose lane's cells are
     // already the arm's (`if let Some(q) = y` moved y's payload), stands for

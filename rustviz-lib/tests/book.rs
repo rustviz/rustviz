@@ -2420,7 +2420,10 @@ fn timeline_dot<'a, 'input>(
 fn check_book_paths(id: &str, timeline: &str) {
     use common::geometry::{near, parse};
 
-    let tooltip = |n: roxmltree::Node| clean_tooltip(n.attribute("data-tooltip-text").unwrap_or_default());
+    // (A dot whose lines share one path is grouped under it, "If the
+    // function returns through the `return` at L3:"; read each line with
+    // that prefix, as the corpus harness does, `expand_lead_in`.)
+    let tooltip = |n: roxmltree::Node| clean_tooltip(&common::contract::expand_lead_in(n.attribute("data-tooltip-text").unwrap_or_default()));
     match id {
         "c6_08_let_else" => {
             // The None edge returns without moving a payload. On the
