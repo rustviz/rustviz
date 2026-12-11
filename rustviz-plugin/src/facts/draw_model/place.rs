@@ -307,6 +307,13 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
     });
     // (mf7: the stroke content each leg last observed, `content_changed`.)
     let mut last_content: BTreeMap<Leg, (Option<Vec<String>>, Option<bool>)> = BTreeMap::new();
+    // (home1: what the arms of each branch hand back to the leg the
+    // branch left, by that leg and branch: the content the leg goes on
+    // with after the join, or `None` where the arms disagree. Without it
+    // the leg's last observation is the one before the branch, and a
+    // statement past the join with no input cell (1909's tp at L7, whose
+    // arms each moved tp.0) reads as a content change.)
+    let mut joined: BTreeMap<(Leg, BranchId), Option<(Option<Vec<String>>, Option<bool>)>> = BTreeMap::new();
     for index in order {
         let sample = &samples[index];
         let row = p.drawn_row(index);
@@ -522,6 +529,18 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
             Some(b) if Drawn::of(b.cell).has_value() => { last_content.insert(label.clone(), content(b.cell)); }
             Some(_) => { last_content.remove(&label); }
             None => {}
+        }
+        if let (LegBoundary::ArmExit(arm), Some(b)) = (sample.boundary, output) {
+            if let Some(depth) = sample_leg.iter().position(|a| *a == arm) {
+                let parent = leg_label(&sample_leg[..depth]);
+                let here = Drawn::of(b.cell).has_value().then(|| content(b.cell));
+                let merged = joined.entry((parent.clone(), branch_key(arm.branch))).or_insert_with(|| here.clone());
+                if *merged != here { *merged = None; }
+                match merged {
+                    Some(c) => { last_content.insert(parent, c.clone()); }
+                    None => { last_content.remove(&parent); }
+                }
+            }
         }
         let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
             .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
