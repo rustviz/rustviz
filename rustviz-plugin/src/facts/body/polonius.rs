@@ -506,7 +506,7 @@ pub(super) fn reference_passed_by_value<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tc
     kind: BorrowKind) -> bool {
     if !matches!(kind, BorrowKind::Shared) || place.projection.as_slice() != [ProjectionElem::Deref] { return false; }
     if !matches!(body.local_decls[place.local].ty.kind(), TyKind::Ref(_, _, rustc_middle::mir::Mutability::Not)) { return false; }
-    let Some(temp) = assigned.as_local().filter(|&l| body.local_kind(l) == rustc_middle::mir::LocalKind::Temp) else { return false };
+    let Some(temp) = assigned.as_local().filter(|&l| body.local_kind(l) == rustc_middle::mir::LocalKind::Temp && !body.local_decls[l].is_user_variable()) else { return false };
     body.basic_blocks.iter().any(|data| {
         let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { return false };
         let Some(index) = args.iter().position(|a| matches!(a.node, Operand::Move(p) if p == Place::from(temp))) else { return false };

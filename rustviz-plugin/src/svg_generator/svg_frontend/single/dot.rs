@@ -2074,9 +2074,15 @@ impl<'a> Ctx<'a> {
                         if part.is_some() && !loans.is_empty() && loans.is_subset(&loop_long)
                             && self.place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Borrow)) { continue; }
                         // (txfix8 item 1: a copy of this reference passed by
-                        // value, `Box::new(rx)`: the call borrows nothing;
-                        // the call icon says what is passed.)
-                        if !loans.is_empty() && loans.iter().all(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.by_value_argument)) { continue; }
+                        // value, `Box::new(rx)`'s implicit `&*rx`: the call
+                        // borrows nothing; what it gets is a copy of the
+                        // reference, and the call icon says what is passed.)
+                        if !loans.is_empty() && loans.iter().all(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.by_value_argument)) {
+                            let copied = hm::event_dot_ref_copied(name, self.rap.points_to_copy());
+                            if !lines.contains(&copied) { lines.push(copied); }
+                            if !ds.events.contains(&"duplicate") { ds.events.push("duplicate"); }
+                            continue;
+                        }
                         if !lends.iter().any(|(_, k, t, _, _, l)| *k == kind && *t == target
                             && (deref || loans.is_empty() || l.is_empty() || !l.is_disjoint(&loans))) {
                             lends.push((holder.clone(), kind, target, value_type, key, loans));
@@ -3353,6 +3359,10 @@ impl<'a> Ctx<'a> {
             // parameter's caller loan, is that loan's: its holder's
             // last use isn't a use of this column's borrow.)
             if holder.is_none() && !lender_side && !end.columns.contains(name) { continue; }
+            // (txfix8 item 1: a copy of this reference passed by value,
+            // `Box::new(rx)`'s implicit `&*rx`: the call borrowed nothing,
+            // so its end is no end of a borrow of what rx points to.)
+            if holder.is_none() && self.table.loan(self.body.function, end.loan).is_some_and(|i| i.by_value_argument) { continue; }
             // (txp2: a call's own borrow of a part of this column, `b.age`
             // in `println!("{}", b.age)`, ending when the call returns, is
             // stated on the deepest drawn column that holds the part: not

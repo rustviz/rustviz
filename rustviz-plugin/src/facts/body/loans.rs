@@ -468,17 +468,21 @@ pub(super) fn collect_untracked_loans<'tcx>(
             (_, Some(loc)) => (cx.row_of(loc), cx.rows.col.get(&loc).copied().unwrap_or(0)),
             _ => (0, 0),
         };
-        // (txfix8 item 1: `Box::new(rx)`'s implicit `&*rx`: a copy of rx.)
-        let by_value_argument = match (u.place, u.at) {
-            (Some(place), Some(loc)) if u.source == LoanSource::Untracked => {
-                let bk = match &body.basic_blocks[loc.block].statements.get(loc.statement_index).map(|s| &s.kind) {
-                    Some(StatementKind::Assign(a)) => match &a.1 { Rvalue::Ref(_, bk, _) => Some(*bk), _ => None },
-                    _ => None,
-                };
-                bk.is_some_and(|bk| super::polonius::reference_passed_by_value(tcx, body, u.assigned, place, bk))
-                    && !cx.borrow_spelling.is_written(tcx, body, loc)
-            }
-            _ => false,
+        // (txfix8 item 1: `Box::new(rx)`'s implicit `&*rx`: a copy of rx.
+        // The MIR borrow's own place, a variable's or parameter's `*rx`:
+        // not one resolved through a temporary, the coercion of a written
+        // `&*r` or `&r`, whose reference the student made.)
+        let by_value_argument = match u.at.filter(|_| u.source == LoanSource::Untracked) {
+            Some(loc) => match &body.basic_blocks[loc.block].statements.get(loc.statement_index).map(|s| &s.kind) {
+                Some(StatementKind::Assign(a)) => match &a.1 {
+                    Rvalue::Ref(_, bk, place) => (body.local_decls[place.local].is_user_variable() || body.local_kind(place.local) == rustc_middle::mir::LocalKind::Arg)
+                        && super::polonius::reference_passed_by_value(tcx, body, u.assigned, *place, *bk)
+                        && !cx.borrow_spelling.is_written(tcx, body, loc),
+                    _ => false,
+                },
+                _ => false,
+            },
+            None => false,
         };
         let reference_phrase = u.place.and_then(|p| {
             let written = crate::facts::place_wording::coerced_from(tcx, body, p)

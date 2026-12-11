@@ -76270,8 +76270,18 @@ fn txfix8_a_holders_last_use_follows_signature_ties() {
 #[test]
 fn txfix8_a_reference_passed_by_value_is_no_borrow_of_the_call() {
     cn2_pin("ref_unknown_lender_end", "rx@L29:dot",
-        &["rx's immutable borrow ends; this is the borrow of x.", "This is the last use of this reference in rx on this path."],
+        &["rx's reference is copied (not the value it points to).", "rx's immutable borrow ends; this is the borrow of x.",
+          "This is the last use of this reference in rx on this path."],
         &["Box::new no longer borrows", "This is the end of the borrow Box::new took", "borrowed by Box::new"]);
+    // (So does `r.into_iter()` for `r: &Vec<i32>`, `fn into_iter(self)`:
+    // the iterator keeps a copy of r until count returns; into_iter took no
+    // borrow of its own.)
+    cn2_pin("self_method_ref_receiver", "r@L4:dot",
+        &["r's reference is copied (not the resource it points to)."],
+        &["into_iter no longer borrows", "This is the end of the borrow into_iter took", "borrowed by into_iter"]);
+    // (A reborrow the student wrote, `u.push(&*rc)`, stays theirs.)
+    cn2_pin("rv3_issues/1823_explicit_reborrow_of_mut", "rc@L5:dot",
+        &["push stores the new reference in u."], &["rc's reference is copied"]);
     cn2_pin("ref_unknown_lender_end", "x@L29:dot",
         &["x's value is no longer immutably borrowed.", "This borrow ends when from_box returns.", "rx uses this borrow for the last time here."], &[]);
 }

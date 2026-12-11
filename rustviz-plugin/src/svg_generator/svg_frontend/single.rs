@@ -11233,7 +11233,9 @@ fn fn_name(body: &SingleBody) -> &str {
 /// the program takes part, is not said this way.
 fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts::draw_model::InventoryTransfer) -> Option<(String, String)> {
     let crate::facts::draw_model::EffectSlot::Loan(loan) = &item.id.slot else { return None };
-    let info = table.loan(body.function, loan.loan)?;
+    // (txfix8 item 1: not a copy of a reference passed by value,
+    // `r.into_iter()`'s implicit `&*r`: no call took a borrow.)
+    let info = table.loan(body.function, loan.loan).filter(|info| !info.by_value_argument)?;
     let end = body.model.ends.iter().find(|e| e.occurrence == item.id.occurrence && e.loan == loan.loan);
     let holder = shown(&item.to).filter(|_| !item.to.ends_with("()") && !item.to.ends_with('!'));
     if info.source == LoanSource::Caller {
