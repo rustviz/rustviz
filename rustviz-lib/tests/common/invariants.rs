@@ -59,8 +59,9 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // the line's geometry is kept for 2.2; none judged false). Tracked under #1966.
     // (geo7e: progen_1906_2711_42/44's drop-without-value gone: s5's `?` drop
     // hangs off its trunk now that the `while` no longer divides s5, #2021.)
-    ("if_let_temp_exit_fork_1360", "drop-without-value", 1966),
-    ("if_let_temp_exit_fork_1360", "line-ends-nowhere", 1966),
+    // (geo8: if_let_temp_exit_fork_1360's drop-without-value and
+    // line-ends-nowhere gone: the `if let` arm in the `loop` keeps its leg,
+    // so the temporary's lane runs to its L72 drop, #2028.)
     // fubatch2: a guard that gives r a new reference (`Some(_) if { r = &s;
     // … } => println!("{}", r)`) puts the end of r's old loan of t on the
     // guard arm's row, where r's line on that arm doesn't reach. The base

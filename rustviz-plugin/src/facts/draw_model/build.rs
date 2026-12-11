@@ -3119,6 +3119,11 @@ fn collect_params_and_continuations<'a, 'tcx>(
     // the leg the branch left, so only such continuations remain).
     // Loop tests: a branch whose switch lies in a natural loop and
     // dominates the loop's back edge (it decides each pass).
+    // geo8 (#2028): the arms of a branch written in a loop's body that
+    // every path round the loop runs (their entry dominates the back
+    // edge's source): the pass's own arms, which go round.
+    let mut pass_arms: Vec<(rustc_hir::HirId, usize)> = Vec::new();
+    let arm_indices: Vec<(rustc_hir::HirId, usize)> = facts.switches.iter().filter_map(|sw| Some((sw.branch?, sw.arm?))).collect();
     let loop_branches: Vec<rustc_hir::HirId> = {
         let doms = body.basic_blocks.dominators();
         let back_edges: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock)> = body.basic_blocks.iter_enumerated()
@@ -3130,6 +3135,10 @@ fn collect_params_and_continuations<'a, 'tcx>(
             let at = switch.edge.switch.block;
             if !out.contains(&branch) && back_edges.iter().any(|&(latch, head)| doms.dominates(head, at) && doms.dominates(at, latch)) {
                 out.push(branch);
+            }
+            if let Some(arm) = switch.arm.filter(|_| back_edges.iter().any(|&(latch, head)| doms.dominates(head, at)
+                && doms.dominates(switch.edge.successor, latch))) {
+                if !pass_arms.contains(&(branch, arm)) { pass_arms.push((branch, arm)); }
             }
         }
         out
@@ -3152,7 +3161,19 @@ fn collect_params_and_continuations<'a, 'tcx>(
     for sample in at_exit {
         // (Not an arm whose way out is a `return`, written or a `?`'s:
         // it leaves the function, not the loop.)
-        for arm in sample.leg.iter().filter(|arm| loop_branches.contains(&arm.branch) && !arm_only_returns(tcx, **arm)) {
+        // (geo8, #2028: nor the arm of an `if` or `match` written in a loop
+        // that every pass round it runs, an `if let` whose `else` returns:
+        // it reaches the function's end only through a `break` nested in
+        // it, and it goes round, not on. Only where every other arm of it
+        // leaves the function, its `else { return … }`: that is what makes
+        // it decide each pass.)
+        let written = |branch: rustc_hir::HirId| matches!(tcx.hir_node(branch), rustc_hir::Node::Expr(rustc_hir::Expr {
+            kind: rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal), .. }));
+        let siblings_return = |arm: &SourceArm| { let others: Vec<usize> = pass_arms.iter().chain(arm_indices.iter())
+            .filter(|(b, i)| *b == arm.branch && *i != arm.index).map(|(_, i)| *i).collect::<BTreeSet<_>>().into_iter().collect();
+            !others.is_empty() && others.iter().all(|&i| arm_only_returns(tcx, SourceArm { branch: arm.branch, index: i })) };
+        for arm in sample.leg.iter().filter(|arm| loop_branches.contains(&arm.branch) && !arm_only_returns(tcx, **arm)
+            && !(written(arm.branch) && pass_arms.contains(&(arm.branch, arm.index)) && siblings_return(arm))) {
             if !continuations.contains(arm) { continuations.push(*arm); }
         }
     }

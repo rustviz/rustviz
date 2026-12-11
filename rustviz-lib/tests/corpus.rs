@@ -61549,18 +61549,10 @@ fn check_reference_brackets_1966(fixture: &str, expected: &[(&str, usize, usize)
 /// one's text is true; only its end has no mark (D29). Judged in round
 /// cx-rv3-rowplan, with 2x crops of each.
 const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
-    // A loop's latch or exit whose `continue` / `break` sits in a `match`
-    // or `if` arm, or whose exit merge has no mark (geoM's loop-test join
-    // and latch cover a loop's own head only; geo7, post-2.2).
-    // An `if let` arm in a `loop` whose compiler join is the loop's head
-    // (its `else` returns): past the arm's nested `if n == 0 { break; }`,
-    // the MIR paths of the arm's code are labelled with the nested branch's
-    // arm alone (`17.1`, not `6.0/17.1`), so the end of the matched block,
-    // where the scrutinee temporary is dropped, is drawn on the trunk, not
-    // on the arm's lane, and the arm's line stops at the row before. The
-    // same function without the `loop` (`nested`) is drawn right: loop
-    // geometry (rowplan2; was #2029).
-    ("if_let_temp_exit_fork_1360", "(temporary)@L69-71:branch_line:full_privilege", 2028),
+    // (geo8: #2028's `if_let_temp_exit_fork_1360` entry is gone: the `if
+    // let` arm in the `loop`, whose `else` returns, is no longer taken for
+    // the loop's continuation, so its paths keep `6.0` and the temporary's
+    // arm lane runs to the end of the matched block.)
 ];
 
 /// #2029: a scrutinee temporary whose arm's pattern moves out everything in
