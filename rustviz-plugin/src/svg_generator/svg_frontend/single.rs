@@ -7353,15 +7353,157 @@ fn stroke_title(
     through: usize,
 ) -> String {
     let title = stroke_title_inner(body, vd, columns, place, rap, leg, row, state, shown_state, lane_of, source, entering, gives_value, through);
-    // (cn2 F1: a stroke that runs on from a join whose incoming paths say
-    // why the place may hold nothing says so, as the join's dot does,
-    // instead of only that the borrow checker can't prove it holds one.)
-    let vague = crate::svg_generator::hover_messages::state_maybe(rap.name(), None);
-    match join_why(body, &vd.state_table, place, rap, row, state).filter(|c| matches!(*c, "moved" | "unassigned")) {
-        Some(cause) if title.contains(&vague) =>
-            title.replacen(&vague, &crate::svg_generator::hover_messages::state_maybe(rap.name(), Some(cause)), 1),
-        _ => title,
+    explain_vague(body, &vd.state_table, place, rap, leg, row, through, state, title)
+}
+
+/// txp1 classes 1 and 2: a stroke's or slant's title that says only "Part
+/// of k2 was moved out" names the part (OWN.C2, by the MIR moves out of the
+/// place's parts); one that says only that the borrow checker can't prove
+/// the place holds a value says why (OWN.C3: cn2 F1's join reason, else the
+/// state table's cause for its cell).
+#[allow(clippy::too_many_arguments)]
+fn explain_vague(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    leg: &Leg,
+    row: usize,
+    through: usize,
+    state: &Permission,
+    mut title: String,
+) -> String {
+    for maybe in [true, false] {
+        let unnamed = crate::svg_generator::hover_messages::state_unnamed_part(rap.name(), maybe);
+        if title.contains(&unnamed) {
+            if let Some(named) = moved_part_title(body, table, place, rap, maybe) {
+                title = title.replacen(&unnamed, &named, 1);
+            }
+        }
     }
+    let vague = crate::svg_generator::hover_messages::state_maybe(rap.name(), None);
+    if !title.contains(&vague) { return title; }
+    let cause = join_why(body, table, place, rap, row, state).filter(|c| matches!(*c, "moved" | "unassigned"))
+        .or_else(|| stroke_maybe_cause(body, table, place, rap, leg, row, through, state))
+        .filter(|c| matches!(*c, "moved" | "unassigned"));
+    match cause {
+        Some(cause) => title.replacen(&vague, &crate::svg_generator::hover_messages::state_maybe(rap.name(), Some(cause)), 1),
+        None => title,
+    }
+}
+
+/// txp1 class 2: why a maybe stroke's place may hold nothing, from the
+/// state table: the first cell observed on the stroke's leg over its rows,
+/// its own cause, else its row's cause where that row's state is maybe too.
+#[allow(clippy::too_many_arguments)]
+fn stroke_maybe_cause(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    leg: &Leg,
+    row: usize,
+    through: usize,
+    state: &Permission,
+) -> Option<&'static str> {
+    if state.init != "maybe" || rap.is_ref() { return None; }
+    let col = place_column(body, place);
+    // (A place initialized where it is declared becomes uninitialized only
+    // by a move: a maybe state of one is "may have been moved out".)
+    let declared_init = || {
+        let first = place.boundaries.iter().filter(|b| b.leg.is_empty()).min_by_key(|b| b.row)?;
+        let c = place.cell_after.get(&(Leg::default(), first.row)).and_then(|cref| resolve_cell(table, body.function, col, *cref))?.cell.ok()?;
+        matches!(c.init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly).then_some("moved")
+    };
+    let obs = (row..=through.max(row)).find_map(|r| place.cell_after.get(&(leg.to_owned(), r))
+        .and_then(|cref| resolve_cell(table, body.function, col, *cref)));
+    let Some(cell) = obs.and_then(|o| o.cell.ok()) else { return declared_init() };
+    cell.cause.or_else(|| table.cell(body.function, &cell.place, row, row)
+        .filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause))
+        // (Else a move the cell itself records on its way here, `Why::Moved`.)
+        .or_else(|| cell.why.iter().any(|w| matches!(w, crate::facts::table::Why::Moved { .. })).then_some("moved"))
+        .or_else(declared_init)
+}
+
+/// txp1 class 1 (OWN.C2, OWN.C4): a partly moved place's stroke sentence
+/// naming the part that left, where the part has no column of its own (an
+/// enum payload, a Box's contents): from the MIR moves out of the place's
+/// parts (`ArrowRecord`s whose source is a strict part of the place), each
+/// with where it went and, for a part that held a reference (the place's
+/// `carried_contents` at that part), what it referred to. Only where every
+/// such move is on one row (one pattern or one call): with moves on
+/// several rows the stroke can't say which reached it, so None (the
+/// caller keeps the unnamed sentence).
+fn moved_part_title(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    maybe: bool,
+) -> Option<String> {
+    use crate::svg_generator::hover_messages as hm;
+    let col = place_column(body, place);
+    let mut moves: Vec<(PlacePhrase, Option<String>, usize, Option<PlaceId>)> = Vec::new();
+    let mut contents = false;
+    for r in &body.model.arrow_records {
+        let to = match &r.arrow {
+            Arrow::Move { to, .. } => Some(to),
+            Arrow::Return { .. } => None,
+            _ => continue,
+        };
+        // (By MIR place: a strict part of the place, `(k2 as Some).0`, `*b`,
+        // `(*bq).b`; `*b` itself is a Box's whole contents.)
+        if body.model.source_is_part(r, col.places) != Some(true) { continue; }
+        let deref = r.source_place.as_ref().is_some_and(|s| col.places.iter()
+            .any(|p| p.local == s.local && s.projection.len() == p.projection.len() + 1
+                && s.projection.last() == Some(&crate::facts::EndProjection::Deref)));
+        // (As the student writes it: never a MIR spelling, `(r as Ok).0`, G1.)
+        let phrase = payload_source_phrase(body, &r.arrow).or_else(|| r.place_words.clone())
+            .or_else(|| r.place_label.clone().map(PlacePhrase::code))
+            .filter(|p| !p.to_plain().contains(" as "));
+        contents |= deref;
+        let Some(phrase) = phrase else { if deref { continue } else { return None } };
+        let dest = match to {
+            None => Some("the caller".to_owned()),
+            Some(t) if t.is_caller() => Some("the caller".to_owned()),
+            Some(t) => endpoint_destination(&body.model, t).map(|d| styled_name_html(&d)),
+        };
+        let row = arrow_row(&r.arrow);
+        if !moves.iter().any(|(p, d, w, _)| p.to_plain() == phrase.to_plain() && *d == dest && *w == row) {
+            moves.push((phrase, dest, row, r.source_place.clone()));
+        }
+    }
+    if contents && table.is_box(body.function, col.places) {
+        return Some(hm::state_box_contents_moved(rap.name(), maybe, table.box_allocates(body.function, col.places)));
+    }
+    let row = moves.first()?.2;
+    if moves.iter().any(|m| m.2 != row) { return None; }
+    // (Two parts into one destination are alternatives, an or-pattern's
+    // `Ok(s) | Err(s)`: only one runs, which the stroke can't say.)
+    if moves.iter().enumerate().any(|(i, a)| moves[i + 1..].iter().any(|b| a.1.is_some() && a.1 == b.1)) { return None; }
+    // (What the place stored just before the move's row: its latest stored
+    // references above that row, never an earlier value's, `y = …` above.)
+    let before = place.carried_contents.keys().map(|(_, r)| *r).filter(|r| *r < row).max();
+    let n = styled_name_html(rap.name());
+    let verb = if maybe { "may have been" } else { "was" };
+    let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source)| {
+        // (What the moved part referred to: the place's stored references
+        // inside that part, by MIR place.)
+        let targets: BTreeSet<String> = source.iter().flat_map(|s| place.carried_contents.iter()
+            .filter(|((_, r), _)| Some(*r) == before).flat_map(|(_, v)| v)
+            .filter(move |c| c.component.local == s.local.index() && c.component.projection.starts_with(&s.projection)))
+            .flat_map(|c| titles::reference_target_labels(&c.targets)).collect();
+        let refers = match targets.len() {
+            0 => String::new(),
+            1 => format!(" (a reference to {})", targets.iter().next().expect("one")),
+            _ => format!(" (a reference to {})", targets.into_iter().collect::<Vec<_>>().join(" or ")),
+        };
+        match dest {
+            Some(d) => format!("{}{refers} {verb} moved to {d}", phrase.to_html()),
+            None => format!("{}{refers} {verb} moved out", phrase.to_html()),
+        }
+    }).collect();
+    Some(format!("{n} is partially moved: at L{row}, {}, so {n} can't be used as a whole", items.join(" and ")))
 }
 
 #[allow(clippy::too_many_arguments)]

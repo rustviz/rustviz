@@ -32450,7 +32450,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // after its reference moved to found.
     TooltipExpect {
         name: "rtfix1_rt18_iter_mut_break_keep_ref",
-        must_contain: &["Part of target was moved out, so target can't be used as a whole"],
+        must_contain: &["target is partially moved: at L14, the Some payload of target (a reference to an element of words (reborrowed through *w)) was moved to found, so target can't be used as a whole"],
         must_not_contain: &["Part of target was moved out, so target can't be used as a whole. The borrow checker keeps words borrowed while target is in use"],
     },
     // rtfix1 F6 (red team rt40): `Some(tup.1)` moves tup.1 in the `if` arm
@@ -32747,6 +32747,24 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "cursor_loop_match_2023",
         must_contain: &["This segment leads into the Some(n) branch. The resource cur points to is mutably borrowed through cur. Until the borrow ends, the reference in cur can't be read, moved, or used to access the resource. A mutable binding can still be assigned a new reference if the binding itself is unborrowed. cur holds a mutable reference"],
         must_not_contain: &["branch. the resource"],
+    },
+    // txp1 class 1 (OWN.C2): a partly moved holder's stroke names the part
+    // that left, where it went and what it referred to, by the MIR move
+    // `x = move ((k2 as Some).0)` at L8 (bb: switchInt on k2's
+    // discriminant; only the Some edge moves), never only "Part of k2".
+    TooltipExpect {
+        name: "one_line_join_below_1392",
+        must_contain: &["k2 is partially moved: at L8, the Some payload of k2 (a reference to s) may have been moved to x, so k2 can't be used as a whole"],
+        must_not_contain: &["Part of k2 may have been moved out"],
+    },
+    // txp1 class 2 (OWN.C3): the entry into the let-chain's then-branch says
+    // why s may hold nothing: the chain's block `{ if a > 2 { take(s); } … }`
+    // moves s on some paths (E0382 on a use of s there), never only that
+    // the borrow checker can't prove it.
+    TooltipExpect {
+        name: "edition2024/chain_block_if_1287",
+        must_contain: &["This segment leads into the if branch. s may have been moved out, so it can't be used here"],
+        must_not_contain: &["This segment leads into the if branch. The borrow checker can't prove that s holds a value here"],
     },
 ];
 
