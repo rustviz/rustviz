@@ -4156,8 +4156,8 @@ fn end_why_holder(why: &crate::facts::draw_model::EndWhy) -> Option<String> {
     match why {
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) | EndWhy::LastUsedAt(h, _)
         | EndWhy::Unused(h) | EndWhy::Replaced(h) | EndWhy::Overwritten(h)
-        | EndWhy::Dead(h) | EndWhy::Held(h) | EndWhy::Dropped(h, ..) => Some(h.name.clone()),
-        EndWhy::TupleWhole(_, tuple) => Some(tuple.clone()),
+        | EndWhy::Dead(h) | EndWhy::Held(h) | EndWhy::Dropped(h, ..) | EndWhy::Killed(_, h, ..) => Some(h.name.clone()),
+        EndWhy::TupleWhole(_, tuple, _) => Some(tuple.clone()),
         EndWhy::Region(r) => Some(r.clone()),
         EndWhy::Exhausted(_) => Some("<iterator>".to_owned()),
         EndWhy::CallReturns(..) => None,
@@ -4196,11 +4196,19 @@ fn end_why_line(body: &SingleBody, why: &crate::facts::draw_model::EndWhy, end: 
         EndWhy::Dead(h) if going_on || column.contains(&h.id()) => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
+        // (hfix1 C3: the loan of *r is killed, the reborrow's holder goes on.)
+        EndWhy::Killed(r, h, scope) => {
+            let (r, h) = (styled_name_html(&r.name), shown_holder(&h.name));
+            let cause = if *scope { format!("{r} goes out of scope here, which ends") } else { format!("Giving {r} another reference ends") };
+            format!("{cause} the borrow checker's loan of the data behind {r}, but {h} still holds its reference and uses it later: what {r} pointed to stays borrowed through {h}.")
+        }
         // (txfix8 item 3: its last read isn't the borrow's last use.)
         EndWhy::Held(h) => format!("{} held this borrow.", shown_holder(&h.name)),
         // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
         // is used, not only the field that holds it.)
-        EndWhy::TupleWhole(_, tuple) => format!("The borrow checker keeps this borrow while {t} is in use, because it tracks the tuple {t} as a whole.", t = styled_name_html(tuple)),
+        // (hfix1 C1: a struct's or array's field the same way.)
+        EndWhy::TupleWhole(_, tuple, is_tuple) => format!("The borrow checker keeps this borrow while {t} is in use, because it tracks {}{t} as a whole.",
+            if *is_tuple { "the tuple " } else { "" }, t = styled_name_html(tuple)),
         // (Where the loan goes on, a caller's, the iterator's last use is
         // its holder's stop, D14: said by its line.)
         EndWhy::Exhausted(_) if going_on => return None,
@@ -7184,8 +7192,39 @@ pub(super) fn holder_never_uses(body: &SingleBody, loan: usize, holder: &PlaceId
             EndWhy::Unused(_) | EndWhy::CallReturns(..) => false,
             EndWhy::Region(r) => name.is_some_and(|n| n.split(['.', '[']).next() == Some(r.as_str())),
             EndWhy::LastUse(p, _) | EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) | EndWhy::Replaced(p) | EndWhy::Overwritten(p)
-                | EndWhy::Dead(p) | EndWhy::Held(p) | EndWhy::Dropped(p, ..) | EndWhy::Exhausted(p) | EndWhy::TupleWhole(p, _) => is(p),
+                | EndWhy::Dead(p) | EndWhy::Held(p) | EndWhy::Dropped(p, ..) | EndWhy::Exhausted(p) | EndWhy::TupleWhole(p, ..) | EndWhy::Killed(_, p, ..) => is(p),
         }))
+}
+
+/// hfix1 C4: where the variable `loan_keeper` names for `lent` (its region
+/// holder, else its holder) is one rustc's facts don't count as used after
+/// row `row` (`NllRows`), the variables that keep the loan there instead,
+/// by name: those the loan flows into, given a value by `row` and used
+/// after it, other than `place` itself (maybe none). `None` where the
+/// named holder is used later, or rustc doesn't track the loan.
+pub(super) fn nll_stale_keeper(body: &SingleBody, table: &StateTable, lent: &crate::facts::schema::Lent,
+    place: &crate::facts::draw_model::PlaceModel, row: usize, on_row: bool) -> Option<Vec<String>> {
+    let keeper = table.loan(body.function, lent.loan).and_then(|i| i.region_holder.as_ref()).or(lent.holder_place.as_ref())?;
+    Some(nll_keepers_instead(body, lent.loan, keeper, place, row, on_row)?.into_iter().filter_map(|l| body.model.nll_rows.names.get(&l).cloned()).collect())
+}
+
+/// hfix1 C4: where rustc's facts don't count `keeper` as using the loan
+/// after row `row` (`on_row`: or later on it, for a stroke entering an arm
+/// whose code starts on its fork's row), the variables that keep it there
+/// instead (see `NllRows::keepers`), other than `place`'s own.
+pub(super) fn nll_keepers_instead(body: &SingleBody, loan: usize, keeper: &PlaceId,
+    place: &crate::facts::draw_model::PlaceModel, row: usize, on_row: bool) -> Option<Vec<rustc_middle::mir::Local>> {
+    let nr = &body.model.nll_rows;
+    if !nr.tracks(loan) || !nr.names.contains_key(&keeper.local) || nr.used_after(row, keeper.local, on_row) { return None; }
+    Some(nr.keepers(loan, row, on_row, &|l| l == keeper.local || place.locals.contains(&l)))
+}
+
+/// hfix1 C4: `holder` is a variable rustc's facts carry the loan into but
+/// never use on or after `row` (`z` of a `z => {}` arm): it keeps nothing
+/// borrowed there.
+pub(super) fn nll_unused_keeper(body: &SingleBody, loan: usize, holder: &PlaceId, row: usize) -> bool {
+    let nr = &body.model.nll_rows;
+    nr.tracks(loan) && nr.names.contains_key(&holder.local) && !nr.used_after(row, holder.local, true)
 }
 
 /// sk1: the clauses an owner's stroke over `rows` (the rows it stands for,
@@ -7241,6 +7280,23 @@ fn stroke_loan_lines(
                         Some(w) => (&mut constructs, String::new(), w.to_owned()),
                         None => continue,
                     }
+                }
+                // (hfix1 C4: a holder rustc doesn't count as used after
+                // the stroke's first row keeps nothing borrowed there:
+                // `pair` once `let Some((x, y)) = pair` copied its
+                // references out. The variables rustc's facts carry the
+                // loan into that are used after it keep it; with none,
+                // no holder is named. A slant into an arm starts within
+                // its fork's row, so uses later on that row count.)
+                Some(Keeper::Place(..)) if nll_stale_keeper(body, table, lent, place, start, slant).is_some() => {
+                    let mut keepers = nll_stale_keeper(body, table, lent, place, start, slant).unwrap_or_default().into_iter();
+                    let Some(first) = keepers.next() else { continue };
+                    for other in keepers {
+                        let s = styled_name_html(&other);
+                        if !seen.contains(&other) && !holders.contains(&s) { seen.push(other); holders.push(s); }
+                    }
+                    let s = styled_name_html(&first);
+                    (&mut holders, first, s)
                 }
                 Some(Keeper::Place(h, ph)) => {
                     let s = ph.to_html();
@@ -8188,6 +8244,11 @@ fn stroke_title_inner(
             !targets.is_empty() && targets.iter().all(|t| !t.caller && !place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local)))
         };
         side.holder_repointed_away = Some(&holder_repointed_away);
+        // (A stroke entering an arm, or one within its row, `f(arg?)`'s
+        // lanes: uses later on the row count.)
+        let stale_holder = |loan: usize, holder: &PlaceId| nll_keepers_instead(body, loan, holder, place, row, entering || through <= row)
+            .map(|ks| ks.into_iter().map(PlaceId::local).collect::<Vec<_>>());
+        side.stale_holder = Some(&stale_holder);
         let arm = !leg.is_empty();
         titles::planned_segment(
             rap,
@@ -8349,11 +8410,12 @@ fn join_reason(name: &str, jc: &crate::facts::table::JoinCell, others_init: bool
 }
 
 /// Display name of a fact place: a call result `f()` reads as `f`. `None`
-/// for a place the program never names: `<temp>`, or a compiler place
+/// for a place the program never names: none (a loan whose holder the
+/// facts dropped), `<temp>`, or a compiler place
 /// (`draw_model::compiler_place`, spelled so that no binding can share
 /// its name: a binding the student named `_0` is shown).
 fn shown(name: &str) -> Option<String> {
-    if name.starts_with('<') || crate::facts::draw_model::compiler_place(name) {
+    if name.is_empty() || name.starts_with('<') || crate::facts::draw_model::compiler_place(name) {
         return None;
     }
     Some(name.trim_end_matches("()").trim_start_matches('*').to_owned())

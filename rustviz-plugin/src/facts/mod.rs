@@ -40,6 +40,7 @@ mod iterators;
 pub(crate) mod legs;
 mod liveness;
 pub(crate) mod notes;
+pub(crate) mod nll_uses;
 pub(crate) mod place_wording;
 pub(crate) mod places;
 pub(crate) mod repoints;

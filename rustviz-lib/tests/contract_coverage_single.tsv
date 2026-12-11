@@ -245,6 +245,10 @@
 # above this run's fails as stale, like one below it as a regression.
 # txp1 (cx-rv3-txp1, on intR39): the student-visible text classes (night2/codexfix-cx-rv3-txp1.md). Missing 307 -> 249, forbidden 2 -> 1: partly moved strokes name the part (OWN.C2/C4), maybe strokes say why (OWN.C3), arm-entry slants name the loans their value carries (OWN.C4), the Box contents move dot (PART.F1/R3). 25 lines deleted, 0 risen.
 # txp2 (cx-rv3-txp2, on lv1): the remaining missing names (night2/codexfix-cx-rv3-txp2.md). Missing 250 -> 198, forbidden 1 -> 1: a call's or an indexing's own borrow of what a Box or reference holds ends on that column's mark (CENSUS.TRANSFER end), a copy through a reference names its aggregate, a tail-returned parameter names the inputs the signature ties (LEND.R2/REL.C2), the `effect_call_mark` check rule and the `end_names_reborrowing_variable` convention. 33 lines deleted, 5 lowered, 0 risen.
+# hfix1 (cx-rv3-hfix1, on orc2): holder sentences checked against rustc's NLL facts. Missing 196 -> 186, forbidden 1 -> 1: OWN.C1 no
+# longer owes a holder name rustc doesn't count as using the loan after the row (`single::nll_stale_keeper`), the false "A stays
+# borrowed while X is in use" the orc2 holder oracle flagged (assign_block_reborrow_1486 1, assign_branch_reborrow_holder_1482 8,
+# rtfix1_rt18_iter_mut_break_keep_ref 1).
 aggregate_operand_loans_1657	G3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
 arm_join_boundaries_1966	CENSUS.TRANSFER	1	0
@@ -252,9 +256,7 @@ arm_ref_binding_passed_on_1327	CENSUS.TRANSFER	1	0
 arm_ref_binding_passed_on_1327	G3	1	0
 array_elem_mut_ref_1319	REL.H1	1	0
 assign_block_reborrow_1486	CENSUS.TRANSFER	1	0
-assign_block_reborrow_1486	OWN.C1	1	0
 assign_block_reborrow_1486	REL.R2	1	0
-assign_branch_reborrow_holder_1482	OWN.C1	8	0
 assign_branch_reborrow_holder_1482	OWN.C4	2	0
 basic_if12	JOIN.R1	1	0
 basic_if7	JOIN.R1	1	0
@@ -344,7 +346,6 @@ ref_copy_outlives_scope_913	REL.R2	1	0
 ref_into_adapter_1076	REL.C2	2	0
 reference_arm_privileges_1962	REF.R2	1	0
 reference_arm_privileges_1962	REL.C2	1	0
-rtfix1_rt18_iter_mut_break_keep_ref	OWN.C1	1	0
 rv3_1935_field_alternatives	REL.C2	1	0
 rv3_1954_inline_calls	CENSUS.TRANSFER	1	0
 rv3_1957_shared_payload_swap	CENSUS.TRANSFER	2	0

@@ -2463,6 +2463,7 @@ pub fn body_facts<'tcx>(
     let cols = setup::collect_columns_and_short_circuits(tcx, body, def_id, typing_env, &cx, &move_data, &rb.runs, &mut switches);
 
     // Run Stages 2–8 inside a block so borrows of `cx`, `switches`, and `cols` end before assembling `BodyFacts`.
+    let nll_rows;
     let (
         projected_columns,
         for_loops,
@@ -2507,6 +2508,7 @@ pub fn body_facts<'tcx>(
         // Stage 2: Polonius analysis (tracked & untracked) and holder sets.
         let pol_init = polonius::collect_origins_and_untracked(&env);
         let mut pol_data = polonius::collect_loan_holders_any(&env, pol_init);
+        nll_rows = pol_data.nll_rows.clone();
 
         // Stage 3: Tracked loans, untracked loans, activations, and borrow ends.
         let mut loans_data = loans::collect_tracked_loans(&env, &flags, &cols, &pol_data, &mut cursors);
@@ -2589,6 +2591,7 @@ pub fn body_facts<'tcx>(
     };
     let _ = &residual_sites;
     BodyFacts {
+        nll_rows,
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes: events_data.writes,
         scope_ends: events_data.scope_ends,

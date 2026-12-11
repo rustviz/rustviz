@@ -1578,6 +1578,7 @@ mod tests {
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
+            nll_rows: Default::default(),
             borrowed_result: false,
             writes: BTreeMap::new(),
             scope_ends: Default::default(),

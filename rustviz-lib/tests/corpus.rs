@@ -33063,6 +33063,45 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["*first's value is copied into a tuple", "*second's value is copied into a tuple"],
         must_not_contain: &[],
     },
+    // hfix1 C1: `read(copy.0); read(copy.1);` -- rustc's liveness is per
+    // local, so copy.1's use at L22 keeps copy.0's loan of a live; the end
+    // is not "after copy.0's last use at L21".
+    TooltipExpect {
+        name: "aggregate_hold_end_1941",
+        must_contain: &["The borrow checker keeps this borrow while copy is in use, because it tracks the tuple copy as a whole"],
+        must_not_contain: &["The borrow ended after copy.0's last use at L21", "copy.0's shared borrow ended after its last use at L21"],
+    },
+    // hfix1 C2: `b = &mut c;` then `println!("z {}", **b)` at L9: x's loan
+    // lives until b's use at L9 (b's one lifetime covers the reference it
+    // held before), not until a's last use at L8.
+    TooltipExpect {
+        name: "aliasing2",
+        must_contain: &["x's value is no longer mutably borrowed. The borrow checker kept it borrowed until b's last use, because b's single lifetime also covered the reference b held before"],
+        must_not_contain: &["The borrow ended after a's last use at L8"],
+    },
+    // hfix1 C3: `let first = &*r; r = &mut b; ... println!("{} {}", first, r);`
+    // -- giving r a new reference kills rustc's loan of *r, but first still
+    // uses the reborrow at L15, so a stays borrowed: first is not done.
+    TooltipExpect {
+        name: "reborrow_outlives_repoint_1182",
+        must_contain: &["Giving r another reference ends the borrow checker's loan of the data behind r, but first still holds its reference and uses it later: what r pointed to stays borrowed through first"],
+        must_not_contain: &["its holder first doesn't use it again"],
+    },
+    // hfix1 C4: after `let h = if flag { Choice::M(p) } else { Choice::S(&*p) };`
+    // p is never used again; h keeps x borrowed on L12-13, p doesn't.
+    TooltipExpect {
+        name: "aggregate_operand_loans_1657",
+        must_contain: &["x's value is mutably borrowed; x can't be used until the borrow ends. x stays borrowed while h is in use"],
+        must_not_contain: &["x stays borrowed while p is in use"],
+    },
+    // hfix1 C5: `let raw = unsafe { &mut *h.raw };` reborrows through a raw
+    // pointer; the borrow checker tracks no loan of *h.raw, so it keeps
+    // nothing borrowed while raw is in use.
+    TooltipExpect {
+        name: "rv3_part_loan_arms",
+        must_contain: &["*h.raw is mutably borrowed through the raw pointer h.raw; h.raw itself isn't borrowed"],
+        must_not_contain: &["keeps *h.raw borrowed while raw is in use"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -64604,7 +64643,11 @@ fn single_release_occurrences_use_the_exact_edge() {
     assert!(!text.contains("last use of this reference in r on this path"), "{text}");
     let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
     let text = rv_elements(&svg, "a@L22:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("ended after copy.0's last use at L21"), "{text}");
+    // (hfix1 C1: `read(copy.1)` at L22 keeps the loan copy.0 holds live,
+    // rustc tracking the tuple copy as a whole: not "ended after copy.0's
+    // last use at L21".)
+    assert!(text.contains("copy uses this borrow for the last time here"), "{text}");
+    assert!(!text.contains("ended after copy.0's last use at L21"), "{text}");
     assert!(!rv_elements(&svg, "copy.0>a@L22:").iter().any(|(id, ..)| id.contains(":arrow:")), "a sibling field cannot keep this holder alive");
     // Removing sibling-cell fallback must not let an older uninitialized
     // ancestor cell describe a later initialized scope end.
@@ -67832,7 +67875,11 @@ fn single_tx2o_borrow_side_mechanisms() {
 
     let svg = run_with_local_backend("repoint_review").timeline_panel_string();
     check_review_tip(&svg, "c@L54:dot:write_through_ref", &["c's value is modified through r"], &[]);
-    assert!(!rv_elements(&svg, "c@L53-55:line:revoked_privilege").is_empty(), "c's stroke runs through the write");
+    // (hfix1 C4: the stroke splits at L54, r's last use, where its title
+    // stops naming r; `let q = r;` tied q's lifetime to r's, so rustc keeps
+    // c borrowed to q's use at L55. c stays unusable through the write.)
+    assert!(!rv_elements(&svg, "c@L53-54:line:revoked_privilege").is_empty(), "c's stroke runs through the write");
+    assert!(!rv_elements(&svg, "c@L54-55:line:revoked_privilege").is_empty(), "c's stroke runs through the write");
 
     let svg = run_with_local_backend("iter_on_mut_ref_1059").timeline_panel_string();
     check_review_tip(&svg, "self@L10:dot:", &["self.items is no longer mutably borrowed", "This borrow ends when push returns."], &["A borrow of self ends here"]);
@@ -73959,7 +74006,9 @@ fn bkfix2_each_fix_holds_beyond_its_book_figure() {
     let tl = run_with_local_backend("if_let_holder_end_row_712").timeline_panel_string();
     check_review_tip(&tl, "o@L7:dot:loan_end", &["If the pattern doesn't match: o's mutable borrow ended after its last use at L"], &["This mutable borrow ends here"]);
     let tl = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
-    check_review_tip(&tl, "t@L104:dot:", &["t.0's mutable borrow ended after its last use at L103 on this path"], &["This mutable borrow ends here"]);
+    // (hfix1 C1: rustc tracks the tuple t as a whole, so t.1's use at L104
+    // keeps t.0's loan live: it didn't end after t.0's last use at L103.)
+    check_review_tip(&tl, "t@L104:dot:", &["The borrow checker keeps this borrow while t is in use, because it tracks the tuple t as a whole"], &["ended after its last use at L103"]);
     // (Control: a loan the holder's lifetime kept, D2, does end at the
     // region's end, where the mark says why.)
     let tl = run_with_local_backend("borrow_end_nll").timeline_panel_string();

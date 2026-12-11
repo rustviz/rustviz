@@ -137,8 +137,17 @@ pub(crate) enum EndWhy {
     /// another part of that tuple (`let slots = (&v, &v); let c =
     /// &*slots.0;`: the loan in `slots.1` ends there). NLL keeps every
     /// region in a local's type live while the local is, so the loan
-    /// lasts while the tuple is in use. The tuple's name.
-    TupleWhole(EndPlace, String),
+    /// lasts while the tuple is in use. The tuple's name. hfix1 C1: also a
+    /// field of a struct or array variable whose last use, through another
+    /// part, is the loan's (`nll_last_uses`); whether it is a tuple.
+    TupleWhole(EndPlace, String, bool),
+    /// hfix1 C3: the loan of the data behind the first place's reference
+    /// (`*r`) is killed here, because `r` is given another reference
+    /// (`false`) or goes out of scope (`true`), but the second, which holds
+    /// the reborrow, still uses it after the end (by rustc's facts): what
+    /// `r` pointed to stays borrowed through it. (Not the line of that
+    /// use: a mark speaks for its own row, G6.)
+    Killed(EndPlace, EndPlace, bool),
 }
 
 /// G3: the path an end is on, by compiler identity: the arm a switch edge
@@ -1417,6 +1426,12 @@ fn resolve_end_why_and_path<'tcx>(
             }
         }
     }
+    // (hfix1 C1/C2: a holder's last use named as the reason must be the
+    // loan's last use by rustc's facts.)
+    let why = nll_last_uses(ctx, why);
+    // (hfix1 C3: a reborrow whose loan the borrow checker kills while its
+    // holder still uses it.)
+    let why = nll_killed(ctx, holders, why);
     // (An arm this row shares with a sibling names the path already; the
     // chain part's words are for an end nothing else qualifies.)
     let qualify_path = ctx.facts.legs.samples.iter().any(|other| other.row == ctx.row
@@ -1692,12 +1707,133 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
             // provably held the loan is dead here.)
             None if h.proven && !h.live => {
                 why.push(EndWhy::Dead(h.place.clone()));
-                if let Some(tuple) = tuple_in_use(body, at, h) { why.push(EndWhy::TupleWhole(h.place.clone(), tuple)); }
+                if let Some(tuple) = tuple_in_use(body, at, h) { why.push(EndWhy::TupleWhole(h.place.clone(), tuple, true)); }
             }
             None => {}
         }
     }
     why
+}
+
+/// hfix1 C1/C2: the borrow checker's own last use of the loan before this
+/// end (`NllUses::nearest_uses`: walking back from the end to the issue,
+/// the first use by a named variable the loan flows into, on each path).
+/// A reason that names another holder's or another line's use ("ended
+/// after copy.0's last use at L21" where rustc counts `read(copy.1)` on
+/// L22 as copy's use, or after a's last use where b, which holds the same
+/// loan, uses it later) is false: it is replaced by the use rustc counts,
+/// where every path agrees on one, and otherwise dropped (say less). A
+/// field holder whose variable is used later through another part gets
+/// the reason why (`TupleWhole`): NLL tracks the variable as a whole.
+fn nll_last_uses<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, why: Vec<EndWhy>) -> Vec<EndWhy> {
+    let claims = |w: &EndWhy| matches!(w, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..));
+    if !why.iter().any(claims) { return why; }
+    let named = &ctx.facts.bindings.locals;
+    let line = |at: Location| ctx.tcx.row_of(ctx.body.source_info(at).span.source_callsite()).0;
+    let nll = crate::facts::nll_uses::NllUses::new(ctx.bwf);
+    let firsts: BTreeSet<(Local, usize)> = match nll.as_ref().filter(|n| n.issue(ctx.loan).is_some()) {
+        Some(nll) => {
+            let holders: BTreeSet<Local> = nll.holders(ctx.loan).into_iter().filter(|l| named.contains_key(l)).collect();
+            if holders.is_empty() { return why; }
+            let Some(first) = nll.nearest_uses(ctx.body, ctx.loan, ctx.at, &holders) else { return why };
+            first.iter().map(|(l, at)| (*l, line(*at))).collect()
+        }
+        // (A loan borrowck doesn't track, a shared reborrow `&*r`, has no
+        // facts of its own; its holder's region is live while the holder's
+        // variable is used, as for any loan: a field holder's claim is
+        // checked against the variable's last read, any part of it.)
+        None => {
+            let mut firsts = BTreeSet::new();
+            for w in &why {
+                let (EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _)) = w else { continue };
+                if h.projection.is_empty() || h.projection.contains(&crate::facts::schema::EndProjection::Deref) { return why; }
+                let whole = EndPlace { local: h.local, projection: Vec::new(), name: String::new(), phrase: None };
+                let Some(read) = last_read(ctx.tcx, ctx.body, &whole, ctx.at, ctx.runs, ctx.info.issue, false) else { return why };
+                firsts.insert((Local::from_usize(h.local), line(read)));
+            }
+            firsts
+        }
+    };
+    let holds = |w: &EndWhy| match w {
+        EndWhy::LastUse(h, l) | EndWhy::LastUsedAt(h, l) | EndWhy::Named(h, l) => firsts.contains(&(Local::from_usize(h.local), *l)),
+        _ => true,
+    };
+    if why.iter().all(holds) { return why; }
+    let dropped: Vec<EndPlace> = why.iter().filter(|w| !holds(w)).filter_map(|w| match w {
+        EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) => Some(h.clone()),
+        _ => None,
+    }).collect();
+    let mut out: Vec<EndWhy> = why.into_iter().filter(holds).collect();
+    // (The holders whose claim is dropped did hold the loan, by rustc's
+    // facts: "hold held this borrow" stays.)
+    if let Some(nll) = nll.as_ref().filter(|n| n.issue(ctx.loan).is_some()) {
+        let flows = nll.holders(ctx.loan);
+        for h in &dropped {
+            if flows.contains(&Local::from_usize(h.local)) && !out.iter().any(|w| matches!(w, EndWhy::Held(p) if p == h)) {
+                out.push(EndWhy::Held(h.clone()));
+            }
+        }
+    }
+    let [(local, at_line)] = firsts.iter().copied().collect::<Vec<_>>()[..] else { return out };
+    let Some(name) = named.get(&local).cloned() else { return out };
+    // (Not a use that isn't its last: `r.push('?')` before `r = loop {
+    // break rp; .. }` ties rp's loan to r's one lifetime, and r is used
+    // after this end.)
+    if nll.as_ref().is_some_and(|n| ctx.ev.occurrence.successor.is_some_and(|to| !n.next_uses(ctx.body, to, local).is_empty())) { return out; }
+    let stated = out.iter().any(|w| match w {
+        EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) => h.local == local.index(),
+        // (D2's region holder: "kept it borrowed until b's last use".)
+        EndWhy::Region(r) => *r == name,
+        _ => false,
+    });
+    if !stated {
+        let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone(), phrase: None };
+        out.push(if at_line == ctx.row { EndWhy::LastUse(place, at_line) } else { EndWhy::LastUsedAt(place, at_line) });
+    }
+    for h in dropped.iter().filter(|h| h.local == local.index() && !h.projection.is_empty()
+        && !h.projection.contains(&crate::facts::schema::EndProjection::Deref)) {
+        if !out.iter().any(|w| matches!(w, EndWhy::TupleWhole(p, _, _) if p == h)) {
+            let tuple = matches!(ctx.body.local_decls[local].ty.kind(), rustc_middle::ty::TyKind::Tuple(_));
+            out.push(EndWhy::TupleWhole(h.clone(), name.clone(), tuple));
+        }
+    }
+    out
+}
+
+/// hfix1 C3: a loan of the data behind a reference `*r` that the borrow
+/// checker kills because `r` is given another reference or goes out of
+/// scope (`old = &mut *r; r = next;`), while the reborrow's holder, which
+/// rustc's facts say the loan flows into, still uses it after the end:
+/// "its holder old doesn't use it again" would be false. The reason is the
+/// kill (`EndWhy::Killed`).
+fn nll_killed<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, holders: &[EndHolder], why: Vec<EndWhy>) -> Vec<EndWhy> {
+    let Some(borrowed) = ctx.borrowed else { return why };
+    let Some(deref) = borrowed.projection.iter().position(|e| matches!(e, rustc_middle::mir::ProjectionElem::Deref)) else { return why };
+    if deref != 0 { return why; }
+    let r = borrowed.local;
+    let Some(r_name) = ctx.facts.bindings.locals.get(&r) else { return why };
+    let Some(to) = ctx.ev.occurrence.successor else { return why };
+    // (The statement that kills it: on the end's edge.)
+    let kills = |at: Location| match ctx.body[at.block].statements.get(at.statement_index).map(|st| &st.kind) {
+        Some(StatementKind::Assign(a)) if a.0.local == r && a.0.projection.is_empty() => Some(false),
+        Some(StatementKind::StorageDead(l)) if *l == r => Some(true),
+        _ => None,
+    };
+    let Some(scope) = kills(ctx.at).or_else(|| kills(to)) else { return why };
+    let Some(nll) = crate::facts::nll_uses::NllUses::new(ctx.bwf) else { return why };
+    if nll.issue(ctx.loan).is_none() { return why; }
+    let flows = nll.holders(ctx.loan);
+    let mut out = why;
+    for h in holders.iter().filter(|h| h.place.local != r.index() && h.place.projection.is_empty()) {
+        let local = Local::from_usize(h.place.local);
+        let dead = out.iter().any(|w| matches!(w, EndWhy::Dead(p) if *p == h.place));
+        if !(dead || h.live) || !flows.contains(&local) { continue; }
+        if nll.next_uses(ctx.body, to, local).is_empty() { continue; }
+        out.retain(|w| !matches!(w, EndWhy::Dead(p) if *p == h.place));
+        let through = EndPlace { local: r.index(), projection: Vec::new(), name: r_name.clone(), phrase: None };
+        out.push(EndWhy::Killed(through, h.place.clone(), scope));
+    }
+    out
 }
 
 /// fubatch2 item 2 (`EndWhy::TupleWhole`): the tuple variable `h` is a

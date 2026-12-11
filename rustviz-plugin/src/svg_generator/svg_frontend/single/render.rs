@@ -689,7 +689,10 @@ fn qualify_and_record_boundary_dot<'a>(
             }
             hold_names.extend(ids.iter().filter_map(|&id| {
                 // (No loan keeps a constant borrowed: `display_loan_sources`.)
-                let loan = vd.state_table.loan(body.function, id).filter(|_| !vd.state_table.static_data(body.function, id))?;
+                // (hfix1 C5: nor one through a raw pointer, `&mut *h.raw`:
+                // the borrow checker tracks no loan there, CR13.)
+                let loan = vd.state_table.loan(body.function, id).filter(|_| !vd.state_table.static_data(body.function, id))
+                    .filter(|i| !i.through_raw)?;
                 loan.payload.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)
                     .or_else(|| titles::display_loan_sources(&vd.state_table, body.function,
                         rap.name(), &BTreeSet::from([id]), body_cols).into_iter().flatten().next())
@@ -1286,7 +1289,7 @@ fn attach_column_returns_and_release_notes(
             // (REL.C3: whose last use or store ends it, `EndWhy`.)
             use crate::facts::draw_model::EndWhy;
             let mut said_holder = named.is_some();
-            for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Held(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..))) {
+            for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Held(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..) | EndWhy::Killed(..))) {
                 let Some((text, wk)) = end_why_stmt(body, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
                 said_holder = true;
                 let (text, meta) = apply_cond(text, wk);
