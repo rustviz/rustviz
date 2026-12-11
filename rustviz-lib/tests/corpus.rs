@@ -76189,3 +76189,25 @@ fn lv1_or_pattern_part_drawn_maybe_moved() {
     let svg = run_with_local_backend("or_pattern_if_let").timeline_panel_string();
     assert!(common::svg::has_id(&svg, "r@L3-5:branch_line:full_privilege", true), "r's definite partial move");
 }
+
+// lv2 item 2: an exit's stub leaves in the state its own path has, from the
+// loans rustc keeps live there. y2_owner_value `else { return }` (L22):
+// slot, which holds `&a`, is never used on the return's path; 1617's
+// `if vr.is_empty() { return None; }` (L6): vr, holding `s2.as_str()`, is
+// dead on the return's path; 1658's `if d { return; }` (L11): q and r,
+// holding `&b`, are used only below. No loan of the place is live where
+// each exit departs, so the stub is the owner's.
+#[test]
+fn lv2_exit_stub_state_from_live_loans() {
+    for (name, var, line) in [("y2_owner_value", "a", "22"), ("rv3_issues/1617_return_in_loop_before_push", "s2", "6"),
+        ("rv3_issues/1658_repoint_both_arms_dead_old", "b", "11")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let stubs: Vec<_> = doc.descendants().filter(|e| e.attribute("data-rv-exit-stub").is_some()
+            && e.attribute("data-rv-var") == Some(var) && e.attribute("data-rv-line") == Some(line)).collect();
+        assert!(!stubs.is_empty(), "{name}: {var}'s stub at L{line}");
+        for stub in stubs {
+            assert_eq!(stub.attribute("data-rv-state"), Some("full_privilege"), "{name}: {var}'s stub at L{line} leaves with no loan live");
+        }
+    }
+}

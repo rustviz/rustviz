@@ -2419,9 +2419,12 @@ fn draw_column_entry_and_exit_slants(
         // (lv1: an owner's slant into a labelled arm is drawn and titled in
         // the state the loans live on that path leave it in, as the fork
         // slant's is.)
-        // (Not an exit's stub, which has no title and leaves in the state of
-        // the line it leaves, geo8.)
-        let slant_state = if label.is_some() && !crate::facts::draw_model::cells::stub_fork(branch.why) && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, "moved" | "unassigned")) {
+        // (lv2 item 2: so is an exit's stub, which leaves in the state of
+        // the line it leaves, geo8, less the loans rustc ends on the exit's
+        // way: `if d { return; }` after `let q = &b;` with q used only
+        // below, whose loan the `return` arm's block is outside of.)
+        let stub = crate::facts::draw_model::cells::stub_fork(branch.why);
+        let slant_state = if (label.is_some() || stub) && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, "moved" | "unassigned")) {
             slant_permission(body, &vd.state_table, place, lane, *row..*row, &entry)
         } else { entry.clone() };
         let lv1 = slant_state != entry;
