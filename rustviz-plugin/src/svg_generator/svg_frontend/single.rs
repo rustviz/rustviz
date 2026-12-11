@@ -6726,6 +6726,25 @@ fn stroke_loan_lines(
     if cells.is_empty() {
         cells.extend(cell_at(end).filter(in_state));
     }
+    // (txfix7 D: an arm's stroke whose rows have no cell of its own, the
+    // slant from the arm to the join below its last row, stands for the
+    // state the arm leaves: its lane's latest cell at or above the stroke's
+    // end, `guard_refs` after the guard's call stored `&guard_t` in it,
+    // never the cell above the fork the lane began from. That cell is
+    // from an earlier row: a holder it names is one only if it is still
+    // used at or after the stroke's first row, never `q` after `let q =
+    // &b; vec![q]` handed the loan on to the value being built.)
+    let mut carried_from: Option<usize> = None;
+    if cells.is_empty() && !lane.is_empty() {
+        let found = (0..=end).rev().find_map(cell_at).filter(in_state);
+        carried_from = found.map(|(r, _)| r);
+        cells.extend(found);
+    }
+    // (Used: a read, a move or copy of it, a borrow through it, or the
+    // end of this loan where it is held, `*cursor = …` at the loan's end.)
+    let used_from_start = |holder: Option<&PlaceId>, loan: usize| holder.and_then(|h| body.model.place_at(h)).is_some_and(|p| p.boundaries.iter()
+        .any(|o| o.row >= start && (!o.last_uses.is_empty() || o.loans.contains(&loan)
+            || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd | Fx::BorrowEnd)))));
     // (txp1 class 3, OWN.C4: an arm's entry slant, whose lane's cells are
     // already the arm's (`if let Some(q) = y` moved y's payload), stands for
     // the state it leaves the fork in: the latest cell in its state on the
@@ -6774,6 +6793,7 @@ fn stroke_loan_lines(
     for (row, cell) in &cells {
         some_paths |= cell.may_lend && cell.lent.iter().any(|l| !dead.contains(&l.loan));
         for lent in cell.lent.iter().filter(|l| !dead.contains(&l.loan)) {
+            if carried_from == Some(*row) && !used_from_start(lent.holder_place.as_ref(), lent.loan) { continue; }
             let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
                 Some(Keeper::Place(h, ph)) => {

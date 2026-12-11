@@ -32839,6 +32839,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["At L3, the Some payload of t.1 may have been moved to x"],
         must_not_contain: &["the Some payload of t.1 was moved to x", "Part of t.1 was moved out"],
     },
+    // txfix7 D: the slant from the guarded arm to the join states the
+    // state the arm leaves: the guard's call pushed &guard_t into
+    // guard_refs, so both loans are live while guard_refs is in use (L18),
+    // never only a's, from the cell above the fork.
+    TooltipExpect {
+        name: "guard_stores_borrow_1769",
+        must_contain: &["This segment leads from the 0 if store_false(&mut guard_refs, &guard_t) branch to where the branches join. guard_refs is the owner of the resource. The borrow checker keeps a and guard_t borrowed while guard_refs is in use"],
+        must_not_contain: &["where the branches join. guard_refs is the owner of the resource. The borrow checker keeps a borrowed while guard_refs is in use"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
