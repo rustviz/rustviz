@@ -1,63 +1,21 @@
 # fixture	function	place	kind	cause	row	path	lane (corpus_cells_consistent_with_lanes: where the drawn strokes disagree with the cell table; geo7's drawing work)
-approx_loop_one_pass_853	main	n	cell-without-stroke	A	22	[]x0	
-break_field_out_1280	after_partial	b	cell-without-stroke	B	61	[32.0]	
-break_field_out_1280	after_partial	b	cell-without-stroke	B	61	[]	
-break_field_out_1280	after_partial	b	exit-end-off-lane	B	61	[]x0	
 breakless_loop_return_1041	brk	b	exit-drop-on-going-lane	A	46	[]x1	
 breakless_loop_return_1041	esc	(temporary)	exit-end-on-going-lane	C	68	[45.1]x1	
 breakless_loop_return_1041	esc	e	exit-drop-on-going-lane	A	68	[45.1]x1	
 breakless_loop_return_1041	infor	(temporary)	exit-end-on-going-lane	C	80	[50.1]x0	
 breakless_loop_return_1041	infor	f	exit-drop-on-going-lane	A	80	[50.1]x0	
-deferred_init_loop_break	main	s	stroke-without-cell	B	11	[]	
 edition2024/loop_always_breaks_1467	while_let_return	d	exit-drop-on-going-lane	A	53	[39.0]x0	
 edition2024/loop_always_breaks_1467	while_let_return	it	exit-drop-on-going-lane	A	53	[39.0]x0	
-edition2024/progen_1906_1127_08_oracle_usable	run	p	exit-end-off-lane	A	17	[57.0/65.0]x0	57.0
-edition2024/progen_1906_1127_51_oracle_moved	main	tp.1	exit-end-on-going-lane	A	13	[29.0]x0	
-edition2024/progen_1906_1127_remaining_02	main	tp	exit-end-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
-edition2024/progen_1906_1127_remaining_02	main	tp.1	exit-end-on-going-lane	A	14	[37.0/45.0/60.0]x0	37.0/45.0
-edition2024/progen_1906_review_payload_entry	run	o	exit-end-on-going-lane	A	2	[8.0/15.0]x0	
-edition2024/progen_1906_review_payload_entry	run	o.1	exit-end-on-going-lane	A	2	[8.0/15.0]x0	
-edition2024/scrutinee_temp_split_chain_1386	first_part	(temporary)	cell-without-stroke	C	18	[4.0]	4.0
-edition2024/scrutinee_temp_split_chain_1386	first_part	(temporary)	cell-without-stroke	C	19	[4.0]	4.0
-edition2024/temporary_let_chain_partly_moved	main	(temporary 3)	cell-without-stroke	C	25	[143.0]	
-edition2024/temporary_let_chain_partly_moved	main	(temporary 3)	cell-without-stroke	C	26	[143.0]	
-edition2024/temporary_let_chain_partly_moved	main	(temporary 3)	cell-without-stroke	C	27	[143.0]	
-edition2024/temporary_let_chain_partly_moved	main	(temporary 3)	cell-without-stroke	C	28	[143.0]	
-exit_arm_binding_nested_return	plain	x	exit-end-on-going-lane	A	8	[15.0/24.0]x0	15.0
 exit_break_continue_drops	main	c	exit-drop-on-going-lane	A	17	[61.1]x1	
 exit_loop_body_temporary	h	(temporary)	cell-without-stroke	C	14	[8.0/37.1]	
 exit_loop_body_temporary	h	(temporary)	exit-end-off-lane	C	14	[8.0/37.1]x1	
-fub3_break_return	collect	item	exit-end-off-lane	B	15	[]x0	
-geometry_1907/rv3_1907_1127_39_arrow_along_leg	main	tp.1	exit-end-on-going-lane	A	10	[23.1/32.0/40.0]x0	23.1/32.0
 if_let_temp_exit_fork_1360	in_loop	(temporary)	exit-end-off-lane	C	72	[]x0	
-issue_1909_sibling_move	main	tp	exit-end-on-going-lane	A	8	[46.0]x0	
-issue_1909_sibling_move	main	tp.1	exit-end-on-going-lane	A	8	[46.0]x0	
-issue_1909_sibling_move	reads_copy_field	tp	exit-end-on-going-lane	A	19	[46.0]x0	
-issue_1909_sibling_move	reads_copy_field	tp.1	exit-end-on-going-lane	A	19	[46.0]x0	
-known_bugs/1585_unused_ref_binding_nested_return	in_if_let	o	exit-end-on-going-lane	A	16	[8.0/23.0]x0	8.0
-known_bugs/1585_unused_ref_binding_nested_return	ref_mut	o2	exit-end-on-going-lane	A	38	[8.0/23.0]x0	8.0
-known_bugs/1585_unused_ref_binding_nested_return	same_line	o5	exit-end-on-going-lane	A	52	[8.0/23.0]x0	8.0
-known_bugs/1653_or_pattern_unreachable	after_let_else	else_pair.2	exit-end-on-going-lane	A	36	[22.0]x0	
-let_else_exit_drops_906	boxed	b.1	exit-end-on-going-lane	A	36	[8.0]x0	
-let_else_exit_drops_906	looped	o	exit-end-off-lane	B	54	[96.1/28.0]x0	
 let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0	
-let_else_nested_part_899	main	u.0	exit-end-on-going-lane	A	26	[257.0]x3	
 loop_back_edge_move_992	in_for	u	cell-without-stroke	B	86	[]	
 loop_back_edge_move_992	in_for	u	cell-without-stroke	M	87	[]	
-loop_break_join_1296	break_or_continue	j	stroke-without-cell	A	14	[]	
-loop_break_reassign_drop	main	a	stroke-without-cell	B	14	[]	
-loop_break_ref_lender	in_branch	rc	stroke-without-cell	B	31	[]	
-loop_break_value_cond_receivers	main	s	stroke-without-cell	B	16	[]	
-loop_break_value_cond_receivers	main	x	stroke-without-cell	B	23	[]	
-loop_break_value_cond_receivers	main	z	stroke-without-cell	B	30	[]	
-loop_break_value_local	main	j	stroke-without-cell	A	21	[]	
-loop_break_value_moved	main	r	cell-without-stroke	A	8	[]x0	
 loop_exit_texts_1043	closure_try	(temporary)	exit-end-on-going-lane	C	123	[99.1]x0	
 loop_exit_texts_1043	try_after	(temporary)	exit-end-on-going-lane	C	113	[50.1]x0	
-loop_maybe_init_in_arm_1495	while_else_if	w	cell-without-stroke	L	48	[15.0]	15.0
-match_binding_end_in_nested_arm_1513	binding_return	t.1	exit-end-on-going-lane	A	9	[14.0/25.0]x0	14.0
 match_guard_assigns_moved_603	main	z	cell-without-stroke	G	6	[24.1]	24.1
-p4_replay_review	partial_array_on_return	q	exit-end-off-lane	A	19	[18.0]x0	
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	
 return_if_value	either	s	exit-end-off-lane	A	7	[]x0	
 return_if_value	either	t	exit-end-off-lane	A	7	[]x0	
@@ -67,48 +25,15 @@ return_in_loop_1020	first_nonempty	(temporary)	cell-without-stroke	C	37	[]
 return_in_loop_1020	first_with	(temporary)	exit-end-on-going-lane	C	23	[59.1]x0	
 return_in_loop_1020	first_with	g	exit-drop-on-going-lane	A	23	[59.1]x0	
 return_in_loop_1020	nested	(temporary 2)	exit-end-on-going-lane	C	47	[79.1/54.1]x0	
-rv3_issues/1585_unused_ref_binding_nested_return	run	o	exit-end-on-going-lane	A	5	[8.0/23.0]x0	8.0
 rv3_issues/1692_for_collect_through_shared_ref_b	main	(temporary)	cell-without-stroke	C	4	[107.1]	
-rv3_issues/1726_try_block_scope_end	g	d	exit-end-off-lane	A	7	[18.0]x0	
 rv3_issues/1743_return_if_rebox	f	_old	exit-end-off-lane	A	8	[26.0]x0	
 rv3_issues/1743_return_if_rebox	f	b	exit-end-off-lane	A	8	[26.0]x0	
 rv3_issues/1743_return_if_rebox	f	c	cell-without-stroke	A	8	[26.0]x0	
 rv3_issues/1743_return_if_rebox	f	q	exit-end-off-lane	A	8	[26.0]x0	
-rv3_issues/1768_or_pattern_ref_nested_return	or_pattern	t8.2	exit-end-on-going-lane	A	4	[23.0]x0	
 rv3_issues/1787_box_emptied_return_if	returns_other	q	exit-end-off-lane	A	8	[28.0]x0	
-rv3_projection_identity	main	(temporary 2)	cell-without-stroke	C	13	[68.0]	68.0
-rv3_projection_identity	main	(temporary 2)	cell-without-stroke	C	14	[68.0]	68.0
-rv3_projection_identity	main	(temporary 3)	cell-without-stroke	C	16	[133.0]	133.0
-rv3_projection_identity	main	(temporary 3)	cell-without-stroke	C	17	[133.0]	133.0
-rv3_projection_identity	main	(temporary)	cell-without-stroke	C	10	[2.0]	2.0
-rv3_projection_identity	main	(temporary)	cell-without-stroke	C	11	[2.0]	2.0
-scope_drop_review	early	plain	cell-without-stroke	A	56	[15.0]x0	
 scope_drop_review	early	plain.0	cell-without-stroke	A	56	[15.0]x0	
-scrutinee_temp_split_1386	if_let_else	(temporary)	cell-without-stroke	C	53	[2.0]	2.0
-scrutinee_temp_split_1386	if_let_else	(temporary)	cell-without-stroke	C	54	[2.0]	2.0
-scrutinee_temp_split_1386	if_let_no_else	(temporary)	cell-without-stroke	C	61	[2.0]	2.0
-scrutinee_temp_split_1386	if_let_no_else	(temporary)	cell-without-stroke	C	62	[2.0]	2.0
 scrutinee_temp_split_1386	in_loop	(temporary)	exit-end-off-lane	C	112	[]x0	
-scrutinee_temp_split_1386	nested_same_line	(temporary)	cell-without-stroke	C	120	[2.0/16.0]	2.0
-scrutinee_temp_split_1386	nested_same_line	(temporary)	cell-without-stroke	C	121	[2.0/16.1]	2.0
-scrutinee_temp_split_1386	nested_same_line	(temporary)	cell-without-stroke	C	122	[2.0]	2.0
 staged_residual_drop_1911	extracted	(temporary)	exit-end-off-lane	C	41	[18.0]x0	
 temporary_drop_if_while_for	main	(temporary 4)	cell-without-stroke	C	27	[81.0]	81.0
-temporary_scrutinee_partly_moved	main	(temporary 3)	cell-without-stroke	C	25	[110.0]	110.0
-temporary_scrutinee_partly_moved	main	(temporary 3)	cell-without-stroke	C	26	[110.0]	110.0
-temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	31	[183.0]	183.0
-temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	32	[183.0/197.0]	183.0
-temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	32	[183.0]	183.0
-temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	33	[183.0/197.0]	183.0
-temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	34	[183.0/197.1]	183.0
-temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	35	[183.0]	183.0
-temporary_scrutinee_partly_moved	main	(temporary 4)	cell-without-stroke	C	36	[183.0]	183.0
 temporary_scrutinee_partly_moved	main	(temporary 4)	exit-end-off-lane	C	33	[183.0/197.0]x0	183.0
 try_block_drops_1656	loops	(temporary)	exit-end-off-lane	C	50	[196.1/156.0]x1	
-try_block_drops_1656	loops	element	exit-end-off-lane	B	50	[196.1/156.0]x1	
-try_block_drops_1656	loops	in_loop	exit-end-off-lane	A	41	[100.1/48.0]x0	
-try_block_drops_1656	nested	deepest	exit-end-off-lane	A	26	[42.0]x0	
-try_block_drops_1656	nested	middle	exit-end-off-lane	A	29	[79.0]x1	
-try_block_drops_1656	run	inner	exit-end-off-lane	A	12	[41.0]x0	
-try_no_drop_glue_1137	pick	x	cell-without-stroke	A	59	[34.0]x0	
-vfix1_closure_break_in_loop	main::{closure#0}	item	exit-end-off-lane	B	12	[]x0	
