@@ -32944,6 +32944,21 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "This segment leads into the None branch. s's resource is being shared by one or more variables. s stays borrowed while x is in use"],
         must_not_contain: &["This segment leads into the Some(_) branch. s's resource is being shared"],
     },
+    // lv2 item 3 (Carbon review of lv1): `return User { name, age };` is
+    // build's only way out (and `return s;` make's, `return n` num's): the
+    // scope ends on it are said with no "If the function returns through"
+    // condition and no "On the exit path from" qualifier.
+    TooltipExpect {
+        name: "return_explicit_last",
+        must_contain: &["age goes out of scope here", "n goes out of scope here",
+            "name goes out of scope here; no resource is dropped: its value was moved to the caller at L20"],
+        must_not_contain: &["If the function returns through the `return`", "On the exit path from"],
+    },
+    TooltipExpect {
+        name: "box_contents_returned_1191",
+        must_contain: &["b goes out of scope here. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed"],
+        must_not_contain: &["If the function returns through the `return` at L9, b goes out of scope here", "On the exit path from L9:C12"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

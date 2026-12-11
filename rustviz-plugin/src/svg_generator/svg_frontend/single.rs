@@ -810,6 +810,12 @@ impl Exit {
 impl SingleBody {
     /// D10's path condition of an exit of this body: a `return` in a
     /// closure drawn inline returns from the closure (clos1).
+    /// lv2 item 3: `exit` is the function's only way out, a sole `return`
+    /// (`sole_return`): its path is every path, so its D10 condition ("If
+    /// the function returns through the `return` at L20") says nothing and
+    /// no line is qualified by it.
+    pub(super) fn vacuous_exit(&self, exit: Exit) -> bool { self.sole_return && exit == Exit::Return }
+
     fn exit_cond_text(&self, exit: Exit, row: usize) -> String {
         let text = exit.condition(row);
         if self.closure_frame.is_some() { text.replacen("If the function returns", "If the closure returns", 1) } else { text }

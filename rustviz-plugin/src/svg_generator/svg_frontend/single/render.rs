@@ -702,7 +702,10 @@ fn qualify_and_record_boundary_dot<'a>(
     // destructor outcomes, with their occurrence conditions.
     let exit_positions: BTreeSet<_> = b.drops.iter().filter_map(|d|
         body.drops.exit_position_of(d.occurrence)).collect();
-    if !exit_positions.is_empty() && b.drops.iter().all(|d| d.occurrence.exit.is_some()) {
+    // (lv2 item 3: not a sole `return`'s, the function's only way out:
+    // its exit path is every path.)
+    let sole_exit = body.vacuous_exit(Exit::Return) && exit_positions.iter().all(|(row, _)| body.exits.get(row).is_some_and(|e| e.as_slice() == [Exit::Return]));
+    if !exit_positions.is_empty() && b.drops.iter().all(|d| d.occurrence.exit.is_some()) && !sole_exit {
         let sites = exit_positions.iter().map(|(row, col)| format!("L{row}:C{col}")).collect::<Vec<_>>().join(" or ");
         let q = PathQualifier::branch_on(format!("On the exit path from {sites}"), format!("On the exit path from {sites}"), false);
         metas.resize(lines.len(), LineMeta::default());
@@ -3410,9 +3413,13 @@ fn collect_body_scope_notes(
                 *source_to_panel.get(&end.row).unwrap_or(&end.row), &BTreeSet::from([*local]));
             ExitCond { text: body.with_exit_test(ec.text, end, split), loop_exit: ec.loop_exit }
         };
-        let apply_exit = |exit: Exit, ew: ExitCond, text: String, mut clauses: Vec<Clause>, scope_here: bool, scope_detail: scope::ScopeDetail, states_drop: bool, definite_drop_here: bool| {
+        // (lv2 item 3: whether an end's words name the test that reaches it,
+        // `split`: those keep their condition.)
+        let tested = |end: &crate::facts::ScopeEnd| split && body.exit_test(end).is_some();
+        let apply_exit = |exit: Exit, ew: ExitCond, tested: bool, text: String, mut clauses: Vec<Clause>, scope_here: bool, scope_detail: scope::ScopeDetail, states_drop: bool, definite_drop_here: bool| {
             let (body_text, qualifiers) = if matches!(exit, Exit::Return) {
-                (text.clone(), vec![PathQualifier::phrase(ew.text.clone(), ew.text.clone(), true)])
+                // (lv2 item 3: none on a sole `return`.)
+                (text.clone(), if body.vacuous_exit(exit) && !tested { Vec::new() } else { vec![PathQualifier::phrase(ew.text.clone(), ew.text.clone(), true)] })
             } else {
                 if !clauses.is_empty() { clauses[0].text = format!("{}, {}", ew.text, lower_first(&clauses[0].text)); }
                 (format!("{}, {}", ew.text, lower_first(&text)), Vec::new())
@@ -3428,13 +3435,13 @@ fn collect_body_scope_notes(
         let empties: Vec<(String, LineMeta)> = match exit {
             Some([exit]) if split => group.iter().filter(|e| !e.effect.runs()).map(|e| {
                 let et = exit_text(e);
-                apply_exit(*exit, exit_words(*exit, e), et.text, et.clauses, et.scope_here, et.scope_detail, et.drops, et.definite_drop_here && !et.has_drop_flag)
+                apply_exit(*exit, exit_words(*exit, e), tested(e), et.text, et.clauses, et.scope_here, et.scope_detail, et.drops, et.definite_drop_here && !et.has_drop_flag)
             }).collect(),
             _ => Vec::new(),
         };
         let mut on_this_path_body = None;
         let (text, line_meta) = match exit {
-            Some([exit]) => apply_exit(*exit, exit_words(*exit, end), text, exit_clauses, scope_here, scope_detail, states_drop, definite_drop_here),
+            Some([exit]) => apply_exit(*exit, exit_words(*exit, end), tested(end), text, exit_clauses, scope_here, scope_detail, states_drop, definite_drop_here),
             // (fx8: the cleanup of an exit written on another row.)
             _ => {
                 let mut clauses = exit_clauses;
@@ -3674,7 +3681,8 @@ fn collect_body_drop_record_notes(
                         *source_to_panel.get(&drop.row).unwrap_or(&drop.row), &BTreeSet::from([drop.place.local]));
                     drop_loop_exit = ec.loop_exit;
                     if matches!(exit, Exit::Return) {
-                        drop_qualifiers.push(PathQualifier::phrase(ec.text.clone(), ec.text, true));
+                        // (lv2 item 3: none on a sole `return`.)
+                        if !body.vacuous_exit(*exit) { drop_qualifiers.push(PathQualifier::phrase(ec.text.clone(), ec.text, true)); }
                     } else {
                         text = format!("{}, {}", ec.text, lower_first(&text));
                     }
@@ -3913,7 +3921,11 @@ fn collect_body_region_and_margin_entries(
     // every place whose scope the exit ends with nothing to drop.
     let folds: Vec<&ExitFold> = exit_folds.iter().filter(|f| f.body == body.function.body.index).collect();
     let mut scopes: BTreeMap<(usize, String), (Option<PathQualifier>, Vec<String>, MarkIdentity)> = BTreeMap::new();
+    // (lv2 item 3: an exit fold is a `return`'s, D46; on a sole `return`,
+    // the function's only way out, it is said with no condition.)
+    let sole = body.vacuous_exit(Exit::Return);
     let exit_fold_clause = |cond: &str, qual: Option<PathQualifier>, body: String| -> MarginClause {
+        if sole { return MarginClause::new(MarginKind::ExitFold, body); }
         match qual {
             Some(q) => MarginClause::new(MarginKind::ExitFold, body).with_meta(LineMeta::qual(q)),
             None => MarginClause::new(MarginKind::ExitFold, format!("{cond}, {body}")),

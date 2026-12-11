@@ -5286,7 +5286,8 @@ impl<'a> Ctx<'a> {
                         if draw_drop { meta.states_drop = true; }
                         if meta.qualifiers.is_empty() && !line.starts_with("If ") && !line.starts_with("On ") {
                             if is_return_cond {
-                                meta.qualifiers.push(PathQualifier::phrase(cond.text.clone(), cond.text.clone(), true));
+                                // (lv2 item 3: none on a sole `return`.)
+                                if !self.body.vacuous_exit(Exit::Return) { meta.qualifiers.push(PathQualifier::phrase(cond.text.clone(), cond.text.clone(), true)); }
                             } else {
                                 if !meta.clauses.is_empty() {
                                     meta.clauses[0].text = format!("{}, {}", cond.text, lower_first(&meta.clauses[0].text));
@@ -5493,7 +5494,7 @@ impl<'a> Ctx<'a> {
             for (i, line) in lines.iter_mut().enumerate() {
                 if !loop_exit && path_placed.contains(&i) { continue; }
                 if is_return_cond && metas[i].qualifiers.is_empty() {
-                    metas[i].qualifiers.push(PathQualifier::phrase(cond.text.clone(), cond.text.clone(), true));
+                    if !self.body.vacuous_exit(Exit::Return) { metas[i].qualifiers.push(PathQualifier::phrase(cond.text.clone(), cond.text.clone(), true)); }
                     continue;
                 }
                 let base = rendered_line(line, &metas[i]);
@@ -5630,8 +5631,13 @@ impl<'a> Ctx<'a> {
                 } else if matches!(self.body.exits.get(&end.row).map(Vec::as_slice), Some([Exit::Return])) {
                     Some(PathQualifier::phrase(cond.clone(), cond.clone(), true))
                 } else { None };
-                let mut text = if exit_qual.is_some() { exit_body.clone() } else { format!("{cond}, {exit_body}") };
-                let mut stmt_clauses: Vec<Clause> = if exit_qual.is_some() { exit_clauses } else {
+                // (lv2 item 3: a sole `return`'s path is every path: its end
+                // is said with no condition.)
+                let vacuous = try_site.is_none() && cond == cond_text && matches!(self.body.exits.get(&end.row).map(Vec::as_slice), Some([Exit::Return]))
+                    && self.body.vacuous_exit(Exit::Return);
+                let exit_qual = exit_qual.filter(|_| !vacuous);
+                let mut text = if exit_qual.is_some() || vacuous { exit_body.clone() } else { format!("{cond}, {exit_body}") };
+                let mut stmt_clauses: Vec<Clause> = if exit_qual.is_some() || vacuous { exit_clauses } else {
                     let mut cs = exit_clauses;
                     if let Some(c0) = cs.first_mut() { c0.text = format!("{cond}, {}", c0.text); }
                     cs
@@ -5869,7 +5875,8 @@ impl<'a> Ctx<'a> {
                 exit_route: Some((cond.clone(), name.clone())),
                 bare_exit,
                 bare_temp_scope: is_temp,
-                qualifiers: vec![PathQualifier::phrase(cond.clone(), cond, true)],
+                // (lv2 item 3: none on a sole `return`.)
+                qualifiers: if self.body.vacuous_exit(Exit::Return) { Vec::new() } else { vec![PathQualifier::phrase(cond.clone(), cond, true)] },
                 ..LineMeta::default()
             });
             events.push(if early_exit || exit_continues { "exit_path_scope_end" }
