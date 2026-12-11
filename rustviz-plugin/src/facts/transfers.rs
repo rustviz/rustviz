@@ -889,10 +889,21 @@ impl<'tcx> Labels<'_, 'tcx> {
     }
 }
 
-pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, flow: &'a ModelFlow<'a, 'tcx>) -> Vec<Transfer> {
-    let stop = facts.bindings.locals.keys().copied().filter(|l| !facts.value_flow.continuation_bindings.contains(l)).collect();
-    let labels = Labels { tcx, body, facts, flow, stop, spelling: crate::facts::borrow_spelling::BorrowSpelling::collect(tcx, body.source.def_id().expect_local()) };
-    let mut out = Vec::new();
+/// Output of stage 2 (`collect_store_receipts`): the MIR destination/location
+/// pairs for value receipts and temporary-borrow stores, used in stage 5 to
+/// detect alternative definitions on incomparable CFG legs.
+struct StoreReceiptSites<'tcx> {
+    receipts: Vec<(Place<'tcx>, Location)>,
+    borrow_stores: Vec<(Place<'tcx>, Location)>,
+}
+
+/// Stage 1 of `transfers::collect`: translates `facts.value_flow.transfers`
+/// operand reads (moves, copies, borrows) into source-side `Transfer` entries.
+fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<Transfer>) {
+    let tcx = labels.tcx;
+    let body = labels.body;
+    let facts = labels.facts;
+    let flow = labels.flow;
     // Use the same value-flow graph that assigns operands to calls. Unlike
     // operator/condition reads, copies into bindings and returns keep clauses.
     for (read, destinations) in &facts.value_flow.transfers {
@@ -991,9 +1002,21 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 element_target, shared_ref_of: None });
         }
     }
+}
+
+/// Stage 2 of `transfers::collect`: scans MIR `Assign` statements in `runs` to
+/// emit temporary-borrow `holds`, store receipts, cast/return receipts, and
+/// carried-field transfers, returning the receipt and borrow-store sites.
+fn collect_store_receipts<'a, 'tcx>(
+    labels: &Labels<'a, 'tcx>,
+    runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
+    out: &mut Vec<Transfer>,
+) -> StoreReceiptSites<'tcx> {
+    let tcx = labels.tcx;
+    let body = labels.body;
+    let facts = labels.facts;
     // Receipts name the value at the *store*, rather than claiming a
     // branch's temporary value is already in a binding before the join.
-    let runs = running_blocks(tcx, body);
     let mut receipts = Vec::new();
     let mut borrow_stores = Vec::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -1079,16 +1102,16 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 .and_then(|y| Some((labels.place(Place::from(y), at, BTreeSet::new())?, y)));
             let root_plain = root.to_plain();
             for (source_phrase, destination_phrase, ty, proof) in parts {
-            let alternative = proof.selected_by.is_some();
-            let (source_phrase, copied_reference) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source_phrase, None) };
-            let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, root_plain.clone())), _ => None };
-            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local, column: column.clone(),
-                source: source_phrase.to_plain(), source_phrase,
-                destination: destination_phrase.to_plain(), destination_phrase,
-                how: if returned { "return" } else if matches!(op, Some(Operand::Constant(_))) { "constant" }
-                    else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { "move" },
-                reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference,
-                element_target, shared_ref_of: None });
+                let alternative = proof.selected_by.is_some();
+                let (source_phrase, copied_reference) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source_phrase, None) };
+                let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, root_plain.clone())), _ => None };
+                out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local, column: column.clone(),
+                    source: source_phrase.to_plain(), source_phrase,
+                    destination: destination_phrase.to_plain(), destination_phrase,
+                    how: if returned { "return" } else if matches!(op, Some(Operand::Constant(_))) { "constant" }
+                        else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { "move" },
+                    reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference,
+                    element_target, shared_ref_of: None });
             }
             // A whole aggregate's move also carries every displayed field.
             // Keep the field's typed path at the receiver; a Copy field in a
@@ -1099,38 +1122,51 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                     let prefix = PlaceId::new(tcx, dest);
                     for (p, column) in &facts.projected_columns {
                         if p.local != dest.local { continue; }
-                        {
-                            if p.projection.len() <= prefix.projection.len() || !p.projection.starts_with(&prefix.projection) { continue; }
-                            let Some(target) = mir_place(tcx, body, p) else { continue };
-                            let suffix = &target.projection[dest.projection.len()..];
-                            // (#2024: past a reference, the data is the
-                            // referent's, not part of the moved value: moving
-                            // `n: &mut Node` moves the reference, and n.next
-                            // stays where it is. A Box's payload is owned by
-                            // the Box, so it does travel with it.)
-                            let behind_reference = target.iter_projections().skip(dest.projection.len())
-                                .any(|(base, step)| step == ProjectionElem::Deref && !base.ty(body, tcx).ty.is_box());
-                            if behind_reference { continue; }
-                            let from = source.project_deeper(suffix, tcx);
-                            let mut proof = labels.proof(&Operand::Move(*source), at);
-                            proof.selected = Some(PlaceId::new(tcx, from));
-                            proof.store = Some(p.clone());
-                            proof.final_at = Some(at);
-                            let Some(source_phrase) = labels.place(from, at, BTreeSet::new()) else { continue };
-                            let Some(destination_phrase) = labels.place(target, at, BTreeSet::new()) else { continue };
-                            out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local,
-                                column: column.clone(),
-                                source: source_phrase.to_plain(), source_phrase,
-                                destination: destination_phrase.to_plain(), destination_phrase,
-                                how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
-                                returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                                element_target: None, shared_ref_of: None });
-                        }
+                        if p.projection.len() <= prefix.projection.len() || !p.projection.starts_with(&prefix.projection) { continue; }
+                        let Some(target) = mir_place(tcx, body, p) else { continue };
+                        let suffix = &target.projection[dest.projection.len()..];
+                        // (#2024: past a reference, the data is the
+                        // referent's, not part of the moved value: moving
+                        // `n: &mut Node` moves the reference, and n.next
+                        // stays where it is. A Box's payload is owned by
+                        // the Box, so it does travel with it.)
+                        let behind_reference = target.iter_projections().skip(dest.projection.len())
+                            .any(|(base, step)| step == ProjectionElem::Deref && !base.ty(body, tcx).ty.is_box());
+                        if behind_reference { continue; }
+                        let from = source.project_deeper(suffix, tcx);
+                        let mut proof = labels.proof(&Operand::Move(*source), at);
+                        proof.selected = Some(PlaceId::new(tcx, from));
+                        proof.store = Some(p.clone());
+                        proof.final_at = Some(at);
+                        let Some(source_phrase) = labels.place(from, at, BTreeSet::new()) else { continue };
+                        let Some(destination_phrase) = labels.place(target, at, BTreeSet::new()) else { continue };
+                        out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local,
+                            column: column.clone(),
+                            source: source_phrase.to_plain(), source_phrase,
+                            destination: destination_phrase.to_plain(), destination_phrase,
+                            how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
+                            returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
+                            element_target: None, shared_ref_of: None });
                     }
                 }
             }
         }
     }
+    StoreReceiptSites { receipts, borrow_stores }
+}
+
+/// Stage 3 of `transfers::collect`: scans MIR `Call` terminators in `runs` to
+/// emit expansion-call argument transfers, `vec!` element parts, and direct or
+/// staged call-result receipts.
+fn collect_call_transfers<'a, 'tcx>(
+    labels: &Labels<'a, 'tcx>,
+    runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
+    out: &mut Vec<Transfer>,
+) {
+    let tcx = labels.tcx;
+    let body = labels.body;
+    let facts = labels.facts;
+    let flow = labels.flow;
     // Caller receipts are facts even when pointer provenance is unknown.
     // Bind at the actual store, retaining the selected aggregate component;
     // never identify a transformed value with the whole producer result.
@@ -1247,6 +1283,14 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 element_target: None, shared_ref_of: None });
         }
     }
+}
+
+/// Stage 4 of `transfers::collect`: translates `facts.iterators` collection-to-item
+/// loop bindings into `Transfer` records.
+fn collect_iterator_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<Transfer>) {
+    let tcx = labels.tcx;
+    let body = labels.body;
+    let facts = labels.facts;
     // IteratorStorage proves the standard collection-to-item relationship.
     // Arbitrary IntoIterator implementations can manufacture unrelated items.
     for iter in &facts.iterators {
@@ -1290,6 +1334,19 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                 element_target: None, shared_ref_of: None });
         }
     }
+}
+
+/// Stage 5 of `transfers::collect`: assigns rows, legs, alternative flags,
+/// multiline aggregate build rows, CR30 return-receipt deduplication, same-row
+/// sequential occurrence tags, and `selected_by` leg specialization.
+fn finalize_transfers<'a, 'tcx>(
+    labels: &Labels<'a, 'tcx>,
+    sites: &StoreReceiptSites<'tcx>,
+    out: &mut Vec<Transfer>,
+) {
+    let tcx = labels.tcx;
+    let body = labels.body;
+    let facts = labels.facts;
     // Different definitions of the same MIR place on incomparable CFG legs
     // may share one drawn dot (notably or-patterns). State their sources as
     // possibilities; do not imply that every alternative copy runs.
@@ -1307,28 +1364,28 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         (legs.len() == 1).then(|| legs.into_iter().next().unwrap())
     };
     let dominators = body.basic_blocks.dominators();
-    let alternatives: BTreeSet<_> = receipts.iter().filter_map(|&(dest, at)|
-        receipts.iter().any(|&(place, there)| dest == place
+    let alternatives: BTreeSet<_> = sites.receipts.iter().filter_map(|&(dest, at)|
+        sites.receipts.iter().any(|&(place, there)| dest == place
             && !dominators.dominates(at.block, there.block) && !dominators.dominates(there.block, at.block))
             .then_some(at)).collect();
     // (Likewise a binding borrowing one of several temporaries' parts.)
-    let borrowed_alternatives: BTreeSet<_> = borrow_stores.iter().filter_map(|&(dest, at)|
-        receipts.iter().chain(&borrow_stores).any(|&(place, there)| dest == place
+    let borrowed_alternatives: BTreeSet<_> = sites.borrow_stores.iter().filter_map(|&(dest, at)|
+        sites.receipts.iter().chain(&sites.borrow_stores).any(|&(place, there)| dest == place
             && !dominators.dominates(at.block, there.block) && !dominators.dominates(there.block, at.block))
             .then_some(at)).collect();
-    for transfer in &mut out {
+    for transfer in out.iter_mut() {
         transfer.alternative |= alternatives.contains(&transfer.at)
             || transfer.how == "holds" && borrowed_alternatives.contains(&transfer.at);
         transfer.producer = transfer.producer.clone().or_else(|| transfer.proof.producer.clone());
         if transfer.proof.final_at.is_none() {
-        transfer.proof.final_at = Some(transfer.at);
-        transfer.proof.store = match body[transfer.at.block].statements.get(transfer.at.statement_index).map(|s| &s.kind) {
-            Some(StatementKind::Assign(a)) => Some(PlaceId::new(tcx, a.0)),
-            None => match &body[transfer.at.block].terminator().kind {
-                TerminatorKind::Call { destination, .. } => Some(PlaceId::new(tcx, *destination)), _ => None,
-            },
-            _ => None,
-        };
+            transfer.proof.final_at = Some(transfer.at);
+            transfer.proof.store = match body[transfer.at.block].statements.get(transfer.at.statement_index).map(|s| &s.kind) {
+                Some(StatementKind::Assign(a)) => Some(PlaceId::new(tcx, a.0)),
+                None => match &body[transfer.at.block].terminator().kind {
+                    TerminatorKind::Call { destination, .. } => Some(PlaceId::new(tcx, *destination)), _ => None,
+                },
+                _ => None,
+            };
         }
         transfer.row = tcx.row_of(body.source_info(transfer.at).span.source_callsite()).0;
         if let Some(leg) = leg_at(transfer.at) { transfer.leg = leg; }
@@ -1342,7 +1399,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
     // it on every path.
     let line = |at: Location| tcx.row_of(body.source_info(at).span.source_callsite()).0;
     let mut built: BTreeMap<Location, usize> = BTreeMap::new();
-    for transfer in &out {
+    for transfer in out.iter() {
         let Some(StatementKind::Assign(a)) = body[transfer.at.block].statements.get(transfer.at.statement_index).map(|s| &s.kind) else { continue };
         if !matches!(a.1, Rvalue::Aggregate(..)) { continue; }
         let span = body.source_info(transfer.at).span.source_callsite();
@@ -1355,7 +1412,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             *at = (*at).max(row);
         }
     }
-    for transfer in &mut out {
+    for transfer in out.iter_mut() {
         if let Some(&row) = built.get(&transfer.at) { transfer.row = transfer.row.max(row); }
     }
     // CR30: `return S { a: s }` stages s in a temporary (`_4 = move s`)
@@ -1426,6 +1483,18 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             out[i].alternative = false;
         }
     }
+}
+
+pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, flow: &'a ModelFlow<'a, 'tcx>) -> Vec<Transfer> {
+    let stop = facts.bindings.locals.keys().copied().filter(|l| !facts.value_flow.continuation_bindings.contains(l)).collect();
+    let labels = Labels { tcx, body, facts, flow, stop, spelling: crate::facts::borrow_spelling::BorrowSpelling::collect(tcx, body.source.def_id().expect_local()) };
+    let runs = running_blocks(tcx, body);
+    let mut out = Vec::new();
+    collect_source_transfers(&labels, &mut out);
+    let sites = collect_store_receipts(&labels, &runs, &mut out);
+    collect_call_transfers(&labels, &runs, &mut out);
+    collect_iterator_transfers(&labels, &mut out);
+    finalize_transfers(&labels, &sites, &mut out);
     out
 }
 

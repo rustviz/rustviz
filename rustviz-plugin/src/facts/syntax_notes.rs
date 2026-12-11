@@ -3258,6 +3258,89 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             return;
         }
 
+        let ctx = self.collect_chain_fail_context(
+            cond,
+            typeck,
+            total_checks,
+            is_guard,
+            fail_span,
+            whole_end_line,
+        );
+        let mut effects = ChainFailEffects::default();
+        let mut checks_before = 0usize;
+
+        for (part_idx, part) in parts.iter().enumerate() {
+            let is_first = part_idx == 0 && !is_guard;
+            let part_is_check = is_check(part);
+            let mut part_bindings: BTreeSet<String> = BTreeSet::new();
+            if let ExprKind::Let(let_expr) = part.kind {
+                let_expr.pat.each_binding(|_, hir_id, _, _| {
+                    if let Some(local) = self.mir_local_of_hir(hir_id) {
+                        if let Some(name) = self.local_name(local) {
+                            part_bindings.insert(name);
+                        }
+                    }
+                });
+            }
+
+            if let ExprKind::Let(let_expr) = part.kind {
+                if !is_first {
+                    self.scan_chain_expr_effects(
+                        &ctx,
+                        &part_bindings,
+                        let_expr.init.span.source_callsite(),
+                        let_expr.init,
+                        false,
+                        true,
+                        checks_before,
+                        &mut effects,
+                    );
+                }
+                if part_is_check {
+                    checks_before += 1;
+                }
+                self.scan_chain_expr_effects(
+                    &ctx,
+                    &part_bindings,
+                    part.span.source_callsite(),
+                    part,
+                    true,
+                    false,
+                    checks_before,
+                    &mut effects,
+                );
+            } else {
+                if !is_first {
+                    self.scan_chain_expr_effects(
+                        &ctx,
+                        &part_bindings,
+                        part.span.source_callsite(),
+                        part,
+                        false,
+                        true,
+                        checks_before,
+                        &mut effects,
+                    );
+                }
+                checks_before += 1;
+            }
+        }
+
+        self.emit_chain_fail_effects(emit_hir, fail_lines, path, &effects);
+    }
+
+    /// Stage 1 of `record_chain_fail_parts`: collects chain-local declarations,
+    /// chain-local bindings mutated or exclusively reborrowed inside `cond`,
+    /// and line bounds from `cond`, `fail_span`, and MIR borrow facts.
+    fn collect_chain_fail_context(
+        &self,
+        cond: &'tcx Expr<'tcx>,
+        typeck: &'tcx rustc_middle::ty::TypeckResults<'tcx>,
+        total_checks: usize,
+        is_guard: bool,
+        fail_span: Option<Span>,
+        whole_end_line: usize,
+    ) -> ChainFailContext<'tcx> {
         // Collect locals declared inside `cond.span` (chain-local bindings do not
         // exist on the failing `else` / `no_else` / later-arm path).
         let cond_span = cond.span.source_callsite();
@@ -3276,73 +3359,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             })
             .collect();
 
-        let mut checks_before = 0usize;
-        let mut assigned: BTreeMap<(String, Option<String>), (bool, Option<RcDrop>)> = BTreeMap::new();
-        let mut any_assigned: BTreeSet<String> = BTreeSet::new();
-        let mut ref_reassigned: BTreeSet<String> = BTreeSet::new();
-        let mut moved_places: BTreeSet<String> = BTreeSet::new();
-        let mut uses: BTreeMap<String, (Vec<ChainUse>, bool, bool, bool)> = BTreeMap::new();
-
-        // Check whether a non-projected variable was definitely owned before `cond`.
         let cond_line = span_to_line(&cond.span, &self.tcx);
         let cond_end_line = self.tcx.end_row_of(cond.span).0;
-        let owned_before_cond = |col: &str| -> bool {
-            self.facts
-                .rows
-                .iter()
-                .rev()
-                .find(|r| r.line < cond_line && r.after.state.contains_key(col))
-                .is_some_and(|r| r.after.state.get(col).copied() == Some("own"))
-        };
-
-        // Helper: find if `loan_id` is transferred into a `ref_reassigned` variable,
-        // and whether that loan remains live on the failing path.
-        let ref_reassigned_loan_target = |loan_id: usize, ref_reassigned: &BTreeSet<String>| -> Option<(String, bool)> {
-            let mut holder_ref: Option<String> = None;
-            // Check Repoint facts inside `cond_span`
-            for row in &self.facts.rows {
-                for ev in &row.facts {
-                    if let Fact::Repoint { holder, new, .. } = &ev.fact {
-                        let h = display_text(holder);
-                        if ref_reassigned.contains(&h) && new.contains(&loan_id) {
-                            holder_ref = Some(h);
-                        }
-                    }
-                }
-            }
-            if holder_ref.is_none() {
-                if let Some(li) = self.facts.loans.iter().find(|l| l.loan == loan_id) {
-                    for p in li.direct_holders.iter().chain(&li.via_call) {
-                        if let Some(n) = self.local_name(p.local) {
-                            if ref_reassigned.contains(&n) {
-                                holder_ref = Some(n);
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            let rname = holder_ref?;
-            // Check whether `loan_id` is still held by `rname` on the failing path
-            // (inside `fail_span` if there is an `else`, or after `whole_end_line`).
-            let fail_line_range = fail_span.map(|sp| (span_to_line(&sp, &self.tcx), self.tcx.end_row_of(sp).0));
-            let live_on_fail = self.facts.rows.iter().any(|r| {
-                let in_fail_or_after = r.line > whole_end_line
-                    || fail_line_range.is_some_and(|(lo, hi)| r.line >= lo && r.line <= hi)
-                    || (fail_line_range.is_none() && r.line > cond_end_line && !is_guard);
-                let held_here = r
-                    .after
-                    .holds
-                    .get(&rname)
-                    .is_some_and(|ls| ls.contains(&loan_id))
-                    || r.before
-                        .as_ref()
-                        .and_then(|b| b.holds.get(&rname))
-                        .is_some_and(|ls| ls.contains(&loan_id));
-                in_fail_or_after && held_here
-            });
-            Some((rname, live_on_fail))
-        };
 
         // Collect chain-local bindings written through or mutably reborrowed in `cond`
         // (e.g. `if let Some(a) = &mut x && { a.push('!'); ... }`).
@@ -3380,235 +3398,291 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             }
         }
 
-        for (part_idx, part) in parts.iter().enumerate() {
-            let is_first = part_idx == 0 && !is_guard;
-            let part_is_check = is_check(part);
-            let mut part_bindings: BTreeSet<String> = BTreeSet::new();
-            if let ExprKind::Let(let_expr) = part.kind {
-                let_expr.pat.each_binding(|_, hir_id, _, _| {
-                    if let Some(local) = self.mir_local_of_hir(hir_id) {
-                        if let Some(name) = self.local_name(local) {
-                            part_bindings.insert(name);
-                        }
+        ChainFailContext {
+            owner: cond.hir_id.owner,
+            typeck,
+            total_checks,
+            is_guard,
+            fail_span,
+            whole_end_line,
+            cond_line,
+            cond_end_line,
+            chain_declared,
+            written_through_bindings,
+        }
+    }
+
+    /// Checks whether a non-projected variable was definitely owned before `cond_line`
+    /// using the row state snapshots in `self.facts.rows`.
+    fn owned_before_cond(&self, col: &str, cond_line: usize) -> bool {
+        self.facts
+            .rows
+            .iter()
+            .rev()
+            .find(|r| r.line < cond_line && r.after.state.contains_key(col))
+            .is_some_and(|r| r.after.state.get(col).copied() == Some("own"))
+    }
+
+    /// Finds whether `loan_id` is transferred into a reference variable in
+    /// `ref_reassigned` and whether that loan remains held on the failing path,
+    /// using `Fact::Repoint`, `facts.loans`, and row `holds` snapshots.
+    fn ref_reassigned_loan_target(
+        &self,
+        ctx: &ChainFailContext<'tcx>,
+        loan_id: usize,
+        ref_reassigned: &BTreeSet<String>,
+    ) -> Option<(String, bool)> {
+        let mut holder_ref: Option<String> = None;
+        // Check Repoint facts inside `cond_span`
+        for row in &self.facts.rows {
+            for ev in &row.facts {
+                if let Fact::Repoint { holder, new, .. } = &ev.fact {
+                    let h = display_text(holder);
+                    if ref_reassigned.contains(&h) && new.contains(&loan_id) {
+                        holder_ref = Some(h);
                     }
-                });
+                }
             }
-            let mut scan_expr_effects = |expr_span: Span,
-                                         expr_node: &'tcx Expr<'tcx>,
-                                         allow_bindings: bool,
-                                         allow_non_bindings: bool,
-                                         cur_checks: usize| {
-                if cur_checks >= total_checks {
-                    return;
-                }
-                if allow_non_bindings {
-                    let hir_assigns = collect_assigns_in_expr(expr_node);
-                    for (lhs, _rhs) in hir_assigns {
-                        if let Some(col) = self.place_name(lhs) {
-                            if chain_declared.contains(&col) {
-                                continue;
-                            }
-                            let lhs_ty = typeck.expr_ty(lhs);
-                            let is_projected = matches!(
-                                lhs.kind,
-                                ExprKind::Unary(UnOp::Deref, _)
-                                    | ExprKind::Index(..)
-                                    | ExprKind::Field(..)
-                            );
-                            if !is_projected && lhs_ty.is_ref() {
-                                ref_reassigned.insert(col);
-                                continue;
-                            }
-                            any_assigned.insert(col.clone());
-                            if !is_projected && !owned_before_cond(&col) {
-                                continue;
-                            }
-                            let place = if is_projected {
-                                self.tcx
-                                    .sess
-                                    .source_map()
-                                    .span_to_snippet(lhs.span)
-                                    .ok()
-                                    .filter(|s| s != &col)
-                            } else {
-                                None
-                            };
-                            let drops_old = needs_drop_ty(self.tcx, lhs_ty, cond.hir_id.owner);
-                            assigned
-                                .entry((col, place))
-                                .and_modify(|(d, _)| *d |= drops_old)
-                                .or_insert((drops_old, None));
+        }
+        if holder_ref.is_none() {
+            if let Some(li) = self.facts.loans.iter().find(|l| l.loan == loan_id) {
+                for p in li.direct_holders.iter().chain(&li.via_call) {
+                    if let Some(n) = self.local_name(p.local) {
+                        if ref_reassigned.contains(&n) {
+                            holder_ref = Some(n);
+                            break;
                         }
                     }
                 }
-                for row in &self.facts.rows {
-                    for ev in &row.facts {
-                        let ev_span = self
-                            .mir_body
-                            .source_info(ev.display_location)
-                            .span
-                            .source_callsite();
-                        if !expr_span.contains(ev_span) {
+            }
+        }
+        let rname = holder_ref?;
+        // Check whether `loan_id` is still held by `rname` on the failing path
+        // (inside `fail_span` if there is an `else`, or after `whole_end_line`).
+        let fail_line_range = ctx
+            .fail_span
+            .map(|sp| (span_to_line(&sp, &self.tcx), self.tcx.end_row_of(sp).0));
+        let live_on_fail = self.facts.rows.iter().any(|r| {
+            let in_fail_or_after = r.line > ctx.whole_end_line
+                || fail_line_range.is_some_and(|(lo, hi)| r.line >= lo && r.line <= hi)
+                || (fail_line_range.is_none() && r.line > ctx.cond_end_line && !ctx.is_guard);
+            let held_here = r
+                .after
+                .holds
+                .get(&rname)
+                .is_some_and(|ls| ls.contains(&loan_id))
+                || r.before
+                    .as_ref()
+                    .and_then(|b| b.holds.get(&rname))
+                    .is_some_and(|ls| ls.contains(&loan_id));
+            in_fail_or_after && held_here
+        });
+        Some((rname, live_on_fail))
+    }
+
+    /// Stage 2 of `record_chain_fail_parts`: scans HIR assignments and MIR move/borrow
+    /// facts inside one chain part (`expr_span` / `expr_node`) and accumulates
+    /// assignments, reference reassignments, moves, and conditional borrows into `effects`.
+    #[allow(clippy::too_many_arguments)]
+    fn scan_chain_expr_effects(
+        &self,
+        ctx: &ChainFailContext<'tcx>,
+        part_bindings: &BTreeSet<String>,
+        expr_span: Span,
+        expr_node: &'tcx Expr<'tcx>,
+        allow_bindings: bool,
+        allow_non_bindings: bool,
+        cur_checks: usize,
+        effects: &mut ChainFailEffects,
+    ) {
+        if cur_checks >= ctx.total_checks {
+            return;
+        }
+        if allow_non_bindings {
+            let hir_assigns = collect_assigns_in_expr(expr_node);
+            for (lhs, _rhs) in hir_assigns {
+                if let Some(col) = self.place_name(lhs) {
+                    if ctx.chain_declared.contains(&col) {
+                        continue;
+                    }
+                    let lhs_ty = ctx.typeck.expr_ty(lhs);
+                    let is_projected = matches!(
+                        lhs.kind,
+                        ExprKind::Unary(UnOp::Deref, _)
+                            | ExprKind::Index(..)
+                            | ExprKind::Field(..)
+                    );
+                    if !is_projected && lhs_ty.is_ref() {
+                        effects.ref_reassigned.insert(col);
+                        continue;
+                    }
+                    effects.any_assigned.insert(col.clone());
+                    if !is_projected && !self.owned_before_cond(&col, ctx.cond_line) {
+                        continue;
+                    }
+                    let place = if is_projected {
+                        self.tcx
+                            .sess
+                            .source_map()
+                            .span_to_snippet(lhs.span)
+                            .ok()
+                            .filter(|s| s != &col)
+                    } else {
+                        None
+                    };
+                    let drops_old = needs_drop_ty(self.tcx, lhs_ty, ctx.owner);
+                    effects
+                        .assigned
+                        .entry((col, place))
+                        .and_modify(|(d, _)| *d |= drops_old)
+                        .or_insert((drops_old, None));
+                }
+            }
+        }
+        for row in &self.facts.rows {
+            for ev in &row.facts {
+                let ev_span = self
+                    .mir_body
+                    .source_info(ev.display_location)
+                    .span
+                    .source_callsite();
+                if !expr_span.contains(ev_span) {
+                    continue;
+                }
+                match &ev.fact {
+                    Fact::Move { path: p, .. } if allow_non_bindings => {
+                        effects
+                            .moved_places
+                            .insert(p.trim_start_matches('*').to_owned());
+                    }
+                    Fact::Borrow {
+                        loan,
+                        lender,
+                        kind,
+                        holder,
+                    } => {
+                        let col = lender.trim_start_matches('*').to_owned();
+                        if !self.known_columns.contains(&col)
+                            || ctx.chain_declared.contains(&col)
+                            || effects.ref_reassigned.contains(&col)
+                        {
                             continue;
                         }
-                        match &ev.fact {
-                            Fact::Move { path: p, .. } if allow_non_bindings => {
-                                moved_places.insert(p.trim_start_matches('*').to_owned());
+                        let mutable = kind.is_exclusive();
+                        let holder_clean = display_text(holder);
+                        let direct_to = holder_clean.trim_end_matches("()").to_owned();
+                        let direct_is_binding = ctx.chain_declared.contains(&direct_to);
+                        // Collect `(to_name, is_binding)` targets:
+                        // - when `allow_bindings` is true, also inspect MIR's
+                        //   `facts.loans` for pattern bindings declared in this
+                        //   `let` part that hold `*loan` (e.g. `if let Some(x) = v.first()`
+                        //   where `Fact::Borrow.holder` is `"first()"` while MIR
+                        //   records `x` in `via_call` / `holders`).
+                        let mut targets: Vec<(String, bool)> = Vec::new();
+                        if allow_bindings {
+                            if direct_is_binding {
+                                targets.push((direct_to.clone(), true));
                             }
-                            Fact::Borrow {
-                                loan,
-                                lender,
-                                kind,
-                                holder,
-                            } => {
-                                let col = lender.trim_start_matches('*').to_owned();
-                                if !self.known_columns.contains(&col)
-                                    || chain_declared.contains(&col)
-                                    || ref_reassigned.contains(&col)
+                            if !part_bindings.is_empty() {
+                                if let Some(li) =
+                                    self.facts.loans.iter().find(|l| l.loan == *loan)
                                 {
-                                    continue;
-                                }
-                                let mutable = kind.is_exclusive();
-                                let holder_clean = display_text(holder);
-                                let direct_to = holder_clean.trim_end_matches("()").to_owned();
-                                let direct_is_binding = chain_declared.contains(&direct_to);
-                                // Collect `(to_name, is_binding)` targets:
-                                // - when `allow_bindings` is true, also inspect MIR's
-                                //   `facts.loans` for pattern bindings declared in this
-                                //   `let` part that hold `*loan` (e.g. `if let Some(x) = v.first()`
-                                //   where `Fact::Borrow.holder` is `"first()"` while MIR
-                                //   records `x` in `via_call` / `holders`).
-                                let mut targets: Vec<(String, bool)> = Vec::new();
-                                if allow_bindings {
-                                    if direct_is_binding {
-                                        targets.push((direct_to.clone(), true));
-                                    }
-                                    if !part_bindings.is_empty() {
-                                        if let Some(li) =
-                                            self.facts.loans.iter().find(|l| l.loan == *loan)
-                                        {
-                                            for p in li
-                                                .via_call
-                                                .iter()
-                                                .chain(&li.direct_holders)
-                                                .chain(&li.holders)
+                                    for p in li
+                                        .via_call
+                                        .iter()
+                                        .chain(&li.direct_holders)
+                                        .chain(&li.holders)
+                                    {
+                                        if let Some(bname) = self.local_name(p.local) {
+                                            if part_bindings.contains(&bname)
+                                                && !targets.iter().any(|(n, b)| *b && n == &bname)
                                             {
-                                                if let Some(bname) = self.local_name(p.local) {
-                                                    if part_bindings.contains(&bname)
-                                                        && !targets.iter().any(|(n, b)| *b && n == &bname)
-                                                    {
-                                                        targets.push((bname, true));
-                                                    }
-                                                }
+                                                targets.push((bname, true));
                                             }
                                         }
                                     }
                                 }
-                                if allow_non_bindings && !direct_is_binding {
-                                    targets.push((direct_to, false));
-                                }
-                                for (to_name, holder_is_binding) in targets {
-                                    // If this loan was transferred to a reassigned reference (`r = &s`,
-                                    // `r = first(&v)`, `p = &w[0]`): skip when still live on the fail
-                                    // path, else attribute the ended borrow to `r`.
-                                    let (effective_to, effective_binding, effective_definite) =
-                                        if let Some((rname, live_on_fail)) =
-                                            ref_reassigned_loan_target(*loan, &ref_reassigned)
-                                        {
-                                            if live_on_fail {
-                                                continue;
-                                            }
-                                            (rname, false, false)
-                                        } else if ref_reassigned.contains(&to_name) {
-                                            continue;
-                                        } else {
-                                            let def =
-                                                holder_is_binding && cur_checks == 0 && !is_guard;
-                                            (to_name, holder_is_binding, def)
-                                        };
-                                    let call_receiver = !effective_binding && effective_to == col;
-                                    let local = self
-                                        .facts
-                                        .columns
-                                        .iter()
-                                        .find(|c| c.name == col)
-                                        .map(|c| c.local);
-                                    let is_ref = local
-                                        .is_some_and(|l| self.mir_body.local_decls[l].ty.is_ref());
-                                    let points_to_copy = local.is_some_and(|l| {
-                                        self.mir_body.local_decls[l]
-                                            .ty
-                                            .builtin_deref(true)
-                                            .is_some_and(|t| {
-                                                ty_is_copy(self.tcx, t, cond.hir_id.owner)
-                                            })
-                                    });
-                                    let changes = mutable
-                                        && !call_receiver
-                                        && (!effective_binding
-                                            || written_through_bindings.contains(&effective_to));
-                                    let use_ = ChainUse {
-                                        to: effective_to,
-                                        mutable,
-                                        binding: effective_binding,
-                                        changes,
-                                        call_receiver,
-                                        definite: effective_definite,
-                                    };
-                                    let entry = uses.entry(col.clone()).or_insert((
-                                        Vec::new(),
-                                        false,
-                                        is_ref,
-                                        points_to_copy,
-                                    ));
-                                    entry.1 |= effective_definite;
-                                    if !entry.0.contains(&use_) {
-                                        entry.0.push(use_);
-                                    }
-                                }
                             }
-                            _ => {}
+                        }
+                        if allow_non_bindings && !direct_is_binding {
+                            targets.push((direct_to, false));
+                        }
+                        for (to_name, holder_is_binding) in targets {
+                            // If this loan was transferred to a reassigned reference (`r = &s`,
+                            // `r = first(&v)`, `p = &w[0]`): skip when still live on the fail
+                            // path, else attribute the ended borrow to `r`.
+                            let (effective_to, effective_binding, effective_definite) =
+                                if let Some((rname, live_on_fail)) = self
+                                    .ref_reassigned_loan_target(ctx, *loan, &effects.ref_reassigned)
+                                {
+                                    if live_on_fail {
+                                        continue;
+                                    }
+                                    (rname, false, false)
+                                } else if effects.ref_reassigned.contains(&to_name) {
+                                    continue;
+                                } else {
+                                    let def =
+                                        holder_is_binding && cur_checks == 0 && !ctx.is_guard;
+                                    (to_name, holder_is_binding, def)
+                                };
+                            let call_receiver = !effective_binding && effective_to == col;
+                            let local = self
+                                .facts
+                                .columns
+                                .iter()
+                                .find(|c| c.name == col)
+                                .map(|c| c.local);
+                            let is_ref = local
+                                .is_some_and(|l| self.mir_body.local_decls[l].ty.is_ref());
+                            let points_to_copy = local.is_some_and(|l| {
+                                self.mir_body.local_decls[l]
+                                    .ty
+                                    .builtin_deref(true)
+                                    .is_some_and(|t| ty_is_copy(self.tcx, t, ctx.owner))
+                            });
+                            let changes = mutable
+                                && !call_receiver
+                                && (!effective_binding
+                                    || ctx.written_through_bindings.contains(&effective_to));
+                            let use_ = ChainUse {
+                                to: effective_to,
+                                mutable,
+                                binding: effective_binding,
+                                changes,
+                                call_receiver,
+                                definite: effective_definite,
+                            };
+                            let entry = effects.uses.entry(col.clone()).or_insert((
+                                Vec::new(),
+                                false,
+                                is_ref,
+                                points_to_copy,
+                            ));
+                            entry.1 |= effective_definite;
+                            if !entry.0.contains(&use_) {
+                                entry.0.push(use_);
+                            }
                         }
                     }
+                    _ => {}
                 }
-            };
-
-            if let ExprKind::Let(let_expr) = part.kind {
-                if !is_first {
-                    scan_expr_effects(
-                        let_expr.init.span.source_callsite(),
-                        let_expr.init,
-                        false,
-                        true,
-                        checks_before,
-                    );
-                }
-                if part_is_check {
-                    checks_before += 1;
-                }
-                scan_expr_effects(
-                    part.span.source_callsite(),
-                    part,
-                    true,
-                    false,
-                    checks_before,
-                );
-            } else {
-                if !is_first {
-                    scan_expr_effects(
-                        part.span.source_callsite(),
-                        part,
-                        false,
-                        true,
-                        checks_before,
-                    );
-                }
-                checks_before += 1;
             }
         }
+    }
+
+    /// Stage 3 of `record_chain_fail_parts`: emits `ChainFailAssign` and `ChainFailUse`
+    /// syntax notes on each row in `fail_lines` from the accumulated `effects`.
+    fn emit_chain_fail_effects(
+        &mut self,
+        emit_hir: HirId,
+        fail_lines: &[usize],
+        path: FailPath,
+        effects: &ChainFailEffects,
+    ) {
         for &fail_line in fail_lines {
-            for ((col, place), (drops_old, rc_drop)) in &assigned {
-                if moved_places.contains(col) {
+            for ((col, place), (drops_old, rc_drop)) in &effects.assigned {
+                if effects.moved_places.contains(col) {
                     continue;
                 }
                 self.emit(
@@ -3624,10 +3698,10 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     })],
                 );
             }
-            for (col, (use_list, definite, is_ref, points_to_copy)) in &uses {
-                if moved_places.contains(col)
-                    || any_assigned.contains(col)
-                    || ref_reassigned.contains(col)
+            for (col, (use_list, definite, is_ref, points_to_copy)) in &effects.uses {
+                if effects.moved_places.contains(col)
+                    || effects.any_assigned.contains(col)
+                    || effects.ref_reassigned.contains(col)
                 {
                     continue;
                 }
@@ -3649,6 +3723,30 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             }
         }
     }
+}
+
+/// Typed context shared across stages of `Collector::record_chain_fail_parts`.
+struct ChainFailContext<'tcx> {
+    owner: rustc_hir::OwnerId,
+    typeck: &'tcx rustc_middle::ty::TypeckResults<'tcx>,
+    total_checks: usize,
+    is_guard: bool,
+    fail_span: Option<Span>,
+    whole_end_line: usize,
+    cond_line: usize,
+    cond_end_line: usize,
+    chain_declared: BTreeSet<String>,
+    written_through_bindings: BTreeSet<String>,
+}
+
+/// Accumulated side effects collected while scanning a let-chain condition.
+#[derive(Default)]
+struct ChainFailEffects {
+    assigned: BTreeMap<(String, Option<String>), (bool, Option<RcDrop>)>,
+    any_assigned: BTreeSet<String>,
+    ref_reassigned: BTreeSet<String>,
+    moved_places: BTreeSet<String>,
+    uses: BTreeMap<String, (Vec<ChainUse>, bool, bool, bool)>,
 }
 
 impl<'a, 'tcx> Visitor<'tcx> for Collector<'a, 'tcx> {

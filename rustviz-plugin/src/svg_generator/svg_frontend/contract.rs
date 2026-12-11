@@ -1319,43 +1319,40 @@ fn row_facts(&self, ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Ve
     }).unwrap_or_default()
 }
 
-/// The rules for a dot: its place's facts on its row, classified into the
-/// contract's dot kinds (a dot can be several: a move and a scope end).
+/// Stage 1 of `Contract::dot`: classifies the row's MIR facts (`Init`, `Move`,
+/// `Copy`, `Borrow`, `Repoint`, `Drop`, `ScopeEnd`) into dot kinds and
+/// required/forbidden contract clauses, returning whether any `Init` applied.
 #[allow(clippy::too_many_arguments)]
-fn dot(
-    &mut self,
-    ctx: &Ctx<'_>, leg: &Leg, row: usize, line: usize, hash: u64, events: &[&str],
-    locations: &BTreeSet<rustc_middle::mir::Location>, members: &[&ModelBoundary],
-) {
-    let name = ctx.rap.name().clone();
-    let var = crate::expr_visitor_utils::display_text(&name);
-    let k = self.place_kind(ctx);
-    let mut m = Mark {
-        elem: rv_attrs::DOT, var: var.clone(), line, detail: events.join(" "), hash: Some(hash), fn_line: ctx.body.fn_line,
-        ..Default::default()
-    };
-    let facts = self.row_facts(ctx, row, members);
-    let before = ctx.cell_before_at(leg, row, members.iter().find_map(|b| ctx.body.model.boundary_pos(b))).and_then(|o| o.cell.ok());
-    let after = ctx.cell_after_at(leg, row).and_then(|o| o.cell.ok());
-    let structures: BTreeSet<&str> = members.iter().map(|b| b.structure).collect();
+fn dot_fact_rules(
+    &self,
+    ctx: &Ctx<'_>,
+    leg: &Leg,
+    row: usize,
+    name: &str,
+    var: &str,
+    k: &PlaceKind,
+    facts: &[(Fact, crate::facts::Occurrence, Vec<String>)],
+    members: &[&ModelBoundary],
+    m: &mut Mark,
+) -> bool {
     let dead = self.with_index(ctx.body.function.body, |ix| ix.dead_lines.contains(&row)).unwrap_or(false);
     let exits = ctx.body.exits.get(&row).cloned().unwrap_or_default();
-    let borrows_in = facts.iter().any(|(f, _, _)| matches!(f, Fact::Borrow { holder, .. } if *holder == name)
-        || matches!(f, Fact::Repoint { holder, .. } if *holder == name));
-    let moved_in: Vec<_> = facts.iter().filter_map(|(f, at, _)| match f { Fact::Move { path, to, .. } if *to == name => Some((path, *at)), _ => None }).collect();
-    let copied_in: Vec<_> = facts.iter().filter_map(|(f, at, _)| match f { Fact::Copy { path, to, .. } if *to == name => Some((path, *at)), _ => None }).collect();
+    let borrows_in = facts.iter().any(|(f, _, _)| matches!(f, Fact::Borrow { holder, .. } if holder == name)
+        || matches!(f, Fact::Repoint { holder, .. } if holder == name));
+    let moved_in: Vec<_> = facts.iter().filter_map(|(f, at, _)| match f { Fact::Move { path, to, .. } if to == name => Some((path, *at)), _ => None }).collect();
+    let copied_in: Vec<_> = facts.iter().filter_map(|(f, at, _)| match f { Fact::Copy { path, to, .. } if to == name => Some((path, *at)), _ => None }).collect();
     let mut any_init = false;
     // (A field column takes part in its variable's init, move and drop.)
     let whole = |p: &str| name.starts_with(&format!("{p}.")) || name.starts_with(&format!("{p}["));
-    for (fact, occurrence, _) in &facts {
+    for (fact, occurrence, _) in facts {
         match fact {
-            Fact::Init { path, from, reassign, .. } if *path == name || whole(path) => {
+            Fact::Init { path, from, reassign, .. } if path == name || whole(path) => {
                 any_init = true;
                 if *reassign {
                     let kind = "dot:reassign";
                     m.kinds.push(kind);
                     m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
-                    let hows: Vec<crate::facts::schema::DropHow> = facts.iter().filter_map(|(f, _, _)| match f { Fact::Drop { path, how, at_reassign: true, .. } if *path == name || is_part_of(path, &name) => Some(*how), _ => None }).collect();
+                    let hows: Vec<crate::facts::schema::DropHow> = facts.iter().filter_map(|(f, _, _)| match f { Fact::Drop { path, how, at_reassign: true, .. } if path == name || is_part_of(path, name) => Some(*how), _ => None }).collect();
                     let drop = hows.iter().find(|h| **h != crate::facts::schema::DropHow::NothingToDrop).or(hows.first()).copied();
                     if k.needs_drop && !k.reference {
                         match drop {
@@ -1401,15 +1398,15 @@ fn dot(
                     }
                 }
             }
-            Fact::Move { path, to, .. } if *path == name || is_part_of(path, &name) || whole(path) => {
+            Fact::Move { path, to, .. } if path == name || is_part_of(path, name) || whole(path) => {
                 // A field column's own move, or a part of this column: a
                 // partial move. The parent is the column (or the field's
                 // variable). (A field moved with its whole variable isn't.)
-                let part = !whole(path) && (path != &name || k.field);
+                let part = !whole(path) && (path != name || k.field);
                 let kind = if part { "dot:partial" } else { "dot:move_out" };
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 let dest_rule = if part {
-                    let parent = if path == &name { name.rsplit_once('.').map_or(name.clone(), |(p, _)| p.to_owned()) } else { name.clone() };
+                    let parent = if path == name { name.rsplit_once('.').map_or_else(|| name.to_owned(), |(p, _)| p.to_owned()) } else { name.to_owned() };
                     m.required.push(req("PART.R1", kind, "part", &[&part_words(path)]));
                     // (No partly moved parent outlives this row where its
                     // scope ends here (a return's or a cleanup's terminal
@@ -1417,8 +1414,8 @@ fn dot(
                     // place only cleanup and `Return` run) or the row stores
                     // into it again (a self-swap, C011).)
                     let terminal = endpoint(to).as_deref() == Some("<caller>") || facts.iter().any(|(f, _, _)| match f {
-                        Fact::Drop { path: p, at_reassign: false, .. } | Fact::ScopeEnd { path: p, .. } => *p == name || whole(p),
-                        Fact::Init { path: p, .. } => *p == name || whole(p) || p == path || is_part_of(path, p),
+                        Fact::Drop { path: p, at_reassign: false, .. } | Fact::ScopeEnd { path: p, .. } => p == name || whole(p),
+                        Fact::Init { path: p, .. } => p == name || whole(p) || p == path || is_part_of(path, p),
                         _ => false,
                     });
                     if !terminal { m.required.push(req("PART.R2", kind, "usable", &["partial"])); }
@@ -1463,7 +1460,7 @@ fn dot(
                 } }
                 if dead { m.forbidden.push(req("MOVE.F2", kind, "moved_as_fact", &[])); }
             }
-            Fact::Copy { path, to, .. } if *path == name || is_part_of(path, &name) => {
+            Fact::Copy { path, to, .. } if path == name || is_part_of(path, name) => {
                 let kind = "dot:copy";
                 // Copies into an operator or a condition: no required fact
                 // (answer 3, folded by D13).
@@ -1477,8 +1474,8 @@ fn dot(
                 };
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 m.required.push(req("COPY.R1", kind, "copied", &[]));
-                if path.starts_with('*') { m.required.push(req("COPY.R2", kind, "pointee", &[&var])); }
-                else if path != &name { m.required.push(req("COPY.R2", kind, "part", &[&part_words(path)])); }
+                if path.starts_with('*') { m.required.push(req("COPY.R2", kind, "pointee", &[var])); }
+                else if path != name { m.required.push(req("COPY.R2", kind, "part", &[&part_words(path)])); }
                 m.required.push(req("COPY.R3", kind, "name", &[&dest]));
             }
             Fact::Borrow { lender, holder, kind: lk, loan } => {
@@ -1487,7 +1484,7 @@ fn dot(
                 // (A closure's unique capture excludes other code, as `mut` does: E0501.)
                 let exclusive = crate::facts::semantics::LoanKind::from(*lk).exclusive();
                 let lk = if exclusive { "mut" } else { "shared" };
-                if *holder == name {
+                if holder == name {
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
                     let info = ctx.table.loan(ctx.body.function, *loan);
                     let who = info.map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
@@ -1532,7 +1529,7 @@ fn dot(
                             // (This place is one of them: the mark is its own, and what it
                             // owes is the others. C28: not the literal union `x|y`.)
                             let current = super::current_holders(ctx.body, ctx.table, ctx.body.function, &h, &BTreeSet::from([*loan]))
-                                .into_iter().filter(|holder| *holder != var).collect::<Vec<_>>().join("|");
+                                .into_iter().filter(|holder| holder != var).collect::<Vec<_>>().join("|");
                             if !current.is_empty() { m.required.push(req("LEND.R2", kind, "name", &[&current])) }
                         }
                         Ok(h) if h != var => m.required.push(req("LEND.R2", kind, "name", &[&h])),
@@ -1551,26 +1548,26 @@ fn dot(
                             // borrowed while that place is in use, P12 and D23.)
                             let keeper = ctx.table.loan(ctx.body.function, *loan).filter(|_| why == "deref").and_then(|info|
                                 info.direct_holders.iter().chain(&info.via_call).find_map(|h| info.place_wording(h)))
-                                .and_then(|h| endpoint(h)).filter(|k| *k != var);
+                                .and_then(|h| endpoint(h)).filter(|k| k != var);
                             if let Some(keeper) = keeper { m.required.push(req("LEND.R2", kind, "name", &[&keeper])) }
                         }
                     } }
-                    if lender != &name { m.required.push(req("LEND.R1", kind, "part", &[&part_words(lender)])); }
+                    if lender != name { m.required.push(req("LEND.R1", kind, "part", &[&part_words(lender)])); }
                     m.required.push(req("LEND.R3", kind, "usable", &[if exclusive { "unusable" } else { "readonly" }]));
                 }
             }
             // A reference given another loan: what it refers to now.
-            Fact::Repoint { holder, new, .. } if *holder == name => {
+            Fact::Repoint { holder, new, .. } if holder == name => {
                 let kind = "dot:reassign";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
                 let infos: Vec<&LoanInfo> = new.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
                 let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && !ctx.table.static_data(ctx.body.function, i.loan)).map(lender_words).filter(|w| *w != var).collect();
+                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && !ctx.table.static_data(ctx.body.function, i.loan)).map(lender_words).filter(|w| w != var).collect();
                 let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                 if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
             }
-            Fact::Drop { path, how, at_reassign: false, early_exit, .. } if *path == name || whole(path) => {
+            Fact::Drop { path, how, at_reassign: false, early_exit, .. } if path == name || whole(path) => {
                 let kind = "dot:drop";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 // (txfix3 item 5, maintainer 12-11: a drop as a panic unwinds
@@ -1580,7 +1577,7 @@ fn dot(
                 // (Of several drops on the row, one per path, a dot states
                 // the one that drops something; a field is dropped whole
                 // with its variable.)
-                let drops_something = facts.iter().any(|(f, _, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == &name || whole(p)) && *h != crate::facts::schema::DropHow::NothingToDrop));
+                let drops_something = facts.iter().any(|(f, _, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == name || whole(p)) && *h != crate::facts::schema::DropHow::NothingToDrop));
                 let how = if whole(path) && *how != crate::facts::schema::DropHow::NothingToDrop { crate::facts::schema::DropHow::Drops } else { *how };
                 // (S5d: not for a drop in code no path runs, a loop's closing
                 // brace every pass leaves before: what is dropped is stated
@@ -1598,13 +1595,28 @@ fn dot(
                     m.required.push(req("DROP.C1", kind, "exit_path", &[]));
                 }
             }
-            Fact::ScopeEnd { path, .. } if *path == name || whole(path) => {
+            Fact::ScopeEnd { path, .. } if path == name || whole(path) => {
                 let kind = "dot:drop";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); m.required.push(req("DROP.R1", kind, "scope_end", &[])); }
             }
             _ => {}
         }
     }
+    any_init
+}
+
+/// Stage 2 of `Contract::dot`: emits release (`dot:release`) and last-use
+/// (`dot:last_use`) contract requirements and metadata from each member
+/// boundary's resolved `ends` and `last_uses`.
+fn dot_release_rules(
+    &self,
+    ctx: &Ctx<'_>,
+    row: usize,
+    name: &str,
+    var: &str,
+    members: &[&ModelBoundary],
+    m: &mut Mark,
+) {
     // Releases, per end occurrence on this mark (its boundaries' `ends`),
     // as the model resolved it: who acts, why the loan ends or goes on.
     // A holder's read before a later lender-only end (D12) is its last
@@ -1638,7 +1650,7 @@ fn dot(
             }
             allowed
         }).collect();
-    let mut end_args = vec![var.as_str()];
+    let mut end_args = vec![var];
     end_args.extend(allowed_ends.iter().map(String::as_str));
     m.end_args = end_args.iter().map(|a| (*a).to_owned()).collect();
     // (fubatch2 item 2: the tuples whose unread field's loan ends on this
@@ -1655,7 +1667,7 @@ fn dot(
             // static data, `*text` of a string literal's reference. The
             // lender's side, a call borrowing through it, still owes its end.)
             if ctx.table.static_data(ctx.body.function, end.loan)
-                && !(matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place)) || end.lent_columns.contains(&name)) { continue; }
+                && !(matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place)) || end.lent_columns.iter().any(|c| c == name)) { continue; }
             if macro_panic_end(ctx.body, end) { continue; }
             let kind = "dot:release";
             // The arrow chooses one endpoint, but the occurrence can end
@@ -1664,10 +1676,10 @@ fn dot(
             // former holder whose end explicitly names its earlier last use.
             let holder = end.holders.iter().find(|h| (h.live || h.proven) && is_here(&h.place));
             let lender = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place))
-                || end.lent_columns.contains(&name);
+                || end.lent_columns.iter().any(|c| c == name);
             // (Folded off this row's path: the lender's note states it.)
             let folded = end.folded && b.row == end.row;
-            if !folded && (holder.is_some() || lender || end.columns.contains(&name)) {
+            if !folded && (holder.is_some() || lender || end.columns.iter().any(|c| c == name)) {
                 // (fubatch2 item 2: on the lender's mark beside such an end,
                 // another field of that tuple stopping while the loan goes on
                 // (a reborrow keeps it) is that field's own mark's (REL.H2):
@@ -1676,7 +1688,7 @@ fn dot(
                 // tuple's use is, `tuple_whole`.)
                 let tuple_part = |h: &crate::facts::draw_model::EndHolder| lender && end.reason != EndReason::LoanEnds
                     && !h.place.projection.is_empty() && tuple_ends.contains(&h.place.local);
-                self.end_requirements(ctx.body, end, &mut m, kind, &|h| ctx.holder_states_its_own_end(end, lender, b.row, &b.ends, h) || tuple_part(h));
+                self.end_requirements(ctx.body, end, m, kind, &|h| ctx.holder_states_its_own_end(end, lender, b.row, &b.ends, h) || tuple_part(h));
             }
             if let Some(h) = holder.filter(|_| !folded) {
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
@@ -1746,7 +1758,7 @@ fn dot(
                 }
                 if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
                     m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
-                    for (l, h) in end.remaining.iter().flatten().filter_map(|l| shown(&l.holder).map(|h| (l, h))).filter(|(_, h)| *h != var) {
+                    for (l, h) in end.remaining.iter().flatten().filter_map(|l| shown(&l.holder).map(|h| (l, h))).filter(|(_, h)| h != var) {
                         // (D22: a loan the `for` loop's iterator holds inside its
                         // loop may be named by that iterator, as OWN.C1's.)
                         let iterator = self.with_index(ctx.body.function.body,
@@ -1758,7 +1770,7 @@ fn dot(
                             else { req("REL.C1", kind, "name", &[&h]) });
                     }
                 }
-            } else if !folded && end.columns.contains(&name) {
+            } else if !folded && end.columns.iter().any(|c| c == name) {
                 // An attached projected base need not be a proved holder or
                 // the direct lender. The exact end still requires a generic
                 // end/continuation clause, without inventing either role.
@@ -1775,6 +1787,28 @@ fn dot(
             m.forbidden.push(req("REL.F2", kind, "borrow_ends", &end_args));
         }
     }
+}
+
+/// Stage 3 of `Contract::dot`: emits structural dot rules for parameter entry,
+/// reference writes (`dot:write`), binding completions, branch joins
+/// (`dot:join`), implicit scope ends (`fn_exit`/`cleanup`), `process::exit`,
+/// forks, and temporary scope-end exemptions, returning whether `dot:write`
+/// fired.
+#[allow(clippy::too_many_arguments)]
+fn dot_structure_rules(
+    &self,
+    ctx: &Ctx<'_>,
+    row: usize,
+    name: &str,
+    var: &str,
+    k: &PlaceKind,
+    any_init: bool,
+    structures: &BTreeSet<&str>,
+    events: &[&str],
+    locations: &BTreeSet<rustc_middle::mir::Location>,
+    members: &[&ModelBoundary],
+    m: &mut Mark,
+) -> bool {
     // A parameter's entry: its value comes from the caller.
     if structures.contains("fn_entry") && !any_init && m.kinds.is_empty() {
         let kind = "dot:init";
@@ -1794,7 +1828,7 @@ fn dot(
         m.kinds.retain(|k| *k != "dot:reassign");
         m.required.retain(|r| r.kind != "dot:reassign");
         m.kinds.push(kind);
-        m.required.push(req("WRITE.R1", kind, "write", &[&var]));
+        m.required.push(req("WRITE.R1", kind, "write", &[var]));
         for write in &ref_writes {
             // The exact stored projection, not the union of loans retained
             // in the reference's region (which can name an intermediate holder).
@@ -1810,7 +1844,7 @@ fn dot(
         // dot. Its true holder clause is not a description of the store.
         let binding = k.reference && members.iter().any(|b| b.effects.contains(&Fx::Init) && b.at.is_some()
             && !ref_writes.iter().any(|w| Some(w.site.at) == b.at));
-        m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[&var, if binding { "binding" } else { "" }]));
+        m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[var, if binding { "binding" } else { "" }]));
     }
     // S2: the binding comes into existence here, where its `let` finishes
     // (`BindingCompletion`): it now owns a resource or holds a value. (The
@@ -1843,18 +1877,18 @@ fn dot(
             let join_at = ctx.body.model.branch_joins.get(*key).copied();
             match (fork_at, join_at) {
                 (Some(f), Some(j)) => self.with_index(ctx.body.function.body, |ix| ix.facts.values().flatten()
-                    .any(|(fact, occ, _)| matches!(fact, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))
+                    .any(|(fact, occ, _)| matches!(fact, Fact::Move { path, .. } if path == name || is_part_of(path, name))
                         && ctx.body.model.exec_order.can_reach(f, occ.at)
                         && ctx.body.model.exec_order.strictly_acyclic_reaches(occ.at, j))).unwrap_or(false),
                 _ => joined_rows(key).and_then(|(fork, _)| fork).is_some_and(|f| self.with_index(ctx.body.function.body, |ix| ix.facts.range(f..row).flat_map(|(_, fs)| fs)
-                    .any(|(fact, _, _)| matches!(fact, Fact::Move { path, .. } if *path == name || is_part_of(path, &name)))).unwrap_or(false)),
+                    .any(|(fact, _, _)| matches!(fact, Fact::Move { path, .. } if path == name || is_part_of(path, name)))).unwrap_or(false)),
             }
         });
         // The incoming paths differ: the edges' states, or a move in a
         // branch that the join's state doesn't show (its branch left).
         let differ = joined.iter().filter_map(|key| ctx.body.branch_hirs.get(*key))
             .filter_map(|hir| self.with_index(ctx.body.function.body, |ix| ix.joins.get(hir).map(|(_, edges)| {
-                edges.iter().filter_map(|(_, st)| st.get(&name).copied()).collect::<BTreeSet<_>>().len() > 1
+                edges.iter().filter_map(|(_, st)| st.get(name).copied()).collect::<BTreeSet<_>>().len() > 1
             })).flatten())
             .any(|d| d) || moved_in_branch && state.is_some_and(|p| p.init == "own");
         if differ { m.required.push(req("JOIN.R2", kind, "join_why", &[])); }
@@ -1862,7 +1896,7 @@ fn dot(
         // (A lender whose loan ended on an incoming path and is lent again
         // here: the carriers on the other path, `EndOccurrence::rejoins`.)
         for end in ctx.body.model.ends.iter().filter(|end| end.reason == EndReason::LoanEnds && end.row != row
-            && (matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place)) || end.lent_columns.contains(&name))
+            && (matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if ctx.body.model.endpoint_is(l, ctx.place)) || end.lent_columns.iter().any(|c| c == name))
             && end.rejoins.iter().any(|r| r.branch.as_ref().is_some_and(|b| joined.contains(&b)))) {
             for p in &end.later_continuing {
                 m.required.push(req("REL.C2", kind, "continuing_holder", &[&p.name]));
@@ -1900,6 +1934,28 @@ fn dot(
     if ctx.place.locals.first().is_some_and(|l| ctx.body.model.temporaries.get(&l.index()).is_some_and(|t| t.name == ctx.place.name)) {
         m.required.retain(|q| !(q.rule == "DROP.R1" && q.fact == "scope_end"));
     }
+    ref_write
+}
+
+/// Stage 4 of `Contract::dot`: attaches the universal dot forbidden claims
+/// (`REASSIGN.F1`, `REASSIGN.F3`, `DROP.F1`..`DROP.F3`, `G2`, `REF.F1`) from
+/// the place kind, execution-order history, row facts, and member boundaries.
+#[allow(clippy::too_many_arguments)]
+fn dot_forbidden_rules(
+    &self,
+    ctx: &Ctx<'_>,
+    row: usize,
+    name: &str,
+    var: &str,
+    k: &PlaceKind,
+    any_init: bool,
+    ref_write: bool,
+    facts: &[(Fact, crate::facts::Occurrence, Vec<String>)],
+    structures: &BTreeSet<&str>,
+    members: &[&ModelBoundary],
+    m: &mut Mark,
+) {
+    let whole = |p: &str| name.starts_with(&format!("{p}.")) || name.starts_with(&format!("{p}["));
     // Forbidden claims every dot is checked for.
     let kind = m.kinds[0];
     // (On a write through r an assignment does run, to the referent: only
@@ -1909,15 +1965,15 @@ fn dot(
     // itself gets a new value is false there.)
     // (Through any number of derefs: `**b = …`.)
     let part_init = facts.iter().any(|(f, _, _)| matches!(f, Fact::Init { path, .. }
-        if is_part_of(path, &name) || path.starts_with('*') && is_part_of(&format!("*{}", path.trim_start_matches('*')), &name)))
+        if is_part_of(path, name) || path.starts_with('*') && is_part_of(&format!("*{}", path.trim_start_matches('*')), name)))
         // (Or a store through a reference no variable holds into what this
         // column owns, `v[0] = …`, `OwnerWrite`.)
-        || ctx.body.model.owner_writes.iter().any(|w| w.row == row && w.columns.contains(&name));
+        || ctx.body.model.owner_writes.iter().any(|w| w.row == row && w.columns.iter().any(|c| c == name));
     // (An assignment the model draws on another row than its span's, a
     // store after a late join, runs where its boundary is: the members'
     // own MIR locations.)
     let own_init = self.with_index(ctx.body.function.body, |ix| ix.facts.values().flatten()
-        .any(|(f, at, _)| matches!(f, Fact::Init { path, .. } if *path == name) && members.iter().any(|b| b.at == Some(at.at))))
+        .any(|(f, at, _)| matches!(f, Fact::Init { path, .. } if path == name) && members.iter().any(|b| b.at == Some(at.at))))
         .unwrap_or(false);
     // (A loop's exit mark explains the state it has there by the
     // assignment that runs earlier in each pass, before every `break`
@@ -1927,14 +1983,14 @@ fn dot(
         self.with_index(ctx.body.function.body, |ix| {
             if !heads.is_empty() {
                 ix.facts.values().flatten().any(|(f, occ, _)|
-                    matches!(f, Fact::Init { path, .. } if *path == name || is_part_of(&name, path))
+                    matches!(f, Fact::Init { path, .. } if path == name || is_part_of(name, path))
                         && heads.iter().any(|&head| ctx.body.model.exec_order.in_loop(head.block, occ.at)))
             } else {
                 ix.loops.iter().filter(|(first, last)| *first <= row && row <= *last)
                     .any(|(first, last)| ix.facts.range(*first..=*last).flat_map(|(_, fs)| fs)
                         // (An assignment to the whole, `p = P {..}`, gives its fields
                         // `p.name` and `p.n` new values too, F011/F016.)
-                        .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name || is_part_of(&name, path))))
+                        .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if path == name || is_part_of(name, path))))
             }
         }).unwrap_or(false)
     };
@@ -1943,7 +1999,7 @@ fn dot(
     // from the MIR destination's place prefix, F019.)
     let whole_assigned = members.iter().any(|b| b.reassigned_value);
     if !any_init && !own_init && !loop_assigned && !whole_assigned && !facts.iter().any(|(f, _, _)| matches!(f, Fact::Repoint { .. })) {
-        m.forbidden.push(req("REASSIGN.F1", kind, if ref_write || part_init { "reassign_self" } else { "reassign_word" }, &[&var]));
+        m.forbidden.push(req("REASSIGN.F1", kind, if ref_write || part_init { "reassign_self" } else { "reassign_word" }, &[var]));
     }
     // D5: "only if no branch above moved it" is false where nothing moved
     // it before, or an assignment after a move can refill it (the drop
@@ -1952,24 +2008,24 @@ fn dot(
     let (first_move, refill) = self.with_index(ctx.body.function.body, |ix| {
         if !member_pos.is_empty() {
             let moves: Vec<_> = ix.facts.values().flatten()
-                .filter(|(f, occ, _)| matches!(f, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))
+                .filter(|(f, occ, _)| matches!(f, Fact::Move { path, .. } if path == name || is_part_of(path, name))
                     && member_pos.iter().any(|&mp| ctx.body.model.exec_order.can_reach(occ.at, mp)))
                 .map(|(_, occ, _)| occ.at).collect();
             let first = moves.iter().copied().min_by_key(|&at| ctx.body.model.exec_order.key(at));
             let refill = first.is_some_and(|m_at| ix.facts.values().flatten()
-                .any(|(fact, occ, _)| matches!(fact, Fact::Init { path, .. } if *path == name)
+                .any(|(fact, occ, _)| matches!(fact, Fact::Init { path, .. } if path == name)
                     && member_pos.iter().any(|&mp| ctx.body.model.exec_order.between(m_at, occ.at, mp))));
             (first.map(|_| row), refill)
         } else {
-            let first = ix.facts.range(..=row).find(|(_, fs)| fs.iter().any(|(f, _, _)| matches!(f, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))))
+            let first = ix.facts.range(..=row).find(|(_, fs)| fs.iter().any(|(f, _, _)| matches!(f, Fact::Move { path, .. } if path == name || is_part_of(path, name))))
                 .map(|(r, _)| *r);
             let refill = first.is_some_and(|f| ix.facts.range(f..=row).flat_map(|(_, fs)| fs)
-                .any(|(fact, _, _)| matches!(fact, Fact::Init { path, .. } if *path == name)));
+                .any(|(fact, _, _)| matches!(fact, Fact::Init { path, .. } if path == name)));
             (first, refill)
         }
     }).unwrap_or((None, false));
     if first_move.is_none() || refill { m.forbidden.push(req("REASSIGN.F3", kind, "nothing_above", &[])); }
-    if !k.needs_drop || k.reference { m.forbidden.push(req("DROP.F1", kind, "drop_word", &[&var])); }
+    if !k.needs_drop || k.reference { m.forbidden.push(req("DROP.F1", kind, "drop_word", &[var])); }
     // (A call that never returns: as a panic unwinds out of it, every
     // place of the frame goes out of scope there.)
     // (D31: a loop body's own binding goes out of scope at the end of each
@@ -1981,20 +2037,20 @@ fn dot(
     // exit's: the mark may say so on that path, as an exit fold does. Was
     // `scope_end_stated`, the renderer's record that it said so.)
     let exit_end = self.with_index(ctx.body.function.body, |ix| ix.facts.get(&row).into_iter().flatten().any(|(f, occ, _)| match f {
-        Fact::ScopeEnd { path, .. } => *path == name || whole(path),
-        Fact::Drop { path, at_reassign: false, .. } => (*path == name || whole(path)) && occ.exit.is_some(),
+        Fact::ScopeEnd { path, .. } => path == name || whole(path),
+        Fact::Drop { path, at_reassign: false, .. } => (path == name || whole(path)) && occ.exit.is_some(),
         _ => false,
     })).unwrap_or(false);
-    if !ends_here && !exit_end { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[&var])); }
+    if !ends_here && !exit_end { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[var])); }
     let had_value = self.with_index(ctx.body.function.body, |ix| {
         if !member_pos.is_empty() {
             ix.facts.iter().flat_map(|(&r, fs)| fs.iter().map(move |item| (r, item)))
-                .any(|(r, (f, occ, _))| matches!(f, Fact::Init { path, .. } if *path == name)
+                .any(|(r, (f, occ, _))| matches!(f, Fact::Init { path, .. } if path == name)
                     && r != row
                     && member_pos.iter().any(|&mp| ctx.body.model.exec_order.strictly_can_reach(occ.at, mp)))
         } else {
             ix.facts.range(..row).flat_map(|(_, fs)| fs)
-                .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name))
+                .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if path == name))
         }
     }).unwrap_or(false)
         || ctx.place.boundaries.iter().any(|b| b.structure == "fn_entry"
@@ -2003,9 +2059,37 @@ fn dot(
                     && member_pos.iter().any(|&mp| ctx.body.model.exec_order.strictly_acyclic_reaches(bp, mp)))
             } else { b.row < row });
     if had_value { m.forbidden.push(req("DROP.F3", kind, "never_assigned", &[])); }
-    if !k.resource && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
-    if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
-    if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
+    if !k.resource && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[var])); }
+    if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[var])); }
+    if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[var])); }
+}
+
+/// The rules for a dot: its place's facts on its row, classified into the
+/// contract's dot kinds (a dot can be several: a move and a scope end).
+#[allow(clippy::too_many_arguments)]
+fn dot(
+    &mut self,
+    ctx: &Ctx<'_>, leg: &Leg, row: usize, line: usize, hash: u64, events: &[&str],
+    locations: &BTreeSet<rustc_middle::mir::Location>, members: &[&ModelBoundary],
+) {
+    let name = ctx.rap.name().clone();
+    let var = crate::expr_visitor_utils::display_text(&name);
+    let k = self.place_kind(ctx);
+    let mut m = Mark {
+        elem: rv_attrs::DOT, var: var.clone(), line, detail: events.join(" "), hash: Some(hash), fn_line: ctx.body.fn_line,
+        ..Default::default()
+    };
+    let facts = self.row_facts(ctx, row, members);
+    let before = ctx.cell_before_at(leg, row, members.iter().find_map(|b| ctx.body.model.boundary_pos(b))).and_then(|o| o.cell.ok());
+    let after = ctx.cell_after_at(leg, row).and_then(|o| o.cell.ok());
+    let structures: BTreeSet<&str> = members.iter().map(|b| b.structure).collect();
+
+    let any_init = self.dot_fact_rules(ctx, leg, row, &name, &var, &k, &facts, members, &mut m);
+    self.dot_release_rules(ctx, row, &name, &var, members, &mut m);
+    let ref_write = self.dot_structure_rules(ctx, row, &name, &var, &k, any_init, &structures, events, locations, members, &mut m);
+    self.dot_forbidden_rules(ctx, row, &name, &var, &k, any_init, ref_write, &facts, &structures, members, &mut m);
+
+    let kind = m.kinds[0];
     evidence::dot(self, ctx, &mut m, leg, row, members, before, after);
     self.general_forbidden(&mut m, kind, line, Some(ctx.body.function.body), &mir_spelled_bindings(ctx.body));
     m.required.sort();

@@ -630,19 +630,35 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             .map_or(raw, |expr| expr.span).source_callsite()
     }
 
-    pub fn build(&self, switches: &[super::SwitchExit]) -> RowModel {
+    /// Whether `loc` is a compiler temporary's `StorageLive`/`StorageDead` or whole-local `Drop`.
+    fn is_temp_quiet(&self, l: Location) -> bool {
         let body = self.body;
-        let rpo_v: Vec<BasicBlock> = body.basic_blocks.reverse_postorder().to_vec();
-        let rpo: BTreeMap<BasicBlock, usize> = rpo_v.iter().enumerate().map(|(i, b)| (*b, i)).collect();
-        let preds = body.basic_blocks.predecessors();
+        let data = &body.basic_blocks[l.block];
+        let temp = |local: rustc_middle::mir::Local| {
+            !body.local_decls[local].is_user_variable() && local.index() > body.arg_count
+        };
+        match data.statements.get(l.statement_index) {
+            Some(st) => matches!(st.kind, StatementKind::StorageDead(x) | StatementKind::StorageLive(x) if temp(x)),
+            None => matches!(&data.terminator().kind, TerminatorKind::Drop { place, .. } if place.projection.is_empty() && temp(place.local)),
+        }
+    }
 
-        // Rule 1 and 2.
+    /// Stage 1 of `Rows::build` (Rules 1 and 2): assigns initial per-location rows in
+    /// reverse postorder with a monotonic floor from single-predecessor blocks, recording
+    /// floor-exempt locations and closure-capture locations.
+    fn assign_forward_rows(
+        &self,
+        rpo_v: &[BasicBlock],
+        rpo: &BTreeMap<BasicBlock, usize>,
+    ) -> ForwardRows {
+        let body = self.body;
+        let preds = body.basic_blocks.predecessors();
         let mut row: BTreeMap<Location, usize> = BTreeMap::new();
         let mut floor_exempt: BTreeSet<Location> = BTreeSet::new();
         let mut capture_at: BTreeSet<Location> = BTreeSet::new();
         // The floor each block passes on (the last row that counts in it).
         let mut floor_out: BTreeMap<BasicBlock, usize> = BTreeMap::new();
-        for &bb in &rpo_v {
+        for &bb in rpo_v {
             let data = &body.basic_blocks[bb];
             if data.is_cleanup {
                 continue;
@@ -688,19 +704,20 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             }
             floor_out.insert(bb, floor);
         }
-        // Rule 1 from below: a temporary's drop or storage end whose span is
-        // a later row than the code it runs before (a failing `let ... else`
-        // drops its scrutinee's temporaries, spanned at `};`, before the
-        // `else` block runs) happens on the row of the code that ran just
-        // before it, when every real way in agrees on that row.
-        let temp_quiet = |l: Location| {
-            let data = &body.basic_blocks[l.block];
-            let temp = |local: rustc_middle::mir::Local| !body.local_decls[local].is_user_variable() && local.index() > body.arg_count;
-            match data.statements.get(l.statement_index) {
-                Some(st) => matches!(st.kind, StatementKind::StorageDead(x) | StatementKind::StorageLive(x) if temp(x)),
-                None => matches!(&data.terminator().kind, TerminatorKind::Drop { place, .. } if place.projection.is_empty() && temp(place.local)),
-            }
-        };
+        ForwardRows { row, floor_exempt, capture_at }
+    }
+
+    /// Stage 2 of `Rows::build` (Rule 1 from below): lowers temporary drops and storage
+    /// ends whose span lies below the code they precede onto the common predecessor row,
+    /// and computes per-location start columns (`col`).
+    fn lower_temp_quiet_rows(
+        &self,
+        rpo_v: &[BasicBlock],
+        rpo: &BTreeMap<BasicBlock, usize>,
+        row: &mut BTreeMap<Location, usize>,
+    ) -> BTreeMap<Location, usize> {
+        let body = self.body;
+        let preds = body.basic_blocks.predecessors();
         let real_preds = |bb: BasicBlock| -> Vec<BasicBlock> {
             preds[bb]
                 .iter()
@@ -715,18 +732,18 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         // Locations that do nothing on a row: storage, unit values, jumps
         // (a `goto` carries the span of the whole branch or loop).
         let passes = |l: Location| {
-            temp_quiet(l)
+            self.is_temp_quiet(l)
                 || self.is_silent(l)
                 || self.is_quiet(l)
                 || self.is_jump(l)
         };
         let mut lowered: BTreeMap<Location, usize> = BTreeMap::new();
-        for &bb in &rpo_v {
+        for &bb in rpo_v {
             if body.basic_blocks[bb].is_cleanup {
                 continue;
             }
             for l in self.locations(bb) {
-                if !temp_quiet(l) {
+                if !self.is_temp_quiet(l) {
                     continue;
                 }
                 // The next rows this location's code goes on to, on the paths
@@ -809,19 +826,25 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         row.extend(lowered);
         // (A `let .. else` binding moved to its `};` row: at the `}` that
         // ends the `else` block, before anything after the `;`.)
-        let col: BTreeMap<Location, usize> = row
-            .iter()
+        row.iter()
             .map(|(l, r)| match self.let_else_end(*l) {
                 Some(els) if self.line_hi(els) == *r => (*l, self.col_hi(els).saturating_sub(1).max(1)),
                 _ => (*l, self.col_lo(self.span_of(*l))),
             })
-            .collect();
+            .collect()
+    }
 
-        // Rule 4: which exit rows reach each scope-ending location. MIR
-        // often merges an exit's jump into its block (`_0 = None;
-        // StorageDead(..); drop(o)` for `return None`), so this works on
-        // locations: a scope-ending one inherits the origins of the
-        // locations just before it.
+    /// Stage 3 of `Rows::build` (Rule 4): propagates exit origins (`return`, `?`,
+    /// `break`, `continue`) through scope-ending locations to compute `event_row`,
+    /// `early_exit`, `exit_site`, `shared_exits`, `exit_only`, and the sets of
+    /// function-leaving locations (`leaves_fn`, `leaves_fn_shared`).
+    fn propagate_exit_origins(
+        &self,
+        rpo_v: &[BasicBlock],
+        row: &mut BTreeMap<Location, usize>,
+    ) -> ExitOrigins {
+        let body = self.body;
+        let preds = body.basic_blocks.predecessors();
         const NORMAL: usize = usize::MAX;
         // Added to the row of a `break` / `continue` (it stays in the
         // function), to tell it from a `return` / `?`.
@@ -832,7 +855,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         let mut changed = true;
         while changed {
             changed = false;
-            for &bb in &rpo_v {
+            for &bb in rpo_v {
                 if body.basic_blocks[bb].is_cleanup {
                     continue;
                 }
@@ -952,9 +975,21 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             row.insert(*l, early_exit[l].0);
         }
 
-        // Rule 3.
+        ExitOrigins { event_row, early_exit, exit_site, shared_exits, exit_only, leaves_fn, leaves_fn_shared }
+    }
+
+    /// Stage 4 of `Rows::build` (Rule 3): computes the exit locations of each row
+    /// from `row` and the exit-origin classification, filtering function-leaving paths
+    /// when continuing paths exist and following loop-closing `}` rows to the loop exit.
+    fn compute_row_exits(
+        &self,
+        row: &BTreeMap<Location, usize>,
+        early_exit: &BTreeMap<Location, (usize, Location)>,
+        leaves_fn: &BTreeSet<Location>,
+        leaves_fn_shared: &BTreeSet<Location>,
+    ) -> BTreeMap<usize, Vec<Location>> {
         let mut row_exits_all: BTreeMap<usize, Vec<(Location, Vec<usize>)>> = BTreeMap::new();
-        for (&loc, &r) in &row {
+        for (&loc, &r) in row {
             // Not into code only a `break` / `continue` runs (its drops keep
             // the `}` row for states, rule 4): that path leaves the row's
             // scope, it doesn't go on to the next row (`if c { break l.name; }`).
@@ -1024,12 +1059,23 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             };
             exits.insert(*r, keep);
         }
+        exits
+    }
 
-        // Rule 5.
+    /// Stage 5 of `Rows::build` (Rule 5): collects per-row `ArmSpec` entries for
+    /// multi-target `SwitchInt` terminators, orders branches by RPO, and links
+    /// nested branches to their enclosing arm.
+    fn collect_row_arms(
+        &self,
+        switches: &[super::SwitchExit],
+        rpo: &BTreeMap<BasicBlock, usize>,
+        row: &BTreeMap<Location, usize>,
+    ) -> BTreeMap<usize, Vec<ArmSpec>> {
+        let body = self.body;
         let doms = body.basic_blocks.dominators();
         let mut arms: BTreeMap<usize, Vec<ArmSpec>> = BTreeMap::new();
         let mut common_entries = BTreeMap::new();
-        for (&loc, &r) in &row {
+        for (&loc, &r) in row {
             let data = &body.basic_blocks[loc.block];
             if loc.statement_index != data.statements.len() {
                 continue;
@@ -1136,12 +1182,20 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 specs[i].parent = parent;
             }
         }
+        arms
+    }
 
-        // A compiler temporary's storage end on the way out of a desugared
-        // construct (the `while` condition's value, `StorageDead(_5)` after
-        // the loop), spanned at the whole construct, runs after every path
-        // that reaches it: never above the rows those paths leave from.
-        // (Single renderer only.)
+    /// Stage 6 of `Rows::build`: clamps desugared-construct temporary `StorageDead`
+    /// locations so they never appear above the predecessor rows reaching them, and
+    /// extends `floor_exempt` with all `is_temp_quiet` locations.
+    fn clamp_expanded_storage_dead(
+        &self,
+        row: &mut BTreeMap<Location, usize>,
+        event_row: &mut BTreeMap<Location, usize>,
+        floor_exempt: &mut BTreeSet<Location>,
+    ) {
+        let body = self.body;
+        let preds = body.basic_blocks.predecessors();
         let doms = body.basic_blocks.dominators();
         for (bb, data) in body.basic_blocks.iter_enumerated() {
             if data.is_cleanup || bb == rustc_middle::mir::START_BLOCK || !doms.is_reachable(bb) { continue; }
@@ -1158,9 +1212,48 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             }
         }
         // (And a temporary's storage statements, `temp_quiet`.)
-        floor_exempt.extend(row.keys().copied().filter(|l| temp_quiet(*l)));
+        floor_exempt.extend(row.keys().copied().filter(|l| self.is_temp_quiet(*l)));
+    }
+
+    pub fn build(&self, switches: &[super::SwitchExit]) -> RowModel {
+        let rpo_v: Vec<BasicBlock> = self.body.basic_blocks.reverse_postorder().to_vec();
+        let rpo: BTreeMap<BasicBlock, usize> = rpo_v.iter().enumerate().map(|(i, b)| (*b, i)).collect();
+
+        let ForwardRows { mut row, mut floor_exempt, capture_at } = self.assign_forward_rows(&rpo_v, &rpo);
+        let col = self.lower_temp_quiet_rows(&rpo_v, &rpo, &mut row);
+        let ExitOrigins {
+            mut event_row,
+            early_exit,
+            exit_site,
+            shared_exits,
+            exit_only,
+            leaves_fn,
+            leaves_fn_shared,
+        } = self.propagate_exit_origins(&rpo_v, &mut row);
+        let exits = self.compute_row_exits(&row, &early_exit, &leaves_fn, &leaves_fn_shared);
+        let arms = self.collect_row_arms(switches, &rpo, &row);
+        self.clamp_expanded_storage_dead(&mut row, &mut event_row, &mut floor_exempt);
+
         RowModel { rpo, row, event_row, early_exit, exit_site, shared_exits, exit_only, col, exits, arms, floor_exempt, capture: capture_at }
     }
+}
+
+/// Output of stage 1 (`Rows::assign_forward_rows`).
+struct ForwardRows {
+    row: BTreeMap<Location, usize>,
+    floor_exempt: BTreeSet<Location>,
+    capture_at: BTreeSet<Location>,
+}
+
+/// Output of stage 3 (`Rows::propagate_exit_origins`).
+struct ExitOrigins {
+    event_row: BTreeMap<Location, usize>,
+    early_exit: BTreeMap<Location, (usize, Location)>,
+    exit_site: BTreeMap<Location, Location>,
+    shared_exits: BTreeMap<Location, Vec<(usize, Location)>>,
+    exit_only: BTreeSet<Location>,
+    leaves_fn: BTreeSet<Location>,
+    leaves_fn_shared: BTreeSet<Location>,
 }
 
 pub(super) fn real_predecessors(body: &Body<'_>, target: BasicBlock) -> BTreeSet<BasicBlock> {

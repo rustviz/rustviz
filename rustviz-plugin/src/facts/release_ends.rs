@@ -922,37 +922,49 @@ fn first_store<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, slot: &EndPlace, from
     None
 }
 
-#[expect(clippy::too_many_arguments, reason = "exact end resolution shares the model's compiler context")]
-pub(super) fn resolve<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts,
-    table: &StateTable, function: FunctionStart, ev: &Ev, sample: usize, row: usize,
-    live: &mut Liveness<'_, 'tcx>, runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
-    sample_of: &BTreeMap<SegmentPoint, Vec<usize>>,
-    continuation: Option<&super::edge_truth::Continuation>,
-    flow: &ModelFlow<'_, 'tcx>,
-) -> Option<EndOccurrence> {
-    let loan = match ev.fact { Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => loan, _ => return None };
-    let info = facts.loans.iter().find(|l| l.loan == loan)?;
-    let at = ev.occurrence.at;
-    let before = SegmentPoint::Before(at);
-    let after = effect_point(ev.occurrence);
-    let lender = release_lender(tcx, body, bwf, facts, info, at);
-    let remaining = match &lender {
-        Some(Lender::Column(super::Endpoint::Place(_)) | Lender::Deref(super::Endpoint::Place(_))) => {
-            let places: Vec<_> = borrowed_place(tcx, body, bwf, info).and_then(|place| facts.column(&PlaceId::new(tcx, place))).map(|c| c.place.clone()).into_iter().collect();
-            let col = RowPlanColumn { places: &places, synthetic: None };
-            table.row_plan_cell(function, col, after).map(|obs| match obs.cell {
-                Ok(c) => c.lent.clone(),
-                Err(c) => c.lent.clone(),
-            })
-        }
-        _ => None,
-    };
-    let mut candidates = ev.end_places.clone();
-    if let Some(slot) = &ev.caller_slot {
+/// Shared read-only compiler and fact-layer context for the stages of `resolve`.
+struct ResolveCtx<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    bwf: &'a BodyWithBorrowckFacts<'tcx>,
+    facts: &'a BodyFacts,
+    table: &'a StateTable,
+    function: FunctionStart,
+    ev: &'a Ev,
+    info: &'a LoanInfo,
+    loan: usize,
+    at: Location,
+    before: SegmentPoint,
+    after: SegmentPoint,
+    sample: usize,
+    row: usize,
+    runs: &'a BTreeSet<rustc_middle::mir::BasicBlock>,
+    sample_of: &'a BTreeMap<SegmentPoint, Vec<usize>>,
+    flow: &'a ModelFlow<'a, 'tcx>,
+    borrowed: Option<Place<'tcx>>,
+}
+
+/// Output of stage 1 (`collect_end_candidates`): the candidate holder places for
+/// an end occurrence, separated into direct candidates, unused coholders, and
+/// a whole-binding call-result fallback.
+struct EndCandidates {
+    candidates: Vec<EndPlace>,
+    unused_coholders: Vec<EndPlace>,
+    through_result: Option<EndPlace>,
+}
+
+/// Stage 1 of `resolve`: collects candidate holder places, D53 unused coholders,
+/// and any whole-binding call-result fallback from `ev`, `info`, `facts`, `body`,
+/// `live`, `runs`, and `flow`.
+fn collect_end_candidates<'tcx>(
+    ctx: &ResolveCtx<'_, 'tcx>,
+    live: &mut Liveness<'_, 'tcx>,
+) -> EndCandidates {
+    let mut candidates = ctx.ev.end_places.clone();
+    if let Some(slot) = &ctx.ev.caller_slot {
         if !candidates.contains(slot) { candidates.push(slot.clone()); }
     }
-    if let Some(receiver) = stored_receiver(body, facts, loan, ev.occurrence) {
+    if let Some(receiver) = stored_receiver(ctx.body, ctx.facts, ctx.loan, ctx.ev.occurrence) {
         if !candidates.contains(receiver) { candidates.push(receiver.clone()); }
     }
     // The fact's own holder, as a whole binding that holds the loan in its
@@ -972,25 +984,25 @@ pub(super) fn resolve<'tcx>(
     // A set of possible prior holders does not select an additional endpoint.
     // Only one identified holder can supply this whole-binding fallback;
     // the exact end places above cover endpoints proved by the MIR edge.
-    for slot in ev.loan_holders.iter().filter(|_| ev.loan_holders.len() == 1) {
-        let Some(column) = facts.column(slot) else { continue };
+    for slot in ctx.ev.loan_holders.iter().filter(|_| ctx.ev.loan_holders.len() == 1) {
+        let Some(column) = ctx.facts.column(slot) else { continue };
         let local = column.local;
         if !column.place.projection.is_empty() { continue; }
-        let stored = info.holder_stores.iter().any(|store| store.place.local == local.index()
+        let stored = ctx.info.holder_stores.iter().any(|store| store.place.local == local.index()
             && !store.place.projection.contains(&crate::facts::EndProjection::Deref));
-        let ty = body.local_decls[local].ty;
-        let carried = !ty.is_ref() && !ty.is_raw_ptr() && info.holders.contains(&column.place);
-        let through_call = ty.is_ref() && info.holders.contains(&column.place) && info.issue.is_some_and(|issue|
-            flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
+        let ty = ctx.body.local_decls[local].ty;
+        let carried = !ty.is_ref() && !ty.is_raw_ptr() && ctx.info.holders.contains(&column.place);
+        let through_call = ty.is_ref() && ctx.info.holders.contains(&column.place) && ctx.info.issue.is_some_and(|issue|
+            ctx.flow.flow.always_carries(Place::from(local), ctx.at, issue, crate::facts::flow::Stop::Contents));
         if !candidates.iter().any(|c| c.local == local.index()) {
             let place = EndPlace { local: local.index(), projection: Vec::new(), name: column.name.clone(), phrase: None };
             // A constant's global lifetime can remain after a call writes
             // through a mutable reference to this binding. That unknown
             // value cannot justify a new fallback naming its old constant.
             // Use the last read: the region can end after StorageDead.
-            let clobbered_constant = info.is_constant() && {
-                let read = last_read(tcx, body, &place, at, runs).unwrap_or(at);
-                flow.flow.value(Place::from(local), read, crate::facts::flow::Stop::Contents).unknown.iter()
+            let clobbered_constant = ctx.info.is_constant() && {
+                let read = last_read(ctx.tcx, ctx.body, &place, ctx.at, ctx.runs).unwrap_or(ctx.at);
+                ctx.flow.flow.value(Place::from(local), read, crate::facts::flow::Stop::Contents).unknown.iter()
                     .any(|why| matches!(why, crate::facts::flow::Unknown::Clobbered(_)))
             };
             if !clobbered_constant {
@@ -1002,196 +1014,433 @@ pub(super) fn resolve<'tcx>(
     // reference earlier in the end's block and never read after (`x1` of
     // `[x1, rest @ ..] => {}`, beside `rest`, whose store the end follows):
     // a holder too, whose borrow ends here unused.
-    let unused_coholders: Vec<EndPlace> = if matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != LoanSource::Caller
-        && ev.occurrence.successor == Some(at.successor_within_block()) {
-        info.holders.iter().filter(|p| p.projection.is_empty()).filter_map(|slot| {
+    let unused_coholders: Vec<EndPlace> = if matches!(ctx.ev.fact, Fact::BorrowEnd { .. }) && ctx.info.source != LoanSource::Caller
+        && ctx.ev.occurrence.successor == Some(ctx.at.successor_within_block()) {
+        ctx.info.holders.iter().filter(|p| p.projection.is_empty()).filter_map(|slot| {
             let local = slot.local;
-            let name = info.place_wording(slot)?.to_owned();
+            let name = ctx.info.place_wording(slot)?.to_owned();
             if candidates.iter().any(|c| c.local == local.index()) { return None; }
-            let stored = body[at.block].statements[..at.statement_index.min(body[at.block].statements.len())].iter()
+            let stored = ctx.body[ctx.at.block].statements[..ctx.at.statement_index.min(ctx.body[ctx.at.block].statements.len())].iter()
                 .any(|st| matches!(&st.kind, StatementKind::Assign(a) if a.0 == Place::from(local)));
-            let carried = info.issue.is_some_and(|issue| flow.flow.carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents)
-                || flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
+            let carried = ctx.info.issue.is_some_and(|issue| ctx.flow.flow.carries(Place::from(local), ctx.at, issue, crate::facts::flow::Stop::Contents)
+                || ctx.flow.flow.always_carries(Place::from(local), ctx.at, issue, crate::facts::flow::Stop::Contents));
             let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone(), phrase: None };
-            let unread = last_read(tcx, body, &place, at, runs).is_none()
-                && !ev.occurrence.successor.is_some_and(|to| live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
+            let unread = last_read(ctx.tcx, ctx.body, &place, ctx.at, ctx.runs).is_none()
+                && !ctx.ev.occurrence.successor.is_some_and(|to| live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
             (stored && carried && unread).then_some(place)
         }).collect()
     } else { Vec::new() };
+    EndCandidates { candidates, unused_coholders, through_result }
+}
+
+/// Stage 2 of `resolve`: evaluates a single candidate `EndPlace` into an
+/// `EndHolder`, computing availability, last read, provenance, overwrite/repoint
+/// status, and MIR value-flow contents from `ctx`, `ending`, `ending_issues`,
+/// and `live`.
+fn evaluate_end_holder<'tcx>(
+    ctx: &ResolveCtx<'_, 'tcx>,
+    ending: &BTreeSet<usize>,
+    ending_issues: &BTreeSet<Location>,
+    live: &mut Liveness<'_, 'tcx>,
+    place: EndPlace,
+) -> EndHolder {
+    let tcx = ctx.tcx;
+    let body = ctx.body;
+    let facts = ctx.facts;
+    let table = ctx.table;
+    let ev = ctx.ev;
+    let info = ctx.info;
+    let loan = ctx.loan;
+    let at = ctx.at;
+    let samples = &facts.legs.samples;
+    let on_mark = |loc: Location| [SegmentPoint::After(loc), SegmentPoint::Before(loc)].iter()
+        .filter_map(|point| ctx.sample_of.get(point)).flatten().any(|&s| samples[s].row == ctx.row
+            && !samples[s].leg.iter().any(|arm| samples[ctx.sample].leg.iter()
+                .any(|other| arm.branch == other.branch && arm.index != other.index)));
+
+    let local = Local::from_usize(place.local);
+    let col = RowPlanColumn { places: &[place.id()], synthetic: None };
+    let installed = stored_receiver(body, facts, loan, ev.occurrence) == Some(&place)
+        || body[at.block].statements.get(at.statement_index).is_some_and(|st|
+            matches!(&st.kind, StatementKind::Assign(a) if place.matches(tcx, a.0)))
+            && table.row_plan_cell(ctx.function, col, SegmentPoint::After(at)).is_some_and(|obs|
+                Drawn::of(obs.cell).holds.contains(&loan));
+    let before = if installed { SegmentPoint::After(at) } else { ctx.before };
+    let input = table.row_plan_cell(ctx.function, col, before);
+    let has_value = input.is_some_and(|o| matches!(Drawn::of(o.cell).init, "own" | "partly"));
+    let last = last_read(tcx, body, &place, at, ctx.runs);
+    // At a fork, before-location liveness includes sibling successors.
+    // Only a read in this instruction or liveness on this selected edge
+    // can authorize a holder endpoint.
+    // MaybeLiveLocals cannot distinguish sibling fields. For a
+    // projected holder, only its actual MIR read proves availability;
+    // a later read of another field must not authorize this endpoint.
+    let read_after = place.projection.is_empty() && ev.occurrence.successor.is_some_and(|to|
+        live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
+    // (Dropping the holder's value, or the value it is a field of: the
+    // destructor gets the field too.)
+    let dropped_here = at == body.terminator_loc(at.block)
+        && matches!(body[at.block].terminator().kind, TerminatorKind::Drop { place: p, .. } if p.local.index() == place.local
+            && place.projection.starts_with(&PlaceId::new(tcx, p).projection))
+        && input.is_some_and(|o| Drawn::of(o.cell).init == "own");
+    // The holder's proven last read can lie on the end's own mark: a
+    // read on this row whose value the row's call or format arguments
+    // keep borrowed until the end (`println!("{}", r)`). The holder
+    // acts on that mark, so it is the endpoint there; D12's lender-only
+    // end is for a read on an earlier mark.
+    let read_on_mark = last.is_some_and(on_mark);
+    // The holder's own overwrite (`r = &s`) ends its old loan: borrowck
+    // ends it on the edge into the store when nothing reads the old
+    // value first. The holder acts on the store's mark.
+    let reassigned_here = ev.occurrence.successor.into_iter().chain([at])
+        .find_map(|from| first_store(tcx, body, &place, from))
+        .is_some_and(on_mark);
+    let overwritten = !installed && reassigned_here;
+    // (lfT, R5: a reborrow made through the holder ends on this same
+    // edge, `take(loop { … break ra … })`: the holder was lent to the
+    // call until it returned, and its own loan ends with that reborrow.
+    // The holder acts on this mark, the end of its lend, as a call that
+    // reads it on its own row does: not D12's dead holder.)
+    // (Only a reborrow no variable holds, the call's own argument, on
+    // the call's return edge: one a variable keeps, `result =
+    // longest(.., s)`, ends where that variable stops, not here.)
+    let returns_here = at == body.terminator_loc(at.block) && matches!(&body[at.block].terminator().kind,
+        TerminatorKind::Call { target: Some(target), .. } if ev.occurrence.successor == Some(target.start_location()));
+    // (And a holder whose every value here is this loan's own borrow:
+    // `ra = if local { &a } else { promoted() }` may hold no borrow of
+    // a, so it isn't said to end one.)
+    let holds_only_this = || mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() })
+        .is_some_and(|slot| ctx.flow.flow.value(slot, at, crate::facts::flow::Stop::Contents).complete().is_some_and(|values|
+            !values.is_empty() && values.iter().all(|v| matches!(&v.origin,
+                crate::facts::flow::Origin::Borrow { at: issued, .. } if info.issue == Some(*issued)))));
+    let lent_ends_here = returns_here && ending.iter().any(|&other| other != loan && facts.loans.iter().any(|o| o.loan == other
+        && o.holders.is_empty() && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())))
+        && holds_only_this();
+    let used_on_edge = last == Some(at) || read_after || dropped_here || read_on_mark || overwritten || lent_ends_here;
+    // A HoldEnd can name the containing value while the reference that
+    // continues is in an enum payload. That payload's end alone proves
+    // neither a whole-container last use nor a reference endpoint.
+    let contained = matches!(ev.fact, Fact::HoldEnd { .. })
+        && !ev.loan_holders.contains(&place.id())
+        && ev.loan_holders.iter().any(|slot| place.id().contains(slot)
+            && slot.projection[place.projection.len()..].iter().any(|step| matches!(step, crate::facts::EndProjection::Downcast(_)))
+            && slot.projection[place.projection.len()..].iter().all(|step| matches!(step, crate::facts::EndProjection::Downcast(_) | crate::facts::EndProjection::Field(_))));
+    let available = !contained && release_holder(facts, &place).is_some() && (installed || has_value
+        && used_on_edge);
+    let proofs: Vec<_> = ev.holder_proofs.iter().filter(|p| p.slot == place).cloned().collect();
+    // Alternative borrow occurrences can establish the same holder /
+    // lender relationship (both arms assign `q = &p`). Prove that
+    // relationship with the shared flow service over every reaching
+    // value, never with one earlier read on just one incoming path.
+    let same_lender = available && mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() })
+        .zip(ctx.borrowed).is_some_and(|(slot, borrowed)| {
+            let values = ctx.flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
+            values.complete().is_some_and(|values| !values.is_empty() && values.iter().all(|v| {
+                matches!(&v.origin, crate::facts::flow::Origin::Borrow { at: issued, mutable, referent }
+                    if matches!(info.kind, FactBorrowKind::Mut | FactBorrowKind::Shared) && *mutable == (info.kind == FactBorrowKind::Mut)
+                        && (ending_issues.contains(issued) || v.through.iter().any(|at| ending_issues.contains(at)))
+                        && matches!(&**referent, crate::facts::flow::Origin::Place(p) if *p == borrowed))
+            }))
+        });
+    let proven = ev.wording_end_places.contains(&place) || proofs.iter().any(|p| !p.retains && p.input == at)
+        || same_lender;
+    // (mf7, D12: a holder no fact proves holds this loan here, repointed
+    // away from it, `h.r = &t` after `h.r = &s`, by a store every path to
+    // the end runs (MIR dominance), doesn't hold it: it neither ends it
+    // nor is its last use. The loan still ends here, where borrowck's
+    // region for it does.)
+    // (Only where the holder is read after that store: the read is of its
+    // new reference. A holder overwritten unread ends the loan itself.)
+    let dominators = body.basic_blocks.dominators();
+    let before_loc = |a: Location, b: Location| a.block == b.block && a.statement_index < b.statement_index
+        || a.block != b.block && dominators.dominates(a.block, b.block);
+    let repointed_away = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != LoanSource::Caller && last.is_some_and(|read| facts.rows.iter().flat_map(|r| &r.facts)
+        .any(|e| matches!(&e.fact, Fact::Repoint { holder, old, new, .. }
+            if *holder == place.name && old.contains(&loan) && !new.contains(&loan))
+            && before_loc(e.occurrence.at, read) && before_loc(e.occurrence.at, at)));
+    let last_at = last.filter(|_| !read_after && !repointed_away);
+    let last_use = last_at.map(|at| tcx.row_of(body.source_info(at).span.source_callsite()).0);
+    let available = available && !repointed_away;
+    // (Replacing: the holder's value before the store carries the loan,
+    // the stored one doesn't, through any call either.)
+    let carries = |p: Place<'tcx>, issue| ctx.flow.flow.carries(p, at, issue, crate::facts::flow::Stop::Contents)
+        || ctx.flow.flow.always_carries(p, at, issue, crate::facts::flow::Stop::Contents);
+    let held_before = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
+        .is_some_and(|(issue, slot)| issue != at && carries(slot, issue));
+    let stores_loan = body[at.block].statements.get(at.statement_index).is_none_or(|st| match &st.kind {
+        StatementKind::Assign(a) if place.matches(tcx, a.0) => match (&a.1, info.issue) {
+            (Rvalue::Ref(..), Some(issue)) => issue == at,
+            (Rvalue::Use(Operand::Copy(p) | Operand::Move(p)), Some(issue)) => carries(*p, issue),
+            _ => true,
+        },
+        _ => true,
+    });
+    let contents = mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }).and_then(|slot| {
+        let values = ctx.flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
+        let values = values.complete()?;
+        let mut loans = BTreeSet::new();
+        for v in values {
+            let crate::facts::flow::Origin::Borrow { at: issued, .. } = &v.origin else { return None };
+            let made: Vec<usize> = facts.loans.iter().filter(|l| l.issue == Some(*issued)).map(|l| l.loan).collect();
+            if made.is_empty() { return None; }
+            loans.extend(made);
+        }
+        (!loans.is_empty()).then_some(loans)
+    });
+    // (fubatch1 item 1: given another value by a store through a
+    // reference, one of the slot's reaching definitions here.)
+    // (What it holds, by MIR value flow: no loan of this one, or only
+    // references to places other than this loan's, `&mut *_5` with `_5
+    // = &mut b` stored for a loan of a.)
+    let elsewhere = || mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).zip(ctx.borrowed).is_some_and(|(slot, borrowed)| {
+        let values = ctx.flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
+        values.complete().is_some_and(|values| values.iter().all(|v| matches!(&v.origin,
+            crate::facts::flow::Origin::Borrow { referent, .. } if matches!(&**referent,
+                crate::facts::flow::Origin::Place(p) if !crate::facts::flow::encloses_place(p, &borrowed)
+                    && !crate::facts::flow::encloses_place(&borrowed, p)))))
+    });
+    let rewritten = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && place.projection.is_empty()
+        && (contents.as_ref().is_some_and(|c| !c.contains(&loan)) || contents.is_none() && elsewhere())
+        && mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).is_some_and(|slot|
+            ctx.flow.flow.definitions_at(slot, SegmentPoint::Before(at)).is_ok_and(|defs|
+                defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through)));
+    EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
+        before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
+        unused_store: false, contents, rewritten, superseded: false }
+}
+
+/// Stage 3 of `resolve`: determines the `EndReason` (`Returned`, `LoanEnds`,
+/// `ForwardedTo`, or `HolderStopsUsing`) from `ctx` and the MIR statement /
+/// terminator at `ctx.at`.
+fn resolve_end_reason<'tcx>(ctx: &ResolveCtx<'_, 'tcx>) -> EndReason {
+    let returned = ctx.facts.returned_reference_loans.get(&ctx.at).is_some_and(|ls| ls.contains(&ctx.loan))
+        || ctx.at == ctx.body.terminator_loc(ctx.at.block) && matches!(ctx.body[ctx.at.block].terminator().kind, TerminatorKind::Return)
+            && ctx.facts.returned_operand_loans.contains(&ctx.loan);
+    // A caller's loan lives in a region the signature gives the body: it
+    // outlives every point of the body, so where the parameter (or what
+    // carries the loan) stops using it, the caller's value stays
+    // borrowed. That is the holder stopping, not the loan ending.
+    let caller_loan = ctx.info.source == LoanSource::Caller;
+    if returned {
+        EndReason::Returned
+    } else if matches!(ctx.ev.fact, Fact::BorrowEnd { .. }) && !caller_loan {
+        EndReason::LoanEnds
+    } else {
+        let forwarded = ctx.body[ctx.at.block].statements.get(ctx.at.statement_index).and_then(|st| {
+            let StatementKind::Assign(a) = &st.kind else { return None };
+            let source = match &a.1 {
+                Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) | Rvalue::Ref(_, _, p) => *p,
+                _ => return None,
+            };
+            let source_path = PlaceId::new(ctx.tcx, source);
+            let from_holder = ctx.ev.end_places.iter().any(|p| p.local == source.local.index()
+                && source_path.projection.starts_with(&p.projection));
+            // (bk1 W3: only a result that can hold a reference passes the
+            // loan on: `self.n` of `fn get(&self) -> i32` is a copy of the
+            // integer, and the caller's borrow ends when `get` returns.)
+            let carries = |ty: rustc_middle::ty::Ty<'tcx>| ty.walk().any(|g| matches!(g.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)));
+            if a.0.local == RETURN_PLACE && from_holder {
+                // (nfix1, F3: a caller's loan goes on in the returned value
+                // only where the signature makes the caller keep it: some
+                // region of the return type that the parameter's region
+                // must outlive, as borrowck's region relations say. `&self
+                // -> &'a str` returning `self.part` copies a reference
+                // `*self` only stores; the caller's borrow of `*self` ends
+                // with the call. `&self -> &str`, by elision, keeps it.)
+                let tied = !caller_loan || caller_loan_tied_to_result(ctx.bwf, ctx.info.lender_local);
+                if tied && (carries(ctx.body.local_decls[RETURN_PLACE].ty) || matches!(&a.1, Rvalue::Ref(..))) { return Some(EndReason::Returned); }
+                return None;
+            }
+            if !ctx.ev.end_places.iter().any(|p| p.matches(ctx.tcx, source)) { return None; }
+            let (name, _) = resolved_place_label(ctx.tcx, ctx.body, ctx.facts, a.0)?;
+            Some(EndReason::ForwardedTo(vec![EndPlace::new(ctx.tcx, a.0, name)]))
+        });
+        forwarded.unwrap_or(EndReason::HolderStopsUsing)
+    }
+}
+
+/// Stage 4 of `resolve`: computes the loan/reborrow family and flowed reads
+/// from `ctx.facts.loans`, `ctx.flow`, and `ctx.body`, and marks `superseded`
+/// on any holder whose last read is followed by a later read of a derived place
+/// (txfix6 item 1).
+fn mark_superseded_holders<'tcx>(
+    ctx: &ResolveCtx<'_, 'tcx>,
+    reason: &EndReason,
+    holders: &mut [EndHolder],
+) {
+    // (txfix6 item 1: the reads, on this path before the end, of the
+    // places this borrow flowed into, each with the locals its value there
+    // comes from (MIR value flow): the end's holders, and, where the loan
+    // goes on past this end (a holder stops, a caller's loan), every place
+    // that holds it (copies, moves, through a reborrow) and the holders of
+    // each reborrow made through it (borrowck's `made_through`): using a
+    // reborrow uses the borrow it was made through. Where the loan ends
+    // here, borrowck's region for it ended after its reborrows' did; the
+    // reborrows' own ends say when.)
+    let mut family: BTreeSet<usize> = if *reason == EndReason::LoanEnds { BTreeSet::new() } else { BTreeSet::from([ctx.loan]) };
+    while !family.is_empty() {
+        let before = family.len();
+        for l in &ctx.facts.loans {
+            if l.made_through.iter().any(|m| family.contains(m)) { family.insert(l.loan); }
+        }
+        if family.len() == before { break; }
+    }
+    let family_places: BTreeSet<&PlaceId> = ctx.facts.loans.iter().filter(|l| family.contains(&l.loan))
+        .flat_map(|l| l.holders.iter().chain(&l.direct_holders)).collect();
+    // (Traced back to the nearest of these places, or a parameter's
+    // incoming value: the stops are every holder but the one read.)
+    let places: BTreeSet<Local> = holders.iter().map(|h| Local::from_usize(h.place.local)).chain(family_places.iter().map(|p| p.local)).collect();
+    let derived_from = |p: &PlaceId, read: Location| -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        let stops: BTreeSet<Local> = places.iter().copied().filter(|&l| l != p.local).collect();
+        if let Some(slot) = mir_place(ctx.tcx, ctx.body, p) {
+            for v in &ctx.flow.flow.value(slot, read, crate::facts::flow::Stop::At(&stops)).alternatives { origin_locals(&v.origin, &mut out); }
+        }
+        out
+    };
+    let mut flowed_reads: Vec<(PlaceId, Location, BTreeSet<usize>)> = holders.iter()
+        .filter(|g| !g.rewritten && (g.live || g.proven))
+        .filter_map(|g| g.last_at.map(|read| (g.place.id(), read, derived_from(&g.place.id(), read)))).collect();
+    for p in family_places {
+        if flowed_reads.iter().any(|(q, ..)| q == p) { continue; }
+        let slot = EndPlace { local: p.local.index(), projection: p.projection.clone(), name: String::new(), phrase: None };
+        if let Some(read) = last_read(ctx.tcx, ctx.body, &slot, ctx.at, ctx.runs) { flowed_reads.push((p.clone(), read, derived_from(p, read))); }
+    }
+    // (Only a place whose value there comes from h's, directly or through
+    // another such place: `best = &list[0]` read in `*other > *best`
+    // doesn't use other's borrow. Later by MIR order within one pass of
+    // every loop.)
+    let later = |h_at: Location, g_at: Location| super::reaches_in_pass(ctx.body, h_at, g_at) && !super::reaches_in_pass(ctx.body, g_at, h_at);
+    for h in holders {
+        let Some(h_at) = h.last_at else { continue };
+        let mut derived = BTreeSet::from([h.place.local]);
+        loop {
+            let before = derived.len();
+            for (p, _, from) in &flowed_reads { if from.iter().any(|l| derived.contains(l)) { derived.insert(p.local.index()); } }
+            if derived.len() == before { break; }
+        }
+        h.superseded = flowed_reads.iter().any(|(p, g_at, from)| *p != h.place.id() && from.iter().any(|l| derived.contains(l)) && later(h_at, *g_at));
+    }
+}
+
+/// Stage 5 of `resolve`: computes the `EndWhy` clauses (including MIR `Drop`
+/// terminator replacement), `qualify_path`, and optional `PathId` qualifier
+/// from `ctx`, `reason`, `holders`, `call_return`, `written_call`, `operator`,
+/// and `conditional`.
+fn resolve_end_why_and_path<'tcx>(
+    ctx: &ResolveCtx<'_, 'tcx>,
+    reason: &EndReason,
+    holders: &[EndHolder],
+    call_return: Option<&str>,
+    written_call: Option<&str>,
+    operator: Option<String>,
+    conditional: bool,
+) -> (Vec<EndWhy>, bool, Option<PathId>) {
+    let mut why = end_why(
+        ctx.tcx,
+        ctx.body,
+        ctx.ev,
+        ctx.row,
+        reason,
+        holders,
+        ctx.info.region_holder.as_ref().and_then(|place| ctx.info.place_wording(place)),
+        written_call.or(call_return),
+        operator,
+        ctx.borrowed,
+    );
+    // (mf7: an end at a MIR `Drop` of a holder, or of the value a holder is
+    // part of: the drop is why, not the holder's last read. Its drop fact
+    // says whether it drops an old value at a reassignment, and whether a
+    // drop flag decides it.)
+    if let TerminatorKind::Drop { place: dropped, .. } = &ctx.body[ctx.at.block].terminator().kind {
+        // (Not a reborrow of the data behind a reference: the loan it is
+        // made through goes on, D14.)
+        let of_local = ctx.borrowed.is_some_and(|p| !p.projection.iter().any(|e| matches!(e, rustc_middle::mir::ProjectionElem::Deref)));
+        if ctx.at == ctx.body.terminator_loc(ctx.at.block) && *reason == EndReason::LoanEnds && ctx.info.source != LoanSource::Caller && of_local {
+            let drop_fact = ctx.facts.rows.iter().flat_map(|r| &r.facts).find_map(|e| match &e.fact {
+                Fact::Drop { at_reassign, how, .. } if e.occurrence.at == ctx.at && e.occurrence.exit.is_none() => Some((*at_reassign, *how == DropHow::DropsIfInit)),
+                _ => None,
+            });
+            let name = ctx.facts.bindings.locals.get(&dropped.local).filter(|_| dropped.projection.is_empty()).cloned();
+            if let (Some((reassign, flag)), Some(name)) = (drop_fact, name) {
+                for h in holders.iter().filter(|h| h.place.local == dropped.local.index() && (h.live || h.proven)) {
+                    why.retain(|w| !matches!(w, EndWhy::Dead(p) | EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) if *p == h.place));
+                    why.push(EndWhy::Dropped(h.place.clone(), name.clone(), reassign, flag));
+                }
+            }
+        }
+    }
+    // (An arm this row shares with a sibling names the path already; the
+    // chain part's words are for an end nothing else qualifies.)
+    let qualify_path = ctx.facts.legs.samples.iter().any(|other| other.row == ctx.row
+        && ctx.facts.legs.samples[ctx.sample].leg.iter().any(|arm|
+            other.leg.iter().any(|sibling| arm.branch == sibling.branch && arm.index != sibling.index)));
+    // (lfO, #1884: a let-chain's part is on its own path even on a row an
+    // arm shares with a sibling: the arm's label would be false there.)
+    let path = conditional.then(|| switch_path(ctx.tcx, ctx.body, ctx.facts, ctx.at, ctx.ev.occurrence.successor)).flatten()
+        .or_else(|| (!conditional).then(|| chain_path(ctx.tcx, ctx.body, ctx.at)).flatten()
+            // (CR23: the arm's label would be false for an end in a part
+            // of the condition, as for a let-chain's part.)
+            .filter(|p| !qualify_path || in_let_chain(ctx.tcx, ctx.body, ctx.at, p) || in_condition(ctx.tcx, ctx.body, ctx.at, p)));
+    (why, qualify_path, path)
+}
+
+#[expect(clippy::too_many_arguments, reason = "exact end resolution shares the model's compiler context")]
+pub(super) fn resolve<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts,
+    table: &StateTable, function: FunctionStart, ev: &Ev, sample: usize, row: usize,
+    live: &mut Liveness<'_, 'tcx>, runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
+    sample_of: &BTreeMap<SegmentPoint, Vec<usize>>,
+    continuation: Option<&super::edge_truth::Continuation>,
+    flow: &ModelFlow<'_, 'tcx>,
+) -> Option<EndOccurrence> {
+    let loan = match ev.fact { Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => loan, _ => return None };
+    let info = facts.loans.iter().find(|l| l.loan == loan)?;
+    let at = ev.occurrence.at;
+    let before = SegmentPoint::Before(at);
+    let after = effect_point(ev.occurrence);
+    let borrowed = borrowed_place(tcx, body, bwf, info);
+    let ctx = ResolveCtx {
+        tcx, body, bwf, facts, table, function, ev, info, loan, at, before, after,
+        sample, row, runs, sample_of, flow, borrowed,
+    };
+
+    let lender = release_lender(tcx, body, bwf, facts, info, at);
+    let remaining = match &lender {
+        Some(Lender::Column(super::Endpoint::Place(_)) | Lender::Deref(super::Endpoint::Place(_))) => {
+            let places: Vec<_> = borrowed.and_then(|place| facts.column(&PlaceId::new(tcx, place))).map(|c| c.place.clone()).into_iter().collect();
+            let col = RowPlanColumn { places: &places, synthetic: None };
+            table.row_plan_cell(function, col, after).map(|obs| match obs.cell {
+                Ok(c) => c.lent.clone(),
+                Err(c) => c.lent.clone(),
+            })
+        }
+        _ => None,
+    };
+
+    let EndCandidates { candidates, unused_coholders, through_result } = collect_end_candidates(&ctx, live);
+
     // A MIR location sampled on the end's own mark: its row, on a leg
     // that isn't a sibling arm of the end's.
-    let samples = &facts.legs.samples;
     let ending: BTreeSet<_> = facts.rows.iter().flat_map(|r| &r.facts)
         .filter(|e| e.occurrence == ev.occurrence)
         .filter_map(|e| match e.fact { Fact::BorrowEnd { loan, .. } => Some(loan), _ => None }).collect();
-    let borrowed = borrowed_place(tcx, body, bwf, info);
     let ending_issues: BTreeSet<_> = facts.loans.iter().filter(|l| ending.contains(&l.loan)
         && l.kind == info.kind && borrowed_place(tcx, body, bwf, l) == borrowed)
         .filter_map(|l| l.issue).collect();
-    let on_mark = |at: Location| [SegmentPoint::After(at), SegmentPoint::Before(at)].iter()
-        .filter_map(|point| sample_of.get(point)).flatten().any(|&s| samples[s].row == row
-            && !samples[s].leg.iter().any(|arm| samples[sample].leg.iter()
-                .any(|other| arm.branch == other.branch && arm.index != other.index)));
-    let mut holder = |place: EndPlace| {
-        let local = Local::from_usize(place.local);
-        let col = RowPlanColumn { places: &[place.id()], synthetic: None };
-        let installed = stored_receiver(body, facts, loan, ev.occurrence) == Some(&place)
-            || body[at.block].statements.get(at.statement_index).is_some_and(|st|
-                matches!(&st.kind, StatementKind::Assign(a) if place.matches(tcx, a.0)))
-                && table.row_plan_cell(function, col, SegmentPoint::After(at)).is_some_and(|obs|
-                    Drawn::of(obs.cell).holds.contains(&loan));
-        let before = if installed { SegmentPoint::After(at) } else { before };
-        let input = table.row_plan_cell(function, col, before);
-        let has_value = input.is_some_and(|o| matches!(Drawn::of(o.cell).init, "own" | "partly"));
-        let last = last_read(tcx, body, &place, at, runs);
-        // At a fork, before-location liveness includes sibling successors.
-        // Only a read in this instruction or liveness on this selected edge
-        // can authorize a holder endpoint.
-        // MaybeLiveLocals cannot distinguish sibling fields. For a
-        // projected holder, only its actual MIR read proves availability;
-        // a later read of another field must not authorize this endpoint.
-        let read_after = place.projection.is_empty() && ev.occurrence.successor.is_some_and(|to|
-            live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
-        // (Dropping the holder's value, or the value it is a field of: the
-        // destructor gets the field too.)
-        let dropped_here = at == body.terminator_loc(at.block)
-            && matches!(body[at.block].terminator().kind, TerminatorKind::Drop { place: p, .. } if p.local.index() == place.local
-                && place.projection.starts_with(&PlaceId::new(tcx, p).projection))
-            && input.is_some_and(|o| Drawn::of(o.cell).init == "own");
-        // The holder's proven last read can lie on the end's own mark: a
-        // read on this row whose value the row's call or format arguments
-        // keep borrowed until the end (`println!("{}", r)`). The holder
-        // acts on that mark, so it is the endpoint there; D12's lender-only
-        // end is for a read on an earlier mark.
-        let read_on_mark = last.is_some_and(on_mark);
-        // The holder's own overwrite (`r = &s`) ends its old loan: borrowck
-        // ends it on the edge into the store when nothing reads the old
-        // value first. The holder acts on the store's mark.
-        let reassigned_here = ev.occurrence.successor.into_iter().chain([at])
-            .find_map(|from| first_store(tcx, body, &place, from))
-            .is_some_and(|store| on_mark(store));
-        let overwritten = !installed && reassigned_here;
-        // (lfT, R5: a reborrow made through the holder ends on this same
-        // edge, `take(loop { … break ra … })`: the holder was lent to the
-        // call until it returned, and its own loan ends with that reborrow.
-        // The holder acts on this mark, the end of its lend, as a call that
-        // reads it on its own row does: not D12's dead holder.)
-        // (Only a reborrow no variable holds, the call's own argument, on
-        // the call's return edge: one a variable keeps, `result =
-        // longest(.., s)`, ends where that variable stops, not here.)
-        let returns_here = at == body.terminator_loc(at.block) && matches!(&body[at.block].terminator().kind,
-            TerminatorKind::Call { target: Some(target), .. } if ev.occurrence.successor == Some(target.start_location()));
-        // (And a holder whose every value here is this loan's own borrow:
-        // `ra = if local { &a } else { promoted() }` may hold no borrow of
-        // a, so it isn't said to end one.)
-        let holds_only_this = || mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() })
-            .is_some_and(|slot| flow.flow.value(slot, at, crate::facts::flow::Stop::Contents).complete().is_some_and(|values|
-                !values.is_empty() && values.iter().all(|v| matches!(&v.origin,
-                    crate::facts::flow::Origin::Borrow { at: issued, .. } if info.issue == Some(*issued)))));
-        let lent_ends_here = returns_here && ending.iter().any(|&other| other != loan && facts.loans.iter().any(|o| o.loan == other
-            && o.holders.is_empty() && o.made_through.contains(&loan) && o.through.as_deref() == Some(place.name.as_str())))
-            && holds_only_this();
-        let used_on_edge = last == Some(at) || read_after || dropped_here || read_on_mark || overwritten || lent_ends_here;
-        // A HoldEnd can name the containing value while the reference that
-        // continues is in an enum payload. That payload's end alone proves
-        // neither a whole-container last use nor a reference endpoint.
-        let contained = matches!(ev.fact, Fact::HoldEnd { .. })
-            && !ev.loan_holders.contains(&place.id())
-            && ev.loan_holders.iter().any(|slot| place.id().contains(slot)
-                && slot.projection[place.projection.len()..].iter().any(|step| matches!(step, crate::facts::EndProjection::Downcast(_)))
-                && slot.projection[place.projection.len()..].iter().all(|step| matches!(step, crate::facts::EndProjection::Downcast(_) | crate::facts::EndProjection::Field(_))));
-        let available = !contained && release_holder(facts, &place).is_some() && (installed || has_value
-            && used_on_edge);
-        let proofs: Vec<_> = ev.holder_proofs.iter().filter(|p| p.slot == place).cloned().collect();
-        // Alternative borrow occurrences can establish the same holder /
-        // lender relationship (both arms assign `q = &p`). Prove that
-        // relationship with the shared flow service over every reaching
-        // value, never with one earlier read on just one incoming path.
-        let same_lender = available && mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() })
-            .zip(borrowed).is_some_and(|(slot, borrowed)| {
-                let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
-                values.complete().is_some_and(|values| !values.is_empty() && values.iter().all(|v| {
-                    matches!(&v.origin, crate::facts::flow::Origin::Borrow { at: issued, mutable, referent }
-                        if matches!(info.kind, FactBorrowKind::Mut | FactBorrowKind::Shared) && *mutable == (info.kind == FactBorrowKind::Mut)
-                            && (ending_issues.contains(issued) || v.through.iter().any(|at| ending_issues.contains(at)))
-                            && matches!(&**referent, crate::facts::flow::Origin::Place(p) if *p == borrowed))
-                }))
-            });
-        let proven = ev.wording_end_places.contains(&place) || proofs.iter().any(|p| !p.retains && p.input == at)
-            || same_lender;
-        // (mf7, D12: a holder no fact proves holds this loan here, repointed
-        // away from it, `h.r = &t` after `h.r = &s`, by a store every path to
-        // the end runs (MIR dominance), doesn't hold it: it neither ends it
-        // nor is its last use. The loan still ends here, where borrowck's
-        // region for it does.)
-        // (Only where the holder is read after that store: the read is of its
-        // new reference. A holder overwritten unread ends the loan itself.)
-        let dominators = body.basic_blocks.dominators();
-        let before_loc = |a: Location, b: Location| a.block == b.block && a.statement_index < b.statement_index
-            || a.block != b.block && dominators.dominates(a.block, b.block);
-        let repointed_away = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != LoanSource::Caller && last.is_some_and(|read| facts.rows.iter().flat_map(|r| &r.facts)
-            .any(|e| matches!(&e.fact, Fact::Repoint { holder, old, new, .. }
-                if *holder == place.name && old.contains(&loan) && !new.contains(&loan))
-                && before_loc(e.occurrence.at, read) && before_loc(e.occurrence.at, at)));
-        let last_at = last.filter(|_| !read_after && !repointed_away);
-        let last_use = last_at.map(|at| tcx.row_of(body.source_info(at).span.source_callsite()).0);
-        let available = available && !repointed_away;
-        // (Replacing: the holder's value before the store carries the loan,
-        // the stored one doesn't, through any call either.)
-        let carries = |p: Place<'tcx>, issue| flow.flow.carries(p, at, issue, crate::facts::flow::Stop::Contents)
-            || flow.flow.always_carries(p, at, issue, crate::facts::flow::Stop::Contents);
-        let held_before = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
-            .is_some_and(|(issue, slot)| issue != at && carries(slot, issue));
-        let stores_loan = body[at.block].statements.get(at.statement_index).is_none_or(|st| match &st.kind {
-            StatementKind::Assign(a) if place.matches(tcx, a.0) => match (&a.1, info.issue) {
-                (Rvalue::Ref(..), Some(issue)) => issue == at,
-                (Rvalue::Use(Operand::Copy(p) | Operand::Move(p)), Some(issue)) => carries(*p, issue),
-                _ => true,
-            },
-            _ => true,
-        });
-        let contents = mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }).and_then(|slot| {
-            let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
-            let values = values.complete()?;
-            let mut loans = BTreeSet::new();
-            for v in values {
-                let crate::facts::flow::Origin::Borrow { at: issued, .. } = &v.origin else { return None };
-                let made: Vec<usize> = facts.loans.iter().filter(|l| l.issue == Some(*issued)).map(|l| l.loan).collect();
-                if made.is_empty() { return None; }
-                loans.extend(made);
-            }
-            (!loans.is_empty()).then_some(loans)
-        });
-        // (fubatch1 item 1: given another value by a store through a
-        // reference, one of the slot's reaching definitions here.)
-        // (What it holds, by MIR value flow: no loan of this one, or only
-        // references to places other than this loan's, `&mut *_5` with `_5
-        // = &mut b` stored for a loan of a.)
-        let elsewhere = || mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).zip(borrowed).is_some_and(|(slot, borrowed)| {
-            let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
-            values.complete().is_some_and(|values| values.iter().all(|v| matches!(&v.origin,
-                crate::facts::flow::Origin::Borrow { referent, .. } if matches!(&**referent,
-                    crate::facts::flow::Origin::Place(p) if !crate::facts::flow::encloses_place(p, &borrowed)
-                        && !crate::facts::flow::encloses_place(&borrowed, p)))))
-        });
-        let rewritten = !proven && matches!(ev.fact, Fact::BorrowEnd { .. }) && place.projection.is_empty()
-            && (contents.as_ref().is_some_and(|c| !c.contains(&loan)) || contents.is_none() && elsewhere())
-            && mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).is_some_and(|slot|
-                flow.flow.definitions_at(slot, SegmentPoint::Before(at)).is_ok_and(|defs|
-                    defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through)));
-        EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
-            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false, repointed_away: repointed_away || rewritten,
-            unused_store: false, contents, rewritten, superseded: false }
-    };
-    let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
-    holders.extend(unused_coholders.into_iter().map(|place| EndHolder { unused_store: true, ..holder(place) }));
+
+    let mut holders: Vec<_> = candidates.into_iter()
+        .map(|place| evaluate_end_holder(&ctx, &ending, &ending_issues, live, place))
+        .collect();
+    holders.extend(unused_coholders.into_iter()
+        .map(|place| EndHolder { unused_store: true, ..evaluate_end_holder(&ctx, &ending, &ending_issues, live, place) }));
     // (Nor where D2's region holder explains the end: one variable's single
     // lifetime keeps the loan, whoever holds its reference.)
     if info.region_holder.is_none() && !holders.iter().any(|h| h.live || h.proven || h.last_use.is_some()) {
         holders.extend(through_result.map(|place| {
             let through_referent = info.issue.is_some_and(|issue| flow.flow.carries_through_referent(
                 Place::from(Local::from_usize(place.local)), at, issue, crate::facts::flow::Stop::Contents));
-            EndHolder { through_referent, ..holder(place) }
+            EndHolder { through_referent, ..evaluate_end_holder(&ctx, &ending, &ending_issues, live, place) }
         }));
     }
     // (Not a binding a desugaring introduces, the `val` of a `?`'s
@@ -1207,46 +1456,8 @@ pub(super) fn resolve<'tcx>(
     };
     let endpoint = holders.iter().find(|h| h.live && written(h.place.local))
         .map_or(EndEndpoint::LenderOnly, |h| EndEndpoint::Holder(h.place.clone()));
-    let returned = facts.returned_reference_loans.get(&at).is_some_and(|ls| ls.contains(&loan))
-        || at == body.terminator_loc(at.block) && matches!(body[at.block].terminator().kind, TerminatorKind::Return)
-            && facts.returned_operand_loans.contains(&loan);
-    // A caller's loan lives in a region the signature gives the body: it
-    // outlives every point of the body, so where the parameter (or what
-    // carries the loan) stops using it, the caller's value stays
-    // borrowed. That is the holder stopping, not the loan ending.
-    let caller_loan = info.source == LoanSource::Caller;
-    let reason = if returned { EndReason::Returned } else if matches!(ev.fact, Fact::BorrowEnd { .. }) && !caller_loan { EndReason::LoanEnds } else {
-        let forwarded = body[at.block].statements.get(at.statement_index).and_then(|st| {
-            let StatementKind::Assign(a) = &st.kind else { return None };
-            let source = match &a.1 {
-                Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) | Rvalue::Ref(_, _, p) => *p,
-                _ => return None,
-            };
-            let source_path = PlaceId::new(tcx, source);
-            let from_holder = ev.end_places.iter().any(|p| p.local == source.local.index()
-                && source_path.projection.starts_with(&p.projection));
-            // (bk1 W3: only a result that can hold a reference passes the
-            // loan on: `self.n` of `fn get(&self) -> i32` is a copy of the
-            // integer, and the caller's borrow ends when `get` returns.)
-            let carries = |ty: rustc_middle::ty::Ty<'tcx>| ty.walk().any(|g| matches!(g.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)));
-            if a.0.local == RETURN_PLACE && from_holder {
-                // (nfix1, F3: a caller's loan goes on in the returned value
-                // only where the signature makes the caller keep it: some
-                // region of the return type that the parameter's region
-                // must outlive, as borrowck's region relations say. `&self
-                // -> &'a str` returning `self.part` copies a reference
-                // `*self` only stores; the caller's borrow of `*self` ends
-                // with the call. `&self -> &str`, by elision, keeps it.)
-                let tied = !caller_loan || caller_loan_tied_to_result(bwf, info.lender_local);
-                if tied && (carries(body.local_decls[RETURN_PLACE].ty) || matches!(&a.1, Rvalue::Ref(..))) { return Some(EndReason::Returned); }
-                return None;
-            }
-            if !ev.end_places.iter().any(|p| p.matches(tcx, source)) { return None; }
-            let (name, _) = resolved_place_label(tcx, body, facts, a.0)?;
-            Some(EndReason::ForwardedTo(vec![EndPlace::new(tcx, a.0, name)]))
-        });
-        forwarded.unwrap_or(EndReason::HolderStopsUsing)
-    };
+
+    let reason = resolve_end_reason(&ctx);
     let call_return = if at == body.terminator_loc(at.block) {
         match &body[at.block].terminator().kind {
             TerminatorKind::Call { func, fn_span, target: Some(target), .. }
@@ -1258,8 +1469,8 @@ pub(super) fn resolve<'tcx>(
         && matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. });
     let mut lent_columns: Vec<String> = Vec::new();
     if matches!(ev.fact, Fact::BorrowEnd { .. }) {
-        let borrowed = borrowed_place(tcx, body, bwf, info).and_then(|place| column_of_place(tcx, facts, place));
-        for column in borrowed.into_iter().chain(info.columns.iter().filter_map(|p| facts.column(p).map(|c| c.name.clone()))) {
+        let borrowed_col = borrowed.and_then(|place| column_of_place(tcx, facts, place));
+        for column in borrowed_col.into_iter().chain(info.columns.iter().filter_map(|p| facts.column(p).map(|c| c.name.clone()))) {
             if !lent_columns.contains(&column) { lent_columns.push(column); }
         }
     }
@@ -1275,97 +1486,14 @@ pub(super) fn resolve<'tcx>(
                     .map(|s| crate::utils::one_line(&s)).filter(|s| !s.contains('\n') && s.len() <= 40),
                 _ => None,
             }));
-    // (txfix6 item 1: the reads, on this path before the end, of the
-    // places this borrow flowed into, each with the locals its value there
-    // comes from (MIR value flow): the end's holders, and, where the loan
-    // goes on past this end (a holder stops, a caller's loan), every place
-    // that holds it (copies, moves, through a reborrow) and the holders of
-    // each reborrow made through it (borrowck's `made_through`): using a
-    // reborrow uses the borrow it was made through. Where the loan ends
-    // here, borrowck's region for it ended after its reborrows' did; the
-    // reborrows' own ends say when.)
-    let mut family: BTreeSet<usize> = if reason == EndReason::LoanEnds { BTreeSet::new() } else { BTreeSet::from([loan]) };
-    while !family.is_empty() {
-        let before = family.len();
-        for l in &facts.loans {
-            if l.made_through.iter().any(|m| family.contains(m)) { family.insert(l.loan); }
-        }
-        if family.len() == before { break; }
-    }
-    let family_places: BTreeSet<&PlaceId> = facts.loans.iter().filter(|l| family.contains(&l.loan))
-        .flat_map(|l| l.holders.iter().chain(&l.direct_holders)).collect();
-    // (Traced back to the nearest of these places, or a parameter's
-    // incoming value: the stops are every holder but the one read.)
-    let places: BTreeSet<Local> = holders.iter().map(|h| Local::from_usize(h.place.local)).chain(family_places.iter().map(|p| p.local)).collect();
-    let derived_from = |p: &PlaceId, read: Location| -> BTreeSet<usize> {
-        let mut out = BTreeSet::new();
-        let stops: BTreeSet<Local> = places.iter().copied().filter(|&l| l != p.local).collect();
-        if let Some(slot) = mir_place(tcx, body, p) {
-            for v in &flow.flow.value(slot, read, crate::facts::flow::Stop::At(&stops)).alternatives { origin_locals(&v.origin, &mut out); }
-        }
-        out
-    };
-    let mut flowed_reads: Vec<(PlaceId, Location, BTreeSet<usize>)> = holders.iter()
-        .filter(|g| !g.rewritten && (g.live || g.proven))
-        .filter_map(|g| g.last_at.map(|read| (g.place.id(), read, derived_from(&g.place.id(), read)))).collect();
-    for p in family_places {
-        if flowed_reads.iter().any(|(q, ..)| q == p) { continue; }
-        let slot = EndPlace { local: p.local.index(), projection: p.projection.clone(), name: String::new(), phrase: None };
-        if let Some(read) = last_read(tcx, body, &slot, at, runs) { flowed_reads.push((p.clone(), read, derived_from(p, read))); }
-    }
-    // (Only a place whose value there comes from h's, directly or through
-    // another such place: `best = &list[0]` read in `*other > *best`
-    // doesn't use other's borrow. Later by MIR order within one pass of
-    // every loop.)
-    let later = |h_at: Location, g_at: Location| super::reaches_in_pass(body, h_at, g_at) && !super::reaches_in_pass(body, g_at, h_at);
-    for h in &mut holders {
-        let Some(h_at) = h.last_at else { continue };
-        let mut derived = BTreeSet::from([h.place.local]);
-        loop {
-            let before = derived.len();
-            for (p, _, from) in &flowed_reads { if from.iter().any(|l| derived.contains(l)) { derived.insert(p.local.index()); } }
-            if derived.len() == before { break; }
-        }
-        h.superseded = flowed_reads.iter().any(|(p, g_at, from)| *p != h.place.id() && from.iter().any(|l| derived.contains(l)) && later(h_at, *g_at));
-    }
-    let mut why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_ref().and_then(|place| info.place_wording(place)), written_call.as_deref().or(call_return.as_deref()), operator,
-        borrowed_place(tcx, body, bwf, info));
-    // (mf7: an end at a MIR `Drop` of a holder, or of the value a holder is
-    // part of: the drop is why, not the holder's last read. Its drop fact
-    // says whether it drops an old value at a reassignment, and whether a
-    // drop flag decides it.)
-    if let TerminatorKind::Drop { place: dropped, .. } = &body[at.block].terminator().kind {
-        // (Not a reborrow of the data behind a reference: the loan it is
-        // made through goes on, D14.)
-        let of_local = borrowed_place(tcx, body, bwf, info).is_some_and(|p| !p.projection.iter().any(|e| matches!(e, rustc_middle::mir::ProjectionElem::Deref)));
-        if at == body.terminator_loc(at.block) && reason == EndReason::LoanEnds && info.source != LoanSource::Caller && of_local {
-            let drop_fact = facts.rows.iter().flat_map(|r| &r.facts).find_map(|e| match &e.fact {
-                Fact::Drop { at_reassign, how, .. } if e.occurrence.at == at && e.occurrence.exit.is_none() => Some((*at_reassign, *how == DropHow::DropsIfInit)),
-                _ => None,
-            });
-            let name = facts.bindings.locals.get(&dropped.local).filter(|_| dropped.projection.is_empty()).cloned();
-            if let (Some((reassign, flag)), Some(name)) = (drop_fact, name) {
-                for h in holders.iter().filter(|h| h.place.local == dropped.local.index() && (h.live || h.proven)) {
-                    why.retain(|w| !matches!(w, EndWhy::Dead(p) | EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) if *p == h.place));
-                    why.push(EndWhy::Dropped(h.place.clone(), name.clone(), reassign, flag));
-                }
-            }
-        }
-    }
-    // (An arm this row shares with a sibling names the path already; the
-    // chain part's words are for an end nothing else qualifies.)
-    let qualify_path = facts.legs.samples.iter().any(|other| other.row == row
-        && facts.legs.samples[sample].leg.iter().any(|arm|
-            other.leg.iter().any(|sibling| arm.branch == sibling.branch && arm.index != sibling.index)));
-    // (lfO, #1884: a let-chain's part is on its own path even on a row an
-    // arm shares with a sibling: the arm's label would be false there.)
-    let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten()
-        .or_else(|| (!conditional).then(|| chain_path(tcx, body, at)).flatten()
-            // (CR23: the arm's label would be false for an end in a part
-            // of the condition, as for a let-chain's part.)
-            .filter(|p| !qualify_path || in_let_chain(tcx, body, at, p) || in_condition(tcx, body, at, p)));
+
+    mark_superseded_holders(&ctx, &reason, &mut holders);
+    let (why, qualify_path, path) = resolve_end_why_and_path(
+        &ctx, &reason, &holders, call_return.as_deref(), written_call.as_deref(), operator, conditional,
+    );
+
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from(info.kind), holders, endpoint, lender,
-        borrowed: borrowed_place(tcx, body, bwf, info).map(|p| PlaceId::new(tcx, p)),
+        borrowed: borrowed.map(|p| PlaceId::new(tcx, p)),
         remaining, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
         rejoins: continuation.map(|c| c.at.iter().map(|&point| {
             let join = facts.joins.iter().find(|(_, j)| j.at == point);
