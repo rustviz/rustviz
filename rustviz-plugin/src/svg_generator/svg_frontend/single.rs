@@ -811,10 +811,15 @@ impl SingleBody {
     /// D10's path condition of an exit of this body: a `return` in a
     /// closure drawn inline returns from the closure (clos1).
     /// lv2 item 3: `exit` is the function's only way out, a sole `return`
-    /// (`sole_return`): its path is every path, so its D10 condition ("If
-    /// the function returns through the `return` at L20") says nothing and
-    /// no line is qualified by it.
-    pub(super) fn vacuous_exit(&self, exit: Exit) -> bool { self.sole_return && exit == Exit::Return }
+    /// (`sole_return`) and no call that never returns (a `panic!`, D47): its
+    /// path is every path, so its D10 condition ("If the function returns
+    /// through the `return` at L20") says nothing and no line is qualified
+    /// by it. Beside `else { panic!(..) }` the condition tells the return's
+    /// path from the panic's, and stays.
+    pub(super) fn vacuous_exit(&self, exit: Exit) -> bool {
+        self.sole_return && exit == Exit::Return
+            && !self.model.exit_points.iter().any(|e| e.kind == crate::facts::draw_model::ExitKind::Diverge)
+    }
 
     fn exit_cond_text(&self, exit: Exit, row: usize) -> String {
         let text = exit.condition(row);

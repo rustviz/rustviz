@@ -31995,7 +31995,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If the loop ends through the `break` at L40 when c is false, k goes out of scope here; no resource is dropped because its value was moved out.",
             "If the function returns through the `return` at L48 and c is false, m's resource is moved to consume.",
             "If the function returns through the `return` at L48 when c is true, m goes out of scope here; m's resource is dropped here.",
-            "If the function returns through the `return` at L55, q goes out of scope here; q's resource is dropped here if it is initialized (a runtime drop flag decides).",
+            // (lv2 item 3: `return x > 0 || consume(q);` is compared's only
+            // way out, so its drop is said with no condition.)
+            "q goes out of scope here; q's resource is dropped here if it is initialized (a runtime drop flag decides).",
         ],
         must_not_contain: &[
             "If the function returns through the `return` at L19, t's value is dropped here",
@@ -36932,7 +36934,11 @@ fn exit_drop_clause_is(line: &str, text: &str) -> bool {
         return true;
     }
     // (D20: a list item ends with its period.)
-    line.trim_end_matches('.').ends_with(&format!(", {var} goes out of scope here; {var}'s resource{held} is dropped here"))
+    // (lv2 item 3: on a sole `return`, the function's only way out, the
+    // drop is said with no condition: "g goes out of scope here; g's
+    // resource is dropped here".)
+    let clause = format!("{var} goes out of scope here; {var}'s resource{held} is dropped here");
+    plain == clause || plain.ends_with(&format!(", {clause}"))
 }
 
 /// Whether a tooltip line is an approximation note (see
@@ -56434,7 +56440,10 @@ fn p4_write_early_return_from_rhs_skips_the_assignment_place() {
     // ticket without evaluating the index (pins1 Drop-printing witness
     // prints `drop index ticket`).
     let tip = tooltip_of_id(&svg, "ticket@L79:dot:").expect("ticket's exit dot");
-    assert!(tooltip_lines(&svg).iter().flatten().any(|l| drop_line_is(l, "ticket goes out of scope. Its resource is dropped.") && l.contains("L79")), "{tip}");
+    // (lv2 item 3: that `return` is the function's only way out, so the
+    // drop on its L79 dot carries no "If the function returns through"
+    // condition.)
+    assert!(tip.contains("ticket goes out of scope here; ticket's resource is dropped here"), "{tip}");
     assert!(!tip.contains("passed") && !tip.contains("moved"), "{tip}");
 }
 
