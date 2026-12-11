@@ -3830,7 +3830,7 @@ fn absorb_tokens(into: &mut Vec<String>, from: &[String]) {
     for t in from { if !into.contains(t) { into.push(t.clone()); } }
 }
 
-/// S4: merge a single dot's ordered, structured lines via `statement::serialize_tooltip`.
+/// S4: merge a single dot's ordered, structured lines via `statement::serialize_tooltip_tagged`.
 fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNote], note_tokens: &[String], dead: bool) -> (String, Vec<crate::svg_generator::svg_frontend::statement::Seg>) {
     let mut items: Vec<(String, LineMeta)> = Vec::new();
     for (text, meta) in lines {

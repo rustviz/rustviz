@@ -2,7 +2,7 @@
 //!
 //! Tooltips are built from structured [`Statement`] / [`LogoNote`] values
 //! carrying typed [`PathQualifier`]s, [`StmtKind`]s and sentence [`Clause`]s
-//! until one serialization pass (`serialize_tooltip` / `serialize_plain`).
+//! until one serialization pass (`serialize_tooltip_tagged` / `serialize_plain`).
 //! Nothing scans finished SVG attributes and nothing parses generated English
 //! back.
 
@@ -420,13 +420,6 @@ pub(crate) fn filter_panic_legs<T>(items: Vec<T>, has_other_notes: bool, is_pani
     } else { items }
 }
 
-/// Single serializer for structured [`Statement`] lists: filters panic legs,
-/// merges/subsumes structurally via `tooltip_merge::consolidate`, formats each
-/// line, and XML-escapes bare `<` / `&` in one pass.
-pub(crate) fn serialize_tooltip(statements: &[Statement]) -> String {
-    serialize_tooltip_tagged(statements).0
-}
-
 /// S5: one tagged statement of a tooltip: the effects it states
 /// (`sites::effect_stmt`), its clause's text as written into the tooltip
 /// (before the final formatting), and the path qualifier it is read with.
@@ -435,8 +428,10 @@ pub(crate) fn serialize_tooltip(statements: &[Statement]) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Seg { pub(crate) tokens: Vec<String>, pub(crate) qualifier: String, pub(crate) text: String }
 
-/// `serialize_tooltip`, with each serialized clause's `Seg` (S5, for
-/// `data-rv-stmt`).
+/// Single serializer for structured [`Statement`] lists: filters panic legs,
+/// merges/subsumes structurally via `tooltip_merge::consolidate`, formats each
+/// line, and XML-escapes bare `<` / `&` in one pass; with each serialized
+/// clause's `Seg` (S5, for `data-rv-stmt`).
 pub(crate) fn serialize_tooltip_tagged(statements: &[Statement]) -> (String, Vec<Seg>) {
     let kept = filter_panic_legs(statements.to_vec(), false, |s| s.panic_leg);
     let single_after_filter = kept.len() < statements.len() && kept.len() == 1;
@@ -569,6 +564,6 @@ mod tests {
             Statement::plain("x is borrowed").with_bullet(true),
             Statement::plain("On unwind, borrow ends").with_bullet(true).with_panic_leg(true),
         ];
-        assert_eq!(serialize_tooltip(&stmts), "X is borrowed");
+        assert_eq!(serialize_tooltip_tagged(&stmts).0, "X is borrowed");
     }
 }

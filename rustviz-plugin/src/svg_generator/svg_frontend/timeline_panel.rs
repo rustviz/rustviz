@@ -281,8 +281,8 @@ struct WithRv<'a, T: Serialize> {
 }
 
 /// The tooltip of a pending call icon (already serialized).
-fn pending_dot_title(dot: &PendingDot) -> String {
-    use super::statement::{serialize_plain, serialize_tooltip, Statement};
+fn pending_dot_title(dot: &PendingDot) -> (String, Vec<super::statement::Seg>) {
+    use super::statement::{serialize_plain, serialize_tooltip_tagged, Statement};
     if dot.never_initialized {
         let name = styled_name_html(&dot.var);
         let msg = if dot.call {
@@ -290,7 +290,7 @@ fn pending_dot_title(dot: &PendingDot) -> String {
         } else {
             format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop")
         };
-        return serialize_plain(&msg);
+        return (serialize_plain(&msg), Vec::new());
     }
     // (geo6 (d): the single renderer's call icon states each clause
     // once. One transfer drawn by two model arrows, `self` and
@@ -314,11 +314,13 @@ fn pending_dot_title(dot: &PendingDot) -> String {
             stmts.push(Statement::plain(line));
         }
     }
-    serialize_tooltip(&stmts)
+    serialize_tooltip_tagged(&stmts)
 }
 
 /// The `data-rv-*` attributes of a pending dot, or of a call icon.
-fn pending_dot_rv(dot: &PendingDot, ctx: &RenderCtx) -> String {
+/// (home1: a call icon's tagged clauses, the statements D46 homes on a
+/// call's ƒ, `LogoNote::tokens`, go in its `data-rv-stmt`.)
+fn pending_dot_rv(dot: &PendingDot, segs: &[super::statement::Seg], ctx: &RenderCtx) -> String {
     let kind = if dot.event { rv_attrs::DOT } else { rv_attrs::CALL };
     // (Task A: a call icon is the given arrows' calls that pass the column
     // here: their identities.)
@@ -327,14 +329,15 @@ fn pending_dot_rv(dot: &PendingDot, ctx: &RenderCtx) -> String {
         let parts: Vec<String> = ids.into_iter().map(|id| ctx.arrows.arrow_identity(id)).collect();
         rv_attrs::merge_identity(parts.iter().map(String::as_str))
     };
-    Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var, &ctx.column_ids).row(dot.row).drop(dot.drop).identity(&identity).attrs()
+    let rv = Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var, &ctx.column_ids).row(dot.row).drop(dot.drop).identity(&identity);
+    if dot.event { rv.attrs() } else { rv.stmts(segs, ctx.contract.enabled()).attrs() }
 }
 
 /// `raised`: an arrow's head lands on the dot (`DotLayer::incoming`).
 fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool, ctx: &RenderCtx) -> String {
-    let title = pending_dot_title(dot);
+    let (title, segs) = pending_dot_title(dot);
     let (cx, cy) = (dot.x, dot.y);
-    let rv = pending_dot_rv(dot, ctx);
+    let rv = pending_dot_rv(dot, &segs, ctx);
     if !dot.event {
         let data = FunctionDotData { hash: dot.hash, x: cx, y: cy, title };
         return registry.render("function_dot_template", &WithRv { data: &data, rv }).unwrap();
@@ -358,7 +361,7 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool, ctx
 
 /// A dot the model painter drew, with no call icon on it.
 fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
-    // `glyph.title` is already serialized via `statement::serialize_tooltip` in `single.rs`.
+    // `glyph.title` is already serialized via `statement::serialize_tooltip_tagged` in `single.rs`.
     let (hash, x, y, title, rv) = (glyph.hash, glyph.x, glyph.y, glyph.title.clone(), glyph.rv.clone());
     if glyph.drop {
         let data = DropDotData {
@@ -380,9 +383,10 @@ fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
 /// still the dot's (rv3 merged the two texts into one target).
 fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool, ctx: &RenderCtx) -> String {
     let y = if raised || glyph.drop { glyph.y - 14 } else { glyph.y };
-    let data = FunctionDotData { hash: call.hash, x: glyph.x, y, title: pending_dot_title(call) };
+    let (title, segs) = pending_dot_title(call);
+    let data = FunctionDotData { hash: call.hash, x: glyph.x, y, title };
     let hit = if y == glyph.y { " pointer-events=\"visibleStroke\"" } else { "" };
-    registry.render("function_dot_template", &WithRv { data: &data, rv: pending_dot_rv(call, ctx) + hit }).unwrap()
+    registry.render("function_dot_template", &WithRv { data: &data, rv: pending_dot_rv(call, &segs, ctx) + hit }).unwrap()
 }
 
 /// D42.1: an event dot with a call's `f` on it, one hover target for
@@ -3645,7 +3649,9 @@ fn render_generic_arrow(
             }
             if let Some(notes) = ctx.arrows.logo_notes.get(&id).cloned() {
                 for note in notes {
-                    clauses.push(super::statement::Clause::new(note.text));
+                    let mut clause = super::statement::Clause::new(note.text);
+                    clause.tokens = super::statement::StmtTokens(note.tokens);
+                    clauses.push(clause);
                 }
             }
             if let Some(checked) = unreachable {
