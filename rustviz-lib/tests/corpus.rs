@@ -32977,7 +32977,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // statement, which the stroke below the slant states.
     TooltipExpect {
         name: "rv3_part_loan_titles",
-        must_contain: &["the borrow checker counts what the reference in s.v points to as immutably borrowed while x is in use"],
+        must_contain: &["This segment leads into the if let branch. s holds a value",
+            "s holds a value; the borrow checker counts what the reference in s.v points to as immutably borrowed while x is in use, so you can't move or mutably borrow s as a whole."],
         must_not_contain: &["This segment leads into the if let branch. s's value is being shared by one or more variables. s stays borrowed while x is in use"],
     },
     // lv3 (settled): 603's `None` arm is entered from the switch (bb2 ->
