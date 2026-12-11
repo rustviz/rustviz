@@ -6874,10 +6874,15 @@ pub(super) fn slant_permission(
 
 /// lv1 item 2: the construct that holds `lent`'s scrutinee loan before its
 /// binding takes it (`SingleBody::scrutinee_loans`, D23), for a holder that
-/// never reads it; none for a `let … else`'s binding.
-pub(super) fn unused_holder_construct(body: &SingleBody, lent: &crate::facts::schema::Lent) -> Option<&'static str> {
-    let let_else = lent.holder_place.as_ref().is_some_and(|h| body.let_else_stores.iter().any(|s| s.local == h.local));
-    body.scrutinee_loans.get(&lent.loan).copied().filter(|_| !let_else)
+/// never reads it, on a stroke that starts above the row the binding is
+/// made on (the slant into `Some(x) => drop(o)`): after the binding the
+/// loan is dead. None for a `let … else`'s binding.
+pub(super) fn unused_holder_construct(body: &SingleBody, lent: &crate::facts::schema::Lent, start: usize) -> Option<&'static str> {
+    let holder = lent.holder_place.as_ref()?;
+    if body.let_else_stores.iter().any(|s| s.local == holder.local) { return None; }
+    let bound = body.model.place_at(holder)?.boundaries.iter()
+        .filter(|b| b.binds.is_some() || b.effects.contains(&Fx::Init)).map(|b| b.row).min()?;
+    body.scrutinee_loans.get(&lent.loan).copied().filter(|_| bound > start)
 }
 
 /// lv1 item 2: the facts end `loan` where `holder` is given it, and
@@ -6945,7 +6950,7 @@ fn stroke_loan_lines(
                 // "o stays borrowed while the match uses it"; a `let …
                 // else`'s, none.)
                 Some(Keeper::Place(..)) if lent.holder_place.as_ref().is_some_and(|h| holder_never_uses(body, lent.loan, h)) => {
-                    match unused_holder_construct(body, lent) {
+                    match unused_holder_construct(body, lent, start) {
                         Some(w) => (&mut constructs, String::new(), w.to_owned()),
                         None => continue,
                     }

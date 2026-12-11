@@ -913,7 +913,7 @@ fn holders(&self, ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
             // (A scrutinee's loan stays the construct's, "the match", which
             // the text names instead, `single::unused_holder_construct`.)
             if lent.holder_place.as_ref().is_some_and(|p| super::holder_never_uses(ctx.body, lent.loan, p))
-                && super::unused_holder_construct(ctx.body, lent).is_none() { continue }
+                && super::unused_holder_construct(ctx.body, lent, row).is_none() { continue }
             out.insert(h);
         }
     }
