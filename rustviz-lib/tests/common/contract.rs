@@ -1230,9 +1230,13 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // is m's); or by the effect's own drawn arrow.
             let roles: Vec<&serde_json::Value> = c["roles"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
             let mut missing_roles: Vec<String> = Vec::new();
+            // (txp2: the tagged lines' text, kept for a convention's reading
+            // where a role is unnamed.)
+            let mut tagged_lines: Vec<String> = Vec::new();
             if !roles.is_empty() {
                 let tagged = stmt_tags(c);
                 let lines: Vec<&StmtLine> = stmt_lines.iter().filter(|l| l.tokens.iter().any(|t| tagged.contains(t))).collect();
+                tagged_lines = lines.iter().map(|l| format!("{}@L{}: {}", if l.label.is_empty() { &l.var } else { &l.label }, l.line, l.text)).collect();
                 let mut by: Vec<String> = Vec::new();
                 for r in &roles {
                     let role_name = r["role"].as_str().unwrap_or("");
@@ -1242,7 +1246,17 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                         (elem == "arrow" && drawn).then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))
                     }).or_else(|| lines.iter().find_map(|l| names_of.iter().find(|n|
                         names_role(&l.text, n) || l.elem == "dot" && (l.var == **n || l.label == **n))
-                        .map(|n| format!("{role_name} named by {} {}@L{} ({n})", l.elem, if l.label.is_empty() { &l.var } else { &l.label }, l.line))));
+                        .map(|n| format!("{role_name} named by {} {}@L{} ({n})", l.elem, if l.label.is_empty() { &l.var } else { &l.label }, l.line))))
+                        // (txp2, `effect_call_mark`: or the call icon that stands
+                        // for this effect itself, its `data-rv-effect`: the
+                        // argument's own icon, "m is passed to push by mutable
+                        // reference …; push's signature lets it store this
+                        // reference in muts", names where the borrow goes. A
+                        // call icon carries no `data-rv-stmt` of its own.)
+                        .or_else(|| marks.iter().filter(|m| m.elem == "call" && in_body(m)
+                            && m.effects.iter().any(|e| tagged.iter().any(|t| t.split_once('#').is_some_and(|(_, rest)| rest == e))))
+                            .find_map(|m| names_of.iter().find(|n| names_role(&m.text, n))
+                                .map(|n| format!("{role_name} named by call {}@L{} ({n}, effect_call_mark)", m.var, m.line))));
                     match verified {
                         Some(v) => by.push(v),
                         None => missing_roles.push(format!("{role_name} ({})", r["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect::<Vec<_>>().join(" | "))),
@@ -1290,7 +1304,10 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             info.extend(stated_by);
             info.extend(limitation.as_ref().map(|l| format!("limitation:{l}")));
             info.extend(omitted.map(str::to_owned));
-            if !ok && !missing_roles.is_empty() { info.push(format!("unnamed roles: {}", missing_roles.join(", "))); }
+            if !ok && !missing_roles.is_empty() {
+                info.push(format!("unnamed roles: {}", missing_roles.join(", ")));
+                if !tagged_lines.is_empty() { info.push(format!("tagged lines: {}", tagged_lines.join(" | "))); }
+            }
             if !ok && !targets.is_empty() {
                 info.push(format!("targets: {}", targets.iter().map(|(v, l, ..)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
             }
@@ -1800,6 +1817,7 @@ pub const CONTRACT_CONVENTIONS: &[(&str, &str)] = &[
     ("lender_names_region_user", "OWN.C1: a lender's stroke names the variable that keeps it borrowed (`stays borrowed while q is in use`), not the holder that first took the loan"),
     ("unreachable_brace", "DROP.R2 on a loop body's closing brace that no path reaches: its dot says so, and the drops happen at the exits"),
     ("end_held_by_iterator", "CENSUS.TRANSFER: a borrow end whose only unnamed role is the `for` loop's iterator holding it"),
+    ("end_names_reborrowing_variable", "CENSUS.TRANSFER (txp2): a borrow end whose only unnamed role is the call that reborrowed through a reference (`len` of `x4.len()`): its tagged line names that reference's last use, `x4 uses this borrow for the last time here`, as REL.R2's release_names_variable"),
 ];
 
 /// chk1: forbidden claims judged true, one by one: (fixture, rule, column, why).
@@ -1837,6 +1855,12 @@ fn missing_convention(j: &Judged, m: &(String, String, String, Vec<String>)) -> 
         "DROP.R2" if says(&["No path reaches this closing brace"]) => Some("unreachable_brace"),
         "CENSUS.TRANSFER" if j.info.iter().any(|i| i.strip_prefix("unnamed roles: ").is_some_and(|r| r.starts_with("holder (") && !r.contains("), ") && r.contains("iterator")))
             => Some("end_held_by_iterator"),
+        // (txp2: only a callee holder, a plain method or function name, and
+        // a tagged line naming a variable's last use of the borrow.)
+        "CENSUS.TRANSFER" if args.get(2).is_some_and(|s| s.starts_with("end "))
+            && j.info.iter().any(|i| i.strip_prefix("unnamed roles: holder (").and_then(|r| r.strip_suffix(')')).is_some_and(|r| !r.contains(['(', ')', '|', ' ', '!'])))
+            && j.info.iter().any(|i| i.strip_prefix("tagged lines: ").is_some_and(|t| t.contains(" uses this borrow for the last time here") || t.contains("'s last use at L")))
+            => Some("end_names_reborrowing_variable"),
         _ => None,
     }
 }
@@ -1873,4 +1897,39 @@ fn chk1_conventions_take_only_what_they_name() {
         forbidden: vec![] };
     assert_eq!(apply_conventions(&mut j), vec!["row_target"]);
     assert_eq!(j.missing.len(), 1, "a reference to c says nothing about e or f");
+}
+
+#[test]
+fn txp2_end_names_reborrowing_variable_takes_only_a_callee_holder() {
+    let item = |info: Vec<&str>| Judged { fixture: "x".into(), elem: "census".into(), var: "v4".into(), line: 38, line_end: None, kinds: vec![],
+        text: "end folded:statement".into(), required: vec![], info: info.into_iter().map(str::to_owned).collect(),
+        missing: vec![("CENSUS.TRANSFER".into(), "census:transfer".into(), "transfer".into(), vec!["len".into(), "x4".into(), "end folded:statement".into()])],
+        forbidden: vec![] };
+    // (The callee `len` unnamed, the reference x4's last use named: accepted.)
+    let mut j = item(vec!["unnamed roles: holder (len)", "tagged lines: v4@L38: x4 uses this borrow for the last time here."]);
+    assert_eq!(apply_conventions(&mut j), vec!["end_names_reborrowing_variable"]);
+    // (No line naming a variable's last use: still missing.)
+    let mut j = item(vec!["unnamed roles: holder (len)", "tagged lines: v4@L38: v4's resource is no longer immutably borrowed"]);
+    assert!(apply_conventions(&mut j).is_empty());
+    // (A lender unnamed too, or a macro holder: still missing.)
+    let mut j = item(vec!["unnamed roles: lender (v4), holder (len)", "tagged lines: v4@L38: x4 uses this borrow for the last time here."]);
+    assert!(apply_conventions(&mut j).is_empty());
+    let mut j = item(vec!["unnamed roles: holder (macro | vec!)", "tagged lines: r@L16: r uses this borrow for the last time here."]);
+    assert!(apply_conventions(&mut j).is_empty());
+}
+
+#[test]
+fn txp2_effect_call_mark_names_a_role() {
+    let census = serde_json::json!({"marks": [{"elem": "call", "var": "m", "line": 21, "fn_line": 1}], "census": [{
+        "rule": "CENSUS.TRANSFER", "fn_line": 1, "var": "m", "lines": [21], "from": "m", "to": "push", "status": "borrow drawn",
+        "stmt": "4#Borrow@bb11[5]/loan10",
+        "roles": [{"role": "lender", "names": ["m"]}, {"role": "holder", "names": ["muts"]}]
+    }]});
+    let svg = |effect: &str, text: &str| format!(r#"<svg><use data-rv-kind="call" data-rv-var="m" data-rv-line="21" data-hash="8" data-rv-effect="{effect}" data-tooltip-text="{text}"/></svg>"#);
+    let stores = "m is passed to push by mutable reference. push may read or write it; push's signature lets it store this reference in muts, so m stays borrowed while muts is in use";
+    // (The effect's own call icon names where the borrow goes: stated.)
+    assert!(check("fixture", &svg("Borrow@bb11[5]/loan10 Borrow@bb11[6]~bb12[0]/op1", stores), &census).last().unwrap().missing.is_empty());
+    // (Another effect's icon, or one that doesn't name the keeper: not.)
+    assert!(!check("fixture", &svg("Borrow@bb11[3]/loan9", stores), &census).last().unwrap().missing.is_empty());
+    assert!(!check("fixture", &svg("Borrow@bb11[5]/loan10", "m is passed to push by mutable reference. push may read or write it"), &census).last().unwrap().missing.is_empty());
 }
