@@ -2430,6 +2430,18 @@ fn draw_column_entry_and_exit_slants(
         let slant_state = if (label.is_some() || stub) && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, "moved" | "unassigned")) {
             slant_permission(body, &vd.state_table, place, lane, *row..*row, &entry)
         } else { entry.clone() };
+        // (lv2 item 2: and a stub whose arm leaves by `return` keeps no
+        // loan its arm is entered without, `let … else { return }` after a
+        // `ref x` the pattern only takes on the path that goes on: nothing
+        // its arm does keeps a loan of a local past the `return`.)
+        let returns = branch.arms.iter().find(|a| a.index == arm.index).is_some_and(|a| a.returns);
+        let slant_state = match arm_entry.filter(|e| stub && returns && has_value(e) && !rap.is_ref()) {
+            Some(e) if (slant_state.shared && !e.shared) || (slant_state.mutable && !e.mutable) => Permission {
+                shared: slant_state.shared && e.shared, mutable: slant_state.mutable && e.mutable,
+                reserved: slant_state.reserved && (e.shared || e.mutable), ..slant_state
+            },
+            _ => slant_state,
+        };
         let lv1 = slant_state != entry;
         let shown_state = state_of(rap, &slant_state);
         // (S2: a branch inside a staged `let` initializer: the binding

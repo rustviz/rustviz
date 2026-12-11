@@ -76211,11 +76211,16 @@ fn lv1_or_pattern_part_drawn_maybe_moved() {
 // `if vr.is_empty() { return None; }` (L6): vr, holding `s2.as_str()`, is
 // dead on the return's path; 1658's `if d { return; }` (L11): q and r,
 // holding `&b`, are used only below. No loan of the place is live where
-// each exit departs, so the stub is the owner's.
+// each exit departs, so the stub is the owner's. Nor where the loan is
+// one the pattern takes only on the path that goes on: `let ((Some(ref x),
+// _) | (_, Some(ref x))) = t else { return };` (L3; the else block bb7,
+// `_0 = const (); drop(_1)`, has no loan of t in scope), `let Some(ref
+// payload) = pack else { return };` (L97, bb4).
 #[test]
 fn lv2_exit_stub_state_from_live_loans() {
     for (name, var, line) in [("y2_owner_value", "a", "22"), ("rv3_issues/1617_return_in_loop_before_push", "s2", "6"),
-        ("rv3_issues/1658_repoint_both_arms_dead_old", "b", "11")] {
+        ("rv3_issues/1658_repoint_both_arms_dead_old", "b", "11"), ("or_pattern_let_else_ref_different_places", "t", "3"),
+        ("or_pattern_let_else_ref_different_places", "t.1", "3"), ("p4_direct_holders", "pack", "97")] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
         let stubs: Vec<_> = doc.descendants().filter(|e| e.attribute("data-rv-exit-stub").is_some()
