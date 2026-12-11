@@ -107,6 +107,11 @@ pub(crate) struct SingleBody {
     /// (a let-chain's else arm is entered from every failing test, also
     /// after the earlier tests' bindings moved a payload).
     pub before_arm: BTreeMap<(BranchId, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
+    /// lv1 item 4: the body's one way out is one written `return`: no
+    /// other `return` or `?`, and no path reaches the function's end
+    /// without passing through that `return`'s own code. Its exit lines
+    /// need no "If the function returns through" prefix for its value.
+    pub sole_return: bool,
     /// lfO (#1884): per MIR location in a let-chain's part, the words of
     /// its path (`release_ends::chain_path`): "`o` matches `Some(x)`".
     /// CR23: also a part of an `if`'s `&&`/`||` condition ("`y.len() < 10`
@@ -1360,6 +1365,27 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
 }
 
 /// `SingleBody::before_arm`.
+/// lv1 item 4 (`SingleBody::sole_return`): the body's exits are one
+/// `return` (no other `return`, no `?`), and the MIR's `Return` terminator
+/// can't be reached from the start without running that `return`'s own
+/// code (its `_0 = …` store): `fn f(b: Box<String>) -> String { return *b; }`.
+fn sole_return(body: &rustc_middle::mir::Body<'_>, model: &BodyModel) -> bool {
+    use crate::facts::draw_model::ExitKind;
+    use rustc_middle::mir::{TerminatorKind, START_BLOCK};
+    let mut exits = model.exit_points.iter().filter(|e| matches!(e.kind, ExitKind::Return | ExitKind::Try));
+    let (Some(only), None) = (exits.next(), exits.next()) else { return false };
+    if only.kind != ExitKind::Return || only.own.is_empty() { return false; }
+    let own: BTreeSet<rustc_middle::mir::BasicBlock> = only.own.iter().map(|l| l.block).collect();
+    let (mut seen, mut work) = (BTreeSet::new(), vec![START_BLOCK]);
+    while let Some(block) = work.pop() {
+        if own.contains(&block) || !seen.insert(block) { continue; }
+        let data = &body.basic_blocks[block];
+        if matches!(data.terminator().kind, TerminatorKind::Return) { return false; }
+        work.extend(data.terminator().successors());
+    }
+    true
+}
+
 fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFacts)
     -> BTreeMap<(BranchId, usize), BTreeSet<rustc_middle::mir::BasicBlock>> {
     use rustc_middle::mir::{BasicBlock, START_BLOCK};
@@ -2584,6 +2610,7 @@ pub(crate) fn single_body<'tcx>(
         path_labels: path_labels(tcx, facts),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
+        sole_return: sole_return(body, &model),
         chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
             .filter_map(|at| {

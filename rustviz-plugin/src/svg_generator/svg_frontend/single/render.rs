@@ -3965,7 +3965,7 @@ fn collect_body_region_and_margin_entries(
                 // (On a dot whose boundary is said on an exit's path, D10,
                 // its transport is that path's too.)
                 let cond = pending_dots[index].exit_conditions.get(&transfer.at)
-                    .or_else(|| unqualified(&tmeta).then(|| return_exit_condition(&pending_dots[index], transfer)).flatten());
+                    .or_else(|| unqualified(&tmeta).then(|| return_exit_condition(body, &pending_dots[index], transfer)).flatten());
                 let (dtext, dmeta) = cond
                     .map_or_else(|| (text.clone(), tmeta.clone()), |cond| {
                         let (et, em) = transfer_title_meta(body, transfer, &transfer.leg, Some(cond));
@@ -4312,8 +4312,10 @@ fn place_body_margin_entries<'a>(
 /// { x } else { y }`) nor "depending on the path".
 fn unqualified(meta: &LineMeta) -> bool { meta.qualifiers.is_empty() && !meta.depending_on_path }
 
-fn return_exit_condition<'d>(dot: &'d SingleDot, transfer: &crate::facts::draw_model::transfers::Transfer) -> Option<&'d String> {
-    if !transfer.returned { return None; }
+fn return_exit_condition<'d>(body: &SingleBody, dot: &'d SingleDot, transfer: &crate::facts::draw_model::transfers::Transfer) -> Option<&'d String> {
+    // (lv1 item 4: not where that `return` is the function's only way out:
+    // it is reached unconditionally, and no other exit's path exists.)
+    if !transfer.returned || body.sole_return { return None; }
     // (The dot's boundaries said on the exit's path, by location, and its
     // exit's own lines: its scope end there, `exit_route` / `bare_exit`.)
     let mut conds = dot.exit_conditions.values()
@@ -4436,7 +4438,7 @@ fn find_clause_home(
         // that `return`'s path, is said on that path too.)
         let on_exit = transfer.map(|t| &body.model.transfers[t]).filter(|t| t.occurrence.is_none())
             .filter(|_| unqualified(&clause.meta))
-            .and_then(|t| return_exit_condition(&pending_dots[index], t).map(|cond| (t, cond.clone())));
+            .and_then(|t| return_exit_condition(body, &pending_dots[index], t).map(|cond| (t, cond.clone())));
         if let Some((t, cond)) = on_exit {
             let (et, mut em) = transfer_title_meta(body, t, &t.leg, Some(&cond));
             em.tokens.clone_from(&clause.meta.tokens);

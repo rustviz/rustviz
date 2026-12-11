@@ -32890,6 +32890,21 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["This segment leads into the if let branch. o2's resource is being shared by one or more variables. o2 stays borrowed while x is in use"],
         must_not_contain: &["o2 stays borrowed while x2 is in use", "The borrow checker keeps o2 borrowed while x2 is in use"],
     },
+    // lv1 item 4: `return *b;` is unbox_ret's only statement and its only
+    // way out: the value it hands back is said with no "If the function
+    // returns through" condition.
+    TooltipExpect {
+        name: "box_contents_returned_1191",
+        must_contain: &["*b is returned to the caller"],
+        must_not_contain: &["If the function returns through the `return` at L9, *b is returned to the caller",
+            "If the function returns through the `return` at L9, move from *b to the caller"],
+    },
+    TooltipExpect {
+        name: "return_explicit_last",
+        must_contain: &["s is returned to the caller"],
+        must_not_contain: &["If the function returns through the `return` at L10, s is returned to the caller",
+            "If the function returns through the `return` at L15, n is returned to the caller"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
