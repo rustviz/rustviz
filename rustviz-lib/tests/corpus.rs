@@ -32799,10 +32799,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // region {bb2[4..=5], bb3, bb4, bb5[0..=4], bb6[0], bb7[0]}: bb6 is the
     // "hi" arm's falseEdge, bb8 its body, outside it. x is used only in the
     // `_` arm, so entering "hi" the loan is dead: the slant keeps its state
-    // sentence but never "b stays borrowed while x is in use".
+    // sentence but never "b stays borrowed while x is in use". (lv1: that
+    // sentence is the owner's now, as the slant's style is: no loan is live.)
     TooltipExpect {
         name: "rv3_issues/1686_d_match_arm_unused_deref_borrow",
-        must_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared by one or more variables"],
+        must_contain: &["This segment leads into the \"hi\" branch. b is the owner of the resource"],
         must_not_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared by one or more variables. b stays borrowed while x is in use"],
     },
     // txfix7 A: a let chain's earlier test, `x2.is_empty() && let Some(x3)
@@ -32814,9 +32815,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/rv3_1955_09",
         must_contain: &[
             "This segment leads into the if let branch. v's resource is being shared by one or more variables. v stays borrowed while x2 is in use",
-            "This segment leads into the if branch. v's resource is being shared by one or more variables",
+            // (lv1: with no loan live into the inner `if`, the owner's state.)
+            "This segment leads into the if branch. v is the owner of the resource",
         ],
-        must_not_contain: &["This segment leads into the if branch. v's resource is being shared by one or more variables. v stays borrowed while x2 is in use"],
+        must_not_contain: &["This segment leads into the if branch. v's resource is being shared by one or more variables"],
     },
     // txfix7 B: a moved payload that is a struct holding references is
     // that struct, holding all of them at once, not "a reference": `w =
@@ -32869,6 +32871,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "scope_drop_review",
         must_contain: &["At L25, a[0] was moved to head and the rest of a (a[1..]) was moved to tail"],
         must_not_contain: &["a slice of a"],
+    },
+    // lv1 item 1: the slant into an arm is drawn and titled in the state
+    // the loans live on that path leave it in. `let x = b.as_str()` (bw0,
+    // region {bb2[4..=5], bb3, bb4, bb5[0..=4], bb6[0], bb7[0]}) is dead on
+    // the falseEdge bb6 -> bb8 into the "hi" arm: no loan restricts b there.
+    TooltipExpect {
+        name: "rv3_issues/1686_d_match_arm_unused_deref_borrow",
+        must_contain: &["This segment leads into the \"hi\" branch. b is the owner of the resource"],
+        must_not_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared"],
     },
 ];
 
@@ -76064,4 +76075,25 @@ fn geo9_exits_in_no_arm_and_each_exit_arm_stub_off_the_going_line() {
         }
     }
     assert_eq!(hops, vec![false], "one hop over p.1's L94 dot, opening down");
+}
+
+// lv1 item 1: an arm's entry slant takes its style from the loans live on
+// that arm's path (rustc's NLL regions): the owner's own where none is
+// (`[]` after `match &v[..]`: bw3's region has the falseEdge bb14[0], not
+// the arm's bb20), the lent style where one is (x2, read at L21).
+#[test]
+fn lv1_arm_entry_slant_state_from_live_loans() {
+    let svg = run_with_local_backend("rv3_issues/1686_d_match_arm_unused_deref_borrow").timeline_panel_string();
+    let hi = tooltip_of_id(&svg, "b@L5:branch_line:full_privilege").expect("owner-style slant into \"hi\"");
+    assert!(hi.contains("This segment leads into the \"hi\" branch. b is the owner of the resource"), "{hi}");
+    assert!(tooltip_of_id(&svg, "b@L5:branch_line:partial_privilege").is_none(), "shared-style slant into \"hi\"");
+    let svg = run_with_local_backend("rv3_1935_17").timeline_panel_string();
+    let empty = tooltip_of_id(&svg, "v@L6:branch_line:full_privilege").expect("owner-style slant into []");
+    assert!(empty.contains("This segment leads into the [] branch. v is the owner of the resource"), "{empty}");
+    assert!(tooltip_of_id(&svg, "v@L6:branch_line:partial_privilege").is_none(), "shared-style slant into []");
+    let svg = run_with_local_backend("edition2024/rv3_1955_09").timeline_panel_string();
+    let inner = tooltip_of_id(&svg, "v@L21:branch_line:full_privilege").expect("owner-style slant into the inner if");
+    assert!(inner.contains("This segment leads into the if branch. v is the owner of the resource"), "{inner}");
+    let outer = tooltip_of_id(&svg, "v@L20-21:branch_line:partial_privilege").expect("x2's loan is live into the if let");
+    assert!(outer.contains("v stays borrowed while x2 is in use"), "{outer}");
 }

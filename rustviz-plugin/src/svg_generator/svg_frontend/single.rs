@@ -6705,24 +6705,24 @@ pub(super) fn one_row_join_keeper<'a>(body: &SingleBody, table: &'a StateTable, 
     }
 }
 
-/// sk1: the clauses an owner's stroke over `rows` (the rows it stands for,
-/// the cells after each on `lane`) owes the loans live anywhere on it that
-/// `title` doesn't state: every holder of a loan of it (OWN.C1) and every
-/// place its own value keeps borrowed (OWN.C4), each named once.
-#[allow(clippy::too_many_arguments)]
-fn stroke_loan_lines(
+/// lv1: the cells a stroke over `rows` on `lane` in `state` stands for
+/// (`stroke_loan_lines`' choice), the row of a carried one, and the loans
+/// the facts end on the way from a parent lane's cell into `lane` (dead on
+/// this path: rustc no longer keeps them there).
+pub(super) struct StrokeCells<'t> {
+    pub(super) cells: Vec<(usize, &'t crate::facts::table::Cell)>,
+    pub(super) carried_from: Option<usize>,
+    pub(super) dead: BTreeSet<usize>,
+}
+
+pub(super) fn stroke_cells<'t>(
     body: &SingleBody,
-    table: &StateTable,
-    columns: &BodyColumns<'_>,
+    table: &'t StateTable,
     place: &crate::facts::draw_model::PlaceModel,
-    rap: &ResourceAccessPoint,
     lane: &Leg,
     rows: std::ops::Range<usize>,
     state: &Permission,
-    title: &str,
-) -> Vec<String> {
-    use crate::svg_generator::hover_messages as hm;
-    if rap.is_ref() { return Vec::new(); }
+) -> StrokeCells<'t> {
     let column = place_column(body, place);
     let cell_at = |r: usize| {
         let cref = place.cell_after.get(&(lane.to_owned(), r))?;
@@ -6755,11 +6755,6 @@ fn stroke_loan_lines(
         carried_from = found.map(|(r, _)| r);
         cells.extend(found);
     }
-    // (Used: a read, a move or copy of it, a borrow through it, or the
-    // end of this loan where it is held, `*cursor = …` at the loan's end.)
-    let used_from_start = |holder: Option<&PlaceId>, loan: usize| holder.and_then(|h| body.model.place_at(h)).is_some_and(|p| p.boundaries.iter()
-        .any(|o| o.row > start && (!o.last_uses.is_empty() || o.loans.contains(&loan)
-            || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd | Fx::BorrowEnd)))));
     // (txp1 class 3, OWN.C4: an arm's entry slant, whose lane's cells are
     // already the arm's (`if let Some(q) = y` moved y's payload), stands for
     // the state it leaves the fork in: the latest cell in its state on the
@@ -6807,6 +6802,62 @@ fn stroke_loan_lines(
         }
         cells.extend(found);
     }
+    StrokeCells { cells, carried_from, dead }
+}
+
+/// lv1: the state an arm's entry slant draws, from the loans live on the
+/// path into that arm: `state` without the loans `stroke_cells` finds dead
+/// on the way in. With none left, the owner's own state (no loan restricts
+/// it there): `"hi" => {}` after `let x = b.as_str()` with x used only on
+/// another arm, whose loan rustc ends on the edge into the `"hi"` arm.
+pub(super) fn slant_permission(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    lane: &Leg,
+    rows: std::ops::Range<usize>,
+    state: &Permission,
+) -> Permission {
+    if !(state.shared || state.mutable) { return state.clone(); }
+    let StrokeCells { cells, dead, .. } = stroke_cells(body, table, place, lane, rows, state);
+    if dead.is_empty() || cells.is_empty() { return state.clone(); }
+    let live: Vec<Permission> = cells.iter().map(|(_, c)| {
+        let mut drawn = crate::facts::draw_model::Drawn::of(Ok(c));
+        drawn.lent.retain(|(loan, _)| !dead.contains(loan));
+        drawn.permission()
+    }).collect();
+    Permission {
+        shared: live.iter().any(|p| p.shared), mutable: live.iter().any(|p| p.mutable),
+        reserved: live.iter().any(|p| p.reserved), ..state.clone()
+    }
+}
+
+/// sk1: the clauses an owner's stroke over `rows` (the rows it stands for,
+/// the cells after each on `lane`) owes the loans live anywhere on it that
+/// `title` doesn't state: every holder of a loan of it (OWN.C1) and every
+/// place its own value keeps borrowed (OWN.C4), each named once.
+#[allow(clippy::too_many_arguments)]
+fn stroke_loan_lines(
+    body: &SingleBody,
+    table: &StateTable,
+    columns: &BodyColumns<'_>,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    lane: &Leg,
+    rows: std::ops::Range<usize>,
+    state: &Permission,
+    title: &str,
+) -> Vec<String> {
+    use crate::svg_generator::hover_messages as hm;
+    if rap.is_ref() { return Vec::new(); }
+    let column = place_column(body, place);
+    let (end, start) = (rows.end, rows.start);
+    let StrokeCells { cells, carried_from, dead } = stroke_cells(body, table, place, lane, rows, state);
+    // (Used: a read, a move or copy of it, a borrow through it, or the
+    // end of this loan where it is held, `*cursor = …` at the loan's end.)
+    let used_from_start = |holder: Option<&PlaceId>, loan: usize| holder.and_then(|h| body.model.place_at(h)).is_some_and(|p| p.boundaries.iter()
+        .any(|o| o.row > start && (!o.last_uses.is_empty() || o.loans.contains(&loan)
+            || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd | Fx::BorrowEnd)))));
     let me = rap.name();
     let mut lines = Vec::new();
     // (Each holder once, by its place: a field `h.r` and its struct `h`

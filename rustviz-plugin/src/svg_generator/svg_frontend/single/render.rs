@@ -2199,6 +2199,12 @@ fn emit_lane_span_segments(
                 // doesn't exist yet: the slant states the arm's value
                 // as the stroke does, never that the binding owns it.)
                 let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= p && p < sb.row));
+                // (lv1: an owner's slant into a labelled arm is drawn and
+                // titled in the state the loans live on that path leave it
+                // in: a loan rustc ends on the way into the arm restricts
+                // nothing there.)
+                let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial);
+                let slant_state = if plain && label.is_some() { slant_permission(body, &vd.state_table, place, lane, p..q, state) } else { state.clone() };
                 // (A reference's slant says what its stroke says: its
                 // kind, what it allows and what it can refer to; an
                 // owner's, who keeps it borrowed on the stroke, sk1.)
@@ -2207,12 +2213,12 @@ fn emit_lane_span_segments(
                     // (OWN.C3, OWN.C2, mf7: a maybe or partly moved state says
                     // why, or which part left, as its stroke does.)
                     // (OWN.C5: a closure's, what it captures, as its stroke does.)
-                    if staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial { return crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()); }
+                    if !plain { return crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()); }
                     with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
-                        crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, state)))
+                        crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, &slant_state)))
                 });
                 top = anchors.top.get(lane).copied().unwrap_or(y1 + SLANT).clamp(y1, y2);
-                parts.push((parent_x, y1, x, top, title, state.clone()));
+                parts.push((parent_x, y1, x, top, title, slant_state));
             }
             let bottom_y = if to_join { anchors.bottom.get(lane).copied().unwrap_or(y2 - SLANT).clamp(top, y2) } else { y2 };
             // (G3: an arm's stroke beside a sibling arm's code, the
@@ -2386,12 +2392,22 @@ fn draw_column_entry_and_exit_slants(
         let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.stub_fork.get(lane).or_else(|| anchors.fork.get(&arm.branch)), anchors.top.get(lane)) else { continue };
         let parent = lane_plan.parent.clone().unwrap_or_default();
         let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
-        let shown_state = state_of(rap, &entry);
         let label = body.arm_labels.get(&arm.branch).and_then(|l| l.get(arm.index).cloned());
+        let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= *row && *row < sb.row));
+        // (lv1: an owner's slant into a labelled arm is drawn and titled in
+        // the state the loans live on that path leave it in, as the fork
+        // slant's is.)
+        // (Not an exit's stub, which has no title and leaves in the state of
+        // the line it leaves, geo8.)
+        let slant_state = if label.is_some() && !crate::facts::draw_model::cells::stub_fork(branch.why) && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, "moved" | "unassigned")) {
+            slant_permission(body, &vd.state_table, place, lane, *row..*row, &entry)
+        } else { entry.clone() };
+        let lv1 = slant_state != entry;
+        let shown_state = state_of(rap, &slant_state);
         // (S2: a branch inside a staged `let` initializer: the binding
         // doesn't exist yet, so the slant says what the arm's value is,
         // never that the binding owns it.)
-        let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= *row && *row < sb.row))
+        let staged = staged
             .then(|| stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row));
         let title = if let Some(staged) = staged {
             match label.as_deref() {
@@ -2422,6 +2438,7 @@ fn draw_column_entry_and_exit_slants(
                     };
                 }
                 let path = match arm_entry {
+                    Some(_) if lv1 => crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, &slant_state)),
                     Some(state) => crate::svg_generator::svg_frontend::statement::then_sentence(&path,
                         &explain_vague(body, &vd.state_table, place, rap, lane, *row, *row, state, fallback_permission_title(rap, state))),
                     None => path,
@@ -2431,7 +2448,7 @@ fn draw_column_entry_and_exit_slants(
             },
         ) };
         strokes.push(((px, y1 as f64), (x, y2 as f64)));
-        let mark = stroke_mark(recording, body_ix, hash, lane, *row, *row, arm_entry.or(Some(&entry)), None);
+        let mark = stroke_mark(recording, body_ix, hash, lane, *row, *row, if lv1 { Some(&slant_state) } else { arm_entry.or(Some(&entry)) }, None);
         // (From the branch's fork to the arm's dot on the fork row.)
         let fork_site = body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some(arm.branch.clone()), role: "fork", point: None },
             &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() });
