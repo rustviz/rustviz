@@ -7482,7 +7482,10 @@ fn moved_part_title(
 ) -> Option<String> {
     use crate::svg_generator::hover_messages as hm;
     let col = place_column(body, place);
-    let mut moves: Vec<(PlacePhrase, Option<String>, usize, Option<PlaceId>)> = Vec::new();
+    // (Each move: the part, its destination, its row, its MIR place, and
+    // what its value is: a reference, else its aggregate noun.)
+    #[allow(clippy::type_complexity)]
+    let mut moves: Vec<(PlacePhrase, Option<String>, usize, Option<PlaceId>, (bool, Option<PlacePhrase>))> = Vec::new();
     let mut contents = false;
     for r in &body.model.arrow_records {
         let to = match &r.arrow {
@@ -7508,8 +7511,9 @@ fn moved_part_title(
             Some(t) => endpoint_destination(&body.model, t).map(|d| styled_name_html(&d)),
         };
         let row = arrow_row(&r.arrow);
-        if !moves.iter().any(|(p, d, w, _)| p.to_plain() == phrase.to_plain() && *d == dest && *w == row) {
-            moves.push((phrase, dest, row, r.source_place.clone()));
+        if !moves.iter().any(|(p, d, w, _, _)| p.to_plain() == phrase.to_plain() && *d == dest && *w == row) {
+            let reference = r.value_type.is_some_and(|t| t.reference.is_some());
+            moves.push((phrase, dest, row, r.source_place.clone(), (reference, r.value_noun.clone())));
         }
     }
     if contents && table.is_box(body.function, col.places) {
@@ -7524,17 +7528,32 @@ fn moved_part_title(
     // references above that row, never an earlier value's, `y = …` above.)
     let before = place.carried_contents.keys().map(|(_, r)| *r).filter(|r| *r < row).max();
     let verb = if maybe { "may have been" } else { "was" };
-    let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source)| {
+    let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source, (reference, noun))| {
         // (What the moved part referred to: the place's stored references
-        // inside that part, by MIR place.)
-        let targets: BTreeSet<String> = source.iter().flat_map(|s| place.carried_contents.iter()
+        // inside that part, by MIR place, per reference slot.)
+        let mut slots: BTreeMap<Vec<crate::facts::EndProjection>, BTreeSet<String>> = BTreeMap::new();
+        for c in source.iter().flat_map(|s| place.carried_contents.iter()
             .filter(|((_, r), _)| Some(*r) == before).flat_map(|(_, v)| v)
-            .filter(move |c| c.component.local == s.local.index() && c.component.projection.starts_with(&s.projection)))
-            .flat_map(|c| titles::reference_target_labels(&c.targets)).collect();
-        let refers = match targets.len() {
-            0 => String::new(),
-            1 => format!(" (a reference to {})", targets.iter().next().expect("one")),
-            _ => format!(" (a reference to {})", targets.into_iter().collect::<Vec<_>>().join(" or ")),
+            .filter(move |c| c.component.local == s.local.index() && c.component.projection.starts_with(&s.projection))) {
+            slots.entry(c.component.projection.clone()).or_default().extend(titles::reference_target_labels(&c.targets));
+        }
+        slots.retain(|_, targets| !targets.is_empty());
+        let alternatives = |targets: &BTreeSet<String>| targets.iter().cloned().collect::<Vec<_>>().join(" or ");
+        // (txfix7 B: the part itself is a reference only when its value is
+        // one, its slot the part's own place; a struct payload holding
+        // references, `Part { part: &s }`, is that value, holding them, all
+        // at once: never "a reference to k or data within s".)
+        let whole = *reference || source.as_ref().is_some_and(|s| slots.keys().all(|k| *k == s.projection));
+        let refers = if slots.is_empty() { String::new() } else if whole {
+            format!(" (a reference to {})", alternatives(&slots.values().flatten().cloned().collect()))
+        } else {
+            let mut held: Vec<String> = slots.values().map(alternatives).collect();
+            held.dedup();
+            let what = noun.as_ref().map_or_else(|| "a value".to_owned(), PlacePhrase::to_html);
+            let held = if slots.len() == 1 { format!("a reference to {}", held[0]) }
+                else if slots.values().all(|t| t.len() == 1) { format!("references to {}", crate::svg_generator::svg_frontend::statement::and_list(&held)) }
+                else { crate::svg_generator::svg_frontend::statement::and_list(&held.iter().map(|h| format!("a reference to {h}")).collect::<Vec<_>>()) };
+            format!(" ({what} holding {held})")
         };
         match dest {
             Some(d) => format!("{}{refers} {verb} moved to {d}", phrase.to_html()),

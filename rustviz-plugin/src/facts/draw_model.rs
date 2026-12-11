@@ -649,6 +649,11 @@ pub(crate) struct ArrowRecord {
     /// replacing source-text `Copy` heuristics).
     pub copy_value: Option<bool>,
     pub value_type: Option<super::semantics::ValueType>,
+    /// txfix7 B: how a text names the transferred value when it is an
+    /// aggregate (`a Part value`, `a tuple`), from its MIR type: a struct
+    /// payload holding a reference is not itself a reference.
+    #[serde(skip)]
+    pub value_noun: Option<place_wording::PlacePhrase>,
     /// D1: true when this arm transfer writes into a conditional's staging
     /// temporary and the visible destination receives the selected value only
     /// at the common MIR assignment after the branches join (`Join::changes`'s

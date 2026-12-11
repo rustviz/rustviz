@@ -32818,6 +32818,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["This segment leads into the if branch. v's resource is being shared by one or more variables. v stays borrowed while x2 is in use"],
     },
+    // txfix7 B: a moved payload that is a struct holding references is
+    // that struct, holding all of them at once, not "a reference": `w =
+    // Some(W { e: E { part: &s, n: 1 }, m: &mut k })` moves a W (`&str`
+    // would be Copy, never moved), which holds data within s and k.
+    TooltipExpect {
+        name: "pattern_struct_ref_fields",
+        must_contain: &[
+            "At L18, the Some payload of w (a W value holding references to data within s and k) was moved to y",
+            "At L11, the Some payload of o (an E value holding a reference to data within s) was moved to x",
+        ],
+        must_not_contain: &["(a reference to k or data within s)", "the Some payload of o (a reference to data within s)"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
