@@ -117,7 +117,11 @@ pub(super) fn stroke(state: &ContractState, ctx: &Ctx<'_>, mark: &mut Mark, cell
         }
     }
     static_claims(ctx, mark, kind, held);
-    if hs.len() > 1 && kind == "stroke:own" {
+    // (lv2: an owner's stroke drawn in the owner's own state, the slant into
+    // an arm whose cells' loans rustc ends on the way in (`slant_permission`),
+    // owes no holder: as for one holder, `ContractState::stroke`, only a
+    // stroke drawn borrowed, with OWN.R2, names them.)
+    if hs.len() > 1 && kind == "stroke:own" && mark.required.iter().any(|q| q.rule == "OWN.R2") {
         mark.required.retain(|q| q.rule != "OWN.C1");
         let by_construct: BTreeMap<String, &'static str> = (row..row + length.max(1)).filter_map(|r| ctx.place.cell_after.get(&(leg.to_owned(), r))
             .and_then(|&site| super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
