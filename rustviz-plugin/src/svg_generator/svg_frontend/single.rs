@@ -107,6 +107,11 @@ pub(crate) struct SingleBody {
     /// (a let-chain's else arm is entered from every failing test, also
     /// after the earlier tests' bindings moved a payload).
     pub before_arm: BTreeMap<(BranchId, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
+    /// lv1 item 5: the locations of the body's `SwitchInt` and `FalseEdge`
+    /// terminators: an edge from one enters an arm (or a match's next
+    /// test); an edge from any other terminator (a call's return) runs
+    /// inside the code it is in.
+    pub switch_terminators: BTreeSet<rustc_middle::mir::Location>,
     /// lv1 item 4: the body's one way out is one written `return`: no
     /// other `return` or `?`, and no path reaches the function's end
     /// without passing through that `return`'s own code. Its exit lines
@@ -2610,6 +2615,9 @@ pub(crate) fn single_body<'tcx>(
         path_labels: path_labels(tcx, facts),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
+        switch_terminators: body.basic_blocks.iter_enumerated()
+            .filter(|(_, data)| matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::SwitchInt { .. } | rustc_middle::mir::TerminatorKind::FalseEdge { .. }))
+            .map(|(block, data)| rustc_middle::mir::Location { block, statement_index: data.statements.len() }).collect(),
         sole_return: sole_return(body, &model),
         chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
@@ -6809,8 +6817,13 @@ pub(super) fn stroke_cells<'t>(
         if let Some((from, _)) = found {
             // (The lane's entry: its first sample at or below the fork.)
             let entry = place.boundaries.iter().filter(|b| b.leg == *lane && b.row >= start).map(|b| b.row).min().unwrap_or(start).min(end);
+            // (lv1 item 5: an edge from a `SwitchInt` or `FalseEdge`
+            // terminator, the one that enters the arm: never a call's
+            // return edge inside the arm, `l.push('!')` in `if take_left {
+            // l.push('!'); }`, whose loan rustc keeps into the arm's first
+            // block, bb1, and ends after the call.)
             let block_entry = |b: &&crate::facts::draw_model::ModelBoundary| matches!(b.point,
-                Some(SegmentPoint::Edge { to, .. }) if to.statement_index == 0);
+                Some(SegmentPoint::Edge { from, to }) if to.statement_index == 0 && body.switch_terminators.contains(&from));
             // (Or in the code that runs before the arm is entered, a let
             // chain's later test after `let Some(x3) = v.first()` bound x3,
             // `fx8`'s blocks.)

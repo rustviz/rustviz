@@ -32905,6 +32905,23 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &["If the function returns through the `return` at L10, s is returned to the caller",
             "If the function returns through the `return` at L15, n is returned to the caller"],
     },
+    // lv1 item 5: `if take_left { l.push('!'); }` (L71): `&mut left` (bw0,
+    // region {bb0[1..=8], bb1[0..=3]}) is live in the if arm's first block
+    // bb1, where l.push reborrows it; it ends on the call's return edge
+    // bb1[3] -> bb2[0], inside the arm, not on the way into it.
+    TooltipExpect {
+        name: "p4_owner_segments_review",
+        must_contain: &["This segment leads into the if branch. left is the owner of the resource. left can't be used here: an exclusive borrow of it is live. left stays borrowed while l is in use"],
+        must_not_contain: &[],
+    },
+    // lv1 item 5: `match &p` (bw0, region ending at bb21[9]) is live in the
+    // Err(Some(s)) arm's block bb21, where s is bound and read; it ends
+    // after s.len() returns, inside the arm.
+    TooltipExpect {
+        name: "shapes/cr_n18_nested_enum",
+        must_contain: &["On the Err(Some(s)) path: p is the owner of the resource. p's resource is being shared by one or more variables. p stays borrowed while the match uses it"],
+        must_not_contain: &[],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
