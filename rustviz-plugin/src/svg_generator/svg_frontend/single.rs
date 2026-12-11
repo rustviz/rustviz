@@ -9161,13 +9161,19 @@ impl<'a> Ctx<'a> {
         let row = b.row;
         let mut lenders: Vec<String> = Vec::new();
         let mut mutable = false;
-        let has_holder_loan = b.loans.iter().any(|&l| self.table.loan(self.body.function, l)
+        // (The loans this path makes on the row: an `Init` that stores the
+        // branch's value (`if inner { &a } else { &b }`, bb3[2]) has no loan
+        // of its own; the borrow its path made on the row (`&b`, bb3[1]) is
+        // what it stores, not the other path's `&a`. txfix12.)
+        let path_loans: BTreeSet<usize> = self.place.boundaries.iter().filter(|o| o.row == row && o.leg == b.leg)
+            .flat_map(|o| o.loans.iter().copied()).chain(b.loans.iter().copied()).collect();
+        let has_holder_loan = path_loans.iter().any(|&l| self.table.loan(self.body.function, l)
             .is_some_and(|i| !i.lender_local.is_some_and(|loc| self.place.locals.contains(&loc))));
         for a in self.arrows_at(row) {
             let Arrow::Borrow { holder, lender, kind, .. } = a else { continue };
             if !self.body.model.endpoint_is(holder, self.place) { continue; }
             let rec = self.body.model.arrow_records.iter().find(|r| r.arrow == *a);
-            if has_holder_loan && rec.and_then(|r| r.loan).is_some_and(|l| !b.loans.contains(&l)) {
+            if has_holder_loan && rec.and_then(|r| r.loan).is_some_and(|l| !path_loans.contains(&l)) {
                 continue;
             }
             let label = styled_name_html(&rec.and_then(|r| r.place_label.clone().filter(|_| r.projected))

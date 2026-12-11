@@ -2199,8 +2199,8 @@ fn build_release_event<'b>(
         // scope, `StorageDead(r2)` at the end of the `else` that
         // declared it, `Some(r2)` stored in y: on this path the
         // holder surely holds it, so no "If y holds …" hedge. What
-        // ends is the reborrow through r2; the borrow r2 made, which
-        // the holder's region also holds, goes on.)
+        // ends is r2 (and the loan's restriction through it); y keeps
+        // the reborrowed reference, and the borrow r2 made goes on.)
         // (Any binding the column draws: two `r`s in sibling arms
         // share one.)
         let scope_locals: BTreeSet<rustc_middle::mir::Local> = to.extract_rap().into_iter().flat_map(|rap| registered_places(vd, body.function.body, rap)).filter(|p| p.projection.is_empty()).map(|p| p.local).collect();
@@ -2218,7 +2218,9 @@ fn build_release_event<'b>(
                     [lender] => format!(" {h} still holds the borrow of {lender} that {r} made, so {lender} stays borrowed"),
                     _ => String::new(),
                 };
-                format!("{r} goes out of scope here, so {h}'s {kind} borrow through {r} ends.{rest}")
+                // (txfix12: r goes out of scope, not the reborrow h holds:
+                // the gate above requires h to be live after this point.)
+                format!("{r} goes out of scope here, so the borrow checker no longer tracks {h}'s {kind} reborrow through {r}; {h} still holds the reference it made.{rest}")
             });
         if let Some(title) = region_title.clone() {
             titles.insert(id, title);

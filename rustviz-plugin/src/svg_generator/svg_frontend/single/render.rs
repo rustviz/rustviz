@@ -1218,7 +1218,6 @@ fn attach_column_returns_and_release_notes(
             crate::svg_generator::hover_messages::reservation_ends(&target, reserving_call.as_deref(), &kind).into_iter().map(Clause::new).collect()
         } else if scope_reborrow_kill {
             let r_html = styled_name_html(body.model.endpoint_wording(lender));
-            let mut clauses = vec![Clause::new(format!("{whose}{kind} reborrow through {r_html} ends as {r_html} goes out of scope."))];
             let end_ats: BTreeSet<_> = note.ends.iter().map(|&i| body.model.ends[i].occurrence.at).collect();
             let continuing: BTreeSet<String> = info.into_iter().flat_map(|i| &i.made_through).copied()
                 .filter(|&p| !body.model.ends.iter().any(|o| o.loan == p && end_ats.contains(&o.occurrence.at)))
@@ -1233,13 +1232,17 @@ fn attach_column_returns_and_release_notes(
                 .collect();
             held.sort();
             held.dedup();
+            // (txfix12: `StorageDead(r)` ends r and the loan's restriction
+            // through r, not the reborrowed reference: that is in a holder
+            // whose region is live here (or the loan would have ended at its
+            // last use), `Some(r2)` in y, `M(r)` in m.0, `&mut *alias`
+            // returned. Never "the reborrow ends".)
+            let whose_lc = if named.is_some() { whose.clone() } else { "the".to_owned() };
+            let lives = if held.is_empty() { format!("outlives {r_html}") }
+                else { format!("lives on in {}", held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ")) };
+            let mut clauses = vec![Clause::new(format!("{r_html} goes out of scope, so the borrow checker no longer tracks {whose_lc}{kind} reborrow through {r_html}; the reference it made {lives}."))];
             if !continuing.is_empty() {
-                let in_who = if !held.is_empty() {
-                    format!(" in {}", held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or "))
-                } else {
-                    String::new()
-                };
-                clauses.push(Clause::new(format!("The underlying borrow of {} continues{in_who}.", and_list(&continuing.into_iter().collect::<Vec<_>>()))));
+                clauses.push(Clause::new(format!("The underlying borrow of {} continues.", and_list(&continuing.into_iter().collect::<Vec<_>>()))));
             }
             clauses
         } else {
