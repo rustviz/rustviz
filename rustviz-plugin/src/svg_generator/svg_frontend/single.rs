@@ -6731,12 +6731,38 @@ fn stroke_loan_lines(
     // the state it leaves the fork in: the latest cell in its state on the
     // lane it forks from, at or above its first row.)
     let mut parent = lane.clone();
+    // (txfix7 A: that cell is the state where it was observed, on the
+    // parent lane above the fork. A loan whose end rustc's facts put on the
+    // way from there into this lane is dead on this path, and the borrow
+    // checker no longer keeps it: the slant names no holder of it. Such an
+    // end is one by the slant's first row (inside a let chain's earlier
+    // test, `x2.is_empty() && let …`), or one on the edge into the arm's
+    // first block (`"hi" => {}` after `let x = b.as_str()` with x used only
+    // in another arm). An end inside the arm's first block, after its
+    // pattern's bindings read the value, is not one: the loan is live
+    // until then.)
+    let mut dead: BTreeSet<usize> = BTreeSet::new();
     while cells.is_empty() && !parent.is_empty() {
         parent = parent.parent();
-        cells.extend((0..=start).rev().find_map(|r| {
+        let found = (0..=start).rev().find_map(|r| {
             let cref = place.cell_after.get(&(parent.clone(), r))?;
             Some((r, resolve_cell(table, body.function, column, *cref)?.cell.ok()?))
-        }).filter(in_state));
+        }).filter(in_state);
+        if let Some((from, _)) = found {
+            // (The lane's entry: its first sample at or below the fork.)
+            let entry = place.boundaries.iter().filter(|b| b.leg == *lane && b.row >= start).map(|b| b.row).min().unwrap_or(start).min(end);
+            let block_entry = |b: &&crate::facts::draw_model::ModelBoundary| matches!(b.point,
+                Some(SegmentPoint::Edge { to, .. }) if to.statement_index == 0);
+            dead.extend(place.boundaries.iter()
+                .filter(|b| lane.starts_with(&b.leg) && if b.leg.len() > parent.len() {
+                    b.row >= from && (b.row <= start || b.row <= entry && block_entry(b))
+                } else { from < b.row && b.row <= start })
+                .flat_map(|b| b.ends.iter().map(|&i| &body.model.ends[i]))
+                // (A loan's own end, not one holder's: `if let Some(x) =
+                // o` hands o's loan on to x, which keeps it live.)
+                .filter(|e| !e.hold_end).map(|e| e.loan));
+        }
+        cells.extend(found);
     }
     let me = rap.name();
     let mut lines = Vec::new();
@@ -6746,8 +6772,8 @@ fn stroke_loan_lines(
     let mut constructs: Vec<String> = Vec::new();
     let mut drops: Vec<crate::facts::schema::DropLoanHolder> = Vec::new();
     for (row, cell) in &cells {
-        some_paths |= cell.may_lend && !cell.lent.is_empty();
-        for lent in &cell.lent {
+        some_paths |= cell.may_lend && cell.lent.iter().any(|l| !dead.contains(&l.loan));
+        for lent in cell.lent.iter().filter(|l| !dead.contains(&l.loan)) {
             let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
                 Some(Keeper::Place(h, ph)) => {
@@ -6838,7 +6864,7 @@ fn stroke_loan_lines(
         let held_elsewhere = |info: &&crate::facts::LoanInfo| !used_later && info.columns.iter()
             .filter_map(|c| table.cell(body.function, c, *row, *row))
             .any(|c| c.lent.iter().any(|l| l.loan == info.loan && !l.current.is_empty() && !l.current.iter().any(|h| hm::same_or_part(h, me))));
-        let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
+        let infos: Vec<_> = cell.holds.iter().filter(|l| !dead.contains(l)).filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
         // (A reborrow's chain is said through its own lender, as
         // `staged_holds` says it.)
         let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();

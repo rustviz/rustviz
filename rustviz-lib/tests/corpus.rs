@@ -32794,6 +32794,30 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["If the loop ends through the `break` at L25, (temporary 4), the temporary created by Some(make()), is dropped here"],
         must_not_contain: &["(temporary 4) still holds its resource"],
     },
+    // txfix7 A: an arm-entry slant names a loan only where rustc keeps it
+    // live on that arm's path. `let x = b.as_str()` (bw0 at bb2[4]) has the
+    // region {bb2[4..=5], bb3, bb4, bb5[0..=4], bb6[0], bb7[0]}: bb6 is the
+    // "hi" arm's falseEdge, bb8 its body, outside it. x is used only in the
+    // `_` arm, so entering "hi" the loan is dead: the slant keeps its state
+    // sentence but never "b stays borrowed while x is in use".
+    TooltipExpect {
+        name: "rv3_issues/1686_d_match_arm_unused_deref_borrow",
+        must_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared by one or more variables"],
+        must_not_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared by one or more variables. b stays borrowed while x is in use"],
+    },
+    // txfix7 A: a let chain's earlier test, `x2.is_empty() && let Some(x3)
+    // = v.first()` (L21): x2's loan (bw0, region ending at bb18[5], before
+    // the chain's second test) is dead on the way into the inner `if`'s
+    // body (bb25, L22). The outer `if let` slant, where x2 is used at L21,
+    // keeps its true clause.
+    TooltipExpect {
+        name: "edition2024/rv3_1955_09",
+        must_contain: &[
+            "This segment leads into the if let branch. v's resource is being shared by one or more variables. v stays borrowed while x2 is in use",
+            "This segment leads into the if branch. v's resource is being shared by one or more variables",
+        ],
+        must_not_contain: &["This segment leads into the if branch. v's resource is being shared by one or more variables. v stays borrowed while x2 is in use"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
