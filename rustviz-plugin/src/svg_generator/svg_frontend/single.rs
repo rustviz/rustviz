@@ -6754,12 +6754,14 @@ fn stroke_loan_lines(
     // parent lane above the fork. A loan whose end rustc's facts put on the
     // way from there into this lane is dead on this path, and the borrow
     // checker no longer keeps it: the slant names no holder of it. Such an
-    // end is one by the slant's first row (inside a let chain's earlier
-    // test, `x2.is_empty() && let …`), or one on the edge into the arm's
-    // first block (`"hi" => {}` after `let x = b.as_str()` with x used only
-    // in another arm). An end inside the arm's first block, after its
-    // pattern's bindings read the value, is not one: the loan is live
-    // until then.)
+    // end is one on the lanes above this one by the slant's first row
+    // (inside a let chain's earlier test, `x2.is_empty() && let …`), or one
+    // on this lane's edge into its first block (`"hi" => {}` after `let x =
+    // b.as_str()` with x used only in another arm) or before it, in a let
+    // chain's tests (x3 bound and never used). An end inside the
+    // arm's own code, after its pattern's bindings or a use read the value
+    // (`else { let x = ra; break; }` on the fork's row), is not one: the
+    // loan is live until then.)
     let mut dead: BTreeSet<usize> = BTreeSet::new();
     while cells.is_empty() && !parent.is_empty() {
         parent = parent.parent();
@@ -6772,9 +6774,16 @@ fn stroke_loan_lines(
             let entry = place.boundaries.iter().filter(|b| b.leg == *lane && b.row >= start).map(|b| b.row).min().unwrap_or(start).min(end);
             let block_entry = |b: &&crate::facts::draw_model::ModelBoundary| matches!(b.point,
                 Some(SegmentPoint::Edge { to, .. }) if to.statement_index == 0);
+            // (Or in the code that runs before the arm is entered, a let
+            // chain's later test after `let Some(x3) = v.first()` bound x3,
+            // `fx8`'s blocks.)
+            let before = |b: &&crate::facts::draw_model::ModelBoundary| lane.0.last().zip(segment_location(b.point))
+                .is_some_and(|((branch, arm), at)| body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&at.block)));
             dead.extend(place.boundaries.iter()
-                .filter(|b| lane.starts_with(&b.leg) && if b.leg.len() > parent.len() {
-                    b.row >= from && (b.row <= start || b.row <= entry && block_entry(b))
+                .filter(|b| lane.starts_with(&b.leg) && if b.leg == *lane {
+                    b.row >= start && b.row <= entry && (block_entry(b) || before(b))
+                } else if b.leg.len() > parent.len() {
+                    b.row >= from && b.row <= start
                 } else { from < b.row && b.row <= start })
                 .flat_map(|b| b.ends.iter().map(|&i| &body.model.ends[i]))
                 // (A loan's own end, not one holder's: `if let Some(x) =
