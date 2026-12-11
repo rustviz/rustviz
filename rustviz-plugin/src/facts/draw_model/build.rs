@@ -3418,6 +3418,11 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
         },
         _ => true,
     }).map(branch_key).collect();
+    // (geo8: a `while`'s switch is keyed by its loop expression, as MIR's
+    // `while` lowering names it.)
+    routes.while_tests = facts.switches.iter().filter_map(|sw| sw.branch).filter(|b| matches!(tcx.hir_node(*b),
+        rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _), .. })))
+        .map(branch_key).collect();
     for (to, ..) in targets {
         let span = body.source_info(*to).span.source_callsite();
         routes.target_rows.insert(*to, tcx.end_row_of(span).0);

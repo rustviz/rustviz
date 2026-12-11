@@ -2362,9 +2362,22 @@ fn draw_column_entry_and_exit_slants(
         let entry = arm_entry.cloned().filter(has_value).unwrap_or(fork_cell);
         // (geo7a2: an exit's stub takes the style of the stroke it
         // leaves, a lent line's dotted one included.)
+        // (geo8: but where the line going on below an exit's row holds the
+        // value in another way than the one arriving there, `maybe` below
+        // `own` (a `while let` body's `d = …; return;`, the line below
+        // drawing the loop's exit path), the stub leaves a slant above the
+        // row, from the stroke arriving there: the exit's path leaves in
+        // that state.)
         let entry = if crate::facts::draw_model::cells::stub_fork(branch.why) {
-            place.plan.lanes.get(lane_plan.parent.as_ref().unwrap_or(&Leg::default())).and_then(|l| l.spans.iter()
-                .find(|sp| !sp.jump && sp.from <= *row && *row < sp.to)).map(|sp| sp.state.clone()).unwrap_or(entry)
+            let spans = place.plan.lanes.get(lane_plan.parent.as_ref().unwrap_or(&Leg::default())).map(|l| &l.spans[..]).unwrap_or_default();
+            let leaving = spans.iter().find(|sp| !sp.jump && sp.from <= *row && *row < sp.to);
+            let arriving = spans.iter().find(|sp| !sp.jump && sp.from < *row && *row <= sp.to)
+                .filter(|_| branch.why == crate::facts::draw_model::cells::EXIT_FORK);
+            match (arriving, leaving) {
+                (Some(a), Some(l)) if a.state.init != l.state.init => a.state.clone(),
+                (_, Some(l)) => l.state.clone(),
+                _ => entry,
+            }
         } else { entry };
         let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.fork.get(&arm.branch), anchors.top.get(lane)) else { continue };
         let parent = lane_plan.parent.clone().unwrap_or_default();

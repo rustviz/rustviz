@@ -2142,6 +2142,10 @@ pub(crate) struct Routes {
     /// condition or a `for` loop's `next()` match (desugared), as opposed
     /// to a `match` or `if` written inside a `loop`.
     pub desugared_tests: BTreeSet<BranchId>,
+    /// geo8: the tests of the `while` / `while let` loops (by key), from
+    /// HIR, whether or not MIR has a back edge through them (a body that
+    /// always returns has none).
+    pub while_tests: BTreeSet<BranchId>,
     /// The drawn short circuits (`c && { … }`), by key: the operand that may
     /// be skipped is an arm, but the boolean result is the expression's own.
     pub short_circuits: BTreeSet<BranchId>,
@@ -4413,11 +4417,16 @@ pub(crate) fn plan_branches(
             // (Not a branch entered without a value of the place, `let acc;
             // if c { acc = …; return; }`: the path that goes on gets its
             // value later; nothing goes on beside the stub from the fork.)
-            Some(at) if !forks && !matches!(why, "a for loop's head" | "only one arm runs")
+            // (geo8: a `for` loop's head too: the stub is no state division,
+            // so one pass is still drawn, D13.)
+            Some(at) if !forks && !matches!(why, "only one arm runs")
                 && fork_cells.get(&key).is_some_and(Permission::has_value)
                 // (Nor one whose join row is above the exit's: a `while let`'s
                 // match, joined at its head.)
-                && join.is_none_or(|j| j >= at) => (true, cells::EXIT_FORK, Some(at)),
+                // (geo8: but a `while` / `while let` test is joined at its
+                // head, `while let Some(_) = it.next() { …; return; }`: the
+                // exit's stub leaves the line the loop's exit goes on along.)
+                && (join.is_none_or(|j| j >= at) || routes.while_tests.contains(&key)) => (true, cells::EXIT_FORK, Some(at)),
             _ => (forks, why, fork),
         };
         // geo7a3: a branch one of whose arms' paths ends the place on its way
