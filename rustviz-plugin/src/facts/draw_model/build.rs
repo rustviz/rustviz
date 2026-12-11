@@ -5547,6 +5547,71 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
             }
         }
     }
+    // txp2: a loan's end that no holder states (`LenderOnly`: a call's own
+    // borrow ending when the call returns, `println!("{}", b.age)` with `b`
+    // a Box, `r.name` through a reference `r`; an indexing's borrow ending
+    // once its element is read, `v[0]` in `fn first(v: &Vec<&String>)`) is
+    // an effect on each column whose place contains the borrowed one (`b`
+    // for `(*b).1`, `p` for `(*p).a`, `rows` for `*rows`): its mark on the
+    // end's row and path states it. Its sample is the call's return edge,
+    // where such a column often has no boundary of its own (or one with no
+    // effect), so the end was stated nowhere. Never a new mark; the
+    // renderer states it on the deepest drawn column only.
+    // (Which column's marks state which end before this pass: a boundary
+    // with the end and an end effect. Taken first, so an end this pass
+    // states on a boundary that also carries a sibling end, `b2.x` and
+    // `b2.s` of one `println!`, leaves the sibling to this pass too.)
+    let stated_before: BTreeSet<(u32, usize)> = places.values().chain(places_by_local.values()).chain(places_by_locals.values())
+        .flat_map(|p| p.boundaries.iter().filter(|b| b.effects.contains(&EffectKind::BorrowEnd) || b.effects.contains(&EffectKind::HoldEnd))
+            .flat_map(move |b| b.ends.iter().map(move |&i| (p.place_ix.0, i)))).collect();
+    for (id, end) in end_occurrences.iter().enumerate() {
+        if end.reason != EndReason::LoanEnds || !matches!(end.endpoint, EndEndpoint::LenderOnly) || end.folded { continue; }
+        // (The place lent: a `Lender::Deref` is the reference, its loan of
+        // what that points to, `*rows`.)
+        let Some(mut lent) = end.lender.as_ref().and_then(Lender::place_endpoint).and_then(Endpoint::place).cloned() else { continue };
+        if matches!(end.lender, Some(Lender::Deref(_))) { lent.projection.push(crate::facts::schema::EndProjection::Deref); }
+        // (An end no boundary carries is D53's: its statement, "The shared
+        // borrow of the data behind r that read took ends when read
+        // returns", where a call's return ends it. Only one that some mark
+        // carries without stating it, or that no call's return ends, here.)
+        let carried = places.values().chain(places_by_local.values()).chain(places_by_locals.values())
+            .any(|p| p.boundaries.iter().any(|b| b.ends.contains(&id)));
+        if !carried && end.call_return.is_some() { continue; }
+        // (Reached from the column through its Box or reference, then by
+        // fields: `(*b).1`, `(*p).0`, `*rows`, `***c`. Not a field of the
+        // column's own value, `t.0` of a tuple, whose column states it;
+        // nor through a reference stored in a field, `*(*p).r`, which the
+        // column's lend words otherwise.)
+        let reached = |t: &PlaceId| t.contains(&lent) && {
+            let rel = &lent.projection[t.projection.len()..];
+            matches!(rel.first(), Some(crate::facts::schema::EndProjection::Deref))
+                && !rel.iter().skip_while(|e| matches!(e, crate::facts::schema::EndProjection::Deref)).any(|e| matches!(e, crate::facts::schema::EndProjection::Deref))
+        };
+        let lends: BTreeSet<usize> = arena.places.iter().enumerate()
+            .filter(|(_, p)| p.typed.iter().any(reached)).map(|(i, _)| i).collect();
+        for place in places.values_mut().chain(places_by_local.values_mut()).chain(places_by_locals.values_mut())
+            .filter(|p| lends.contains(&(p.place_ix.0 as usize))) {
+            if stated_before.contains(&(place.place_ix.0, id)) { continue; }
+            let on_row = |b: &ModelBoundary| b.row == end.row && b.leg == end.leg && b.selection.is_dot();
+            // (Only where the column already has a mark on that row and
+            // path, made by an effect of its own or a change of its drawn
+            // state: never a new dot.)
+            if !place.boundaries.iter().any(|b| on_row(b) && (!b.effects.is_empty() || b.changed)) { continue; }
+            // (Nor past the line's end: a reference no longer in use there,
+            // `v` of `for x in v.iter()…collect()` on collect's row, has no
+            // line to carry a mark.)
+            if !place.legs.get(&end.leg).is_some_and(|iv| iv.iter().any(|i| i.from <= end.row && end.row <= i.to && i.state.reference_live != Some(false))) { continue; }
+            // (Its boundary at the end's sample, else its latest on the row.)
+            let at = place.boundaries.iter().position(|b| on_row(b) && b.ends.contains(&id))
+                .or_else(|| place.boundaries.iter().rposition(on_row));
+            if let Some(boundary) = at.map(|i| &mut place.boundaries[i]) {
+                if !boundary.ends.contains(&id) { boundary.ends.push(id); }
+                if !boundary.lender_ends.contains(&id) { boundary.lender_ends.push(id); }
+                if !boundary.effects.contains(&EffectKind::BorrowEnd) && !boundary.effects.contains(&EffectKind::HoldEnd) { boundary.lender_effect = true; }
+                boundary.effects.insert(EffectKind::BorrowEnd);
+            }
+        }
+    }
     writes.sort();
     writes.dedup();
     if debug().arrow_dump {

@@ -13652,9 +13652,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // its path, as the sibling pins below were migrated (D57); was "x isn't returned on this path. The signature ties this input …".
             "On the Else path: x isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
             // D57 (agg1): migrated; the fact is stated in current words; was "x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
-            "On the Else path: x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
+            // (txp2: the tied inputs by name, `pick<'a>(c: bool, x: &'a String, y: &'a String)`; was "ties two input references".)
+            "On the Else path: x isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D57 (agg1): migrated; the fact is stated in current words; was "y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
-            "On the If path: y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
+            "On the If path: y isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // intR5 D39: migrated; lfE (intR4) joins the return's two notes into one sentence, both clauses true (which's x; pick's says the same with "(on the If path)")
             "a reference from x is returned to the caller; the data it points to is not copied; the borrow continues in the returned value",
             // intR5 D39: migrated; lfE (intR4) joins the return's two notes into one sentence, both clauses true (which's y)
@@ -13871,12 +13872,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a mutable reference to self.s, reborrowed through self, is returned to the caller; the data it points to is not copied",
             // agg4 (TIED-UNRETURNED): `both`'s If arm returns `&self.s` as `&str` through `Deref::deref`, `_0 = &(*_5)`: that store now
             // has its return path. Worded with its path, as the sibling pins were migrated (D57); was "other isn't returned on this path. …".
-            "On the If path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // (txp2: by name, `both<'a>(&'a self, c: bool, other: &'a str)`; was "ties two input references".)
+            "On the If path: other isn't returned on this path. The signature ties self and other to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
             // agg4: the same for `by_match`'s `0 =>` arm and `pick`'s Else arm (`&mut self.s` / `other`).
-            "On the 0 path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            "On the 0 path: other isn't returned on this path. The signature ties self and other to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
             "On the Else path: self isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
             // D57 (agg1): migrated; the fact is stated in current words; was "self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
-            "On the Else path: self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
+            "On the Else path: self isn't returned on this path. The signature ties self and other to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,H1): "other's immutable borrow ends"
         ],
         must_not_contain: &[
@@ -33005,6 +33007,62 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["b goes out of scope here. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed"],
         must_not_contain: &["If the function returns through the `return` at L9, b goes out of scope here", "On the exit path from L9:C12"],
     },
+    // txp2 class E1: a call's own borrow of a part reached through a Box
+    // ends when the call returns, and the Box's dot says so. Borrowck MIR
+    // (`main`, renumber): `_52 = &((*_38).1: u32)` for println!'s
+    // arguments, `_print(move _50) -> bb28`, the loan's end at
+    // bb27[4]~bb28[0]. lv1 states the lend ("b.age is immutably borrowed by
+    // println! (part of b's value)") and never its end. (The forbidden
+    // line is a regression guard: a second lend sentence an earlier version
+    // of this fix added to the same dot.)
+    TooltipExpect {
+        name: "element_box_field_borrow_1176",
+        must_contain: &["The shared borrow of b.age that println! took ends when println! returns"],
+        must_not_contain: &["Part of b (b.age) is immutably borrowed by println!"],
+    },
+    // txp2 class E1, through a reference: `_27 = &((*_6).0: i32)` (p.a
+    // through `p = &make()`), `_print(move _23) -> bb18`, the end at
+    // bb17[4]~bb18[0]. lv1's p dot says p.a is borrowed by println!
+    // through p, never that the borrow ends.
+    TooltipExpect {
+        name: "borrow_call_result_no_drop_1155",
+        must_contain: &["The shared borrow of p.a that println! took ends when println! returns"],
+        must_not_contain: &[],
+    },
+    // txp2 class E2: an indexing's borrow ends once its element is read.
+    // `inner`: `_6 = &(*_1)`; `_5 = index(move _6, 0)`; `_4 =
+    // &(*(*_5))` is _5's last use (bb1[0]), where borrowck ends the loan of
+    // `*rows`; the returned reference is reborrowed from the inner Vec.
+    TooltipExpect {
+        name: "lifetime_inside_arg_1084",
+        must_contain: &["The indexing rows[0] no longer borrows the resource rows points to"],
+        must_not_contain: &[],
+    },
+    // txp2 class E1, deeper behind a reference: `_11 = &(*(*(*_4)))`
+    // (`***c`, c: &&&i32) for println!, `_print -> bb5`. The end names what
+    // was borrowed as the lend does, "the value **c points to", never "the
+    // data behind c" (b, what c itself points to).
+    TooltipExpect {
+        name: "basic_alias",
+        must_contain: &["The value **c points to is no longer borrowed through c"],
+        must_not_contain: &["The shared borrow of the data behind c that println! took"],
+    },
+    // txp2 class S: a parameter a tail `if` doesn't return names the other
+    // inputs the signature ties to the result: `choose<'a>(x: &'a mut
+    // String, y: &'a String, f: bool) -> &'a String` ties x and y (not f).
+    TooltipExpect {
+        name: "known_bugs/1732_stored_loan_kinds",
+        must_contain: &["On the Else path: x isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result"],
+        must_not_contain: &["The signature ties two input references to the result lifetime"],
+    },
+    // txp2 class C1: a copy through a reference says where it goes: `let _
+    // = (*first, *second);` builds a tuple from `copy (*first)` (MIR's
+    // aggregate). lv1 said only "*first's value is copied".
+    TooltipExpect {
+        name: "rv3_1957_shared_payload_swap",
+        must_contain: &["*first's value is copied into a tuple", "*second's value is copied into a tuple"],
+        must_not_contain: &[],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -39332,7 +39390,14 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // listed; a class below its count fails as stale.)
 // (chk1 item 3: end 56 -> 54, two ends held only by a `for` loop's
 // iterator are the `end_held_by_iterator` convention.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 48), ("copy", 8), ("end", 54)];
+// (txp2: end 54 -> 19, a call's or an indexing's own borrow of what a Box
+// or a reference holds, `println!("{}", b.age)`, `r.len()`, `v[0]` in `fn
+// first(v: &Vec<&String>)`, is stated on that column's mark when the call
+// returns; borrow 48 -> 44, the `effect_call_mark` rule (common/contract.rs)
+// reads the argument's call icon, "push's signature lets it store this
+// reference in muts"; copy 8 -> 6, `(*first, *second)` says "into a
+// tuple". night2/codexfix-cx-rv3-txp2.md.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 44), ("copy", 6), ("end", 19)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
@@ -70059,8 +70124,11 @@ fn single_geoe_arrows_end_at_their_exact_sites() {
         ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:move", None),
         ("iter_mut_holder_1399", "o>e2@L69:arrow:move", "Move from the Some payload of o to e2", "o@L69:dot:move+hold_end", Some("e2@L69:dot:acquire")),
         // (lfG1, K10: x21 holds only v's loan, so its end is stated.)
+        // (txp2: the same dot also states the end of `x21.is_empty()`'s own
+        // borrow, `_r = &(*x21)` returned from is_empty, so its id lists
+        // static_reacquire too.)
         ("geometry_1907/rv3_1907_1127_55_outside_figure", "x21>v@L15:arrow:static_die", "x21's shared borrow of v ends",
-            "x21@L15:dot:static_lend+static_die", Some("v@L15:dot:static_reacquire+static_lend")),
+            "x21@L15:dot:static_lend+static_die+static_reacquire", Some("v@L15:dot:static_reacquire+static_lend")),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         check_review_tip(&svg, arrow, &[tip], &[]);

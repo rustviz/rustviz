@@ -1048,7 +1048,7 @@ fn attach_column_returns_and_release_notes(
     for path in &body.model.return_paths {
         for (&local, (lifetime, inputs)) in &body.tied_ref_params {
             if !place.locals.contains(&local) || path.arguments.contains(&Some(local)) { continue; }
-            let text = crate::svg_generator::hover_messages::event_dot_tied_param_note(rap.name(), lifetime, *inputs);
+            let text = crate::svg_generator::hover_messages::event_dot_tied_param_note(rap.name(), lifetime, inputs.clone());
             let (line, meta) = match path_qualifier(body, &path.leg) {
                 Some(q) => (text, LineMeta::qual(q)),
                 None => (on_path(body, &path.leg, text), LineMeta::default()),

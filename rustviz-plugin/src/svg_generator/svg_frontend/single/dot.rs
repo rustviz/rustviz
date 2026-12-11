@@ -938,7 +938,12 @@ impl<'a> Ctx<'a> {
 
         for effect in effects {
             let effect_key = if matches!(effect, Fx::BorrowEnd | Fx::HoldEnd) {
-                b.ends.iter().map(|&i| self.key_at(self.body.model.ends[i].occurrence.at, 1)).min().or(own_key.map(|(x, y, _)| (x, y, 1)))
+                // (txp2: not by an end stated only as the lender's containing
+                // column, `lender_ends`: those keep their own point, and the
+                // mark's other ends where they were.)
+                b.ends.iter().filter(|i| !b.lender_ends.contains(i)).map(|&i| self.key_at(self.body.model.ends[i].occurrence.at, 1)).min()
+                    .or_else(|| b.ends.iter().map(|&i| self.key_at(self.body.model.ends[i].occurrence.at, 1)).min())
+                    .or(own_key.map(|(x, y, _)| (x, y, 1)))
             } else {
                 b.occurrences.iter().find(|o| o.id.role == *effect).map(|o| self.key_at(o.id.occurrence.at, 0)).or(own_key)
             };
@@ -1855,7 +1860,10 @@ impl<'a> Ctx<'a> {
                 if source || deref_copy {
                     events.push("duplicate");
                     if let Some(label) = proj_copy_label.filter(|_| deref_copy) {
-                        lines.push(format!("{}'s value is copied", label.to_html()));
+                        // (txp2: and where it goes, an aggregate the MIR
+                        // builds from it, `(*first, *second)`: "into a tuple".)
+                        let into = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| format!(" into {}", into.to_html())).unwrap_or_default();
+                        lines.push(format!("{}'s value is copied{into}", label.to_html()));
                     } else if let Some((dest, passed)) = self.body.teaching.copy_captures.get(&(name.clone(), b.row)) {
                         // (A Copy value a `move` closure captures: the copy
                         // is the closure's, T089.)
@@ -1886,9 +1894,10 @@ impl<'a> Ctx<'a> {
                     } else if self.rap.is_ref() && !copied.is_empty() && copied.iter().all(|p| p.projection.first() == Some(&crate::facts::schema::EndProjection::Deref)) {
                         // (N1: the copy MIR makes is of what the reference
                         // points to, `copy (*r)`, not of the reference.)
+                        let into = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| format!(" into {}", into.to_html())).unwrap_or_default();
                         lines.push(if copied.iter().all(|p| p.projection.len() == 1) {
-                            format!("{}'s value is copied", styled_name_html(&format!("*{name}")))
-                        } else { format!("A value {n} points to is copied") });
+                            format!("{}'s value is copied{into}", styled_name_html(&format!("*{name}")))
+                        } else { format!("A value {n} points to is copied{into}") });
                     } else if let Some(into) = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| into.to_html()) {
                         // (D53: into a static or an aggregate, by the MIR use
                         // of the temporary the fact layer names.)
@@ -3338,6 +3347,15 @@ impl<'a> Ctx<'a> {
             // parameter's caller loan, is that loan's: its holder's
             // last use isn't a use of this column's borrow.)
             if holder.is_none() && !lender_side && !end.columns.contains(name) { continue; }
+            // (txp2: a call's own borrow of a part of this column, `b.age`
+            // in `println!("{}", b.age)`, ending when the call returns, is
+            // stated on the deepest drawn column that holds the part: not
+            // here where a column of the part, or of a place between, is
+            // drawn.)
+            if b.lender_ends.contains(&index) && self.deeper_column_lends(end) { continue; }
+            // (Nor, on a mark whose end effect is only for those ends, any
+            // other end it carries: as before, its own column states it.)
+            if b.lender_effect && !b.lender_ends.contains(&index) { continue; }
             // (bkfix 10: on a holder's mark, another holder this end
             // is also drawn on, at its last use on this row or an
             // earlier one: its own mark here states its part, never
@@ -3396,13 +3414,38 @@ impl<'a> Ctx<'a> {
                 placed_reasons: std::mem::take(&mut placed_reasons),
                 line_arrives,
             };
-            if let Some(live_holder) = item.holder.filter(|h| h.live) {
-                self.dot_borrow_end_live_holder(di, &mut bctx, &mut item, live_holder, &mut ds.events, &ds.lines, &ds.metas);
+            // (txp2: an end stated here only as the lender's containing
+            // column, `lender_ends`, runs at its own MIR point: its lines are
+            // that end's, after the mark's other ends.)
+            let own_point = b.lender_ends.contains(&index).then(|| ds.checkpoints.last().and_then(|c| c.1));
+            if own_point.is_some() { ds.checkpoints.push((ds.lines.len(), Some(self.key_at(end.occurrence.at, 1)))); }
+            // (txp2: there, a call's own borrow ending when it returns is
+            // D53's one sentence, "The shared borrow of b.age that println!
+            // took ends when println! returns", as where no mark carries it.)
+            // (Not a loan of what lies deeper behind a reference, `***c`:
+            // "the data behind c" would name what c itself points to. A
+            // field the loan names as written, `r.a` of `r: &&P`, is fine.)
+            let derefs = end.borrowed.as_ref().map_or(0, |p| p.projection.iter().filter(|e| matches!(e, crate::facts::schema::EndProjection::Deref)).count());
+            let deep = derefs > 1 && info.is_none_or(|i| i.projected.is_none()) && matches!(end.lender, Some(Lender::Deref(_)));
+            // (Nor where the call that ends it isn't the one that took it,
+            // `println!("{}", r[0])`'s indexing, a closure passed to `map`:
+            // the lender's own sentences name the borrower and the end.)
+            let same_call = info.and_then(|i| i.to_call.as_deref().or(i.in_macro.as_deref())).zip(end.call_return.as_deref())
+                .is_some_and(|(to, ret)| to.trim_end_matches("()") == ret && protocol_construct(self.body, end.loan).is_none());
+            let took = own_point.and(info).filter(|_| !deep && same_call).and_then(|i| super::call_borrow_end_text(self.body, i, end, None));
+            if let Some(text) = took {
+                ds.events.push(if mutable { "mutable_reacquire" } else if kind == LoanKind::Shared { "static_reacquire" } else { "borrow_reacquire" });
+                item.end_lines.push((text, LineMeta::default()));
             } else {
-                self.dot_borrow_end_proven_or_column_holder(di, &bctx, &mut item, &mut ds.events, &ds.lines);
+                if let Some(live_holder) = item.holder.filter(|h| h.live) {
+                    self.dot_borrow_end_live_holder(di, &mut bctx, &mut item, live_holder, &mut ds.events, &ds.lines, &ds.metas);
+                } else {
+                    self.dot_borrow_end_proven_or_column_holder(di, &bctx, &mut item, &mut ds.events, &ds.lines);
+                }
+                self.dot_borrow_end_lender_side(di, &mut bctx, &mut item, &mut ds.events);
             }
-            self.dot_borrow_end_lender_side(di, &mut bctx, &mut item, &mut ds.events);
             self.dot_borrow_end_caller_and_finalize(di, &mut bctx, item, ds);
+            if let Some(before) = own_point { ds.checkpoints.push((ds.lines.len(), before)); }
             holder_kinds = bctx.holder_kinds;
             reason_log = bctx.reason_log;
             placed_reasons = bctx.placed_reasons;
@@ -4058,6 +4101,12 @@ impl<'a> Ctx<'a> {
                         let op = end.why.iter().find_map(|w| match w { EndWhy::CallReturns(_, Some(op)) => Some(op.clone()), _ => None }).unwrap_or_default();
                         push_end_plain(&mut end_lines, format!("The borrow {} took through {n} ends", with_code_spans(&op)));
                     }
+                    // (txp2: a loan of what lies deeper behind this
+                    // reference, `***c` for `println!("{}", ***c)`, with no
+                    // borrower named: as its lend says it, "the value **c
+                    // points to", never the value c itself points to.)
+                    (BorrowTarget::Referent, Some(deep), None) if !(mutable && !self.rap.is_mutref()) && b.lender_ends.contains(&index) => push_end_plain(&mut end_lines,
+                        format!("The {} {} points to is no longer borrowed through {n}", if value { "value" } else { "resource" }, styled_name_html(&deep))),
                     (BorrowTarget::Referent, ..) => push_end_plain(&mut end_lines, hm::event_dot_reacquire_through_ref(name, borrower.as_ref().map(hm::Borrower::Phrase), mutable, self.rap.is_mutref(),
                         value)),
                     (BorrowTarget::BindingSlot, ..) if mutable => push_end_kind(&mut end_lines, hm::event_dot_mut_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: true }),
@@ -4082,6 +4131,13 @@ impl<'a> Ctx<'a> {
                     Some(b) => format!("{} no longer borrows the {what} {held} points to", hm::sentence_start(&hm::borrower_html(&b))),
                     None => format!("The {what} {held} points to is no longer borrowed through {n}"),
                 });
+            } else if let Some(part) = self.lent_part_of_column(end).filter(|_| b.lender_ends.contains(&index)) {
+                // (txp2: a call's own borrow of a part of this column, `b.age`
+                // of a Box `b`, as its lend named it: "b.age is immutably
+                // borrowed by println! (part of b's value)".)
+                push_end_kind(&mut end_lines,
+                    format!("{} is no longer {} borrowed", styled_name_html(&part), if mutable { "mutably" } else { "immutably" }),
+                    StmtKind::NoLongerBorrowed { place: crate::expr_visitor_utils::display_text(&part), mutable });
             } else {
                 push_end_kind(&mut end_lines,
                     if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
@@ -4406,7 +4462,9 @@ impl<'a> Ctx<'a> {
                 reason_log.push((end.loan, index, text.clone(), wk.clone(), lu_holder));
                 if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { push_end_kind(&mut end_lines, text, wk); }
             }
-            if !told {
+            // (txp2: nor where the end's one sentence already says when,
+            // `call_borrow_end_text`.)
+            if !told && !(b.lender_ends.contains(&index) && end_lines.iter().any(|(l, _)| l.contains(" took ends "))) {
                 for why in end.why.iter().filter(|why| matches!(why, EndWhy::CallReturns(..))) {
                     let Some((text, wk)) = end_why_stmt(self.body, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
                     reason_log.push((end.loan, index, text.clone(), wk.clone(), None));
@@ -4837,8 +4895,12 @@ impl<'a> Ctx<'a> {
             use crate::facts::draw_model::EndReason;
             for (_, info) in self.table.loans(self.body.function)
                 .filter(|(_, info)| info.issue == b.at && self.body.model.sites.places[self.place.place_ix.0 as usize].typed.iter().any(|p| info.part_of.contains(p)) && info.through.is_none()) {
+                // (txp2: not an end only stated here as the lender's
+                // containing column, `lender_ends`: its lend is the part's,
+                // "b.age is immutably borrowed by println! (part of b's
+                // value)", tr3.)
                 let released_here = self.place.boundaries.iter().any(|o| o.effects.iter().any(|e| matches!(e, Fx::BorrowEnd | Fx::HoldEnd))
-                    && o.ends.iter().any(|&i| self.body.model.ends.get(i).is_some_and(|end| end.loan == info.loan
+                    && o.ends.iter().filter(|i| !o.lender_ends.contains(i)).any(|&i| self.body.model.ends.get(i).is_some_and(|end| end.loan == info.loan
                         && end.reason == EndReason::LoanEnds && end.lent_columns.contains(name))));
                 if !released_here { continue; }
                 let mutable = LoanKind::from(info.kind).exclusive();
