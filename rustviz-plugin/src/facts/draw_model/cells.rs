@@ -254,6 +254,12 @@ pub(crate) const EXIT_FORK: &str = "an exit departs";
 /// fork to its end's mark.
 pub(crate) const EDGE_FORK: &str = "a path ends it entering its arm";
 
+/// geo9: `PlaceBranch::why` of an exit's own arm (`exit_arm_key`) that
+/// divides nothing: its exit doesn't depart with the place ended while
+/// another path goes on, or there is no line for its stub to leave. Its
+/// leg is drawn on the lane it leaves.
+pub(crate) const EXIT_ARM: &str = "an exit's own arm, dividing nothing";
+
 /// A fork drawn only as one arm's stub off the line that goes on
 /// (`EXIT_FORK`, `EDGE_FORK`): no state division.
 pub(crate) fn stub_fork(why: &str) -> bool { why == EXIT_FORK || why == EDGE_FORK }
@@ -329,6 +335,46 @@ pub(crate) fn exit_departures(cells: &PlaceCells, never: &BTreeSet<ExitId>) -> B
         let goes_on = cells.cells.iter().any(|((q, r), c)| *r > *row && c.runs && c.live() && q.exit != path.exit
             && !q.route.0.contains(arm) && compatible(q));
         if goes_on { out.entry(arm.clone()).or_default().insert(*row); }
+    }
+    out
+}
+
+/// geo9: the key of an exit's own arm (`branchless_departures`), a branch
+/// of no source code: the stub of an exit written in no arm that divides
+/// its path from the one that goes on (a `return` straight in a `loop`
+/// body) leaves the line as an exit fork's stub does, with this one arm.
+/// (Above any HIR local id a body has.)
+const EXIT_ARM_KEY: u32 = 1 << 30;
+
+pub(crate) fn exit_arm_key(exit: ExitId) -> BranchId { BranchId(EXIT_ARM_KEY | u32::from(exit.0)) }
+
+/// The exit whose own arm a branch key is (`exit_arm_key`).
+pub(crate) fn exit_of_arm_key(key: &BranchId) -> Option<ExitId> {
+    (key.0 & EXIT_ARM_KEY != 0).then(|| ExitId((key.0 & !EXIT_ARM_KEY) as u16))
+}
+
+/// geo9: the exits that depart with the place ended on their path while
+/// another path goes on holding it, where no arm divides the two
+/// (`exit_departures` finds none): the exit is written in no arm the
+/// going path doesn't run too (a `return` straight in a `loop` body, after
+/// an `if c { break; }` whose path goes on past the loop; one in a `for`
+/// body whose `continue` makes the body the line that goes on). Each with
+/// its first such row and the route its path is drawn on there, the lane
+/// its stub leaves. Read off the cells as `exit_departures` is: the other
+/// path runs every arm of the exit's path (or has left them), and holds a
+/// value in use on a later row.
+pub(crate) fn branchless_departures(cells: &PlaceCells, never: &BTreeSet<ExitId>) -> BTreeMap<ExitId, (usize, Leg)> {
+    let by_arm = exit_departures(cells, never);
+    let mut out: BTreeMap<ExitId, (usize, Leg)> = BTreeMap::new();
+    for ((path, row), _) in cells.cells.iter().filter(|((p, _), c)| p.exit.is_some_and(|e| !never.contains(&e)) && c.runs && c.ends()) {
+        let Some(exit) = path.exit else { continue };
+        if out.get(&exit).is_some_and(|(r, _)| r <= row) { continue; }
+        let inner = path.route.0.last();
+        if inner.is_some_and(|arm| by_arm.get(arm).is_some_and(|rows| rows.contains(row))) { continue; }
+        let compatible = |q: &PathKey| path.route.0.iter().all(|(b, i)| !q.route.0.iter().any(|(qb, qi)| qb == b && qi != i));
+        let goes_on = cells.cells.iter().any(|((q, r), c)| *r > *row && c.runs && c.live() && q.exit != path.exit
+            && compatible(q) && inner.is_none_or(|arm| q.route.0.contains(arm)));
+        if goes_on { out.insert(exit, (*row, path.route.clone())); }
     }
     out
 }
